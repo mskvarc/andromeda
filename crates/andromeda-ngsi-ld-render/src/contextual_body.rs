@@ -217,7 +217,7 @@ mod tests {
     fn a_response_context_member_comes_first() {
         let context = context();
         let body = Resource { id: "urn:a", type_: "T" };
-        let written = serde_json::to_string(&ContextualBody::new(Some(&context), &body)).expect("a written body");
+        let written = sonic_rs::to_string(&ContextualBody::new(Some(&context), &body)).expect("a written body");
         pretty_assertions::assert_eq!(written, r#"{"@context":"https://example.org/ctx","id":"urn:a","type":"T"}"#);
     }
 
@@ -228,21 +228,21 @@ mod tests {
             id: "urn:a",
             rest: BTreeMap::from([("n", 1)]),
         };
-        let written = serde_json::to_string(&ContextualBody::new(Some(&context), &body)).expect("a written body");
+        let written = sonic_rs::to_string(&ContextualBody::new(Some(&context), &body)).expect("a written body");
         pretty_assertions::assert_eq!(written, r#"{"@context":"https://example.org/ctx","id":"urn:a","n":1}"#);
     }
 
     #[test]
     fn a_body_without_a_context_is_the_resource_itself() {
         let body = Resource { id: "urn:a", type_: "T" };
-        let written = serde_json::to_string(&ContextualBody::new(None, &body)).expect("a written body");
+        let written = sonic_rs::to_string(&ContextualBody::new(None, &body)).expect("a written body");
         pretty_assertions::assert_eq!(written, r#"{"id":"urn:a","type":"T"}"#);
     }
 
     #[test]
     fn a_resource_that_is_no_object_is_refused() {
         let context = context();
-        let refused = serde_json::to_string(&ContextualBody::new(Some(&context), &7_u8));
+        let refused = sonic_rs::to_string(&ContextualBody::new(Some(&context), &7_u8));
         assert!(refused.is_err(), "a scalar cannot carry a member");
     }
 }

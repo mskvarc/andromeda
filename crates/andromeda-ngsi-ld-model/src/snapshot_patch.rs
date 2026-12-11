@@ -69,9 +69,9 @@ pub struct SnapshotPatch {
 mod tests {
     use crate::{clearable::Clearable, request_body::RequestBody, snapshot_patch::SnapshotPatch};
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
-    fn read(fragment: &Value) -> Result<SnapshotPatch, serde_json::Error> {
+    fn read(fragment: &Value) -> Result<SnapshotPatch, sonic_rs::Error> {
         SnapshotPatch::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings())
     }
 

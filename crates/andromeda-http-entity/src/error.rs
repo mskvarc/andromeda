@@ -23,6 +23,7 @@ use andromeda_http_response::{
 };
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_query::{query_error::QueryError, query_identity::QueryIdentityError};
 use andromeda_ngsi_ld_render::error::RenderError;
@@ -129,9 +130,9 @@ impl EntityHttpClassify for QueryError {
     }
 }
 
-impl EntityHttpClassify for serde_json::Error {
+impl EntityHttpClassify for sonic_rs::Error {
     fn classify_for_entity_http(&self) -> ClassifiedReport {
-        ClassifiedReport::internal(self, InternalFailureSummary::RESPONSE_ENCODING)
+        ClassifiedReport::internal(&JsonErrorText::new(self), InternalFailureSummary::RESPONSE_ENCODING)
     }
 }
 

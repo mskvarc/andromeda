@@ -25,7 +25,7 @@ use ngsi_ld::{
     model::{AttributeName, CORE_CONTEXT, Entity, NgsiLdMediaType, OneOrMany, Scope},
     query::{SelectorType, geoquery, scope_query::ScopeQuery},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// The terms of the `@context` of the type-selection case.
 const TYPES_TERMS: [&str; 7] = ["Building", "Vehicle", "brandName", "isParked", "OffStreetParking", "name", "reliability"];
@@ -138,12 +138,16 @@ async fn e019_01_02_query_several_entities_based_on_the_entities_types() -> Resu
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
+    let key_brand_name = namespace.expanded_term("brandName")?;
+    let key_is_parked = namespace.expanded_term("isParked")?;
+    let key_name = namespace.expanded_term("name")?;
+    let key_reliability = namespace.expanded_term("reliability")?;
     let expected = json!([
         {
             "id": namespace.urn_text("Vehicle", 1),
             "type": namespace.expanded_term("Vehicle")?,
-            namespace.expanded_term("brandName")?: {"type": "Property", "value": "Mercedes"},
-            namespace.expanded_term("isParked")?: {
+            key_brand_name: {"type": "Property", "value": "Mercedes"},
+            key_is_parked: {
                 "type": "Relationship",
                 "object": namespace.urn_text("OffStreetParking", "Downtown1"),
                 "observedAt": "2017-07-29T12:00:04Z",
@@ -154,12 +158,12 @@ async fn e019_01_02_query_several_entities_based_on_the_entities_types() -> Resu
         {
             "id": namespace.urn_text("OffStreetParking", 1),
             "type": namespace.expanded_term("OffStreetParking")?,
-            namespace.expanded_term("name")?: {"type": "Property", "value": "Downtown One"},
+            key_name: {"type": "Property", "value": "Downtown One"},
             "availableSpotNumber": {
                 "type": "Property",
                 "value": 121,
                 "observedAt": "2017-07-29T12:05:02Z",
-                namespace.expanded_term("reliability")?: {"type": "Property", "value": 0.7},
+                key_reliability: {"type": "Property", "value": 0.7},
                 "providedBy": {"type": "Relationship", "object": namespace.urn_text("Camera", "C1")},
             },
             "totalSpotNumber": {"type": "Property", "value": 200},
@@ -239,11 +243,13 @@ async fn e019_01_04_query_several_entities_based_on_attribute_names() -> Result<
     let received = tenant.with_accept(Accept::any()).with_responses().entities().query().attrs(attrs).send().await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
+    let key_air_quality_level = namespace.expanded_term("airQualityLevel")?;
+    let key_sub_category = namespace.expanded_term("subCategory")?;
     let expected = json!([{
         "id": namespace.urn_text("Building", 1),
         "type": namespace.expanded_term("Building")?,
-        namespace.expanded_term("airQualityLevel")?: {"type": "Property", "value": 4, "unitCode": "C62"},
-        namespace.expanded_term("subCategory")?: {"type": "Property", "value": "tourism"},
+        key_air_quality_level: {"type": "Property", "value": 4, "unitCode": "C62"},
+        key_sub_category: {"type": "Property", "value": "tourism"},
     }]);
     expect_that!(&body, matches_document(expected).hiding("instanceId").hiding("observedAt"));
     let air_quality_level = namespace.expanded_term("airQualityLevel")?;
@@ -280,11 +286,13 @@ async fn e019_01_05_query_several_entities_based_on_a_geoquery() -> Result<()> {
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
     let eiffel = |n: u32| -> Result<Value> {
+        let key_name = namespace.expanded_term("name")?;
+        let key_sub_category = namespace.expanded_term("subCategory")?;
         Ok(json!({
             "id": namespace.urn_text("Building", n),
             "type": namespace.expanded_term("Building")?,
-            namespace.expanded_term("name")?: {"type": "Property", "value": "Eiffel Tower"},
-            namespace.expanded_term("subCategory")?: {"type": "Property", "value": "tourism"},
+            key_name: {"type": "Property", "value": "Eiffel Tower"},
+            key_sub_category: {"type": "Property", "value": "tourism"},
             "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.3986, 52.5547]}},
             "@context": CORE_CONTEXT.as_str(),
         }))
@@ -310,8 +318,11 @@ async fn e019_01_06_query_with_and_scope() -> Result<()> {
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
     create_scoped_pair(&broker, &vocabulary, &namespace).await?;
     let body = scoped_answer(&broker, &namespace, "(/Madrid/Gardens/ParqueNorte;/CompanyA/OrganizationB/UnitC)").await?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(1)));
-    expect_that!(body.pointer("/0/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
+    expect_that!(body.as_array().map(Array::len), some(eq(1)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
     delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
     Ok(())
 }
@@ -326,9 +337,15 @@ async fn e019_01_06_query_non_empty_scope() -> Result<()> {
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
     create_scoped_pair(&broker, &vocabulary, &namespace).await?;
     let body = scoped_answer(&broker, &namespace, "/#").await?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(2)));
-    expect_that!(body.pointer("/0/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
-    expect_that!(body.pointer("/1/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
+    expect_that!(body.as_array().map(Array::len), some(eq(2)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![1, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
     delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
     Ok(())
 }
@@ -343,9 +360,15 @@ async fn e019_01_06_query_with_full_scope() -> Result<()> {
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
     create_scoped_pair(&broker, &vocabulary, &namespace).await?;
     let body = scoped_answer(&broker, &namespace, "/Madrid/Gardens/ParqueNorte").await?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(2)));
-    expect_that!(body.pointer("/0/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
-    expect_that!(body.pointer("/1/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
+    expect_that!(body.as_array().map(Array::len), some(eq(2)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![1, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
     delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
     Ok(())
 }
@@ -360,8 +383,11 @@ async fn e019_01_06_query_with_hash_matching() -> Result<()> {
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
     create_scoped_pair(&broker, &vocabulary, &namespace).await?;
     let body = scoped_answer(&broker, &namespace, "/CompanyA/#").await?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(1)));
-    expect_that!(body.pointer("/0/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
+    expect_that!(body.as_array().map(Array::len), some(eq(1)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
     delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
     Ok(())
 }
@@ -376,9 +402,15 @@ async fn e019_01_06_query_with_or_scope() -> Result<()> {
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
     create_scoped_pair(&broker, &vocabulary, &namespace).await?;
     let body = scoped_answer(&broker, &namespace, "/Madrid/Gardens/ParqueNorte,/CompanyA/OrganizationB/UnitC").await?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(2)));
-    expect_that!(body.pointer("/0/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
-    expect_that!(body.pointer("/1/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
+    expect_that!(body.as_array().map(Array::len), some(eq(2)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![1, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
     delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
     Ok(())
 }
@@ -393,9 +425,15 @@ async fn e019_01_06_query_with_plus_matching() -> Result<()> {
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
     create_scoped_pair(&broker, &vocabulary, &namespace).await?;
     let body = scoped_answer(&broker, &namespace, "/Madrid/+/ParqueNorte").await?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(2)));
-    expect_that!(body.pointer("/0/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
-    expect_that!(body.pointer("/1/type"), some(eq(&json!(namespace.expanded_term("Building")?))));
+    expect_that!(body.as_array().map(Array::len), some(eq(2)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![1, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
     delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
     Ok(())
 }

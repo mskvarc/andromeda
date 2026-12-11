@@ -8,11 +8,14 @@
 //! of values never becomes a tree.
 
 use crate::{
-    coordinate_tape::{CoordinateTape, CoordinateTapeSeed},
+    coordinate_tape::CoordinateTape,
+    coordinate_tape_seed::{CoordinateTapeSeed, ValueRecording},
     geojson::GeometryError,
     geometry::Geometry,
     geometry_type::GeometryType,
 };
+use andromeda_json_literal::piece::{JsonKind, JsonPiece};
+use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, reader_tokens::deserialize_raw_value};
 use serde::de::{Deserialize, DeserializeSeed, Deserializer, Error as DeserializeError, MapAccess, SeqAccess, Visitor};
 use std::fmt;
 
@@ -28,8 +31,8 @@ impl WrittenCoordinates {
     ///
     /// # Errors
     ///
-    /// Returns the `serde_json` failure for text that is no single JSON value.
-    pub fn from_text(text: &str) -> Result<WrittenCoordinates, serde_json::Error> {
+    /// Returns the reader's failure for text that is no single JSON value.
+    pub fn from_text(text: &str) -> Result<WrittenCoordinates, sonic_rs::Error> {
         CoordinateTape::of_text(text).map(|tape| WrittenCoordinates { tape })
     }
 
@@ -72,12 +75,29 @@ impl QueryCoordinates {
     ///
     /// # Errors
     ///
-    /// Returns the `serde_json` failure for an encoded string that is no
+    /// Returns the reader's failure for an encoded string that is no
     /// single JSON value.
-    pub fn into_written(self) -> Result<WrittenCoordinates, serde_json::Error> {
+    pub fn into_written(self) -> Result<WrittenCoordinates, sonic_rs::Error> {
         match self {
             QueryCoordinates::Text(text) => WrittenCoordinates::from_text(&text),
             QueryCoordinates::Written(written) => Ok(written),
+        }
+    }
+}
+
+impl QueryCoordinates {
+    /// The coordinates `written` spells, the text of one JSON value the reader
+    /// validated: a string stays text, and every other shape is recorded from
+    /// its text.
+    fn of_written<E: DeserializeError>(written: &str) -> Result<QueryCoordinates, E> {
+        let piece = JsonPiece::new(written);
+        match (piece.kind(), piece.as_str()) {
+            (JsonKind::String, Some(text)) => Ok(QueryCoordinates::Text(text.into_owned())),
+            (JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::String | JsonKind::Array | JsonKind::Object, _) => {
+                CoordinateTape::of_written(written)
+                    .map(|tape| QueryCoordinates::Written(WrittenCoordinates { tape }))
+                    .map_err(|error| E::custom(JsonErrorText::new(&error)))
+            }
         }
     }
 }
@@ -86,27 +106,54 @@ impl QueryCoordinates {
 // onto the tape as it is read, which no derive over an enum expresses.
 impl<'de> Deserialize<'de> for QueryCoordinates {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<QueryCoordinates, D::Error> {
-        deserializer.deserialize_any(QueryCoordinatesVisitor)
+        deserialize_raw_value(deserializer, QueryCoordinatesVisitor)
     }
 }
 
-/// Reads one `coordinates` value, text kept as text and the rest recorded.
+/// Reads one `coordinates` value from its text when the JSON reader hands it
+/// over as written, every number from its spelling, and from any other
+/// deserializer value by value.
 struct QueryCoordinatesVisitor;
 
-/// Record one scalar by the tape seed and return it as written coordinates.
+impl<'de> Visitor<'de> for QueryCoordinatesVisitor {
+    type Value = QueryCoordinates;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("GeoJSON coordinates, or JSON text encoding them")
+    }
+
+    fn visit_borrowed_str<E: DeserializeError>(self, written: &'de str) -> Result<QueryCoordinates, E> {
+        QueryCoordinates::of_written(written)
+    }
+
+    fn visit_str<E: DeserializeError>(self, written: &str) -> Result<QueryCoordinates, E> {
+        QueryCoordinates::of_written(written)
+    }
+
+    fn visit_newtype_struct<D: Deserializer<'de>>(self, deserializer: D) -> Result<QueryCoordinates, D::Error> {
+        deserializer.deserialize_any(ValueCoordinatesVisitor)
+    }
+}
+
+/// Reads one `coordinates` value handed over value by value, text kept as
+/// text and the rest recorded.
+struct ValueCoordinatesVisitor;
+
+/// Record one scalar by the tape recording and return it as written
+/// coordinates.
 macro_rules! record_scalar {
     ($($method:ident($value:ty)),* $(,)?) => {
         $(
             fn $method<E: DeserializeError>(self, value: $value) -> Result<QueryCoordinates, E> {
                 let mut tape = CoordinateTape::default();
-                CoordinateTapeSeed::new(&mut tape).$method(value)?;
+                ValueRecording::new(&mut tape).$method(value)?;
                 Ok(QueryCoordinates::Written(WrittenCoordinates { tape }))
             }
         )*
     };
 }
 
-impl<'de> Visitor<'de> for QueryCoordinatesVisitor {
+impl<'de> Visitor<'de> for ValueCoordinatesVisitor {
     type Value = QueryCoordinates;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -132,7 +179,7 @@ impl<'de> Visitor<'de> for QueryCoordinatesVisitor {
 
     fn visit_unit<E: DeserializeError>(self) -> Result<QueryCoordinates, E> {
         let mut tape = CoordinateTape::default();
-        CoordinateTapeSeed::new(&mut tape).visit_unit::<E>()?;
+        ValueRecording::new(&mut tape).visit_unit::<E>()?;
         Ok(QueryCoordinates::Written(WrittenCoordinates { tape }))
     }
 
@@ -142,13 +189,13 @@ impl<'de> Visitor<'de> for QueryCoordinatesVisitor {
 
     fn visit_seq<A: SeqAccess<'de>>(self, items: A) -> Result<QueryCoordinates, A::Error> {
         let mut tape = CoordinateTape::default();
-        CoordinateTapeSeed::new(&mut tape).visit_seq(items)?;
+        ValueRecording::new(&mut tape).visit_seq(items)?;
         Ok(QueryCoordinates::Written(WrittenCoordinates { tape }))
     }
 
     fn visit_map<A: MapAccess<'de>>(self, members: A) -> Result<QueryCoordinates, A::Error> {
         let mut tape = CoordinateTape::default();
-        CoordinateTapeSeed::new(&mut tape).visit_map(members)?;
+        ValueRecording::new(&mut tape).visit_map(members)?;
         Ok(QueryCoordinates::Written(WrittenCoordinates { tape }))
     }
 }
@@ -168,7 +215,7 @@ mod tests {
             .expect("valid JSON")
             .read_as(GeometryType::Point)
             .expect("a point");
-        let written: QueryCoordinates = serde_json::from_str("[1.5, 2.5]").expect("valid JSON");
+        let written: QueryCoordinates = sonic_rs::from_str("[1.5, 2.5]").expect("valid JSON");
         let QueryCoordinates::Written(written) = written else {
             panic!("an array is recorded, not kept as text");
         };
@@ -177,7 +224,7 @@ mod tests {
 
     #[test]
     fn a_json_string_stays_text_until_it_is_recorded() {
-        let coordinates: QueryCoordinates = serde_json::from_str(r#""[1.5, 2.5]""#).expect("valid JSON");
+        let coordinates: QueryCoordinates = sonic_rs::from_str(r#""[1.5, 2.5]""#).expect("valid JSON");
         let QueryCoordinates::Text(text) = &coordinates else {
             panic!("a string is kept as text");
         };
@@ -192,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn arbitrary_precision_coordinates_read_as_the_double_nearest_to_them() {
+    fn coordinates_finer_than_a_double_read_as_the_double_nearest_to_them() {
         let geometry = WrittenCoordinates::from_text("[0.100000000000000005,52.5]")
             .expect("valid JSON")
             .read_as(GeometryType::Point)

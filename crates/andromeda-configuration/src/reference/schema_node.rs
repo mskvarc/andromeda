@@ -115,7 +115,7 @@ impl SchemaNode {
     /// Returns [`ReferenceError::Schema`] when the schema cannot be written or
     /// read back.
     pub(crate) fn configuration() -> Result<SchemaNode, ReferenceError> {
-        Ok(serde_json::from_str(&serde_json::to_string(&declared_schema())?)?)
+        Ok(sonic_rs::from_str(&sonic_rs::to_string(&declared_schema())?)?)
     }
 
     /// The operator description, when the node carries one.

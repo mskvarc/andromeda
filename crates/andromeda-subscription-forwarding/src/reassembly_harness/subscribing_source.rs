@@ -6,8 +6,9 @@
 use crate::reassembly_harness::default_iri;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_ngsi_ld_number::json_value::json_text::json_text;
 use http::Method;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::time::Duration;
 use wiremock::{
     Mock,
@@ -93,7 +94,7 @@ impl SubscribingSource {
     /// The registration as the registration store keeps it, its entity type
     /// expanded.
     pub(crate) fn stored(&self) -> ContextSourceRegistration {
-        serde_json::from_value(self.registration.clone()).expect("a valid registration")
+        sonic_rs::from_value(&self.registration).expect("a valid registration")
     }
 
     /// The registration as the registration store keeps it, with the Context
@@ -102,7 +103,7 @@ impl SubscribingSource {
     pub(crate) fn stored_in_tier(&self, tier: &str) -> ContextSourceRegistration {
         let mut registration = self.registration.clone();
         registration[default_iri("tier")] = json!({"type": "Property", "value": tier});
-        serde_json::from_value(registration).expect("a valid registration")
+        sonic_rs::from_value(&registration).expect("a valid registration")
     }
 
     /// The registration as the registration store keeps it, with a
@@ -110,7 +111,7 @@ impl SubscribingSource {
     pub(crate) fn stored_timing_out_after(&self, timeout: Duration) -> ContextSourceRegistration {
         let mut registration = self.registration.clone();
         registration["management"] = json!({"timeout": timeout.as_millis()});
-        serde_json::from_value(registration).expect("a valid registration")
+        sonic_rs::from_value(&registration).expect("a valid registration")
     }
 
     /// The registration with its endpoint moved to the discard port of the
@@ -119,7 +120,7 @@ impl SubscribingSource {
     pub(crate) fn stored_at_a_closed_port(&self) -> ContextSourceRegistration {
         let mut registration = self.registration.clone();
         registration["endpoint"] = json!("http://127.0.0.1:9/");
-        serde_json::from_value(registration).expect("a valid registration")
+        sonic_rs::from_value(&registration).expect("a valid registration")
     }
 
     /// The registration as the registration store keeps it once it was made
@@ -127,7 +128,7 @@ impl SubscribingSource {
     pub(crate) fn stored_as_auxiliary(&self) -> ContextSourceRegistration {
         let mut registration = self.registration.clone();
         registration["mode"] = json!("auxiliary");
-        serde_json::from_value(registration).expect("a valid registration")
+        sonic_rs::from_value(&registration).expect("a valid registration")
     }
 
     /// The registration as the registration store keeps it, advertising the
@@ -135,7 +136,7 @@ impl SubscribingSource {
     pub(crate) fn stored_without_subscription_creation(&self) -> ContextSourceRegistration {
         let mut registration = self.registration.clone();
         registration["operations"] = json!(["deleteSubscription"]);
-        serde_json::from_value(registration).expect("a valid registration")
+        sonic_rs::from_value(&registration).expect("a valid registration")
     }
 
     /// The registration as a companion notification writes it, compacted under
@@ -154,7 +155,7 @@ impl SubscribingSource {
         self.received(Method::POST)
             .await
             .iter()
-            .map(|request| serde_json::from_slice(&request.body).expect("a placed subscription is JSON"))
+            .map(|request| json_text(&request.body).and_then(sonic_rs::from_str).expect("a placed subscription is JSON"))
             .collect()
     }
 
@@ -167,7 +168,9 @@ impl SubscribingSource {
             .map(|request| {
                 (
                     request.url.path().to_owned(),
-                    serde_json::from_slice(&request.body).expect("an update of a subscription is JSON"),
+                    json_text(&request.body)
+                        .and_then(sonic_rs::from_str)
+                        .expect("an update of a subscription is JSON"),
                 )
             })
             .collect()

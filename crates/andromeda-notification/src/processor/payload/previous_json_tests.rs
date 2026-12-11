@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_query::projection::expanded_projection::ExpandedProjection;
 use andromeda_ngsi_ld_render::{notification_entity::StampedInstants, notified_changes::HeldAttributes, structural_projection::StructuralProjection};
 use andromeda_ngsi_ld_representation::{response_format::ResponseFormat, sys_attrs::SysAttrsInclusion};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The NGSI-LD core namespace.
 const NGSI_LD: &str = "https://uri.etsi.org/ngsi-ld/";
@@ -26,20 +26,26 @@ const DEFAULT_CONTEXT: &str = "https://uri.etsi.org/ngsi-ld/default-context/";
 /// The state holding the `JsonProperty` `tickets` and the Property `p` whose
 /// values are the JSON literal `literal`, beside a `speed` Property.
 fn holding(literal: &Value) -> EntityState {
+    let (tickets, p, speed) = (
+        format!("{DEFAULT_CONTEXT}tickets"),
+        format!("{DEFAULT_CONTEXT}p"),
+        format!("{DEFAULT_CONTEXT}speed"),
+    );
+    let (has_json, has_value) = (format!("{NGSI_LD}hasJSON"), format!("{NGSI_LD}hasValue"));
     let document = json!([{
         "@id": "urn:ngsi-ld:Thing:previous-json",
         "@type": [format!("{DEFAULT_CONTEXT}Thing")],
-        (format!("{DEFAULT_CONTEXT}tickets")): [{
+        (tickets): [{
             "@type": [format!("{NGSI_LD}JsonProperty")],
-            (format!("{NGSI_LD}hasJSON")): [{"@type": "@json", "@value": literal}]
+            (has_json): [{"@type": "@json", "@value": literal}]
         }],
-        (format!("{DEFAULT_CONTEXT}p")): [{
+        (p): [{
             "@type": [format!("{NGSI_LD}Property")],
-            (format!("{NGSI_LD}hasValue")): [{"@type": "@json", "@value": literal}]
+            (has_value): [{"@type": "@json", "@value": literal}]
         }],
-        (format!("{DEFAULT_CONTEXT}speed")): [{"@type": [format!("{NGSI_LD}Property")], (format!("{NGSI_LD}hasValue")): [{"@value": 1}]}]
+        (speed): [{"@type": [format!("{NGSI_LD}Property")], (has_value): [{"@value": 1}]}]
     }]);
-    EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+    EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
 }
 
 /// The contexts the notification is compacted under: the core context, terms
@@ -99,7 +105,9 @@ async fn notified(engine: &JsonLdEngine, spec: &ContextSpec, previous: &EntitySt
         fallback: None,
         language: None,
     };
-    serde_json::to_value(notified.notified(shape, None, StructuralProjection::from(&projection))).expect("the walk writes it")
+    sonic_rs::to_string(&notified.notified(shape, None, StructuralProjection::from(&projection)))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the walk writes it")
 }
 
 /// The Core @context takes precedence in compaction (clause 5.5.7), and its

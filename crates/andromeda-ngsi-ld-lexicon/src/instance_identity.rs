@@ -242,12 +242,12 @@ mod tests {
     #[test]
     fn a_generated_identifier_serialises_as_its_uuid_and_a_verbatim_one_as_its_uri() {
         let uuid = Uuid::from_u128(0x0194_2f6c_7f00_7000_8000_0000_0000_0001);
-        let generated = serde_json::to_value(InstanceIdentity::Generated(uuid)).map_err(|error| error.to_string());
+        let generated = sonic_rs::to_value(&InstanceIdentity::Generated(uuid)).map_err(|error| error.to_string());
         let verbatim = uri("https://example.org/instances/1")
             .map(InstanceIdentity::Verbatim)
-            .and_then(|identity| serde_json::to_value(identity).map_err(|error| error.to_string()));
+            .and_then(|identity| sonic_rs::to_value(&identity).map_err(|error| error.to_string()));
 
-        pretty_assertions::assert_eq!(generated, Ok(serde_json::json!({ "generated": "01942f6c-7f00-7000-8000-000000000001" })));
-        pretty_assertions::assert_eq!(verbatim, Ok(serde_json::json!({ "verbatim": "https://example.org/instances/1" })));
+        pretty_assertions::assert_eq!(generated, Ok(sonic_rs::json!({ "generated": "01942f6c-7f00-7000-8000-000000000001" })));
+        pretty_assertions::assert_eq!(verbatim, Ok(sonic_rs::json!({ "verbatim": "https://example.org/instances/1" })));
     }
 }

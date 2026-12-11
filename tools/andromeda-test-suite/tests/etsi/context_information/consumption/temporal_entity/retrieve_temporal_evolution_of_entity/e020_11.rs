@@ -19,7 +19,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     model::{EntityId, evolution::TemporalAttributeName},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Retrieves the aggregates of `id` under `vocabulary`'s context, for the aggregation methods `methods`
 /// (`aggrMethods`), the period `period` (`aggrPeriodDuration`) and the attributes `attrs`, requires 200 and answers the

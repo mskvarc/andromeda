@@ -15,7 +15,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{AttributeKind, Entity, ErrorType, JsonProperty, NgsiLdMediaType, RawJson},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Partial Attribute Update of a held `JsonProperty` with a fragment whose `json` is `[1, 2]` answers 400
 /// `BadRequestData`, and Retrieve Entity answers the held `json` unchanged: clause 4.5.24.2 makes `json` "a raw JSON

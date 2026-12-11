@@ -49,7 +49,7 @@ mod tests {
         },
         test_documents::literal,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[tokio::test]
     async fn a_key_expands_to_its_iri_a_keyword_or_no_iri() {

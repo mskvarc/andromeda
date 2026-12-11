@@ -13,7 +13,7 @@ use ngsi_ld::{
     model::{NgsiLdMediaType, evolution::AggregationMethod},
     query::{q::Query, temporal_query},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Query Temporal Evolution of Entities with aggrMethods=max,avg over PT4M periods answers the aggregated speed
 /// of B9211 as C.5.14 prints
@@ -45,7 +45,7 @@ async fn c_5_14_0001_the_aggregated_speed_evolution() -> Result<()> {
     )?;
     // The annex prints whole numbers; an average may be written with a fraction, which the comparison ignores.
     expect_flat(
-        as_floats(&body),
+        &as_floats(&body),
         vec![json!({
             "id": id.to_string(),
             "type": namespace.suffixed("Vehicle"),

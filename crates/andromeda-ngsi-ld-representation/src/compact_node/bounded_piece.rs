@@ -118,7 +118,7 @@ impl<'n> CompactNode<'n> for BoundedPiece<'n> {
         self.piece.literal()
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, sonic_rs::Error> {
         self.piece.decoded_by(seed)
     }
 
@@ -147,10 +147,10 @@ mod tests {
         tests::{limit, values},
     };
     use andromeda_json_literal::piece::JsonPiece;
-    use serde_json::{json, value::RawValue};
+    use sonic_rs::json;
 
-    fn square() -> Box<RawValue> {
-        RawValue::from_string(json!({"value": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}}).to_string()).expect("JSON")
+    fn square() -> String {
+        sonic_rs::to_string(&json!({"value": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}})).expect("the fixture is JSON")
     }
 
     #[test]

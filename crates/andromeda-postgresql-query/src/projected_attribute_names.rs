@@ -97,7 +97,7 @@ mod tests {
     fn geo_query(geoproperty: &str) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
             iri(geoproperty),
         )
     }

@@ -42,7 +42,7 @@ use ngsi_ld::model::{
     evolution::TemporalEntity,
     geometry::{GeometryError, Position, Shape},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Why the identifiers or the `@context` cannot be built.
 #[derive(Debug, thiserror::Error)]

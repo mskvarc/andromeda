@@ -33,7 +33,6 @@ mod tests {
         core_term_aliases::CoreTermAliases,
     };
     use andromeda_json_literal::piece::JsonPiece;
-    use serde_json::value::RawValue;
 
     #[test]
     fn a_redefined_member_is_found_at_any_depth_and_only_under_a_redefining_term() {
@@ -42,12 +41,12 @@ mod tests {
         aliases.redefine("t", "object");
         let containers = ContainerTerms::none();
         let reading = ContextReading::new(&aliases, &containers);
-        let nested = RawValue::from_string(r#"[{"o": "urn:a"}, {"x": [{"t": "Building"}]}]"#.to_owned()).expect("JSON");
-        assert!(holds_redefined_member(reading.read(JsonPiece::new(&nested))));
-        let faithful = RawValue::from_string(r#"[{"o": "urn:a"}, {"object": "urn:b"}]"#.to_owned()).expect("JSON");
-        assert!(!holds_redefined_member(reading.read(JsonPiece::new(&faithful))));
+        let nested = r#"[{"o": "urn:a"}, {"x": [{"t": "Building"}]}]"#;
+        assert!(holds_redefined_member(reading.read(JsonPiece::new(nested))));
+        let faithful = r#"[{"o": "urn:a"}, {"object": "urn:b"}]"#;
+        assert!(!holds_redefined_member(reading.read(JsonPiece::new(faithful))));
         let mut plain = CoreTermAliases::none();
         plain.alias("t", "object");
-        assert!(!holds_redefined_member(ContextReading::new(&plain, &containers).read(JsonPiece::new(&nested))));
+        assert!(!holds_redefined_member(ContextReading::new(&plain, &containers).read(JsonPiece::new(nested))));
     }
 }

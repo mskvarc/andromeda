@@ -45,8 +45,8 @@ mod tests {
             (Stability::Experimental, "\"experimental\""),
             (Stability::Deprecated, "\"deprecated\""),
         ] {
-            assert_eq!(serde_json::to_string(&stability).expect("written"), spelled);
-            assert_eq!(serde_json::from_str::<Stability>(spelled).expect("read"), stability);
+            assert_eq!(sonic_rs::to_string(&stability).expect("written"), spelled);
+            assert_eq!(sonic_rs::from_str::<Stability>(spelled).expect("read"), stability);
         }
     }
 

@@ -29,6 +29,7 @@ http-body-util = "0.1.5"
 httparse = "1.10.1"
 indexmap = { version = "2.14.2", features = ["serde"] }
 iri-rs = { version = "4.1.1", features = ["static", "serde"] }
+jsonpath-rust = "1.0.13"
 mediatype = "0.23.0"
 ngsi-ld = { version = "2.1.0", default-features = false, features = ["chrono", "reqwest", "reqwest-http2", "reqwest-rustls"] }
 percent-encoding = "2.3.2"
@@ -42,8 +43,7 @@ rumqttc = { version = "0.25.1", default-features = false }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
 sea-query = { version = "1.0.2", default-features = false, features = ["backend-postgres", "thread-safe"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["raw_value"] }
-serde_json_path = "0.7.2"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "postgres", "runtime-tokio"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"

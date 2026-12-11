@@ -181,20 +181,20 @@ mod tests {
 
     #[test]
     fn the_query_discriminator_is_required_and_exact() {
-        assert!(serde_json::from_value::<Query>(serde_json::json!({"type": "Query"})).is_ok());
-        assert!(serde_json::from_value::<Query>(serde_json::json!({})).is_err());
-        assert!(serde_json::from_value::<Query>(serde_json::json!({"type": "Subscription"})).is_err());
+        assert!(sonic_rs::from_value::<Query>(&sonic_rs::json!({"type": "Query"})).is_ok());
+        assert!(sonic_rs::from_value::<Query>(&sonic_rs::json!({})).is_err());
+        assert!(sonic_rs::from_value::<Query>(&sonic_rs::json!({"type": "Subscription"})).is_err());
     }
 
     #[test]
     fn unknown_and_misspelled_members_are_rejected() {
-        assert!(serde_json::from_value::<Query>(serde_json::json!({"type": "Query", "unknown": true})).is_err());
-        assert!(serde_json::from_value::<Query>(serde_json::json!({"type": "Query", "datasetID": []})).is_err());
+        assert!(sonic_rs::from_value::<Query>(&sonic_rs::json!({"type": "Query", "unknown": true})).is_err());
+        assert!(sonic_rs::from_value::<Query>(&sonic_rs::json!({"type": "Query", "datasetID": []})).is_err());
     }
 
     #[test]
     fn dataset_selectors_accept_urn_url_and_default_instance() {
-        let query: Query = serde_json::from_value(serde_json::json!({
+        let query: Query = sonic_rs::from_value(&sonic_rs::json!({
             "type": "Query",
             "datasetId": ["urn:ngsi-ld:Dataset:one", "https://example.com/datasets/two", "@none"]
         }))
@@ -207,9 +207,9 @@ mod tests {
 
     #[test]
     fn invalid_language_tags_and_unknown_geometry_types_are_rejected() {
-        assert!(serde_json::from_value::<Query>(serde_json::json!({"type": "Query", "lang": "not a tag"})).is_err());
+        assert!(sonic_rs::from_value::<Query>(&sonic_rs::json!({"type": "Query", "lang": "not a tag"})).is_err());
         assert!(
-            serde_json::from_value::<Query>(serde_json::json!({
+            sonic_rs::from_value::<Query>(&sonic_rs::json!({
                 "type": "Query",
                 "ordering": {"orderBy": ["location;dist-asc"], "geometry": "GeometryCollection", "coordinates": []}
             }))
@@ -221,7 +221,7 @@ mod tests {
     /// `lang` query parameter takes it.
     #[test]
     fn a_ranked_language_filter_is_read_whole() {
-        let query: Query = serde_json::from_value(serde_json::json!({"type": "Query", "lang": "fr-CH,fr;q=0.9,*;q=0.5"})).expect("a ranked language filter");
+        let query: Query = sonic_rs::from_value(&sonic_rs::json!({"type": "Query", "lang": "fr-CH,fr;q=0.9,*;q=0.5"})).expect("a ranked language filter");
         pretty_assertions::assert_eq!(query.lang.map(|lang| lang.preferences().len()), Some(3));
     }
 }

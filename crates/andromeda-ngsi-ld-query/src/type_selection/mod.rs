@@ -302,19 +302,15 @@ mod tests {
         ] {
             let selection = expanded(raw);
             pretty_assertions::assert_eq!(selection.to_string(), raw);
-            let json = serde_json::to_string(&selection).expect("serialises");
-            pretty_assertions::assert_eq!(
-                serde_json::from_str::<TypeSelection<Expanded>>(&json).expect("deserialises"),
-                selection,
-                "{raw}"
-            );
+            let json = sonic_rs::to_string(&selection).expect("serialises");
+            pretty_assertions::assert_eq!(sonic_rs::from_str::<TypeSelection<Expanded>>(&json).expect("deserialises"), selection, "{raw}");
         }
     }
 
     #[test]
     fn an_expanded_type_selection_refuses_a_bare_term_when_deserialised() {
-        assert!(serde_json::from_str::<TypeSelection<Expanded>>("\"Vehicle\"").is_err());
-        assert!(serde_json::from_str::<TypeSelection<Expanded>>("\"https://example.com/Home,Vehicle\"").is_err());
+        assert!(sonic_rs::from_str::<TypeSelection<Expanded>>("\"Vehicle\"").is_err());
+        assert!(sonic_rs::from_str::<TypeSelection<Expanded>>("\"https://example.com/Home,Vehicle\"").is_err());
     }
 
     /// A leaf that is no absolute IRI was never expanded, so it is refused
@@ -439,6 +435,6 @@ mod tests {
 
     #[test]
     fn a_malformed_type_selection_is_rejected_when_the_resource_is_deserialized() {
-        assert!(serde_json::from_str::<TypeSelection<Written>>("\"(Building\"").is_err());
+        assert!(sonic_rs::from_str::<TypeSelection<Written>>("\"(Building\"").is_err());
     }
 }

@@ -14,7 +14,7 @@ use ngsi_ld::{
     model::{Attribute, AttributeKind, AttributeName, Entity, JsonProperty, Lossless, NgsiLdMediaType, RawJson, Representation},
     subscription::{ChangeReporting, Endpoint, NotificationParams, NotificationTrigger, Subscription},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: A `showChanges` notification of a Partial Attribute Update replacing a `JsonProperty` holding a
 /// one-element array carries the new one-element array as json and the replaced one as `previousJson`

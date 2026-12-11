@@ -9,7 +9,7 @@
 //! malformed geometry holds where a list or an ordinate belongs. The census
 //! counts both, each against its own limit, and stops as soon as either passes.
 //!
-//! It streams the bare `coordinates` a geo-query encodes as a JSON string
+//! It reads the bare `coordinates` a geo-query encodes as a JSON string
 //! (ETSI GS CIM 009 v1.9.1 Table 5.2.13-1), building nothing from the text. A
 //! position is an array none of whose leading members is itself an array; its
 //! ordinates are part of it and are not counted as values. Everything else is
@@ -22,10 +22,12 @@
 //! IETF RFC 7946 admission that runs afterwards.
 
 mod census;
-mod text_seeds;
 
-use crate::geometry_census::{census::Census, text_seeds::NodeSeed};
-use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueTally};
+use crate::geometry_census::census::Census;
+use andromeda_ngsi_ld_number::json_value::{
+    json_error_text::JsonErrorText,
+    value_census::{JsonValueLimit, ValueTally},
+};
 use derive_more::Display;
 use std::num::NonZeroUsize;
 use thiserror::Error;
@@ -132,12 +134,12 @@ pub enum GeometryCensusError {
     #[error("the geometry holds {0}")]
     OverLimit(#[from] GeometryOverLimit),
     /// Coordinates encoded as a JSON string are not a JSON text.
-    #[error("the string-encoded geometry is not JSON: {0}")]
-    Syntax(#[from] serde_json::Error),
+    #[error("the string-encoded geometry is not JSON: {}", JsonErrorText::new(.0))]
+    Syntax(#[from] sonic_rs::Error),
 }
 
 /// Count the bare `coordinates` a geo-query encoded as a JSON string (Table
-/// 5.2.13-1: "It can be encoded as a string"), streaming its text.
+/// 5.2.13-1: "It can be encoded as a string"), reading its text once.
 ///
 /// # Errors
 ///
@@ -148,11 +150,10 @@ pub fn text_coordinates_census(text: &str, limits: GeometryCensusLimits) -> Resu
     count_coordinates(text, limits.positions, &values)
 }
 
-/// Stream the coordinates `text` holds: the positions against `positions`, and
+/// Count the coordinates `text` holds: the positions against `positions`, and
 /// every other value into `values`, which the caller reads afterwards.
 fn count_coordinates(text: &str, positions: GeometryPositionLimit, values: &ValueTally) -> Result<PositionCount, GeometryCensusError> {
-    let census = Census::new(positions, values);
-    census.stream(text, NodeSeed::new(&census))
+    Census::new(positions, values).stream(text)
 }
 
 #[cfg(test)]
@@ -170,7 +171,7 @@ mod tests {
         },
     };
     use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueTally};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::num::NonZeroUsize;
 
     /// A position limit of `positions`.
@@ -207,7 +208,7 @@ mod tests {
             .map(|index| json!([f64::from(u32::try_from(index).expect("a small fixture index")) * 0.001, 0.5]))
             .collect();
         points.push(json!([0.0, 0.5]));
-        Value::Array(points)
+        Value::from(points)
     }
 
     /// The coordinates of a `Point`: one position and nothing else.
@@ -239,8 +240,7 @@ mod tests {
         pretty_assertions::assert_eq!(counted(&json!([[0, 0, 5.5], [1, 1, 6.25]])), (2, 1));
     }
 
-    /// Decimal ordinates reach a streaming visitor as the reader's number
-    /// tokens; they are ordinates all the same.
+    /// Decimal ordinates finer than a double are ordinates all the same.
     #[test]
     fn decimal_ordinates_count_no_values() {
         let text = "[14.550000000000000001, 46.05]";
@@ -338,14 +338,14 @@ mod tests {
     /// counted from their text.
     #[test]
     fn string_encoded_coordinates_are_counted_without_building_them() {
-        let coordinates = Value::Array(vec![ring(5)]).to_string();
+        let coordinates = Value::from(vec![ring(5)]).to_string();
         pretty_assertions::assert_eq!(text_coordinates_census(&coordinates, limits(5)).expect("within the limit").get(), 5);
         let refused = text_coordinates_census(&coordinates, limits(4)).expect_err("five positions exceed four");
         assert!(
             matches!(refused, GeometryCensusError::OverLimit(GeometryOverLimit::Positions { .. })),
             "{refused:?}"
         );
-        let empties = Value::Array(vec![json!([]); 200]).to_string();
+        let empties = Value::from(vec![json!([]); 200]).to_string();
         let refused = text_coordinates_census(&empties, limits(4)).expect_err("two hundred lists exceed a hundred values");
         assert!(
             matches!(refused, GeometryCensusError::OverLimit(GeometryOverLimit::Values { .. })),

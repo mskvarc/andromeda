@@ -17,8 +17,8 @@ use andromeda_postgresql_encoding::{
     ewkb::{EwkbError, encode},
     ewkb_binding::reach_bytes,
 };
+use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use chrono::{DateTime, Utc};
-use serde_json::value::RawValue;
 use sqlx::{
     Decode,
     Encode,
@@ -27,7 +27,6 @@ use sqlx::{
     encode::IsNull,
     error::BoxDynError,
     postgres::{PgArgumentBuffer, PgTypeInfo, PgValueRef},
-    types::Json,
 };
 
 /// One sub-attribute instance inside its top-level instance's row.
@@ -121,9 +120,9 @@ pub struct SubAttributeRecord {
     /// `value_geometry`.
     pub value_geometry: Option<EwkbGeometry>,
     /// `value_geometry_members`.
-    pub value_geometry_members: Option<Json<Box<RawValue>>>,
+    pub value_geometry_members: Option<RawJsonColumn>,
     /// `value_object`.
-    pub value_object: Option<Json<Box<RawValue>>>,
+    pub value_object: Option<RawJsonColumn>,
     /// `value_uri`.
     pub value_uri: Option<String>,
     /// `value_datatype_key`.
@@ -300,6 +299,7 @@ mod tests {
         stored_value::StoredValue,
         sub_attribute::{SubAttributeElement, SubAttributeRecord},
     };
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_geometry::geometry::Geometry;
     use andromeda_ngsi_ld_number::{JsonNumber, JsonNumberError, declared_number::NonFinite};
     use andromeda_postgresql_stored_values::{
@@ -310,7 +310,7 @@ mod tests {
     };
     use cefact_units::UnitCode;
     use chrono::{TimeZone, Utc};
-    use serde_json::{json, value::to_raw_value};
+    use sonic_rs::json;
 
     /// A stored record of a Property element holding the number 1.
     fn number_record() -> SubAttributeRecord {
@@ -396,13 +396,11 @@ mod tests {
                 dataset_id: Some("urn:ngsi-ld:Dataset:a".parse().expect("a datasetId")),
                 attribute_kind: AttributeKind::GeoProperty,
                 value: StoredValue::Geometry {
-                    form: serde_json::from_value::<Geometry>(json!({"type": "Point", "coordinates": [13.5, 52.25, 34.0]}))
+                    form: sonic_rs::from_value::<Geometry>(&json!({"type": "Point", "coordinates": [13.5, 52.25, 34.0]}))
                         .expect("a point")
                         .into_parts()
                         .0,
-                    members: Some(StoredJson::new(
-                        to_raw_value(&json!({"https://ex.org/title": [{"@value": "x"}]})).expect("JSON"),
-                    )),
+                    members: Some(StoredJson::new(RawJson::of(&json!({"https://ex.org/title": [{"@value": "x"}]})).expect("JSON"))),
                 },
                 value_type_key: Some(EntityTypeNameKey::from(3)),
                 object_type_keys: vec![EntityTypeNameKey::from(4), EntityTypeNameKey::from(5)],
@@ -458,7 +456,7 @@ mod tests {
                     proof_purpose: "https://w3id.org/security#assertionMethod".parse().expect("a URI"),
                     proof_value: "z3XrH3".parse().expect("a signature"),
                     members: Some(StoredJson::new(
-                        to_raw_value(&json!({"https://w3id.org/security#nonce": [{"@value": "n"}]})).expect("JSON"),
+                        RawJson::of(&json!({"https://w3id.org/security#nonce": [{"@value": "n"}]})).expect("JSON"),
                     )),
                 })),
                 value_type_key: None,

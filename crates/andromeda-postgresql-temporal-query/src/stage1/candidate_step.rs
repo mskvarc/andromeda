@@ -388,7 +388,7 @@ mod tests {
             max_distance: None,
             min_distance: Some(PositiveDistance::from_str("10").expect("positive distance")),
         };
-        for compiled in [square_query(GeoRel::Disjoint), geo_query(far, &serde_json::json!([4.5, 52.5]))] {
+        for compiled in [square_query(GeoRel::Disjoint), geo_query(far, &sonic_rs::json!([4.5, 52.5]))] {
             let buckets = CandidateStep::chosen(&compiled, &names);
             assert!(matches!(buckets, Some(CandidateStep::GeometryBuckets(_))), "{buckets:?}");
             assert_eq!(buckets.map(|step| step.dense_walk()), Some(Some(EXCLUSION_DENSE_WALK)));

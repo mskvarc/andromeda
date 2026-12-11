@@ -30,7 +30,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, operation::selection::OverwritePolicy};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The branch every test writes.
 const LIVE: ContextTarget = ContextTarget::Live;
@@ -75,7 +75,7 @@ fn stamped_building(id: &Identifier) -> EntityState {
             "https://uri.etsi.org/ngsi-ld/modifiedAt": stamp
         }]
     }]);
-    EntityState::from_slice(&serde_json::to_vec(&stored).expect("the fixture is JSON")).expect("the fixture is a stored entity")
+    EntityState::from_slice(&sonic_rs::to_vec(&stored).expect("the fixture is JSON")).expect("the fixture is a stored entity")
 }
 
 /// A service whose store holds the Building `a` with a `seed` Property, and

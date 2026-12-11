@@ -340,7 +340,7 @@ mod tests {
     use andromeda_ngsi_ld_model::attribute::instance::{Attribute, AttributeValue};
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use chrono::Utc;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     /// A Vehicle with a `speed`.
@@ -353,7 +353,7 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 80}]
             }]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     /// Design 5.3: one change is rendered once per state, selection and
@@ -395,7 +395,12 @@ mod tests {
         let Attribute::Property(speed) = speed.as_ref() else {
             panic!("the speed is a Property: {speed:?}");
         };
-        pretty_assertions::assert_eq!(serde_json::to_value(&speed.value).expect("a written value"), json!(80));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&speed.value)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("a written value"),
+            json!(80)
+        );
 
         let identity_key = second_rendering.key(NotifiedSource::Notified, Selection::identity(), reading, SysAttrsInclusion::Strip);
         let identity = second_rendering.render(&identity_key, &state).await.expect("another selection's rendering");

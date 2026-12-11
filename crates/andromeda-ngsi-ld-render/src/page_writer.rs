@@ -1,15 +1,17 @@
 //! One collection written member by member, held to the page's byte bound.
 //!
 //! A page is written as the members arrive: the envelope opens, each member
-//! is serialised in turn, the envelope closes. Every byte goes through one
-//! [`CeilingWriter`], so the member that would take the page past its bound
-//! is refused before any later member is rendered. The bytes are those
-//! `serde_json` writes for the whole collection in one call: the envelope is
-//! spelled through the same [`CompactFormatter`] and every member through its
-//! own compact serialiser, which writes nested values identically.
+//! is serialised in turn, the envelope closes. Each of these pieces is
+//! rendered into one reused buffer and handed whole to one [`CeilingWriter`],
+//! so the member that would take the page past its bound is refused before
+//! any later member is rendered. The bytes are those the serialiser writes for
+//! the whole collection in one call: the envelope is the compact punctuation
+//! the serialiser writes around a sequence or a map, and every member is
+//! written by its own compact serialiser, which writes nested values
+//! identically.
 
 use crate::{
-    ceiling_writer::CeilingWriter,
+    ceiling_writer::{CeilingRefusal, CeilingWriter},
     entity_body::feature_collection::FEATURE_COLLECTION,
     error::{RenderError, RenderedShape},
     page_ceiling::{PageBound, PageTooLarge},
@@ -17,8 +19,7 @@ use crate::{
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::Serialize;
-use serde_json::ser::{CompactFormatter, Formatter};
-use std::io::{Result as IoResult, Write};
+use std::io::Write;
 
 /// The member of a `FeatureCollection` its Features are written in.
 const FEATURES: &str = "features";
@@ -48,11 +49,24 @@ enum EnvelopeClose {
     FeatureCollection,
 }
 
+impl EnvelopeClose {
+    /// The bytes that close the collection.
+    const fn bytes(self) -> &'static [u8] {
+        match self {
+            EnvelopeClose::Array => b"]",
+            EnvelopeClose::FeatureCollection => b"]}",
+        }
+    }
+}
+
 /// A collection being written into `W`.
 #[derive(Debug)]
 pub(crate) struct PageWriter<W> {
     /// The sink, counting every byte against the page's bound.
-    writer: CeilingWriter<W>,
+    sink: CeilingWriter<W>,
+    /// The piece being rendered before the sink takes it whole; emptied after
+    /// every piece, so it keeps the capacity of the largest member.
+    piece: Vec<u8>,
     /// What closes the collection.
     close: EnvelopeClose,
     /// The members the page holds.
@@ -70,7 +84,9 @@ impl<W: Write> PageWriter<W> {
     /// # Errors
     ///
     /// Returns [`RenderError::PageTooLarge`] when the envelope alone passes
-    /// the bound, and [`RenderError::Serialization`] when `writer` fails.
+    /// the bound, [`RenderError::Serialization`] when the envelope's
+    /// `@context` cannot be serialised and [`RenderError::Write`] when `writer`
+    /// fails.
     pub(crate) fn begin(
         writer: W,
         envelope: CollectionEnvelope<'_>,
@@ -79,7 +95,8 @@ impl<W: Write> PageWriter<W> {
         shape: RenderedShape,
     ) -> Result<PageWriter<W>, RenderError> {
         let mut page = PageWriter {
-            writer: CeilingWriter::new(writer, bound.limit()),
+            sink: CeilingWriter::new(writer, bound.limit()),
+            piece: Vec::new(),
             close: match envelope {
                 CollectionEnvelope::Array => EnvelopeClose::Array,
                 CollectionEnvelope::FeatureCollection { .. } => EnvelopeClose::FeatureCollection,
@@ -88,8 +105,8 @@ impl<W: Write> PageWriter<W> {
             written: 0,
             shape,
         };
-        let opened = open_envelope(&mut page.writer, envelope);
-        page.settle(opened)?;
+        open_envelope(&mut page.piece, envelope).map_err(|source| RenderError::serialization(shape, source))?;
+        page.hand_over()?;
         Ok(page)
     }
 
@@ -98,16 +115,17 @@ impl<W: Write> PageWriter<W> {
     /// # Errors
     ///
     /// Returns [`RenderError::PageTooLarge`] when the member takes the page
-    /// past its bound, and [`RenderError::Serialization`] when it cannot be
-    /// serialised.
+    /// past its bound, [`RenderError::Serialization`] when it cannot be
+    /// serialised and [`RenderError::Write`] when the sink fails.
     pub(crate) fn member<T: Serialize>(&mut self, member: &T) -> Result<(), RenderError> {
-        let first = self.written == 0;
-        let written = CompactFormatter
-            .begin_array_value(&mut self.writer, first)
-            .map_err(serde_json::Error::io)
-            .and_then(|()| serde_json::to_writer(&mut self.writer, member))
-            .and_then(|()| CompactFormatter.end_array_value(&mut self.writer).map_err(serde_json::Error::io));
-        self.settle(written)?;
+        if self.written > 0 {
+            self.piece.push(b',');
+        }
+        if let Err(source) = sonic_rs::to_writer(&mut self.piece, member) {
+            self.piece.clear();
+            return Err(RenderError::serialization(self.shape, source));
+        }
+        self.hand_over()?;
         self.written += 1;
         Ok(())
     }
@@ -117,69 +135,58 @@ impl<W: Write> PageWriter<W> {
     /// # Errors
     ///
     /// Returns [`RenderError::PageTooLarge`] when the closing bytes take the
-    /// page past its bound, and [`RenderError::Serialization`] when `writer`
-    /// fails.
+    /// page past its bound, and [`RenderError::Write`] when the sink fails.
     pub(crate) fn finish(mut self) -> Result<W, RenderError> {
-        let closed = close_envelope(&mut self.writer, self.close).map_err(serde_json::Error::io);
-        self.settle(closed)?;
-        Ok(self.writer.into_inner())
+        self.piece.extend_from_slice(self.close.bytes());
+        self.hand_over()?;
+        Ok(self.sink.into_inner())
     }
 
-    /// The outcome of one write: a refusal of the bound when the sink refused
-    /// it, the serialisation failure otherwise.
-    fn settle(&self, outcome: Result<(), serde_json::Error>) -> Result<(), RenderError> {
-        outcome.map_err(|error| match self.writer.refused_at() {
-            Some(reached) => RenderError::PageTooLarge(PageTooLarge {
+    /// Hand the rendered piece to the sink whole: a refusal of the bound when
+    /// it passes the bound, the sink's failure when the sink fails.
+    fn hand_over(&mut self) -> Result<(), RenderError> {
+        let handed = self.sink.admit(&self.piece);
+        self.piece.clear();
+        handed.map_err(|refusal| match refusal {
+            CeilingRefusal::Reached(reached) => RenderError::PageTooLarge(PageTooLarge {
                 reached,
                 written: self.written,
                 members: self.members,
-                ceiling: self.writer.limit(),
+                ceiling: self.sink.limit(),
             }),
-            None => RenderError::serialization(self.shape, error),
+            CeilingRefusal::Write(source) => RenderError::write(self.shape, source),
         })
     }
 }
 
-/// Write the bytes that open `envelope`.
-fn open_envelope<W: Write>(writer: &mut W, envelope: CollectionEnvelope<'_>) -> Result<(), serde_json::Error> {
-    match envelope {
-        CollectionEnvelope::Array => CompactFormatter.begin_array(writer).map_err(serde_json::Error::io),
-        CollectionEnvelope::FeatureCollection { context } => {
-            CompactFormatter.begin_object(writer).map_err(serde_json::Error::io)?;
-            let mut first = true;
-            if let Some(context) = context {
-                object_member(writer, first, keyword::CONTEXT, context)?;
-                first = false;
-            }
-            object_member(writer, first, TYPE, FEATURE_COLLECTION)?;
-            object_key(writer, false, FEATURES)?;
-            CompactFormatter.begin_array(writer).map_err(serde_json::Error::io)
+/// Write the bytes that open `envelope` into `piece`.
+fn open_envelope(piece: &mut Vec<u8>, envelope: CollectionEnvelope<'_>) -> Result<(), sonic_rs::Error> {
+    if let CollectionEnvelope::FeatureCollection { context } = envelope {
+        piece.push(b'{');
+        if let Some(context) = context {
+            object_member(piece, keyword::CONTEXT, context)?;
+            piece.push(b',');
         }
+        object_member(piece, TYPE, FEATURE_COLLECTION)?;
+        piece.push(b',');
+        object_key(piece, FEATURES)?;
     }
+    piece.push(b'[');
+    Ok(())
 }
 
-/// Write the bytes that close a collection opened as `close` says.
-fn close_envelope<W: Write>(writer: &mut W, close: EnvelopeClose) -> IoResult<()> {
-    CompactFormatter.end_array(writer)?;
-    match close {
-        EnvelopeClose::Array => Ok(()),
-        EnvelopeClose::FeatureCollection => CompactFormatter.end_object(writer),
-    }
+/// Write one member of an object into `piece`: its key, then `value`.
+fn object_member<T: Serialize + ?Sized>(piece: &mut Vec<u8>, key: &str, value: &T) -> Result<(), sonic_rs::Error> {
+    object_key(piece, key)?;
+    sonic_rs::to_writer(&mut *piece, value)
 }
 
-/// Write one member of an object: its key, then `value`.
-fn object_member<W: Write, T: Serialize + ?Sized>(writer: &mut W, first: bool, key: &str, value: &T) -> Result<(), serde_json::Error> {
-    object_key(writer, first, key)?;
-    serde_json::to_writer(&mut *writer, value)?;
-    CompactFormatter.end_object_value(writer).map_err(serde_json::Error::io)
-}
-
-/// Write the key of an object member and the separator its value follows.
-fn object_key<W: Write>(writer: &mut W, first: bool, key: &str) -> Result<(), serde_json::Error> {
-    CompactFormatter.begin_object_key(writer, first).map_err(serde_json::Error::io)?;
-    serde_json::to_writer(&mut *writer, key)?;
-    CompactFormatter.end_object_key(writer).map_err(serde_json::Error::io)?;
-    CompactFormatter.begin_object_value(writer).map_err(serde_json::Error::io)
+/// Write the key of an object member and the separator its value follows into
+/// `piece`.
+fn object_key(piece: &mut Vec<u8>, key: &str) -> Result<(), sonic_rs::Error> {
+    sonic_rs::to_writer(&mut *piece, key)?;
+    piece.push(b':');
+    Ok(())
 }
 
 #[cfg(test)]
@@ -196,7 +203,7 @@ mod tests {
     use andromeda_ngsi_ld_model::entity::Entity;
     use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
     use serde::Serialize;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A member serialised as an object of one string.
     #[derive(Serialize)]
@@ -205,7 +212,7 @@ mod tests {
     }
 
     fn located_building(id: &str) -> Entity {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": id,
             "type": "Building",
             "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [4, 52]}}
@@ -230,7 +237,7 @@ mod tests {
         let members = members();
         pretty_assertions::assert_eq!(
             written(CollectionEnvelope::Array, &members),
-            serde_json::to_string(&members).expect("a whole collection")
+            sonic_rs::to_string(&members).expect("a whole collection")
         );
     }
 
@@ -262,7 +269,7 @@ mod tests {
             let paged = String::from_utf8(page.finish().expect("a closed page")).expect("UTF-8 JSON");
             pretty_assertions::assert_eq!(
                 paged,
-                serde_json::to_string(&FeatureCollection { features, context }).expect("a whole collection")
+                sonic_rs::to_string(&FeatureCollection { features, context }).expect("a whole collection")
             );
         }
     }
@@ -277,8 +284,8 @@ mod tests {
     }
 
     /// Each member serialises to the 10 bytes `"abcdefgh"`: `[` and two
-    /// members with their separator are 22 bytes, and the third member's
-    /// separator and opening quote fit 25 while its contents do not.
+    /// members with their separator are 22 bytes, and the third member with
+    /// its separator takes the page to 33, past the ceiling of 25.
     #[test]
     fn the_member_that_passes_the_ceiling_is_refused_naming_what_was_written() {
         let ceiling = PageBound::Ceiling(PageByteCeiling::new(25));
@@ -289,14 +296,13 @@ mod tests {
         let Err(RenderError::PageTooLarge(refusal)) = refused else {
             panic!("the third member passes the ceiling: {refused:?}");
         };
-        pretty_assertions::assert_eq!((refusal.written, refusal.members, refusal.ceiling), (2, 5, 25));
-        assert!(refusal.reached > 25 && refusal.reached <= 33, "{refusal:?}");
-        assert!(page.writer.into_inner().len() <= 25);
+        pretty_assertions::assert_eq!((refusal.written, refusal.members, refusal.ceiling, refusal.reached), (2, 5, 25, 33));
+        pretty_assertions::assert_eq!(page.sink.into_inner().len(), 22);
     }
 
     #[test]
     fn a_page_exactly_at_the_ceiling_is_served_and_one_byte_over_is_refused() {
-        let body = serde_json::to_string(&members()).expect("a whole collection");
+        let body = sonic_rs::to_string(&members()).expect("a whole collection");
         let length = body.len();
         let fits = |bytes: usize| -> Result<Vec<u8>, RenderError> {
             let members = members();

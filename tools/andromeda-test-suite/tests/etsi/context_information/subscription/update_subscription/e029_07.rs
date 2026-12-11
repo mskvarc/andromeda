@@ -5,7 +5,7 @@ use crate::{batch_operations::expect_batch_done, entity_operations::ld_json_body
 use andromeda_test_suite::{broker, namespace::Namespace, notification_sink::NotificationSink, teardown::AnyAnswer, vocabulary::Vocabulary, wire::json_body};
 use googletest::prelude::*;
 use ngsi_ld::subscription::{Activation, SubscriptionFragment, SubscriptionId};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can update a subscription: If isActive is equal to true and expiresAt is not present, then
 /// status shall be updated to "active", if and only if, the previous value of status was different than "expired"

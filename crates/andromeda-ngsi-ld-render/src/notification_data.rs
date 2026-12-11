@@ -24,9 +24,8 @@ use crate::{
     notification_entity::NotificationEntity,
 };
 use andromeda_http_headers::media_type::ResponseMediaType;
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_ngsi_ld_model::notification::NotificationData;
-use serde_json::value::to_raw_value;
 
 /// How a notification's `data` is written for its endpoint.
 #[derive(Debug, Clone, Copy)]
@@ -56,7 +55,7 @@ pub fn notification_data(entities: &[NotificationEntity<'_>], shape: DataShape<'
     let written = match shape.media_type {
         ResponseMediaType::Json | ResponseMediaType::JsonLd => {
             let entities: Vec<TypedEntity<'_>> = entities.iter().map(|entity| entity.typed(None)).collect();
-            to_raw_value(&EntityCollection {
+            RawJson::of(&EntityCollection {
                 entities: &entities,
                 context: shape.context,
             })
@@ -67,7 +66,7 @@ pub fn notification_data(entities: &[NotificationEntity<'_>], shape: DataShape<'
             .map(|entity| FeatureBody::new(&entity.typed(None), shape.selection, None))
             .collect::<Result<Vec<_>, _>>()
             .and_then(|features| {
-                to_raw_value(&FeatureCollection {
+                RawJson::of(&FeatureCollection {
                     features,
                     context: shape.context,
                 })
@@ -97,11 +96,11 @@ mod tests {
     use andromeda_ngsi_ld_model::entity::Entity;
     use andromeda_ngsi_ld_query::projection::attribute_iri_index::AttributeIriIndex;
     use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
     use std::{num::NonZeroU32, thread};
 
     fn located_building(id: &str) -> Entity {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": id,
             "type": "Building",
             "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [4, 52]}}
@@ -116,7 +115,7 @@ mod tests {
     /// The `data` two Buildings are written into for `media_type`, carrying
     /// `context` when the body does.
     fn written(media_type: ResponseMediaType, context: Option<&JsonLiteral>) -> Value {
-        serde_json::from_str(&written_text(media_type, context)).expect("the written data is JSON")
+        sonic_rs::from_str(&written_text(media_type, context)).expect("the written data is JSON")
     }
 
     /// The raw `data` text `written` parses.
@@ -169,7 +168,7 @@ mod tests {
     fn a_json_ld_notification_writes_the_context_on_every_entity() {
         let context = context();
         let data = written(ResponseMediaType::JsonLd, Some(&context));
-        let expected: Value = serde_json::from_str(context.text()).expect("the context is JSON");
+        let expected: Value = sonic_rs::from_str(context.text()).expect("the context is JSON");
         for entity in data.as_array().expect("an Entity array") {
             pretty_assertions::assert_eq!(entity["@context"], expected, "{entity}");
         }
@@ -183,7 +182,7 @@ mod tests {
         let context = context();
         let data = written(ResponseMediaType::GeoJson, Some(&context));
         pretty_assertions::assert_eq!(data["type"], json!("FeatureCollection"));
-        pretty_assertions::assert_eq!(data["@context"], serde_json::from_str::<Value>(context.text()).expect("the context is JSON"));
+        pretty_assertions::assert_eq!(data["@context"], sonic_rs::from_str::<Value>(context.text()).expect("the context is JSON"));
         let features = data["features"].as_array().expect("features");
         pretty_assertions::assert_eq!(features.len(), 2);
         for feature in features {
@@ -221,7 +220,7 @@ mod tests {
 
     /// The `index`th entity of the chain, naming the next one through `next`.
     fn link(index: u32) -> Entity {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": format!("urn:ngsi-ld:Link:{index}"),
             "type": "Link",
             "next": {"type": "Relationship", "object": format!("urn:ngsi-ld:Link:{}", index + 1)}

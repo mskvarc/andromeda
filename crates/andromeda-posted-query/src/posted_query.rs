@@ -63,7 +63,7 @@ impl PostedQuery {
     /// JSON.
     pub fn new(kind: PostedQueryKind, query: Query, context: RequestContext) -> Result<PostedQuery, PostedQueryError> {
         let context = ContextSpec::from_request(context);
-        let document = serde_json::to_vec(&query).map_err(PostedQueryError::Unencodable)?;
+        let document = sonic_rs::to_vec(&query).map_err(PostedQueryError::Unencodable)?;
         let api: &'static str = kind.into();
         let digest = QueryDigest::of_parts([api.as_bytes(), document.as_slice(), written_context_key(&context).as_bytes()]);
         Ok(PostedQuery { digest, kind, query, context })
@@ -139,7 +139,7 @@ mod tests {
         r#"{"type":"Query","entities":[{"idPattern":"urn:ngsi-ld:A:.*","type":"Vehicle"},{"idPattern":"urn:ngsi-ld:B:.*","type":"Vehicle"}],"q":"speed>10"}"#;
 
     fn query(text: &str) -> Query {
-        serde_json::from_str(text).expect("a clause 5.2.23 Query")
+        sonic_rs::from_str(text).expect("a clause 5.2.23 Query")
     }
 
     fn link(url: &str) -> RequestContext {
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn a_query_read_back_from_its_json_is_named_as_the_one_posted() {
         let named = posted(PostedQueryKind::Temporal, UNION, link("https://example.com/a.jsonld"));
-        let stored = serde_json::to_string(named.query()).expect("serialises");
+        let stored = sonic_rs::to_string(named.query()).expect("serialises");
         assert_eq!(posted(PostedQueryKind::Temporal, &stored, link("https://example.com/a.jsonld")), named);
     }
 

@@ -13,7 +13,7 @@ use ngsi_ld::{
     model::NgsiLdMediaType,
     query::{q::Query, temporal_query},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Pins: Query Temporal Evolution of Entities with format=temporalValues answers the speed evolution of B9211 as
 /// value and time pairs as C.5.6 prints them
@@ -41,7 +41,7 @@ async fn c_5_6_0001_the_temporal_values_of_the_speed_evolution() -> Result<()> {
     )?;
     let values: Vec<Value> = SPEEDS.iter().map(|(value, at)| json!([value, at])).collect();
     expect_flat(
-        body,
+        &body,
         vec![json!({
             "id": id.to_string(),
             "type": namespace.suffixed("Vehicle"),

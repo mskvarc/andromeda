@@ -40,6 +40,7 @@ pub mod ignored_member;
 pub mod jsonld_context;
 pub mod key_value_pair;
 pub mod lifetime_expiry;
+mod ngsi_ld_null_spotting;
 pub mod node_refusal;
 pub mod notification;
 pub mod notification_header_field;

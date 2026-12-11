@@ -20,5 +20,5 @@ pub const fn refused_stored_entity() -> CompactionError {
 /// processor, the failure its serialisation reports.
 #[must_use]
 pub fn unencodable_stored_entity() -> CompactionError {
-    CompactionError::Encode(serde_json::Error::custom("the stored entity could not be serialised"))
+    CompactionError::Encode(sonic_rs::Error::custom("the stored entity could not be serialised"))
 }

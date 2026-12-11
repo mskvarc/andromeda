@@ -10,7 +10,7 @@ use crate::{
 use andromeda_test_suite::{broker, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::{http::operation::InlineJoin, model::NgsiLdMediaType, query::language_filter};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Retrieve Entity with format=simplified answers the Vehicle in the simplified representation as C.2.2
 /// prints it
@@ -87,7 +87,7 @@ async fn c_2_2_0011_the_simplified_vehicle_with_flattened_linked_entities() -> R
             .await,
     )?;
     expect_flat(
-        body,
+        &body,
         flattened(&namespace, simplified_vehicle(&namespace), simplified_parking(&namespace), bare_named),
     )?;
     served.stop();

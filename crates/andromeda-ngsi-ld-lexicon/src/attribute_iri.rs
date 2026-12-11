@@ -153,29 +153,29 @@ mod tests {
     #[test]
     fn an_attribute_iri_round_trips_as_a_json_string() {
         let iri: AttributeIri = "https://example.com/a".parse().expect("absolute IRI");
-        let json = serde_json::to_value(&iri).expect("serialises");
-        pretty_assertions::assert_eq!(json, serde_json::json!("https://example.com/a"));
-        pretty_assertions::assert_eq!(serde_json::from_value::<AttributeIri>(json).expect("deserialises"), iri);
+        let json = sonic_rs::to_value(&iri).expect("serialises");
+        pretty_assertions::assert_eq!(json, sonic_rs::json!("https://example.com/a"));
+        pretty_assertions::assert_eq!(sonic_rs::from_value::<AttributeIri>(&json).expect("deserialises"), iri);
     }
 
     #[test]
     fn an_attribute_iri_refuses_a_bare_term_when_deserialising() {
-        assert!(serde_json::from_value::<AttributeIri>(serde_json::json!("temperature")).is_err());
+        assert!(sonic_rs::from_value::<AttributeIri>(&sonic_rs::json!("temperature")).is_err());
     }
 
     #[test]
     fn an_attribute_iri_round_trips_as_a_json_object_key() {
         let mut map: IndexMap<AttributeIri, u8> = IndexMap::new();
         map.insert("https://example.com/a".parse().expect("absolute IRI"), 25);
-        let json = serde_json::to_value(&map).expect("serialises");
-        pretty_assertions::assert_eq!(json, serde_json::json!({"https://example.com/a": 25}));
-        let decoded: IndexMap<AttributeIri, u8> = serde_json::from_value(json).expect("deserialises");
+        let json = sonic_rs::to_value(&map).expect("serialises");
+        pretty_assertions::assert_eq!(json, sonic_rs::json!({"https://example.com/a": 25}));
+        let decoded: IndexMap<AttributeIri, u8> = sonic_rs::from_value(&json).expect("deserialises");
         pretty_assertions::assert_eq!(decoded.get("https://example.com/a"), Some(&25));
     }
 
     #[test]
     fn a_bare_term_key_fails_to_deserialize_as_an_attribute_iri_map() {
-        assert!(serde_json::from_value::<IndexMap<AttributeIri, u8>>(serde_json::json!({"temperature": 1})).is_err());
+        assert!(sonic_rs::from_value::<IndexMap<AttributeIri, u8>>(&sonic_rs::json!({"temperature": 1})).is_err());
     }
 
     name_length_tests!(AttributeIri);

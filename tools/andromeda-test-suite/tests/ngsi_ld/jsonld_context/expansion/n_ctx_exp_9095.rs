@@ -6,7 +6,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
 };
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Create Entity with the value of a Property written as `[1, 2]` and as `["a", "b"]` under a term for `hasValue`
 /// with the container `@list`, under a body @context and under a Link header naming a stored @context, answers 201, and

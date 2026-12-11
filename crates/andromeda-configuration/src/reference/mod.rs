@@ -22,7 +22,7 @@ mod checked_in_tests;
 #[cfg(test)]
 mod tests;
 
-use serde_json::Error as JsonError;
+use sonic_rs::Error as JsonError;
 use thiserror::Error;
 use toml::{de::Error as TomlReadError, ser::Error as TomlWriteError};
 use toml_edit::TomlError;
@@ -31,7 +31,7 @@ use toml_edit::TomlError;
 #[derive(Debug, Error)]
 pub enum ReferenceError {
     /// The schema could not be written as JSON, or read back.
-    #[error("the configuration schema could not be written: {0}")]
+    #[error("the configuration schema could not be written as JSON or read back")]
     Schema(#[from] JsonError),
     /// An example value did not read as its key's type.
     #[error("an example value of the configuration does not read: {0}")]

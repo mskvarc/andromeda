@@ -16,18 +16,20 @@ use crate::{
     refusal::EntityRefusal,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 const NGSI_LD: &str = "https://uri.etsi.org/ngsi-ld/";
 const SECURITY: &str = "https://w3id.org/security#";
 const ADDRESS: &str = "https://example.org/address";
 
-fn ngsi(term: &str) -> String {
-    format!("{NGSI_LD}{term}")
+/// Leaked, so a `json!` key borrows it for the whole test.
+fn ngsi(term: &str) -> &'static str {
+    format!("{NGSI_LD}{term}").leak()
 }
 
-fn security(term: &str) -> String {
-    format!("{SECURITY}{term}")
+/// Leaked, so a `json!` key borrows it for the whole test.
+fn security(term: &str) -> &'static str {
+    format!("{SECURITY}{term}").leak()
 }
 
 fn name(raw: &str) -> AttributeName {
@@ -51,7 +53,7 @@ fn proof() -> Value {
 fn seal_of(family: &str, value: &Value, seals: &Value) -> Value {
     let mut instance = json!({"@type": [ngsi(family)], ngsi("hasValue"): [value]});
     if let (Some(instance), Some(seals)) = (instance.as_object_mut(), seals.as_object()) {
-        instance.extend(seals.iter().map(|(key, value)| (key.clone(), value.clone())));
+        instance.extend(seals.iter());
     }
     instance
 }
@@ -84,7 +86,7 @@ fn held_seal(state: &EntityState) -> &Instance {
         .attributes()
         .get(ADDRESS)
         .and_then(|instances| instances.get(None))
-        .and_then(|address| address.sub_attributes().get(&ngsi("ngsildproof")))
+        .and_then(|address| address.sub_attributes().get(ngsi("ngsildproof")))
         .and_then(|instances| instances.get(None))
         .expect("the seal")
 }
@@ -169,8 +171,8 @@ fn a_merged_proof_value_keeps_the_rest_of_the_seal() {
     let state = sealed_store(&seal_of("Property", &proof(), &both_seals())).expect("a sealed Store");
     let mut held = held_seal(&state).clone();
     let fragment = json!({ngsi("hasValue"): [{security("proofValue"): [{"@type": security("multibase"), "@value": "zNew"}]}]});
-    let written = InstanceDocument::from_slice(&name(&ngsi("ngsildproof")), fragment.to_string().as_bytes()).expect("a fragment");
-    patch_instance(&name(&ngsi("ngsildproof")), &mut held, &written, InstancePatchDepth::DeepMerge, None).expect("the merge lands");
+    let written = InstanceDocument::from_slice(&name(ngsi("ngsildproof")), fragment.to_string().as_bytes()).expect("a fragment");
+    patch_instance(&name(ngsi("ngsildproof")), &mut held, &written, InstancePatchDepth::DeepMerge, None).expect("the merge lands");
     let seal = typed(&held);
     pretty_assertions::assert_eq!(seal.proof().proof_value().as_str(), "zNew");
     pretty_assertions::assert_eq!(seal.proof().cryptosuite().as_str(), "eddsa-rdfc-2022");
@@ -184,8 +186,8 @@ fn a_partial_update_to_an_incomplete_proof_is_refused() {
     let state = sealed_store(&seal_of("Property", &proof(), &both_seals())).expect("a sealed Store");
     let mut held = held_seal(&state).clone();
     let fragment = json!({ngsi("hasValue"): [{security("proofValue"): [{"@type": security("multibase"), "@value": "zNew"}]}]});
-    let written = InstanceDocument::from_slice(&name(&ngsi("ngsildproof")), fragment.to_string().as_bytes()).expect("a fragment");
-    let refused = patch_instance(&name(&ngsi("ngsildproof")), &mut held, &written, InstancePatchDepth::PartialUpdate, None);
+    let written = InstanceDocument::from_slice(&name(ngsi("ngsildproof")), fragment.to_string().as_bytes()).expect("a fragment");
+    let refused = patch_instance(&name(ngsi("ngsildproof")), &mut held, &written, InstancePatchDepth::PartialUpdate, None);
     let Err(MutationError::Refused(refusal)) = refused else {
         panic!("a refused partial update expected, got {refused:?}");
     };
@@ -199,8 +201,8 @@ fn a_written_seal_replaces_the_held_one() {
     let state = sealed_store(&seal_of("Property", &proof(), &both_seals())).expect("a sealed Store");
     let mut held = held_seal(&state).clone();
     let fragment = json!({ngsi("entityIdSealed"): [{"@value": "urn:ngsi-ld:Store:003"}]});
-    let written = InstanceDocument::from_slice(&name(&ngsi("ngsildproof")), fragment.to_string().as_bytes()).expect("a fragment");
-    patch_instance(&name(&ngsi("ngsildproof")), &mut held, &written, InstancePatchDepth::DeepMerge, None).expect("the merge lands");
+    let written = InstanceDocument::from_slice(&name(ngsi("ngsildproof")), fragment.to_string().as_bytes()).expect("a fragment");
+    patch_instance(&name(ngsi("ngsildproof")), &mut held, &written, InstancePatchDepth::DeepMerge, None).expect("the merge lands");
     let seal = typed(&held);
     pretty_assertions::assert_eq!(seal.seals().entity_id().as_str(), "urn:ngsi-ld:Store:003");
     pretty_assertions::assert_eq!(seal.seals().entity_types().as_slice()[0].as_str(), "https://example.org/Store");

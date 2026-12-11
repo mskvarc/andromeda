@@ -281,11 +281,11 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     fn registration() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",
@@ -298,10 +298,10 @@ mod tests {
 
     /// What one source answering `body` under `naming` contributes, read into
     /// the model.
-    async fn answered(body: &str, naming: ContextSpec) -> ForwardedEntities {
+    async fn answered<B: AsRef<[u8]> + Sync + ?Sized>(body: &B, naming: ContextSpec) -> ForwardedEntities {
         let registration = registration();
         let outcome = ForwardGetOutcome::Success(ForwardedResponse {
-            body: Arc::from(body.as_bytes()),
+            body: Arc::from(body.as_ref()),
             naming: Box::new(naming),
             warnings: Vec::new(),
             entity_map: None,
@@ -406,6 +406,24 @@ mod tests {
             "{:?}",
             answer.warnings
         );
+    }
+
+    /// RFC 8259 section 8.1: JSON text is UTF-8, so a body holding a string of
+    /// other bytes is no entity document, a warning like any other.
+    #[tokio::test]
+    async fn a_payload_that_is_not_utf_8_is_a_warning() {
+        for body in [
+            &b"{\"a\":\"\xff\xfe\"}"[..],
+            &b"[{\"id\":\"urn:ngsi-ld:Vehicle:1\",\"type\":\"Vehicle\",\"name\":{\"type\":\"Property\",\"value\":\"\xff\xfe\"}}]"[..],
+        ] {
+            let answer = answered(body, ContextSpec::core_only()).await;
+            pretty_assertions::assert_eq!(answer.entities.len(), 0);
+            assert!(
+                matches!(answer.warnings.as_slice(), [warning] if warning.code() == WarnCode::RevalidationFailed),
+                "{:?}",
+                answer.warnings
+            );
+        }
     }
 
     /// Clause 5.7.2.4: an expired entity is discarded, one still valid kept.

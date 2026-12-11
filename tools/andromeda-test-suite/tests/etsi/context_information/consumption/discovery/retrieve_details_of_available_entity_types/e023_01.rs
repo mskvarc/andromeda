@@ -13,7 +13,7 @@ use andromeda_test_suite::{
 };
 use googletest::prelude::*;
 use http::StatusCode;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 9] = [

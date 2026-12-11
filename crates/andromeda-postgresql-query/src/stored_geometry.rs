@@ -230,7 +230,7 @@ mod tests {
     use std::{iter, str::FromStr};
 
     fn point(longitude: f64, latitude: f64) -> Geometry {
-        serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses")
+        sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [longitude, latitude] })).expect("point parses")
     }
 
     fn inline(geometry: &Geometry) -> GeoReference<'_> {
@@ -320,7 +320,7 @@ mod tests {
     /// sixteenth, so the strips around it end at 0.0625 and 0.9375.
     #[test]
     fn a_disjoint_box_test_ors_four_strips() {
-        let square = geometry(serde_json::json!({
+        let square = geometry(&sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]]
         }));
@@ -356,8 +356,8 @@ mod tests {
         assert_eq!(doubles(&statement), rects.concat());
     }
 
-    fn geometry(value: serde_json::Value) -> Geometry {
-        serde_json::from_value::<Geometry>(value).expect("geometry parses")
+    fn geometry(value: &sonic_rs::Value) -> Geometry {
+        sonic_rs::from_value::<Geometry>(value).expect("geometry parses")
     }
 
     /// The doubles `statement` binds, in order.
@@ -384,7 +384,7 @@ mod tests {
     /// A line along the diagonal is covered by 32 boxes along it, each tested.
     #[test]
     fn a_box_test_of_a_diagonal_line_ors_its_cover() {
-        let diagonal = geometry(serde_json::json!({ "type": "LineString", "coordinates": [[0.0, 0.0], [0.1, 0.1]] }));
+        let diagonal = geometry(&sonic_rs::json!({ "type": "LineString", "coordinates": [[0.0, 0.0], [0.1, 0.1]] }));
         let statement = render(box_test(&GeoRel::Intersects, &inline(&diagonal), &instance().indexed_box(), BoxIndexing::Indexed).expect("a box"));
         let rects = rects_of(&GeoRel::Intersects, &diagonal);
         assert_eq!(rects.len(), 32);
@@ -397,7 +397,7 @@ mod tests {
     /// to four terms, the next power of two.
     #[test]
     fn a_box_test_of_three_rects_pads_to_four() {
-        let parts = geometry(serde_json::json!({
+        let parts = geometry(&sonic_rs::json!({
             "type": "MultiPolygon",
             "coordinates": [
                 [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]],
@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn a_reference_with_no_coordinates_admits_no_geometry() {
-        let empty = geometry(serde_json::json!({ "type": "MultiPoint", "coordinates": [] }));
+        let empty = geometry(&sonic_rs::json!({ "type": "MultiPoint", "coordinates": [] }));
         assert_statement_snapshot!(
             "stored-geometry-a-reference-with-no-coordinates-admits-no-geometry",
             render(box_test(&GeoRel::Within, &inline(&empty), &instance().indexed_box(), BoxIndexing::Indexed).expect("a box"))
@@ -562,7 +562,7 @@ mod tests {
     /// reach no further south than -70.
     #[test]
     fn the_boxes_around_a_self_crossing_reference_cover_the_arcs_of_its_repair() {
-        let bowtie = serde_json::from_value::<Geometry>(serde_json::json!({
+        let bowtie = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[-170.0, -50.0], [170.0, -70.0], [170.0, -50.0], [-170.0, -70.0], [-170.0, -50.0]]]
         }))

@@ -283,20 +283,20 @@ impl IntoIterator for RelationshipObjectList {
 mod tests {
     use crate::attribute::object_list::{EntryKey, NormalizedObjectList, ObjectListEntryRefusal, RelationshipObjectList};
     use andromeda_ngsi_ld_lexicon::uri::Uri;
+    use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
     use andromeda_ngsi_ld_query::defined_token::WrittenWord;
-    use andromeda_ngsi_ld_representation::decode_message::DecodeMessage;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::str::FromStr;
 
     /// The refusal of `written` read as an `objectList`.
     fn refusal(written: &str) -> String {
-        serde_json::from_str::<RelationshipObjectList>(written).expect_err(written).to_string()
+        sonic_rs::from_str::<RelationshipObjectList>(written).expect_err(written).to_string()
     }
 
     /// The refusal of `written` read as an `objectList`, without the place the
     /// reader stopped at: an entry refusal travels as the reader's own error.
     fn entry_refusal(written: &str) -> String {
-        DecodeMessage(&serde_json::from_str::<RelationshipObjectList>(written).expect_err(written)).to_string()
+        JsonErrorText::without_position(&sonic_rs::from_str::<RelationshipObjectList>(written).expect_err(written)).to_string()
     }
 
     /// The word `word`, as a client wrote it.
@@ -305,8 +305,10 @@ mod tests {
     }
 
     /// The normalized representation of `targets`, as JSON.
-    fn normalized(targets: &[&str]) -> serde_json::Value {
-        serde_json::to_value(NormalizedObjectList::new(targets)).expect("serialises")
+    fn normalized(targets: &[&str]) -> sonic_rs::Value {
+        sonic_rs::to_string(&NormalizedObjectList::new(targets))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises")
     }
 
     /// Clause 4.5.22.2: "An array consisting of a single NGSI-LD Null … can be
@@ -326,7 +328,12 @@ mod tests {
         );
 
         let deleted = RelationshipObjectList(vec![Uri::from_str("urn:ngsi-ld:null").expect("the NGSI-LD Null is a URN")]);
-        pretty_assertions::assert_eq!(serde_json::to_value(&deleted).expect("serialises"), json!(["urn:ngsi-ld:null"]));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&deleted)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!(["urn:ngsi-ld:null"])
+        );
     }
 
     /// The deletion encoding is the array of exactly one NGSI-LD Null, so a list
@@ -339,7 +346,9 @@ mod tests {
             Uri::from_str("urn:ngsi-ld:Entity:1").expect("uri"),
         ]);
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&mixed).expect("serialises"),
+            sonic_rs::to_string(&mixed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
             json!([{"object": "urn:ngsi-ld:null"}, {"object": "urn:ngsi-ld:Entity:1"}])
         );
     }
@@ -358,7 +367,7 @@ mod tests {
 
     #[test]
     fn relationship_object_list_deserializes_string_entries() {
-        let value: RelationshipObjectList = serde_json::from_value(serde_json::json!(["urn:ngsi-ld:Entity:1"])).expect("objectList");
+        let value: RelationshipObjectList = sonic_rs::from_value(&sonic_rs::json!(["urn:ngsi-ld:Entity:1"])).expect("objectList");
         pretty_assertions::assert_eq!(value.0.len(), 1);
     }
 
@@ -385,13 +394,13 @@ mod tests {
             ("o", EntryKey::Unknown(word("o"))),
             ("@type", EntryKey::Unknown(word("type"))),
         ] {
-            pretty_assertions::assert_eq!(serde_json::from_value::<EntryKey>(json!(name)).ok(), Some(key), "{name}");
+            pretty_assertions::assert_eq!(sonic_rs::from_value::<EntryKey>(&json!(name)).ok(), Some(key), "{name}");
         }
     }
 
     #[test]
     fn relationship_object_list_deserializes_object_entries() {
-        let value: RelationshipObjectList = serde_json::from_value(serde_json::json!([{ "object": "urn:ngsi-ld:Entity:1" }])).expect("objectList");
+        let value: RelationshipObjectList = sonic_rs::from_value(&sonic_rs::json!([{ "object": "urn:ngsi-ld:Entity:1" }])).expect("objectList");
         pretty_assertions::assert_eq!(value.0.len(), 1);
     }
 
@@ -408,8 +417,10 @@ mod tests {
             Uri::from_str("urn:ngsi-ld:Entity:2").expect("uri b"),
         ]);
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&list).expect("serialises"),
-            serde_json::json!([{"object": "urn:ngsi-ld:Entity:1"}, {"object": "urn:ngsi-ld:Entity:2"}])
+            sonic_rs::to_string(&list)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            sonic_rs::json!([{"object": "urn:ngsi-ld:Entity:1"}, {"object": "urn:ngsi-ld:Entity:2"}])
         );
     }
 
@@ -418,13 +429,15 @@ mod tests {
     #[test]
     fn both_written_representations_serialise_back_to_the_normalized_one() {
         let concise: RelationshipObjectList =
-            serde_json::from_value(serde_json::json!(["urn:ngsi-ld:Entity:1", "urn:ngsi-ld:Entity:2"])).expect("concise objectList");
+            sonic_rs::from_value(&sonic_rs::json!(["urn:ngsi-ld:Entity:1", "urn:ngsi-ld:Entity:2"])).expect("concise objectList");
         let normalized: RelationshipObjectList =
-            serde_json::from_value(serde_json::json!([{"object": "urn:ngsi-ld:Entity:1"}, {"object": "urn:ngsi-ld:Entity:2"}])).expect("normalized objectList");
+            sonic_rs::from_value(&sonic_rs::json!([{"object": "urn:ngsi-ld:Entity:1"}, {"object": "urn:ngsi-ld:Entity:2"}])).expect("normalized objectList");
         pretty_assertions::assert_eq!(concise, normalized);
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&concise).expect("serialises"),
-            serde_json::json!([{"object": "urn:ngsi-ld:Entity:1"}, {"object": "urn:ngsi-ld:Entity:2"}])
+            sonic_rs::to_string(&concise)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            sonic_rs::json!([{"object": "urn:ngsi-ld:Entity:1"}, {"object": "urn:ngsi-ld:Entity:2"}])
         );
     }
 

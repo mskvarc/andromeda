@@ -22,7 +22,7 @@ use andromeda_registration::{
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The registration of the source that sends the notifications, of
@@ -33,7 +33,7 @@ pub(crate) fn sender_of(information: &Value) -> ContextSourceRegistration {
     } else {
         information.clone()
     };
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": sender_registration().as_str(),
         "type": "ContextSourceRegistration",
         "endpoint": "http://sender.example/",

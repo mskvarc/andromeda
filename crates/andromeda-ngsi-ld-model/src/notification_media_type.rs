@@ -37,8 +37,8 @@ mod tests {
     #[test]
     fn each_allowed_value_round_trips_through_its_spelling() {
         for media_type in NotificationMediaType::iter() {
-            let wire = serde_json::to_string(&media_type).expect("serialises");
-            pretty_assertions::assert_eq!(serde_json::from_str::<NotificationMediaType>(&wire).expect("reads back"), media_type);
+            let wire = sonic_rs::to_string(&media_type).expect("serialises");
+            pretty_assertions::assert_eq!(sonic_rs::from_str::<NotificationMediaType>(&wire).expect("reads back"), media_type);
             pretty_assertions::assert_eq!(NotificationMediaType::from_str(&media_type.to_string()).expect("parses"), media_type);
         }
     }
@@ -53,7 +53,7 @@ mod tests {
     fn a_media_type_outside_the_three_is_refused() {
         for refused in ["application/xml", "text/plain", "application/json; charset=utf-8", "Application/JSON", "*/*"] {
             assert!(
-                serde_json::from_value::<NotificationMediaType>(serde_json::json!(refused)).is_err(),
+                sonic_rs::from_value::<NotificationMediaType>(&sonic_rs::json!(refused)).is_err(),
                 "{refused} was read"
             );
         }

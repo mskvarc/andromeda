@@ -20,7 +20,7 @@ use ngsi_ld::{
         language_filter::{self, LanguageFilter},
     },
 };
-use serde_json::{Map, Value, json};
+use sonic_rs::{JsonContainerTrait, Object, Value, json};
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 2] = ["Building", "street"];
@@ -88,7 +88,7 @@ async fn e018_07_01_retrieve_an_entity_using_a_specific_natural_language() -> Re
     create_entity(&broker, &vocabulary, &building).await?;
     let body = normalized(&broker, &vocabulary, &building, language_filter::language("fr").build()?).await?;
     expect_that!(&body, matches_document(french_street_normalized(&building, &vocabulary)).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(4)));
+    expect_that!(body.as_object().map(Object::len), some(eq(4)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())
@@ -107,7 +107,7 @@ async fn e018_07_02_retrieve_an_entity_using_multiple_natural_languages_with_no_
     let filter = language_filter::language("fr-CH").language("fr").build()?;
     let body = normalized(&broker, &vocabulary, &building, filter).await?;
     expect_that!(&body, matches_document(french_street_normalized(&building, &vocabulary)).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(4)));
+    expect_that!(body.as_object().map(Object::len), some(eq(4)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())
@@ -125,7 +125,7 @@ async fn e018_07_03_retrieve_an_entity_with_any_supported_language() -> Result<(
     create_entity(&broker, &vocabulary, &building).await?;
     let body = normalized(&broker, &vocabulary, &building, language_filter::any().build()?).await?;
     expect_that!(&body, matches_document(french_street_normalized(&building, &vocabulary)).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(4)));
+    expect_that!(body.as_object().map(Object::len), some(eq(4)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())
@@ -148,7 +148,7 @@ async fn e018_07_04_retrieve_an_entity_using_multiple_natural_languages_with_ran
         .build()?;
     let body = normalized(&broker, &vocabulary, &building, filter).await?;
     expect_that!(&body, matches_document(french_street_normalized(&building, &vocabulary)).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(4)));
+    expect_that!(body.as_object().map(Object::len), some(eq(4)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())

@@ -293,7 +293,7 @@ mod tests {
     use andromeda_subscription::{compiled::CompiledCsrSubscription, geo_filter::SubscriptionGeoFilter};
     use andromeda_tenancy::tenant_ref::TenantRef;
     use chrono::{TimeDelta, Utc};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
     use url::Url;
 
@@ -310,7 +310,7 @@ mod tests {
             endpoint_notifier_info: None,
             endpoint_cooldown: None,
             endpoint_timeout: None,
-            selectors: vec![serde_json::from_value(json!({"type": raw_type})).expect("selector parses")],
+            selectors: vec![sonic_rs::from_value(&json!({"type": raw_type})).expect("selector parses")],
             matching_attrs: Vec::new(),
             temporal_q: None,
             geo_q: SubscriptionGeoFilter::Unrestricted,
@@ -324,7 +324,7 @@ mod tests {
     }
 
     fn registration() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:1",
             "type": "ContextSourceRegistration",
             "information": [
@@ -378,7 +378,9 @@ mod tests {
     #[tokio::test]
     async fn the_notified_registration_keeps_only_the_matching_information() {
         let notified = notified_registration(&core_names().await, &registration(), &subscription("https://example.com/Vehicle"));
-        let value = serde_json::to_value(notified).expect("serialises");
+        let value = sonic_rs::to_string(&notified)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
 
         pretty_assertions::assert_eq!(value["information"], json!([{"entities": [{"type": "https://example.com/Vehicle"}]}]));
         pretty_assertions::assert_eq!(value["id"], json!("urn:ngsi-ld:ContextSourceRegistration:1"));
@@ -390,7 +392,7 @@ mod tests {
     #[tokio::test]
     async fn the_notified_registration_is_compacted_under_the_notification_context() {
         let vocabulary = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
-        let registration: ContextSourceRegistration = serde_json::from_value(json!({
+        let registration: ContextSourceRegistration = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:2",
             "type": "ContextSourceRegistration",
             "information": [{"entities": [{"type": vocabulary}]}],
@@ -400,7 +402,9 @@ mod tests {
         }))
         .expect("registration parses");
 
-        let value = serde_json::to_value(notified_registration(&core_names().await, &registration, &subscription(vocabulary))).expect("serialises");
+        let value = sonic_rs::to_string(&notified_registration(&core_names().await, &registration, &subscription(vocabulary)))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
 
         pretty_assertions::assert_eq!(value["information"], json!([{"entities": [{"type": "Vehicle"}]}]));
     }

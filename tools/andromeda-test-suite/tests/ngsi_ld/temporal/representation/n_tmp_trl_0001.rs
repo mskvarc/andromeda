@@ -6,6 +6,7 @@ use andromeda_test_suite::{
     evolution_matcher::has_evolution,
     namespace::Namespace,
     outcome::Upserted,
+    path_node::PathNode,
     simplified_pairs::json_pairs,
 };
 use googletest::prelude::*;
@@ -13,7 +14,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     model::{AttributeKind, DateTime, JsonProperty, NgsiLdMediaType, RawJson, evolution::TemporalEntity},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: a Temporal Evolution created with two `JsonProperty` instances answers 201 and reads back normalized as
 /// `JsonProperty` instances holding their json, and simplified as a `jsons` member of `[{"json": ...}, observedAt]` pairs
@@ -86,6 +87,6 @@ async fn n_tmp_trl_0001_a_json_property_reads_back_normalized_and_simplified() -
 }
 
 /// Whether `actual` holds the JSON `expected`, whatever the order of an object's members.
-fn same_json(actual: &RawJson, expected: &serde_json::Value) -> bool {
-    serde_json::from_str::<serde_json::Value>(&actual.to_string()).is_ok_and(|parsed| &parsed == expected)
+fn same_json(actual: &RawJson, expected: &sonic_rs::Value) -> bool {
+    PathNode::parse(actual.to_string().as_bytes()).is_ok_and(|parsed| parsed == PathNode::from(expected))
 }

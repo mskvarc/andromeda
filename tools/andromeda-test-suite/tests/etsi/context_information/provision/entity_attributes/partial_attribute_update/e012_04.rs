@@ -5,7 +5,7 @@ use crate::entity_operations::{create_entity, delete_entities, ld_json_body_clie
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use ngsi_ld::model::{Attribute, AttributeName, Change, Entity, Input, LanguageMap, LanguageProperty, Lossless, NgsiLdMediaType, Property};
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Building `urn:ngsi-ld:Vehicle:<ns>-1` of the setup: a `street` `LanguageProperty` in French and Dutch whose
 /// `source` is a Speedometer.

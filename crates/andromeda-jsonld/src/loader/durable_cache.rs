@@ -295,7 +295,7 @@ mod tests {
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use andromeda_outbound_http::address_policy::AddressPolicy;
     use iri_rs::IriBuf;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn iri(value: &str) -> IriBuf {
         IriBuf::new(value.to_owned()).expect("a valid IRI")

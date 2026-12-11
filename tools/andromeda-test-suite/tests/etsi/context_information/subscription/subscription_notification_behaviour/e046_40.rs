@@ -11,6 +11,7 @@ use crate::{
 use andromeda_test_suite::{broker, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::subscription::{NotificationTrigger, SubscriptionId};
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Create entity and check that notification has no previous value
 /// Clause: 5.8.6

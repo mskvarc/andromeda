@@ -310,7 +310,7 @@ mod tests {
     };
     use andromeda_subscription::{deleted_members::DeletedMembers, error::SubscriptionError};
     use futures::executor::block_on;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Value, json};
     use url::Url;
 
     /// An engine that resolves only what is embedded, never the network.
@@ -360,7 +360,9 @@ mod tests {
 
     /// The request as the document the source reads.
     fn written(request: &SubscriptionRequest) -> Value {
-        serde_json::to_value(request).expect("the request writes")
+        sonic_rs::to_string(&request)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the request writes")
     }
 
     const EXPANDED_Q: &str = r#""https://example.org/speed">10"#;
@@ -374,7 +376,7 @@ mod tests {
     }
 
     fn subscription() -> Subscription {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:local",
             "type": "Subscription",
             "entities": [{"type": VEHICLE}, {"type": "https://example.org/Building"}],
@@ -394,7 +396,7 @@ mod tests {
     }
 
     fn registration(information: &Value) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:b",
             "type": "ContextSourceRegistration",
             "endpoint": "http://broker-b:1056",
@@ -510,7 +512,7 @@ mod tests {
 
     /// A subscription selecting the given entity selectors and nothing else.
     fn subscription_selecting(entities: &Value) -> Subscription {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:local",
             "type": "Subscription",
             "entities": entities,
@@ -570,9 +572,9 @@ mod tests {
     fn subscription_showing_changes(show_changes: Option<bool>) -> Subscription {
         let mut notification = json!({"endpoint": {"uri": "http://subscriber.example.org/notify"}});
         if let (Some(target), Some(show_changes)) = (notification.as_object_mut(), show_changes) {
-            target.insert("showChanges".to_owned(), json!(show_changes));
+            target.insert("showChanges", json!(show_changes));
         }
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:local",
             "type": "Subscription",
             "entities": [{"type": VEHICLE}],
@@ -630,9 +632,11 @@ mod tests {
             for projection in &projections {
                 let mut notification = json!({"endpoint": {"uri": "http://subscriber.example.org/notify"}});
                 if let (Some(target), Some(members)) = (notification.as_object_mut(), projection.as_object()) {
-                    target.extend(members.iter().map(|(key, value)| (key.clone(), value.clone())));
+                    for (key, value) in members {
+                        target.insert(key, value.clone());
+                    }
                 }
-                let subscription: Subscription = serde_json::from_value(json!({
+                let subscription: Subscription = sonic_rs::from_value(&json!({
                     "id": "urn:ngsi-ld:Subscription:local",
                     "type": "Subscription",
                     "entities": [{"type": VEHICLE}],
@@ -684,9 +688,9 @@ mod tests {
             "modifiedAt": "2024-01-01T00:00:00Z"
         });
         if let (Some(target), Some(csf)) = (document.as_object_mut(), csf) {
-            target.insert("csf".to_owned(), json!(csf));
+            target.insert("csf", json!(csf));
         }
-        serde_json::from_value(document).expect("valid subscription")
+        sonic_rs::from_value(&document).expect("valid subscription")
     }
 
     /// Clause 5.8.1.4 reduces the copy by `q`, `geoQ`, `scopeQ` and the
@@ -761,9 +765,9 @@ mod tests {
             "modifiedAt": "2024-01-01T00:00:00Z"
         });
         if let (Some(target), Some(named)) = (document.as_object_mut(), named) {
-            target.insert("datasetId".to_owned(), json!(named));
+            target.insert("datasetId", json!(named));
         }
-        serde_json::from_value(document).expect("valid subscription")
+        sonic_rs::from_value(&document).expect("valid subscription")
     }
 
     /// A registration of vehicles listing the `datasetId`s `listed`, when it
@@ -779,9 +783,9 @@ mod tests {
             "modifiedAt": "2024-01-01T00:00:00Z"
         });
         if let (Some(target), Some(listed)) = (document.as_object_mut(), listed) {
-            target.insert("datasetId".to_owned(), json!(listed));
+            target.insert("datasetId", json!(listed));
         }
-        serde_json::from_value(document).expect("valid registration")
+        sonic_rs::from_value(&document).expect("valid registration")
     }
 
     /// Clause 4.3.6.1 and Table 5.2.9-1: the copy names the subscription's
@@ -861,7 +865,7 @@ mod tests {
     /// `information`, with the members `update` deleted.
     fn fragment_under(information: &Value, local: &Subscription, update: &Value, carriage: FilterCarriage) -> Value {
         let registration = registration(information);
-        let deleted = DeletedMembers::of(&serde_json::from_value(update.clone()).expect("a readable fragment"));
+        let deleted = DeletedMembers::of(&sonic_rs::from_value(update).expect("a readable fragment"));
         written(
             &reduced(local, &registration, &receiver(), &minted(), carriage)
                 .expect("the subscription is reducible")

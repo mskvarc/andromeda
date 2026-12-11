@@ -14,6 +14,7 @@ use crate::{
 };
 use andromeda_context_commit::{submission_refusal::SubmissionRefusal, write_id::WriteId, write_ordinal::WriteOrdinalOutOfRange};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTimeError};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_collation::provisioned_collations::CollationProvisioningError;
 use andromeda_postgresql_encoding::ewkb::EwkbError;
@@ -87,8 +88,8 @@ pub enum TemporalStoreError {
     ScopeHasNoAttributeRow,
     /// A structured value or geometry members did not write as the JSON its
     /// column stores.
-    #[error("temporal store: a stored JSON document does not encode: {0}")]
-    StoredJson(#[source] serde_json::Error),
+    #[error("temporal store: a stored JSON document does not encode: {}", JsonErrorText::new(.0))]
+    StoredJson(#[source] sonic_rs::Error),
     /// A `DateTime` attribute value could not be accepted at microsecond resolution.
     #[error("temporal store timestamp precision: {0}")]
     TimestampPrecision(#[from] NgsiLdDateTimeError),

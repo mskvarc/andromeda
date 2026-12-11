@@ -297,7 +297,7 @@ mod tests {
         core_context::{NGSI_LD_CORE_CONTEXT_V10_URL, NGSI_LD_CORE_CONTEXT_V16_URL},
         data_integrity_context::DATA_INTEGRITY_CONTEXT_URL,
     };
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
     use std::{
         collections::HashMap,
         env,
@@ -578,7 +578,7 @@ mod tests {
 
     /// An entity with a `name` attribute, expanded under a user context that
     /// imports `core` and defines `Building`, with the v1.9 core appended last.
-    async fn entity_under_a_user_context_importing(label: &str, core: &str) -> serde_json::Value {
+    async fn entity_under_a_user_context_importing(label: &str, core: &str) -> sonic_rs::Value {
         let url = format!("https://example.com/{label}.jsonld");
         let path = preloaded_file(
             label,

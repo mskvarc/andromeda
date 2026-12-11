@@ -219,7 +219,7 @@ mod tests {
     use andromeda_ngsi_ld_query::projection::expanded_projection::ExpandedProjection;
     use andromeda_ngsi_ld_render::{notification_entity::NotificationEntity, structural_projection::StructuralProjection};
     use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
 
     /// Table 5.2.12-1 `lang` and clause 4.15: a relayed `LanguageProperty` is
     /// reduced to the subscription's language, in every representation that
@@ -308,12 +308,13 @@ mod tests {
             .await
             .expect("the entity compacts");
         let projection = ExpandedProjection::default();
-        let written = serde_json::to_value(NotificationEntity::relayed(
+        let written = sonic_rs::to_string(&NotificationEntity::relayed(
             &respelled,
             ResponseFormat::Normalized,
             StructuralProjection::from(&projection),
             None,
         ))
+        .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
         .expect("the entity writes");
 
         pretty_assertions::assert_eq!(written["speed"], json!({"type": "Property", "value": 5}), "{written}");
@@ -328,7 +329,7 @@ mod tests {
         use andromeda_json_literal::JsonLiteral;
         use andromeda_jsonld::context_spec::ContextSpec;
         use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
-        use serde_json::Value;
+        use sonic_rs::{JsonValueTrait, Value};
 
         /// What a route makes of a member written in one shape.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,7 +350,7 @@ mod tests {
                 ContextSpec::from_body(JsonLiteral::admit(terms).expect("the aliasing context is JSON"))
             });
             let entity: Value =
-                serde_json::from_str(&format!(r#"{{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attr":{member}}}"#)).expect("the member is JSON");
+                sonic_rs::from_str(&format!(r#"{{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attr":{member}}}"#)).expect("the member is JSON");
             for format in [ResponseFormat::Normalized, ResponseFormat::Concise, ResponseFormat::Simplified] {
                 let outcome = relay_outcome(&entity, &inbound, format, None).await;
                 match verdict {

@@ -153,10 +153,12 @@ mod tests {
             .is_active(true)
             .status(TenantState::Active)
             .build();
-        let json = serde_json::to_value(&tenant).expect("serialises");
+        let json = sonic_rs::to_string(&tenant)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(
             json,
-            serde_json::json!({
+            sonic_rs::json!({
                 "id": "urn:ngsi-ld:Tenant:acme",
                 "type": "Tenant",
                 "tenantName": "acme",
@@ -174,9 +176,11 @@ mod tests {
             .is_active(false)
             .status(TenantState::Suspended)
             .build();
-        let json = serde_json::to_value(&tenant).expect("serialises");
-        pretty_assertions::assert_eq!(json["isActive"], serde_json::json!(false));
-        pretty_assertions::assert_eq!(json["status"], serde_json::json!("suspended"));
+        let json = sonic_rs::to_string(&tenant)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
+        pretty_assertions::assert_eq!(json["isActive"], sonic_rs::json!(false));
+        pretty_assertions::assert_eq!(json["status"], sonic_rs::json!("suspended"));
     }
 
     #[test]
@@ -191,9 +195,11 @@ mod tests {
             .created_at(Some(created))
             .modified_at(Some(modified))
             .build();
-        let json = serde_json::to_value(&tenant).expect("serialises");
-        pretty_assertions::assert_eq!(json["createdAt"], serde_json::json!("2026-09-21T08:00:00Z"));
-        pretty_assertions::assert_eq!(json["modifiedAt"], serde_json::json!("2026-09-21T09:30:00Z"));
+        let json = sonic_rs::to_string(&tenant)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
+        pretty_assertions::assert_eq!(json["createdAt"], sonic_rs::json!("2026-09-21T08:00:00Z"));
+        pretty_assertions::assert_eq!(json["modifiedAt"], sonic_rs::json!("2026-09-21T09:30:00Z"));
     }
 
     #[test]
@@ -213,13 +219,15 @@ mod tests {
             .status(TenantState::Active)
             .usage(Some(usage))
             .build();
-        let json = serde_json::to_value(&tenant).expect("serialises");
-        pretty_assertions::assert_eq!(json["databaseName"], serde_json::json!("andromeda_tenant_acme_0badc0de"));
-        pretty_assertions::assert_eq!(json["databaseSize"], serde_json::json!(4096));
-        pretty_assertions::assert_eq!(json["entityCount"], serde_json::json!(7));
-        pretty_assertions::assert_eq!(json["poolConnections"], serde_json::json!(3));
-        pretty_assertions::assert_eq!(json["snapshotCount"], serde_json::json!(2));
-        pretty_assertions::assert_eq!(json["snapshotQuota"], serde_json::json!(16));
+        let json = sonic_rs::to_string(&tenant)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
+        pretty_assertions::assert_eq!(json["databaseName"], sonic_rs::json!("andromeda_tenant_acme_0badc0de"));
+        pretty_assertions::assert_eq!(json["databaseSize"], sonic_rs::json!(4096));
+        pretty_assertions::assert_eq!(json["entityCount"], sonic_rs::json!(7));
+        pretty_assertions::assert_eq!(json["poolConnections"], sonic_rs::json!(3));
+        pretty_assertions::assert_eq!(json["snapshotCount"], sonic_rs::json!(2));
+        pretty_assertions::assert_eq!(json["snapshotQuota"], sonic_rs::json!(16));
     }
 
     #[test]

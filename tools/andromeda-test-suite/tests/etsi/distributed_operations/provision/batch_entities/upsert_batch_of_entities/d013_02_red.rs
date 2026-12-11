@@ -19,6 +19,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, context_source:
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::registration::RegistrationMode;
+use sonic_rs::JsonContainerTrait;
 
 /// Pins: Check that if one requests the Context Broker to replace a batch of entities that match a redirect
 /// registration, these are replaced on the Context Source

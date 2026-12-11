@@ -9,22 +9,26 @@
 //! is read in place, and with escapes it is unescaped once, straight into the
 //! text a literal keeps.
 
-use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_number::JsonNumber;
+use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, piece::JsonPiece};
+use andromeda_ngsi_ld_number::{
+    JsonNumber,
+    json_value::{json_error_text::JsonErrorText, reader_tokens::deserialize_raw_value},
+};
 use compact_str::CompactString;
 use serde::{
     Deserialize,
     Deserializer,
     de::{Error, Visitor},
 };
-use serde_json::value::RawValue;
-use std::{fmt, str::FromStr};
+use std::{borrow::Cow, fmt, str::FromStr};
 
 /// The content of one `@value`.
 #[derive(Debug)]
 pub(crate) struct RawScalar<'de> {
-    /// The content as written.
-    raw: &'de RawValue,
+    /// The content as written, the text of one JSON value the reader
+    /// validated: borrowed from the decoded document, copied only when the
+    /// reader lends no text with an escape in it.
+    raw: Cow<'de, str>,
     /// The content unescaped, when it is a string.
     text: Option<ScalarText<'de>>,
 }
@@ -106,18 +110,18 @@ pub(crate) enum ScalarContent {
 }
 
 impl<'de> RawScalar<'de> {
-    /// Read the content `raw` captured. The capture tells a string from any
+    /// Read the content captured as `raw`. The capture tells a string from any
     /// other content only once it is read, so a string is unescaped from the
     /// captured text.
     ///
     /// # Errors
     ///
     /// Returns the reader's failure for a string it cannot unescape.
-    pub(crate) fn from_raw(raw: &'de RawValue) -> Result<RawScalar<'de>, serde_json::Error> {
-        let text = if raw.get().starts_with('"') {
-            Some(serde_json::from_str::<ScalarText<'de>>(raw.get())?)
-        } else {
-            None
+    pub(crate) fn from_written(raw: Cow<'de, str>) -> Result<RawScalar<'de>, sonic_rs::Error> {
+        let text = match &raw {
+            Cow::Borrowed(written) if written.starts_with('"') => Some(sonic_rs::from_str::<ScalarText<'de>>(written)?),
+            Cow::Owned(written) if written.starts_with('"') => Some(ScalarText::Unescaped(sonic_rs::from_str::<ScalarText<'_>>(written)?.into_compact())),
+            Cow::Borrowed(_) | Cow::Owned(_) => None,
         };
         Ok(RawScalar { raw, text })
     }
@@ -139,7 +143,7 @@ impl<'de> RawScalar<'de> {
 
     /// The content's text when it is a number.
     fn number_text(&self) -> Option<&str> {
-        let text = self.raw.get();
+        let text = self.raw.as_ref();
         text.starts_with(['-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']).then_some(text)
     }
 
@@ -150,7 +154,7 @@ impl<'de> RawScalar<'de> {
     ///
     /// Returns the [`JsonLiteralError`] admission raises.
     pub(crate) fn into_json_literal(self) -> Result<JsonLiteral, JsonLiteralError> {
-        JsonLiteral::admit_raw(self.raw)
+        JsonLiteral::admit_raw(JsonPiece::new(&self.raw))
     }
 
     /// The content as a literal: `None` for an object, an array, `null` or a
@@ -163,7 +167,7 @@ impl<'de> RawScalar<'de> {
         if let Some(text) = self.text {
             return Some(ScalarContent::String(text.into_compact()));
         }
-        match self.raw.get() {
+        match self.raw.as_ref() {
             "true" => Some(ScalarContent::Boolean(true)),
             "false" => Some(ScalarContent::Boolean(false)),
             // `&str` is unbounded; anything else is `null`, an object or an
@@ -175,7 +179,26 @@ impl<'de> RawScalar<'de> {
 
 impl<'de> Deserialize<'de> for RawScalar<'de> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<RawScalar<'de>, D::Error> {
-        RawScalar::from_raw(<&'de RawValue>::deserialize(deserializer)?).map_err(D::Error::custom)
+        deserialize_raw_value(deserializer, RawScalarVisitor)
+    }
+}
+
+/// Reads one `@value` as the text the JSON reader hands it over as.
+struct RawScalarVisitor;
+
+impl<'de> Visitor<'de> for RawScalarVisitor {
+    type Value = RawScalar<'de>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("one JSON value as written")
+    }
+
+    fn visit_borrowed_str<E: Error>(self, written: &'de str) -> Result<RawScalar<'de>, E> {
+        RawScalar::from_written(Cow::Borrowed(written)).map_err(|error| E::custom(JsonErrorText::new(&error)))
+    }
+
+    fn visit_str<E: Error>(self, written: &str) -> Result<RawScalar<'de>, E> {
+        RawScalar::from_written(Cow::Owned(written.to_owned())).map_err(|error| E::custom(JsonErrorText::new(&error)))
     }
 }
 
@@ -185,26 +208,26 @@ mod tests {
 
     #[test]
     fn a_long_decimal_keeps_its_value() {
-        let scalar: RawScalar<'_> = serde_json::from_str("123456789012345678901234567890.5").expect("a number");
+        let scalar: RawScalar<'_> = sonic_rs::from_str("123456789012345678901234567890.5").expect("a number");
         assert!(matches!(scalar.into_scalar(), Some(ScalarContent::Number(number)) if number.to_string() == "123456789012345678901234567890.5"));
     }
 
     #[test]
     fn an_object_is_kept_as_its_text() {
-        let scalar: RawScalar<'_> = serde_json::from_str(r#"{"a": 1.50}"#).expect("an object");
+        let scalar: RawScalar<'_> = sonic_rs::from_str(r#"{"a": 1.50}"#).expect("an object");
         pretty_assertions::assert_eq!(scalar.into_json_literal().expect("a JSON literal").text(), r#"{"a":1.5}"#);
     }
 
     #[test]
     fn a_string_is_unescaped_once() {
-        let scalar: RawScalar<'_> = serde_json::from_str(r#""a\"b""#).expect("a string");
+        let scalar: RawScalar<'_> = sonic_rs::from_str(r#""a\"b""#).expect("a string");
         pretty_assertions::assert_eq!(scalar.text(), Some("a\"b"));
         assert!(matches!(scalar.into_text(), Some(ScalarText::Unescaped(text)) if text == "a\"b"));
     }
 
     #[test]
     fn a_string_without_escapes_is_read_in_place() {
-        let scalar: RawScalar<'_> = serde_json::from_str(r#""a string longer than twenty-four bytes""#).expect("a string");
+        let scalar: RawScalar<'_> = sonic_rs::from_str(r#""a string longer than twenty-four bytes""#).expect("a string");
         assert!(matches!(
             scalar.into_text(),
             Some(ScalarText::InPlace("a string longer than twenty-four bytes"))
@@ -214,7 +237,7 @@ mod tests {
     /// A short escaped string resolves straight into an inline text.
     #[test]
     fn a_short_escaped_string_is_held_inline() {
-        let scalar: RawScalar<'_> = serde_json::from_str(r#""a\tb""#).expect("a string");
+        let scalar: RawScalar<'_> = sonic_rs::from_str(r#""a\tb""#).expect("a string");
         assert!(matches!(scalar.into_scalar(), Some(ScalarContent::String(text)) if text == "a\tb" && !text.is_heap_allocated()));
     }
 
@@ -223,8 +246,8 @@ mod tests {
     /// lone surrogate escapes no character.
     #[test]
     fn an_escaped_surrogate_pair_resolves_to_its_one_character() {
-        let scalar: RawScalar<'_> = serde_json::from_str("\"\\ud83d\\ude00\"").expect("a string");
+        let scalar: RawScalar<'_> = sonic_rs::from_str("\"\\ud83d\\ude00\"").expect("a string");
         assert!(matches!(scalar.into_text(), Some(ScalarText::Unescaped(text)) if text == "\u{1F600}"));
-        assert!(serde_json::from_str::<RawScalar<'_>>(r#""\ud83d""#).is_err());
+        assert!(sonic_rs::from_str::<RawScalar<'_>>(r#""\ud83d""#).is_err());
     }
 }

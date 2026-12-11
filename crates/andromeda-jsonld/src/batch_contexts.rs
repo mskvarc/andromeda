@@ -288,7 +288,7 @@ mod tests {
     };
     use iri_rs::IriBuf;
     use reqwest::StatusCode;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::borrow::Cow;
     use wiremock::ResponseTemplate;
 

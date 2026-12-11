@@ -344,7 +344,7 @@ impl SubscriptionRequest {
 mod tests {
     use crate::{request_body::RequestBody, subscription_member::SubscriptionMember, subscription_request::SubscriptionRequest};
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// One create body naming every member Table 5.2.12-1 defines that a
     /// client may send, in the spelling the specification gives them.
@@ -394,7 +394,9 @@ mod tests {
     #[test]
     fn a_subscription_round_trips_through_its_typed_model() {
         let body = post_body();
-        let written = serde_json::to_value(decode(&body)).expect("the request writes");
+        let written = sonic_rs::to_string(&decode(&body))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the request writes");
         pretty_assertions::assert_eq!(written, body);
     }
 
@@ -417,7 +419,9 @@ mod tests {
             "notification": {"attributes": ["speed"], "endpoint": {"uri": "mqtt://broker.example.com:1883/topic"}},
             "isActive": false
         });
-        let written = serde_json::to_value(decode(&body)).expect("the request writes");
+        let written = sonic_rs::to_string(&decode(&body))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the request writes");
         pretty_assertions::assert_eq!(written, body);
     }
 
@@ -425,7 +429,9 @@ mod tests {
     /// read whole and written back in the order the subscriber ranked it.
     #[test]
     fn a_ranked_language_filter_is_read_whole() {
-        let written = serde_json::to_value(decode(&json!({"lang": "fr-CH,fr;q=0.9,*;q=0.5"}))).expect("the request writes");
+        let written = sonic_rs::to_string(&decode(&json!({"lang": "fr-CH,fr;q=0.9,*;q=0.5"})))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the request writes");
         pretty_assertions::assert_eq!(written["lang"], "fr-CH,fr;q=0.9,*;q=0.5");
         assert!(refused(&json!({"lang": "fr,,en"})));
     }
@@ -484,7 +490,9 @@ mod tests {
             pretty_assertions::assert_eq!(request.ngsi_ld_null_member().map(|named| named.to_string()), Some(member.to_owned()));
             let written = if array { json!(["urn:ngsi-ld:null"]) } else { json!("urn:ngsi-ld:null") };
             pretty_assertions::assert_eq!(
-                serde_json::to_value(&request).expect("the fragment writes"),
+                sonic_rs::to_string(&request)
+                    .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                    .expect("the fragment writes"),
                 json!({ member: written }),
                 "{member}"
             );
@@ -584,7 +592,12 @@ mod tests {
     #[test]
     fn generated_members_are_ignored() {
         let request = decode(&json!({"status": "paused", "createdAt": "2024-01-01T00:00:00Z", "modifiedAt": "2024-01-01T00:00:00Z"}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&request).expect("the request writes"), json!({}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&request)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the request writes"),
+            json!({})
+        );
     }
 
     /// Table 5.2.12-1 defines the Subscription in full: a misspelt member and
@@ -604,7 +617,12 @@ mod tests {
     #[test]
     fn the_generated_members_are_accepted_whatever_they_hold() {
         let request = decode(&json!({"status": 5, "createdAt": null, "modifiedAt": [true]}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&request).expect("the request writes"), json!({}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&request)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the request writes"),
+            json!({})
+        );
     }
 
     /// Clause 6.3.5: an `application/ld+json` body names its context at the top
@@ -623,7 +641,7 @@ mod tests {
     /// leaving the deletions out keeps every member the fragment sets.
     #[test]
     fn the_deletions_are_named_and_can_be_left_out() {
-        let fragment: SubscriptionRequest = serde_json::from_value(json!({
+        let fragment: SubscriptionRequest = sonic_rs::from_value(&json!({
             "expiresAt": "urn:ngsi-ld:null",
             "entities": ["urn:ngsi-ld:null"],
             "q": "speed>1",
@@ -636,6 +654,11 @@ mod tests {
         );
         let kept = fragment.without_deletions();
         pretty_assertions::assert_eq!(kept.deleted_members().count(), 0);
-        pretty_assertions::assert_eq!(serde_json::to_value(&kept).expect("the fragment writes"), json!({"q": "speed>1"}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&kept)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the fragment writes"),
+            json!({"q": "speed>1"})
+        );
     }
 }

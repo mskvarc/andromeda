@@ -8,25 +8,24 @@ use crate::{
         written_temporal_entity::{WrittenScope, WrittenTemporalEntity},
     },
 };
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_entity::{document::slot::Slot, scopes::Scopes};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::scope::path::ScopePath;
-use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
+use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, value_census::JsonValueLimit};
 use andromeda_ngsi_ld_representation::{
     compact_node::context_reading::ContextReading,
     container_terms::ContainerTerms,
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
-    decode_message::DecodeMessage,
     expansion_key_terms::ExpansionKeyTerms,
     redefining_term::DefinedTerm,
 };
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{Value, json};
 use std::num::NonZeroUsize;
 
 /// The body decoded as a client's Temporal Evolution.
-fn written(body: &Value) -> Result<WrittenTemporalEntity, serde_json::Error> {
+fn written(body: &Value) -> Result<WrittenTemporalEntity, sonic_rs::Error> {
     WrittenTemporalEntity::from_request_text(body.to_string().as_bytes(), ContextReading::keyword_spellings())
 }
 
@@ -34,14 +33,17 @@ fn written(body: &Value) -> Result<WrittenTemporalEntity, serde_json::Error> {
 fn unfolded(attribute: &Value) -> Value {
     let body = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "attribute": attribute});
     let entity = written(&body).expect("the body decodes");
-    serde_json::to_value(&entity).expect("the body writes")["attribute"].clone()
+    sonic_rs::to_string(&entity)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the body writes")["attribute"]
+        .clone()
 }
 
 /// The refusal `attribute` is refused with.
 fn refusal(attribute: &Value) -> PluralMemberRefusal {
     let body = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "attribute": attribute});
-    let raw = RawValue::from_string(body.to_string()).expect("raw JSON");
-    let error = WrittenTemporalEntity::from_node(JsonPiece::new(&raw)).expect_err("the attribute is refused");
+    let raw = RawJson::validated(body.to_string()).expect("raw JSON");
+    let error = WrittenTemporalEntity::from_node(raw.piece()).expect_err("the attribute is refused");
     match error {
         NodeReadError::Refused(RefusedNode {
             refusal: NodeRefusal::PluralMember(refusal),
@@ -131,15 +133,18 @@ fn a_temporal_instance_refuses_an_entry_written_as_a_node_reference() {
         "type": "Vehicle",
         "route": [{"type": "ListRelationship", "objectList": [{"id": "urn:ngsi-ld:City:1"}], "observedAt": "2024-01-01T00:00:00Z"}]
     });
-    let raw = RawValue::from_string(body.to_string()).expect("raw JSON");
-    let Err(NodeReadError::Refused(RefusedNode { path, refusal })) = WrittenTemporalEntity::from_node(JsonPiece::new(&raw)) else {
+    let raw = RawJson::validated(body.to_string()).expect("raw JSON");
+    let Err(NodeReadError::Refused(RefusedNode { path, refusal })) = WrittenTemporalEntity::from_node(raw.piece()) else {
         panic!("the instance is refused: {body}");
     };
     pretty_assertions::assert_eq!(path.to_string(), "/route/0/objectList");
     let NodeRefusal::Member { source, .. } = &refusal else {
         panic!("a member refusal: {refusal}");
     };
-    pretty_assertions::assert_eq!(DecodeMessage(source).to_string(), ObjectListEntryRefusal::NodeReference.to_string());
+    pretty_assertions::assert_eq!(
+        JsonErrorText::without_position(source).to_string(),
+        ObjectListEntryRefusal::NodeReference.to_string()
+    );
 }
 
 /// Clause 4.5.9 has the object "only contain" its plural member: an instance
@@ -299,7 +304,7 @@ fn a_json_null_on_an_optional_member_is_refused() {
     for member in ["id", "type", "expiresAt", "scope"] {
         let mut body =
             json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": [{"type": "Property", "value": 1, "observedAt": "2024-01-01T00:00:00Z"}]});
-        body[member] = Value::Null;
+        body[member] = Value::new();
         assert!(written(&body).is_err(), "{member}");
     }
     let observed_null = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": [{"type": "Property", "value": 1, "observedAt": null}]});
@@ -317,7 +322,7 @@ fn written_within(body: &Value, entity_values: usize) -> WrittenTemporalEntity {
 }
 
 fn instances(count: usize) -> Value {
-    Value::Array(vec![json!({"type": "Property", "value": 1, "observedAt": "2030-01-01T00:00:00Z"}); count])
+    Value::from(vec![json!({"type": "Property", "value": 1, "observedAt": "2030-01-01T00:00:00Z"}); count])
 }
 
 /// Clause 6.3.2: an evolution past the entity value limit is cut one value
@@ -332,7 +337,7 @@ fn the_instances_of_an_evolution_past_the_limit_are_cut() {
 
 #[test]
 fn the_pairs_of_a_simplified_attribute_past_the_limit_are_cut() {
-    let pairs = Value::Array(vec![json!([1, "2030-01-01T00:00:00Z"]); 80]);
+    let pairs = Value::from(vec![json!([1, "2030-01-01T00:00:00Z"]); 80]);
     let body = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": {"type": "Property", "values": pairs}});
     assert!(written_within(&body, 10).attrs["speed"].len() < 80);
     pretty_assertions::assert_eq!(written_within(&body, 1_000).attrs["speed"].len(), 80);
@@ -342,7 +347,7 @@ fn the_pairs_of_a_simplified_attribute_past_the_limit_are_cut() {
 fn the_attributes_of_an_evolution_past_the_limit_are_cut() {
     let mut body = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"});
     for index in 0..80 {
-        body[format!("a{index}")] = instances(1);
+        body[format!("a{index}").as_str()] = instances(1);
     }
     assert!(written_within(&body, 10).attrs.len() < 80);
     pretty_assertions::assert_eq!(written_within(&body, 1_000).attrs.len(), 80);

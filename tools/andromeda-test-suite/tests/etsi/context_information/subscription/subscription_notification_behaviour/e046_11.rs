@@ -13,7 +13,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Activation, Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: The notification.timesSent member shall be incremented by one.
 /// Clause: 5.8.6
@@ -51,7 +51,10 @@ async fn e046_11_01_check_that_times_sent_is_increased_by_one() -> Result<()> {
 
     let reader = broker.with_context(vocabulary.context())?.with_accept(Accept::new(NgsiLdMediaType::JsonLd));
     let retrieved = once_delivery_recorded(|| async { Ok(json_body(&reader.with_responses().subscriptions().retrieve(&id).send().await?)?) }).await?;
-    expect_that!(retrieved.pointer("/notification/timesSent"), some(any!(eq(&json!(1)), eq(&json!(true)))));
+    expect_that!(
+        retrieved.pointer(&sonic_rs::pointer!["notification", "timesSent"]),
+        some(any!(eq(&json!(1)), eq(&json!(true))))
+    );
 
     teardown(&broker, &id, &building).await;
     Ok(())

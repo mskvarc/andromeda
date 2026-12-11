@@ -17,7 +17,7 @@ use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
-use serde_json::json;
+use sonic_rs::json;
 use std::{num::NonZeroU32, sync::Arc};
 use wiremock::{MockServer, ResponseTemplate};
 
@@ -47,7 +47,7 @@ fn registration_naming_this_broker(source: &MockServer, tenant: Option<&str>) ->
     if let Some(tenant) = tenant {
         document["tenant"] = json!(tenant);
     }
-    serde_json::from_value(document).expect("a valid registration")
+    sonic_rs::from_value(&document).expect("a valid registration")
 }
 
 /// The requests `source` received, and the warnings of the forwarded query

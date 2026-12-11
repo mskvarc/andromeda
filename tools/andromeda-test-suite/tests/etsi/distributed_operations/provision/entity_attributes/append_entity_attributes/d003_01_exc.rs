@@ -17,6 +17,7 @@ use ngsi_ld::{
     query::Locality,
     registration::RegistrationMode,
 };
+use sonic_rs::{JsonContainerTrait, JsonValueTrait};
 
 /// Pins: Check that an entity attribute is appended and the exclusive registration forwards the request to the Context
 /// Source
@@ -63,7 +64,7 @@ async fn d003_01_exc_append_entity_attribute() -> Result<()> {
     verify_that!(&retrieved, answered(StatusCode::OK))?;
     let body = json_body(&retrieved?)?;
     expect_that!(body.as_object(), some(anything()));
-    expect_that!(body.pointer("/speed"), none());
+    expect_that!(body.pointer(&sonic_rs::pointer!["speed"]), none());
     unregister(&broker, &namespace, 1).await?;
     delete_entities(&broker, &[&id]).await;
     Ok(())

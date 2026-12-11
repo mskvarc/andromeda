@@ -165,6 +165,7 @@ andromeda-postgresql-collation = { path = "crates/andromeda-postgresql-collation
 andromeda-postgresql-context-query = { path = "crates/andromeda-postgresql-context-query" }
 andromeda-postgresql-context-store = { path = "crates/andromeda-postgresql-context-store" }
 andromeda-postgresql-encoding = { path = "crates/andromeda-postgresql-encoding" }
+andromeda-postgresql-json = { path = "crates/andromeda-postgresql-json" }
 andromeda-postgresql-maintenance = { path = "crates/andromeda-postgresql-maintenance" }
 andromeda-postgresql-name-dictionary = { path = "crates/andromeda-postgresql-name-dictionary" }
 andromeda-postgresql-pool = { path = "crates/andromeda-postgresql-pool" }

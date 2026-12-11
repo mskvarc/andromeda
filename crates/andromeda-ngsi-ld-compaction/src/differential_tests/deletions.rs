@@ -4,7 +4,7 @@
 use crate::{differential_tests::documents, entity_compactor::EntityCompactor};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_entity::document::EntityDocument;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Clauses 4.5.0, 4.5.18.2, 4.5.20.2, 4.5.22.2 and 4.5.24.2: a written
 /// document deleting a whole value compacts to its family's deletion
@@ -19,12 +19,14 @@ async fn a_written_deletion_of_each_value_compacts_to_its_family_encoding() {
         .into_iter()
         .find(|(name, _)| *name == "value-deletions")
         .expect("the value deletions are written");
-    let document = EntityDocument::from_slice(&serde_json::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
+    let document = EntityDocument::from_slice(&sonic_rs::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
     let entity = EntityCompactor::new(&compactor)
         .document_entity(&document)
         .await
         .expect("the document compacts");
-    let compacted = serde_json::to_value(&entity).expect("the compact entity renders");
+    let compacted = sonic_rs::to_string(&entity)
+        .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+        .expect("the compact entity renders");
     pretty_assertions::assert_eq!(compacted["removed"], json!("urn:ngsi-ld:null"));
     pretty_assertions::assert_eq!(compacted["speed"], json!({"type": "Property", "value": "urn:ngsi-ld:null"}));
     pretty_assertions::assert_eq!(compacted["owner"], json!({"type": "Relationship", "object": "urn:ngsi-ld:null"}));

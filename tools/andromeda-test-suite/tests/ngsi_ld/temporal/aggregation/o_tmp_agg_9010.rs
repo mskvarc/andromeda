@@ -23,7 +23,7 @@ use ngsi_ld::{
     },
     query::temporal_query::{self, AggregationMethods},
 };
-use serde_json::Value;
+use sonic_rs::Value;
 
 /// Pins: avg, min, max, stddev, sum or sumsq over a `ListRelationship` or a multi-member `VocabProperty` named in
 /// attrs answers 400 `InvalidRequest` and `totalCount` answers 2; without attrs every arithmetic method answers a
@@ -111,7 +111,7 @@ async fn o_tmp_agg_9010_a_list_relationship_and_a_vocab_property_admit_counting_
     for attribute in [&route, &categories] {
         for method in methods.as_slice() {
             expect_that!(unrestricted.body(), json_count(&format!("$.{attribute}.{method}"), 1));
-            expect_that!(unrestricted.body(), json_equals(&format!("$.{attribute}.{method}[0][0]"), Value::Null));
+            expect_that!(unrestricted.body(), json_equals(&format!("$.{attribute}.{method}[0][0]"), Value::default()));
         }
     }
     Ok(())

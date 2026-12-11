@@ -8,6 +8,7 @@
 use andromeda_context_commit::subscription_key::SubscriptionKeyOutOfRange;
 use andromeda_http_headers::language::LanguageFilterError;
 use andromeda_ngsi_ld_lexicon::{identifier::IdentifierParseError, reference::NgsiLdReferenceError, spec_version::SpecVersionParseError};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::{dataset_selector::DatasetSelectorError, filter::filter_error::FilterError, scope::scope_query_error::ScopeQueryError};
 use andromeda_postgresql_stored_values::registry::UnknownCompactCode;
 use iri_rs::InvalidIri;
@@ -26,8 +27,8 @@ pub enum StoredSubscriptionError {
     #[error("a stored subscription datasetId is neither a URI nor @none: {0}")]
     DatasetId(#[source] Box<DatasetSelectorError>),
     /// The `entities` column does not deserialize.
-    #[error("the stored subscription entities do not deserialize: {0}")]
-    Entities(#[source] serde_json::Error),
+    #[error("the stored subscription entities do not deserialize: {}", JsonErrorText::new(.0))]
+    Entities(#[source] sonic_rs::Error),
     /// One `watched_attributes` element is not an attribute name.
     #[error("a stored subscription watchedAttributes element is not an attribute name: {0}")]
     WatchedAttribute(#[source] NgsiLdReferenceError),
@@ -54,18 +55,18 @@ pub enum StoredSubscriptionError {
     #[error("a stored subscription csf is not a query: {0}")]
     Csf(#[source] Box<FilterError>),
     /// The `notification` column does not deserialize.
-    #[error("the stored subscription notification parameters do not deserialize: {0}")]
-    Notification(#[source] serde_json::Error),
+    #[error("the stored subscription notification parameters do not deserialize: {}", JsonErrorText::new(.0))]
+    Notification(#[source] sonic_rs::Error),
     /// The `notification` column holds the JSON `null` literal, so the
     /// subscription has no notification parameters.
     #[error("the stored subscription holds no notification parameters")]
     NotificationAbsent,
     /// The `geo_q` column does not deserialize.
-    #[error("the stored subscription geoQ does not deserialize: {0}")]
-    GeoQ(#[source] serde_json::Error),
+    #[error("the stored subscription geoQ does not deserialize: {}", JsonErrorText::new(.0))]
+    GeoQ(#[source] sonic_rs::Error),
     /// The `temporal_q` column does not deserialize.
-    #[error("the stored subscription temporalQ does not deserialize: {0}")]
-    TemporalQ(#[source] serde_json::Error),
+    #[error("the stored subscription temporalQ does not deserialize: {}", JsonErrorText::new(.0))]
+    TemporalQ(#[source] sonic_rs::Error),
     /// The `lang` column is not a clause 4.15 language filter.
     #[error("a stored subscription lang is not a language filter: {0}")]
     Lang(#[source] LanguageFilterError),

@@ -18,6 +18,7 @@ use crate::{
     page_ceiling::{PageBound, PageByteCeiling},
     page_writer::{CollectionEnvelope, PageWriter},
     response::{ResponseHead, ResponseRenderer},
+    whole_body::write_whole_body,
 };
 use serde::Serialize;
 use std::io::Write;
@@ -94,18 +95,17 @@ impl<T: Serialize> ReadyBodyResponse<'_, '_, T> {
     ///
     /// # Errors
     ///
-    /// Returns [`RenderError::Serialization`] when the body cannot be written,
-    /// including when `writer` fails, and [`RenderError::PageTooLarge`] when a
-    /// page passes its ceiling.
+    /// Returns [`RenderError::Serialization`] when the body cannot be
+    /// serialised, [`RenderError::Write`] when `writer` fails, and
+    /// [`RenderError::PageTooLarge`] when a page passes its ceiling.
     pub fn render_into<W: Write>(self, writer: W) -> Result<ResponseHead, RenderError> {
         let (context, context_link) = match &self.renderer.context {
             ResponseContext::Body(context) => (Some(context), None),
             ResponseContext::Link(target) => (None, Some(target.clone())),
             ResponseContext::Absent => (None, None),
         };
-        let serialization = |error| RenderError::serialization(RenderedShape::Resource, error);
         match self.payload {
-            BodyPayload::Single(body) => serde_json::to_writer(writer, &ContextualBody::new(context, body)).map_err(serialization)?,
+            BodyPayload::Single(body) => write_whole_body(writer, &ContextualBody::new(context, body), RenderedShape::Resource)?,
             BodyPayload::Collection(items, bound) => {
                 let mut page = PageWriter::begin(writer, CollectionEnvelope::Array, bound, items.len(), RenderedShape::Resource)?;
                 for item in items {
@@ -113,7 +113,7 @@ impl<T: Serialize> ReadyBodyResponse<'_, '_, T> {
                 }
                 page.finish()?;
             }
-            BodyPayload::ContextFree(body) => serde_json::to_writer(writer, &ContextualBody::new(None, body)).map_err(serialization)?,
+            BodyPayload::ContextFree(body) => write_whole_body(writer, &ContextualBody::new(None, body), RenderedShape::Resource)?,
         }
         Ok(ResponseHead {
             context_link,

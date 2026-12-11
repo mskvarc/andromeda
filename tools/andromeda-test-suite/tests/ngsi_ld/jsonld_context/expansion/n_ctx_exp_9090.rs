@@ -4,9 +4,10 @@ use andromeda_test_suite::{
     broker,
     core_term_alias::{Aliasing, Core, Probes, Reads, under_core},
     namespace::Namespace,
+    written_value::written_value,
 };
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 /// The arrays written under the term.
 const ARRAYS: [&str; 4] = ["[1]", "[[1, 2]]", "[1, 2]", r#"[{"code": "a"}]"#];
@@ -39,7 +40,7 @@ async fn n_ctx_exp_9090_a_property_value_written_under_a_term_typed_json_is_stor
     ] {
         let writers = Aliasing::of(Core::HasValue, members).writers(&broker).await?;
         for literal in literals {
-            let written = serde_json::from_str::<serde_json::Value>(literal)?;
+            let written = written_value(literal.as_bytes())?;
             let expected = json!({"@value": written, "type": "@json"});
             writers
                 .expect_value_stored(&core, Reads::CoreAndAliasing, &mut probes, literal, &expected)

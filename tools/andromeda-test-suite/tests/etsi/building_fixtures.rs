@@ -7,7 +7,7 @@ use crate::{
 use andromeda_test_suite::{broker::BrokerClient, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use ngsi_ld::model::{Entity, Input, Property};
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// The setup of the attribute deletion tests: registers the terms of the Building cases and creates the Building of
 /// [`building_two_instances`] with `second` as the dataset of its second instances, in a `@context` string.
@@ -57,8 +57,11 @@ pub(crate) async fn delete_named_buildings(broker: &BrokerClient, namespace: &Na
 
 /// Expects the answer to hold exactly the three Buildings numbered `order`, from the first position to the last.
 pub(crate) fn expect_building_order(body: &Value, namespace: &Namespace, order: [u32; 3]) {
-    expect_that!(body.as_array().map(Vec::len), some(eq(3)));
+    expect_that!(body.as_array().map(Array::len), some(eq(3)));
     for (position, n) in order.into_iter().enumerate() {
-        expect_that!(body.pointer(&format!("/{position}/id")), some(eq(&json!(namespace.urn_text("Building", n)))));
+        expect_that!(
+            body.pointer(&sonic_rs::pointer![position, "id"]),
+            some(eq(&json!(namespace.urn_text("Building", n))))
+        );
     }
 }

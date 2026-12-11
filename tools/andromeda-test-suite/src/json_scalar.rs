@@ -5,14 +5,12 @@
 //! A body that is not JSON, a path that is not a `JSONPath`, or one that does not select exactly one node, matches
 //! nothing and says why.
 
-use crate::ngsild_date::is_ngsild_date;
+use crate::{ngsild_date::is_ngsild_date, path_expression::PathExpression, path_node::PathNode};
 use bytes::Bytes;
 use googletest::{
     description::Description,
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
-use serde_json::Value;
-use serde_json_path::JsonPath;
 
 /// What the scalar must be.
 #[derive(Debug, Clone)]
@@ -111,15 +109,18 @@ impl JsonScalar {
 
     /// Why `body` breaks the requirement, or `None` when it meets it.
     fn mismatch(&self, body: &[u8]) -> Option<String> {
-        let document = match serde_json::from_slice::<Value>(body) {
+        let document = match PathNode::parse(body) {
             Ok(document) => document,
             Err(error) => return Some(format!("is not JSON: {error}")),
         };
-        let path = match self.path.parse::<JsonPath>() {
+        let path = match self.path.parse::<PathExpression>() {
             Ok(path) => path,
-            Err(error) => return Some(format!("cannot be queried, {} is not a JSONPath: {error}", self.path)),
+            Err(error) => return Some(format!("cannot be queried, {error}")),
         };
-        let nodes = path.query(&document).all();
+        let nodes = match path.select(&document) {
+            Ok(nodes) => nodes,
+            Err(error) => return Some(format!("cannot be queried, {error}")),
+        };
         let [node] = nodes.as_slice() else {
             return Some(format!("selects {} nodes, one is required", nodes.len()));
         };

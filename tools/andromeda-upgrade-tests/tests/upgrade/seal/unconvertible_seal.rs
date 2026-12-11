@@ -10,7 +10,7 @@ use crate::fixtures::{
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::json;
 
 #[tokio::test]
 async fn a_seal_naming_a_type_and_a_non_reference_is_dropped_with_its_sub_attributes() -> Result<(), UpgradeTestError> {

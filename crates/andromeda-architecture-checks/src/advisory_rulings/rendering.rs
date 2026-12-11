@@ -45,7 +45,7 @@ pub(crate) enum GenerationError {
     PackageUrl(#[from] packageurl::Error),
     /// The document cannot be written as JSON.
     #[error("the document cannot be written as JSON")]
-    Json(#[from] serde_json::Error),
+    Json(#[from] sonic_rs::Error),
 }
 
 /// The text of the VEX document at the workspace-relative `path` of `source`
@@ -66,10 +66,10 @@ pub(crate) fn document_text(
     checked_in: Option<&str>,
 ) -> Result<String, GenerationError> {
     let id = source.file_on_default_branch(path).ok_or(GenerationError::NoDocumentId)?;
-    let existing = checked_in.and_then(|text| serde_json::from_str::<VexDocument>(text).ok());
+    let existing = checked_in.and_then(|text| sonic_rs::from_str::<VexDocument>(text).ok());
     let now = Timestamp::from_second(Timestamp::now().as_second())?;
     let document = vex_document(rulings, reasons, &BrokerImage::published_by(source), id, existing.as_ref(), now)?;
-    Ok(serde_json::to_string_pretty(&document)? + "\n")
+    Ok(sonic_rs::to_string_pretty(&document)? + "\n")
 }
 
 /// The OpenVEX context the document follows.

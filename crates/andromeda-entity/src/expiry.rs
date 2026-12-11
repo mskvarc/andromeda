@@ -285,7 +285,7 @@ mod tests {
     use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
     use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
     use chrono::{DateTime, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{num::NonZeroU32, sync::Arc};
 
     fn identifiers(raw: &[&str]) -> Result<Vec<Identifier>, IdentifierParseError> {
@@ -298,7 +298,7 @@ mod tests {
 
     fn snapshot(payload: &Value) -> EntitySnapshot {
         EntitySnapshot {
-            state: Arc::new(EntityState::from_slice(&serde_json::to_vec(payload).expect("JSON")).expect("a stored entity")),
+            state: Arc::new(EntityState::from_slice(&sonic_rs::to_vec(payload).expect("JSON")).expect("a stored entity")),
             version: EntityVersion::new(1, 1),
             sys_attrs: SysAttrsSnapshot {
                 created_at: cutoff(),

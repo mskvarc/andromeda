@@ -9,7 +9,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, model::AttributeName};
-use serde_json::json;
+use sonic_rs::{JsonContainerTrait, json};
 
 /// Pins: Check that if one queries for type and an attribute that is missing, no entity gets returned. Contrast with
 /// `D011_01_04`, where a local entity also exists but also lacks the queried attribute.

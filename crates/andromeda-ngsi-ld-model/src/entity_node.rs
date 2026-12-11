@@ -29,7 +29,7 @@ use andromeda_ngsi_ld_representation::{
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
 use foldhash::fast::RandomState;
-use serde_json::Error as JsonError;
+use sonic_rs::Error as JsonError;
 use std::collections::HashMap;
 
 impl<M: MemberReading> Entity<M> {

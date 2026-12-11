@@ -11,7 +11,7 @@ use ngsi_ld::{
     model::NgsiLdMediaType,
     subscription::{Activation, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can create a context source registration subscription without providing isActive member and
 /// will be active by default

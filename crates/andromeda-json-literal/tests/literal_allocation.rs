@@ -1,7 +1,7 @@
 //! The allocations of admitting a JSON literal from its text, and of reading
-//! one through a deserializer, which transcribes the value it delivers and
-//! admits the transcript (clause 4.5.24 carries a `JsonProperty` value as such
-//! a literal).
+//! one through the JSON reader, which lends the text as written and admits it
+//! with its strings written again (clause 4.5.24 carries a `JsonProperty`
+//! value as such a literal).
 //!
 //! The literal nests four levels deep and holds N and 2N numbers and strings,
 //! some strings written with escapes, so the cost per value is pinned along
@@ -14,18 +14,18 @@
     clippy::expect_used,
     reason = "clippy reaches only `#[test]` functions in a member crate's integration test, and these helpers fail the test by panicking"
 )]
-use andromeda_json_literal::{JsonLiteral, literal_fixture::nested_json};
+use andromeda_json_literal::{JsonLiteral, literal_fixture::nested_json, piece::JsonPiece};
 
 /// The values of the smaller literal.
 const VALUES: usize = 1_000;
 
 /// Allocations admitting the literal of 1,000 and of 2,000 values from its
 /// text.
-const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [1_961, 4_022];
+const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [202, 413];
 
 /// Allocations reading the literal of 1,000 and of 2,000 values through
-/// `serde_json`'s reader, transcription and admission together.
-const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [3_696, 7_478];
+/// the JSON reader and admission together.
+const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [928, 1_889];
 
 /// The allocations of a second run of `read` over the literal of `values`
 /// values, the literal it gives checked against the text's own admission.
@@ -47,9 +47,24 @@ fn admitting_a_nested_json_literal_makes_the_pinned_allocations() {
 
 #[test]
 fn transcribing_a_nested_json_literal_makes_the_pinned_allocations() {
-    let transcribe = |text: &str| serde_json::from_str::<JsonLiteral>(text).expect("the literal is read");
+    let transcribe = |text: &str| sonic_rs::from_str::<JsonLiteral>(text).expect("the literal is read");
     assert_eq!(
         [counted(VALUES, transcribe), counted(2 * VALUES, transcribe)],
         LITERAL_TRANSCRIPTION_ALLOCATIONS
     );
+}
+
+/// Allocations of the literal of one value read in place, for a whole
+/// number, a number with a fraction, a number in another spelling than its
+/// canonical one and a string: the shared text the literal holds, and for the
+/// number written again its canonical text and the decimal's rendering.
+const SCALAR_LITERAL_ALLOCATIONS: [u64; 4] = [1, 1, 3, 1];
+
+#[test]
+fn a_scalar_literal_makes_the_pinned_allocations() {
+    let counted = |text: &str| {
+        drop(JsonPiece::new(text).to_literal().expect("a literal"));
+        allocation_counter::measure(|| drop(JsonPiece::new(text).to_literal().expect("a literal"))).count_total
+    };
+    assert_eq!(["1", "1.5", "1.50", r#""x""#].map(counted), SCALAR_LITERAL_ALLOCATIONS);
 }

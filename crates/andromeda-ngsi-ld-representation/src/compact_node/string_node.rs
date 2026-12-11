@@ -33,7 +33,7 @@ impl<'n> CompactNode<'n> for StringNode<'n> {
         JsonLiteral::string(self.0)
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, sonic_rs::Error> {
         // Handed over borrowed, as the text of a document hands a string over:
         // some types (a UN/CEFACT unit code) decode only from a borrowed
         // string.
@@ -46,7 +46,6 @@ mod tests {
     use crate::compact_node::{CompactNode, NodeKind, NodeShape, string_node::StringNode};
     use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use serde_json::value::RawValue;
     use std::borrow::Cow;
 
     #[test]
@@ -69,7 +68,7 @@ mod tests {
     #[test]
     fn a_string_node_decodes_as_the_same_string_written_as_text_does() {
         let text = "urn:ngsi-ld:Vehicle:1";
-        let written = RawValue::from_string(format!("\"{text}\"")).expect("JSON");
+        let written = format!("\"{text}\"");
         let from_node: Identifier = StringNode::new(text).decoded().expect("an identifier");
         let from_text: Identifier = JsonPiece::new(&written).decoded().expect("an identifier");
         pretty_assertions::assert_eq!(from_node, from_text);

@@ -5,31 +5,22 @@
 //! it (the parsed tree, its typed decode, its JSON-LD expansion) multiplies
 //! that count. IETF RFC 8259 section 9 lets an implementation "set limits on
 //! the size of texts that it accepts", and the census is how such a limit is
-//! taken without building anything: it drives `serde_json`'s own streaming
-//! reader through a visitor that only counts, and stops the moment the count
-//! passes the limit.
+//! taken without building anything: it reads the text token by token
+//! ([`JsonTokens`]) and stops the moment the count passes the limit.
 //!
-//! The reader is the one every body is parsed with afterwards, so the census
-//! refuses every text the parse refuses for its syntax (malformed JSON,
-//! trailing content, nesting past the reader's recursion limit), and counts
-//! every number once whatever its spelling, although with `arbitrary_precision`
-//! the reader hands a number that is not a 64-bit integer to a visitor as a
-//! one-member map holding its token. An object whose first member is spelled
-//! like that token is counted as the one number the reader takes it for,
-//! without the census checking the token's text, which the parse afterwards
-//! does.
+//! The census refuses every text the token reader refuses for its syntax
+//! (malformed JSON, trailing content, nesting past
+//! [`JSON_NESTING_LIMIT`](crate::json_value::JSON_NESTING_LIMIT)), and counts
+//! every number once whatever its spelling.
 //!
-//! The pieces of the walk (the running [`ValueTally`], the
-//! [`ValueCensusSeed`] counting one value and everything below it, and the
-//! [`MemberNameSeed`] telling a number token from an object) are public, so
-//! a census that counts part of a text differently, such as the positions of a
-//! geometry, counts the rest of it exactly as this one does.
+//! The running [`ValueTally`] is public, and counts one whole value of a token
+//! reader with [`ValueTally::count_value`], so a census that counts part of a
+//! text differently, such as the positions of a geometry, counts the rest of
+//! it exactly as this one does.
 
-use crate::json_value::reader_private_members::SERDE_JSON_PRIVATE_NUMBER_MEMBER;
+use crate::json_value::{json_error_text::JsonErrorText, json_tokens::JsonTokens};
 use derive_more::Display;
-use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use serde_json::Deserializer as JsonReader;
-use std::{cell::Cell, fmt, num::NonZeroUsize};
+use std::{cell::Cell, num::NonZeroUsize};
 use thiserror::Error;
 
 /// The most JSON values one text may hold.
@@ -81,10 +72,10 @@ pub enum ValueCensusError {
         /// The limit the text exceeds.
         limit: JsonValueLimit,
     },
-    /// The text is not one well-formed JSON value as `serde_json`'s reader
-    /// reads it.
-    #[error(transparent)]
-    Syntax(#[from] serde_json::Error),
+    /// The text is not one well-formed JSON value within the nesting the
+    /// broker admits.
+    #[error("{}", JsonErrorText::new(.0))]
+    Syntax(#[from] sonic_rs::Error),
 }
 
 /// Count the JSON values of `text`, refusing it as soon as the count passes
@@ -95,17 +86,19 @@ pub enum ValueCensusError {
 /// # Errors
 ///
 /// Returns [`ValueCensusError::OverLimit`] once the text is found to hold more
-/// than `limit` values, and [`ValueCensusError::Syntax`] for a text the
-/// streaming reader refuses, trailing content included.
+/// than `limit` values, and [`ValueCensusError::Syntax`] for a text the token
+/// reader refuses, trailing content included.
 pub fn count_values_within(text: &[u8], limit: JsonValueLimit) -> Result<JsonValueCount, ValueCensusError> {
     let tally = ValueTally::new(limit);
-    let mut reader = JsonReader::from_slice(text);
-    let read = ValueCensusSeed::new(&tally).deserialize(&mut reader).and_then(|()| reader.end());
-    match read {
-        Ok(()) => Ok(tally.counted()),
-        Err(_aborted) if tally.exceeded() => Err(ValueCensusError::OverLimit { limit }),
-        Err(error) => Err(ValueCensusError::Syntax(error)),
+    let mut tokens = JsonTokens::new(text);
+    while let Some(token) = tokens.next_token()? {
+        if token.begins_value() {
+            tally
+                .admit_one()
+                .map_err(|ValueLimitExceeded { limit }| ValueCensusError::OverLimit { limit })?;
+        }
     }
+    Ok(tally.counted())
 }
 
 /// One value more than a census's limit admits was counted.
@@ -116,7 +109,7 @@ pub struct ValueLimitExceeded {
     pub limit: JsonValueLimit,
 }
 
-/// The running count of one census, shared by every seed that counts into it.
+/// The running count of one census, shared by every walk that counts into it.
 #[derive(Debug)]
 pub struct ValueTally {
     /// Values counted so far.
@@ -124,7 +117,7 @@ pub struct ValueTally {
     /// The most values the text may hold.
     limit: JsonValueLimit,
     /// Whether a count passed the limit, which tells a walk aborted for it
-    /// apart from one the reader aborted for a syntax error.
+    /// apart from one aborted for a syntax error.
     exceeded: Cell<bool>,
 }
 
@@ -166,16 +159,26 @@ impl ValueTally {
         Ok(())
     }
 
-    /// Count one value inside a streamed walk, aborting the walk once the
-    /// count passes the limit.
+    /// Count the next whole value `tokens` reads: the value and every value
+    /// below it, member names not counted. A reader at the end of its text
+    /// has nothing left to count.
     ///
     /// # Errors
     ///
-    /// Returns the reader's error carrying [`ValueLimitExceeded`] once the
-    /// count passes the limit; [`ValueTally::exceeded`] tells it apart from a
-    /// syntax error afterwards.
-    pub fn count<E: DeserializeError>(&self) -> Result<(), E> {
-        self.admit_one().map_err(E::custom)
+    /// Returns [`ValueCensusError::OverLimit`] at the first value past the
+    /// limit, before the rest of the value is read, and
+    /// [`ValueCensusError::Syntax`] for text the reader refuses.
+    pub fn count_value(&self, tokens: &mut JsonTokens<'_>) -> Result<(), ValueCensusError> {
+        let floor = tokens.depth();
+        while let Some(token) = tokens.next_token()? {
+            if token.begins_value() {
+                self.admit_one().map_err(|ValueLimitExceeded { limit }| ValueCensusError::OverLimit { limit })?;
+            }
+            if tokens.depth() == floor {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// The values counted so far.
@@ -197,148 +200,15 @@ impl ValueTally {
     }
 }
 
-/// Counts one JSON value and everything below it into a [`ValueTally`].
-#[derive(Clone, Copy, Debug)]
-pub struct ValueCensusSeed<'a> {
-    /// The census this value is counted into.
-    tally: &'a ValueTally,
-}
-
-impl ValueCensusSeed<'_> {
-    /// A seed counting into `tally`.
-    #[must_use]
-    pub const fn new(tally: &ValueTally) -> ValueCensusSeed<'_> {
-        ValueCensusSeed { tally }
-    }
-
-    /// Count an object whose first member name has been read and was no
-    /// number token: the object, the value of that first member, and every
-    /// further member's value.
-    ///
-    /// # Errors
-    ///
-    /// Returns the reader's error, or the error carrying
-    /// [`ValueLimitExceeded`] once the count passes the limit.
-    pub fn count_object<'de, A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
-        self.tally.count()?;
-        members.next_value_seed(self)?;
-        while members.next_key::<IgnoredAny>()?.is_some() {
-            members.next_value_seed(self)?;
-        }
-        Ok(())
-    }
-}
-
-impl<'de> DeserializeSeed<'de> for ValueCensusSeed<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for ValueCensusSeed<'_> {
-    type Value = ();
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-
-    fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_i64<E: DeserializeError>(self, _value: i64) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_u64<E: DeserializeError>(self, _value: u64) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_f64<E: DeserializeError>(self, _value: f64) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_str<E: DeserializeError>(self, _value: &str) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_unit<E: DeserializeError>(self) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
-        self.tally.count()?;
-        while items.next_element_seed(self)?.is_some() {}
-        Ok(())
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
-        match members.next_key_seed(MemberNameSeed)? {
-            None => self.tally.count(),
-            // The reader's spelling of one number, not an object.
-            Some(MemberName::NumberToken) => {
-                members.next_value::<IgnoredAny>()?;
-                self.tally.count()
-            }
-            Some(MemberName::Member) => self.count_object(members),
-        }
-    }
-}
-
-/// What the first member name of an object tells about it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MemberName {
-    /// The private member name `serde_json`'s reader spells a number token
-    /// with.
-    NumberToken,
-    /// Any other name: the object is an object.
-    Member,
-}
-
-impl MemberName {
-    /// What `name`, read as the first member name of an object, tells about
-    /// the object.
-    #[must_use]
-    pub fn of(name: &str) -> MemberName {
-        if name == SERDE_JSON_PRIVATE_NUMBER_MEMBER {
-            MemberName::NumberToken
-        } else {
-            MemberName::Member
-        }
-    }
-}
-
-/// Reads one member name without keeping it, telling the reader's spelling of
-/// a number token from the name of an object member.
-#[derive(Clone, Copy, Debug)]
-pub struct MemberNameSeed;
-
-impl<'de> DeserializeSeed<'de> for MemberNameSeed {
-    type Value = MemberName;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<MemberName, D::Error> {
-        deserializer.deserialize_str(self)
-    }
-}
-
-impl Visitor<'_> for MemberNameSeed {
-    type Value = MemberName;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a member name")
-    }
-
-    fn visit_str<E: DeserializeError>(self, name: &str) -> Result<MemberName, E> {
-        Ok(MemberName::of(name))
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::json_value::value_census::{JsonValueCount, JsonValueLimit, ValueCensusError, ValueLimitExceeded, ValueTally, count_values_within};
-    use serde_json::Value;
+    use crate::json_value::{
+        JSON_NESTING_LIMIT,
+        json_tokens::JsonTokens,
+        reader_tokens::{RAW_NUMBER_TOKEN, RAW_VALUE_TOKEN},
+        value_census::{JsonValueCount, JsonValueLimit, ValueCensusError, ValueLimitExceeded, ValueTally, count_values_within},
+    };
+    use sonic_rs::{JsonContainerTrait, Value};
     use std::num::NonZeroUsize;
 
     /// A limit of `values`.
@@ -371,24 +241,22 @@ mod tests {
         pretty_assertions::assert_eq!(counted(b"{}"), 1);
     }
 
-    /// With `arbitrary_precision` the reader spells a number that is not a
-    /// 64-bit integer as a one-member map; it is still one value.
+    /// A number counts once whatever its spelling, including spellings no
+    /// double holds.
     #[test]
     fn a_decimal_counts_once_like_an_integer() {
-        pretty_assertions::assert_eq!(counted(b"[0.1,1e-400,7]"), 4);
+        pretty_assertions::assert_eq!(counted(b"[0.1,1e-400,7,1e400,-0]"), 6);
         pretty_assertions::assert_eq!(counted(b"{\"n\":18446744073709551616}"), 2);
     }
 
-    /// A client member that happens to carry the private name is an object
-    /// to the reader all the same, and counted as the number it reads as.
+    /// A member named like a token the JSON reader reserves for text it
+    /// carries as written is an ordinary member.
     #[test]
-    fn a_member_spelled_like_the_private_number_token_is_counted_as_the_reader_reads_it() {
-        // First, the token makes the object one number; anywhere else, the
-        // object is an object of members.
-        pretty_assertions::assert_eq!(counted(b"{\"$serde_json::private::Number\":\"5\"}"), 1);
-        pretty_assertions::assert_eq!(counted(b"{\"a\":1,\"$serde_json::private::Number\":\"5\"}"), 3);
-        let parsed: Value = serde_json::from_slice(b"{\"$serde_json::private::Number\":\"5\"}").expect("the reader reads the token");
-        assert!(parsed.is_number(), "{parsed}");
+    fn a_member_named_like_a_reader_token_is_an_ordinary_member() {
+        for token in [RAW_NUMBER_TOKEN, RAW_VALUE_TOKEN] {
+            pretty_assertions::assert_eq!(counted(format!(r#"{{"{token}":"5"}}"#).as_bytes()), 2);
+            pretty_assertions::assert_eq!(counted(format!(r#"{{"a":1,"{token}":"5"}}"#).as_bytes()), 3);
+        }
     }
 
     #[test]
@@ -422,31 +290,25 @@ mod tests {
         }
     }
 
-    /// The census refuses exactly the nesting `serde_json::from_slice` refuses.
+    /// The deepest nesting the broker admits is counted, and one container
+    /// more is refused as a syntax error.
     #[test]
-    fn nesting_the_reader_refuses_is_refused_by_the_census() {
+    fn nesting_at_the_broker_limit_is_counted_and_one_more_is_refused() {
         let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
-        let accepted = nested(127);
-        assert!(serde_json::from_str::<Value>(&accepted).is_ok());
-        pretty_assertions::assert_eq!(counted(accepted.as_bytes()), 127);
-        let refused = nested(129);
-        assert!(serde_json::from_str::<Value>(&refused).is_err());
-        let refusal = count_values_within(refused.as_bytes(), limit(usize::MAX)).expect_err("too deep");
+        pretty_assertions::assert_eq!(counted(nested(JSON_NESTING_LIMIT).as_bytes()), JSON_NESTING_LIMIT);
+        let refusal = count_values_within(nested(JSON_NESTING_LIMIT + 1).as_bytes(), limit(usize::MAX)).expect_err("one past the limit");
         assert!(matches!(refusal, ValueCensusError::Syntax(_)), "{refusal:?}");
     }
 
-    /// The deepest nesting the reader accepts is 127 containers; the census
-    /// accepts it and refuses the 128th exactly where the reader does.
     #[test]
-    fn nesting_at_the_reader_boundary_is_accepted_and_one_more_is_refused() {
-        let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
-        let deepest = nested(127);
-        assert!(serde_json::from_str::<Value>(&deepest).is_ok());
-        pretty_assertions::assert_eq!(counted(deepest.as_bytes()), 127);
-        let past = nested(128);
-        assert!(serde_json::from_str::<Value>(&past).is_err());
-        let refusal = count_values_within(past.as_bytes(), limit(usize::MAX)).expect_err("one past the reader's depth");
-        assert!(matches!(refusal, ValueCensusError::Syntax(_)), "{refusal:?}");
+    fn the_census_counts_a_whole_value_of_a_token_reader_and_stops_there() {
+        let tally = ValueTally::new(limit(usize::MAX));
+        let mut tokens = JsonTokens::new(br#"[{"a":[1,2]},3]"#);
+        assert!(matches!(tokens.next_token(), Ok(Some(_))));
+        tally.count_value(&mut tokens).expect("the first element");
+        pretty_assertions::assert_eq!(tally.counted().get(), 4);
+        tally.count_value(&mut tokens).expect("the second element");
+        pretty_assertions::assert_eq!(tally.counted().get(), 5);
     }
 
     #[test]
@@ -492,14 +354,17 @@ mod tests {
     #[test]
     fn the_census_matches_a_count_of_the_parsed_tree() {
         fn tree_count(value: &Value) -> usize {
-            1 + match value {
-                Value::Array(items) => items.iter().map(tree_count).sum(),
-                Value::Object(members) => members.values().map(tree_count).sum(),
-                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => 0,
-            }
+            let below: usize = if let Some(items) = value.as_array() {
+                items.iter().map(tree_count).sum()
+            } else if let Some(members) = value.as_object() {
+                members.iter().map(|(_, member)| tree_count(member)).sum()
+            } else {
+                0
+            };
+            1 + below
         }
         let text = br#"{"id":"urn:ngsi-ld:T:1","type":"T","location":{"type":"GeoProperty","value":{"type":"Polygon","coordinates":[[[0.5,1.25],[2,3],[4.5,-6.75],[0.5,1.25]]]}},"n":{"type":"Property","value":[1,2.5,null,true,"x",{"a":[]}]}}"#;
-        let tree: Value = serde_json::from_slice(text).expect("valid JSON");
+        let tree: Value = sonic_rs::from_slice(text).expect("valid JSON");
         pretty_assertions::assert_eq!(counted(text), tree_count(&tree));
     }
 }

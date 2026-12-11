@@ -96,7 +96,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
     use andromeda_ngsi_ld_model::temporal::TemporalHistoryRow;
     use chrono::{DateTime, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn at(raw: &str) -> DateTime<Utc> {
         raw.parse::<NgsiLdDateTime>().expect("a valid instant").get()

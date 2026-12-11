@@ -6,6 +6,8 @@
 //! alias. Both the walk that admits a body's text and the scan that reads a
 //! batch item under its admitted context tell those members apart here.
 
+use andromeda_json_literal::piece::JsonPiece;
+use andromeda_ngsi_ld_number::json_value::reader_tokens::deserialize_raw_value;
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::{
@@ -40,17 +42,53 @@ impl TopLevelMember {
 }
 
 /// The `id` member of an object, when it is a string; any other value is read
-/// to its end and is no identifier.
+/// to its end and is no identifier. The value is read as written, so a number
+/// is never converted and one spelled past the double range is valid JSON
+/// like any other.
 #[derive(Debug)]
 pub(crate) struct IdMember(pub(crate) Option<String>);
 
-impl<'de> Deserialize<'de> for IdMember {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<IdMember, D::Error> {
-        deserializer.deserialize_any(IdMemberVisitor)
+impl IdMember {
+    /// The `id` member whose value is written as `piece`.
+    pub(crate) fn written(piece: JsonPiece<'_>) -> IdMember {
+        IdMember(piece.as_str().map(Cow::into_owned))
     }
 }
 
-/// Reads the `id` member of an object.
+impl<'de> Deserialize<'de> for IdMember {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<IdMember, D::Error> {
+        deserialize_raw_value(deserializer, WrittenIdVisitor)
+    }
+}
+
+/// Reads the `id` member of an object from the text its reader hands over.
+#[derive(Clone, Copy, Debug)]
+struct WrittenIdVisitor;
+
+impl<'de> Visitor<'de> for WrittenIdVisitor {
+    type Value = IdMember;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON value as written")
+    }
+
+    fn visit_str<E: DeserializeError>(self, written: &str) -> Result<IdMember, E> {
+        Ok(IdMember::written(JsonPiece::new(written)))
+    }
+
+    // A deserializer that holds no JSON text hands itself over, and the value
+    // is read by its type.
+    fn visit_newtype_struct<D: Deserializer<'de>>(self, deserializer: D) -> Result<IdMember, D::Error> {
+        deserializer.deserialize_any(IdMemberVisitor)
+    }
+
+    // The values held for a member under a container come as a sequence.
+    fn visit_seq<A: SeqAccess<'de>>(self, items: A) -> Result<IdMember, A::Error> {
+        IdMemberVisitor.visit_seq(items)
+    }
+}
+
+/// Reads the `id` member of an object by the type of its value.
 #[derive(Clone, Copy, Debug)]
 struct IdMemberVisitor;
 
@@ -131,9 +169,19 @@ mod tests {
 
     #[test]
     fn only_a_string_id_is_an_identifier() {
-        let id = |text: &str| serde_json::from_str::<IdMember>(text).expect("valid JSON").0;
+        let id = |text: &str| sonic_rs::from_str::<IdMember>(text).expect("valid JSON").0;
         pretty_assertions::assert_eq!(id(r#""urn:ngsi-ld:T:1""#).as_deref(), Some("urn:ngsi-ld:T:1"));
-        for text in ["5", "null", "[1,2]", r#"{"a":[1,{"b":null}]}"#, "true"] {
+        pretty_assertions::assert_eq!(id(r#""urn:ngsi-ld:T:\u0031""#).as_deref(), Some("urn:ngsi-ld:T:1"));
+        for text in [
+            "5",
+            "null",
+            "[1,2]",
+            r#"{"a":[1,{"b":null}]}"#,
+            "true",
+            "1e400",
+            "-1e400",
+            "123456789012345678901234567890",
+        ] {
             pretty_assertions::assert_eq!(id(text), None, "{text}");
         }
     }

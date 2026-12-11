@@ -49,7 +49,7 @@ use axum::{
 };
 use futures::future::BoxFuture;
 use serde::Deserialize;
-use serde_json::Value;
+use sonic_rs::Value;
 use std::error::Error;
 use tower::ServiceExt;
 
@@ -282,7 +282,7 @@ async fn answer(request: Request<Body>) -> Result<(StatusCode, Value), Box<dyn E
     let response = nested_api().oneshot(request).await?;
     let status = response.status();
     let body = to_bytes(response.into_body(), usize::MAX).await?;
-    Ok((status, serde_json::from_slice(&body)?))
+    Ok((status, sonic_rs::from_slice(&body)?))
 }
 
 #[tokio::test]

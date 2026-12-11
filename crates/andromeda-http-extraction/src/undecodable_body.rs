@@ -26,15 +26,12 @@ use crate::{
     fault_recording::{FaultSlot, Recording},
     member_path::MemberPath,
 };
-use andromeda_ngsi_ld_representation::{
-    aliased_deserializer::AliasedDeserializer,
-    compact_node::context_reading::ContextReading,
-    decode_message::DecodeMessage,
-};
+use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, json_text::json_text};
+use andromeda_ngsi_ld_representation::{aliased_deserializer::AliasedDeserializer, compact_node::context_reading::ContextReading};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::de::DeserializeOwned;
-use serde_json::{Deserializer as JsonReader, value::RawValue};
 use serde_path_to_error::{Deserializer as PathTracker, Track};
+use sonic_rs::{Deserializer as JsonReader, LazyValue};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -64,8 +61,8 @@ pub enum DecodeReason {
     #[error(transparent)]
     Declared(DecodeFault),
     /// A refusal of the type that read the value, in its own words.
-    #[error("{}", DecodeMessage(.0))]
-    Refused(serde_json::Error),
+    #[error("{}", JsonErrorText::without_position(.0))]
+    Refused(sonic_rs::Error),
 }
 
 impl UndecodableBody {
@@ -79,9 +76,16 @@ impl UndecodableBody {
     /// order, so it notes no member under a term redefining a core term that
     /// it has no reading of: the failed decoding may never have reached it.
     #[must_use]
-    pub fn of_text<T: DeserializeOwned>(text: &[u8], reading: ContextReading<'_>, source: serde_json::Error) -> UndecodableBody {
+    pub fn of_text<T: DeserializeOwned>(text: &[u8], reading: ContextReading<'_>, source: sonic_rs::Error) -> UndecodableBody {
+        // Every text a decoding reached was admitted as UTF-8, so one that is
+        // not is no member's failure.
+        let Ok(text) = json_text(text) else {
+            return UndecodableBody::Document {
+                reason: DecodeReason::Refused(source),
+            };
+        };
         let context_free = without_context(text);
-        let mut reader = JsonReader::from_slice(context_free.as_deref().unwrap_or(text));
+        let mut reader = JsonReader::from_str(context_free.as_deref().unwrap_or(text));
         let mut written = Track::new();
         let mut read = Track::new();
         let slot = FaultSlot::default();
@@ -106,33 +110,37 @@ impl UndecodableBody {
 ///
 /// Its other members are carried as the slices of text they are, so nothing of
 /// the body is built; their order is not kept, which no failing path depends on.
-fn without_context(text: &[u8]) -> Option<Vec<u8>> {
-    let mut members: BTreeMap<String, &RawValue> = serde_json::from_slice(text).ok()?;
+fn without_context(text: &str) -> Option<String> {
+    let mut members: BTreeMap<String, LazyValue<'_>> = sonic_rs::from_str(text).ok()?;
     members.remove(keyword::CONTEXT)?;
-    serde_json::to_vec(&members).ok()
+    sonic_rs::to_string(&members).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
         decode_fault::{DeclaredName, DecodeFault},
+        fault_recording::{FaultSlot, Recording},
         undecodable_body::{DecodeReason, UndecodableBody},
     };
-    use andromeda_json_literal::JsonLiteral;
+    use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
     use andromeda_ngsi_ld_query::defined_token::WrittenWord;
     use andromeda_ngsi_ld_representation::{
+        aliased_deserializer::AliasedDeserializer,
         compact_node::context_reading::ContextReading,
         container_terms::{ContainerTerms, TermContainer},
         core_term_aliases::CoreTermAliases,
         held_member::{HeldMember, HeldReading, MemberHolding},
         redefining_term::RedefiningTerm,
     };
-    use serde::de::DeserializeOwned;
+    use serde::{Deserialize, de::DeserializeOwned};
+    use serde_path_to_error::{Deserializer as PathTracker, Track};
+    use sonic_rs::Deserializer as JsonReader;
     use std::{collections::HashMap, fmt::Debug};
 
     /// Decode `text` as a `T` and classify the failure.
     fn undecodable<T: DeserializeOwned + Debug>(text: &str) -> UndecodableBody {
-        let source = serde_json::from_str::<T>(text).expect_err("the fixture must not decode");
+        let source = sonic_rs::from_str::<T>(text).expect_err("the fixture must not decode");
         UndecodableBody::of_text::<T>(text.as_bytes(), ContextReading::keyword_spellings(), source)
     }
 
@@ -174,7 +182,7 @@ mod tests {
         }
 
         let text = r#"{"@context": "https://example.org/a", "id": "x"}"#;
-        let source = serde_json::from_str::<u16>("\"x\"").expect_err("a string is no number");
+        let source = sonic_rs::from_str::<u16>("\"x\"").expect_err("a string is no number");
         let error = UndecodableBody::of_text::<Strict>(text.as_bytes(), ContextReading::keyword_spellings(), source);
         assert!(
             matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "id"),
@@ -193,7 +201,7 @@ mod tests {
         }
 
         let text = r#"{"@id": "x"}"#;
-        let source = serde_json::from_str::<u16>("\"x\"").expect_err("a string is no number");
+        let source = sonic_rs::from_str::<u16>("\"x\"").expect_err("a string is no number");
         let error = UndecodableBody::of_text::<Typed>(text.as_bytes(), ContextReading::keyword_spellings(), source);
         assert!(
             matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "@id"),
@@ -230,7 +238,7 @@ mod tests {
         let held = HeldMember::new(RedefiningTerm::new("exp", "expiresAt"), literal(r#""x""#));
         let holding = MemberHolding::from_iter([(held, HeldReading::Read(literal(r#""tomorrow""#)))]);
         let reading = ContextReading::new(&aliases, &containers).holding(&holding);
-        let source = serde_json::from_str::<u16>(r#""tomorrow""#).expect_err("a string is no number");
+        let source = sonic_rs::from_str::<u16>(r#""tomorrow""#).expect_err("a string is no number");
         let error = UndecodableBody::of_text::<Listing>(br#"{"its": [{"exp": "x"}]}"#, reading, source);
         assert!(
             matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "its[0].expiresAt"),
@@ -245,7 +253,7 @@ mod tests {
         aliases.alias("exps", "expiresAt");
         let mut containers = ContainerTerms::none();
         containers.contain("exps", TermContainer::Set);
-        let source = serde_json::from_str::<u16>(r#""tomorrow""#).expect_err("a string is no number");
+        let source = sonic_rs::from_str::<u16>(r#""tomorrow""#).expect_err("a string is no number");
         let error = UndecodableBody::of_text::<Expiring>(br#"{"exps": ["tomorrow"]}"#, ContextReading::new(&aliases, &containers), source);
         assert!(
             matches!(&error, UndecodableBody::Member { member, .. } if member.to_string() == "expiresAt"),
@@ -310,5 +318,39 @@ mod tests {
             let error = undecodable::<Registration>(text);
             assert!(!error.to_string().contains(" at line "), "{text}: {error}");
         }
+    }
+
+    /// A member holding a JSON literal and one holding raw JSON text.
+    #[derive(Debug, serde::Deserialize)]
+    struct Spelled {
+        /// A literal, admitted from the text it is written as.
+        json: JsonLiteral,
+        /// Raw JSON text, held as written.
+        raw: RawJson,
+    }
+
+    /// The retracing decode reads through both path trackers, the reading and
+    /// the fault watch; each hands a value read as written on as written, so
+    /// a spelling a double rewrites and an integer past 64 bits stay exact.
+    #[test]
+    fn numbers_read_through_the_retracing_decode_keep_their_spelling() {
+        let text = r#"{"json": {"n": [1.50, 123456789012345678901234567890]}, "raw": [1.50, 123456789012345678901234567890]}"#;
+        let mut reader = JsonReader::from_str(text);
+        let (mut written, mut read) = (Track::new(), Track::new());
+        let slot = FaultSlot::default();
+        let spelled = Spelled::deserialize(PathTracker::new(
+            AliasedDeserializer::new(
+                PathTracker::new(Recording::new(&mut reader, &slot), &mut written),
+                ContextReading::keyword_spellings().retracing(),
+            ),
+            &mut read,
+        ))
+        .expect("the text decodes through the retracing chain");
+        pretty_assertions::assert_eq!(spelled.raw.text(), "[1.50, 123456789012345678901234567890]");
+        pretty_assertions::assert_eq!(
+            spelled.json,
+            JsonLiteral::admit(r#"{"n": [1.50, 123456789012345678901234567890]}"#).expect("a literal")
+        );
+        assert!(spelled.json.text().contains("123456789012345678901234567890"), "{}", spelled.json.text());
     }
 }

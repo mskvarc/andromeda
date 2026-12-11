@@ -8,7 +8,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
 };
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: an Entity created with the `scope` `["/Madrid", "/Fleet"]`, read with Retrieve Entity and Query Entities in
 /// the normalized, concise and `keyValues` representations, answers 200 with the `scope` `[{"@value": "/Madrid"},

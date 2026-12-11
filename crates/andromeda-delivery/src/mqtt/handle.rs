@@ -185,7 +185,7 @@ mod tests {
             },
         },
     };
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{
         future::Future,
         net::SocketAddr,

@@ -39,7 +39,7 @@ pub(crate) fn declared_schema() -> Schema {
 ///
 /// Returns [`ReferenceError::Schema`] when the schema cannot be written.
 pub fn configuration_schema_text() -> Result<String, ReferenceError> {
-    let mut text = serde_json::to_string_pretty(&configuration_schema())?;
+    let mut text = sonic_rs::to_string_pretty(&configuration_schema())?;
     text.push('\n');
     Ok(text)
 }

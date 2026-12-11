@@ -17,7 +17,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::headers::Accept, registration::RegistrationId};
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// The setup of the cases: creates the Vehicle `urn:ngsi-ld:Vehicle:<ns>-A456` registration with the vocabulary as
 /// the body's `@context` (201, an empty body), answering the vocabulary, the registration's identifier and the cleanup
@@ -36,7 +36,10 @@ async fn created(broker: &BrokerClient, namespace: &Namespace) -> Result<(Vocabu
 /// Retrieves the entity type of the registration's first information element with `reader`.
 async fn retrieved_type(reader: &BrokerClient, id: &RegistrationId) -> Result<Value> {
     let received = reader.with_accept(Accept::any()).with_responses().registrations().retrieve(id).send().await;
-    json_body(&received?)?.pointer("/information/0/entities/0/type").cloned().or_fail()
+    json_body(&received?)?
+        .pointer(&sonic_rs::pointer!["information", 0, "entities", 0, "type"])
+        .cloned()
+        .or_fail()
 }
 
 /// Pins: Check that the @context is obtained from the request payload body itself if the Content-Type header is

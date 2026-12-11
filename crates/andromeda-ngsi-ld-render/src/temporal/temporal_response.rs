@@ -23,6 +23,7 @@ use crate::{
         temporal_evolutions::TemporalEvolutions,
     },
     version::{adaptation::VersionAdaptation, adapted_payload::AdaptedPayload, fallback::VersionFallback},
+    whole_body::write_whole_body,
 };
 use andromeda_http_headers::{language::LanguageFilter, media_type::ResponseMediaType};
 use andromeda_json_literal::JsonLiteral;
@@ -291,14 +292,13 @@ impl ReadyTemporalResponse<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`RenderError::Serialization`] when the body cannot be written,
-    /// including when `writer` fails, and [`RenderError::TemporalGeoJson`] for
-    /// the `GeoJSON` media type.
+    /// Returns [`RenderError::Serialization`] when the body cannot be
+    /// serialised, [`RenderError::Write`] when `writer` fails, and
+    /// [`RenderError::TemporalGeoJson`] for the `GeoJSON` media type.
     pub fn render_into<W: Write>(self, writer: W) -> Result<ResponseHead, RenderError> {
         let rendering = TemporalRendering::of(self.renderer, self.representation, self.language_filter)?;
         let TemporalPayload::Single(root) = self.payload;
-        serde_json::to_writer(writer, &rendering.presentation().body(&root))
-            .map_err(|error| RenderError::serialization(RenderedShape::TemporalEntity, error))?;
+        write_whole_body(writer, &rendering.presentation().body(&root), RenderedShape::TemporalEntity)?;
         Ok(rendering.head)
     }
 }

@@ -91,8 +91,8 @@ mod tests {
 
     #[test]
     fn a_share_reads_and_writes_as_its_percentage() {
-        assert_eq!(serde_json::from_str::<PlannedSessionShare>("40").ok(), Some(share(40)));
-        assert!(serde_json::from_str::<PlannedSessionShare>("101").is_err());
-        assert_eq!(serde_json::to_string(&share(40)).ok().as_deref(), Some("40"));
+        assert_eq!(sonic_rs::from_str::<PlannedSessionShare>("40").ok(), Some(share(40)));
+        assert!(sonic_rs::from_str::<PlannedSessionShare>("101").is_err());
+        assert_eq!(sonic_rs::to_string(&share(40)).ok().as_deref(), Some("40"));
     }
 }

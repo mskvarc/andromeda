@@ -29,7 +29,7 @@ use ngsi_ld::{
     model::{Entity, EntityTypeName, Input},
     registration::{CSourceRegistration, EntityInfo, OperationGroup, RegistrationId, RegistrationInfo, RegistrationMode},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 use std::time::Duration;
 use url::Url;
 use wiremock::{Mock, MockBuilder, ResponseTemplate, matchers::any};
@@ -63,7 +63,7 @@ pub(crate) async fn stub_query_of(source: &ContextSource, rule: ForkRule, querie
 async fn mount_reply(source: &ContextSource, given: MockBuilder, status: StatusCode, body: Option<&Value>) -> Result<()> {
     let reply = ResponseTemplate::new(status);
     let reply = match body {
-        Some(body) => reply.set_body_bytes(serde_json::to_vec(body)?),
+        Some(body) => reply.set_body_bytes(sonic_rs::to_vec(body)?),
         None => reply,
     };
     source.mount(given.respond_with(reply)).await?;

@@ -57,7 +57,7 @@ mod tests {
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use futures::future::BoxFuture;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::{Arc, Mutex};
 
     const REGISTRATION_ID: &str = "urn:ngsi-ld:ContextSourceRegistration:removed";

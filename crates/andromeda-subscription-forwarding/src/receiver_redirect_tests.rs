@@ -17,7 +17,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::time::Duration;
 use wiremock::ResponseTemplate;
 

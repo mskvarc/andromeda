@@ -18,6 +18,7 @@ use ngsi_ld::{
     query::Locality,
     registration::{OperationGroup, RegistrationMode},
 };
+use sonic_rs::{JsonContainerTrait, JsonValueTrait};
 
 /// Pins: Check that if one requests the Context Broker to merge an entity that matches an exclusive registration,
 /// this is merged on the Context Source.

@@ -287,7 +287,7 @@ mod tests {
     use crate::forwarded_query::block_footprint::covered_ids;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::info::RegistrationInfo;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn uri(value: &str) -> Identifier {
         value.parse().expect("valid URI")
@@ -297,7 +297,7 @@ mod tests {
     /// not widen the identifiers a forwarded request names.
     #[test]
     fn a_block_naming_id_and_pattern_covers_only_that_id() {
-        let block: RegistrationInfo = serde_json::from_value(json!({
+        let block: RegistrationInfo = sonic_rs::from_value(&json!({
             "entities": [{"type": "https://example.org/Vehicle", "id": "urn:ngsi-ld:Vehicle:7", "idPattern": "urn:ngsi-ld:Vehicle:.*"}]
         }))
         .expect("information parses");

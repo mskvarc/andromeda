@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use andromeda_http_headers::media_type::ResponseMediaType;
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_linked_retrieval::{
     graph::{LinkedGraph, RootEdges},
     join::RetrievingJoin,
@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_model::temporal::{temporal_body::TemporalBody, temporal_en
 use andromeda_ngsi_ld_query::projection::{attribute_iri_index::AttributeIriIndex, expanded_projection_term::ExpandedProjectionTerm};
 use iri_rs::IriBuf;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 use std::{num::NonZeroU32, thread};
 
 const NORMALIZED: TemporalRepresentation = TemporalRepresentation {
@@ -57,8 +57,8 @@ fn thing(id: &str, members: Value) -> TemporalBody {
     let mut document = members;
     document["id"] = json!(id);
     document["type"] = json!("Thing");
-    let raw = RawValue::from_string(document.to_string()).expect("raw JSON");
-    TemporalBody::Evolution(TemporalEntity::from_node(JsonPiece::new(&raw)).expect("an evolution"))
+    let raw = RawJson::validated(document.to_string()).expect("raw JSON");
+    TemporalBody::Evolution(TemporalEntity::from_node(raw.piece()).expect("an evolution"))
 }
 
 /// A temporal representation of one entity, carrying one plain observation so
@@ -118,7 +118,7 @@ fn joined_narrowed(root: &TemporalBody, nodes: Vec<TemporalBody>, depth: u32, li
 }
 
 fn parsed(bytes: &[u8]) -> Value {
-    serde_json::from_slice(bytes).expect("the body is JSON")
+    sonic_rs::from_slice(bytes).expect("the body is JSON")
 }
 
 fn joined(root: &TemporalBody, nodes: Vec<TemporalBody>, depth: u32) -> Value {
@@ -238,8 +238,8 @@ fn nested_projection_narrows_by_expanded_name() {
     let entity = parsed(&joined_under(&root, vec![person], 1, ListInForce::Addressed(ListTerms::Pick(&pick))));
     let owner = entity["owner"][0]["entity"].as_object().expect("an owner copy");
     let manager = entity["manager"][0]["entity"].as_object().expect("a manager copy");
-    assert_eq!(owner.keys().collect::<Vec<_>>(), vec!["name"]);
-    assert_eq!(manager.keys().collect::<Vec<_>>(), vec!["email"]);
+    assert_eq!(owner.iter().map(|(key, _)| key).collect::<Vec<_>>(), vec!["name"]);
+    assert_eq!(manager.iter().map(|(key, _)| key).collect::<Vec<_>>(), vec!["email"]);
 }
 
 /// A Linked Entity its list leaves no member is not nested, and its
@@ -284,9 +284,9 @@ fn a_relationship_no_group_addresses_nests_its_target_whole() {
     let entity = parsed(&joined_under(&root, vec![person], 1, ListInForce::Addressed(ListTerms::Pick(&pick))));
     let owner = entity["owner"][0]["entity"].as_object().expect("an owner copy");
     let manager = entity["manager"][0]["entity"].as_object().expect("a manager copy");
-    assert_eq!(owner.keys().collect::<Vec<_>>(), vec!["name"]);
+    assert_eq!(owner.iter().map(|(key, _)| key).collect::<Vec<_>>(), vec!["name"]);
     for member in ["id", "type", "name", "email"] {
-        assert!(manager.contains_key(member), "the manager copy keeps `{member}`: {manager:?}");
+        assert!(manager.contains_key(&member), "the manager copy keeps `{member}`: {manager:?}");
     }
 }
 

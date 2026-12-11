@@ -307,7 +307,7 @@ mod tests {
             .q(Some(CompiledFilter::new(expanded("speed>10"), LanguageMatching::TagEquality)))
             .geo(Some(CompiledGeoQuery::new(
                 GeoRel::Within,
-                serde_json::from_value::<Geometry>(serde_json::json!({
+                sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
                     "type": "Polygon",
                     "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]
                 }))
@@ -386,7 +386,7 @@ mod tests {
             |selection| {
                 selection.geo = Some(CompiledGeoQuery::new(
                     GeoRel::Within,
-                    serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+                    sonic_rs::from_value::<Geometry>(&sonic_rs::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
                     "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
                 ));
             },

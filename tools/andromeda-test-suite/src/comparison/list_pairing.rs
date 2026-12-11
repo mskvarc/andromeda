@@ -7,7 +7,7 @@ use crate::comparison::{
     difference::{Difference, Discrepancy},
     document_path::DocumentPath,
 };
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value};
 use std::collections::BTreeSet;
 
 impl Expectation {

@@ -15,11 +15,14 @@
 //! `id`, by a scan of its own.
 
 use crate::top_level_member::{IdMember, TopLevelMember};
-use andromeda_json_literal::{JsonLiteral, piece::JsonKind};
-use andromeda_ngsi_ld_number::json_value::value_census::MemberName;
+use andromeda_json_literal::{
+    JsonLiteral,
+    piece::{JsonKind, JsonPiece},
+};
+use andromeda_ngsi_ld_number::json_value::reader_tokens::deserialize_raw_value;
 use andromeda_ngsi_ld_representation::{aliased_deserializer::contained_members::ContainedMembers, compact_node::context_reading::ContextReading};
 use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use serde_json::Deserializer as JsonReader;
+use sonic_rs::Deserializer as JsonReader;
 use std::fmt;
 use thiserror::Error;
 
@@ -90,7 +93,7 @@ impl BodyEnvelope {
     ///
     /// Returns the streaming reader's failure for a text that is not one JSON
     /// value, trailing content included.
-    pub(crate) fn read(text: &[u8]) -> Result<BodyEnvelope, serde_json::Error> {
+    pub(crate) fn read(text: &str) -> Result<BodyEnvelope, sonic_rs::Error> {
         BodyEnvelope::read_under(text, ContextReading::keyword_spellings())
     }
 
@@ -101,8 +104,19 @@ impl BodyEnvelope {
     /// # Errors
     ///
     /// As [`BodyEnvelope::read`].
-    pub(crate) fn read_under(text: &[u8], reading: ContextReading<'_>) -> Result<BodyEnvelope, serde_json::Error> {
-        let mut reader = JsonReader::from_slice(text);
+    pub(crate) fn read_under(text: &str, reading: ContextReading<'_>) -> Result<BodyEnvelope, sonic_rs::Error> {
+        // A scalar is only validated: its first byte names it, and a number
+        // read as a double would refuse one spelled past the double range.
+        let scalar = match text.trim_ascii_start().as_bytes().first() {
+            Some(b'{' | b'[') => None,
+            Some(b'n') => Some(BodyEnvelope::Null),
+            Some(_) | None => Some(BodyEnvelope::Scalar),
+        };
+        if let Some(scalar) = scalar {
+            sonic_rs::from_str::<IgnoredAny>(text)?;
+            return Ok(scalar);
+        }
+        let mut reader = JsonReader::from_str(text);
         let envelope = EnvelopeSeed(reading).deserialize(&mut reader)?;
         reader.end()?;
         Ok(envelope)
@@ -221,12 +235,14 @@ impl<'de> Visitor<'de> for EnvelopeSeed<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, members: A) -> Result<BodyEnvelope, A::Error> {
-        Ok(read_object(members, self.0)?.map_or(BodyEnvelope::Scalar, BodyEnvelope::Object))
+        read_object(members, self.0).map(BodyEnvelope::Object)
     }
 }
 
 /// Reads one item of an array body: the members the rules ask about when it
-/// is an object, nothing otherwise.
+/// is an object, nothing otherwise. The item is taken as written and told
+/// apart by its first character, so a scalar is only validated and a number
+/// spelled past the double range is valid JSON like any other.
 #[derive(Clone, Copy, Debug)]
 struct ItemSeed<'a>(ContextReading<'a>);
 
@@ -234,58 +250,35 @@ impl<'de> DeserializeSeed<'de> for ItemSeed<'_> {
     type Value = Option<ObjectEnvelope>;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Option<ObjectEnvelope>, D::Error> {
-        deserializer.deserialize_any(self)
+        deserialize_raw_value(deserializer, self)
     }
 }
 
-impl<'de> Visitor<'de> for ItemSeed<'_> {
+impl Visitor<'_> for ItemSeed<'_> {
     type Value = Option<ObjectEnvelope>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
+        formatter.write_str("a JSON value as written")
     }
 
-    fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<Option<ObjectEnvelope>, E> {
-        Ok(None)
-    }
-
-    fn visit_i64<E: DeserializeError>(self, _value: i64) -> Result<Option<ObjectEnvelope>, E> {
-        Ok(None)
-    }
-
-    fn visit_u64<E: DeserializeError>(self, _value: u64) -> Result<Option<ObjectEnvelope>, E> {
-        Ok(None)
-    }
-
-    fn visit_f64<E: DeserializeError>(self, _value: f64) -> Result<Option<ObjectEnvelope>, E> {
-        Ok(None)
-    }
-
-    fn visit_str<E: DeserializeError>(self, _value: &str) -> Result<Option<ObjectEnvelope>, E> {
-        Ok(None)
-    }
-
-    fn visit_unit<E: DeserializeError>(self) -> Result<Option<ObjectEnvelope>, E> {
-        Ok(None)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Option<ObjectEnvelope>, A::Error> {
-        while items.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(None)
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, members: A) -> Result<Option<ObjectEnvelope>, A::Error> {
-        read_object(members, self.0)
+    fn visit_str<E: DeserializeError>(self, written: &str) -> Result<Option<ObjectEnvelope>, E> {
+        match JsonPiece::new(written).kind() {
+            // Only an object item is read for its members: the items of an
+            // array item are asked about by no rule, and reading them would
+            // nest one reader in another for every level of the array.
+            JsonKind::Object => match BodyEnvelope::read_under(written, self.0).map_err(E::custom)? {
+                BodyEnvelope::Object(object) => Ok(Some(object)),
+                BodyEnvelope::Array(_) | BodyEnvelope::Null | BodyEnvelope::Scalar => Ok(None),
+            },
+            JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::String | JsonKind::Array => Ok(None),
+        }
     }
 }
 
 /// Read the members of an object the rules ask about, the `id` under every
 /// term `reading` reads as `id`, every other member skipped unread; a member
 /// written twice counts as written last, as a parsed tree keeps it.
-///
-/// An object whose first member carries the reader's private number name is
-/// the reader's spelling of a number, and no object at all.
-fn read_object<'de, A: MapAccess<'de>>(members: A, reading: ContextReading<'_>) -> Result<Option<ObjectEnvelope>, A::Error> {
+fn read_object<'de, A: MapAccess<'de>>(members: A, reading: ContextReading<'_>) -> Result<ObjectEnvelope, A::Error> {
     match reading.undone_containers() {
         None => read_members(members, reading),
         Some(_) => read_members(ContainedMembers::new(members, reading), reading),
@@ -293,15 +286,9 @@ fn read_object<'de, A: MapAccess<'de>>(members: A, reading: ContextReading<'_>) 
 }
 
 /// Read the `members` of an object as [`read_object`] does.
-fn read_members<'de, A: MapAccess<'de>>(mut members: A, reading: ContextReading<'_>) -> Result<Option<ObjectEnvelope>, A::Error> {
+fn read_members<'de, A: MapAccess<'de>>(mut members: A, reading: ContextReading<'_>) -> Result<ObjectEnvelope, A::Error> {
     let mut envelope = ObjectEnvelope::default();
-    let mut first = true;
     while let Some(name) = members.next_key::<String>()? {
-        if first && MemberName::of(&name) == MemberName::NumberToken {
-            members.next_value::<IgnoredAny>()?;
-            return Ok(None);
-        }
-        first = false;
         match TopLevelMember::of(&name, reading) {
             TopLevelMember::Context => envelope.context = Some(members.next_value()?),
             TopLevelMember::Id => envelope.id = members.next_value::<IdMember>()?.0,
@@ -310,26 +297,26 @@ fn read_members<'de, A: MapAccess<'de>>(mut members: A, reading: ContextReading<
             }
         }
     }
-    Ok(Some(envelope))
+    Ok(envelope)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::body_envelope::{BodyContextError, BodyEnvelope};
+    use crate::body_envelope::{BodyContextError, BodyEnvelope, ObjectEnvelope};
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
         container_terms::{ContainerTerms, TermContainer},
         core_term_aliases::CoreTermAliases,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
-    fn literal(value: &serde_json::Value) -> JsonLiteral {
+    fn literal(value: &sonic_rs::Value) -> JsonLiteral {
         JsonLiteral::admit(&value.to_string()).expect("an admissible context")
     }
 
     fn envelope(text: &str) -> BodyEnvelope {
-        BodyEnvelope::read(text.as_bytes()).expect("valid JSON")
+        BodyEnvelope::read(text).expect("valid JSON")
     }
 
     #[test]
@@ -357,7 +344,7 @@ mod tests {
     /// for `@id` names the `id`, which the keyword spellings alone do not find.
     #[test]
     fn an_id_written_under_a_context_alias_is_found_only_under_that_alias() {
-        let text = br#"{"eid":"urn:ngsi-ld:T:1","@context":{"eid":"@id"}}"#;
+        let text = r#"{"eid":"urn:ngsi-ld:T:1","@context":{"eid":"@id"}}"#;
         let mut aliases = CoreTermAliases::keyword_spellings().clone();
         aliases.alias("eid", "id");
         for (read, expected) in [
@@ -379,7 +366,7 @@ mod tests {
     /// `@nest` belong to the object holding it, `id` among them.
     #[test]
     fn an_id_written_under_a_nest_alias_is_found_as_the_id_of_the_object() {
-        let text = br#"{"n":{"id":"urn:ngsi-ld:T:1"},"@context":{"n":"@nest"}}"#;
+        let text = r#"{"n":{"id":"urn:ngsi-ld:T:1"},"@context":{"n":"@nest"}}"#;
         let mut containers = ContainerTerms::none();
         containers.contain("n", TermContainer::Nest);
         let aliases = CoreTermAliases::keyword_spellings();
@@ -442,6 +429,23 @@ mod tests {
         }
     }
 
+    /// RFC 8259 section 6 sets no range on a number, so an item or an `id`
+    /// spelled past the double range is valid JSON, and the body is read.
+    #[test]
+    fn a_number_past_the_double_range_is_read_as_any_other_value() {
+        for text in ["[1e400]", "[-1e400,[1e400],{\"n\":1e400}]", r#"{"id":1e400,"@context":"x","n":[1e400]}"#] {
+            let read = envelope(text);
+            assert!(read.contexts_are_well_formed(), "{text}");
+        }
+        let read = envelope(r#"[{"id":"urn:ngsi-ld:T:1","@context":"https://example.org/a"},1e400,{"id":1e400}]"#);
+        let BodyEnvelope::Array(items) = &read else {
+            panic!("an array");
+        };
+        let ids: Vec<Option<Option<&str>>> = items.iter().map(|item| item.as_ref().map(ObjectEnvelope::id)).collect();
+        pretty_assertions::assert_eq!(ids, [Some(Some("urn:ngsi-ld:T:1")), None, Some(None)]);
+        pretty_assertions::assert_eq!(read.into_body_context(), Err(BodyContextError::Divergent));
+    }
+
     #[test]
     fn the_last_context_written_is_the_one_read() {
         pretty_assertions::assert_eq!(envelope(r#"{"@context":"a","@context":"b"}"#).into_body_context(), Ok(literal(&json!("b"))));
@@ -453,6 +457,5 @@ mod tests {
         assert!(!envelope("[1]").is_empty_array());
         assert!(matches!(envelope("null"), BodyEnvelope::Null));
         assert!(matches!(envelope("\"text\""), BodyEnvelope::Scalar));
-        assert!(matches!(envelope(r#"{"$serde_json::private::Number":"5"}"#), BodyEnvelope::Scalar));
     }
 }

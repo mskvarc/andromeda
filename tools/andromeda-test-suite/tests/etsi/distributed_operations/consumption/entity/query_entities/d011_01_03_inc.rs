@@ -13,7 +13,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, model::AttributeName};
-use serde_json::json;
+use sonic_rs::{Array, JsonContainerTrait, json};
 
 /// Pins: Check that if one queries for attribute present in an entity on a Context Source, only that entity gets
 /// returned
@@ -56,7 +56,7 @@ async fn d011_01_03_inc_query_the_context_broker_with_type_and_attribute() -> Re
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(1)));
+    expect_that!(body.as_array().map(Array::len), some(eq(1)));
     expect_that!(listed_ids(&body), contains(eq(&namespace.urn_text("Vehicle", 2).as_str())));
     unregister(&broker, &namespace, 1).await?;
     delete_entities(&broker, &[&namespace.urn("Vehicle", 1)?]).await;

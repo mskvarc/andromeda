@@ -119,9 +119,7 @@ mod tests {
     use axum::http::{StatusCode, Uri};
 
     fn not_json() -> BatchBodyRefusal {
-        BatchBodyRefusal::NotJson(NotJsonDocument(
-            serde_json::from_str::<serde_json::Value>("[,").expect_err("not a JSON document"),
-        ))
+        BatchBodyRefusal::NotJson(NotJsonDocument(sonic_rs::from_str::<sonic_rs::Value>("[,").expect_err("not a JSON document")))
     }
 
     /// The batch reader words a body that is no JSON as every other reader does.

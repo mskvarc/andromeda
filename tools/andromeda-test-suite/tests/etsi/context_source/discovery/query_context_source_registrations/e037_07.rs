@@ -12,7 +12,7 @@ use ngsi_ld::{
     query::{geoquery, geoquery::builders::GeoQueryBuilder},
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Registers the vocabulary and the registration `-1` of every `Building` located at the point -8.521, 41.2, queries
 /// the registrations of `Building` with `geo_q`, requires 200 and the registration alone, and deletes it.

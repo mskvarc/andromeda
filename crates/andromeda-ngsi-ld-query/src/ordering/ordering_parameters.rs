@@ -130,14 +130,14 @@ mod tests {
     use andromeda_ngsi_ld_geometry::geometry_type::GeometryType;
 
     /// Reads a Query body `ordering` member: the JSON binding, whose `orderBy` is an array.
-    fn from_body(value: serde_json::Value) -> Result<OrderingParameters, String> {
-        let body: OrderingBody = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    fn from_body(value: &sonic_rs::Value) -> Result<OrderingParameters, String> {
+        let body: OrderingBody = sonic_rs::from_value(value).map_err(|error| error.to_string())?;
         OrderingParameters::try_from(body).map_err(|error| error.to_string())
     }
 
     #[test]
     fn a_point_ordering_deserializes_to_typed_geometry() {
-        let ordering = from_body(serde_json::json!({
+        let ordering = from_body(&sonic_rs::json!({
             "orderBy": ["location;dist-asc"],
             "coordinates": [13.4, 52.5]
         }))
@@ -150,13 +150,13 @@ mod tests {
     /// Table 5.2.43-1 and the GET binding: `orderFrom` carries JSON text and `orderBy` a comma-separated list.
     #[test]
     fn the_query_string_spelling_reads_as_the_body_spelling() {
-        let ordering: OrderingParameters = serde_json::from_value(serde_json::json!({
+        let ordering: OrderingParameters = sonic_rs::from_value(&sonic_rs::json!({
             "orderBy": "location;dist-asc, name;asc",
             "orderFrom": "[13.4, 52.5]"
         }))
         .expect("valid ordering");
         pretty_assertions::assert_eq!(ordering.order_by.len(), 2);
-        let body = from_body(serde_json::json!({
+        let body = from_body(&sonic_rs::json!({
             "orderBy": ["location;dist-asc", "name;asc"],
             "coordinates": [13.4, 52.5]
         }))
@@ -170,39 +170,38 @@ mod tests {
     fn a_distance_ordering_without_a_reference_geometry_is_rejected() {
         for order_by in ["location;dist-asc", "location;dist-desc", "name;asc,location;dist-asc"] {
             assert!(
-                serde_json::from_value::<OrderingParameters>(serde_json::json!({ "orderBy": order_by })).is_err(),
+                sonic_rs::from_value::<OrderingParameters>(&sonic_rs::json!({ "orderBy": order_by })).is_err(),
                 "{order_by}"
             );
-            assert!(from_body(serde_json::json!({ "orderBy": [order_by] })).is_err(), "{order_by}");
+            assert!(from_body(&sonic_rs::json!({ "orderBy": [order_by] })).is_err(), "{order_by}");
         }
     }
 
     /// A quoted IRI holding a comma or a semicolon is one term of the GET binding's list, ordered by that IRI.
     #[test]
     fn a_comma_or_a_semicolon_inside_a_quoted_name_stays_in_its_term() {
-        let ordering: OrderingParameters =
-            serde_json::from_value(serde_json::json!({ "orderBy": r#""urn:x:(a,b)";desc, "urn:x:a;b""# })).expect("valid ordering");
+        let ordering: OrderingParameters = sonic_rs::from_value(&sonic_rs::json!({ "orderBy": r#""urn:x:(a,b)";desc, "urn:x:a;b""# })).expect("valid ordering");
         let terms: Vec<(&str, OrderingDirection)> = ordering.order_by.iter().map(|term| (term.path.attribute.as_str(), term.direction)).collect();
         pretty_assertions::assert_eq!(terms, [("urn:x:(a,b)", OrderingDirection::Desc), ("urn:x:a;b", OrderingDirection::Asc)]);
     }
 
     #[test]
     fn a_value_ordering_needs_no_reference_geometry() {
-        let ordering: OrderingParameters = serde_json::from_value(serde_json::json!({ "orderBy": "name;desc,location" })).expect("valid ordering");
+        let ordering: OrderingParameters = sonic_rs::from_value(&sonic_rs::json!({ "orderBy": "name;desc,location" })).expect("valid ordering");
         assert!(ordering.geometry.is_none());
     }
 
     #[test]
     fn malformed_coordinates_and_geometry_collections_are_rejected() {
         assert!(
-            from_body(serde_json::json!({
+            from_body(&sonic_rs::json!({
                 "orderBy": ["location;dist-asc"],
                 "coordinates": "not coordinates"
             }))
             .is_err()
         );
         assert!(
-            from_body(serde_json::json!({
+            from_body(&sonic_rs::json!({
                 "orderBy": ["location;dist-asc"],
                 "geometry": "GeometryCollection",
                 "coordinates": []
@@ -216,27 +215,27 @@ mod tests {
     #[test]
     fn the_query_string_refuses_the_body_spelling_of_the_geometry() {
         for member in [
-            serde_json::json!({"orderBy": "location;dist-asc", "coordinates": [13.4, 52.5]}),
-            serde_json::json!({"orderBy": "location;dist-asc", "orderFrom": "[13.4, 52.5]", "geometry": "Point"}),
+            sonic_rs::json!({"orderBy": "location;dist-asc", "coordinates": [13.4, 52.5]}),
+            sonic_rs::json!({"orderBy": "location;dist-asc", "orderFrom": "[13.4, 52.5]", "geometry": "Point"}),
         ] {
-            assert!(serde_json::from_value::<OrderingParameters>(member.clone()).is_err(), "{member}");
+            assert!(sonic_rs::from_value::<OrderingParameters>(&member).is_err(), "{member}");
         }
     }
 
     #[test]
     fn the_body_refuses_the_query_string_spelling() {
         for member in [
-            serde_json::json!({"orderBy": ["location;dist-asc"], "orderFrom": "[13.4, 52.5]"}),
-            serde_json::json!({"orderBy": ["location;dist-asc"], "coordinates": [13.4, 52.5], "orderGeometry": "Point"}),
-            serde_json::json!({"orderBy": "name;asc"}),
+            sonic_rs::json!({"orderBy": ["location;dist-asc"], "orderFrom": "[13.4, 52.5]"}),
+            sonic_rs::json!({"orderBy": ["location;dist-asc"], "coordinates": [13.4, 52.5], "orderGeometry": "Point"}),
+            sonic_rs::json!({"orderBy": "name;asc"}),
         ] {
-            assert!(from_body(member.clone()).is_err(), "{member}");
+            assert!(from_body(&member).is_err(), "{member}");
         }
     }
 
     #[test]
     fn the_body_orders_by_an_array_of_terms_and_refuses_a_bang_prefix() {
-        assert!(from_body(serde_json::json!({"orderBy": ["!name"]})).is_err());
-        assert!(from_body(serde_json::json!({"orderBy": ["name;desc"]})).is_ok());
+        assert!(from_body(&sonic_rs::json!({"orderBy": ["!name"]})).is_err());
+        assert!(from_body(&sonic_rs::json!({"orderBy": ["name;desc"]})).is_ok());
     }
 }

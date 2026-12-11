@@ -143,7 +143,7 @@ mod tests {
     fn a_form_writes_its_type_and_positions() {
         let geometry = Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [1.5, 2], "bbox": [1.5, 2, 1.5, 2]}"#).expect("a valid geometry");
         pretty_assertions::assert_eq!(
-            serde_json::to_string(geometry.form()).expect("renders"),
+            sonic_rs::to_string(geometry.form()).expect("renders"),
             r#"{"type":"Point","coordinates":[1.5,2]}"#
         );
     }
@@ -187,7 +187,7 @@ mod tests {
 
     /// The text `geometry` is written back as after it is read from `written`.
     fn written_back(written: &str) -> String {
-        serde_json::to_string(&Geometry::from_geojson_text(written).expect("a valid geometry")).expect("renders")
+        sonic_rs::to_string(&Geometry::from_geojson_text(written).expect("a valid geometry")).expect("renders")
     }
 
     /// ETSI GS CIM 009 v1.9.1 clause 4.7.2 leaves the precision of a position to

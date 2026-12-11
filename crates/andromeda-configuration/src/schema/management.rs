@@ -161,9 +161,9 @@ mod tests {
             (ManagementMode::SharedPort, "shared-port"),
             (ManagementMode::SeparatePort, "separate-port"),
         ] {
-            assert_eq!(serde_json::to_string(&mode).expect("serialises"), format!("\"{token}\""));
+            assert_eq!(sonic_rs::to_string(&mode).expect("serialises"), format!("\"{token}\""));
             assert_eq!(ManagementMode::from_str(token).expect("parses"), mode);
         }
-        assert!(serde_json::from_str::<ManagementMode>("\"merged\"").is_err());
+        assert!(sonic_rs::from_str::<ManagementMode>("\"merged\"").is_err());
     }
 }

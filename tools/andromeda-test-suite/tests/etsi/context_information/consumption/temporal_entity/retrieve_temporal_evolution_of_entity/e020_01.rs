@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::headers::Accept;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can retrieve the temporal evolution of an entity
 /// Clause: 5.7.3
@@ -23,15 +23,17 @@ async fn e020_01_01_retrieve_the_temporal_evolution_of_an_entity() -> Result<()>
     let received = broker.with_accept(Accept::any()).with_responses().temporal().retrieve(&id).send().await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
+    let key_speed = namespace.expanded_term("speed")?;
+    let key_fuel_level = namespace.expanded_term("fuelLevel")?;
     let expected = json!({
         "id": id.to_string(),
         "type": namespace.expanded_term("Vehicle")?,
-        namespace.expanded_term("speed")?: [
+        key_speed: [
             {"type": "Property", "value": 120, "observedAt": "2020-08-01T12:03:00Z"},
             {"type": "Property", "value": 80, "observedAt": "2020-08-01T12:05:00Z"},
             {"type": "Property", "value": 100, "observedAt": "2020-08-01T12:07:00Z"},
         ],
-        namespace.expanded_term("fuelLevel")?: [
+        key_fuel_level: [
             {"type": "Property", "value": 67, "observedAt": "2020-08-01T12:03:00Z"},
             {"type": "Property", "value": 53, "observedAt": "2020-08-01T13:05:00Z"},
             {"type": "Property", "value": 40, "observedAt": "2020-08-01T14:07:00Z"},

@@ -19,7 +19,7 @@ test-support = ["dep:sqlformat"]
 derive_more = { version = "2.1.1", features = ["display"] }
 sea-query = { version = "1.0.2", features = ["backend-postgres", "postgres-array", "thread-safe", "with-bigdecimal", "with-chrono", "with-uuid"] }
 sqlformat = { version = "0.5.1", optional = true }
-sqlx = { version = "0.9.1", features = ["bigdecimal", "chrono", "postgres", "runtime-tokio", "uuid"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["bigdecimal", "chrono", "migrate", "postgres", "runtime-tokio", "uuid"] }
 sqlx-core = "0.9.1"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"

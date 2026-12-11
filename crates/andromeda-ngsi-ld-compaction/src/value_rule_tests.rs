@@ -18,7 +18,7 @@ use andromeda_json_literal::{JsonLiteral, processor_json::processor_string};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::uri::Uri;
 use jsonld::{Container, Direction, IriBuf, LangString, Term, Value, object::Literal, syntax::LenientLangTagBuf};
-use serde_json::{Value as Json, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value as Json, json};
 use std::{fmt::Debug, sync::Arc};
 
 /// The member every key names.
@@ -41,7 +41,7 @@ fn value_terms(defaults: &Json) -> Json {
         "nodir": {"@id": MEMBER, "@direction": null}
     });
     if let (Some(terms), Some(defaults)) = (context.as_object_mut(), defaults.as_object()) {
-        terms.extend(defaults.clone());
+        terms.extend(defaults);
     }
     context
 }
@@ -87,7 +87,7 @@ fn values() -> Vec<Value<IriBuf>> {
 /// A value compacted under a key, rendered.
 fn rendered(compacted: Result<Compacted<'_>, impl Debug>) -> String {
     match compacted {
-        Ok(compacted) => serde_json::to_string(&compacted).expect("the value renders"),
+        Ok(compacted) => sonic_rs::to_string(&compacted).expect("the value renders"),
         Err(refused) => format!("{refused:?}"),
     }
 }

@@ -21,7 +21,7 @@ use ngsi_ld::{
     registration::{CSourceRegistration, EntityInfo, RegistrationInfo},
     subscription::{Endpoint, NotificationParams, Subscription},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: the Location of a stored @context, a reference relative to the broker's origin, resolves as the body
 /// @context of Create Subscription, Create Context Source Registration and Create Context Source Registration

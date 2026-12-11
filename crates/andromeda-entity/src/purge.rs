@@ -143,7 +143,7 @@ mod tests {
         dataset_selector::DatasetSelector,
         projection::purge::{DatasetPurgeScope, PurgeMode},
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A Vehicle whose `speed` has a default and a `datasetId` instance and
     /// whose `brand` has one.
@@ -157,7 +157,7 @@ mod tests {
             ],
             "https://example.org/brand": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "x"}]}]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity")
     }
 
     fn speed() -> Vec<AttributeName> {
@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn purging_the_scope_records_its_removal() {
         let previous = EntityState::from_slice(
-            &serde_json::to_vec(&json!([{
+            &sonic_rs::to_vec(&json!([{
                 "@id": "urn:ngsi-ld:Vehicle:1",
                 "@type": ["https://example.org/Vehicle"],
                 "https://uri.etsi.org/ngsi-ld/scope": [{"@value": "/a/b"}]

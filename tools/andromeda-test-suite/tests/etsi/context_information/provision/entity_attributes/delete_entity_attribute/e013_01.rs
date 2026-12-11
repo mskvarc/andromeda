@@ -17,7 +17,7 @@ use ngsi_ld::{
     http::operation::InstanceSelection,
     model::{AttributeName, Entity, Input, NgsiLdMediaType, Property, Value},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the `@context` the deletion cases register.
 const TERMS: [&str; 3] = ["Vehicle", "speed", "source"];
@@ -55,7 +55,7 @@ async fn create_vehicle_speed_sources(broker: &BrokerClient, namespace: &Namespa
 
 /// The `speed` the cases keep after the default instance is deleted: the Speedometer instance of 57 and the GPS
 /// instance of 54.5, each in its dataset.
-fn speedometer_and_gps(namespace: &Namespace) -> serde_json::Value {
+fn speedometer_and_gps(namespace: &Namespace) -> sonic_rs::Value {
     json!([
         {
             "type": "Property",
@@ -74,7 +74,7 @@ fn speedometer_and_gps(namespace: &Namespace) -> serde_json::Value {
 
 /// The `speed` the cases keep after the GPS instance is deleted: the Feeling instance of 55 without a dataset, and the
 /// Speedometer instance of 57 in its dataset.
-fn feeling_and_speedometer(namespace: &Namespace) -> serde_json::Value {
+fn feeling_and_speedometer(namespace: &Namespace) -> sonic_rs::Value {
     json!([
         {"type": "Property", "value": 55, "source": {"type": "Property", "value": "Feeling"}},
         {

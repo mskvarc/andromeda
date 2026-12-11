@@ -14,7 +14,7 @@ use ngsi_ld::{
     model::{Lossless, NgsiLdMediaType},
     query::language_filter,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Retrieve Entity with format=concise answers the Vehicle in the concise representation as C.2.2 prints it
 /// Clause: C.2.2, 4.5.2.3, 4.5.3.3, 5.7.1
@@ -93,7 +93,7 @@ async fn c_2_2_0007_the_concise_vehicle_with_flattened_linked_entities() -> Resu
             .await,
     )?;
     expect_flat(
-        body,
+        &body,
         flattened(&namespace, concise_vehicle(&namespace), concise_parking(&namespace), bare_named),
     )?;
     served.stop();

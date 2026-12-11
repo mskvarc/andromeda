@@ -14,7 +14,7 @@ use crate::{
     request_body::RequestBody,
     temporal::written_temporal_entity::WrittenTemporalEntity,
 };
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_representation::{
     compact_node::context_reading::ContextReading,
     container_terms::ContainerTerms,
@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_representation::{
     expansion_key_terms::ExpansionKeyTerms,
     redefined_members::RedefinedMembers,
 };
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{Value, json};
 
 /// The terms of a context defining `t` faithfully for `object`, and
 /// redefining `value`, `object`, `observedAt`, `coordinates`, `scope` and
@@ -46,8 +46,8 @@ fn redefining_terms() -> ContextTerms {
 
 /// The one instance `member` is, read through `reading`.
 fn instance(member: &Value, reading: ContextReading<'_>) -> Attribute {
-    let text = RawValue::from_string(member.to_string()).expect("the member is JSON");
-    match <AttributeValue as MemberReading>::from_node("member", reading.read(JsonPiece::new(&text))) {
+    let text = RawJson::validated(member.to_string()).expect("the member is JSON");
+    match <AttributeValue as MemberReading>::from_node("member", reading.read(text.piece())) {
         Ok(AttributeValue::Single(instance)) => *instance,
         other => panic!("one instance: {other:?} from {member}"),
     }
@@ -57,7 +57,7 @@ fn instance(member: &Value, reading: ContextReading<'_>) -> Attribute {
 fn held(held: &RedefinedMembers) -> Vec<(&'static str, String, Value)> {
     held.iter()
         .map(|member| {
-            let value = serde_json::from_str(member.value().piece().text()).expect("JSON");
+            let value = sonic_rs::from_str(member.value().piece().text()).expect("JSON");
             (member.core(), member.key().as_str().to_owned(), value)
         })
         .collect()
@@ -75,7 +75,9 @@ fn a_value_under_a_redefining_term_is_held_as_written_and_its_value_member_marke
     assert!(property.common.observed_at.is_some());
     assert!(read.held_value().is_some());
     pretty_assertions::assert_eq!(
-        serde_json::to_value(&read).expect("the instance renders"),
+        sonic_rs::to_string(&read)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the instance renders"),
         json!({"type": "Property", "observedAt": "2020-01-01T00:00:00Z", "v": [1]})
     );
 }

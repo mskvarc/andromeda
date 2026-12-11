@@ -9,7 +9,7 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use iri_rs::Iri;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The three members Table 5.2.4-1 types as `GeoProperty`.
 const GEO_MEMBERS: [Iri<&'static str>; 3] = [properties::LOCATION, properties::OBSERVATION_SPACE, properties::OPERATION_SPACE];
@@ -39,7 +39,7 @@ fn value_of(family: AttributeType) -> Value {
 
 /// Decode `document` and admit it under `admission` with `families`.
 fn admit(document: &Value, admission: NullSentinelAdmission, families: WrittenFamilies) -> Result<(), EntityRefusal> {
-    let bytes = serde_json::to_vec(document).expect("JSON");
+    let bytes = sonic_rs::to_vec(document).expect("JSON");
     EntityDocument::from_slice(&bytes)?.admit(admission, families)
 }
 
@@ -47,7 +47,7 @@ fn admit(document: &Value, admission: NullSentinelAdmission, families: WrittenFa
 /// the bare fragment of a partial update.
 fn admit_fragment(name: &str, fragment: &Value) -> Result<(), EntityRefusal> {
     let attribute: AttributeName = name.parse().expect("a name");
-    let bytes = serde_json::to_vec(fragment).expect("JSON");
+    let bytes = sonic_rs::to_vec(fragment).expect("JSON");
     InstanceDocument::from_slice(&attribute, &bytes)?.admit_fragment(&attribute, NullSentinelAdmission::PartialUpdateFragment, InstanceCompleteness::Partial)
 }
 

@@ -66,7 +66,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_tenant_resolution_failure_is_an_internal_error() -> Result<(), Box<dyn Error>> {
-        let body = serde_json::json!({
+        let body = sonic_rs::json!({
             "id": "urn:ngsi-ld:Notification:1",
             "type": "Notification",
             "subscriptionId": "urn:ngsi-ld:Subscription:minted",
@@ -89,7 +89,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_notification_under_an_unknown_subscription_is_404_and_echoes_the_tenant() -> Result<(), Box<dyn Error>> {
-        let body = serde_json::json!({
+        let body = sonic_rs::json!({
             "id": "urn:ngsi-ld:Notification:1",
             "type": "Notification",
             "subscriptionId": "urn:ngsi-ld:Subscription:unknown",
@@ -126,6 +126,28 @@ mod tests {
             )
             .await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        Ok(())
+    }
+
+    /// RFC 8259 section 8.1: JSON text is UTF-8, so a notification holding a
+    /// string of other bytes is no JSON document, the `InvalidRequest` of
+    /// clause 5.5.4.
+    #[tokio::test]
+    async fn a_notification_that_is_not_utf_8_is_an_invalid_request() -> Result<(), Box<dyn Error>> {
+        let body: &'static [u8] = b"{\"id\":\"urn:ngsi-ld:Notification:1\",\"type\":\"Notification\",\"subscriptionId\":\"urn:ngsi-ld:Subscription:minted\",\"notifiedAt\":\"2024-01-01T00:00:00Z\",\"data\":[{\"id\":\"urn:ngsi-ld:Vehicle:1\",\"type\":\"Vehicle\",\"name\":{\"type\":\"Property\",\"value\":\"\xff\xfe\"}}]}";
+        let response = NotificationReceiverRoutes::new(Arc::new(UnknownResolver))
+            .into_router()
+            .oneshot(
+                Request::post("/notifications")
+                    .header("content-type", "application/json")
+                    .header("content-length", body.len())
+                    .body(Body::from(body))?,
+            )
+            .await?;
+        pretty_assertions::assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await?;
+        let problem: sonic_rs::Value = sonic_rs::from_slice(&bytes)?;
+        pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/InvalidRequest");
         Ok(())
     }
 }

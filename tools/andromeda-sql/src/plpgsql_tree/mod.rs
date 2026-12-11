@@ -19,6 +19,7 @@ mod block;
 mod statement;
 
 use crate::plpgsql_tree::block::{ExceptionNode, Expression, ExpressionNode, FunctionNode};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use pg_query::ParserOptions;
 use serde::Deserialize;
 use std::ops::Range;
@@ -51,7 +52,8 @@ impl PlpgsqlRoutine {
             None => statement,
         };
         let tree = pg_query::parse_plpgsql(statement).map_err(PlpgsqlError::Unparsed)?;
-        Vec::<PlpgsqlRoutine>::deserialize(tree).map_err(PlpgsqlError::Unreadable)
+        let text = sonic_rs::to_string(&tree).map_err(PlpgsqlError::Unreadable)?;
+        sonic_rs::from_str(&text).map_err(PlpgsqlError::Unreadable)
     }
 
     /// Every SQL expression the routine embeds, in the order written.
@@ -150,8 +152,8 @@ pub enum PlpgsqlError {
     #[error("the PL/pgSQL body does not parse: {0}")]
     Unparsed(pg_query::Error),
     /// The parser reported a tree that is not the documented one.
-    #[error("the PL/pgSQL tree could not be read: {0}")]
-    Unreadable(serde_json::Error),
+    #[error("the PL/pgSQL tree could not be read: {}", JsonErrorText::new(.0))]
+    Unreadable(sonic_rs::Error),
 }
 
 #[cfg(test)]
@@ -162,6 +164,15 @@ mod tests {
     const TRIGGER_FUNCTION: &str = "create function f ()\n    returns trigger\n    language plpgsql\n    as $$\nbegin\n    execute format('delete from %I.t', tg_table_schema);\n    return null;\nend\n$$";
 
     const CATCH_ALL: &str = "do $$\nbegin\n    create extension if not exists x;\nexception\n    when others then\n        raise notice 'skipped';\nend\n$$";
+
+    #[test]
+    fn a_tree_truncated_after_a_comma_reads_as_eof_on_one_line_with_its_position() {
+        let error = sonic_rs::from_str::<Vec<u8>>("[1,").unwrap_err();
+        let shown = PlpgsqlError::Unreadable(error).to_string();
+        assert!(shown.starts_with("the PL/pgSQL tree could not be read: EOF while parsing"), "{shown:?}");
+        assert!(shown.contains("at line 1 column 3"), "{shown:?}");
+        assert!(!shown.contains('\n'), "{shown:?}");
+    }
 
     #[test]
     fn a_trigger_function_is_read_through_its_stand_in() -> Result<(), PlpgsqlError> {

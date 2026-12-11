@@ -376,7 +376,7 @@ mod tests {
 
     /// The entries of an array `@type`, failing the test for any other shape.
     fn type_array(json: &str) -> Vec<Cow<'_, str>> {
-        let Ok(TypeEntries::Array(entries)) = serde_json::from_str::<TypeEntries<'_>>(json) else {
+        let Ok(TypeEntries::Array(entries)) = sonic_rs::from_str::<TypeEntries<'_>>(json) else {
             panic!("an array of types: {json}");
         };
         assert!(!entries.spilled(), "one entry is held inline: {json}");
@@ -392,7 +392,7 @@ mod tests {
             [Cow::Borrowed("https://example.org/T")]
         ));
         assert!(matches!(
-            serde_json::from_str::<TypeEntries<'_>>(r#""https://example.org/T""#),
+            sonic_rs::from_str::<TypeEntries<'_>>(r#""https://example.org/T""#),
             Ok(TypeEntries::Single(Cow::Borrowed("https://example.org/T")))
         ));
     }
@@ -404,7 +404,7 @@ mod tests {
             [Cow::Owned(entry)] if entry == "https://example.org/T"
         ));
         assert!(matches!(
-            serde_json::from_str::<TypeEntries<'_>>(r#""https://example.org\/T""#),
+            sonic_rs::from_str::<TypeEntries<'_>>(r#""https://example.org\/T""#),
             Ok(TypeEntries::Single(Cow::Owned(entry))) if entry == "https://example.org/T"
         ));
     }

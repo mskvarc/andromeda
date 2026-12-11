@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::headers::Accept;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can retrieve the temporal evolution of an entity using a context
 /// Clause: 5.7.3

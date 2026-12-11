@@ -13,7 +13,7 @@ use crate::differential_tests::json_literal_corpus::{SETTINGS, json_literal_term
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_vocabulary::test_suite_context::ETSI_TEST_SUITE_COMPOUND_CONTEXT;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// The default-context namespace an unknown term expands into.
 const DEFAULT_CONTEXT: &str = "https://uri.etsi.org/ngsi-ld/default-context/";
@@ -74,9 +74,9 @@ pub(crate) fn test_contexts() -> Vec<TestContext> {
 
 /// The contexts that name terms, prefixes and coercions.
 fn term_contexts() -> Vec<TestContext> {
-    let etsi: Value = serde_json::from_str(ETSI_TEST_SUITE_COMPOUND_CONTEXT).expect("the ETSI compound context is JSON");
+    let etsi: Value = sonic_rs::from_str(ETSI_TEST_SUITE_COMPOUND_CONTEXT).expect("the ETSI compound context is JSON");
     vec![
-        body("etsi-compound", Decision::Walk, &etsi.get("@context").cloned().unwrap_or(Value::Null)),
+        body("etsi-compound", Decision::Walk, &etsi.get("@context").cloned().unwrap_or_default()),
         TestContext {
             name: "none",
             spec: ContextSpec::none(),

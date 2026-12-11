@@ -11,33 +11,36 @@ use crate::{
         value_carrier::ValueCarrier,
         written_value::{ValueSlot, WrittenValue},
     },
+    entity_state::EntityState,
     expanded_value::ExpandedValue,
     language_entries::LanguageEntry,
     member_shape::MemberShape,
     refusal::EntityRefusal,
+    syntax_category::SyntaxCategory,
     value_mode::{FragmentMember, FragmentText},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier::Identifier, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 const NGSI: &str = "https://uri.etsi.org/ngsi-ld/";
 const NULL: &str = "urn:ngsi-ld:null";
 
 /// The expanded IRI of an NGSI-LD core term.
-fn ngsi(term: &str) -> String {
-    format!("{NGSI}{term}")
+/// Leaked, so a `json!` key borrows it for the whole test.
+fn ngsi(term: &str) -> &'static str {
+    format!("{NGSI}{term}").leak()
 }
 
 /// Decode `document` as a written document.
 fn decode(document: &Value) -> EntityDocument {
-    EntityDocument::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a written document")
+    EntityDocument::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a written document")
 }
 
 /// Decode, encode and parse back.
 fn round_trip(document: &Value) -> Value {
     let encoded = decode(document).to_vec().expect("encodes");
-    serde_json::from_slice(&encoded).expect("JSON")
+    sonic_rs::from_slice(&encoded).expect("JSON")
 }
 
 /// The one written instance of `attribute`.
@@ -140,19 +143,19 @@ fn a_temporal_evolution_fragment_keeps_repeated_datasets_instance_ids_and_deleti
 fn a_bare_attribute_fragment_round_trips() {
     let attribute: AttributeName = "https://ex.org/speed".parse().expect("a name");
     let fragment = json!([{"@type": [ngsi("Property")], ngsi("hasValue"): [{"@value": 9}], ngsi("datasetId"): [{"@id": "urn:ngsi-ld:Dataset:a"}]}]);
-    let written = InstanceDocument::from_slice(&attribute, &serde_json::to_vec(&fragment).expect("JSON")).expect("a fragment");
+    let written = InstanceDocument::from_slice(&attribute, &sonic_rs::to_vec(&fragment).expect("JSON")).expect("a fragment");
     pretty_assertions::assert_eq!(written.family(), Some(AttributeType::Property));
     pretty_assertions::assert_eq!(written.dataset_id().map(Identifier::as_str), Some("urn:ngsi-ld:Dataset:a"));
-    let encoded: Value = serde_json::from_slice(&written.to_vec().expect("encodes")).expect("JSON");
+    let encoded: Value = sonic_rs::from_slice(&written.to_vec().expect("encodes")).expect("JSON");
     pretty_assertions::assert_eq!(encoded, fragment);
-    let bare = InstanceDocument::from_slice(&attribute, &serde_json::to_vec(&fragment[0]).expect("JSON")).expect("a bare fragment");
+    let bare = InstanceDocument::from_slice(&attribute, &sonic_rs::to_vec(&fragment[0]).expect("JSON")).expect("a bare fragment");
     pretty_assertions::assert_eq!(bare, written);
 }
 
 #[test]
 fn a_null_beside_data_in_one_member_is_refused() {
     let document = json!([{"https://ex.org/speed": [{"@type": [ngsi("Property")], ngsi("hasValue"): [{"@value": NULL}, {"@value": 5}]}]}]);
-    let error = EntityDocument::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect_err("a null is no datum");
+    let error = EntityDocument::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect_err("a null is no datum");
     assert!(matches!(error, EntityRefusal::NullBesideData { .. }), "{error:?}");
 }
 
@@ -164,7 +167,7 @@ fn a_language_holding_the_null_beside_a_string_is_refused() {
         "@type": [ngsi("LanguageProperty")],
         ngsi("hasLanguageMap"): [{"@value": "x", "@language": "en"}, {"@value": NULL, "@language": "EN"}]
     }]}]);
-    let error = EntityDocument::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect_err("a deletion beside a string");
+    let error = EntityDocument::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect_err("a deletion beside a string");
     assert!(matches!(error, EntityRefusal::NullBesideData { .. }), "{error:?}");
 }
 
@@ -187,14 +190,14 @@ fn several_strings_of_one_language_beside_a_deleted_language_decode() {
 #[test]
 fn an_output_only_member_is_refused() {
     let document = json!([{"https://ex.org/speed": [{"@type": [ngsi("Property")], ngsi("hasValue"): [{"@value": 1}], properties::PREVIOUS_VALUE.as_str(): [{"@value": 0}]}]}]);
-    let error = EntityDocument::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect_err("previousValue is output-only");
+    let error = EntityDocument::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect_err("previousValue is output-only");
     assert!(matches!(error, EntityRefusal::OutputOnlyMember { .. }), "{error:?}");
 }
 
 #[test]
 fn an_instance_that_is_a_bare_value_is_refused() {
     let document = json!([{"https://ex.org/speed": [{"@value": 5}]}]);
-    let error = EntityDocument::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect_err("a value is no instance");
+    let error = EntityDocument::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect_err("a value is no instance");
     assert!(matches!(error, EntityRefusal::Malformed { .. }), "{error:?}");
 }
 
@@ -240,7 +243,7 @@ fn a_list_that_is_not_a_single_null_is_not_a_deletion() {
         "@type": [AttributeType::ListProperty.iri().as_str()],
         properties::VALUE_LIST.as_str(): [{"@list": [{"@value": NULL}, {"@value": 1}]}]
     }]}]);
-    let error = EntityDocument::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect_err("a mixed list");
+    let error = EntityDocument::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect_err("a mixed list");
     assert!(matches!(error, EntityRefusal::NullBesideData { .. }), "{error:?}");
 }
 
@@ -248,7 +251,7 @@ fn a_list_that_is_not_a_single_null_is_not_a_deletion() {
 #[test]
 fn a_repeated_null_scope_is_refused() {
     let document = json!([{properties::SCOPE.as_str(): [{"@value": NULL}, {"@value": NULL}]}]);
-    let error = EntityDocument::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect_err("two deletions");
+    let error = EntityDocument::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect_err("two deletions");
     assert!(error.to_string().contains("more than once"), "{error}");
 }
 
@@ -314,7 +317,7 @@ fn a_relative_reference_in_vocab_value_type_or_object_type_is_refused() {
         ),
     ];
     for (document, shape) in rows {
-        let error = EntityDocument::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect_err("a relative reference is no name");
+        let error = EntityDocument::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect_err("a relative reference is no name");
         assert!(
             matches!(
                 &error,
@@ -342,4 +345,35 @@ fn an_absolute_reference_in_vocab_value_type_or_object_type_decodes() {
         }]
     }]);
     pretty_assertions::assert_eq!(round_trip(&document), document);
+}
+
+/// RFC 8259 section 8.1: JSON text is UTF-8; a stored document or fragment
+/// holding bytes that are not, inside a string the reader skips or reads, is
+/// refused as no well-formed JSON.
+#[test]
+fn a_document_holding_bytes_that_are_no_utf_8_is_refused_as_no_json() {
+    let attribute: AttributeName = "speed".parse().expect("a name");
+    for bytes in [&b"[{\"@id\":\"urn:ngsi-ld:T:1\",\"x\":\"\xff\xfe\"}]"[..], &b"{\"a\":\"\xff\xfe\"}"[..]] {
+        assert!(matches!(
+            EntityDocument::from_slice(bytes),
+            Err(EntityRefusal::Syntax {
+                category: SyntaxCategory::Syntax,
+                ..
+            })
+        ));
+        assert!(matches!(
+            InstanceDocument::from_slice(&attribute, bytes),
+            Err(EntityRefusal::Syntax {
+                category: SyntaxCategory::Syntax,
+                ..
+            })
+        ));
+        assert!(matches!(
+            EntityState::from_slice(bytes),
+            Err(EntityRefusal::Syntax {
+                category: SyntaxCategory::Syntax,
+                ..
+            })
+        ));
+    }
 }

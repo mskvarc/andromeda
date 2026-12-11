@@ -282,7 +282,7 @@ mod tests {
         temporal::window::{TemporalWindow, TimeInterval},
     };
     use andromeda_ngsi_ld_query_evaluation::split_filter::leaf_truths;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     const PARKED_IN: &str = "https://example.com/parkedIn";
 

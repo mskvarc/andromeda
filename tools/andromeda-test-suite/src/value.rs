@@ -2,6 +2,7 @@
 
 use indexmap::IndexMap;
 use ngsi_ld::model::{Datatype, NameError, TypedValue, TypedValueError, Value, VocabTerm};
+use sonic_rs::{JsonValueTrait, ValueRef};
 use thiserror::Error;
 
 /// Why an XSD-typed value could not be built.
@@ -49,17 +50,20 @@ pub fn json_literal(held: Value) -> Value {
 /// The value a JSON tree read from a document the model carries as opaque JSON (a `GeoJSON` foreign member) stands
 /// for, so it is compared as any value is; `None` for the JSON `null`, which no NGSI-LD value writes.
 #[must_use]
-pub fn from_json(json: &serde_json::Value) -> Option<Value> {
-    Some(match json {
-        serde_json::Value::Null => return None,
-        serde_json::Value::Bool(flag) => Value::from(*flag),
-        serde_json::Value::Number(number) => Value::Number(number.to_string().parse().ok()?),
-        serde_json::Value::String(text) => Value::from(text.as_str()),
-        serde_json::Value::Array(items) => Value::Array(items.iter().map(from_json).collect::<Option<Vec<_>>>()?),
-        serde_json::Value::Object(members) => Value::Object(
+pub fn from_json(json: &sonic_rs::Value) -> Option<Value> {
+    if let Some(spelling) = json.as_raw_number() {
+        return Some(Value::Number(spelling.as_str().parse().ok()?));
+    }
+    Some(match json.as_ref() {
+        ValueRef::Null => return None,
+        ValueRef::Bool(flag) => Value::from(flag),
+        ValueRef::Number(number) => Value::Number(number.to_string().parse().ok()?),
+        ValueRef::String(text) => Value::from(text),
+        ValueRef::Array(items) => Value::Array(items.iter().map(from_json).collect::<Option<Vec<_>>>()?),
+        ValueRef::Object(members) => Value::Object(
             members
                 .iter()
-                .map(|(name, member)| from_json(member).map(|value| (name.clone(), value)))
+                .map(|(name, member)| from_json(member).map(|value| (name.to_owned(), value)))
                 .collect::<Option<IndexMap<_, _>>>()?,
         ),
     })
@@ -82,7 +86,7 @@ mod tests {
 
     #[gtest]
     fn a_json_tree_reads_as_the_value_it_writes() -> Result<()> {
-        let json: serde_json::Value = serde_json::from_str(r#"{"year":2024,"marks":[1,2],"ok":true}"#)?;
+        let json: sonic_rs::Value = sonic_rs::from_str(r#"{"year":2024,"marks":[1,2],"ok":true}"#)?;
         let value = from_json(&json).or_fail()?;
         verify_that!(
             value,

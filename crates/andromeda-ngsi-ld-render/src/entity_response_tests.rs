@@ -29,7 +29,7 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm};
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use iri_rs::IriBuf;
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// The entities every combination is written over: each attribute family in
 /// every shape it takes, the members carried verbatim, percent-encoded
@@ -188,7 +188,7 @@ fn edge_entities() -> Vec<Value> {
 fn entities() -> Vec<Entity> {
     corpus()
         .into_iter()
-        .map(|value| serde_json::from_value(value).expect("a corpus entity decodes"))
+        .map(|value| sonic_rs::from_value(&value).expect("a corpus entity decodes"))
         .collect()
 }
 
@@ -344,7 +344,7 @@ impl<'a> Writing<'a> {
             .with_requested_version(self.version)
             .with_geometry_selection(self.selection);
         let (written, head) = written(renderer, &bodies, shape, self.language_filter);
-        (serde_json::from_slice(&written).expect("the body is JSON"), head)
+        (sonic_rs::from_slice(&written).expect("the body is JSON"), head)
     }
 
     /// The body written for one entity.
@@ -383,7 +383,7 @@ fn every_entity_is_written_in_every_representation_and_option() {
                     match carrier.0 {
                         ResponseMediaType::GeoJson => pretty_assertions::assert_eq!(body["type"], "FeatureCollection", "{label}"),
                         ResponseMediaType::Json | ResponseMediaType::JsonLd => {
-                            pretty_assertions::assert_eq!(body.as_array().map(Vec::len), Some(entities.len()), "{label}");
+                            pretty_assertions::assert_eq!(body.as_array().map(Array::len), Some(entities.len()), "{label}");
                         }
                     }
                 }
@@ -440,7 +440,7 @@ fn an_embedded_context_is_a_member_of_the_entity_object() {
         .with_entities(EntityPayload::Single(EntityBody::new(&entity, None)), None)
         .render_into(&mut written)
         .expect("the entity is written");
-    let body: Value = serde_json::from_slice(&written).expect("the body is JSON");
+    let body: Value = sonic_rs::from_slice(&written).expect("the body is JSON");
     pretty_assertions::assert_eq!(body["id"], "urn:ngsi-ld:Building:minimal");
     pretty_assertions::assert_eq!(body["@context"][0], "https://example.org/ctx.jsonld");
 }
@@ -571,7 +571,7 @@ fn list_relationship_targets_are_written_as_stored_in_both_object_list_spellings
 
 #[test]
 fn a_percent_encoded_relationship_object_reads_back_as_written() {
-    let encoded: Entity = serde_json::from_value(json!({
+    let encoded: Entity = sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:Room:1",
         "type": "Room",
         "locatedIn": {"type": "Relationship", "object": "urn:ngsi-ld%3ABuilding%3A1"}
@@ -660,7 +660,7 @@ fn a_geojson_feature_takes_the_geometry_of_the_named_property() {
 /// collapse an instance that carries them.
 #[test]
 fn the_seals_of_an_ngsildproof_property_are_written_bare_in_both_reified_representations() {
-    let sealed: Entity = serde_json::from_value(json!({
+    let sealed: Entity = sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:Store:002",
         "type": "Store",
         "address": {
@@ -690,7 +690,7 @@ fn the_seals_of_an_ngsildproof_property_are_written_bare_in_both_reified_represe
 /// normalized and the concise representations alike.
 #[test]
 fn the_unit_code_of_a_list_property_and_a_geo_property_is_written_as_their_own_member() {
-    let measured: Entity = serde_json::from_value(json!({
+    let measured: Entity = sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:Building:measured",
         "type": "Building",
         "depths": {"type": "ListProperty", "valueList": [300, 120], "unitCode": "MMT"},

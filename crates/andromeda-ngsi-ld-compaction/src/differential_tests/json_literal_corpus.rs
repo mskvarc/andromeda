@@ -13,7 +13,7 @@
 use crate::differential_tests::corpus::{Written, written};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The IRI the `settings` term of the JSON literal contexts names.
 pub(crate) const SETTINGS: &str = "https://example.org/settings";

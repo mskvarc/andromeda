@@ -10,7 +10,7 @@ use crate::queried_entity::{
 };
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, position::Position};
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, scope::path::ScopePath};
-use serde_json::Value;
+use sonic_rs::Value;
 use std::borrow::Cow;
 
 /// The expanded name of the NGSI-LD `location` `GeoProperty`, the one

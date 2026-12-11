@@ -14,14 +14,14 @@ use ngsi_ld::{
     http::operation::{ContextKindFilter, ListContextDetails, ServeContextDetails},
     model::{ContextId, ContextMetadata, DocumentError},
 };
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Value};
 
 /// Why an answer is not the metadata of stored contexts.
 #[derive(Debug, thiserror::Error)]
 pub enum ContextDetailsError {
     /// The body is not JSON.
     #[error("the body is not JSON")]
-    NotJson(#[source] serde_json::Error),
+    NotJson(#[source] sonic_rs::Error),
     /// The body of List @contexts is not an array.
     #[error("the body is not an array")]
     NotArray,
@@ -90,28 +90,28 @@ pub fn metadata(response: &Response<Bytes>) -> Result<ContextMetadata, ContextDe
 ///
 /// Returns [`ContextDetailsError`] when the body is not an array of valid metadata objects.
 pub fn metadata_list(response: &Response<Bytes>) -> Result<Vec<ContextMetadata>, ContextDetailsError> {
-    match parse(response)? {
-        Value::Array(items) => items.into_iter().map(read).collect(),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => Err(ContextDetailsError::NotArray),
-    }
+    let document = parse(response)?;
+    let Some(items) = document.as_array() else {
+        return Err(ContextDetailsError::NotArray);
+    };
+    // clone: each item is edited by `read`, and the answer keeps its own
+    items.iter().cloned().map(read).collect()
 }
 
 /// The body of `response` as JSON.
 fn parse(response: &Response<Bytes>) -> Result<Value, ContextDetailsError> {
-    serde_json::from_slice(response.body()).map_err(ContextDetailsError::NotJson)
+    sonic_rs::from_slice(response.body()).map_err(ContextDetailsError::NotJson)
 }
 
 /// The metadata of one JSON object, without its null `expiresAt`.
-fn read(value: Value) -> Result<ContextMetadata, ContextDetailsError> {
-    match value {
-        Value::Object(mut members) => {
-            if members.get("expiresAt").is_some_and(Value::is_null) {
-                members.remove("expiresAt");
-            }
-            ContextMetadata::parse(&Value::Object(members).to_string()).map_err(ContextDetailsError::Metadata)
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => Err(ContextDetailsError::NotObject),
+fn read(mut value: Value) -> Result<ContextMetadata, ContextDetailsError> {
+    let Some(members) = value.as_object_mut() else {
+        return Err(ContextDetailsError::NotObject);
+    };
+    if members.get(&"expiresAt").is_some_and(Value::is_null) {
+        members.remove(&"expiresAt");
     }
+    ContextMetadata::parse(&value.to_string()).map_err(ContextDetailsError::Metadata)
 }
 
 #[cfg(test)]

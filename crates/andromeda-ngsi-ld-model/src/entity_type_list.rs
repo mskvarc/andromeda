@@ -77,7 +77,7 @@ pub struct EntityTypeInfo {
 mod tests {
     use crate::entity_type_list::{EntityType, EntityTypeInfo, EntityTypeInfoType, EntityTypeList, EntityTypeListType};
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, ngsi_ld_urn::EntityTypeListId};
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn an_entity_type_list_serialises_its_fixed_type_token() {
@@ -86,13 +86,15 @@ mod tests {
             type_: EntityTypeListType,
             type_list: Vec::new(),
         };
-        let rendered = serde_json::to_value(&list).expect("serialises");
+        let rendered = sonic_rs::to_string(&list)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(rendered["type"], json!("EntityTypeList"));
     }
 
     #[test]
     fn an_entity_type_list_rejects_any_other_type_token() {
-        let error = serde_json::from_value::<EntityTypeList>(json!({
+        let error = sonic_rs::from_value::<EntityTypeList>(&json!({
             "id": "urn:ngsi-ld:EntityTypeList:1",
             "type": "AttributeList",
             "typeList": []
@@ -103,7 +105,7 @@ mod tests {
 
     #[test]
     fn an_entity_type_carries_typed_attribute_names() {
-        let entity_type: EntityType = serde_json::from_value(json!({
+        let entity_type: EntityType = sonic_rs::from_value(&json!({
             "id": "https://example.com/Vehicle",
             "type": "EntityType",
             "typeName": "Vehicle",
@@ -120,7 +122,7 @@ mod tests {
     #[test]
     fn an_entity_type_rejects_a_name_outside_the_clause_four_six_two_grammar() {
         assert!(
-            serde_json::from_value::<EntityType>(json!({
+            sonic_rs::from_value::<EntityType>(&json!({
                 "id": "https://example.com/Vehicle",
                 "type": "EntityType",
                 "typeName": "Vehicle",
@@ -132,7 +134,7 @@ mod tests {
 
     #[test]
     fn an_entity_type_info_carries_its_fixed_type_token_and_entity_count() {
-        let info: EntityTypeInfo = serde_json::from_value(json!({
+        let info: EntityTypeInfo = sonic_rs::from_value(&json!({
             "id": "https://example.com/Vehicle",
             "type": "EntityTypeInfo",
             "typeName": "Vehicle",

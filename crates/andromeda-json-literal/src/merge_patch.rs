@@ -113,7 +113,7 @@ where
         written.push(',');
     }
     *first = false;
-    let quoted = serde_json::to_string(name).map_err(|source| JsonLiteralError::Syntax { source })?;
+    let quoted = sonic_rs::to_string(name).map_err(|source| JsonLiteralError::Syntax { source })?;
     written.extend(once(quoted.as_str()).chain(once(":")));
     value(written)
 }

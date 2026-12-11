@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_ngsi_ld_representation::{compact_node::CompactNode, value_budget::ValueBudget};
 use chrono::{DateTime, Utc};
 use serde::de::{DeserializeOwned, DeserializeSeed};
-use serde_json::Error as JsonError;
+use sonic_rs::Error as JsonError;
 use std::{marker::PhantomData, str::FromStr};
 
 /// The attribute name an instance is written under.

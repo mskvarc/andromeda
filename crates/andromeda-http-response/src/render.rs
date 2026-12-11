@@ -194,7 +194,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use iri_rs::IriBuf;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
     use std::sync::Mutex;
 
     /// The URL [`RecordingHost`] answers for every hosted wrapper.
@@ -354,7 +354,7 @@ mod tests {
     fn written(renderer: ResponseRenderer<'_>) -> (Value, ResponseHead) {
         let mut body = Vec::new();
         let head = renderer.with_body(&json!({ "id": "urn:x" })).render_into(&mut body).expect("a written body");
-        (serde_json::from_slice(&body).expect("the body is JSON"), head)
+        (sonic_rs::from_slice(&body).expect("the body is JSON"), head)
     }
 
     #[test]

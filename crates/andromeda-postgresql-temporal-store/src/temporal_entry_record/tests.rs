@@ -41,7 +41,7 @@ use bigdecimal::BigDecimal;
 use chrono::{DateTime, TimeZone, Utc};
 use pretty_assertions::assert_eq;
 use sea_query::Iden;
-use serde_json::json;
+use sonic_rs::json;
 use uuid::Uuid;
 
 const SPEED: &str = "https://example.com/speed";
@@ -97,7 +97,7 @@ fn unit_and_accuracy() -> ObservationMetadata {
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 0.9}]
         }]
     });
-    let document = InstanceDocument::from_slice(&speed, &serde_json::to_vec(&instance).expect("JSON")).expect("expanded members");
+    let document = InstanceDocument::from_slice(&speed, &sonic_rs::to_vec(&instance).expect("JSON")).expect("expanded members");
     ObservationMetadata::admit(document.into_parts())
         .expect("the members are committed")
         .expect("the members are metadata")

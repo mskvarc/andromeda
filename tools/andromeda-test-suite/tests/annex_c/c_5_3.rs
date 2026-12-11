@@ -38,7 +38,7 @@ async fn c_5_3_0001_query_by_type_and_q_answers_the_printed_vehicles() -> Result
             .await,
     )?;
     expect_flat(
-        body,
+        &body,
         vec![
             simplified_brand_vehicle(&namespace, "B9211", "Volvo"),
             simplified_brand_vehicle(&namespace, "C7788", "Renault"),

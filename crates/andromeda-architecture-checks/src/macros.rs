@@ -224,6 +224,12 @@ macro_rules! workspace_architecture {
                 $crate::untyped_json::assert_no_untyped_json(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// Every manifest and source keeps JSON on sonic-rs and off the other library and its wrappers.
+            #[test]
+            fn json_runs_on_sonic_rs_alone() {
+                $crate::json_library::assert_json_runs_on_sonic_rs(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// No PostgreSQL crate encodes or decodes an Entity state as its expanded document.
             #[test]
             fn postgresql_holds_entity_state_as_records_not_documents() {

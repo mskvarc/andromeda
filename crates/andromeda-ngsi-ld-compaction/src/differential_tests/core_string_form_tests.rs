@@ -24,7 +24,10 @@ use crate::{
     state_reading::walk_entity,
     term_context::TermContext,
 };
-use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_jsonld::{
+    context_spec::ContextSpec,
+    engine::{expanded_document_text::expanded_document_text, processor::JsonLdEngine},
+};
 use andromeda_ngsi_ld_entity::document::EntityDocument;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
@@ -34,7 +37,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use indexmap::IndexMap;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The clause 4.7.2 string of a Point.
 const POINT: &str = r#"{"type":"Point","coordinates":[1,2]}"#;
@@ -81,7 +84,11 @@ async fn answers(engine: &JsonLdEngine, stored: &StoredDocument, spec: &ContextS
         sys_attrs: SysAttrsInclusion::Strip,
         now: now(),
     };
-    let rendered = |entity: Entity| serde_json::to_value(entity).expect("the answer renders");
+    let rendered = |entity: Entity| {
+        sonic_rs::to_string(&entity)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the answer renders")
+    };
     vec![
         (
             "walk",
@@ -122,13 +129,14 @@ fn strings_of(answer: &Value) -> Value {
 /// The written document `answer` expands to under `spec`.
 async fn expanded_again(engine: &JsonLdEngine, answer: &Value, spec: &ContextSpec) -> EntityDocument {
     let context = engine.expansion_context(spec).await.expect("the context processes");
-    let text = serde_json::to_vec(answer).expect("the answer renders");
-    document_of(&context.expand_text(engine, &text).await.expect("the answer expands").into_serde_json())
+    let text = sonic_rs::to_vec(answer).expect("the answer renders");
+    let expanded = expanded_document_text(context.expand_text(engine, &text).await.expect("the answer expands"));
+    EntityDocument::from_slice(expanded.as_bytes()).expect("the expanded document decodes")
 }
 
 /// The written document an expanded entity is.
 fn document_of(expanded: &Value) -> EntityDocument {
-    EntityDocument::from_slice(&serde_json::to_vec(expanded).expect("the document renders")).expect("the expanded document decodes")
+    EntityDocument::from_slice(&sonic_rs::to_vec(expanded).expect("the document renders")).expect("the expanded document decodes")
 }
 
 /// Clause 6.3.2 limits what a read compacts, never which entity it can: under
@@ -253,8 +261,8 @@ async fn a_temporal_evolution_reads_its_core_strings_under_a_default_language() 
     let expanded = json!([{
         "@id": "urn:ngsi-ld:Thing:evolution",
         "@type": [user("Thing")],
-        (user("temperature")): [{"@type": [core("Property")], (core("hasValue")): [{"@value": 21}], (core("unitCode")): [{"@value": "CEL"}]}],
-        (user("area")): [{"@type": [core("GeoProperty")], (core("hasValue")): [{"@value": "urn:ngsi-ld:null"}]}]
+        (&*user("temperature").leak()): [{"@type": [core("Property")], (&*core("hasValue").leak()): [{"@value": 21}], (&*core("unitCode").leak()): [{"@value": "CEL"}]}],
+        (&*user("area").leak()): [{"@type": [core("GeoProperty")], (&*core("hasValue").leak()): [{"@value": "urn:ngsi-ld:null"}]}]
     }]);
     let document = document_of(&expanded);
     let evolution = TemporalDocument::new(document, EntitySystemTimes::default(), IndexMap::new());
@@ -270,7 +278,9 @@ async fn a_temporal_evolution_reads_its_core_strings_under_a_default_language() 
         let [instance] = instances else {
             panic!("{attribute} holds one instance: {temporal:?}");
         };
-        serde_json::to_value(instance).expect("the instance renders")
+        sonic_rs::to_string(&instance)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the instance renders")
     };
     pretty_assertions::assert_eq!(instance("temperature")["unitCode"], json!({"@value": "CEL"}));
     pretty_assertions::assert_eq!(instance("area")["value"], json!({"@value": "urn:ngsi-ld:null"}));

@@ -1,7 +1,7 @@
 //! One place a compared document departs from the expectation, and what differs there.
 
 use crate::comparison::document_path::DocumentPath;
-use serde_json::{Number, Value};
+use sonic_rs::{Number, Value};
 use std::fmt;
 
 /// One way the answer departs from the expectation.

@@ -39,3 +39,6 @@ andromeda_architecture_checks::dependency_boundary! {
     ],
     allow_production_dependencies: [],
 }
+
+#[cfg(test)]
+mod fingerprint_golden_tests;

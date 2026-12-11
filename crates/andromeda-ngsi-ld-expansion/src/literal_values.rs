@@ -7,15 +7,27 @@
 //! values of its members that are no keyword. A keyword member (`@value`,
 //! `@id`, `@type`, ...) is not descended into, because the census counts a
 //! value object or a node once however many keywords it holds. The count is
-//! taken from the text as the reader streams it, so nothing is built and a
-//! literal far over the limit is refused at the first value past it.
+//! taken from the text token by token, so nothing is built and a literal far
+//! over the limit is refused at the first value past it.
 
 use crate::error::ExpansionError;
-use andromeda_ngsi_ld_number::json_value::value_census::{MemberName, ValueTally};
+use andromeda_ngsi_ld_number::json_value::{
+    json_tokens::{JsonToken, JsonTokens},
+    value_census::ValueTally,
+};
 use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
-use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use serde_json::Deserializer as JsonReader;
-use std::fmt;
+
+/// The innermost container open around the count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenContainer {
+    /// An array, whose elements are counted.
+    Array,
+    /// An object, counted once with its first member; `counted` once it is.
+    Object {
+        /// Whether the object was counted.
+        counted: bool,
+    },
+}
 
 /// Count the values of the JSON `text` into `tally`.
 ///
@@ -25,129 +37,41 @@ use std::fmt;
 /// its limit, and [`ExpansionError::CompactDocument`] for a text that is no
 /// JSON.
 pub(crate) fn count_literal(tally: &ValueTally, text: &str) -> Result<(), ExpansionError> {
-    let mut reader = JsonReader::from_str(text);
-    let read = LiteralValues { tally }.deserialize(&mut reader).and_then(|()| reader.end());
-    match read {
-        Ok(()) => Ok(()),
-        Err(_aborted) if tally.exceeded() => Err(ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit: tally.limit() })),
-        Err(error) => Err(ExpansionError::CompactDocument(error)),
-    }
-}
-
-/// Counts one JSON value of a literal and the values below it.
-#[derive(Clone, Copy)]
-struct LiteralValues<'t> {
-    /// The tally the values are counted into.
-    tally: &'t ValueTally,
-}
-
-impl<'de> DeserializeSeed<'de> for LiteralValues<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for LiteralValues<'_> {
-    type Value = ();
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-
-    fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_i64<E: DeserializeError>(self, _value: i64) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_u64<E: DeserializeError>(self, _value: u64) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_f64<E: DeserializeError>(self, _value: f64) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_str<E: DeserializeError>(self, _value: &str) -> Result<(), E> {
-        self.tally.count()
-    }
-
-    fn visit_unit<E: DeserializeError>(self) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
-        while items.next_element_seed(self)?.is_some() {}
-        Ok(())
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
-        let Some(first) = members.next_key_seed(MemberKindSeed)? else {
-            return Ok(());
-        };
-        if first == MemberKind::Number {
-            members.next_value::<IgnoredAny>()?;
-            return self.tally.count();
+    let refused = |_exceeded| ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit: tally.limit() });
+    let mut tokens = JsonTokens::of_text(text);
+    let mut open = Vec::new();
+    // The containers open inside the value of a keyword member, which is not
+    // counted by value, and whether the next value is such a value.
+    let mut passed_over = 0_usize;
+    let mut keyword_value = false;
+    while let Some(token) = tokens.next_token().map_err(ExpansionError::CompactDocument)? {
+        if passed_over > 0 || keyword_value {
+            match token {
+                JsonToken::ArrayStart | JsonToken::ObjectStart => passed_over += 1,
+                JsonToken::ArrayEnd | JsonToken::ObjectEnd => passed_over -= 1,
+                JsonToken::Null | JsonToken::Boolean(_) | JsonToken::Number(_) | JsonToken::String(_) | JsonToken::MemberName(_) => {}
+            }
+            keyword_value = false;
+            continue;
         }
-        self.tally.count()?;
-        let mut kind = first;
-        loop {
-            match kind {
-                MemberKind::Term => members.next_value_seed(self)?,
-                MemberKind::Keyword | MemberKind::Number => {
-                    members.next_value::<IgnoredAny>()?;
+        match token {
+            JsonToken::ArrayStart => open.push(OpenContainer::Array),
+            JsonToken::ObjectStart => open.push(OpenContainer::Object { counted: false }),
+            JsonToken::ArrayEnd | JsonToken::ObjectEnd => {
+                open.pop();
+            }
+            JsonToken::MemberName(name) => {
+                if let Some(object @ OpenContainer::Object { counted: false }) = open.last_mut() {
+                    *object = OpenContainer::Object { counted: true };
+                    tally.admit_one().map_err(refused)?;
                 }
+                keyword_value = name.as_str().starts_with('@');
             }
-            match members.next_key_seed(MemberKindSeed)? {
-                Some(next) => kind = next,
-                None => return Ok(()),
-            }
+            JsonToken::Null => {}
+            JsonToken::Boolean(_) | JsonToken::Number(_) | JsonToken::String(_) => tally.admit_one().map_err(refused)?,
         }
     }
-}
-
-/// What the name of an object member says about the member.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum MemberKind {
-    /// The name the reader spells a number token with: the object is a number.
-    Number,
-    /// A JSON-LD keyword, whose value the census does not count by value.
-    Keyword,
-    /// Any other name: a member whose values the census counts.
-    Term,
-}
-
-/// Reads one member name without keeping it, telling what kind of member it
-/// names.
-#[derive(Clone, Copy)]
-struct MemberKindSeed;
-
-impl<'de> DeserializeSeed<'de> for MemberKindSeed {
-    type Value = MemberKind;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<MemberKind, D::Error> {
-        deserializer.deserialize_str(self)
-    }
-}
-
-impl Visitor<'_> for MemberKindSeed {
-    type Value = MemberKind;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a member name")
-    }
-
-    fn visit_str<E: DeserializeError>(self, name: &str) -> Result<MemberKind, E> {
-        Ok(match MemberName::of(name) {
-            MemberName::NumberToken => MemberKind::Number,
-            MemberName::Member if name.starts_with('@') => MemberKind::Keyword,
-            MemberName::Member => MemberKind::Term,
-        })
-    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -190,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn a_number_the_reader_spells_as_an_object_is_one_value() {
+    fn a_number_past_every_machine_number_is_one_value() {
         pretty_assertions::assert_eq!(counted("123456789012345678901234567890"), 1);
         pretty_assertions::assert_eq!(counted("[123456789012345678901234567890,1.0000000000000000000001]"), 2);
     }

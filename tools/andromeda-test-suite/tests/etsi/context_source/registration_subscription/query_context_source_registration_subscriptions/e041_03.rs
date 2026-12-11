@@ -12,7 +12,7 @@ use ngsi_ld::{
     http::headers::RelationType,
     model::{APPLICATION_LD_JSON, NgsiLdMediaType},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Check that one can query context source registration subscriptions with providing offset and limit
 /// parameters for pagination
@@ -82,9 +82,9 @@ async fn e041_03_03_query_all_subscriptions() -> Result<()> {
         15,
         0,
         |body| {
-            expect_that!(body.as_array().map(Vec::len), some(eq(3)));
-            for pointer in ["/0/type", "/1/type", "/2/type"] {
-                expect_that!(body.pointer(pointer), some(eq(&json!("Subscription"))));
+            expect_that!(body.as_array().map(Array::len), some(eq(3)));
+            for position in 0..3_usize {
+                expect_that!(body.pointer(&sonic_rs::pointer![position, "type"]), some(eq(&json!("Subscription"))));
             }
         },
         &[],

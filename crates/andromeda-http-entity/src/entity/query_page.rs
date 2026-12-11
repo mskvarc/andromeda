@@ -237,7 +237,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_request::pagination::{page_context::PageContext, page_pointers::PagePointers, query_digest::QueryDigest};
     use axum::http::Uri;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn query_string_pointing() -> PagePointing {
         PagePointing::new(
@@ -249,7 +249,7 @@ mod tests {
     }
 
     fn entity(id: &str) -> Entity {
-        serde_json::from_value(json!({"id": id, "type": "Vehicle"})).expect("a valid entity")
+        sonic_rs::from_value(&json!({"id": id, "type": "Vehicle"})).expect("a valid entity")
     }
 
     fn uri(id: &str) -> Identifier {

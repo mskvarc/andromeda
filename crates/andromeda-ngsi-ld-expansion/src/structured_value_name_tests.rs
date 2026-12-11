@@ -20,7 +20,7 @@ use andromeda_ngsi_ld_entity::{
     node_id::NodeId,
     value_mode::{Fragment, FragmentMember},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The core context's default vocabulary (clause 5.5.7).
 const DEFAULT: &str = "https://uri.etsi.org/ngsi-ld/default-context/";

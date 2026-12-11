@@ -94,13 +94,13 @@ impl AttributeMatcher {
     /// the whole-object comparison is stricter than a member-by-member assert, since no member may sit beside the
     /// expected ones).
     #[must_use]
-    pub fn json(self, json: serde_json::Value) -> AttributeMatcher {
+    pub fn json(self, json: sonic_rs::Value) -> AttributeMatcher {
         self.with(Check::Json(json))
     }
 
     /// Requires the whole `previousJson` of a `JsonProperty` to equal `json` as parsed (clause 5.8.1).
     #[must_use]
-    pub fn previous_json(self, json: serde_json::Value) -> AttributeMatcher {
+    pub fn previous_json(self, json: sonic_rs::Value) -> AttributeMatcher {
         self.with(Check::PreviousJson(json))
     }
 
@@ -380,7 +380,7 @@ mod tests {
     use cefact_units::UnitCode;
     use googletest::prelude::*;
     use ngsi_ld::model::{Attribute, DatasetId, DateTime, Entity, EntityId, EntityTypeName, Lossless, Output, Time, Value};
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The one Property of an entity as a broker answers it.
     fn level() -> Result<Attribute<Output>> {

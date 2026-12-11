@@ -241,20 +241,20 @@ mod tests {
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use serde::de::DeserializeOwned;
-    use serde_json::{Map, Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Object, Value, json};
 
     /// The member `key` of `members`, taken out and read as a `T`.
-    fn taken<T: DeserializeOwned>(members: &mut Map<String, Value>, key: &str) -> Option<T> {
-        members.remove(key).map(|member| serde_json::from_value(member).expect("a readable member"))
+    fn taken<T: DeserializeOwned>(members: &mut Object, key: &str) -> Option<T> {
+        members.remove(&key).map(|member| sonic_rs::from_value(&member).expect("a readable member"))
     }
 
     /// The attribute names the comma-separated member `key` lists.
-    fn listed(members: &mut Map<String, Value>, key: &str) -> Option<Vec<AttributeName>> {
+    fn listed(members: &mut Object, key: &str) -> Option<Vec<AttributeName>> {
         taken::<String>(members, key).map(|text| text.split(',').map(|name| name.parse().expect("a valid attribute name")).collect())
     }
 
     /// A Subscription whose members are `members`, over the minimum one holds, its names in the terms of the reader.
-    fn subscription(members: Value) -> SubscriptionPresentation {
+    fn subscription(members: &Value) -> SubscriptionPresentation {
         let mut wire = json!({
             "id": "urn:ngsi-ld:Subscription:1",
             "type": "Subscription",
@@ -263,7 +263,7 @@ mod tests {
             "createdAt": "2025-01-01T00:00:00Z",
             "modifiedAt": "2025-01-01T00:00:00Z"
         });
-        if let (Some(target), Value::Object(extra)) = (wire.as_object_mut(), members) {
+        if let (Some(target), Some(extra)) = (wire.as_object_mut(), members.as_object()) {
             target.extend(extra);
         }
         let mut terms = WrittenSubscriptionTerms::default();
@@ -275,24 +275,26 @@ mod tests {
             terms.geo_q = taken(members, "geoQ");
             terms.expand_values = listed(members, "expandValues");
             terms.json_keys = listed(members, "jsonKeys");
-            if let Some(Value::Object(notification)) = members.get_mut("notification") {
+            if let Some(notification) = members.get_mut(&"notification").and_then(JsonValueMutTrait::as_object_mut) {
                 terms.attributes = taken(notification, "attributes");
                 terms.pick = taken(notification, "pick");
                 terms.omit = taken(notification, "omit");
             }
         }
-        let subscription: Subscription = serde_json::from_value(wire).expect("a valid subscription");
+        let subscription: Subscription = sonic_rs::from_value(&wire).expect("a valid subscription");
         SubscriptionPresentation { subscription, terms }
     }
 
     /// `members` as a client reads the Subscription under `sys_attrs`.
-    fn rendered(members: Value, sys_attrs: SysAttrsInclusion) -> Value {
-        serde_json::to_value(SubscriptionView::of(&subscription(members), sys_attrs)).expect("the view writes")
+    fn rendered(members: &Value, sys_attrs: SysAttrsInclusion) -> Value {
+        sonic_rs::to_string(&SubscriptionView::of(&subscription(members), sys_attrs))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the view writes")
     }
 
     #[test]
     fn a_subscription_view_strips_sys_attrs_when_not_included() {
-        let rendered = rendered(json!({"isActive": true, "entities": [{"type": "Vehicle"}]}), SysAttrsInclusion::Strip);
+        let rendered = rendered(&json!({"isActive": true, "entities": [{"type": "Vehicle"}]}), SysAttrsInclusion::Strip);
         assert!(rendered.get("createdAt").is_none());
         assert!(rendered.get("modifiedAt").is_none());
         assert!(rendered.get("isActive").is_none());
@@ -305,7 +307,7 @@ mod tests {
     /// default is still omitted.
     #[test]
     fn a_subscription_view_keeps_timestamps_but_still_hides_defaults_when_sys_attrs_included() {
-        let rendered = rendered(json!({"isActive": true}), SysAttrsInclusion::Include);
+        let rendered = rendered(&json!({"isActive": true}), SysAttrsInclusion::Include);
         pretty_assertions::assert_eq!(rendered.get("createdAt").and_then(Value::as_str), Some("2025-01-01T00:00:00Z"));
         pretty_assertions::assert_eq!(rendered.get("modifiedAt").and_then(Value::as_str), Some("2025-01-01T00:00:00Z"));
         assert!(rendered.get("isActive").is_none(), "the isActive default is still hidden: {rendered}");
@@ -313,13 +315,13 @@ mod tests {
 
     #[test]
     fn a_subscription_view_keeps_is_active_when_false() {
-        let rendered = rendered(json!({"isActive": false, "status": "paused"}), SysAttrsInclusion::Strip);
+        let rendered = rendered(&json!({"isActive": false, "status": "paused"}), SysAttrsInclusion::Strip);
         pretty_assertions::assert_eq!(rendered.get("isActive").and_then(Value::as_bool), Some(false));
     }
 
     #[test]
     fn a_subscription_view_keeps_local_only_when_true() {
-        let rendered = rendered(json!({"localOnly": true}), SysAttrsInclusion::Strip);
+        let rendered = rendered(&json!({"localOnly": true}), SysAttrsInclusion::Strip);
         pretty_assertions::assert_eq!(rendered.get("localOnly").and_then(Value::as_bool), Some(true));
     }
 
@@ -329,7 +331,7 @@ mod tests {
     #[test]
     fn a_subscription_view_keeps_its_jsonld_context_and_notification_runtime() {
         let rendered = rendered(
-            json!({
+            &json!({
                 "jsonldContext": "https://example.org/ctx",
                 "notification": {
                     "endpoint": {"uri": "https://example.org"},
@@ -355,7 +357,7 @@ mod tests {
     #[test]
     fn the_stored_projection_trees_are_written_as_clause_4_21_strings() {
         let rendered = rendered(
-            json!({
+            &json!({
                 "notification": {
                     "endpoint": {"uri": "https://example.org"},
                     "pick": [[{"name": "id", "linked": []}], [{"name": "owner", "linked": [{"name": "name", "linked": []}]}]],
@@ -396,6 +398,6 @@ mod tests {
             "createdAt": "2025-01-01T00:00:00Z",
             "modifiedAt": "2025-01-01T00:00:00Z"
         });
-        pretty_assertions::assert_eq!(rendered(members, SysAttrsInclusion::Include), resource);
+        pretty_assertions::assert_eq!(rendered(&members, SysAttrsInclusion::Include), resource);
     }
 }

@@ -9,7 +9,7 @@ use ngsi_ld::{
     http::operation::InstanceSelection,
     model::{AttributeName, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can delete an attribute of a temporal representation of an entity with simple temporal
 /// properties

@@ -24,7 +24,7 @@ where
 #[cfg(test)]
 mod tests {
     use serde::{Deserialize, Serialize};
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[derive(Debug, Deserialize, Serialize)]
     struct Holder {
@@ -35,9 +35,15 @@ mod tests {
     #[test]
     fn any_json_value_is_read_and_none_is_written_back() {
         for value in [json!("text"), json!(5), json!(true), json!({"a": [1]}), json!([null]), json!(null)] {
-            let holder: Holder = serde_json::from_value(json!({ "generated": value })).expect("every value is ignored");
+            let holder: Holder = sonic_rs::from_value(&json!({ "generated": value })).expect("every value is ignored");
             let Holder { generated: () } = holder;
-            pretty_assertions::assert_eq!(serde_json::to_value(Holder { generated: () }).expect("writes"), json!({}), "{value}");
+            pretty_assertions::assert_eq!(
+                sonic_rs::to_string(&Holder { generated: () })
+                    .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                    .expect("writes"),
+                json!({}),
+                "{value}"
+            );
         }
     }
 }

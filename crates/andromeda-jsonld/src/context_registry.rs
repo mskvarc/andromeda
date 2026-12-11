@@ -142,7 +142,7 @@ mod tests {
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use iri_rs::IriBuf;
     use jstrict::Print;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn literal(value: &Value) -> JsonLiteral {
         JsonLiteral::admit(&value.to_string()).expect("an admissible document")
@@ -151,7 +151,7 @@ mod tests {
     /// The copy of the document registered under `url` the processor reads.
     fn prepared(registry: &ContextRegistry, url: &IriBuf) -> Value {
         let registered = registry.get(url).expect("registered");
-        serde_json::from_str(&registered.document.json().compact_print().to_string()).expect("JSON")
+        sonic_rs::from_str(&registered.document.json().compact_print().to_string()).expect("JSON")
     }
 
     #[test]
@@ -224,7 +224,7 @@ mod tests {
         let registered = registry.get(&url).expect("registered");
         assert!(matches!(registered.source, RegistrationSource::Preloaded { .. }));
         let as_written = registered.preloaded_written().expect("preloaded");
-        pretty_assertions::assert_eq!(serde_json::from_str::<Value>(as_written.text()).expect("JSON"), written);
+        pretty_assertions::assert_eq!(sonic_rs::from_str::<Value>(as_written.text()).expect("JSON"), written);
         pretty_assertions::assert_eq!(prepared(&registry, &url), json!({ "@context": ["https://forge.example.com/terms.jsonld"] }));
     }
 }

@@ -31,7 +31,7 @@ pub enum UserAgentError {
     Status(StatusCode),
     /// The answer is not a component report list.
     #[error("the answer is not a component report list")]
-    Report(#[from] serde_json::Error),
+    Report(#[from] sonic_rs::Error),
     /// The report names no broker component.
     #[error("the component report names no andromeda component")]
     NoBroker,
@@ -65,7 +65,7 @@ pub async fn expected(client: &BrokerClient) -> Result<HeaderValue, UserAgentErr
     if answer.status() != StatusCode::OK {
         return Err(UserAgentError::Status(answer.status()));
     }
-    let report: ComponentReportList = serde_json::from_slice(answer.body())?;
+    let report: ComponentReportList = sonic_rs::from_slice(answer.body())?;
     let broker = report.of(ComponentName::Andromeda).next().ok_or(UserAgentError::NoBroker)?;
     of_release(&broker.version)
 }

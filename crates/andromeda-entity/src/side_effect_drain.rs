@@ -396,7 +396,7 @@ mod tests {
     use andromeda_telemetry::{error::TelemetryError, names::QUEUE_OUTCOMES_TOTAL, recorder::TelemetryRecorder};
     use chrono::{DateTime, TimeZone, Utc};
     use futures::{future, future::BoxFuture};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{
         collections::VecDeque,
         iter,

@@ -24,7 +24,7 @@ use ngsi_ld::{
     model::{GeoProperty, Input, Property, evolution::TemporalEntity},
     query::{geoquery, temporal_query},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-021-09-B` of the case: a `speed` of 150, 90 and 127 and a `fuelLevel` of
 /// 89, 78

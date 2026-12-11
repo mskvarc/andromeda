@@ -48,7 +48,7 @@ async fn n_fed_bat_5006_a_batch_deletion_reaches_a_registration_of_a_type_that_n
     expect_that!(forwarded, len(eq(1)));
     let forwarded_one = forwarded.first().or_fail()?;
     expect_that!(
-        serde_json::from_slice::<Vec<EntityId>>(&forwarded_one.body)?,
+        sonic_rs::from_slice::<Vec<EntityId>>(&forwarded_one.body)?,
         elements_are![eq(&vehicle_id), eq(&vehicle_2_id)]
     );
     Ok(())

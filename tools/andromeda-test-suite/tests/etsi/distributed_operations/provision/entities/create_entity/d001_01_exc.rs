@@ -19,6 +19,7 @@ use ngsi_ld::{
     query::Locality,
     registration::{OperationGroup, RegistrationMode},
 };
+use sonic_rs::{JsonContainerTrait, JsonValueTrait};
 
 /// Pins: Check that the entity is created correctly on both the Context Broker and the Context Source. The entity
 /// shall be retrieved correctly.

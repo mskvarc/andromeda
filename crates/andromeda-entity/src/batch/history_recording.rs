@@ -30,16 +30,18 @@ use andromeda_ngsi_ld_entity::operation::selection::OverwritePolicy;
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::Entity};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::sync::atomic::Ordering;
 
 /// A single-entity batch input built from compact attribute members.
 fn building<M: MemberReading>(attributes: &Value) -> Entity<M> {
     let mut entity = json!({"id": ENTITY_ID, "type": "Building"});
     if let (Some(entity), Some(attributes)) = (entity.as_object_mut(), attributes.as_object()) {
-        entity.extend(attributes.clone());
+        for (name, value) in attributes {
+            entity.insert(name, value.clone());
+        }
     }
-    serde_json::from_value(entity).expect("the fixture entity is valid")
+    sonic_rs::from_value(&entity).expect("the fixture entity is valid")
 }
 
 /// Clause 5.6.20 runs the merge of clause 5.6.17: the recorded instance keeps
@@ -117,7 +119,9 @@ async fn batch_update_enqueued_commits_its_current_state_and_its_replay_leaves_c
     assert_eq!(recorded.enqueued.load(Ordering::Relaxed), 1);
     let write = single_recorded_write(&recorded.writes);
     assert!(write.entity.is_update(), "the enqueued write updates the stored Entity");
-    let stored = serde_json::to_value(write.entity.record().expect("the write stores an entity record").state.as_ref()).expect("the state encodes");
+    let stored = sonic_rs::to_string(&write.entity.record().expect("the write stores an entity record").state.as_ref())
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the state encodes");
     assert_eq!(
         observed_default_instance(&stored, CATEGORY_IRI)[properties::VALUE.as_str()][0]["@value"],
         json!("retail")

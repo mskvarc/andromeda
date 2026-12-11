@@ -6,7 +6,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
 };
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 /// The `observedAt` written in the map.
 const OBSERVED: &str = "2020-01-01T00:00:00Z";

@@ -84,27 +84,27 @@ mod tests {
 
     #[test]
     fn a_value_beyond_u32_round_trips_through_json() {
-        let parsed: PositiveMilliseconds = serde_json::from_str("4294967296000").expect("a count above u32 parses");
+        let parsed: PositiveMilliseconds = sonic_rs::from_str("4294967296000").expect("a count above u32 parses");
         pretty_assertions::assert_eq!(parsed.get(), 4_294_967_296_000);
         pretty_assertions::assert_eq!(parsed.as_duration(), Duration::from_secs(4_294_967_296));
-        pretty_assertions::assert_eq!(serde_json::to_string(&parsed).expect("serialises"), "4294967296000");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&parsed).expect("serialises"), "4294967296000");
     }
 
     #[test]
     fn the_largest_signed_count_is_accepted_and_one_past_it_is_refused() {
-        let widest: PositiveMilliseconds = serde_json::from_str("9223372036854775807").expect("i64::MAX parses");
+        let widest: PositiveMilliseconds = sonic_rs::from_str("9223372036854775807").expect("i64::MAX parses");
         pretty_assertions::assert_eq!(i64::from(widest), i64::MAX);
-        assert!(serde_json::from_str::<PositiveMilliseconds>("9223372036854775808").is_err());
+        assert!(sonic_rs::from_str::<PositiveMilliseconds>("9223372036854775808").is_err());
     }
 
     #[test]
     fn serde_reads_a_json_number_and_rejects_zero_negative_and_non_integers() {
-        let parsed: PositiveMilliseconds = serde_json::from_str("3000").expect("positive number parses");
+        let parsed: PositiveMilliseconds = sonic_rs::from_str("3000").expect("positive number parses");
         pretty_assertions::assert_eq!(parsed.get(), 3000);
-        pretty_assertions::assert_eq!(serde_json::to_string(&parsed).expect("serialises"), "3000");
-        assert!(serde_json::from_str::<PositiveMilliseconds>("0").is_err());
-        assert!(serde_json::from_str::<PositiveMilliseconds>("-1").is_err());
-        assert!(serde_json::from_str::<PositiveMilliseconds>("1.5").is_err());
-        assert!(serde_json::from_str::<PositiveMilliseconds>("\"10\"").is_err());
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&parsed).expect("serialises"), "3000");
+        assert!(sonic_rs::from_str::<PositiveMilliseconds>("0").is_err());
+        assert!(sonic_rs::from_str::<PositiveMilliseconds>("-1").is_err());
+        assert!(sonic_rs::from_str::<PositiveMilliseconds>("1.5").is_err());
+        assert!(sonic_rs::from_str::<PositiveMilliseconds>("\"10\"").is_err());
     }
 }

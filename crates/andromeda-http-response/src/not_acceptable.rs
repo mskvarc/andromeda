@@ -20,9 +20,9 @@
 //! their `406` must not advertise one: a client that retried with the
 //! advertised media type would be refused again.
 
+use crate::json_body::JsonBody;
 use andromeda_http_headers::media_type::{GeoJsonSupport, ResponseMediaType};
 use axum::{
-    Json,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -62,7 +62,7 @@ impl AvailableRepresentations {
 /// types is indistinguishable in shape from the array of entities the same
 /// endpoint answers a query with. The member is camelCased like every other
 /// member crossing the NGSI-LD API boundary. Clause 6.3.3 fixes the media type
-/// of an error body as `application/json`, which [`Json`] sets.
+/// of an error body as `application/json`, which [`JsonBody`] sets.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NotAcceptableBody {
@@ -75,7 +75,7 @@ impl IntoResponse for AvailableRepresentations {
         let body = NotAcceptableBody {
             available_representations: self.media_types().iter().map(ResponseMediaType::as_str).collect(),
         };
-        (StatusCode::NOT_ACCEPTABLE, Json(body)).into_response()
+        JsonBody::new(StatusCode::NOT_ACCEPTABLE, body).into_response()
     }
 }
 
@@ -88,18 +88,15 @@ mod tests {
         http::{StatusCode, header::CONTENT_TYPE},
         response::IntoResponse,
     };
-    use serde_json::{Value, json};
-    use std::io::Error as IoError;
+    use sonic_rs::{Value, json};
 
     /// Render a `406` and decode the body clause 6.3.4 requires of it.
-    async fn rendered(representations: AvailableRepresentations) -> Result<(StatusCode, Option<String>, Value), serde_json::Error> {
+    async fn rendered(representations: AvailableRepresentations) -> Result<(StatusCode, Option<String>, Value), sonic_rs::Error> {
         let response = representations.into_response();
         let status = response.status();
         let content_type = response.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_owned);
-        let value = match to_bytes(response.into_body(), usize::MAX).await {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(error) => return Err(serde_json::Error::io(IoError::other(error))),
-        };
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.expect("the body is readable");
+        let value = sonic_rs::from_slice(&bytes)?;
         Ok((status, content_type, value))
     }
 
@@ -107,7 +104,7 @@ mod tests {
     /// representations of the resources", and clause 6.3.3 sends error bodies
     /// as `application/json`.
     #[tokio::test]
-    async fn a_geojson_endpoint_publishes_all_three_representations() -> Result<(), serde_json::Error> {
+    async fn a_geojson_endpoint_publishes_all_three_representations() -> Result<(), sonic_rs::Error> {
         let (status, content_type, value) = rendered(AvailableRepresentations::of(GeoJsonSupport::Allowed)).await?;
 
         pretty_assertions::assert_eq!(status, StatusCode::NOT_ACCEPTABLE);
@@ -122,7 +119,7 @@ mod tests {
     /// Clause 6.3.15 gives no `GeoJSON` form to the non-entity resources, so
     /// their refusal must not advertise one.
     #[tokio::test]
-    async fn an_endpoint_without_geojson_publishes_only_the_two_json_representations() -> Result<(), serde_json::Error> {
+    async fn an_endpoint_without_geojson_publishes_only_the_two_json_representations() -> Result<(), sonic_rs::Error> {
         let (status, _, value) = rendered(AvailableRepresentations::of(GeoJsonSupport::Disallowed)).await?;
 
         pretty_assertions::assert_eq!(status, StatusCode::NOT_ACCEPTABLE);

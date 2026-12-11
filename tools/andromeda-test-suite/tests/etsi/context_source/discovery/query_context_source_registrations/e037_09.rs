@@ -9,7 +9,7 @@ use ngsi_ld::{
     query::{temporal_query, temporal_query::TemporalProperty},
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo, TimeInterval},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The interval member the registration of a case carries.
 #[derive(Debug, Clone, Copy)]

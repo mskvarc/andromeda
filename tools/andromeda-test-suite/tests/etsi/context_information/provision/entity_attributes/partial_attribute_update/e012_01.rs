@@ -9,7 +9,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::model::{Attribute, AttributeName, Change, Lossless, NgsiLdMediaType, Relationship};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The `speed` the setup of the cases loads: 55 from a Speedometer in its dataset, and 54.5 from a GPS in its dataset.
 fn speed_as_loaded(namespace: &Namespace) -> Value {

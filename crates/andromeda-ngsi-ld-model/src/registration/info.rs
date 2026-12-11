@@ -108,13 +108,13 @@ impl TryFrom<RegistrationInfoWire> for RegistrationInfo {
 mod tests {
     use crate::registration::info::{RegistrationInfo, RegistrationInfoError};
     use andromeda_ngsi_ld_lexicon::identifier_length::{IDENTIFIER_BYTE_LIMIT, IdentifierTooLong};
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn an_id_pattern_at_the_limit_is_admitted() {
         let pattern = format!("urn:ngsi-ld:Vehicle:{}", "a".repeat(IDENTIFIER_BYTE_LIMIT - "urn:ngsi-ld:Vehicle:".len()));
         let info: RegistrationInfo =
-            serde_json::from_value(json!({"entities": [{"type": "Vehicle", "idPattern": pattern}]})).expect("an idPattern at the limit");
+            sonic_rs::from_value(&json!({"entities": [{"type": "Vehicle", "idPattern": pattern}]})).expect("an idPattern at the limit");
         assert!(info.entities.is_some());
     }
 
@@ -122,7 +122,7 @@ mod tests {
     fn an_id_pattern_past_the_limit_is_refused() {
         let pattern = format!("urn:ngsi-ld:Vehicle:{}", "a".repeat(IDENTIFIER_BYTE_LIMIT));
         let error =
-            serde_json::from_value::<RegistrationInfo>(json!({"entities": [{"type": "Vehicle", "idPattern": pattern}]})).expect_err("an over-long idPattern");
+            sonic_rs::from_value::<RegistrationInfo>(&json!({"entities": [{"type": "Vehicle", "idPattern": pattern}]})).expect_err("an over-long idPattern");
         let expected = RegistrationInfoError::IdPatternTooLong(IdentifierTooLong { length: pattern.len() }).to_string();
         assert!(error.to_string().contains(&expected), "{error}");
     }

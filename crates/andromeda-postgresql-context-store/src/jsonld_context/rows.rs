@@ -1,8 +1,8 @@
 //! Persistence-shaped row structs for the `jsonld_contexts` table.
 
 use andromeda_json_literal::JsonLiteral;
+use andromeda_postgresql_json::json_column::JsonColumn;
 use chrono::{DateTime, Utc};
-use sqlx::types::Json;
 
 /// Full metadata row (detailed projection).
 #[derive(Debug, sqlx::FromRow)]
@@ -38,7 +38,7 @@ pub(crate) struct ContextSummaryRow {
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct FreshContextRow {
     /// The stored `@context` document.
-    pub payload: Json<JsonLiteral>,
+    pub payload: JsonColumn<JsonLiteral>,
     /// When the row lapses, when it has an expiry.
     pub expires_at: Option<DateTime<Utc>>,
     /// The URL the row is keyed by, if any.

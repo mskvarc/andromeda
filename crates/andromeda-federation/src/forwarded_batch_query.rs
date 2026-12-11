@@ -302,7 +302,7 @@ mod tests {
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use andromeda_ngsi_ld_query::entity_constraint::EntityConstraint;
     use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
-    use serde_json::{Value, json};
+    use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
     /// The information of a registration covering every Vehicle.
     fn vehicles() -> Value {
@@ -327,7 +327,7 @@ mod tests {
         if let Some(dataset_ids) = dataset_ids {
             document["datasetId"] = json!(dataset_ids);
         }
-        serde_json::from_value(document).expect("valid registration")
+        sonic_rs::from_value(&document).expect("valid registration")
     }
 
     /// The queries `client` is narrowed to for `by` under `split`, each
@@ -362,7 +362,9 @@ mod tests {
     /// `by_type`.
     async fn written_for(by_type: &ContextSourceRegistration, query_string: &str) -> Value {
         let batch = batched(by_type, query_string, SplitEntities::Complete, None).await.expect("selects");
-        serde_json::to_value(batch.body).expect("the query writes")
+        sonic_rs::to_string(&batch.body)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the query writes")
     }
 
     /// Clause 6.23 requires the first entity selector to carry both the type and the id, so a narrowed id+type query builds exactly that.
@@ -387,7 +389,7 @@ mod tests {
     #[tokio::test]
     async fn several_identifiers_build_one_selector_each() {
         let value = written(&vehicles(), "type=Vehicle&id=urn:ngsi-ld:Vehicle:1,urn:ngsi-ld:Vehicle:2").await;
-        pretty_assertions::assert_eq!(value["entities"].as_array().map(Vec::len), Some(2));
+        pretty_assertions::assert_eq!(value["entities"].as_array().map(Array::len), Some(2));
         pretty_assertions::assert_eq!(value["entities"][1]["id"], "urn:ngsi-ld:Vehicle:2");
         pretty_assertions::assert_eq!(value["entities"][1]["type"], "Vehicle");
     }
@@ -408,8 +410,10 @@ mod tests {
         let forwarded = narrowed(ClientQuery::EntityQuery(&params), &by_type, SplitEntities::Complete, None).await;
         pretty_assertions::assert_eq!(forwarded.len(), 1);
         let batch = batch_query(&forwarded[0]).expect("the query builds").expect("selects");
-        let value = serde_json::to_value(batch.body).expect("the query writes");
-        pretty_assertions::assert_eq!(value["entities"].as_array().map(Vec::len), Some(1));
+        let value = sonic_rs::to_string(&batch.body)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the query writes");
+        pretty_assertions::assert_eq!(value["entities"].as_array().map(Array::len), Some(1));
         pretty_assertions::assert_eq!(value["entities"][0]["type"], "Beta");
     }
 
@@ -452,7 +456,9 @@ mod tests {
         )
         .await
         .expect("selects");
-        let value = serde_json::to_value(&batch.body).expect("the query writes");
+        let value = sonic_rs::to_string(&batch.body)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the query writes");
         pretty_assertions::assert_eq!(value["entities"], json!([{"type": "Vehicle"}]));
         pretty_assertions::assert_eq!(value["q"], "speed>50");
         pretty_assertions::assert_eq!(value["geoQ"]["georel"], "near;maxDistance==1000");
@@ -481,7 +487,9 @@ mod tests {
         .await
         .expect("selects");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&batch.body).expect("the query writes"),
+            sonic_rs::to_string(&batch.body)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the query writes"),
             json!({"type": "Query", "entities": [{"type": "Vehicle"}], "csf": "mode==\"inclusive\"", "lang": "en"})
         );
     }
@@ -501,7 +509,9 @@ mod tests {
         .await
         .expect("selects");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&batch.body).expect("the query writes"),
+            sonic_rs::to_string(&batch.body)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the query writes"),
             json!({
                 "type": "Query",
                 "entities": [{"type": "Vehicle"}],
@@ -545,7 +555,9 @@ mod tests {
         .await
         .expect("selects a1");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(batch.body).expect("the query writes")["entities"],
+            sonic_rs::to_string(&batch.body)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the query writes")["entities"],
             json!([{"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:a1"}])
         );
         assert!(

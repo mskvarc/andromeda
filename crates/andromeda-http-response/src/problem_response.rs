@@ -1,5 +1,6 @@
 //! Axum construction of a classified NGSI-LD problem response.
 
+use crate::json_body::JsonBody;
 use andromeda_failure_classification::classified_report::ClassifiedReport;
 use andromeda_http_headers::{
     ngsild_warning::{NgsiLdWarning, NgsiLdWarningHeader},
@@ -7,7 +8,6 @@ use andromeda_http_headers::{
 };
 use andromeda_ngsi_ld_problem_details::problem_detail::ProblemDetail;
 use axum::{
-    Json,
     http::Uri,
     response::{IntoResponse, Response},
 };
@@ -80,7 +80,7 @@ impl ProblemResponse {
 impl IntoResponse for ProblemResponse {
     fn into_response(self) -> Response {
         let status = self.problem.status_code();
-        let mut response = (status, Json(self.problem)).into_response();
+        let mut response = JsonBody::new(status, self.problem).into_response();
         if !self.warnings.is_empty() {
             response.headers_mut().typed_insert(NgsiLdWarningHeader::new(self.warnings));
         }
@@ -102,17 +102,15 @@ mod tests {
         http::{StatusCode, Uri, header::CONTENT_TYPE},
         response::{IntoResponse, Response},
     };
-    use serde_json::Value;
-    use std::{io::Error as IoError, time::Duration};
+    use sonic_rs::Value;
+    use std::time::Duration;
 
-    async fn body(response: ProblemResponse) -> Result<(Response, Value), serde_json::Error> {
+    async fn body(response: ProblemResponse) -> Result<(Response, Value), sonic_rs::Error> {
         let response = response.into_response();
         let status = response.status();
         let headers = response.headers().clone();
-        let value = match to_bytes(response.into_body(), usize::MAX).await {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(error) => return Err(serde_json::Error::io(IoError::other(error))),
-        };
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.expect("the body is readable");
+        let value = sonic_rs::from_slice(&bytes)?;
         let mut rebuilt = Response::new(Body::empty());
         *rebuilt.status_mut() = status;
         *rebuilt.headers_mut() = headers;
@@ -120,7 +118,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn response_attaches_instance_and_uses_application_json() -> Result<(), serde_json::Error> {
+    async fn response_attaches_instance_and_uses_application_json() -> Result<(), sonic_rs::Error> {
         let response = ProblemResponse::classified(
             ClassifiedReport::public(NgsiLdErrorType::ResourceNotFound, "Entity missing"),
             Uri::from_static("/ngsi-ld/v1/entities/x"),
@@ -137,7 +135,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recoverable_response_carries_retry_after_delay() -> Result<(), serde_json::Error> {
+    async fn recoverable_response_carries_retry_after_delay() -> Result<(), sonic_rs::Error> {
         let response = ProblemResponse::classified(
             ClassifiedReport::public_binding(ProblemClassification::ServiceUnavailable, "Snapshot promotion is still pending")
                 .with_retry_after(Duration::from_secs(1)),
@@ -153,7 +151,7 @@ mod tests {
     /// Clause 6.3.17: a distributed GET that ends in a 404 still reports the
     /// sources it could not reach, so the warnings ride on the problem response.
     #[tokio::test]
-    async fn a_problem_response_carries_its_distributed_warnings_as_headers() -> Result<(), serde_json::Error> {
+    async fn a_problem_response_carries_its_distributed_warnings_as_headers() -> Result<(), sonic_rs::Error> {
         let response = ProblemResponse::classified(
             ClassifiedReport::public(NgsiLdErrorType::ResourceNotFound, "Entity missing"),
             Uri::from_static("/ngsi-ld/v1/entities/x"),
@@ -172,7 +170,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_distributed_classification_uses_its_binding_status_and_fixed_payload_type() -> Result<(), serde_json::Error> {
+    async fn each_distributed_classification_uses_its_binding_status_and_fixed_payload_type() -> Result<(), sonic_rs::Error> {
         for (classification, expected_status, expected_type_iri) in [
             (
                 ProblemClassification::LoopDetected,
@@ -213,7 +211,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_request_refused_for_pool_saturation_is_a_retryable_503() -> Result<(), serde_json::Error> {
+    async fn a_request_refused_for_pool_saturation_is_a_retryable_503() -> Result<(), sonic_rs::Error> {
         let response = ProblemResponse::classified(classify_entity_error(&EntityError::StoreSaturated), Uri::from_static("/ngsi-ld/v1/entities"));
         let (response, value) = body(response).await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);

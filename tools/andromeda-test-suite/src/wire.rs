@@ -21,7 +21,7 @@ use ngsi_ld::{
         operation::{Operation, RetrieveEntityTypes},
     },
 };
-use serde_json::Value;
+use sonic_rs::Value;
 use url::{ParseError, Url};
 
 /// Andromeda's own API root (`/ngsi-ld/andromeda/v1/`), relative to the NGSI-LD API root (`/ngsi-ld/v1/`) a client
@@ -144,8 +144,8 @@ pub fn accept(request: UncheckedRequest, media_range: &'static str) -> Unchecked
 /// # Errors
 ///
 /// Returns the parse error when the body is not JSON.
-pub fn json_body<V>(received: &Received<V>) -> Result<Value, serde_json::Error> {
-    serde_json::from_slice(&received.body)
+pub fn json_body<V>(received: &Received<V>) -> Result<Value, sonic_rs::Error> {
+    sonic_rs::from_slice(&received.body)
 }
 
 /// Every value of the header `name`, in the order the field lines came, as text; a value that is not visible ASCII

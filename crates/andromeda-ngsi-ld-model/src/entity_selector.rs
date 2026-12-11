@@ -165,10 +165,10 @@ mod tests {
     use crate::entity_selector::{EntitySelector, selectors_select};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written, type_selection::TypeSelection};
-    use serde_json::json;
+    use sonic_rs::json;
 
-    fn selector(wire: serde_json::Value) -> EntitySelector<Written> {
-        serde_json::from_value(wire).expect("a readable selector")
+    fn selector(wire: &sonic_rs::Value) -> EntitySelector<Written> {
+        sonic_rs::from_value(wire).expect("a readable selector")
     }
 
     fn id(value: &str) -> Identifier {
@@ -179,29 +179,29 @@ mod tests {
     /// string; the array form belongs to `EntityInfo` (Table 5.2.8-1) alone.
     #[test]
     fn an_entity_selector_type_is_a_selection_string() {
-        assert!(selector(json!({"type": "Vehicle"})).type_.as_single_type().is_some());
-        assert!(matches!(&selector(json!({"type": "Vehicle|Car"})).type_, TypeSelection::Alternatives(alternatives) if alternatives.iter().count() == 2));
-        assert!(serde_json::from_value::<EntitySelector<Written>>(json!({"type": ["Vehicle", "Car"]})).is_err());
-        assert!(serde_json::from_value::<EntitySelector<Written>>(json!({"type": 5})).is_err());
+        assert!(selector(&json!({"type": "Vehicle"})).type_.as_single_type().is_some());
+        assert!(matches!(&selector(&json!({"type": "Vehicle|Car"})).type_, TypeSelection::Alternatives(alternatives) if alternatives.iter().count() == 2));
+        assert!(sonic_rs::from_value::<EntitySelector<Written>>(&json!({"type": ["Vehicle", "Car"]})).is_err());
+        assert!(sonic_rs::from_value::<EntitySelector<Written>>(&json!({"type": 5})).is_err());
     }
 
     /// Clause 4.17 decides the types, clause 5.2.33 the identifier, with `id`
     /// voiding an `idPattern` written beside it (clause 5.2.8).
     #[test]
     fn a_selector_selects_by_type_expression_and_identifier_axis() {
-        let alternation = selector(json!({"type": "Vehicle|Car"}));
+        let alternation = selector(&json!({"type": "Vehicle|Car"}));
         assert!(alternation.selects(&["Car"], &id("urn:ngsi-ld:Car:1")));
         assert!(!alternation.selects(&["Building"], &id("urn:ngsi-ld:Building:1")));
 
-        let conjunction = selector(json!({"type": "(Vehicle;Electric)"}));
+        let conjunction = selector(&json!({"type": "(Vehicle;Electric)"}));
         assert!(conjunction.selects(&["Vehicle", "Electric"], &id("urn:ngsi-ld:Vehicle:1")));
         assert!(!conjunction.selects(&["Vehicle"], &id("urn:ngsi-ld:Vehicle:1")));
 
-        let patterned = selector(json!({"type": "Vehicle", "idPattern": "^urn:ngsi-ld:Vehicle:A"}));
+        let patterned = selector(&json!({"type": "Vehicle", "idPattern": "^urn:ngsi-ld:Vehicle:A"}));
         assert!(patterned.selects(&["Vehicle"], &id("urn:ngsi-ld:Vehicle:A1")));
         assert!(!patterned.selects(&["Vehicle"], &id("urn:ngsi-ld:Vehicle:B1")));
 
-        let named = selector(json!({"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:B1", "idPattern": "^urn:ngsi-ld:Vehicle:A"}));
+        let named = selector(&json!({"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:B1", "idPattern": "^urn:ngsi-ld:Vehicle:A"}));
         assert!(named.selects(&["Vehicle"], &id("urn:ngsi-ld:Vehicle:B1")));
         assert!(!named.selects(&["Vehicle"], &id("urn:ngsi-ld:Vehicle:A1")));
     }
@@ -210,7 +210,7 @@ mod tests {
     /// each entity it lists, and still voids an `idPattern` beside it.
     #[test]
     fn an_id_array_selects_each_listed_entity_and_voids_an_id_pattern() {
-        let listed = selector(json!({
+        let listed = selector(&json!({
             "type": "Vehicle",
             "id": ["urn:ngsi-ld:Vehicle:2", "urn:ngsi-ld:Vehicle:1"],
             "idPattern": "^urn:ngsi-ld:Vehicle:3"
@@ -225,13 +225,20 @@ mod tests {
     /// as the array they were written as, in their order.
     #[test]
     fn an_id_writes_back_as_a_string_for_one_identifier_and_an_array_for_several() {
-        let one = selector(json!({"type": "Vehicle", "id": ["urn:ngsi-ld:Vehicle:1"]}));
+        let one = selector(&json!({"type": "Vehicle", "id": ["urn:ngsi-ld:Vehicle:1"]}));
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&one).expect("serialisable"),
+            sonic_rs::to_string(&one)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialisable"),
             json!({"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:1"})
         );
         let several = json!({"type": "Vehicle", "id": ["urn:ngsi-ld:Vehicle:2", "urn:ngsi-ld:Vehicle:1"]});
-        pretty_assertions::assert_eq!(serde_json::to_value(selector(several.clone())).expect("serialisable"), several);
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&selector(&several.clone()))
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialisable"),
+            several
+        );
     }
 
     /// Table 5.2.33-1 restricts `id` to valid URIs, in either form, so an empty
@@ -245,7 +252,7 @@ mod tests {
             json!({"type": "Vehicle", "id": []}),
             json!({"type": "Vehicle", "ids": ["urn:ngsi-ld:Vehicle:1"]}),
         ] {
-            assert!(serde_json::from_value::<EntitySelector<Written>>(wire.clone()).is_err(), "{wire}");
+            assert!(sonic_rs::from_value::<EntitySelector<Written>>(&wire).is_err(), "{wire}");
         }
     }
 
@@ -253,12 +260,12 @@ mod tests {
     /// identifiers keeps them with its pattern and its required type.
     #[test]
     fn a_selector_converts_to_the_constraint_it_names() {
-        let bare = EntityConstraint::<Written>::from(selector(json!({"type": "Vehicle"})));
+        let bare = EntityConstraint::<Written>::from(selector(&json!({"type": "Vehicle"})));
         pretty_assertions::assert_eq!(bare.ids, Vec::<Identifier>::new());
         assert!(bare.id_pattern.is_none());
         assert!(bare.type_selection.is_some());
 
-        let named = EntityConstraint::<Written>::from(selector(json!({
+        let named = EntityConstraint::<Written>::from(selector(&json!({
             "type": "Vehicle",
             "id": ["urn:ngsi-ld:Vehicle:2", "urn:ngsi-ld:Vehicle:1"],
             "idPattern": "^urn:ngsi-ld:Vehicle:"
@@ -269,8 +276,8 @@ mod tests {
 
     /// Whether the selectors written as `wire` select the entity
     /// `urn:ngsi-ld:A:1` of type `A`.
-    fn selects_the_entity(wire: serde_json::Value) -> bool {
-        let selectors: Vec<EntitySelector<Written>> = serde_json::from_value(wire).expect("readable selectors");
+    fn selects_the_entity(wire: &sonic_rs::Value) -> bool {
+        let selectors: Vec<EntitySelector<Written>> = sonic_rs::from_value(wire).expect("readable selectors");
         selectors_select(&selectors, &["A"], &id("urn:ngsi-ld:A:1"))
     }
 
@@ -278,24 +285,24 @@ mod tests {
     /// selector, and so constrains no entity.
     #[test]
     fn no_selector_selects_every_entity() {
-        assert!(selects_the_entity(json!([])));
+        assert!(selects_the_entity(&json!([])));
     }
 
     /// Clause 5.2.33: a selector's `type` and `id` hold together.
     #[test]
     fn a_selector_selects_an_entity_its_type_and_its_id_both_name() {
-        assert!(selects_the_entity(json!([{"type": "A", "id": "urn:ngsi-ld:A:1"}])));
-        assert!(!selects_the_entity(json!([{"type": "A", "id": "urn:ngsi-ld:A:2"}])));
-        assert!(!selects_the_entity(json!([{"type": "B", "id": "urn:ngsi-ld:A:1"}])));
+        assert!(selects_the_entity(&json!([{"type": "A", "id": "urn:ngsi-ld:A:1"}])));
+        assert!(!selects_the_entity(&json!([{"type": "A", "id": "urn:ngsi-ld:A:2"}])));
+        assert!(!selects_the_entity(&json!([{"type": "B", "id": "urn:ngsi-ld:A:1"}])));
     }
 
     /// Clause 5.2.33: the selectors are a union of selectors, each held
     /// whole, never the cross product of their members.
     #[test]
     fn selectors_select_through_any_one_of_them_and_never_through_a_pair_none_names() {
-        assert!(selects_the_entity(json!([{"type": "A", "id": "urn:ngsi-ld:A:2"}, {"type": "A"}])));
+        assert!(selects_the_entity(&json!([{"type": "A", "id": "urn:ngsi-ld:A:2"}, {"type": "A"}])));
         assert!(!selects_the_entity(
-            json!([{"type": "B", "id": "urn:ngsi-ld:A:1"}, {"type": "A", "id": "urn:ngsi-ld:A:2"}])
+            &json!([{"type": "B", "id": "urn:ngsi-ld:A:1"}, {"type": "A", "id": "urn:ngsi-ld:A:2"}])
         ));
     }
 
@@ -304,21 +311,21 @@ mod tests {
     #[test]
     fn an_id_beside_a_matching_id_pattern_decides_alone() {
         assert!(!selects_the_entity(
-            json!([{"type": "A", "id": "urn:ngsi-ld:A:2", "idPattern": "urn:ngsi-ld:A:.*"}])
+            &json!([{"type": "A", "id": "urn:ngsi-ld:A:2", "idPattern": "urn:ngsi-ld:A:.*"}])
         ));
     }
 
     /// Table 5.2.33-1: an `id` array selects any entity it lists.
     #[test]
     fn an_id_array_selects_a_listed_entity() {
-        assert!(selects_the_entity(json!([{"type": "A", "id": ["urn:ngsi-ld:A:2", "urn:ngsi-ld:A:1"]}])));
+        assert!(selects_the_entity(&json!([{"type": "A", "id": ["urn:ngsi-ld:A:2", "urn:ngsi-ld:A:1"]}])));
     }
 
     /// Clause 4.17: a conjunction needs every type it names, and the wildcard
     /// selects an entity of any type.
     #[test]
     fn a_type_conjunction_needs_every_type_and_the_wildcard_takes_any() {
-        assert!(!selects_the_entity(json!([{"type": "(A;B)"}])));
-        assert!(selects_the_entity(json!([{"type": "*"}])));
+        assert!(!selects_the_entity(&json!([{"type": "(A;B)"}])));
+        assert!(selects_the_entity(&json!([{"type": "*"}])));
     }
 }

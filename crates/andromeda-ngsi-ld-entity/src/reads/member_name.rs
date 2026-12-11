@@ -44,7 +44,7 @@ impl EntityState {
 #[cfg(test)]
 mod tests {
     use crate::{entity_state::EntityState, reads::member_name::MemberName};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn state() -> EntityState {
         let document = json!([{
@@ -57,7 +57,7 @@ mod tests {
                 {"@type": ["https://uri.etsi.org/ngsi-ld/Relationship"], "https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:x:y"}], "https://uri.etsi.org/ngsi-ld/datasetId": [{"@id": "urn:ngsi-ld:Dataset:d"}]}
             ]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a state")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a state")
     }
 
     #[test]

@@ -5,11 +5,11 @@ use crate::{
     report::{ComponentReportListType, ComponentReportResponse},
     state::ComponentReportState,
 };
-use andromeda_http_response::problem_response::ProblemResponse;
+use andromeda_http_response::{json_body::JsonBody, problem_response::ProblemResponse};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::ComponentReportListId};
 use axum::{
-    Json,
     extract::{OriginalUri, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 
@@ -23,10 +23,13 @@ pub async fn get(State(state): State<ComponentReportState>, OriginalUri(uri): Or
     let id = ComponentReportListId::mint()
         .map(Identifier::from)
         .map_err(|error| ProblemResponse::classified(classify(&ComponentReportError::from(error)), uri))?;
-    Ok(Json(ComponentReportResponse {
-        id,
-        type_: ComponentReportListType,
-        components: state.components(),
-    })
+    Ok(JsonBody::new(
+        StatusCode::OK,
+        ComponentReportResponse {
+            id,
+            type_: ComponentReportListType,
+            components: state.components(),
+        },
+    )
     .into_response())
 }

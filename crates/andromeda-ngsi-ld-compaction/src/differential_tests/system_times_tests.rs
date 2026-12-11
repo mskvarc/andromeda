@@ -13,7 +13,7 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use chrono::{TimeZone, Utc};
 use indexmap::IndexMap;
-use serde_json::json;
+use sonic_rs::json;
 
 /// An evolution of one `speed` instance, the instance and the entity both
 /// carrying their clause 4.8 times.
@@ -26,7 +26,7 @@ fn evolution_with_system_times() -> TemporalDocument {
         "https://uri.etsi.org/ngsi-ld/createdAt": stamp,
         "https://uri.etsi.org/ngsi-ld/modifiedAt": stamp
     });
-    let instance = InstanceDocument::from_slice(&speed, &serde_json::to_vec(&instance).expect("the instance renders")).expect("the instance decodes");
+    let instance = InstanceDocument::from_slice(&speed, &sonic_rs::to_vec(&instance).expect("the instance renders")).expect("the instance decodes");
     let entity = EntityDocument::new(
         Some("urn:ngsi-ld:Vehicle:1".parse().expect("an identifier")),
         vec!["https://uri.etsi.org/ngsi-ld/default-context/Vehicle".parse().expect("a type")],

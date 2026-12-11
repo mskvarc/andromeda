@@ -44,7 +44,7 @@ mod tests {
     use andromeda_ngsi_ld_geometry::{form::GeometryForm, geo_rel::GeoRel, geometry::Geometry, planar::PlanarGeometry, position::Position};
     use andromeda_ngsi_ld_lexicon::attribute_iri::AttributeIri;
     use andromeda_ngsi_ld_query::geo::compiled_geo_query::CompiledGeoQuery;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::borrow::Cow;
 
     const CUSTOM_GEOPROPERTY: &str = "https://example.com/observationPoint";
@@ -78,7 +78,7 @@ mod tests {
     fn within_berlin(geoproperty: &str) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_value::<Geometry>(json!({
+            sonic_rs::from_value::<Geometry>(&json!({
                 "type": "Polygon",
                 "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]
             }))

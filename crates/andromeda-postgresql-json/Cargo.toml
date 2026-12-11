@@ -1,0 +1,24 @@
+[package]
+name = "andromeda-postgresql-json"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "PostgreSQL json and jsonb column types: the text a column holds, read and bound without a JSON tree"
+
+[lints]
+workspace = true
+
+[dependencies]
+andromeda-json-literal.workspace = true
+serde = "1.0.230"
+sonic-rs = "0.5.12"
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+andromeda-architecture-checks.workspace = true
+pretty_assertions = "1.4.1"

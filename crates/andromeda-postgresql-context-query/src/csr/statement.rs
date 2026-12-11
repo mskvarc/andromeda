@@ -192,14 +192,14 @@ mod tests {
 
     /// A `GeoJSON` point reference geometry, for tests that vary the relation
     /// rather than the geometry.
-    fn point(coordinates: &serde_json::Value) -> Geometry {
-        serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses")
+    fn point(coordinates: &sonic_rs::Value) -> Geometry {
+        sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses")
     }
 
     fn geo_query(geoproperty: &str) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             GeoRel::Within,
-            point(&serde_json::json!([1.0, 2.0])),
+            point(&sonic_rs::json!([1.0, 2.0])),
             geoproperty.parse().expect("valid attribute name"),
         )
     }
@@ -617,13 +617,13 @@ mod tests {
     #[test]
     fn a_polygon_reference_geometry_renders_the_same_relation_as_a_point() {
         let mut q = empty_query();
-        let ring = serde_json::json!({
+        let ring = sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]]
         });
         q.geo = Some(CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_value::<Geometry>(ring).expect("polygon parses"),
+            sonic_rs::from_value::<Geometry>(&ring).expect("polygon parses"),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
         ));
         assert_statement_snapshot!("statement-a-polygon-reference-geometry-renders-the-same-relation-as-a-point", build(&q).select);

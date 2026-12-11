@@ -1,4 +1,4 @@
-//! An attribute nesting as deeply as `serde_json`'s reader admits is expanded,
+//! An attribute nesting as deeply as the JSON reader admits is expanded,
 //! by the typed walk and by the processor, without exhausting the native
 //! stack.
 //!
@@ -9,10 +9,9 @@
 //! left inside a request handler.
 
 use crate::{
-    expansion_fixture::{engine, entity},
+    expansion_fixture::{engine, entity_as_written},
     normalization::Normalization,
 };
-use serde_json::{Value, json};
 use std::thread;
 use tokio::runtime::Builder;
 
@@ -20,13 +19,14 @@ use tokio::runtime::Builder;
 /// against (clause 5.5.7).
 const DEFAULT: &str = "https://uri.etsi.org/ngsi-ld/default-context/";
 
-/// A Property carrying a chain of `levels` sub-attributes, each a Property of a
-/// scalar.
-fn sub_attribute_chain(levels: usize) -> Value {
-    (0..levels).fold(
-        json!({"type": "Property", "value": 1}),
-        |inner, _| json!({"type": "Property", "value": 1, "s": inner}),
-    )
+/// The Entity body whose Property `p` carries a chain of `levels`
+/// sub-attributes, each a Property of a scalar.
+fn sub_attribute_chain(levels: usize) -> String {
+    let mut body = String::from(r#"{"id":"urn:ngsi-ld:Probe:1","type":"Probe","p":"#);
+    body.push_str(&r#"{"type":"Property","value":1,"s":"#.repeat(levels));
+    body.push_str(r#"{"type":"Property","value":1}"#);
+    body.push_str(&"}".repeat(levels + 1));
+    body
 }
 
 /// A chain of 124 sub-attributes, the longest one attribute of an entity holds
@@ -38,9 +38,9 @@ fn a_chain_of_sub_attributes_as_long_as_the_reader_admits_expands_on_a_small_sta
         .stack_size(512 * 1024)
         .spawn(|| {
             let runtime = Builder::new_current_thread().enable_all().build().expect("the runtime starts");
-            let body = json!({"id": "urn:ngsi-ld:Probe:1", "type": "Probe", "p": sub_attribute_chain(124)});
+            let body = sub_attribute_chain(124);
             let document = runtime
-                .block_on(entity(&engine(), body, Normalization::Entity))
+                .block_on(entity_as_written(&engine(), &body, Normalization::Entity))
                 .expect("the fixture expands")
                 .agreed();
             let attribute = format!("{DEFAULT}p");

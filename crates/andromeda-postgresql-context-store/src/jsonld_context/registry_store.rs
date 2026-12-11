@@ -28,12 +28,12 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_cache::DownloadedContext;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
 use andromeda_ngsi_ld_model::jsonld_context::ContextMetadata;
+use andromeda_postgresql_json::json_column::JsonColumn;
 use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_postgresql_stored_values::jsonld_context_kind::JsonldContextKindCode;
 use iri_rs::IriBuf;
 use sea_query::{InsertStatement, error::Error as SeaQueryError};
-use sqlx::types::Json;
 use url::Url;
 
 impl ContextRegistryStore for JsonLdContextRepository {
@@ -120,7 +120,7 @@ impl ContextRegistryStore for JsonLdContextRepository {
                 }
                 ContextDetailLevel::Summary => {
                     let statement = &payload_by_identifier_query(identifier.as_str());
-                    let row: Option<(Json<JsonLiteral>,)> = read_idle(&self.pool, |mut connection| async move {
+                    let row: Option<(JsonColumn<JsonLiteral>,)> = read_idle(&self.pool, |mut connection| async move {
                         statement.to_query_as().fetch_optional(&mut *connection).await
                     })
                     .await

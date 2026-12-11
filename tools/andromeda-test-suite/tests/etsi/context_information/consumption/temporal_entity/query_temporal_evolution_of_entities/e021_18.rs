@@ -32,7 +32,7 @@ use ngsi_ld::{
         temporal_query::{self, builders::TemporalQueryBuilder},
     },
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-021-18-A` of the cases: a `speed` of 120, 80, 90, 60 and 62 and a `fuelLevel`
 /// of 67, 68, 53 and 40, each instance on 2020-09-01 in UTC. The `speed` instances of the `Common` dataset are 80 and
@@ -102,7 +102,7 @@ async fn selected_answer(client: &BrokerClient, relation: TemporalQueryBuilder, 
         .build();
     let answer = client.send_unchecked(client.unchecked(&operation)?).await;
     verify_that!(&answer, answered(StatusCode::OK))?;
-    Ok(serde_json::from_slice(answer?.body())?)
+    Ok(sonic_rs::from_slice(answer?.body())?)
 }
 
 /// Pins: Check that one can filter attribute instances of a temporal entity based on datasetId.

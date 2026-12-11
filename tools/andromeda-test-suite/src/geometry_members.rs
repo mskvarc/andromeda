@@ -29,12 +29,12 @@ pub fn bbox(geometry: &Geometry) -> Option<Vec<f64>> {
 /// The foreign member `name` of `geometry` (RFC 7946 section 6.1) as a JSON tree, or `None` when it has none by that
 /// name.
 #[must_use]
-pub fn foreign_member(geometry: &Geometry, name: &str) -> Option<serde_json::Value> {
+pub fn foreign_member(geometry: &Geometry, name: &str) -> Option<sonic_rs::Value> {
     geometry
         .foreign_members()
         .iter()
         .find(|(candidate, _)| candidate.to_string() == name)
-        .and_then(|(_, member)| serde_json::from_str(&member.to_string()).ok())
+        .and_then(|(_, member)| sonic_rs::from_str(&member.to_string()).ok())
 }
 
 /// The geometry of the `GeoProperty` `name` of `entity`, when its one instance holds one.
@@ -101,7 +101,7 @@ mod tests {
 
     #[gtest]
     fn a_foreign_member_reads_as_json_by_its_name() -> Result<()> {
-        verify_that!(foreign_member(&point()?, "note"), some(eq(&serde_json::json!({"year": 2024}))))
+        verify_that!(foreign_member(&point()?, "note"), some(eq(&sonic_rs::json!({"year": 2024}))))
     }
 
     #[gtest]

@@ -6,7 +6,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::{StatusCode, header::CONTENT_TYPE};
 use ngsi_ld::http::{headers::Accept, operation::SummaryDetails};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Adds the `A1`..`A3` context, serves it with `details`, and requires 200 in `application/json` with exactly the
 /// added document.

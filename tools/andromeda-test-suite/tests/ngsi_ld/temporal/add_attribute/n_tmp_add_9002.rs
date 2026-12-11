@@ -24,7 +24,7 @@ use ngsi_ld::{
     },
     query::temporal_query,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: A Temporal Evolution of `JsonProperty` instances holding one-element arrays, and an attribute added as
 /// jsons pairs, reads back with each one-element array in its normalized instances and in its `temporalValues`

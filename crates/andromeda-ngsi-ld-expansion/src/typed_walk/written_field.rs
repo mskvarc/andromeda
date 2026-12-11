@@ -6,6 +6,7 @@
 //! field serializes to for anything else (an array, a value object, a map).
 
 use crate::decline::Decline;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_entity::geo_value::EncodedGeometry;
 use andromeda_ngsi_ld_lexicon::{coerced_term::CoercedTerm, entity_type_name::EntityTypeName, identifier::Identifier, uri::Uri};
 use andromeda_ngsi_ld_model::{
@@ -18,7 +19,6 @@ use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use serde_json::value::{RawValue, to_raw_value};
 
 /// The node a typed field is expanded from.
 #[derive(Debug)]
@@ -29,7 +29,7 @@ pub(crate) enum FieldNode<'a> {
     /// is.
     Instant(DateTime<Utc>),
     /// Any other field: the JSON text it serializes to.
-    Json(Box<RawValue>),
+    Json(RawJson),
 }
 
 impl FieldNode<'_> {
@@ -49,8 +49,8 @@ impl FieldNode<'_> {
 /// # Errors
 ///
 /// Declines a value that does not serialize as JSON.
-pub(crate) fn written_text<T: Serialize + ?Sized>(value: &T) -> Result<Box<RawValue>, Decline> {
-    to_raw_value(value).map_err(|_| Decline::CompactSerialization)
+pub(crate) fn written_text<T: Serialize + ?Sized>(value: &T) -> Result<RawJson, Decline> {
+    RawJson::of(value).map_err(|_| Decline::CompactSerialization)
 }
 
 /// A typed field of the compact model the walk expands.
@@ -175,16 +175,16 @@ mod tests {
     use cefact_units::UnitCode;
     use chrono::{DateTime, TimeZone, Utc};
     use serde::Serialize;
-    use serde_json::Value;
+    use sonic_rs::Value;
     use std::fmt::Debug;
 
     /// The JSON value the node of `field` stands for: the string it holds,
     /// the instant spelled, or the JSON text read.
     fn node_value<F: WrittenField + ?Sized>(field: &F) -> Value {
         match field.node().expect("the field names a node") {
-            FieldNode::String(text) => Value::String(text.to_owned()),
-            FieldNode::Instant(instant) => Value::String(instant_text(instant)),
-            FieldNode::Json(text) => serde_json::from_str(text.get()).expect("the node's text is JSON"),
+            FieldNode::String(text) => Value::from(text),
+            FieldNode::Instant(instant) => Value::from(instant_text(instant).as_str()),
+            FieldNode::Json(text) => sonic_rs::from_str(text.text()).expect("the node's text is JSON"),
         }
     }
 
@@ -195,7 +195,7 @@ mod tests {
 
     /// The node of `field` stands for the JSON its serialization writes.
     fn assert_node_is_serialization<F: WrittenField + Serialize + Debug + ?Sized>(field: &F) {
-        let serialized: Value = serde_json::from_str(&serde_json::to_string(field).expect("the field serializes")).expect("JSON");
+        let serialized: Value = sonic_rs::from_str(&sonic_rs::to_string(field).expect("the field serializes")).expect("JSON");
         pretty_assertions::assert_eq!(node_value(field), serialized, "{field:?}");
     }
 
@@ -261,22 +261,22 @@ mod tests {
         assert_node_is_serialization(&set);
         assert_node_is_serialization(&removed);
         assert!(writes_no_text(&set) && writes_no_text(&removed));
-        pretty_assertions::assert_eq!(node_value(&Patched::Set(instant())), Value::String("2026-01-01T12:30:00Z".to_owned()));
-        pretty_assertions::assert_eq!(node_value(&Patched::<DateTime<Utc>>::Null), Value::String("urn:ngsi-ld:null".to_owned()));
+        pretty_assertions::assert_eq!(node_value(&Patched::Set(instant())), Value::from("2026-01-01T12:30:00Z"));
+        pretty_assertions::assert_eq!(node_value(&Patched::<DateTime<Utc>>::Null), Value::from("urn:ngsi-ld:null"));
     }
 
     #[test]
     fn an_instant_is_the_string_the_broker_spells_it_with() {
         assert!(writes_no_text(&instant()));
-        pretty_assertions::assert_eq!(node_value(&instant()), Value::String(instant_text(instant())));
+        pretty_assertions::assert_eq!(node_value(&instant()), Value::from(instant_text(instant()).as_str()));
     }
 
     #[test]
     fn a_structured_field_is_the_json_text_it_serializes_to() {
-        let map: LanguageMap = serde_json::from_str(r#"{"en":"red","de":["rot","rote"]}"#).expect("a language map");
+        let map: LanguageMap = sonic_rs::from_str(r#"{"en":"red","de":["rot","rote"]}"#).expect("a language map");
         let untagged = LanguageMapPatch::Untagged(LanguageMapValue::Single("red".to_owned()));
         let objects = RelationshipObjectList(vec![uri("urn:ngsi-ld:Vehicle:1")]);
-        let scope: ScopeMember = serde_json::from_str(r#"["/a","/b/c"]"#).expect("a scope");
+        let scope: ScopeMember = sonic_rs::from_str(r#"["/a","/b/c"]"#).expect("a scope");
         assert_node_is_serialization(&map);
         assert_node_is_serialization(&LanguageMapPatch::Map(map.clone()));
         assert_node_is_serialization(&untagged);

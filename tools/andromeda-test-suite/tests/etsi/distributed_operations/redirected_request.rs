@@ -11,7 +11,7 @@ use crate::distributed_operations::fork_rule::ForkRule;
 use andromeda_test_suite::context_source::ContextSource;
 use googletest::prelude::*;
 use http::StatusCode;
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value, ValueRef};
 use wiremock::{Mock, Request, ResponseTemplate, matchers::any};
 
 /// The priority of the queued reply: below every stub, above the source's answer to an unmatched request.
@@ -55,9 +55,9 @@ pub(crate) fn forwarded_options(request: &Request) -> Vec<String> {
 /// The `@context` an answered entity leads with: the member itself when it is a string, or the first item of a list
 /// of one or two, which the cases read alike.
 pub(crate) fn leading_context(entity: &Value) -> Option<&str> {
-    match entity.get("@context")? {
-        Value::String(context) => Some(context),
-        Value::Array(items) if (1..=2).contains(&items.len()) => items.first()?.as_str(),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => None,
+    match entity.get("@context")?.as_ref() {
+        ValueRef::String(context) => Some(context),
+        ValueRef::Array(items) if (1..=2).contains(&items.len()) => items.first()?.as_str(),
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::Array(_) | ValueRef::Object(_) => None,
     }
 }

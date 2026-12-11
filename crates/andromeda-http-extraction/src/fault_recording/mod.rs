@@ -17,7 +17,7 @@ use crate::{
     decode_fault::DecodeFault,
     fault_recording::{noted::Noted, watching::Watching},
 };
-use andromeda_ngsi_ld_representation::decode_message::DecodeMessage;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use serde::de::{DeserializeSeed, Deserializer, Visitor};
 use std::{cell::Cell, fmt::Display};
 
@@ -49,8 +49,8 @@ impl FaultSlot {
     }
 
     /// The fault last noted, when it is the one `failure` reports.
-    pub(crate) fn fault_reported_by(self, failure: &serde_json::Error) -> Option<DecodeFault> {
-        let reported = DecodeMessage(failure).to_string();
+    pub(crate) fn fault_reported_by(self, failure: &sonic_rs::Error) -> Option<DecodeFault> {
+        let reported = JsonErrorText::without_position(failure).to_string();
         self.0.into_inner().filter(|noted| noted.message == reported).map(|noted| noted.fault)
     }
 }

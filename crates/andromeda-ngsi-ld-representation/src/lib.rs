@@ -53,8 +53,6 @@
 //! [`container_terms`] is its companion for the shape compaction gives a
 //! member written under a term with a container of the context's own, and
 //! [`compact_node::context_reading`] reads a node through both.
-//! [`decode_message`] words a failure of such a decoding without the place the
-//! reader stopped at, which locates nothing for the client.
 //! [`string_literal`] reads a string a core term with no type mapping holds,
 //! which compaction writes bare or as a value object depending on the default
 //! language and direction of the context.
@@ -74,7 +72,6 @@ pub mod concise_reading;
 pub mod container_terms;
 pub mod context_terms;
 pub mod core_term_aliases;
-pub mod decode_message;
 pub mod embedded_context_admission;
 pub mod expansion_key_terms;
 pub mod family_member_admission;

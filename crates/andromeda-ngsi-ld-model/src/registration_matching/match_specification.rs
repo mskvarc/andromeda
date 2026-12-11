@@ -71,15 +71,15 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_ngsi_ld_query::{name_stage::Written, pattern::Pattern, type_selection::TypeSelection};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{ptr, slice};
 
-    fn info(value: serde_json::Value) -> RegistrationInfo {
-        serde_json::from_value(value).expect("information parses")
+    fn info(value: &sonic_rs::Value) -> RegistrationInfo {
+        sonic_rs::from_value(value).expect("information parses")
     }
 
-    fn registration(information: &serde_json::Value) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+    fn registration(information: &sonic_rs::Value) -> ContextSourceRegistration {
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn a_specified_id_takes_precedence_over_a_specified_id_pattern() {
-        let element = info(json!({"entities": [{"id": "urn:ngsi-ld:A:1", "type": "A"}]}));
+        let element = info(&json!({"entities": [{"id": "urn:ngsi-ld:A:1", "type": "A"}]}));
         let nomatch = pattern("^urn:nomatch");
         let ids = [uri("urn:ngsi-ld:A:1")];
         let entities = [EntitySpecification {
@@ -142,11 +142,11 @@ mod tests {
             attributes: &[],
         };
 
-        let entity_only = info(json!({"entities": [{"type": "Vehicle"}]}));
+        let entity_only = info(&json!({"entities": [{"type": "Vehicle"}]}));
         assert!(asked.matches_information(&entity_only), "only entities registered: any attribute may be held");
-        let declares_speed = info(json!({"entities": [{"type": "Vehicle"}], "relationshipNames": ["speed"]}));
+        let declares_speed = info(&json!({"entities": [{"type": "Vehicle"}], "relationshipNames": ["speed"]}));
         assert!(asked.matches_information(&declares_speed), "a relationship name counts");
-        let declares_other = info(json!({"entities": [{"type": "Vehicle"}], "propertyNames": ["brandName"]}));
+        let declares_other = info(&json!({"entities": [{"type": "Vehicle"}], "propertyNames": ["brandName"]}));
         assert!(!asked.matches_information(&declares_other));
         assert!(nothing_asked.matches_information(&declares_other), "no names asked for means every attribute");
     }
@@ -194,9 +194,9 @@ mod tests {
             attributes: &speed,
         };
         let information = [
-            info(json!({"entities": [{"type": "Vehicle"}], "propertyNames": ["speed"]})),
-            info(json!({"entities": [{"type": "Building"}], "propertyNames": ["speed"]})),
-            info(json!({"entities": [{"type": "Vehicle"}], "propertyNames": ["brandName"]})),
+            info(&json!({"entities": [{"type": "Vehicle"}], "propertyNames": ["speed"]})),
+            info(&json!({"entities": [{"type": "Building"}], "propertyNames": ["speed"]})),
+            info(&json!({"entities": [{"type": "Vehicle"}], "propertyNames": ["brandName"]})),
         ];
         let kept: Vec<usize> = specification
             .matching_information(&information)
@@ -214,7 +214,7 @@ mod tests {
     /// reads never carries one.
     #[test]
     fn an_empty_entities_array_never_reads_as_a_registration_info() {
-        assert!(serde_json::from_value::<RegistrationInfo>(json!({"entities": []})).is_err());
-        assert!(serde_json::from_value::<RegistrationInfo>(json!({"entities": [], "propertyNames": ["speed"]})).is_err());
+        assert!(sonic_rs::from_value::<RegistrationInfo>(&json!({"entities": []})).is_err());
+        assert!(sonic_rs::from_value::<RegistrationInfo>(&json!({"entities": [], "propertyNames": ["speed"]})).is_err());
     }
 }

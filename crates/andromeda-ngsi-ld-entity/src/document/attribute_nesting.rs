@@ -111,7 +111,7 @@ mod tests {
         nesting_probe::{NESTED_ATTRIBUTE, NestingChain, nested_instance, node_chain},
     };
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-    use serde_json::{Map, Value, json};
+    use sonic_rs::{JsonValueMutTrait, Object, Value, json};
 
     const GEOJSON: &str = "https://purl.org/geojson/vocab#";
 
@@ -120,18 +120,31 @@ mod tests {
         format!("https://uri.etsi.org/ngsi-ld/{term}")
     }
 
-    /// The nesting of the written instance `expanded` reads as.
-    fn nesting(expanded: &Value) -> usize {
+    /// The nesting of the written instance whose text is `expanded`.
+    fn nesting(expanded: &str) -> usize {
         let attribute: AttributeName = NESTED_ATTRIBUTE.parse().expect("an attribute name");
-        InstanceDocument::from_slice(&attribute, &serde_json::to_vec(expanded).expect("JSON"))
+        InstanceDocument::from_slice(&attribute, expanded.as_bytes())
             .expect("a written instance")
             .nesting()
             .get()
     }
 
+    /// The nesting of the written instance `expanded`.
+    fn value_nesting(expanded: &Value) -> usize {
+        nesting(&expanded.to_string())
+    }
+
+    /// A chain of `levels` nodes, shallow enough to hold as a tree.
+    fn shallow_chain(levels: usize) -> Value {
+        sonic_rs::from_str(&node_chain(levels)).expect("a node chain")
+    }
+
     /// An instance of `family` carrying `member` under the core term `carrier`.
     fn instance(family: &str, carrier: &str, member: Value) -> Value {
-        Value::Object(Map::from_iter([("@type".to_owned(), json!([core(family)])), (core(carrier), member)]))
+        let mut members = Object::new();
+        members.insert("@type", json!([core(family)]));
+        members.insert(&core(carrier), member);
+        Value::from(members)
     }
 
     /// One position as a `@list` of two ordinates.
@@ -146,17 +159,18 @@ mod tests {
 
     /// A `GeoProperty` of the geometry `kind` with `coordinates` and `members`.
     fn geometry(kind: &str, coordinates: Value, members: Vec<(&str, Value)>) -> Value {
-        let mut node = Map::from_iter([
-            ("@type".to_owned(), json!([format!("{GEOJSON}{kind}")])),
-            (format!("{GEOJSON}coordinates"), Value::Array(vec![coordinates])),
-        ]);
-        node.extend(members.into_iter().map(|(name, value)| (name.to_owned(), value)));
-        instance("GeoProperty", "hasValue", Value::Array(vec![Value::Object(node)]))
+        let mut node = Object::new();
+        node.insert("@type", json!([format!("{GEOJSON}{kind}")]));
+        node.insert(&format!("{GEOJSON}coordinates"), Value::from(vec![coordinates]));
+        for (name, value) in members {
+            node.insert(name, value);
+        }
+        instance("GeoProperty", "hasValue", Value::from(vec![Value::from(node)]))
     }
 
     #[test]
     fn a_scalar_property_nests_nothing() {
-        pretty_assertions::assert_eq!(nesting(&instance("Property", "hasValue", json!([{"@value": 1}]))), 0);
+        pretty_assertions::assert_eq!(value_nesting(&instance("Property", "hasValue", json!([{"@value": 1}]))), 0);
     }
 
     /// Each node of a structured value is one level.
@@ -172,15 +186,15 @@ mod tests {
     #[test]
     fn the_items_of_a_value_nest_as_deeply_as_the_deepest() {
         let flattened = instance("Property", "hasValue", json!([{"@value": 1}, {"@value": 2}, {"@value": 3}]));
-        pretty_assertions::assert_eq!(nesting(&flattened), 0);
-        let items = instance("Property", "hasValue", json!([node_chain(1), node_chain(2)]));
-        pretty_assertions::assert_eq!(nesting(&items), 2);
+        pretty_assertions::assert_eq!(value_nesting(&flattened), 0);
+        let items = instance("Property", "hasValue", json!([shallow_chain(1), shallow_chain(2)]));
+        pretty_assertions::assert_eq!(value_nesting(&items), 2);
     }
 
     #[test]
     fn a_value_list_is_a_level_and_each_list_in_it_another() {
         let flat = instance("ListProperty", "hasValueList", json!([{"@list": [{"@value": 1}, {"@value": 2}]}]));
-        pretty_assertions::assert_eq!(nesting(&flat), 1);
+        pretty_assertions::assert_eq!(value_nesting(&flat), 1);
         for levels in [2, 33, 59] {
             pretty_assertions::assert_eq!(nesting(&nested_instance(NestingChain::Lists, levels)), levels);
         }
@@ -194,7 +208,7 @@ mod tests {
             pretty_assertions::assert_eq!(nesting(&nested_instance(NestingChain::JsonObjects, levels)), levels);
         }
         let arrays = instance("JsonProperty", "hasJSON", json!([{"@type": "@json", "@value": [[1]]}]));
-        pretty_assertions::assert_eq!(nesting(&arrays), 2);
+        pretty_assertions::assert_eq!(value_nesting(&arrays), 2);
     }
 
     /// Clause 4.7.1 excludes `GeometryCollection`, so a geometry is its node
@@ -204,35 +218,39 @@ mod tests {
     fn a_geometry_nests_its_node_and_its_coordinate_lists() {
         let point = position(1.0, 2.0);
         let line = json!({"@list": [position(0.0, 0.0), position(1.0, 1.0)]});
-        pretty_assertions::assert_eq!(nesting(&geometry("Point", point.clone(), Vec::new())), 2);
-        pretty_assertions::assert_eq!(nesting(&geometry("LineString", line, Vec::new())), 3);
-        pretty_assertions::assert_eq!(nesting(&geometry("Polygon", json!({"@list": [ring()]}), Vec::new())), 4);
-        pretty_assertions::assert_eq!(nesting(&geometry("MultiPolygon", json!({"@list": [{"@list": [ring()]}]}), Vec::new())), 5);
+        pretty_assertions::assert_eq!(value_nesting(&geometry("Point", point.clone(), Vec::new())), 2);
+        pretty_assertions::assert_eq!(value_nesting(&geometry("LineString", line, Vec::new())), 3);
+        pretty_assertions::assert_eq!(value_nesting(&geometry("Polygon", json!({"@list": [ring()]}), Vec::new())), 4);
+        pretty_assertions::assert_eq!(value_nesting(&geometry("MultiPolygon", json!({"@list": [{"@list": [ring()]}]}), Vec::new())), 5);
         let bbox = json!([{"@list": [{"@value": 0.0}, {"@value": 0.0}, {"@value": 1.0}, {"@value": 1.0}]}]);
         pretty_assertions::assert_eq!(
-            nesting(&geometry("Point", point.clone(), vec![("https://purl.org/geojson/vocab#bbox", bbox)])),
+            value_nesting(&geometry("Point", point.clone(), vec![("https://purl.org/geojson/vocab#bbox", bbox)])),
             2
         );
-        let foreign = json!([node_chain(3)]);
-        pretty_assertions::assert_eq!(nesting(&geometry("Point", point, vec![("https://example.org/title", foreign)])), 4);
+        let foreign = json!([shallow_chain(3)]);
+        pretty_assertions::assert_eq!(value_nesting(&geometry("Point", point, vec![("https://example.org/title", foreign)])), 4);
     }
 
     #[test]
     fn targets_terms_and_language_maps_nest_nothing_and_an_object_list_one_level() {
-        pretty_assertions::assert_eq!(nesting(&instance("Relationship", "hasObject", json!([{"@id": "urn:ngsi-ld:T:1"}]))), 0);
-        pretty_assertions::assert_eq!(nesting(&instance("VocabProperty", "hasVocab", json!([{"@id": "https://example.org/a"}]))), 0);
+        pretty_assertions::assert_eq!(value_nesting(&instance("Relationship", "hasObject", json!([{"@id": "urn:ngsi-ld:T:1"}]))), 0);
         pretty_assertions::assert_eq!(
-            nesting(&instance("LanguageProperty", "hasLanguageMap", json!([{"@value": "x", "@language": "en"}]))),
+            value_nesting(&instance("VocabProperty", "hasVocab", json!([{"@id": "https://example.org/a"}]))),
+            0
+        );
+        pretty_assertions::assert_eq!(
+            value_nesting(&instance("LanguageProperty", "hasLanguageMap", json!([{"@value": "x", "@language": "en"}]))),
             0
         );
         let bare = instance("ListRelationship", "hasObjectList", json!([{"@list": [{"@id": "urn:ngsi-ld:T:1"}]}]));
-        pretty_assertions::assert_eq!(nesting(&bare), 1);
+        pretty_assertions::assert_eq!(value_nesting(&bare), 1);
+        let has_object = core("hasObject");
         let wrapped = instance(
             "ListRelationship",
             "hasObjectList",
-            json!([{"@list": [{core("hasObject"): [{"@id": "urn:ngsi-ld:T:1"}]}]}]),
+            json!([{"@list": [{(has_object): [{"@id": "urn:ngsi-ld:T:1"}]}]}]),
         );
-        pretty_assertions::assert_eq!(nesting(&wrapped), 2);
+        pretty_assertions::assert_eq!(value_nesting(&wrapped), 2);
     }
 
     /// Clause 4.5.2: a sub-attribute is a level, and its value nests below it.
@@ -242,16 +260,16 @@ mod tests {
         let mut structured = scalar.clone();
         if let (Some(scalar), Some(structured)) = (scalar.as_object_mut(), structured.as_object_mut()) {
             scalar.insert(
-                "https://example.org/accuracy".to_owned(),
+                "https://example.org/accuracy",
                 json!([instance("Property", "hasValue", json!([{"@value": 1}]))]),
             );
             structured.insert(
-                "https://example.org/accuracy".to_owned(),
-                json!([instance("Property", "hasValue", json!([node_chain(1)]))]),
+                "https://example.org/accuracy",
+                json!([instance("Property", "hasValue", json!([shallow_chain(1)]))]),
             );
         }
-        pretty_assertions::assert_eq!(nesting(&scalar), 1);
-        pretty_assertions::assert_eq!(nesting(&structured), 2);
+        pretty_assertions::assert_eq!(value_nesting(&scalar), 1);
+        pretty_assertions::assert_eq!(value_nesting(&structured), 2);
         for levels in [1, 32, 59] {
             pretty_assertions::assert_eq!(nesting(&nested_instance(NestingChain::SubAttributes, levels)), levels);
         }
@@ -266,24 +284,25 @@ mod tests {
             "hasValue",
             json!([{"https://example.org/raw": [{"@type": "@json", "@value": {"a": 1}}]}]),
         );
-        pretty_assertions::assert_eq!(nesting(&json_member), 2);
+        pretty_assertions::assert_eq!(value_nesting(&json_member), 2);
         let list_member = instance(
             "Property",
             "hasValue",
             json!([{"https://example.org/floors": [{"@list": [{"@list": [{"@value": 1}]}]}]}]),
         );
-        pretty_assertions::assert_eq!(nesting(&list_member), 3);
+        pretty_assertions::assert_eq!(value_nesting(&list_member), 3);
     }
 
     /// The deepest path decides, whether it runs through the value or a
     /// sub-attribute.
     #[test]
     fn the_deepest_of_the_value_and_the_sub_attributes_decides() {
-        let mut written = instance("Property", "hasValue", json!([node_chain(5)]));
+        let mut written = instance("Property", "hasValue", json!([shallow_chain(5)]));
+        let shallow_instance = |levels| sonic_rs::from_str::<Value>(&nested_instance(NestingChain::Nodes, levels)).expect("an instance");
         if let Some(members) = written.as_object_mut() {
-            members.insert("https://example.org/a".to_owned(), json!([nested_instance(NestingChain::Nodes, 3)]));
-            members.insert("https://example.org/b".to_owned(), json!([nested_instance(NestingChain::Nodes, 7)]));
+            members.insert("https://example.org/a", json!([shallow_instance(3)]));
+            members.insert("https://example.org/b", json!([shallow_instance(7)]));
         }
-        pretty_assertions::assert_eq!(nesting(&written), 8);
+        pretty_assertions::assert_eq!(value_nesting(&written), 8);
     }
 }

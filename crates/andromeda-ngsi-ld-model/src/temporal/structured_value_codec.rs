@@ -6,9 +6,9 @@
 //! about the stored JSON.
 
 use crate::temporal::structured_value::StructuredValue;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_entity::codec::structured_value_codec::{StoredValueError, StructuredForm};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
-use serde_json::value::{RawValue, to_raw_value};
 use std::borrow::Cow;
 
 /// Written by hand because each variant maps to the form of another crate,
@@ -51,8 +51,8 @@ impl StructuredValue {
     ///
     /// Returns the serializer's failure, which a value of the model never
     /// produces.
-    pub fn to_stored_json(&self) -> Result<Box<RawValue>, serde_json::Error> {
-        to_raw_value(&StructuredForm::from(self))
+    pub fn to_stored_json(&self) -> Result<RawJson, sonic_rs::Error> {
+        RawJson::of(&StructuredForm::from(self))
     }
 
     /// Read the structured value a row of `attribute`, recorded in `family`,

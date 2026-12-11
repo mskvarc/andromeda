@@ -41,10 +41,9 @@ impl From<JsonTextRefusal> for BodyAdmissionRefusal {
     fn from(refusal: JsonTextRefusal) -> BodyAdmissionRefusal {
         match refusal {
             JsonTextRefusal::Syntax(source) => BodyAdmissionRefusal::NotJson(NotJsonDocument(source)),
-            inadmissible @ (JsonTextRefusal::OutOfRange(_)
-            | JsonTextRefusal::Unholdable { .. }
-            | JsonTextRefusal::ReservedMemberName { .. }
-            | JsonTextRefusal::DuplicateMember { .. }) => BodyAdmissionRefusal::Inadmissible(inadmissible),
+            inadmissible @ (JsonTextRefusal::OutOfRange(_) | JsonTextRefusal::Unholdable { .. } | JsonTextRefusal::DuplicateMember { .. }) => {
+                BodyAdmissionRefusal::Inadmissible(inadmissible)
+            }
         }
     }
 }
@@ -83,14 +82,12 @@ mod tests {
     }
 
     /// Clause 5.5.4: a number the model cannot hold, a string the broker cannot
-    /// hold, a reserved member name and a repeated member are valid JSON of
-    /// unacceptable data.
+    /// hold and a repeated member are valid JSON of unacceptable data.
     #[test]
     fn the_inadmissible_texts_are_bad_request_data_naming_their_location() {
         for (text, detail_start) in [
             (r#"{"v":1e-16384}"#, "the JSON number at /v is refused: "),
             (r#"{"v":"\u0000"}"#, "the string at /v is refused: "),
-            (r#"{"$serde_json::private::Other":1}"#, "the member at /"),
             (r#"{"v":1,"v":2}"#, "the member at /v is named twice in its object"),
         ] {
             let refusal = refused_text(text);

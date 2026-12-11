@@ -71,15 +71,15 @@ mod tests {
     };
     use andromeda_json_literal::JsonLiteral;
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
 
-    fn body(value: &serde_json::Value) -> RequestContext {
+    fn body(value: &sonic_rs::Value) -> RequestContext {
         RequestContext::Body(JsonLiteral::admit(&value.to_string()).expect("an admissible context"))
     }
 
     /// The entries `context` names, written as one array.
-    fn entries(context: &RequestContext) -> serde_json::Value {
-        serde_json::from_str(&written_entries(&context.entries(), EntriesShape::Array)).expect("the entries are JSON")
+    fn entries(context: &RequestContext) -> sonic_rs::Value {
+        sonic_rs::from_str(&written_entries(&context.entries(), EntriesShape::Array)).expect("the entries are JSON")
     }
 
     fn iri(url: &str) -> IriBuf {

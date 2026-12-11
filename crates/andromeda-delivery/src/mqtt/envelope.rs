@@ -7,8 +7,8 @@
 //! version it is talking to.
 
 use crate::{error::TransportError, mqtt::metadata::transported_headers, request::DeliveryRequest};
+use andromeda_json_literal::raw_json::RawJson;
 use serde::Serialize;
-use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 
 /// The content-type member, named as the HTTP header it stands in for.
@@ -20,7 +20,7 @@ struct Envelope<'a> {
     /// What an HTTP notification carries in its headers, one member per name.
     metadata: BTreeMap<String, String>,
     /// The written notification, as the HTTP delivery sends it.
-    body: &'a RawValue,
+    body: &'a RawJson,
 }
 
 /// Build the envelope a notification is published as.
@@ -40,7 +40,7 @@ pub fn build_envelope(request: &DeliveryRequest) -> Result<Vec<u8>, TransportErr
         metadata,
         body: request.body.json(),
     };
-    serde_json::to_vec(&envelope).map_err(|source| TransportError::PayloadSerialization {
+    sonic_rs::to_vec(&envelope).map_err(|source| TransportError::PayloadSerialization {
         endpoint: request.endpoint_uri.clone(), // clone: the error owns the endpoint it names
         source,
     })
@@ -58,7 +58,7 @@ mod tests {
     use andromeda_ngsi_ld_model::{key_value_pair::KeyValuePair, notification_media_type::NotificationMediaType};
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use serde::Deserialize;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{JsonValueTrait, LazyValue, Value, json};
     use std::{collections::BTreeMap, str::FromStr};
     use url::Url;
 
@@ -115,7 +115,7 @@ mod tests {
     }
 
     fn envelope(request: &DeliveryRequest) -> Value {
-        serde_json::from_slice(&build_envelope(request).expect("the envelope is written")).expect("the envelope parses")
+        sonic_rs::from_slice(&build_envelope(request).expect("the envelope is written")).expect("the envelope parses")
     }
 
     #[test]
@@ -145,7 +145,7 @@ mod tests {
             #[serde(borrow)]
             metadata: BTreeMap<&'a str, &'a str>,
             #[serde(borrow)]
-            body: &'a RawValue,
+            body: LazyValue<'a>,
         }
 
         let req = notification(
@@ -155,9 +155,9 @@ mod tests {
             None,
         );
         let published = build_envelope(&req).expect("the envelope is written");
-        let read: ReadEnvelope<'_> = serde_json::from_slice(&published).expect("the envelope parses");
+        let read: ReadEnvelope<'_> = sonic_rs::from_slice(&published).expect("the envelope parses");
 
-        pretty_assertions::assert_eq!(read.body.get(), req.body.text());
+        pretty_assertions::assert_eq!(read.body.as_raw_str(), req.body.text());
         pretty_assertions::assert_eq!(read.metadata.get("Content-Type"), Some(&"application/ld+json"));
         pretty_assertions::assert_eq!(read.metadata.keys().copied().collect::<Vec<_>>(), vec!["Content-Type"]);
     }

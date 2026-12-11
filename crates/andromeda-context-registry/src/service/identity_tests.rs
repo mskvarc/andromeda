@@ -14,7 +14,7 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::compound_context_host::WrapperUse;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
 use andromeda_ngsi_ld_model::jsonld_context::ContextKind;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::sync::Arc;
 use uuid::{Uuid, Version};
 

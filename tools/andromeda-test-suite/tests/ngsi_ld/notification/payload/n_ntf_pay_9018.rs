@@ -16,7 +16,7 @@ use ngsi_ld::{
     query::{EntitySelector, builders::SelectorTypeBuilder},
     subscription::{ChangeReporting, Endpoint, NotificationParams, NotificationTrigger, Subscription},
 };
-use serde_json::json;
+use sonic_rs::json;
 use std::slice;
 
 /// Pins: A concise `showChanges` notification of a Partial Attribute Update replacing a `ListRelationship` carries

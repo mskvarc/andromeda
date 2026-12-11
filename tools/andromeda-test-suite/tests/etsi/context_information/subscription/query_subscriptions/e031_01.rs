@@ -13,7 +13,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::headers::Accept;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query a list of subscriptions
 /// Clause: 5.8.4

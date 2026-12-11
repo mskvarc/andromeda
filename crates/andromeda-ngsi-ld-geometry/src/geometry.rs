@@ -77,7 +77,7 @@ impl Geometry {
     /// admit, or [`GeometryError::GeometryCollectionUnsupported`] if it is a
     /// `GeometryCollection`.
     pub fn from_geojson_text(text: &str) -> Result<Geometry, GeometryError> {
-        serde_json::from_str::<WrittenGeometry>(text)
+        sonic_rs::from_str::<WrittenGeometry>(text)
             .map_err(GeometryError::EncodedNotJson)?
             .into_geometry()
     }
@@ -143,7 +143,7 @@ mod tests {
         linear_ring::LinearRingError,
         position::PositionError,
     };
-    use serde_json::Value;
+    use sonic_rs::Value;
 
     /// Read `value` as the compact `GeoJSON` text it is written as.
     fn read(value: &Value) -> Result<Geometry, GeometryError> {
@@ -174,29 +174,29 @@ mod tests {
     }
 
     fn point_json() -> Value {
-        serde_json::json!({ "type": "Point", "coordinates": [13.38, 52.52] })
+        sonic_rs::json!({ "type": "Point", "coordinates": [13.38, 52.52] })
     }
 
     fn elevated_point_json() -> Value {
-        serde_json::json!({ "type": "Point", "coordinates": [13.38, 52.52, 34.5] })
+        sonic_rs::json!({ "type": "Point", "coordinates": [13.38, 52.52, 34.5] })
     }
 
     fn polygon_json() -> Value {
-        serde_json::json!({
+        sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[1.0, 2.0], [5.0, 2.0], [5.0, 8.0], [1.0, 8.0], [1.0, 2.0]]]
         })
     }
 
     fn elevated_polygon_json() -> Value {
-        serde_json::json!({
+        sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[1, 2, 10], [5, 2, 10], [5, 8, 10], [1, 8, 10], [1, 2, 10]]]
         })
     }
 
     fn collection_json() -> Value {
-        serde_json::json!({
+        sonic_rs::json!({
             "type": "GeometryCollection",
             "geometries": [
                 { "type": "Point", "coordinates": [100.0, 0.0, 7.0] },
@@ -217,7 +217,7 @@ mod tests {
     fn deserialising_a_geometry_collection_fails_through_the_serde_path() {
         // The rejection reaches serde as well, so no request body carrying a
         // collection decodes into a `Geometry` anywhere in the broker.
-        let error = serde_json::from_value::<Geometry>(collection_json()).expect_err("serde refuses a collection");
+        let error = sonic_rs::from_value::<Geometry>(&collection_json()).expect_err("serde refuses a collection");
         assert!(
             error.to_string().contains("GeometryCollection is not an allowed GeoProperty geometry"),
             "got {error}"
@@ -227,12 +227,12 @@ mod tests {
     #[test]
     fn a_geojson_point_round_trips_through_the_domain_type() {
         let geometry = read(&point_json()).expect("point parses");
-        pretty_assertions::assert_eq!(serde_json::to_value(&geometry).expect("serialises"), point_json());
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&geometry).expect("serialises"), point_json());
     }
 
     #[test]
     fn a_polygon_vertex_past_a_pole_is_a_position_error() {
-        let polygon = serde_json::json!({
+        let polygon = sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[1.0, 2.0], [5.0, 2.0], [5.0, 91.0], [1.0, 2.0]]]
         });
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn a_hole_vertex_of_a_later_polygon_past_the_antimeridian_is_a_position_error() {
-        let multi_polygon = serde_json::json!({
+        let multi_polygon = sonic_rs::json!({
             "type": "MultiPolygon",
             "coordinates": [
                 [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]],
@@ -272,17 +272,17 @@ mod tests {
     fn every_geometry_type_names_the_one_position_off_the_crs84_axes() {
         for (geometry, at, source) in [
             (
-                serde_json::json!({ "type": "LineString", "coordinates": [[0.0, 0.0], [0.0, 90.5]] }),
+                sonic_rs::json!({ "type": "LineString", "coordinates": [[0.0, 0.0], [0.0, 90.5]] }),
                 vec![1],
                 PositionError::LatitudeOutOfRange { latitude: 90.5 },
             ),
             (
-                serde_json::json!({ "type": "MultiPoint", "coordinates": [[0.0, 0.0], [190.0, 0.0]] }),
+                sonic_rs::json!({ "type": "MultiPoint", "coordinates": [[0.0, 0.0], [190.0, 0.0]] }),
                 vec![1],
                 PositionError::LongitudeOutOfRange { longitude: 190.0 },
             ),
             (
-                serde_json::json!({ "type": "MultiLineString", "coordinates": [[[0.0, 0.0], [1.0, 1.0]], [[0.0, 0.0], [0.0, -95.0]]] }),
+                sonic_rs::json!({ "type": "MultiLineString", "coordinates": [[[0.0, 0.0], [1.0, 1.0]], [[0.0, 0.0], [0.0, -95.0]]] }),
                 vec![1, 1],
                 PositionError::LatitudeOutOfRange { latitude: -95.0 },
             ),
@@ -311,21 +311,21 @@ mod tests {
     fn an_elevated_point_serialises_back_to_the_json_it_arrived_as() {
         let geometry = read(&elevated_point_json()).expect("elevated point parses");
         pretty_assertions::assert_eq!(geometry.dimension(), GeometryDimension::ThreeD);
-        pretty_assertions::assert_eq!(serde_json::to_value(&geometry).expect("serialises"), elevated_point_json());
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&geometry).expect("serialises"), elevated_point_json());
     }
 
     #[test]
     fn an_elevated_polygon_round_trips_with_every_altitude() {
         let geometry = read(&elevated_polygon_json()).expect("closed polygon parses");
         pretty_assertions::assert_eq!(geometry.dimension(), GeometryDimension::ThreeD);
-        pretty_assertions::assert_eq!(serde_json::to_value(&geometry).expect("serialises"), elevated_polygon_json());
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&geometry).expect("serialises"), elevated_polygon_json());
     }
 
     #[test]
     fn an_open_polygon_ring_is_refused_rather_than_closed() {
         // RFC 7946 section 3.1.6: the ring's ends MUST be identical, and which
         // closing position a client meant is not the broker's to guess.
-        let open = serde_json::json!({
+        let open = sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[1.0, 2.0], [5.0, 2.0], [5.0, 8.0], [1.0, 8.0]]]
         });
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn a_malformed_geometry_value_is_a_typed_error() {
-        let error = read(&serde_json::json!({ "type": "Nonsense", "coordinates": [] })).expect_err("must reject");
+        let error = read(&sonic_rs::json!({ "type": "Nonsense", "coordinates": [] })).expect_err("must reject");
         assert!(matches!(error, GeometryError::UnknownType(_)), "got {error:?}");
     }
 
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn a_point_with_four_ordinates_is_a_position_error() {
-        let error = read(&serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0, 3.0, 4.0] })).expect_err("must reject");
+        let error = read(&sonic_rs::json!({ "type": "Point", "coordinates": [1.0, 2.0, 3.0, 4.0] })).expect_err("must reject");
         assert!(
             matches!(
                 error,
@@ -378,8 +378,8 @@ mod tests {
     #[test]
     fn geometry_serde_round_trips_without_loss() {
         let geometry = read(&polygon_json()).expect("polygon parses");
-        let encoded = serde_json::to_value(&geometry).expect("serialises");
-        let decoded: Geometry = serde_json::from_value(encoded).expect("deserialises");
+        let encoded = sonic_rs::to_value(&geometry).expect("serialises");
+        let decoded: Geometry = sonic_rs::from_value(&encoded).expect("deserialises");
         pretty_assertions::assert_eq!(decoded, geometry);
     }
 
@@ -394,9 +394,10 @@ mod tests {
     /// the box and the foreign members render back beside the coordinates.
     #[test]
     fn a_geometry_with_members_serialises_them_beside_its_coordinates() {
-        let written = serde_json::json!({"type": "Point", "coordinates": [1.5, 2], "bbox": [1.5, 2, 1.5, 2], "title": "x"});
+        let written = sonic_rs::json!({"type": "Point", "coordinates": [1.5, 2], "bbox": [1.5, 2, 1.5, 2], "title": "x"});
         let geometry = read(&written).expect("a point");
-        pretty_assertions::assert_eq!(serde_json::to_value(&geometry).expect("serialises"), written);
+        let rendered: Value = sonic_rs::from_str(&sonic_rs::to_string(&geometry).expect("serialises")).expect("JSON");
+        pretty_assertions::assert_eq!(rendered, written);
     }
 
     /// A geometry without members holds one empty pointer for them.
@@ -412,7 +413,7 @@ mod tests {
     #[test]
     fn a_text_is_a_geometry_only_when_it_parses_into_one() {
         let from_text = Geometry::from_geojson_text(&point_json().to_string()).expect("a point");
-        pretty_assertions::assert_eq!(from_text, serde_json::from_value::<Geometry>(point_json()).expect("a point"));
+        pretty_assertions::assert_eq!(from_text, sonic_rs::from_value::<Geometry>(&point_json()).expect("a point"));
         let not_json = Geometry::from_geojson_text("POINT(1 2)").expect_err("no JSON text");
         assert!(matches!(not_json, GeometryError::EncodedNotJson(_)), "{not_json:?}");
         let trailing = Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [1, 2]} x"#).expect_err("trailing characters");

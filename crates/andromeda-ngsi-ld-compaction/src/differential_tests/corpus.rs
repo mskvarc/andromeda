@@ -16,7 +16,7 @@ use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngin
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
 use chrono::{TimeZone, Utc};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// One stored document.
 pub(crate) struct StoredDocument {
@@ -47,9 +47,11 @@ pub(crate) async fn stamped(engine: &JsonLdEngine, written: Vec<Written>) -> Vec
     let mut stored = Vec::new();
     for written in written {
         let expanded = expanded(engine, &written.entity, &written.context).await;
-        let mut state = EntityState::from_slice(&serde_json::to_vec(&expanded).expect("the expansion renders")).expect("the corpus entity is a state");
+        let mut state = EntityState::from_slice(&sonic_rs::to_vec(&expanded).expect("the expansion renders")).expect("the corpus entity is a state");
         state.settle(None, stamped_at);
-        let expanded = serde_json::to_value(&state).expect("the stamped state renders");
+        let expanded = sonic_rs::to_string(&state)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the stamped state renders");
         stored.push(StoredDocument { name: written.name, expanded });
     }
     stored
@@ -115,7 +117,7 @@ fn written_entities() -> Vec<Written> {
 
 /// Every attribute family once, with sub-attributes, scope and expiry.
 fn every_family() -> Value {
-    let exact: Value = serde_json::from_str("0.100000000000000005").expect("an exact JSON number");
+    let exact: Value = sonic_rs::from_str("0.100000000000000005").expect("an exact JSON number");
     json!({
         "id": "urn:ngsi-ld:Vehicle:every-family",
         "type": ["Vehicle", "http://example.org/vehicle/Car"],

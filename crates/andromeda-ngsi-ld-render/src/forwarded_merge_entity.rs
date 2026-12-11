@@ -76,14 +76,16 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_lexicon::spec_version::SpecVersion;
     use andromeda_ngsi_ld_model::{attribute::merge_member::MergeMember, entity::EntityPatch};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The merge body `fragment`, read as the fragments they are and written
     /// for a source conforming to `conformance`.
     fn written(fragment: &Value, conformance: Option<SpecVersion>) -> Value {
         let text = JsonLiteral::admit(&fragment.to_string()).expect("a JSON text");
         let patch = EntityPatch::<MergeMember>::from_fragment_node(text.piece()).expect("a merge fragment");
-        serde_json::to_value(ForwardedMergeEntity::new(&patch, conformance)).expect("the fragment writes")
+        sonic_rs::to_string(&ForwardedMergeEntity::new(&patch, conformance))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the fragment writes")
     }
 
     /// Clause 5.5.12: an attribute holding only a temporal member is the

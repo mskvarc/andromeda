@@ -30,7 +30,7 @@ use ngsi_ld::{
         geometry::{Position, Shape},
     },
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Query Entities answering one page of twenty entities of one type, each holding a Property with a
 /// sub-attribute and one Attribute of one of the eight families, answers every entity member for member as Batch

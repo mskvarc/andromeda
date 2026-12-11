@@ -22,7 +22,7 @@ mod tests {
         no_compound_context_host::NoCompoundContextHost,
         test_documents::literal,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[tokio::test]
     async fn a_host_that_stores_nothing_reports_that_no_host_is_attached() {

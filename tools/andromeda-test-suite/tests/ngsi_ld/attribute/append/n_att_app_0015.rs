@@ -6,7 +6,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{AttributeKind, Entity, EntityFragment, JsonProperty, NgsiLdMediaType, RawJson},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Append Attributes with a `JsonProperty` answers 204 and the Entity holds it with its json object unchanged
 /// Clause: 5.6.3.4, 4.5.24

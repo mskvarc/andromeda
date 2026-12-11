@@ -342,7 +342,7 @@ mod tests {
             ));
             compiled.entities.geo = Some(CompiledGeoQuery::new(
                 GeoRel::Within,
-                point(&serde_json::json!([1.0, 2.0])),
+                point(&sonic_rs::json!([1.0, 2.0])),
                 "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
             ));
             compiled

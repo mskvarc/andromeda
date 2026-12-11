@@ -55,6 +55,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-ngsi-ld-geometry",
         "andromeda-ngsi-ld-lexicon",
         "andromeda-ngsi-ld-model",
+        "andromeda-ngsi-ld-number",
         "andromeda-ngsi-ld-query",
         "andromeda-ngsi-ld-representation",
     ],
@@ -64,3 +65,6 @@ andromeda_architecture_checks::dependency_boundary! {
 
 #[cfg(test)]
 andromeda_architecture_checks::forbid_sql!();
+
+#[cfg(test)]
+mod follow_up_inputs_golden_tests;

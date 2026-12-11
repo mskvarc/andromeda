@@ -36,9 +36,9 @@ mod tests {
     }
 
     #[test]
-    fn a_database_name_serializes_as_a_bare_string() -> Result<(), serde_json::Error> {
+    fn a_database_name_serializes_as_a_bare_string() -> Result<(), sonic_rs::Error> {
         let name = TenantDatabaseName::from("andromeda_tenant_acme_0badc0de".to_string());
-        pretty_assertions::assert_eq!(serde_json::to_string(&name)?, r#""andromeda_tenant_acme_0badc0de""#);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&name)?, r#""andromeda_tenant_acme_0badc0de""#);
         Ok(())
     }
 }

@@ -11,7 +11,7 @@ use andromeda_test_suite::{broker, namespace::Namespace};
 use cefact_units::UnitCode;
 use googletest::prelude::*;
 use ngsi_ld::{http::operation::InlineJoin, model::NgsiLdMediaType, query::language_filter};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: The Vehicle exactly as C.2.2 prints it, a `ListProperty` carrying a unitCode included, is created and
 /// retrieved in the normalized representation exactly as printed
@@ -85,7 +85,7 @@ async fn c_2_2_0003_the_normalized_vehicle_with_flattened_linked_entities() -> R
             .await,
     )?;
     let expected = flattened(&namespace, normalized_vehicle(&namespace), normalized_parking(&namespace), normalized_named);
-    expect_flat(body, expected)?;
+    expect_flat(&body, expected)?;
     served.stop();
     Ok(())
 }

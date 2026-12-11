@@ -123,7 +123,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity};
     use indexmap::IndexMap;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn name(value: &str) -> AttributeName {
         value.parse().expect("valid attribute name")
@@ -152,13 +152,13 @@ mod tests {
         let attrs: IndexMap<AttributeName, AttributeValue, _> = keys
             .iter()
             .map(|key| {
-                let value = serde_json::from_value(json!({"type": "Property", "value": 1})).expect("a well-formed Property");
+                let value = sonic_rs::from_value(&json!({"type": "Property", "value": 1})).expect("a well-formed Property");
                 (name(key), value)
             })
             .collect();
         Entity::builder()
             .id("urn:ngsi-ld:Vehicle:B9211".parse().expect("a valid Entity identifier"))
-            .type_(serde_json::from_value(json!("Vehicle")).expect("a valid Entity type"))
+            .type_(sonic_rs::from_value(&json!("Vehicle")).expect("a valid Entity type"))
             .attrs(attrs)
             .build()
     }

@@ -34,7 +34,7 @@ use ngsi_ld::{
     },
     subscription::{Endpoint, NotificationParams, NotificationTrigger, Subscription},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: under durable delivery a creation notification carries the created Entity in every member: a Property with
 /// `unitCode` and a sub-attribute two levels deep, a `LanguageProperty`, a `GeoProperty` with bbox, a Relationship

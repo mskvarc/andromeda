@@ -14,7 +14,7 @@
 
 use crate::differential_tests::corpus::{StoredDocument, Written, core, stamped};
 use andromeda_jsonld::engine::processor::JsonLdEngine;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 /// How many Vehicles the page holds.
 const VEHICLES: usize = 12;
@@ -88,8 +88,10 @@ fn vehicle(index: usize) -> Value {
         }),
         _ => json!({}),
     };
-    if let (Value::Object(members), Value::Object(changes)) = (&mut vehicle, variation) {
-        members.extend(changes);
+    if let (Some(members), Some(changes)) = (vehicle.as_object_mut(), variation.as_object()) {
+        changes.iter().for_each(|(name, change)| {
+            members.insert(name, change.clone());
+        });
     }
     vehicle
 }

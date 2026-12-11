@@ -49,7 +49,7 @@ pub enum IdentifierScope {
 pub enum QueryIdentityError {
     /// A member of the identity has no serialised form.
     #[error("the query identity has no canonical form")]
-    Unwritable(#[from] serde_json::Error),
+    Unwritable(#[from] sonic_rs::Error),
 }
 
 /// What a compiled query selects, borrowed from its compiled form.
@@ -294,7 +294,7 @@ impl<'a> QueryIdentity<'a> {
     ///
     /// [`QueryIdentityError::Unwritable`] when a member has no serialised form.
     pub fn record(&self) -> Result<Vec<u8>, QueryIdentityError> {
-        Ok(serde_json::to_vec(self)?)
+        Ok(sonic_rs::to_vec(self)?)
     }
 }
 
@@ -375,7 +375,7 @@ mod tests {
     fn within(coordinates: &str) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_str::<Geometry>(&format!(r#"{{"type":"Polygon","coordinates":{coordinates}}}"#)).expect("a polygon"),
+            sonic_rs::from_str::<Geometry>(&format!(r#"{{"type":"Polygon","coordinates":{coordinates}}}"#)).expect("a polygon"),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("an attribute name"),
         )
     }

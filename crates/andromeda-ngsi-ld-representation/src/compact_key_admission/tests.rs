@@ -5,7 +5,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, PathSegment};
 use jsonld_syntax::Keyword;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The nested-value screening on the text `value` is written as, under the
 /// Core `@context` alone.

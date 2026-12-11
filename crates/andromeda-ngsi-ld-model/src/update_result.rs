@@ -36,7 +36,7 @@ mod tests {
     #[test]
     fn an_update_result_round_trips_its_members() {
         let text = r#"{"updated":["https://example.org/speed"],"notUpdated":[{"attributeName":"brand","reason":"Already exists"}]}"#;
-        let result: UpdateResult = serde_json::from_str(text).expect("an UpdateResult");
+        let result: UpdateResult = sonic_rs::from_str(text).expect("an UpdateResult");
         pretty_assertions::assert_eq!(
             result.not_updated,
             vec![NotUpdatedDetails {
@@ -45,7 +45,7 @@ mod tests {
                 registration_id: None,
             }]
         );
-        pretty_assertions::assert_eq!(serde_json::to_string(&result).expect("writes"), text);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&result).expect("writes"), text);
     }
 
     /// Table 5.2.19-1: `registrationId` names the registration of a failed
@@ -54,11 +54,11 @@ mod tests {
     fn a_not_updated_attribute_round_trips_the_registration_that_failed() {
         let text =
             r#"{"updated":[],"notUpdated":[{"attributeName":"speed","reason":"Bad Gateway","registrationId":"urn:ngsi-ld:ContextSourceRegistration:1"}]}"#;
-        let result: UpdateResult = serde_json::from_str(text).expect("an UpdateResult");
+        let result: UpdateResult = sonic_rs::from_str(text).expect("an UpdateResult");
         pretty_assertions::assert_eq!(
             result.not_updated[0].registration_id,
             Some("urn:ngsi-ld:ContextSourceRegistration:1".parse().expect("valid URI"))
         );
-        pretty_assertions::assert_eq!(serde_json::to_string(&result).expect("writes"), text);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&result).expect("writes"), text);
     }
 }

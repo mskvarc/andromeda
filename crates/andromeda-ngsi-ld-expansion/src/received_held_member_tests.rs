@@ -5,12 +5,12 @@
 //! its term makes it node objects.
 
 use crate::{entity_expansion::EntityExpansion, error::ExpansionError, received_state::ReceivedRefusal};
-use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{entity::Entity, node_refusal::RefusedMember};
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{Value, json};
 
 /// The IRI the core term `term` stands for.
 fn ngsi(term: &str) -> String {
@@ -26,8 +26,8 @@ async fn expansion<'e>(engine: &'e JsonLdEngine, context: &Value) -> EntityExpan
 /// `body` read as the compact model under the terms of `expansion`, as an
 /// entity a peer sent is read.
 fn entity(expansion: &EntityExpansion<'_>, body: &Value) -> Entity {
-    let text = RawValue::from_string(body.to_string()).expect("the body is JSON");
-    Entity::from_node(expansion.context().reading().read(JsonPiece::new(&text))).expect("the body reads")
+    let text = RawJson::validated(body.to_string()).expect("the body is JSON");
+    Entity::from_node(expansion.context().reading().read(text.piece())).expect("the body reads")
 }
 
 /// Table 5.2.14-1 `showChanges`: a previous member written under a term that

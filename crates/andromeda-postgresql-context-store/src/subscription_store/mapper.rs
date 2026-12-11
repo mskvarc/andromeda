@@ -6,7 +6,6 @@
 
 use crate::{
     error::ContextStoreError,
-    json_text::JsonText,
     subscription_store::{
         member_reading::MemberReading,
         rows::SubscriptionRow,
@@ -34,6 +33,7 @@ use andromeda_ngsi_ld_model::{
     },
 };
 use andromeda_ngsi_ld_query::{dataset_selector::DatasetSelector, scope::scope_query::ScopeQuery};
+use andromeda_postgresql_json::json_text::JsonText;
 use andromeda_postgresql_schema::subscriptions::{SubscriptionDeliveryState, Subscriptions};
 use andromeda_postgresql_stored_values::{notification_trigger::NotificationTriggerCode, subscription_status::SubscriptionStatusCode};
 use andromeda_subscription::{notifying_since::NotifyingSince, stored_subscription::StoredSubscription};
@@ -63,9 +63,9 @@ pub fn stored_subscription_uri(raw: &str) -> Result<Identifier, ContextStoreErro
 /// Returns the `unreadable` failure of the column when the text is not a `T`.
 pub(super) fn decoded_column<T: DeserializeOwned>(
     text: JsonText<'_>,
-    unreadable: fn(serde_json::Error) -> StoredSubscriptionError,
+    unreadable: fn(sonic_rs::Error) -> StoredSubscriptionError,
 ) -> Result<Option<T>, StoredSubscriptionError> {
-    serde_json::from_slice(text.as_bytes()).map_err(unreadable)
+    sonic_rs::from_str(text.as_str()).map_err(unreadable)
 }
 
 /// The value an optional JSON column holds, decoded by the streaming reader
@@ -81,7 +81,7 @@ pub(super) fn decoded_column<T: DeserializeOwned>(
 fn stored_json<T: DeserializeOwned>(
     row: &PgRow,
     column: Subscriptions,
-    unreadable: fn(serde_json::Error) -> StoredSubscriptionError,
+    unreadable: fn(sonic_rs::Error) -> StoredSubscriptionError,
 ) -> Result<Option<T>, ContextStoreError> {
     let text: Option<JsonText<'_>> = row.try_get(column.unquoted())?;
     Ok(text.map(|text| decoded_column(text, unreadable)).transpose()?.flatten())
@@ -343,17 +343,15 @@ fn notification_status_from_timestamps(last_success: Option<DateTime<Utc>>, last
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        json_text::JsonText,
-        subscription_store::{mapper::decoded_column, stored_subscription_error::StoredSubscriptionError},
-    };
+    use crate::subscription_store::{mapper::decoded_column, stored_subscription_error::StoredSubscriptionError};
     use andromeda_ngsi_ld_model::query::temporal_query::TemporalQuery;
     use andromeda_ngsi_ld_query::{geo::geo_constraint::GeoConstraint, name_stage::Expanded};
-    use serde_json::json;
+    use andromeda_postgresql_json::json_text::JsonText;
+    use sonic_rs::json;
 
     /// The `geoQ` of Table 5.2.13-1, read as the request model reads it.
     fn geo_q() -> GeoConstraint<Expanded> {
-        serde_json::from_value(json!({"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [13.4, 52.5], "geoproperty": "https://uri.etsi.org/ngsi-ld/location"}))
+        sonic_rs::from_value(&json!({"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [13.4, 52.5], "geoproperty": "https://uri.etsi.org/ngsi-ld/location"}))
             .expect("a readable geoQ")
     }
 
@@ -362,14 +360,14 @@ mod tests {
     /// holds.
     #[test]
     fn a_subscription_geo_q_is_stored_typed() {
-        let written = serde_json::to_vec(&geo_q()).expect("the typed geoQ writes as the column's JSON");
+        let written = sonic_rs::to_vec(&geo_q()).expect("the typed geoQ writes as the column's JSON");
         let stored = str::from_utf8(&written).expect("JSON text");
         assert!(
             stored.contains(r#""georel":"near;maxDistance==2000""#) && stored.contains(r#""geometry":"Point""#),
             "{stored}"
         );
 
-        let read = decoded_column::<GeoConstraint<Expanded>>(JsonText::new(&written), StoredSubscriptionError::GeoQ).expect("the column decodes");
+        let read = decoded_column::<GeoConstraint<Expanded>>(JsonText::new(stored), StoredSubscriptionError::GeoQ).expect("the column decodes");
 
         pretty_assertions::assert_eq!(read, Some(geo_q()));
     }
@@ -378,13 +376,13 @@ mod tests {
     /// `geoQ` or no `temporalQ` names itself in the failure.
     #[test]
     fn a_null_column_is_absent_and_a_malformed_one_names_its_member() {
-        let absent = decoded_column::<GeoConstraint<Expanded>>(JsonText::new(b"null"), StoredSubscriptionError::GeoQ).expect("null decodes");
+        let absent = decoded_column::<GeoConstraint<Expanded>>(JsonText::new("null"), StoredSubscriptionError::GeoQ).expect("null decodes");
         assert!(absent.is_none());
 
-        let refused = decoded_column::<GeoConstraint<Expanded>>(JsonText::new(br#"{"georel": "near;maxDistance==2000"}"#), StoredSubscriptionError::GeoQ);
+        let refused = decoded_column::<GeoConstraint<Expanded>>(JsonText::new(r#"{"georel": "near;maxDistance==2000"}"#), StoredSubscriptionError::GeoQ);
         assert!(matches!(refused, Err(StoredSubscriptionError::GeoQ(_))), "{refused:?}");
 
-        let refused = decoded_column::<TemporalQuery>(JsonText::new(br#"{"timerel": "after"}"#), StoredSubscriptionError::TemporalQ);
+        let refused = decoded_column::<TemporalQuery>(JsonText::new(r#"{"timerel": "after"}"#), StoredSubscriptionError::TemporalQ);
         assert!(matches!(refused, Err(StoredSubscriptionError::TemporalQ(_))), "{refused:?}");
     }
 }

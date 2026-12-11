@@ -6,8 +6,8 @@
 //! spelled the way [`JsonNumber`] renders that decimal, so a stored ordinate
 //! and an exact number of the same value are spelled alike.
 //!
-//! The shortest decimal is the one `zmij` writes, the formatter `serde_json`
-//! writes every double with. When that decimal is already the canonical
+//! The shortest decimal is the one `zmij` writes, the formatter the JSON
+//! writer writes every double with. When that decimal is already the canonical
 //! spelling, which covers every ordinate of a real-world geometry that is not
 //! a whole number, the double is handed to the serializer as it is and comes
 //! out with those very digits. A whole double whose integer is already the
@@ -92,8 +92,8 @@ mod tests {
     };
 
     /// The JSON text `value` is written as.
-    fn written(value: f64) -> Result<String, serde_json::Error> {
-        serde_json::to_string(&CanonicalFloat(value))
+    fn written(value: f64) -> Result<String, sonic_rs::Error> {
+        sonic_rs::to_string(&CanonicalFloat(value))
     }
 
     #[test]

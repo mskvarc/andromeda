@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::Page
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
-use serde_json::json;
+use sonic_rs::json;
 use std::sync::Mutex;
 
 /// A store holding a fixed registration list and recording the updates it is
@@ -278,8 +278,8 @@ impl RegistrationStore for FixedStore {
 
 /// A registration with the given identifier, mode and `information`, as the
 /// store would hand it back.
-pub(crate) fn registration(id: &str, mode: &str, information: &serde_json::Value) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+pub(crate) fn registration(id: &str, mode: &str, information: &sonic_rs::Value) -> ContextSourceRegistration {
+    sonic_rs::from_value(&json!({
         "id": id,
         "type": "ContextSourceRegistration",
         "endpoint": "https://peer.example.org",

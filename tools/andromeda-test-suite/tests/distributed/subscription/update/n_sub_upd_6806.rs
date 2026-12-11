@@ -16,6 +16,7 @@ use ngsi_ld::{
     model::NgsiLdMediaType,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionFragment, SubscriptionMember},
 };
+use sonic_rs::Value;
 
 /// Pins: Update Subscription deleting `expiresAt` patches the copy at a source whose registration names
 /// `ngsildConformance` 1.4 with `expiresAt` written as JSON null
@@ -48,7 +49,7 @@ async fn n_sub_upd_6806_a_member_deleted_by_update_reaches_a_1_4_source_as_json_
     expect_that!(forwarded, len(eq(1)));
     // The deletion is the JSON null the model never writes, so the forwarded fragment is read as received.
     let body = forwarded.first().or_fail()?.body.as_slice();
-    expect_that!(body, json_equals("$.expiresAt", serde_json::Value::Null));
+    expect_that!(body, json_equals("$.expiresAt", Value::default()));
     expect_that!(String::from_utf8_lossy(body).into_owned(), not(contains_substring("urn:ngsi-ld:null")));
     Ok(())
 }

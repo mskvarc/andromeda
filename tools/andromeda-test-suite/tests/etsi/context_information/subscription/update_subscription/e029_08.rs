@@ -8,7 +8,7 @@ use ngsi_ld::{
     model::DateTime,
     subscription::{Activation, SubscriptionFragment, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can update a subscription: If isActive is equal to true and expiresAt corresponds to a
 /// `DateTime` in the future, then status shall be updated to "active"

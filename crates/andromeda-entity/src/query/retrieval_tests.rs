@@ -52,7 +52,7 @@ use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
-use serde_json::json;
+use sonic_rs::json;
 use std::{
     collections::HashMap,
     slice::from_ref,
@@ -177,7 +177,7 @@ fn sys_attrs() -> SysAttrsSnapshot {
 }
 
 /// A Vehicle in `/Madrid` with a `speed` and a `name`.
-fn vehicle() -> serde_json::Value {
+fn vehicle() -> sonic_rs::Value {
     json!([{
         "@id": VEHICLE,
         "@type": ["https://example.com/Vehicle"],
@@ -193,13 +193,13 @@ fn service() -> EntityQueryService {
 }
 
 /// A service whose store holds the one expanded entity `document`.
-fn service_holding(document: &serde_json::Value) -> EntityQueryService {
+fn service_holding(document: &sonic_rs::Value) -> EntityQueryService {
     service_over(&store_holding(document))
 }
 
 /// A store holding the one expanded entity `document`.
-fn store_holding(document: &serde_json::Value) -> Arc<RetrievalStore> {
-    let state = EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored state");
+fn store_holding(document: &sonic_rs::Value) -> Arc<RetrievalStore> {
+    let state = EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored state");
     Arc::new(RetrievalStore {
         retrieved: RetrievedEntity {
             state: Arc::new(state),

@@ -9,7 +9,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::AttributeName;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query context source registrations if at least one of list of Entity Types or list of
 /// Attribute names is present

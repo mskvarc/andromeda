@@ -6,6 +6,7 @@ use crate::{
     http::transport::error_chain_text,
     oversized_notification::OversizedNotification,
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_outbound_http::endpoint_refusal::EndpointRefusal;
 use humantime::format_duration;
 use std::{io, net::IpAddr, sync::Arc, time::Duration};
@@ -74,13 +75,13 @@ pub enum TransportError {
     },
 
     /// The notification payload could not be serialised for delivery.
-    #[error("failed to serialize the notification for {endpoint}: {source}")]
+    #[error("failed to serialize the notification for {endpoint}: {}", JsonErrorText::new(.source))]
     PayloadSerialization {
         /// The endpoint the notification was destined for.
         endpoint: Url,
         /// The serialisation failure.
         #[source]
-        source: serde_json::Error,
+        source: sonic_rs::Error,
     },
 
     /// The HTTP client could not be constructed.

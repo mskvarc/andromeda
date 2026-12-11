@@ -205,7 +205,7 @@ mod tests {
     use crate::{attribute_instance_mutation::fragment_instance, temporal_validation_reason::TemporalValidationReason};
     use andromeda_ngsi_ld_entity::document::EntityDocument;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     const SPEED: &str = "https://example.com/speed";
 
@@ -218,13 +218,15 @@ mod tests {
     }
 
     fn document(expanded: &Value) -> EntityDocument {
-        EntityDocument::from_slice(&serde_json::to_vec(expanded).expect("JSON")).expect("a written fragment decodes")
+        EntityDocument::from_slice(&sonic_rs::to_vec(expanded).expect("JSON")).expect("a written fragment decodes")
     }
 
     #[test]
     fn the_one_instance_of_the_target_attribute_is_taken() {
         let instance = fragment_instance(document(&json!([{SPEED: [expanded_instance()]}])), &speed()).expect("the target instance");
-        let written: Value = serde_json::to_value(&instance).expect("the instance writes");
+        let written: Value = sonic_rs::to_string(&instance)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the instance writes");
         pretty_assertions::assert_eq!(written, expanded_instance());
     }
 

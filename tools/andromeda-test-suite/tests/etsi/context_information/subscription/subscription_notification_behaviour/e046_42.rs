@@ -15,7 +15,7 @@ use ngsi_ld::{
     query::{EntitySelector, projection::Projection},
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Update an attribute and check the notification contains entity members specified in the pick parameter
 /// Clause: 5.8.6, 4.21
@@ -45,8 +45,8 @@ async fn e046_42_01_update_attribute_and_check_entity_members_in_notification() 
     )
     .await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     let expected = json!({"name": {"type": "Property", "value": "Tour Eiffel"}});
     expect_that!(data_item(&body, &building.id), some(matches_document(expected).hiding_everywhere("id")));
 

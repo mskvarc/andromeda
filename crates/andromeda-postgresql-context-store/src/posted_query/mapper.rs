@@ -6,24 +6,24 @@
 //! `@context` as written, or neither.
 
 use crate::{
-    json_text::JsonText,
     posted_query::kind_code::stored_kind,
     store_fault::{persistence_error, undecodable},
 };
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_jsonld::request_context::RequestContext;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_request::pagination::query_digest::QueryDigest;
 use andromeda_posted_query::{
     error::PostedQueryError,
     posted_query::{PostedQuery, PostedQueryKind},
 };
+use andromeda_postgresql_json::json_text::JsonText;
 use andromeda_postgresql_schema::posted_query::PostedQueries;
 use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType};
 use chrono::{DateTime, Utc};
 use iri_rs::{InvalidIri, IriBuf};
 use sea_query::{Expr, Iden, SimpleExpr};
 use sqlx::{Row, postgres::PgRow};
-use std::str::{self, Utf8Error};
 use thiserror::Error;
 
 /// A stored posted-query column that does not read back as the value the
@@ -34,14 +34,11 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum StoredPostedQueryError {
     /// The stored query is not a clause 5.2.23 Query.
-    #[error("a stored posted query is not a query: {0}")]
-    Query(#[source] serde_json::Error),
+    #[error("a stored posted query is not a query: {}", JsonErrorText::new(.0))]
+    Query(#[source] sonic_rs::Error),
     /// The stored `Link` context is not an IRI.
     #[error("a stored posted query link context is not an IRI: {0}")]
     ContextLink(#[source] InvalidIri<String>),
-    /// The stored body `@context` is not UTF-8 text.
-    #[error("a stored posted query body context is not UTF-8: {0}")]
-    ContextBodyText(#[source] Utf8Error),
     /// The stored body `@context` is not a JSON literal.
     #[error("a stored posted query body context is not JSON: {0}")]
     ContextBody(#[source] JsonLiteralError),
@@ -58,7 +55,7 @@ pub enum StoredPostedQueryError {
 ///
 /// [`PostedQueryError::Unencodable`] when the query cannot be written as JSON.
 pub(crate) fn held_row(query: &PostedQuery, expires_at: DateTime<Utc>) -> Result<[(PostedQueries, SimpleExpr); 6], PostedQueryError> {
-    let document = serde_json::to_string(query.query()).map_err(PostedQueryError::Unencodable)?;
+    let document = sonic_rs::to_string(query.query()).map_err(PostedQueryError::Unencodable)?;
     let context = query.context();
     Ok([
         (PostedQueries::Kind, Expr::val(stored_kind(query.kind()).code())),
@@ -97,7 +94,7 @@ pub(crate) fn posted_query_of(kind: PostedQueryKind, row: &PgRow) -> Result<Post
     let body: Option<JsonText<'_>> = row
         .try_get(PostedQueries::ContextBody.unquoted())
         .map_err(|error| persistence_error::<PostedQueryError>(error))?;
-    let query = serde_json::from_slice(document.as_bytes())
+    let query = sonic_rs::from_str(document.as_str())
         .map_err(StoredPostedQueryError::Query)
         .map_err(|error| PostedQueryError::from(undecodable(&error)))?;
     let context = request_context(link, body).map_err(|error| PostedQueryError::from(undecodable(&error)))?;
@@ -109,24 +106,21 @@ fn request_context(link: Option<String>, body: Option<JsonText<'_>>) -> Result<R
     match (link, body) {
         (None, None) => Ok(RequestContext::Default),
         (Some(link), None) => IriBuf::new(link).map(RequestContext::Link).map_err(StoredPostedQueryError::ContextLink),
-        (None, Some(body)) => {
-            let text = str::from_utf8(body.as_bytes()).map_err(StoredPostedQueryError::ContextBodyText)?;
-            JsonLiteral::admit(text).map(RequestContext::Body).map_err(StoredPostedQueryError::ContextBody)
-        }
+        (None, Some(body)) => JsonLiteral::admit(body.as_str())
+            .map(RequestContext::Body)
+            .map_err(StoredPostedQueryError::ContextBody),
         (Some(_), Some(_)) => Err(StoredPostedQueryError::TwoContexts),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        json_text::JsonText,
-        posted_query::mapper::{StoredPostedQueryError, held_row, request_context, stored_digest},
-    };
+    use crate::posted_query::mapper::{StoredPostedQueryError, held_row, request_context, stored_digest};
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::request_context::RequestContext;
     use andromeda_ngsi_ld_request::pagination::query_digest::QueryDigest;
     use andromeda_posted_query::posted_query::{PostedQuery, PostedQueryKind};
+    use andromeda_postgresql_json::json_text::JsonText;
     use chrono::Utc;
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
@@ -143,14 +137,14 @@ mod tests {
             RequestContext::Link(IriBuf::new(LINK.to_owned()).expect("a valid IRI"))
         );
         assert_eq!(
-            request_context(None, Some(JsonText::new(BODY.as_bytes()))).expect("a body context"),
+            request_context(None, Some(JsonText::new(BODY))).expect("a body context"),
             RequestContext::Body(JsonLiteral::admit(BODY).expect("a context"))
         );
     }
 
     #[test]
     fn a_row_naming_a_context_in_both_places_does_not_read_back() {
-        let read = request_context(Some(LINK.to_owned()), Some(JsonText::new(BODY.as_bytes())));
+        let read = request_context(Some(LINK.to_owned()), Some(JsonText::new(BODY)));
         assert!(matches!(read, Err(StoredPostedQueryError::TwoContexts)), "{read:?}");
     }
 
@@ -173,7 +167,7 @@ mod tests {
     /// the column keeps the text the broker wrote.
     #[test]
     fn a_held_query_binds_every_column_and_casts_its_json() {
-        let body = serde_json::from_str(r#"{"type":"Query","entities":[{"type":"Vehicle"}]}"#).expect("a clause 5.2.23 Query");
+        let body = sonic_rs::from_str(r#"{"type":"Query","entities":[{"type":"Vehicle"}]}"#).expect("a clause 5.2.23 Query");
         let held = PostedQuery::new(
             PostedQueryKind::Temporal,
             body,

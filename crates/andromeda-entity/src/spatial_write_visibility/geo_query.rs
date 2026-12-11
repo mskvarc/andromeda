@@ -30,7 +30,7 @@ use andromeda_spatial_index::{
 use andromeda_tenancy::tenant_ref::TenantRef;
 use iri_rs::IriBuf;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 use std::{collections::HashMap, str::FromStr, sync::Arc};
 
 /// The expanded type every vehicle in these tests carries.

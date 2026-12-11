@@ -145,8 +145,8 @@ mod tests {
 
     #[test]
     fn a_reserve_reads_and_writes_as_its_percentage() {
-        assert_eq!(serde_json::from_str::<WriteReserve>("40").ok(), Some(reserve(40)));
-        assert!(serde_json::from_str::<WriteReserve>("100").is_err());
-        assert_eq!(serde_json::to_string(&reserve(40)).ok().as_deref(), Some("40"));
+        assert_eq!(sonic_rs::from_str::<WriteReserve>("40").ok(), Some(reserve(40)));
+        assert!(sonic_rs::from_str::<WriteReserve>("100").is_err());
+        assert_eq!(sonic_rs::to_string(&reserve(40)).ok().as_deref(), Some("40"));
     }
 }

@@ -178,9 +178,9 @@ mod tests {
     fn the_stored_document_and_a_response_spell_every_ordinate_alike() {
         let written = r#"{"type":"Polygon","coordinates":[[[13,52,1.5e300],[-180,1e-7,0],[179.8451356,-0.0,13.123456789012345678],[13,52,1.5e300]]]}"#;
         let geometry = Geometry::from_geojson_text(written).expect("a valid geometry");
-        let response = serde_json::to_string(geometry.form()).expect("the geometry writes");
+        let response = sonic_rs::to_string(geometry.form()).expect("the geometry writes");
         let (form, _) = geometry.into_parts();
-        let stored = serde_json::to_string(&GeoValueOut(&GeoValue::Geometry(GeometryValue::with_members(form, None)))).expect("the stored form writes");
+        let stored = sonic_rs::to_string(&GeoValueOut(&GeoValue::Geometry(GeometryValue::with_members(form, None)))).expect("the stored form writes");
         let stored_tokens: Vec<&str> = number_tokens(stored.split_once("coordinates").map_or("", |(_, rest)| rest));
         pretty_assertions::assert_eq!(number_tokens(&response), stored_tokens);
         assert!(!response.contains("13.0"), "{response}");

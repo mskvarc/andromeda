@@ -42,10 +42,10 @@ impl SyntaxSites {
     ///
     /// Returns the serialisation error when the tree cannot be written or read
     /// back, which the parser crate's own types never cause.
-    pub fn of(node: &impl Serialize) -> Result<SyntaxSites, serde_json::Error> {
-        let written = serde_json::to_string(node)?;
+    pub fn of(node: &impl Serialize) -> Result<SyntaxSites, sonic_rs::Error> {
+        let written = sonic_rs::to_string(node)?;
         let mut sites = SyntaxSites::default();
-        Walk { sites: &mut sites }.deserialize(&mut serde_json::Deserializer::from_str(&written))?;
+        Walk { sites: &mut sites }.deserialize(&mut sonic_rs::Deserializer::from_str(&written))?;
         Ok(sites)
     }
 

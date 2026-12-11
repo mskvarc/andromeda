@@ -25,7 +25,7 @@ use ngsi_ld::{
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo},
     subscription::{RegistrationSubscription, Subscription, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Value, ValueRef, json};
 use url::Url;
 
 /// `Create Context Source Registration`: registers `registration` with the vocabulary as a one-element `@context` list
@@ -51,12 +51,15 @@ pub(crate) async fn registered_any(broker: &BrokerClient, vocabulary: &Vocabular
 /// Requires `body` to be the `ContextSourceNotification` of `subscription` notified at a date, carrying the
 /// registration `registration` alone, for `reason`.
 pub(crate) fn expect_csource_notification(body: &Value, subscription: &SubscriptionId, registration: &RegistrationId, reason: &str) {
-    expect_that!(body.pointer("/type"), some(eq(&json!("ContextSourceNotification"))));
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(subscription.to_string()))));
-    expect_that!(body.pointer("/notifiedAt").and_then(Value::as_str).map(is_ngsild_date), some(eq(true)));
-    expect_that!(body.pointer("/data/0/id"), some(eq(&json!(registration.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
-    expect_that!(body.pointer("/triggerReason"), some(eq(&json!(reason))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["type"]), some(eq(&json!("ContextSourceNotification"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(subscription.to_string()))));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["notifiedAt"]).and_then(Value::as_str).map(is_ngsild_date),
+        some(eq(true))
+    );
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(registration.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["triggerReason"]), some(eq(&json!(reason))));
 }
 
 /// The terms of the `@context` the Building source tests register.
@@ -139,11 +142,11 @@ pub(crate) fn expect_delivery_state(mut body: Value, status: &str, instants: [&s
 
 /// Whether `value` is a non-empty list, object or string.
 fn is_non_empty(value: &Value) -> bool {
-    match value {
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(members) => !members.is_empty(),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    match value.as_ref() {
+        ValueRef::String(text) => !text.is_empty(),
+        ValueRef::Array(items) => !items.is_empty(),
+        ValueRef::Object(members) => !members.is_empty(),
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) => false,
     }
 }
 

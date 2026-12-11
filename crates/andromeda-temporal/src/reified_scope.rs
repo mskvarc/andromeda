@@ -154,12 +154,12 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, scope::path::ScopePath, uri::Uri};
     use andromeda_ngsi_ld_vocabulary::expanded::properties;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The reified Scope instance decoded from the expanded `members`.
     fn decoded(members: &Value) -> InstanceDocument {
         let scope: AttributeName = properties::SCOPE.as_str().parse().expect("valid attribute name");
-        InstanceDocument::from_slice(&scope, &serde_json::to_vec(members).expect("JSON")).expect("a reified scope instance decodes")
+        InstanceDocument::from_slice(&scope, &sonic_rs::to_vec(members).expect("JSON")).expect("a reified scope instance decodes")
     }
 
     /// The reified Scope instance whose `value` is the expanded `value`.

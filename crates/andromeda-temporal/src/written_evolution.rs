@@ -210,7 +210,7 @@ mod tests {
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
     use indexmap::IndexMap;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueMutTrait, Value, json};
     use std::sync::Arc;
 
     fn identifier(raw: &str) -> Identifier {
@@ -290,13 +290,13 @@ mod tests {
                     "https://uri.etsi.org/ngsi-ld/modifiedAt": [{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": "2026-01-01T00:00:00Z"}],
                 });
                 if let (Some(members), Some(inner)) = (instance.as_object_mut(), inner) {
-                    members.insert("https://example.org/inner".to_owned(), json!([inner]));
+                    members.insert("https://example.org/inner", json!([inner]));
                 }
                 instance
             };
             let chain = (0..levels).fold(property(None), |inner, _| property(Some(inner)));
             let stored = json!([{"@id": "urn:ngsi-ld:NestingProbe:1", "@type": ["https://example.org/NestingProbe"], NESTED_ATTRIBUTE: [chain]}]);
-            let document = EntityDocument::from_slice(&serde_json::to_vec(&stored).expect("JSON")).expect("a written document");
+            let document = EntityDocument::from_slice(&sonic_rs::to_vec(&stored).expect("JSON")).expect("a written document");
             WrittenEvolution::new(Arc::new(document), None)
         };
         let budget = payload_budget(&RequestLimitsConfig::default());

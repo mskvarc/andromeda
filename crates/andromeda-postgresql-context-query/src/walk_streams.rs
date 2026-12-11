@@ -221,7 +221,7 @@ mod tests {
         let mut query = sensors_and_gateways();
         query.selection.geo = Some(CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_value::<Geometry>(serde_json::json!({
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
                 "type": "Polygon",
                 "coordinates": [[[0.0, 40.0], [10.0, 40.0], [10.0, 50.0], [0.0, 50.0], [0.0, 40.0]]],
             }))

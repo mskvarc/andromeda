@@ -4,7 +4,7 @@
 use crate::{entity_operations::delete_attribute, temporal_operations::deleted_temporal_values, vehicle_fixtures::create_vehicle_parking_name_fuel};
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, teardown::AnyAnswer};
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can retrieve the temporal evolution of an entity following the deletedAt temporal property
 /// with temporal values
@@ -25,7 +25,7 @@ async fn e020_18_01_with_a_property() -> Result<()> {
     let body = deleted_temporal_values(&client, &id).await?;
     // The second item is the instant the deletion recorded, which the run fixes, so the expectation takes it from the
     // answer.
-    let recorded = body.pointer("/fuelLevel/values/0/1");
+    let recorded = body.pointer(&sonic_rs::pointer!["fuelLevel", "values", 0, 1]);
     expect_that!(
         &body,
         matches_document(json!({
@@ -59,7 +59,7 @@ async fn e020_18_02_with_a_relationship() -> Result<()> {
     let body = deleted_temporal_values(&client, &id).await?;
     // The second item is the instant the deletion recorded, which the run fixes, so the expectation takes it from the
     // answer.
-    let recorded = body.pointer("/isParkedIn/objects/0/1");
+    let recorded = body.pointer(&sonic_rs::pointer!["isParkedIn", "objects", 0, 1]);
     expect_that!(
         &body,
         matches_document(json!({
@@ -93,7 +93,7 @@ async fn e020_18_03_with_a_language_property() -> Result<()> {
     let body = deleted_temporal_values(&client, &id).await?;
     // The second item is the instant the deletion recorded, which the run fixes, so the expectation takes it from the
     // answer.
-    let recorded = body.pointer("/name/languageMaps/0/1");
+    let recorded = body.pointer(&sonic_rs::pointer!["name", "languageMaps", 0, 1]);
     expect_that!(
         &body,
         matches_document(json!({

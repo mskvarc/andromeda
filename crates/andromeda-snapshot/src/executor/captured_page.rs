@@ -183,7 +183,7 @@ mod tests {
     use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
     use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingLimit;
     use chrono::{DateTime, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::num::NonZeroUsize;
 
     const SPEED: &str = "https://example.org/speed";

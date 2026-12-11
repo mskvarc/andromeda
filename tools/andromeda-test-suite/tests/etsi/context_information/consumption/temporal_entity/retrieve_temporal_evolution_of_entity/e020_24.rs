@@ -9,7 +9,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     model::{Input, Relationship, evolution::TemporalEntity},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-1` of the cases: an `isParkedIn` Relationship observed on 2020-08-01 at
 /// 12:03, whose objects are the `OffStreetParking` Downtown1 and Downtown2, in UTC.

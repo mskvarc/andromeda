@@ -138,6 +138,6 @@ pub async fn expect_hop_selects(broker_e: &BrokerClient, namespace: &Namespace, 
     expect_that!(&answer, answered(StatusCode::OK));
     let response = answer?;
     expect_that!(response.body(), json_count("$", 1));
-    expect_that!(response.body(), json_equals("$[0].id", selected.to_string()));
+    expect_that!(response.body(), json_equals("$[0].id", selected.to_string().as_str()));
     Ok(())
 }

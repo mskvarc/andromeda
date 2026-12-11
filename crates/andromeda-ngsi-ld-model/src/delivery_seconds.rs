@@ -67,7 +67,7 @@ pub mod clearable {
 mod tests {
     use crate::{clearable::Clearable, delivery_seconds};
     use serde::{Deserialize, Serialize};
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A carrier standing in for a resource that owns such a member.
     #[derive(Serialize)]
@@ -76,8 +76,10 @@ mod tests {
         seconds: Option<f64>,
     }
 
-    fn written(seconds: Option<f64>) -> serde_json::Value {
-        serde_json::to_value(Carrier { seconds }).expect("the member serialises")
+    fn written(seconds: Option<f64>) -> sonic_rs::Value {
+        sonic_rs::to_string(&Carrier { seconds })
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the member serialises")
     }
 
     #[test]
@@ -111,14 +113,29 @@ mod tests {
     /// it and a number sets it, a whole one written back as an integer.
     #[test]
     fn a_fragment_member_is_told_absent_from_deleted_from_set() {
-        let absent: FragmentCarrier = serde_json::from_value(json!({})).expect("absent");
+        let absent: FragmentCarrier = sonic_rs::from_value(&json!({})).expect("absent");
         assert!(absent.seconds.is_absent());
-        let cleared: FragmentCarrier = serde_json::from_value(json!({"seconds": "urn:ngsi-ld:null"})).expect("the Null");
+        let cleared: FragmentCarrier = sonic_rs::from_value(&json!({"seconds": "urn:ngsi-ld:null"})).expect("the Null");
         assert!(cleared.seconds.is_ngsi_ld_null());
-        let set: FragmentCarrier = serde_json::from_value(json!({"seconds": 5})).expect("a number");
+        let set: FragmentCarrier = sonic_rs::from_value(&json!({"seconds": 5})).expect("a number");
         pretty_assertions::assert_eq!(set.seconds, Clearable::Set(5.0));
-        pretty_assertions::assert_eq!(serde_json::to_value(&absent).expect("writes"), json!({}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&cleared).expect("writes"), json!({"seconds": "urn:ngsi-ld:null"}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&set).expect("writes"), json!({"seconds": 5}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&absent)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({})
+        );
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&cleared)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({"seconds": "urn:ngsi-ld:null"})
+        );
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&set)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({"seconds": 5})
+        );
     }
 }

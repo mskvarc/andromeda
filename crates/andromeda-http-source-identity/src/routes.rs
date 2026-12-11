@@ -68,7 +68,7 @@ mod tests {
     };
     use chrono::Utc;
     use futures::future::BoxFuture;
-    use serde_json::Value;
+    use sonic_rs::{JsonValueTrait, Value};
     use std::{
         collections::HashMap,
         error::Error,
@@ -212,7 +212,7 @@ mod tests {
         let response = answer(request.body(Body::empty())?).await?;
         let status = response.status();
         let body = to_bytes(response.into_body(), usize::MAX).await?;
-        Ok((status, serde_json::from_slice(&body)?))
+        Ok((status, sonic_rs::from_slice(&body)?))
     }
 
     #[tokio::test]
@@ -255,7 +255,7 @@ mod tests {
         .await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = to_bytes(response.into_body(), usize::MAX).await?;
-        let problem: Value = serde_json::from_slice(&body)?;
+        let problem: Value = sonic_rs::from_slice(&body)?;
         assert!(problem["type"].as_str().is_some_and(|uri| uri.ends_with("/InvalidRequest")), "{problem}");
         Ok(())
     }

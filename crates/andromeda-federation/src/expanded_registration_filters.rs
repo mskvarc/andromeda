@@ -82,7 +82,7 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_query::{filter::Filter, geo::geo_constraint::GeoConstraint, name_stage::Written};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn engine() -> JsonLdEngine {
         JsonLdEngine::builder().allow_remote(false).build().expect("engine builds")

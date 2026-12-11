@@ -70,7 +70,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, context_source_pseudonym::ContextSourcePseudonym, tenant::TenantName};
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn pseudonym(raw: &str) -> ContextSourcePseudonym {
         ContextSourcePseudonym::new(raw).expect("a valid pseudonym")
@@ -100,7 +100,7 @@ mod tests {
         if let Some(tenant) = tenant {
             document["tenant"] = json!(tenant);
         }
-        serde_json::from_value(document).expect("a valid registration")
+        sonic_rs::from_value(&document).expect("a valid registration")
     }
 
     fn via(alias: &str) -> Via {

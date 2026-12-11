@@ -30,13 +30,13 @@ use andromeda_ngsi_ld_model::registration::{
 };
 use andromeda_ngsi_ld_query::pattern::portable_pattern::RenderingRevision;
 use andromeda_postgresql_encoding::ewkb_binding::{geometry_bytes, reach_bytes};
+use andromeda_postgresql_json::{json_column::JsonColumn, raw_json_column::RawJsonColumn};
 use andromeda_postgresql_schema::csr::Csr;
 use andromeda_postgresql_seaquery::{cast::cast, external_arguments::ExternalArguments, pg_type::PostgresType};
 use andromeda_registration::{error::RegistrationError, resolved_update::ResolvedCsrUpdate, store::create_params::CreateCsrParams};
 use indexmap::IndexMap;
 use mediatype::MediaTypeBuf;
 use sea_query::{Expr, SimpleExpr};
-use sqlx::types::Json;
 
 /// What a create and a replacement both write of a registration, borrowed from
 /// the parameters of either.
@@ -116,8 +116,8 @@ impl<'a> From<&'a ResolvedCsrUpdate> for RegistrationFields<'a> {
 
 /// The `additional_properties` column value: the Context Source Properties of
 /// a registration, or `NULL` for a registration that has none.
-fn stored_properties(properties: &IndexMap<AttributeName, JsonLiteral>) -> Option<Json<&IndexMap<AttributeName, JsonLiteral>>> {
-    (!properties.is_empty()).then_some(Json(properties))
+fn stored_properties(properties: &IndexMap<AttributeName, JsonLiteral>) -> Option<JsonColumn<&IndexMap<AttributeName, JsonLiteral>>> {
+    (!properties.is_empty()).then_some(JsonColumn(properties))
 }
 
 /// The texts of an optional list, owned by the array value that carries them.
@@ -215,7 +215,10 @@ pub(super) fn registration_columns<'a>(
             Expr::val(members.context_source_alias.map(ContextSourcePseudonym::as_str)),
         ),
         (Csr::AdditionalProperties, external.push(stored_properties(members.added))),
-        (Csr::ContextSourceProperties, external.push(Json(property_document.into_literal()))),
+        (
+            Csr::ContextSourceProperties,
+            external.push(RawJsonColumn(property_document.into_literal().into_raw())),
+        ),
         (Csr::EntityIdPatternFormsRevision, Expr::val(pattern_forms_revision.map(RenderingRevision::get))),
         (Csr::VerbatimScopePaths, Expr::val(owned_texts(scopes.written))),
     ])
@@ -234,10 +237,10 @@ mod tests {
         store::{create_params::CreateCsrParams, update_fragment::CsrUpdateFragment},
     };
     use indexmap::IndexMap;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn stored() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:1",
             "type": "ContextSourceRegistration",
             "registrationName": "vehicles",
@@ -314,7 +317,7 @@ mod tests {
         let stored = stored_properties(&properties).expect("properties are stored");
 
         pretty_assertions::assert_eq!(
-            serde_json::to_string(&stored.0).expect("the properties write"),
+            sonic_rs::to_string(&stored.0).expect("the properties write"),
             r#"{"https://example.org/zeta":1,"https://example.org/alpha":{"type":"Property","value":"x"}}"#
         );
     }

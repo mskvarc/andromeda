@@ -70,7 +70,7 @@ async fn n_fed_wrt_7222_the_207_of_a_partial_update_is_an_update_result() -> Res
     expect_that!(response.status(), eq(StatusCode::MULTI_STATUS));
     // The report reads an absent `updated` as an empty one, so its presence is read as received.
     expect_that!(response.body(), json_exists("$.updated"));
-    let report = serde_json::from_slice::<UpdateResult>(response.body())?;
+    let report = sonic_rs::from_slice::<UpdateResult>(response.body())?;
     expect_that!(&report.not_updated, len(eq(1)));
     expect_that!(&report.not_updated, nth(0, not_updated().attribute("speed")));
     Ok(())

@@ -30,7 +30,7 @@ use crate::{
     processor_decoding::{decode_attribute_fragment, decode_entity, decode_temporal, top_level_node},
     received_state::{ReceivedDocument, ReceivedRefusal, ReceivedState, received_node},
 };
-use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_entity::{document::EntityDocument, refusal::EntityRefusal};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -42,7 +42,7 @@ use andromeda_ngsi_ld_model::{
     temporal::{temporal_document::TemporalDocument, temporal_entity::TemporalEntity},
 };
 use andromeda_ngsi_ld_vocabulary::compact_to_expanded;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Value, json};
 use std::mem;
 
 /// The NGSI-LD core vocabulary every core IRI below starts with.
@@ -518,13 +518,13 @@ impl Entry {
         match self {
             Entry::Create | Entry::Notified | Entry::Received => {}
             Entry::Patch | Entry::Merge => {
-                members.remove("id");
-                members.remove("type");
+                members.remove(&"id");
+                members.remove(&"type");
             }
-            Entry::Fragment => return members.remove("a"),
+            Entry::Fragment => return members.remove(&"a"),
             Entry::Temporal => {
                 for (name, member) in members.iter_mut() {
-                    if !["id", "type", "scope", "expiresAt", "t"].contains(&name.as_str()) && member.is_object() {
+                    if !["id", "type", "scope", "expiresAt", "t"].contains(&name) && member.is_object() {
                         *member = json!([member.take()]);
                     }
                 }
@@ -697,18 +697,18 @@ async fn broker(engine: &JsonLdEngine, entry: Entry, context: &Value, body: &Val
             Ok(Stored::Fragment(Box::new(expansion.attribute(&name, &member).await?)))
         }
         Entry::Temporal => {
-            let raw = RawValue::from_string(text).expect("the body is JSON");
-            let temporal = TemporalEntity::from_node(expansion.context().reading().read(JsonPiece::new(&raw))).map_err(|_| Refusal::Read)?;
+            let raw = RawJson::validated(text).expect("the body is JSON");
+            let temporal = TemporalEntity::from_node(expansion.context().reading().read(raw.piece())).map_err(|_| Refusal::Read)?;
             Ok(Stored::Temporal(expansion.temporal(temporal).await?))
         }
         Entry::Notified => {
-            let raw = RawValue::from_string(text).expect("the body is JSON");
-            let entity = Entity::from_node(expansion.context().reading().read(JsonPiece::new(&raw))).map_err(|_| Refusal::Read)?;
+            let raw = RawJson::validated(text).expect("the body is JSON");
+            let entity = Entity::from_node(expansion.context().reading().read(raw.piece())).map_err(|_| Refusal::Read)?;
             Ok(Stored::Notified(expansion.notified(entity).await?))
         }
         Entry::Received => {
-            let raw = RawValue::from_string(text).expect("the body is JSON");
-            let entity = Entity::from_node(expansion.context().reading().read(JsonPiece::new(&raw))).map_err(|_| Refusal::Read)?;
+            let raw = RawJson::validated(text).expect("the body is JSON");
+            let entity = Entity::from_node(expansion.context().reading().read(raw.piece())).map_err(|_| Refusal::Read)?;
             Ok(Stored::Received(expansion.received(entity).await?))
         }
     }
@@ -751,8 +751,12 @@ fn family_free(stored: &Stored) -> Option<Value> {
         Stored::Fragment(_) | Stored::Temporal(_) | Stored::Received(_) => return None,
     };
     let mut written = json!([
-        serde_json::to_value(document).expect("the document writes"),
-        serde_json::to_value(previous).expect("the document writes")
+        sonic_rs::to_string(&document)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the document writes"),
+        sonic_rs::to_string(&previous)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the document writes")
     ]);
     for node in written
         .as_array_mut()
@@ -774,7 +778,7 @@ fn drop_instance_types(node: &mut Value) {
         }
         for instance in member.as_array_mut().into_iter().flatten() {
             if let Some(members) = instance.as_object_mut() {
-                members.remove("@type");
+                members.remove(&"@type");
                 drop_instance_types(instance);
             }
         }

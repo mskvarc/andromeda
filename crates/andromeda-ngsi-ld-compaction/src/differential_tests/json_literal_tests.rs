@@ -33,7 +33,7 @@ use crate::{
 };
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The compact entity the walk reads `entity` back as, written under
 /// `written_under` and read under `read_under`.
@@ -43,7 +43,9 @@ async fn walked(engine: &JsonLdEngine, entity: Value, written_under: ContextSpec
     let compactor = engine.compactor(read_under);
     let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
     let walked = walk_entity(&terms, &state, None, SysAttrsInclusion::Strip).expect("the walk decides the entity");
-    serde_json::to_value(&walked).expect("the compact entity renders")
+    sonic_rs::to_string(&walked)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the compact entity renders")
 }
 
 /// An entity holding one Property `p` whose value is `value`.
@@ -55,7 +57,7 @@ fn holding(value: &Value) -> Value {
 async fn a_member_under_a_json_term_without_a_container_reads_back_as_written_from_the_walk() {
     let engine = offline_engine();
     let context = body_context(&settings_term());
-    for literal in array_literals().into_iter().chain(other_literals()).chain([Value::Null]) {
+    for literal in array_literals().into_iter().chain(other_literals()).chain([Value::new()]) {
         let value = json!({"settings": literal});
         let read = walked(&engine, holding(&value), context.clone(), &context).await;
         pretty_assertions::assert_eq!(read["p"]["value"], value, "{literal}");
@@ -132,7 +134,9 @@ async fn every_json_literal_array_reads_back_as_written_through_the_processor() 
             "{name} leaves the entity to the processor"
         );
         let compacted = EntityCompactor::new(&compactor).entity(&state, &read).await.expect("the entity compacts");
-        let compacted = serde_json::to_value(&compacted).expect("the compact entity renders");
+        let compacted = sonic_rs::to_string(&compacted)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the compact entity renders");
         for (attribute, literal) in [
             ("ticketsEmpty", json!([])),
             ("ticketsOne", json!([{"code": "a"}])),
@@ -222,7 +226,9 @@ async fn a_json_term_with_its_own_index_container_or_nest_writes_the_literal_as_
                 "{name} leaves the entity to the processor"
             );
             let compacted = EntityCompactor::new(&compactor).entity(&state, &read).await.expect("the entity compacts");
-            let compacted = serde_json::to_value(&compacted).expect("the compact entity renders");
+            let compacted = sonic_rs::to_string(&compacted)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the compact entity renders");
             pretty_assertions::assert_eq!(compacted["p"]["value"], expected, "{name}, {literal}");
         }
     }

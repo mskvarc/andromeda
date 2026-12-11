@@ -2,7 +2,7 @@
 //! member by member.
 
 use andromeda_test_suite::namespace::Namespace;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The Vehicle `urn:ngsi-ld:Vehicle:<ns>-<n>` holding only the `speed` of 56 from the Speedometer in the dataset
 /// `urn:ngsi-ld:Property:<ns>-speedometerA4567-speed2`, with no `@context`.

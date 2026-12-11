@@ -176,7 +176,7 @@ pub fn configuration_descriptor() -> Result<ConfigurationDescriptor, ReferenceEr
 /// Returns a [`ReferenceError`] when the configuration cannot be listed or
 /// the descriptor cannot be written.
 pub fn configuration_descriptor_text() -> Result<String, ReferenceError> {
-    let mut text = serde_json::to_string_pretty(&configuration_descriptor()?)?;
+    let mut text = sonic_rs::to_string_pretty(&configuration_descriptor()?)?;
     text.push('\n');
     Ok(text)
 }

@@ -1,14 +1,20 @@
-//! Exact-number handling for JSON read with `serde_json`'s arbitrary-precision reader.
+//! Reading and checking untyped JSON text with every number's spelling kept.
 
 mod admission_walk;
+pub mod json_error_text;
 pub mod json_pointer;
-pub mod reader_private_members;
+pub mod json_text;
+pub mod json_tokens;
+pub mod reader_tokens;
 pub mod text_admission;
 pub mod text_observer;
 pub mod value_census;
 
-/// The deepest container nesting `serde_json`'s reader accepts in one text:
-/// its recursion budget of 128 is spent on entering each container, and
-/// refused at zero. Every request body and every stored document is read with
-/// that reader and that budget.
-pub const READER_NESTING_LIMIT: usize = 127;
+/// The deepest container nesting the broker admits in one JSON text: 127
+/// nested arrays and objects are read, the 128th is refused where it opens.
+///
+/// The limit is the broker's own policy, held by every walk over a text a
+/// client sends (the admission of a request body, the census of its values,
+/// the admission of a JSON literal), so a text it admits can be decoded,
+/// stored and written back by every reader of it.
+pub const JSON_NESTING_LIMIT: usize = 127;

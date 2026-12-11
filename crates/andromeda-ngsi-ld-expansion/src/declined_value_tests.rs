@@ -15,7 +15,7 @@ use crate::{
     typed_expander::TypedExpander,
     typed_expansion::TypedExpansion,
 };
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
     attribute::{member_reading::MemberReading, merge_member::MergeMember},
@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::{compact_node::produced_node::ProducedNode, payload_budget::PayloadBudgetExceeded};
-use serde_json::{Map, Value, json, value::RawValue};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Object, Value, json};
 use std::{fmt::Debug, num::NonZeroUsize};
 
 /// A limit of `values` values.
@@ -34,27 +34,25 @@ fn limit(values: usize) -> JsonValueLimit {
 /// A body context defining each of `terms` as a term whose scoped context does
 /// not propagate, which the walk declines wherever the term is written.
 fn declining_context(terms: &[&str]) -> Value {
-    let definitions: Map<String, Value> = terms
-        .iter()
-        .map(|term| {
-            let iri = if term.contains("://") {
-                (*term).to_owned()
-            } else {
-                format!("https://example.org/declined/{term}")
-            };
-            ((*term).to_owned(), json!({"@id": iri, "@context": {"@propagate": false}}))
-        })
-        .collect();
-    Value::Array(vec![Value::Object(definitions)])
+    let mut definitions = Object::new();
+    for term in terms {
+        let iri = if term.contains("://") {
+            (*term).to_owned()
+        } else {
+            format!("https://example.org/declined/{term}")
+        };
+        definitions.insert(term, json!({"@id": iri, "@context": {"@propagate": false}}));
+    }
+    Value::from(vec![Value::from(definitions)])
 }
 
 /// An entity carrying `members` beside its identifier and type, under a
 /// context declining each member's term.
 fn entity(members: &Value) -> Value {
     let members = members.as_object().expect("members");
-    let terms: Vec<&str> = members.keys().map(String::as_str).collect();
+    let terms: Vec<&str> = members.iter().map(|(key, _)| key).collect();
     let mut body = json!({"id": "urn:ngsi-ld:Car:1", "type": "Car", "@context": declining_context(&terms)});
-    body.as_object_mut().expect("an object").extend(members.clone());
+    body.as_object_mut().expect("an object").extend(members);
     body
 }
 
@@ -71,7 +69,7 @@ async fn expand_entity(body: Value, values: Option<usize>) -> Result<(), Expansi
     let (body, spec) = admitted(body);
     let engine = engine();
     let context = engine.expansion_context(&spec).await.expect("the declining context processes");
-    let entity: Entity = serde_json::from_value(body).expect("a typed entity");
+    let entity: Entity = sonic_rs::from_value(&body).expect("a typed entity");
     let expansion = EntityExpansion::from_context(&engine, context);
     let expansion = values.map_or(expansion.clone(), |values| expansion.bounded_by(limit(values)));
     expansion.entity(&entity, Normalization::Entity).await.map(|_document| ())
@@ -87,7 +85,7 @@ async fn assert_counts(body: &Value, values: usize) {
 async fn the_walk_declines_an_attribute_whose_scoped_context_does_not_propagate() {
     let (body, spec) = admitted(entity(&json!({"speed": {"type": "Property", "value": 1}})));
     let context = engine().expansion_context(&spec).await.expect("the context processes");
-    let entity: Entity = serde_json::from_value(body).expect("a typed entity");
+    let entity: Entity = sonic_rs::from_value(&body).expect("a typed entity");
     let walked = TypedExpander::new(&context)
         .bounded_by(limit(1))
         .entity(&entity, Normalization::Entity)
@@ -173,7 +171,7 @@ async fn a_declined_merge_fragment_counts_its_values() {
     let (body, spec) = admitted(body);
     let engine = engine();
     let context = engine.expansion_context(&spec).await.expect("the context processes");
-    let patch: EntityPatch<MergeMember> = serde_json::from_value(body).expect("a typed fragment");
+    let patch: EntityPatch<MergeMember> = sonic_rs::from_value(&body).expect("a typed fragment");
     let expansion = EntityExpansion::from_context(&engine, context);
     expansion
         .clone()
@@ -190,8 +188,8 @@ async fn a_declined_attribute_fragment_counts_its_values() {
     let (_, spec) = admitted(json!({"@context": declining_context(&[name])}));
     let engine = engine();
     let context = engine.expansion_context(&spec).await.expect("the context processes");
-    let written = RawValue::from_string(json!({"type": "Property", "value": [1, 2, 3]}).to_string()).expect("a JSON text");
-    let member = MergeMember::from_fragment_node("speed", ProducedNode::new(JsonPiece::new(&written))).expect("a typed fragment");
+    let written = RawJson::validated(json!({"type": "Property", "value": [1, 2, 3]}).to_string()).expect("a JSON text");
+    let member = MergeMember::from_fragment_node("speed", ProducedNode::new(written.piece())).expect("a typed fragment");
     let attribute: AttributeName = name.parse().expect("an attribute name");
     let expansion = EntityExpansion::from_context(&engine, context);
     expansion
@@ -205,9 +203,9 @@ async fn a_declined_attribute_fragment_counts_its_values() {
 
 #[test]
 fn the_scope_of_a_fragment_counts_each_path_and_its_deletion_once() {
-    let scopes: EntityPatch<MergeMember> = serde_json::from_value(json!({"scope": ["/a", "/b", "/c"]})).expect("a typed fragment");
+    let scopes: EntityPatch<MergeMember> = sonic_rs::from_value(&json!({"scope": ["/a", "/b", "/c"]})).expect("a typed fragment");
     ModelCensus::new(limit(3)).entity_patch(&scopes).expect("three scopes within three");
     assert_refused(ModelCensus::new(limit(2)).entity_patch(&scopes), 2);
-    let deleted: EntityPatch<MergeMember> = serde_json::from_value(json!({"scope": "urn:ngsi-ld:null"})).expect("a typed fragment");
+    let deleted: EntityPatch<MergeMember> = sonic_rs::from_value(&json!({"scope": "urn:ngsi-ld:null"})).expect("a typed fragment");
     ModelCensus::new(limit(1)).entity_patch(&deleted).expect("a deletion counts once");
 }

@@ -82,7 +82,7 @@ mod tests {
         query_error::QueryError,
     };
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn context() -> ContextSpec {
         ContextSpec::from_body(

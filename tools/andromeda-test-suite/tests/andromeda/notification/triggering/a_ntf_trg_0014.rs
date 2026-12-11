@@ -13,7 +13,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::model::{Entity, Input};
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// A `q` pattern and the numbers of the subjects it selects.
 struct Pattern {
@@ -527,7 +527,14 @@ async fn a_ntf_trg_0014_every_pattern_of_a_corpus_notifies_the_subjects_the_same
         expect_that!(notified, len(eq(expected.len())));
         let mut notified_ids = notified
             .iter()
-            .map(|notification| Ok(notification.json()?.pointer("/data/0/id").and_then(Value::as_str).or_fail()?.to_owned()))
+            .map(|notification| {
+                Ok(notification
+                    .json()?
+                    .pointer(&sonic_rs::pointer!["data", 0, "id"])
+                    .and_then(Value::as_str)
+                    .or_fail()?
+                    .to_owned())
+            })
             .collect::<Result<Vec<String>>>()?;
         notified_ids.sort();
         expect_that!(notified_ids, eq(&expected));

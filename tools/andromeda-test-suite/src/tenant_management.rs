@@ -68,7 +68,7 @@ pub enum TenantManagementError {
     Resource(#[from] TenantResourceError),
     /// The body setting `isActive` could not be written.
     #[error("the tenant patch could not be written")]
-    Patch(#[source] serde_json::Error),
+    Patch(#[source] sonic_rs::Error),
     /// A read reported no status.
     #[error("the resource of tenant {0} reports no status")]
     NoStatus(Tenant),
@@ -143,7 +143,7 @@ pub async fn set_activity(
 ///
 /// Returns [`TenantManagementError`] when the request cannot be written.
 pub fn activity_request(client: &BrokerClient, tenant: &Tenant, activity: Activity) -> Result<UncheckedRequest, TenantManagementError> {
-    let body = serde_json::to_vec(&ActivityPatch {
+    let body = sonic_rs::to_vec(&ActivityPatch {
         is_active: activity == Activity::Active,
     })
     .map_err(TenantManagementError::Patch)?;

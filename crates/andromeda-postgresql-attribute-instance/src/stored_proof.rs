@@ -14,10 +14,10 @@ use andromeda_ngsi_ld_lexicon::{
     time::{date_time::NgsiLdDateTime, spelled_date_time::SpelledDateTime},
     uri::Uri,
 };
+use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_stored_values::entity_type_name_key::EntityTypeNameKey;
 use chrono::{DateTime, Utc};
-use serde_json::value::RawValue;
-use sqlx::{Type, types::Json};
+use sqlx::Type;
 
 /// The seals and proof of one data-integrity seal.
 #[derive(Debug, PartialEq)]
@@ -63,7 +63,7 @@ pub struct DataIntegrityProofRecord {
     /// `proof_value`, as written.
     pub proof_value: Option<String>,
     /// `further_members`, the proof's `@id` and further members.
-    pub further_members: Option<Json<Box<RawValue>>>,
+    pub further_members: Option<RawJsonColumn>,
 }
 
 /// The seal fields of one `sub_attribute` element, in the composite's
@@ -125,7 +125,7 @@ impl From<StoredProof> for ProofFields {
                 proof_purpose: Some(proof.proof_purpose.as_str().to_owned()),
                 verification_method: Some(proof.verification_method.as_str().to_owned()),
                 proof_value: Some(proof.proof_value.as_str().to_owned()),
-                further_members: proof.members.map(StoredJson::into_json),
+                further_members: proof.members.map(StoredJson::into_column),
             }),
         }
     }

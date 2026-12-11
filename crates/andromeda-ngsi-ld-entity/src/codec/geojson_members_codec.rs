@@ -148,7 +148,7 @@ impl ExpandedGeoJsonMembers {
     /// the NGSI-LD Null anywhere.
     pub fn from_stored(attribute: &AttributeName, json: &str) -> Result<Option<ExpandedGeoJsonMembers>, EntityRefusal> {
         let context = DecodeContext::default();
-        let mut deserializer = serde_json::Deserializer::from_str(json);
+        let mut deserializer = sonic_rs::Deserializer::from_str(json);
         MembersSeed { context: &context, attribute }
             .deserialize(&mut deserializer)
             .map_err(|error| context.into_refusal(&error))
@@ -217,7 +217,7 @@ mod tests {
     fn stored_members_round_trip() {
         let stored = r#"{"https://purl.org/geojson/vocab#bbox":[{"@list":[{"@value":1},{"@value":2},{"@value":3},{"@value":4}]}],"https://ex.org/plotName":[{"@value":"plot 7"}]}"#;
         let members = ExpandedGeoJsonMembers::from_stored(&attribute(), stored).expect("readable").expect("members");
-        pretty_assertions::assert_eq!(serde_json::to_string(&members).expect("writable"), stored);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&members).expect("writable"), stored);
     }
 
     /// An empty object is no member at all.

@@ -12,7 +12,7 @@ use ngsi_ld::{
     http::headers::Accept,
     query::{q, temporal_query},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query the temporal evolution of entities matching the given NGSI-LD query
 /// Clause: 5.7.4

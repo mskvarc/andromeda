@@ -256,15 +256,15 @@ mod tests {
     #[test]
     fn a_scope_path_round_trips_through_its_wire_form() {
         let path = "/Madrid/Gardens".parse::<ScopePath>().expect("a valid scope path");
-        let encoded = serde_json::to_string(&path).expect("a scope path serialises");
+        let encoded = sonic_rs::to_string(&path).expect("a scope path serialises");
         pretty_assertions::assert_eq!(encoded, "\"/Madrid/Gardens\"");
-        pretty_assertions::assert_eq!(serde_json::from_str::<ScopePath>(&encoded).expect("a scope path deserialises"), path);
+        pretty_assertions::assert_eq!(sonic_rs::from_str::<ScopePath>(&encoded).expect("a scope path deserialises"), path);
     }
 
     #[test]
     fn the_wire_form_refuses_a_value_that_is_not_a_scope_path() {
-        assert!(serde_json::from_str::<ScopePath>("\"urn:ngsi-ld:null\"").is_err());
-        assert!(serde_json::from_str::<ScopePath>("\"//invalid\"").is_err());
+        assert!(sonic_rs::from_str::<ScopePath>("\"urn:ngsi-ld:null\"").is_err());
+        assert!(sonic_rs::from_str::<ScopePath>("\"//invalid\"").is_err());
     }
 
     /// Clause 4.18 `[%x2F] ScopeLevel *(%x2F ScopeLevel)`: one optional leading
@@ -284,7 +284,7 @@ mod tests {
     fn a_bare_scope_keeps_its_spelling() {
         let path = "Madrid".parse::<ScopePath>().expect("a valid scope path");
         pretty_assertions::assert_eq!(path.as_str(), "Madrid");
-        pretty_assertions::assert_eq!(serde_json::to_string(&path).expect("a scope path serialises"), "\"Madrid\"");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&path).expect("a scope path serialises"), "\"Madrid\"");
     }
 
     /// The two spellings are distinct values that name one place.

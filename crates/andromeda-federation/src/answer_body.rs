@@ -11,7 +11,7 @@ pub enum AnswerBody {
     /// No body, or one that is not JSON.
     Absent,
     /// A JSON body, as the source wrote it.
-    Text(Arc<[u8]>),
+    Text(Arc<str>),
     /// The clause 5.2.18 `UpdateResult` of a 207, its names Fully Qualified.
     UpdateResult(UpdateResult),
     /// The problem detail a batch answer reported for one entity (clause
@@ -24,7 +24,7 @@ impl AnswerBody {
     #[must_use]
     pub fn decoded<T: DeserializeOwned>(&self) -> Option<T> {
         match self {
-            AnswerBody::Text(text) => serde_json::from_slice(text).ok(),
+            AnswerBody::Text(text) => sonic_rs::from_str(text).ok(),
             AnswerBody::Absent | AnswerBody::UpdateResult(_) | AnswerBody::Problem(_) => None,
         }
     }
@@ -35,7 +35,7 @@ impl AnswerBody {
     pub fn problem(&self) -> Option<BatchProblemDetail> {
         match self {
             AnswerBody::Problem(problem) => Some(problem.clone()),
-            AnswerBody::Text(text) => BatchProblemDetail::from_answer(text),
+            AnswerBody::Text(text) => BatchProblemDetail::from_answer(text.as_bytes()),
             AnswerBody::Absent | AnswerBody::UpdateResult(_) => None,
         }
     }
@@ -49,7 +49,7 @@ mod tests {
 
     #[test]
     fn a_text_body_decodes_as_the_resource_it_is() {
-        let body = AnswerBody::Text(Arc::from(br#"{"success":["urn:ngsi-ld:Vehicle:1"],"errors":[]}"#.as_slice()));
+        let body = AnswerBody::Text(Arc::from(r#"{"success":["urn:ngsi-ld:Vehicle:1"],"errors":[]}"#));
         let result: BatchOperationResult = body.decoded().expect("a batch result");
         pretty_assertions::assert_eq!(result.success.len(), 1);
         assert!(AnswerBody::Absent.decoded::<BatchOperationResult>().is_none());
@@ -59,7 +59,7 @@ mod tests {
     /// when its document names no `type`.
     #[test]
     fn a_text_body_naming_only_a_detail_is_the_problem_the_source_reported() {
-        let body = AnswerBody::Text(Arc::from(br#"{"detail":"no access"}"#.as_slice()));
+        let body = AnswerBody::Text(Arc::from(r#"{"detail":"no access"}"#));
         pretty_assertions::assert_eq!(body.problem().map(|problem| problem.detail.to_string()), Some("no access".to_owned()));
         assert!(AnswerBody::Absent.problem().is_none());
     }

@@ -1,20 +1,13 @@
 //! Admitting a request's JSON text before anything is built from it: no number
 //! outside the supported range, no string or member name the broker cannot
-//! hold, no reserved reader-token member name, no repeated member name, and no
+//! hold, no repeated member name, no nesting past the broker's limit, and no
 //! more values than the request may hold.
 //!
 //! A request decoded straight from its text into a domain type has no tree to
 //! walk, and many of its numbers (the ordinates of a geometry, a typed
-//! member) never become a JSON number again. One walk drives `serde_json`'s
-//! streaming reader through every value of the text and refuses the first
-//! number [`JsonNumber`](crate::JsonNumber) cannot hold, at its RFC 6901
-//! location.
-//!
-//! A member named with the prefix `serde_json`'s reader reserves for its own
-//! number and raw-value tokens is refused as well, wherever it is not the
-//! reader's own spelling of a number: a tree holding such a member reads back
-//! as a different value once its members are reordered, as a stored document's
-//! are.
+//! member) never become a JSON number again. One walk reads the text token by
+//! token and refuses the first number [`JsonNumber`](crate::JsonNumber) cannot
+//! hold, at its RFC 6901 location.
 //!
 //! A string or a member name holding a character the broker cannot hold
 //! ([`held_text`](crate::held_text)) is refused at its location too. Every
@@ -28,6 +21,11 @@
 //! The names are already read by this walk, so a request text is checked for
 //! repeats in the pass that checks its numbers, and no reader of it can
 //! disagree with another about which value a repeated name carries.
+//!
+//! A text nesting more than
+//! [`JSON_NESTING_LIMIT`](crate::json_value::JSON_NESTING_LIMIT) containers is
+//! refused for its syntax where the container past the limit opens, so every
+//! reader of an admitted text can decode, store and write it back.
 //!
 //! A request held to a value limit has its values counted in the same pass,
 //! as the [value census](crate::json_value::value_census) counts them, and the
@@ -44,6 +42,7 @@ use crate::{
     held_text::UnholdableCharacter,
     json_value::{
         admission_walk::walk_text,
+        json_error_text::JsonErrorText,
         json_pointer::JsonPointer,
         text_observer::TextObserver,
         value_census::{JsonValueLimit, ValueLimitExceeded, ValueTally},
@@ -80,13 +79,6 @@ pub enum JsonTextRefusal {
         #[source]
         source: UnholdableCharacter,
     },
-    /// The text names a member with the prefix the reader reserves for its own
-    /// number and raw-value tokens, at this location.
-    #[error("the member at {path} is named with the prefix the JSON reader reserves for its own tokens")]
-    ReservedMemberName {
-        /// JSON Pointer locating the member.
-        path: JsonPointer,
-    },
     /// An object names one member twice; the location is the repeated member,
     /// the second of the two.
     #[error("the member at {path} is named twice in its object, and IETF RFC 8259 section 4 asks the member names of an object to be unique")]
@@ -94,10 +86,10 @@ pub enum JsonTextRefusal {
         /// JSON Pointer locating the repeated member.
         path: JsonPointer,
     },
-    /// The text is not one well-formed JSON value as `serde_json`'s reader
-    /// reads it.
-    #[error(transparent)]
-    Syntax(#[from] serde_json::Error),
+    /// The text is not one well-formed JSON value, or nests more containers
+    /// than the broker admits.
+    #[error("{}", JsonErrorText::new(.0))]
+    Syntax(#[from] sonic_rs::Error),
 }
 
 /// Where in a JSON text a refused string stands.
@@ -124,19 +116,18 @@ pub enum LimitedTextRefusal {
 }
 
 /// Admit a JSON text: refuse one holding a number outside the supported range,
-/// a string or member name the broker cannot hold, a member named with the
-/// reader's reserved prefix, or an object that names one member twice.
+/// a string or member name the broker cannot hold, or an object that names one
+/// member twice.
 ///
 /// # Errors
 ///
-/// Returns [`JsonTextRefusal::Syntax`] for a text the streaming reader
-/// refuses, trailing content included, and otherwise the first refusal in
-/// document order: [`JsonTextRefusal::OutOfRange`] locating a number that lies
-/// outside the supported range, [`JsonTextRefusal::Unholdable`] locating a
-/// string or member name the broker cannot hold,
-/// [`JsonTextRefusal::ReservedMemberName`]
-/// locating a member named with the reader's reserved prefix, or
-/// [`JsonTextRefusal::DuplicateMember`] locating a repeated member.
+/// Returns [`JsonTextRefusal::Syntax`] for a text the token reader refuses,
+/// trailing content and nesting past the broker's limit included, and
+/// otherwise the first refusal in document order:
+/// [`JsonTextRefusal::OutOfRange`] locating a number that lies outside the
+/// supported range, [`JsonTextRefusal::Unholdable`] locating a string or
+/// member name the broker cannot hold, or [`JsonTextRefusal::DuplicateMember`]
+/// locating a repeated member.
 pub fn admit_json_text(text: &[u8]) -> Result<(), JsonTextRefusal> {
     walk_text(text, None, &mut ())
 }
@@ -171,11 +162,12 @@ pub fn admit_json_text_within<'de, O: TextObserver<'de>>(text: &'de [u8], limit:
 #[cfg(test)]
 mod tests {
     use crate::json_value::{
+        JSON_NESTING_LIMIT,
+        reader_tokens::{RAW_NUMBER_TOKEN, RAW_VALUE_TOKEN},
         text_admission::{JsonTextRefusal, LimitedTextRefusal, TextSite, admit_json_text, admit_json_text_within, admit_observed_json_text},
         text_observer::{JsonValueKind, MemberValue, TextLocation, TextObserver},
         value_census::{JsonValueLimit, count_values_within},
     };
-    use serde_json::value::RawValue;
     use std::num::NonZeroUsize;
 
     /// The refusal the text walk gives for `text`, rendered.
@@ -183,12 +175,7 @@ mod tests {
         match admit_json_text(text.as_bytes()) {
             Ok(()) => None,
             Err(JsonTextRefusal::OutOfRange(refused)) => Some(refused.to_string()),
-            Err(
-                refused @ (JsonTextRefusal::Syntax(_)
-                | JsonTextRefusal::Unholdable { .. }
-                | JsonTextRefusal::ReservedMemberName { .. }
-                | JsonTextRefusal::DuplicateMember { .. }),
-            ) => {
+            Err(refused @ (JsonTextRefusal::Syntax(_) | JsonTextRefusal::Unholdable { .. } | JsonTextRefusal::DuplicateMember { .. })) => {
                 panic!("{text}: unexpected refusal {refused}")
             }
         }
@@ -243,9 +230,26 @@ mod tests {
         assert!(matches!(admit_json_text(b"[1] x"), Err(JsonTextRefusal::Syntax(_))));
     }
 
+    /// A number no double holds is admitted by its exact value.
     #[test]
-    fn an_object_whose_first_member_is_named_like_a_number_token_is_read_as_one() {
-        assert!(admit_json_text(br#"{"v":{"$serde_json::private::Number":"5"}}"#).is_ok());
+    fn a_number_past_a_double_is_admitted_by_its_exact_value() {
+        for text in ["1e400", "[-1e400,123456789012345678901234567890]", r#"{"n":-0}"#] {
+            assert!(admit_json_text(text.as_bytes()).is_ok(), "{text}");
+        }
+    }
+
+    /// The deepest nesting the broker admits passes; one container more is a
+    /// syntax error.
+    #[test]
+    fn nesting_past_the_broker_limit_is_a_syntax_error() {
+        let nested = |depth: usize| format!("{}{}", r#"{"a":["#.repeat(depth / 2), "]}".repeat(depth / 2));
+        assert!(admit_json_text(nested(JSON_NESTING_LIMIT - 1).as_bytes()).is_ok());
+        let arrays = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        assert!(admit_json_text(arrays(JSON_NESTING_LIMIT).as_bytes()).is_ok());
+        assert!(matches!(
+            admit_json_text(arrays(JSON_NESTING_LIMIT + 1).as_bytes()),
+            Err(JsonTextRefusal::Syntax(_))
+        ));
     }
 
     /// The location of the repeated member of `text`, when it has one.
@@ -280,6 +284,21 @@ mod tests {
         ] {
             pretty_assertions::assert_eq!(repeated_member(text).as_deref(), Some(location), "{text}");
         }
+    }
+
+    /// An object of many members is checked for repeats as a small one is,
+    /// whatever its nested objects name.
+    #[test]
+    fn a_member_repeated_in_an_object_of_many_members_is_refused_where_it_is_repeated() {
+        let members: Vec<String> = (0..12).map(|index| format!(r#""m{index}":{{"m{index}":1,"x":[{{"m0":2}}]}}"#)).collect();
+        let distinct = format!("{{{}}}", members.join(","));
+        assert!(repeated_member(&distinct).is_none(), "{distinct}");
+        for (repeat, location) in [("m3", "/m3"), ("m11", "/m11"), ("m0", "/m0")] {
+            let text = format!(r#"{{{},"{repeat}":true}}"#, members.join(","));
+            pretty_assertions::assert_eq!(repeated_member(&text).as_deref(), Some(location), "{text}");
+        }
+        let inner = format!(r#"{{"o":{{{},"m5":0}},"m5":1}}"#, members.join(","));
+        pretty_assertions::assert_eq!(repeated_member(&inner).as_deref(), Some("/o/m5"));
     }
 
     /// A name spelled with an escape is the same name as its plain spelling.
@@ -322,17 +341,13 @@ mod tests {
         ));
     }
 
-    /// A member named with the reader's reserved prefix anywhere but in its
-    /// own spelling of a number is refused at its location.
+    /// A member named like a token the JSON reader reserves for text it
+    /// carries as written is an ordinary member, wherever it stands.
     #[test]
-    fn a_member_named_with_the_readers_reserved_prefix_is_refused_where_it_stands() {
-        for (text, location) in [
-            (r#"{"v":{"b":1,"$serde_json::private::Number":"5"}}"#, "/v/$serde_json::private::Number"),
-            (r#"[{"$serde_json::private::RawValue":"[1]"}]"#, "/0/$serde_json::private::RawValue"),
-        ] {
-            match admit_json_text(text.as_bytes()) {
-                Err(JsonTextRefusal::ReservedMemberName { path }) => pretty_assertions::assert_eq!(path.to_string(), location, "{text}"),
-                other => panic!("{text}: expected a reserved member name, got {other:?}"),
+    fn a_member_named_like_a_reader_token_is_an_ordinary_member() {
+        for token in [RAW_NUMBER_TOKEN, RAW_VALUE_TOKEN] {
+            for text in [format!(r#"{{"v":{{"b":1,"{token}":"5"}}}}"#), format!(r#"[{{"{token}":"[1]"}}]"#)] {
+                assert!(admit_json_text(text.as_bytes()).is_ok(), "{text}");
             }
         }
     }
@@ -379,6 +394,15 @@ mod tests {
         }
     }
 
+    /// A request text that is not UTF-8 is refused for its syntax, wherever
+    /// the bytes stand.
+    #[test]
+    fn a_text_that_is_not_utf8_is_a_syntax_error() {
+        for bytes in [&b"{\"a\":\"\xff\"}"[..], b"{\"\xff\":1}", b"[\"x\xc3\"]"] {
+            assert!(matches!(admit_json_text(bytes), Err(JsonTextRefusal::Syntax(_))), "{bytes:?}");
+        }
+    }
+
     /// The refusal names the location and the character.
     #[test]
     fn the_unholdable_refusal_names_the_location_and_the_character() {
@@ -409,7 +433,7 @@ mod tests {
     fn the_walk_counts_every_value_as_the_census_does() {
         for text in [
             r#"{"id":"urn:ngsi-ld:T:1","n":{"type":"Property","value":[1,2.5,null,true,"x",{"a":[]}]}}"#,
-            r#"[0.1,1e-400,7,{"$serde_json::private::Number":"5"}]"#,
+            r#"[0.1,1e-400,7,1e400,{"a":"5"}]"#,
             r#"{"@context":["https://example.org/a",{"b":"https://example.org/b"}],"c":{}}"#,
             "42",
         ] {
@@ -458,8 +482,8 @@ mod tests {
             }
         }
 
-        fn captured(&mut self, object: TextLocation<'_, 'de>, name: &str, value: &'de RawValue) {
-            self.lines.push(format!("captured {} {name} {}", object.pointer(), value.get()));
+        fn captured(&mut self, object: TextLocation<'_, 'de>, name: &str, written: &'de str) {
+            self.lines.push(format!("captured {} {name} {written}", object.pointer()));
         }
     }
 
@@ -488,26 +512,29 @@ mod tests {
         );
     }
 
-    /// A captured value is handed over as written, then walked: what it holds
+    /// A captured value is walked, then handed over as written: what it holds
     /// is told, counted and admitted as the rest of the text is.
     #[test]
-    fn a_captured_value_is_handed_over_as_written_then_walked() {
+    fn a_captured_value_is_walked_then_handed_over_as_written() {
         let mut told = Told {
-            capture: &["@context"],
+            capture: &["@context", "id"],
             ..Told::default()
         };
-        admit_observed_json_text(br#"{"@context": ["x", {"t": 1}], "n": true}"#, &mut told).expect("an admitted text");
+        admit_observed_json_text(br#"{"@context": ["x", {"t": 1}] , "id" : "urn:a\u0062", "n": true}"#, &mut told).expect("an admitted text");
         pretty_assertions::assert_eq!(
             told.lines,
             [
                 "value / Object",
                 "member / @context",
-                r#"captured / @context ["x", {"t": 1}]"#,
                 "value /@context Array",
                 "value /@context/0 String",
                 "value /@context/1 Object",
                 "member /@context/1 t",
                 "value /@context/1/t Number",
+                r#"captured / @context ["x", {"t": 1}]"#,
+                "member / id",
+                "value /id String",
+                r#"captured / id "urn:a\u0062""#,
                 "member / n",
                 "value /n Boolean",
             ]

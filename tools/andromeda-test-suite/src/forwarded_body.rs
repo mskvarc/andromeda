@@ -10,12 +10,13 @@
 //! as the only attribute of such an entity under the name its request path gives: the matchers then check the
 //! attributes, and the placeholders are never compared.
 
+use indexmap::IndexMap;
 use iri_rs::{Iri, iri};
 use ngsi_ld::{
     model::{DocumentError, Entity, Input, Lossless, Output, evolution::TemporalEntity},
     subscription::{Problem, ReadErrorKind, Subscription, SubscriptionFragment},
 };
-use serde_json::{Map, Value};
+use sonic_rs::{Object, Value};
 use std::str;
 use wiremock::Request;
 
@@ -38,7 +39,7 @@ pub enum ForwardedBodyError {
         expected: JsonShape,
         /// Why the body does not read as that shape.
         #[source]
-        source: serde_json::Error,
+        source: sonic_rs::Error,
     },
     /// The model does not read the entity.
     #[error("the forwarded document is not an entity the model reads: {0}")]
@@ -86,7 +87,7 @@ pub fn entity(request: &Request) -> Result<Entity<Output>, ForwardedBodyError> {
 /// Returns [`ForwardedBodyError`] when the body is not an array of entities the model reads.
 pub fn entities(request: &Request) -> Result<Vec<Entity<Output>>, ForwardedBodyError> {
     let body = text(request)?;
-    let items: Vec<Value> = serde_json::from_str(body).map_err(|source| ForwardedBodyError::Shape {
+    let items: Vec<Value> = sonic_rs::from_str(body).map_err(|source| ForwardedBodyError::Shape {
         expected: JsonShape::Array,
         source,
     })?;
@@ -103,7 +104,7 @@ pub fn entities(request: &Request) -> Result<Vec<Entity<Output>>, ForwardedBodyE
 /// Returns [`ForwardedBodyError`] when the body is not an object of attributes the model reads.
 pub fn fragment(request: &Request) -> Result<Entity<Output>, ForwardedBodyError> {
     let body = text(request)?;
-    let members: Map<String, Value> = serde_json::from_str(body).map_err(|source| ForwardedBodyError::Shape {
+    let members: IndexMap<String, Value> = sonic_rs::from_str(body).map_err(|source| ForwardedBodyError::Shape {
         expected: JsonShape::Object,
         source,
     })?;
@@ -117,11 +118,11 @@ pub fn fragment(request: &Request) -> Result<Entity<Output>, ForwardedBodyError>
 /// Returns [`ForwardedBodyError`] when the body is not one attribute the model reads.
 pub fn attribute(request: &Request, name: &str) -> Result<Entity<Output>, ForwardedBodyError> {
     let body = text(request)?;
-    let member: Map<String, Value> = serde_json::from_str(body).map_err(|source| ForwardedBodyError::Shape {
+    let member: Object = sonic_rs::from_str(body).map_err(|source| ForwardedBodyError::Shape {
         expected: JsonShape::Object,
         source,
     })?;
-    placeholder([(name.to_owned(), Value::Object(member))])
+    placeholder([(name.to_owned(), Value::from(member))])
 }
 
 /// The temporal entity `request` carries.
@@ -140,7 +141,7 @@ pub fn evolution(request: &Request) -> Result<TemporalEntity<Output>, ForwardedB
 /// Returns [`ForwardedBodyError`] when the body is not an object of evolutions the model reads.
 pub fn evolution_fragment(request: &Request) -> Result<TemporalEntity<Output>, ForwardedBodyError> {
     let body = text(request)?;
-    let members: Map<String, Value> = serde_json::from_str(body).map_err(|source| ForwardedBodyError::Shape {
+    let members: IndexMap<String, Value> = sonic_rs::from_str(body).map_err(|source| ForwardedBodyError::Shape {
         expected: JsonShape::Object,
         source,
     })?;
@@ -175,12 +176,13 @@ fn placeholder(attributes: impl IntoIterator<Item = (String, Value)>) -> Result<
 
 /// The text of an object holding the placeholder id and type, then `members`.
 fn wrapped(members: impl IntoIterator<Item = (String, Value)>) -> String {
-    let mut wrapped = Map::from_iter([
-        ("id".to_owned(), Value::from(FRAGMENT_ID.as_str())),
-        ("type".to_owned(), Value::from(FRAGMENT_TYPE)),
-    ]);
-    wrapped.extend(members);
-    Value::Object(wrapped).to_string()
+    let mut wrapped = Object::new();
+    wrapped.insert(&"id", Value::from(FRAGMENT_ID.as_str()));
+    wrapped.insert(&"type", Value::from(FRAGMENT_TYPE));
+    for (name, member) in members {
+        wrapped.insert(&name, member);
+    }
+    Value::from(wrapped).to_string()
 }
 
 #[cfg(test)]

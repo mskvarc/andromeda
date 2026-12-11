@@ -23,7 +23,7 @@ use ngsi_ld::{
         projection::{self, EntityMember},
     },
 };
-use serde_json::json;
+use sonic_rs::json;
 use std::num::NonZeroU32;
 
 /// The pair suffix of the Buildings, Cities and Countries of the cases.

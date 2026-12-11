@@ -13,6 +13,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
+use sonic_rs::JsonValueTrait;
 
 /// Pins: The Notification content shall be JSON-LD when endpoint.accept is set to 'application/ld+json'
 /// Clause: 5.8.6
@@ -43,7 +44,7 @@ async fn e046_14_01_check_that_a_notification_is_sent_as_json_ld() -> Result<()>
     air_quality_updated(&as_list, &building).await?;
     let notification = sink.wait_for(1, 1).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/data/0/@context"), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "@context"]), some(anything()));
 
     let received = sink.received(1).await?;
     let unlinked = received

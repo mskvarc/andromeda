@@ -108,7 +108,7 @@ mod tests {
         test_documents::document_value,
     };
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
     use std::sync::Arc;
 
     fn loader_over(row: &Arc<ReplaceableRow>) -> HttpContextLoader {

@@ -18,6 +18,7 @@ use andromeda_ngsi_ld_lexicon::{
     reference::NgsiLdReferenceError,
     unit_code_resolution::UnitCodeRefusal,
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::ordering::icu_collation::IcuCollation;
 use thiserror::Error;
 
@@ -102,8 +103,8 @@ pub enum TemporalValidationReason {
     Mutation(MutationError),
     /// A compact request document could not be written for the JSON-LD
     /// processor.
-    #[error("the request document cannot be expanded: {0}")]
-    CompactDocument(#[source] serde_json::Error),
+    #[error("the request document cannot be expanded: {}", JsonErrorText::new(.0))]
+    CompactDocument(#[source] sonic_rs::Error),
     /// The submitted content cannot be stored as written (clause 5.5.6).
     #[error(transparent)]
     Refused(#[from] SubmissionRefusal),

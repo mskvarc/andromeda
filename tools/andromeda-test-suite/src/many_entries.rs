@@ -116,18 +116,18 @@ fn entries(count: usize, entry: impl Fn(usize) -> String) -> String {
 mod tests {
     use crate::many_entries::{DECLINING_CONTEXT, ManyEntries};
     use googletest::prelude::*;
-    use serde_json::Value;
+    use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Object, Value};
     use strum::IntoEnumIterator;
 
     #[gtest]
     fn every_member_is_written_as_json() -> Result<()> {
         for member in ManyEntries::iter() {
             let entity = member.entity("urn:ngsi-ld:Probe:1", "Probe", "m", 3);
-            let parsed: Value = serde_json::from_str(&entity)?;
+            let parsed: Value = sonic_rs::from_str(&entity)?;
             expect_that!(parsed.get("id").and_then(Value::as_str), some(eq("urn:ngsi-ld:Probe:1")));
             expect_that!(parsed.get("type").and_then(Value::as_str), some(eq("Probe")));
-            let fragment: Value = serde_json::from_str(&member.fragment("m", 3))?;
-            expect_that!(fragment.as_object().map(serde_json::Map::len), some(eq(1)));
+            let fragment: Value = sonic_rs::from_str(&member.fragment("m", 3))?;
+            expect_that!(fragment.as_object().map(Object::len), some(eq(1)));
         }
         Ok(())
     }
@@ -135,46 +135,60 @@ mod tests {
     #[gtest]
     fn a_declined_entity_writes_the_nest_alias_before_the_member_that_holds_the_entries() -> Result<()> {
         let text = ManyEntries::Numbers.declined_entity("urn:ngsi-ld:Probe:1", "Probe", "m", 3);
-        let entity: Value = serde_json::from_str(&text)?;
-        verify_that!(entity.pointer("/@context/0/nesting").and_then(Value::as_str), some(eq("@nest")))?;
-        verify_that!(entity.pointer("/nestedProbe/value/nesting/level").and_then(Value::as_u64), some(eq(1)))?;
-        verify_that!(entity.pointer("/m/value").and_then(Value::as_array).map(Vec::len), some(eq(3)))?;
+        let entity: Value = sonic_rs::from_str(&text)?;
+        verify_that!(
+            entity.pointer(&sonic_rs::pointer!["@context", 0, "nesting"]).and_then(Value::as_str),
+            some(eq("@nest"))
+        )?;
+        verify_that!(
+            entity
+                .pointer(&sonic_rs::pointer!["nestedProbe", "value", "nesting", "level"])
+                .and_then(Value::as_u64),
+            some(eq(1))
+        )?;
+        verify_that!(
+            entity.pointer(&sonic_rs::pointer!["m", "value"]).and_then(Value::as_array).map(Array::len),
+            some(eq(3))
+        )?;
         verify_that!(text.find(r#""nestedProbe""#) < text.find(r#""m""#), eq(true))?;
         let fragment_text = ManyEntries::Targets.declined_fragment("m", 2);
-        let fragment: Value = serde_json::from_str(&fragment_text)?;
-        verify_that!(fragment.pointer("/m/object").and_then(Value::as_array).map(Vec::len), some(eq(2)))?;
+        let fragment: Value = sonic_rs::from_str(&fragment_text)?;
+        verify_that!(
+            fragment.pointer(&sonic_rs::pointer!["m", "object"]).and_then(Value::as_array).map(Array::len),
+            some(eq(2))
+        )?;
         verify_that!(fragment_text.find(r#""nestedProbe""#) < fragment_text.find(r#""m""#), eq(true))
     }
 
     #[gtest]
     fn the_declining_context_declares_no_scoped_context() -> Result<()> {
-        let context: Value = serde_json::from_str(DECLINING_CONTEXT)?;
-        let definitions = context.pointer("/0").and_then(Value::as_object).or_fail()?;
+        let context: Value = sonic_rs::from_str(DECLINING_CONTEXT)?;
+        let definitions = context.pointer(&sonic_rs::pointer![0]).and_then(Value::as_object).or_fail()?;
         verify_that!(
             definitions
-                .values()
-                .filter_map(Value::as_object)
-                .any(|definition| definition.contains_key("@context")),
+                .iter()
+                .filter_map(|(_, definition)| definition.as_object())
+                .any(|definition| definition.contains_key(&"@context")),
             eq(false)
         )
     }
 
     #[gtest]
     fn a_relationship_holds_the_asked_number_of_targets() -> Result<()> {
-        let attribute: Value = serde_json::from_str(&ManyEntries::Targets.attribute(4).or_fail()?)?;
-        verify_that!(attribute.get("object").and_then(Value::as_array).map(Vec::len), some(eq(4)))
+        let attribute: Value = sonic_rs::from_str(&ManyEntries::Targets.attribute(4).or_fail()?)?;
+        verify_that!(attribute.get("object").and_then(Value::as_array).map(Array::len), some(eq(4)))
     }
 
     #[gtest]
     fn a_language_map_of_tags_holds_one_string_per_tag() -> Result<()> {
-        let attribute: Value = serde_json::from_str(&ManyEntries::Tags.attribute(5).or_fail()?)?;
-        verify_that!(attribute.get("languageMap").and_then(Value::as_object).map(serde_json::Map::len), some(eq(5)))
+        let attribute: Value = sonic_rs::from_str(&ManyEntries::Tags.attribute(5).or_fail()?)?;
+        verify_that!(attribute.get("languageMap").and_then(Value::as_object).map(Object::len), some(eq(5)))
     }
 
     #[gtest]
     fn the_scope_is_no_attribute_and_holds_distinct_paths() -> Result<()> {
         expect_that!(ManyEntries::Scopes.attribute(2), none());
-        let fragment: Value = serde_json::from_str(&ManyEntries::Scopes.fragment("m", 3))?;
+        let fragment: Value = sonic_rs::from_str(&ManyEntries::Scopes.fragment("m", 3))?;
         verify_that!(
             fragment
                 .get("scope")

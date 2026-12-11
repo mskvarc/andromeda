@@ -4,13 +4,13 @@ use crate::{
     container_terms::{ContainerTerms, TermContainer},
     core_term_aliases::CoreTermAliases,
 };
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
+use andromeda_ngsi_ld_number::{JsonNumber, json_value::json_error_text::JsonErrorText};
 use serde::{
     Deserialize,
-    de::{DeserializeOwned, DeserializeSeed, Deserializer},
+    de::{DeserializeOwned, DeserializeSeed, Deserializer, Error as DeserializeError, MapAccess, SeqAccess, Visitor},
 };
-use serde_json::value::RawValue;
-use std::{collections::BTreeMap, marker::PhantomData};
+use std::{collections::BTreeMap, fmt, marker::PhantomData, str::FromStr};
 
 /// The keyword spellings, with `kind` aliasing `type`, `v` aliasing `value`
 /// and `Prop` aliasing the `Property` class.
@@ -36,16 +36,16 @@ fn containers() -> ContainerTerms {
 /// `text` decoded as a `T` through [`aliases`] and no container.
 fn read<T: DeserializeOwned>(text: &str) -> T {
     let aliases = aliases();
-    let mut reader = serde_json::Deserializer::from_str(text);
+    let mut reader = sonic_rs::Deserializer::from_str(text);
     T::deserialize(AliasedDeserializer::new(&mut reader, ContextReading::new(&aliases, &ContainerTerms::none()))).expect("the fixture decodes")
 }
 
 /// `text` decoded as a `T` through [`aliases`] and [`containers`].
-fn read_contained<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
+fn read_contained<T: DeserializeOwned>(text: &str) -> Result<T, sonic_rs::Error> {
     let mut aliases = aliases();
     aliases.alias("kinds", "type");
     let containers = containers();
-    let mut reader = serde_json::Deserializer::from_str(text);
+    let mut reader = sonic_rs::Deserializer::from_str(text);
     T::deserialize(AliasedDeserializer::new(&mut reader, ContextReading::new(&aliases, &containers)))
 }
 
@@ -82,12 +82,25 @@ fn nested_objects_are_renamed_at_every_depth() {
 
 #[derive(Debug, Deserialize)]
 struct Raw {
-    value: Box<RawValue>,
+    value: RawJson,
 }
 
 #[test]
 fn a_raw_value_is_captured_unrenamed() {
-    pretty_assertions::assert_eq!(read::<Raw>(r#"{"v": {"kind": "Prop"}}"#).value.get(), r#"{"kind": "Prop"}"#);
+    pretty_assertions::assert_eq!(read::<Raw>(r#"{"v": {"kind": "Prop"}}"#).value.text(), r#"{"kind": "Prop"}"#);
+}
+
+#[derive(Debug, Deserialize)]
+struct Exact {
+    value: JsonNumber,
+}
+
+#[test]
+fn an_exact_number_is_read_through_the_aliases_as_written() {
+    pretty_assertions::assert_eq!(
+        read::<Exact>(r#"{"v": 123456789012345678901234567890}"#).value,
+        JsonNumber::from_str("123456789012345678901234567890").expect("a number")
+    );
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,10 +118,66 @@ fn a_json_literal_member_keeps_its_aliased_keys() {
 }
 
 /// `text` decoded as a `T` through [`aliases`], or the reader's refusal.
-fn attempt<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
+fn attempt<T: DeserializeOwned>(text: &str) -> Result<T, sonic_rs::Error> {
     let aliases = aliases();
-    let mut reader = serde_json::Deserializer::from_str(text);
+    let mut reader = sonic_rs::Deserializer::from_str(text);
     T::deserialize(AliasedDeserializer::new(&mut reader, ContextReading::new(&aliases, &ContainerTerms::none())))
+}
+
+/// Any JSON value, `null` included, read through every level and dropped,
+/// as a resource reading a value of no type of its own reads it.
+#[derive(Debug)]
+struct AnyValue;
+
+impl<'de> Deserialize<'de> for AnyValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<AnyValue, D::Error> {
+        deserializer.deserialize_any(AnyValueVisitor)
+    }
+}
+
+/// Reads any JSON value.
+struct AnyValueVisitor;
+
+impl<'de> Visitor<'de> for AnyValueVisitor {
+    type Value = AnyValue;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<AnyValue, E> {
+        Ok(AnyValue)
+    }
+
+    fn visit_i64<E: DeserializeError>(self, _value: i64) -> Result<AnyValue, E> {
+        Ok(AnyValue)
+    }
+
+    fn visit_u64<E: DeserializeError>(self, _value: u64) -> Result<AnyValue, E> {
+        Ok(AnyValue)
+    }
+
+    fn visit_f64<E: DeserializeError>(self, _value: f64) -> Result<AnyValue, E> {
+        Ok(AnyValue)
+    }
+
+    fn visit_str<E: DeserializeError>(self, _value: &str) -> Result<AnyValue, E> {
+        Ok(AnyValue)
+    }
+
+    fn visit_unit<E: DeserializeError>(self) -> Result<AnyValue, E> {
+        Ok(AnyValue)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut elements: A) -> Result<AnyValue, A::Error> {
+        while elements.next_element::<AnyValue>()?.is_some() {}
+        Ok(AnyValue)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<AnyValue, A::Error> {
+        while members.next_entry::<String, AnyValue>()?.is_some() {}
+        Ok(AnyValue)
+    }
 }
 
 /// A resource whose one member reads as a unit.
@@ -123,8 +192,11 @@ struct UnitMember {
 #[test]
 fn a_json_null_is_refused_at_every_depth() {
     for text in [r#"{"value": null}"#, r#"{"outer": {"value": null}}"#, r#"{"outer": [1, null]}"#] {
-        let refusal = attempt::<BTreeMap<String, serde_json::Value>>(text).expect_err("a JSON null is no value");
-        assert!(refusal.to_string().starts_with("invalid type: null"), "{text}: {refusal}");
+        let refusal = attempt::<AnyValue>(text).expect_err("a JSON null is no value");
+        assert!(
+            JsonErrorText::without_position(&refusal).to_string().starts_with("invalid type: null"),
+            "{text}: {refusal}"
+        );
     }
     assert!(attempt::<BTreeMap<String, Option<u8>>>(r#"{"value": null}"#).is_err());
     assert!(attempt::<UnitMember>(r#"{"value": null}"#).is_err());
@@ -305,9 +377,9 @@ fn a_captured_typed_member_is_read_through_the_typed_member_reading_of_the_body(
 #[test]
 fn a_captured_typed_member_under_the_keyword_spellings_alone_is_read_as_written() {
     let text = r#"{"geometry": {"@type": "Point", "@id": "urn:x", "tags": ["a"]}}"#;
-    let mut reader = serde_json::Deserializer::from_str(text);
+    let mut reader = sonic_rs::Deserializer::from_str(text);
     let keyword_spellings = CapturedMember::deserialize(AliasedDeserializer::new(&mut reader, ContextReading::keyword_spellings())).expect("the body decodes");
-    let without_context = serde_json::from_str::<CapturedMember>(text).expect("the body decodes");
+    let without_context = sonic_rs::from_str::<CapturedMember>(text).expect("the body decodes");
     let written = vec![("@id", r#""urn:x""#), ("@type", r#""Point""#), ("tags", r#"["a"]"#)];
     pretty_assertions::assert_eq!(captured(&keyword_spellings), written);
     pretty_assertions::assert_eq!(captured(&without_context), written);

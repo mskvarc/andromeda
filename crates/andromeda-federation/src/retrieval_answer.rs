@@ -77,13 +77,13 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use andromeda_ngsi_ld_request::entity::GetEntityParams;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     const REQUESTED: &str = "urn:ngsi-ld:Vehicle:A";
 
     fn registration() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",
@@ -95,7 +95,7 @@ mod tests {
     }
 
     /// What one source answering a retrieval of `REQUESTED` with `body` contributes, settled as `expected`.
-    async fn settled(body: &serde_json::Value, expected: RetrievalShape) -> ForwardedEntities {
+    async fn settled(body: &sonic_rs::Value, expected: RetrievalShape) -> ForwardedEntities {
         let registration = registration();
         let outcome = ForwardGetOutcome::Success(ForwardedResponse {
             body: Arc::from(body.to_string().as_bytes()),
@@ -123,7 +123,7 @@ mod tests {
         answer.warnings.iter().map(NgsiLdWarning::code).collect()
     }
 
-    fn vehicle(id: &str) -> serde_json::Value {
+    fn vehicle(id: &str) -> sonic_rs::Value {
         json!({"id": id, "type": "Vehicle", "speed": {"type": "Property", "value": 1}})
     }
 

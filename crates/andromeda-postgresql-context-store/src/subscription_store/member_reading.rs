@@ -4,7 +4,6 @@
 
 use crate::{
     error::ContextStoreError,
-    json_text::JsonText,
     subscription_store::{mapper::decoded_column, notification_lists::NotificationLists, stored_subscription_error::StoredSubscriptionError},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReferenceError};
@@ -17,6 +16,7 @@ use andromeda_ngsi_ld_query::{
     geo::geo_constraint::GeoConstraint,
     name_stage::{Expanded, Written},
 };
+use andromeda_postgresql_json::json_text::JsonText;
 use andromeda_postgresql_schema::subscriptions::Subscriptions;
 use sea_query::Iden;
 use serde::de::DeserializeOwned;
@@ -40,7 +40,7 @@ pub(super) enum StagedColumn<E> {
 /// Returns `malformed` of the column when the text is no `W` either.
 pub(super) fn decoded_staged_column<E: DeserializeOwned, W: DeserializeOwned>(
     text: JsonText<'_>,
-    malformed: fn(serde_json::Error) -> StoredSubscriptionError,
+    malformed: fn(sonic_rs::Error) -> StoredSubscriptionError,
 ) -> Result<StagedColumn<E>, StoredSubscriptionError> {
     match decoded_column::<E>(text, malformed) {
         Ok(expanded) => Ok(StagedColumn::Read(expanded)),
@@ -122,7 +122,7 @@ impl MemberReading<'_> {
         &mut self,
         row: &PgRow,
         column: Subscriptions,
-        malformed: fn(serde_json::Error) -> StoredSubscriptionError,
+        malformed: fn(sonic_rs::Error) -> StoredSubscriptionError,
         member: UnreadableMember,
     ) -> Result<Option<E>, ContextStoreError> {
         let text: Option<JsonText<'_>> = row.try_get(column.unquoted())?;
@@ -260,12 +260,9 @@ fn decoded_notification(text: JsonText<'_>) -> Result<(NotificationParams, Vec<U
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        json_text::JsonText,
-        subscription_store::{
-            member_reading::{StagedColumn, decoded_notification, decoded_staged_column, spelled_as_written, staged_filter, staged_names},
-            stored_subscription_error::StoredSubscriptionError,
-        },
+    use crate::subscription_store::{
+        member_reading::{StagedColumn, decoded_notification, decoded_staged_column, spelled_as_written, staged_filter, staged_names},
+        stored_subscription_error::StoredSubscriptionError,
     };
     use andromeda_ngsi_ld_lexicon::attribute_iri::AttributeIri;
     use andromeda_ngsi_ld_model::{
@@ -276,25 +273,26 @@ mod tests {
         filter::Filter,
         name_stage::{Expanded, Written},
     };
+    use andromeda_postgresql_json::json_text::JsonText;
 
-    fn entities(text: &[u8]) -> Result<StagedColumn<Vec<EntitySelector<Expanded>>>, StoredSubscriptionError> {
+    fn entities(text: &str) -> Result<StagedColumn<Vec<EntitySelector<Expanded>>>, StoredSubscriptionError> {
         decoded_staged_column::<Vec<EntitySelector<Expanded>>, Vec<EntitySelector<Written>>>(JsonText::new(text), StoredSubscriptionError::Entities)
     }
 
     #[test]
     fn a_selector_naming_an_absolute_iri_type_is_read_expanded() {
-        let read = entities(br#"[{"type": "https://example.com/Vehicle"}]"#).expect("a stored selector");
+        let read = entities(r#"[{"type": "https://example.com/Vehicle"}]"#).expect("a stored selector");
         assert!(matches!(read, StagedColumn::Read(Some(selectors)) if selectors.len() == 1));
     }
 
     #[test]
     fn a_selector_naming_a_bare_term_is_not_expanded_and_fails_no_row() {
-        pretty_assertions::assert_eq!(entities(br#"[{"type": "Vehicle"}]"#).expect("a stored selector"), StagedColumn::NotExpanded);
+        pretty_assertions::assert_eq!(entities(r#"[{"type": "Vehicle"}]"#).expect("a stored selector"), StagedColumn::NotExpanded);
     }
 
     #[test]
     fn a_column_that_is_no_selector_list_fails_the_row() {
-        let refused = entities(br#"[{"type": 5}]"#);
+        let refused = entities(r#"[{"type": 5}]"#);
         assert!(matches!(refused, Err(StoredSubscriptionError::Entities(_))), "{refused:?}");
     }
 
@@ -370,7 +368,7 @@ mod tests {
 
     fn notification(members: &str) -> Result<(NotificationParams, Vec<UnreadableMember>), StoredSubscriptionError> {
         let text = format!("{{{ENDPOINT}, {members}}}");
-        decoded_notification(JsonText::new(text.as_bytes()))
+        decoded_notification(JsonText::new(&text))
     }
 
     #[test]
@@ -415,7 +413,7 @@ mod tests {
 
     #[test]
     fn a_notification_of_the_json_null_literal_is_absent() {
-        let refused = decoded_notification(JsonText::new(b"null"));
+        let refused = decoded_notification(JsonText::new("null"));
         assert!(matches!(refused, Err(StoredSubscriptionError::NotificationAbsent)), "{refused:?}");
     }
 }

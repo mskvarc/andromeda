@@ -15,7 +15,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_query::{name_stage::Written, type_selection::TypeSelection};
-use serde_json::json;
+use sonic_rs::json;
 
 const ENTITY_ID: &str = "urn:ngsi-ld:Vehicle:1";
 const VEHICLE: &str = "https://example.org/Vehicle";
@@ -24,7 +24,7 @@ const BUILDING: &str = "https://example.org/Building";
 /// An exclusive registration of the fixture Vehicle that advertises no write,
 /// so a write it covers is claimed by it without contacting it.
 fn vehicle_registration() -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:csr:vehicle",
         "type": "ContextSourceRegistration",
         "endpoint": "https://peer.example.org",

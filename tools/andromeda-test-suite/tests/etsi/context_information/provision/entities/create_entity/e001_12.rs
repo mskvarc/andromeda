@@ -7,7 +7,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use ngsi_ld::model::{Entity, Input, NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Building `urn:ngsi-ld:Building:<ns>-1` whose `observationSpace` is the point 13.3986, 52.5547.
 fn building_observation_space(namespace: &Namespace) -> Result<Entity<Input>> {

@@ -13,7 +13,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 5] = ["Building", "name", "subCategory", "airQualityLevel", "almostFull"];
@@ -37,13 +37,17 @@ async fn e018_04_01_get_an_entity_in_a_simplified_representation() -> Result<()>
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
+    let key_name = namespace.expanded_term("name")?;
+    let key_sub_category = namespace.expanded_term("subCategory")?;
+    let key_air_quality_level = namespace.expanded_term("airQualityLevel")?;
+    let key_almost_full = namespace.expanded_term("almostFull")?;
     let expected = json!({
         "id": building.id.to_string(),
         "type": namespace.expanded_term("Building")?,
-        namespace.expanded_term("name")?: "Eiffel Tower",
-        namespace.expanded_term("subCategory")?: "tourism",
-        namespace.expanded_term("airQualityLevel")?: 4,
-        namespace.expanded_term("almostFull")?: false,
+        key_name: "Eiffel Tower",
+        key_sub_category: "tourism",
+        key_air_quality_level: 4,
+        key_almost_full: false,
         "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld",
     });
     expect_that!(&body, matches_document(expected).context_rule(ContextRule::AnyCoreContextVersion));

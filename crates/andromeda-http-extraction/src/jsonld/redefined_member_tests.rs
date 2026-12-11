@@ -33,7 +33,7 @@ use axum::{
     http::{Request, Uri, header::CONTENT_TYPE},
 };
 use serde::Deserialize;
-use serde_json::{Deserializer, Value, json};
+use sonic_rs::{Deserializer, JsonContainerTrait, Value, json};
 use std::{
     fmt::Debug,
     num::NonZeroUsize,
@@ -55,7 +55,7 @@ fn core(term: &str) -> String {
 fn written(context: &Value, body: &Value) -> Vec<u8> {
     let mut body = body.clone();
     body["@context"] = context.clone();
-    serde_json::to_vec(&body).expect("a serializable body")
+    sonic_rs::to_vec(&body).expect("a serializable body")
 }
 
 /// The context the `application/ld+json` body `text` carries, admitted by an
@@ -277,7 +277,7 @@ async fn an_entity_map_expiry_under_an_untyped_set_term_reads_as_the_date_time()
 /// The `receiverInfo` entries of a Snapshot, each holding its `value` under a
 /// term typed with a datatype.
 fn receiver_info(entries: usize, value: &str) -> Value {
-    Value::Array((0..entries).map(|index| json!({"key": "k", (value): index.to_string()})).collect())
+    Value::from((0..entries).map(|index| json!({"key": "k", (value): index.to_string()})).collect::<Vec<_>>())
 }
 
 /// Clause 5.2.22 makes the `value` of a `receiverInfo` entry a String: under

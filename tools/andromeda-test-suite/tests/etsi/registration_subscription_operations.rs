@@ -28,7 +28,7 @@ use ngsi_ld::{
     query::{EntitySelector, geoquery},
     subscription::{Activation, Endpoint, NotificationParams, RegistrationSubscription, Subscription, SubscriptionFragment, SubscriptionId},
 };
-use serde_json::Value;
+use sonic_rs::{JsonValueMutTrait, JsonValueTrait, Value};
 use std::future::Future;
 
 /// `Create Context Source Registration Subscription` of `subscription` with `document` as its body, sent by `client`
@@ -126,7 +126,7 @@ pub(crate) const REGISTRATION_SUBSCRIPTION_STATE: [&str; 6] = ["status", "lastFa
 pub(crate) fn without_members(mut body: Value, names: &[&str]) -> Value {
     if let Some(members) = body.as_object_mut() {
         for name in names {
-            members.remove(*name);
+            members.remove(name);
         }
     }
     body
@@ -152,7 +152,7 @@ where
 {
     let recorded = eventually(delivery_deadline(), || async {
         match retrieve().await {
-            Ok(body) if body.pointer("/notification/lastNotification").is_some() => Poll::Ready(body),
+            Ok(body) if body.pointer(&sonic_rs::pointer!["notification", "lastNotification"]).is_some() => Poll::Ready(body),
             Ok(body) => Poll::Pending(body.to_string()),
             Err(error) => Poll::Pending(error.to_string()),
         }

@@ -29,7 +29,6 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
-use serde_json::value::RawValue;
 use std::{borrow::Cow, str::FromStr};
 
 /// What is wrong with an attribute object holding its plural member, before
@@ -100,7 +99,7 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
         structure_budget::spend(pair);
         let within = |error: NodeReadError| error.within_member(plural).within_element(index);
         let text = pair_text(attribute, family, pair).map_err(within)?;
-        let raw = RawValue::from_string(text).map_err(|source| {
+        let written = JsonPiece::read(text.as_bytes()).map_err(|source| {
             within(
                 NodeRefusal::Member {
                     member: RefusedMember::Value(family),
@@ -109,7 +108,7 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
                 .into(),
             )
         })?;
-        out.push(Attribute::from_node(attribute, JsonPiece::new(&raw)).map_err(within)?);
+        out.push(Attribute::from_node(attribute, written).map_err(within)?);
     }
     Ok(())
 }

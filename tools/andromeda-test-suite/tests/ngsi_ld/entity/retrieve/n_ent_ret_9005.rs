@@ -11,7 +11,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{HeaderValue, Method, header::ACCEPT};
 use ngsi_ld::model::Entity;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Retrieve Entity with options=concise of Properties without sub-Attributes holding a number, an object and
 /// an array answers each as its bare value

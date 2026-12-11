@@ -93,12 +93,12 @@ fn is_context_entry(entry: JsonPiece<'_>) -> bool {
 mod tests {
     use crate::context_subtree::{UnusableLocalContext, context_subtree};
     use andromeda_json_literal::JsonLiteral;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The reduction of `supplied`, read back as JSON.
-    fn reduced(supplied: &serde_json::Value) -> Result<serde_json::Value, UnusableLocalContext> {
+    fn reduced(supplied: &sonic_rs::Value) -> Result<sonic_rs::Value, UnusableLocalContext> {
         let supplied = JsonLiteral::admit(&supplied.to_string()).expect("an admissible document");
-        context_subtree(&supplied).map(|reduced| serde_json::from_str(reduced.text()).expect("JSON"))
+        context_subtree(&supplied).map(|reduced| sonic_rs::from_str(reduced.text()).expect("JSON"))
     }
 
     /// Clause 5.13.2.3: "all extra information located outside of the @context

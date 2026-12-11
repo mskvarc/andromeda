@@ -3,21 +3,21 @@ use crate::{
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     temporal::temporal_entity::TemporalEntity,
 };
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 /// The Temporal Evolution a compact document is.
 fn read(document: &Value) -> Result<TemporalEntity, NodeReadError> {
-    let raw = RawValue::from_string(document.to_string()).expect("raw JSON");
-    TemporalEntity::from_node(JsonPiece::new(&raw))
+    let raw = RawJson::validated(document.to_string()).expect("raw JSON");
+    TemporalEntity::from_node(raw.piece())
 }
 
 /// A vehicle holding `members`.
-fn vehicle(members: Value) -> Value {
+fn vehicle(members: &Value) -> Value {
     let mut document = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"});
-    if let (Some(target), Value::Object(members)) = (document.as_object_mut(), members) {
-        target.extend(members);
+    if let (Some(target), Some(members)) = (document.as_object_mut(), members.as_object()) {
+        target.extend(members.iter());
     }
     document
 }
@@ -27,7 +27,7 @@ fn vehicle(members: Value) -> Value {
 #[test]
 fn a_single_instance_attribute_is_held_as_a_list() {
     let entity = read(&vehicle(
-        json!({"speed": {"type": "Property", "value": 50, "observedAt": "2020-01-01T00:00:00Z"}}),
+        &json!({"speed": {"type": "Property", "value": 50, "observedAt": "2020-01-01T00:00:00Z"}}),
     ))
     .expect("an entity");
     let speed = &entity.attrs["speed"];
@@ -39,7 +39,7 @@ fn a_single_instance_attribute_is_held_as_a_list() {
 /// Property instances it is.
 #[test]
 fn the_scope_history_is_read_as_property_instances() {
-    let entity = read(&vehicle(json!({"scope": [
+    let entity = read(&vehicle(&json!({"scope": [
         {"type": "Property", "value": "/a", "observedAt": "2020-01-01T00:00:00Z"},
         {"type": "Property", "value": ["/a", "/b"], "observedAt": "2020-01-02T00:00:00Z"}
     ]})))
@@ -52,7 +52,7 @@ fn the_scope_history_is_read_as_property_instances() {
 /// `deletedAt`, read as the instance it is, for every family.
 #[test]
 fn a_deleted_instance_carries_its_deletion_instant() {
-    let entity = read(&vehicle(json!({
+    let entity = read(&vehicle(&json!({
         "speed": [{"type": "Property", "value": "urn:ngsi-ld:null", "deletedAt": "2020-01-03T00:00:00Z"}],
         "says": [{"type": "LanguageProperty", "languageMap": {"@none": "urn:ngsi-ld:null"}, "deletedAt": "2020-01-03T00:00:00Z"}],
         "owner": [{"type": "Relationship", "object": "urn:ngsi-ld:null", "deletedAt": "2020-01-03T00:00:00Z"}],
@@ -74,7 +74,7 @@ fn a_deleted_instance_carries_its_deletion_instant() {
 /// Clause 4.5.7: the `instanceId` and the system times of an instance are kept.
 #[test]
 fn instance_identifiers_and_system_times_are_kept() {
-    let entity = read(&vehicle(json!({"speed": [{
+    let entity = read(&vehicle(&json!({"speed": [{
         "type": "Property", "value": 1, "observedAt": "2020-01-01T00:00:00Z",
         "instanceId": "urn:ngsi-ld:Instance:1", "createdAt": "2020-01-01T00:00:01Z", "modifiedAt": "2020-01-01T00:00:02Z"
     }]})))
@@ -88,7 +88,7 @@ fn instance_identifiers_and_system_times_are_kept() {
 #[test]
 fn several_instances_share_a_dataset() {
     let instance = |at: &str| json!({"type": "Property", "value": 1, "datasetId": "urn:ngsi-ld:Dataset:a", "observedAt": at});
-    let entity = read(&vehicle(json!({"speed": [
+    let entity = read(&vehicle(&json!({"speed": [
         instance("2020-01-01T00:00:00Z"), instance("2020-01-02T00:00:00Z"), instance("2020-01-03T00:00:00Z")
     ]})))
     .expect("an entity");
@@ -104,14 +104,14 @@ fn several_instances_share_a_dataset() {
 /// An empty array holds no instance and names no family: no attribute.
 #[test]
 fn an_attribute_without_an_instance_is_no_attribute() {
-    let entity = read(&vehicle(json!({"speed": []}))).expect("an entity");
+    let entity = read(&vehicle(&json!({"speed": []}))).expect("an entity");
     assert!(entity.attrs.is_empty());
 }
 
 /// The entity's own system times and context are not attributes.
 #[test]
 fn the_entity_members_are_not_attributes() {
-    let entity = read(&vehicle(json!({
+    let entity = read(&vehicle(&json!({
         "@context": "https://example.org/ctx", "createdAt": "2020-01-01T00:00:00Z", "modifiedAt": "2020-01-02T00:00:00Z"
     })))
     .expect("an entity");
@@ -132,6 +132,6 @@ fn an_entity_without_a_type_is_refused() {
 /// not rendered as a Property with a null value.
 #[test]
 fn an_instance_without_a_family_member_is_refused() {
-    let refused = read(&vehicle(json!({"speed": [{"type": "Property", "observedAt": "2020-01-01T00:00:00Z"}]})));
+    let refused = read(&vehicle(&json!({"speed": [{"type": "Property", "observedAt": "2020-01-01T00:00:00Z"}]})));
     assert!(matches!(refused, Err(NodeReadError::Refused(_))));
 }

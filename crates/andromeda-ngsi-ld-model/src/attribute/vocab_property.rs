@@ -30,12 +30,12 @@ mod tests {
 
     #[test]
     fn vocab_property_round_trip_supports_single_and_many() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "VocabProperty",
             "vocab": ["commercial", "schema:Offer"],
             "previousVocab": "private"
         });
-        let attr: Attribute = serde_json::from_value(json).expect("vocab property");
+        let attr: Attribute = sonic_rs::from_value(&json).expect("vocab property");
         let Attribute::VocabProperty(property) = attr else {
             panic!("expected VocabProperty");
         };
@@ -45,7 +45,7 @@ mod tests {
 
     #[test]
     fn a_hyphenated_vocab_term_decodes_as_a_single_value_and_as_an_array() {
-        let single: Attribute = serde_json::from_value(serde_json::json!({"type": "VocabProperty", "vocab": "non-commercial"})).expect("single vocab");
+        let single: Attribute = sonic_rs::from_value(&sonic_rs::json!({"type": "VocabProperty", "vocab": "non-commercial"})).expect("single vocab");
         let Attribute::VocabProperty(single) = single else {
             panic!("expected VocabProperty");
         };
@@ -54,7 +54,7 @@ mod tests {
         assert!(matches!(single.vocab, ValueMember::Read(OneOrMany::One(_))));
 
         let many: Attribute =
-            serde_json::from_value(serde_json::json!({"type": "VocabProperty", "vocab": ["non-commercial", "commercial"], "previousVocab": "non-commercial"}))
+            sonic_rs::from_value(&sonic_rs::json!({"type": "VocabProperty", "vocab": ["non-commercial", "commercial"], "previousVocab": "non-commercial"}))
                 .expect("array vocab");
         let Attribute::VocabProperty(many) = many else {
             panic!("expected VocabProperty");
@@ -66,6 +66,6 @@ mod tests {
 
     #[test]
     fn a_vocab_value_holding_whitespace_is_refused() {
-        assert!(serde_json::from_value::<Attribute>(serde_json::json!({"type": "VocabProperty", "vocab": "non commercial"})).is_err());
+        assert!(sonic_rs::from_value::<Attribute>(&sonic_rs::json!({"type": "VocabProperty", "vocab": "non commercial"})).is_err());
     }
 }

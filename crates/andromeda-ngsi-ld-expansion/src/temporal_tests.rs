@@ -7,7 +7,7 @@
 use crate::expansion_fixture::{TERMS, engine, temporal};
 use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::json;
 
 const SPEED: &str = "https://example.org/terms#speed";
 

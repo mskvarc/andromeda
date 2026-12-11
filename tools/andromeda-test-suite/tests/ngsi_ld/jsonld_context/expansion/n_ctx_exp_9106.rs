@@ -7,7 +7,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
 };
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Create Entity with the `object` of a Relationship written as `"Building"` under a term for `hasObject` typed
 /// `@vocab`, and the `datasetId` of a Property written as `"x"` under a term for `datasetId` typed `@vocab`, under a

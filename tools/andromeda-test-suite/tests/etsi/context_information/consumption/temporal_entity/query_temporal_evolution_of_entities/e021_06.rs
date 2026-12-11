@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::headers::Accept, query::temporal_query};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query the temporal evolution of entities matching the given identifier(s)
 /// Clause: 5.7.4

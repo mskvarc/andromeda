@@ -12,7 +12,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value};
 
 /// Pins: The Notification shall be sent as JSON
 /// Clause: 5.8.6
@@ -43,8 +43,8 @@ async fn e046_10_01_check_that_the_notification_is_sent_as_json() -> Result<()> 
     air_quality_updated(&as_list, &building).await?;
     let notification = sink.wait_for(1, 1).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/data/0"), some(predicate(Value::is_object)));
-    expect_that!(body.pointer("/data/0/@context"), none());
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0]), some(predicate(Value::is_object)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "@context"]), none());
     // The sink keeps no logged date, so the body identifies the journal entry the wait returned.
     let received = sink.received(1).await?;
     let bodies = received.into_iter().map(|entry| entry.body).collect::<Vec<_>>();

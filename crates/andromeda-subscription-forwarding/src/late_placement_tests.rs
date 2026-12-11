@@ -12,7 +12,7 @@ use crate::reassembly_harness::{
     subscribing_source::{SPEED, SubscribingSource},
 };
 use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueMutTrait, Value, json};
 
 /// The registration of the source the copy is placed at.
 const SOURCE: &str = "urn:ngsi-ld:ContextSourceRegistration:late";
@@ -46,7 +46,7 @@ async fn scene_with(source: &SubscribingSource) -> ReassemblyScene {
 /// `placed` without the identifier minted for it, which differs from one
 /// placement to the next.
 fn without_id(mut placed: Value) -> Value {
-    placed.as_object_mut().expect("a placed subscription is an object").remove("id");
+    placed.as_object_mut().expect("a placed subscription is an object").remove(&"id");
     placed
 }
 

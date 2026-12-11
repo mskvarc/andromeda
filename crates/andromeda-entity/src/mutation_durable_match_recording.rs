@@ -33,18 +33,18 @@ use crate::{
 };
 use andromeda_ngsi_ld_entity::reads::attribute_change::AttributeChangeKind;
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::EntityPatch};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Build an [`EntityPatch`] from a compact fixture payload; short-form terms
 /// expand through the NGSI-LD default `@vocab` under the empty context.
-fn patch<M: MemberReading>(payload: serde_json::Value) -> EntityPatch<M> {
-    serde_json::from_value(payload).expect("the fixture patch is a valid entity patch")
+fn patch<M: MemberReading>(payload: &sonic_rs::Value) -> EntityPatch<M> {
+    sonic_rs::from_value(payload).expect("the fixture patch is a valid entity patch")
 }
 
 #[tokio::test]
 async fn merge_records_an_attribute_updated_match() {
     let (service, recorded) = recording_service().await;
-    let fragment = patch(json!({"category": {"type": "Property", "value": "retail"}}));
+    let fragment = patch(&json!({"category": {"type": "Property", "value": "retail"}}));
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
     service
         .merge(
@@ -65,7 +65,7 @@ async fn merge_records_an_attribute_updated_match() {
 #[tokio::test]
 async fn merge_records_an_attribute_created_match() {
     let (service, recorded) = recording_service().await;
-    let fragment = patch(json!({"name": {"type": "Property", "value": "lobby"}}));
+    let fragment = patch(&json!({"name": {"type": "Property", "value": "lobby"}}));
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
     service
         .merge(
@@ -90,7 +90,7 @@ async fn replace_entity_records_the_replacement_diff() {
     // deletes it and creates `name` (clause 5.6.18): one match carrying both.
     let admitted = admitted_entity::<ReplaceEntity>(
         &service,
-        &patch(json!({"type": "Building", "name": {"type": "Property", "value": "lobby"}})),
+        &patch(&json!({"type": "Building", "name": {"type": "Property", "value": "lobby"}})),
         &core_context(),
     )
     .await;
@@ -112,7 +112,7 @@ async fn replace_entity_records_the_replacement_diff() {
 #[tokio::test]
 async fn every_match_of_one_change_shares_one_snapshot() {
     let observed = probing_recording_service(ProbeAnswer::Answers(DeletionWatchers::Possible), CachedSubscription::BuildingTwice).await;
-    let fragment = patch(json!({"category": {"type": "Property", "value": "retail"}}));
+    let fragment = patch(&json!({"category": {"type": "Property", "value": "retail"}}));
     let admitted = admitted_entity::<MergeEntity>(&observed.service, &fragment, &core_context()).await;
     let context = admitted_context(&observed.service, &core_context()).await;
     observed

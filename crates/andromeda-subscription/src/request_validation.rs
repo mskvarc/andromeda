@@ -284,7 +284,7 @@ mod tests {
         query_error::QueryError,
     };
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The request body `wire` writes, read as the request model reads it.
     fn request(wire: &Value) -> SubscriptionRequest {

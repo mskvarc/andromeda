@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_query::geo::default_location_narrowing::CandidateExtent;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::json;
 use std::sync::Arc;
 
 /// The vehicles `fleet-<from>` to `fleet-<to - 1>`, each 0.00001 degrees of
@@ -31,7 +31,7 @@ fn fleet(from: usize, to: usize) -> Vec<Entity> {
     (from..to)
         .map(|n| {
             let longitude = 0.00001 * f64::from(u32::try_from(n).expect("a small fleet"));
-            serde_json::from_value(vehicle_at(&format!("urn:ngsi-ld:Vehicle:fleet-{n}"), longitude)).expect("a valid entity")
+            sonic_rs::from_value(&vehicle_at(&format!("urn:ngsi-ld:Vehicle:fleet-{n}"), longitude)).expect("a valid entity")
         })
         .collect()
 }
@@ -40,7 +40,7 @@ fn fleet(from: usize, to: usize) -> Vec<Entity> {
 /// of the origin, each right after its `fleet-<n>` in identifier order.
 fn far_fleet(from: usize, to: usize) -> Vec<Entity> {
     (from..to)
-        .map(|n| serde_json::from_value(vehicle_at(&format!("urn:ngsi-ld:Vehicle:fleet-{n}-far"), 10.0)).expect("a valid entity"))
+        .map(|n| sonic_rs::from_value(&vehicle_at(&format!("urn:ngsi-ld:Vehicle:fleet-{n}-far"), 10.0)).expect("a valid entity"))
         .collect()
 }
 
@@ -74,7 +74,7 @@ async fn under_commit_synchronous_a_merge_moving_an_entity_into_range_makes_it_a
     );
 
     let patch: EntityPatch<MergeMember> =
-        serde_json::from_value(json!({"location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [0.002, 0.0]}}})).expect("a valid patch");
+        sonic_rs::from_value(&json!({"location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [0.002, 0.0]}}})).expect("a valid patch");
     let admitted = admitted_entity::<MergeEntity>(&service, &patch, &ContextSpec::core_only()).await;
     service
         .merge(
@@ -117,7 +117,7 @@ async fn under_commit_synchronous_a_deleted_entity_leaves_the_candidates() {
 async fn under_commit_synchronous_an_enqueued_batch_create_is_a_candidate_before_its_side_effects_run() {
     let index = warm_index();
     let service = indexed_service(&index);
-    let entity: Entity = serde_json::from_value(vehicle_at("urn:ngsi-ld:Vehicle:batched", 0.001)).expect("a valid entity");
+    let entity: Entity = sonic_rs::from_value(&vehicle_at("urn:ngsi-ld:Vehicle:batched", 0.001)).expect("a valid entity");
     let admitted = admitted_batch(&service, BatchCreate, vec![entity], &ContextSpec::core_only()).await;
     service
         .batch_create(SideEffectPlacement::DeferredOnLive, admitted)

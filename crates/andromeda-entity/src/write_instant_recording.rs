@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
 use andromeda_ngsi_ld_model::entity::EntityPatch;
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// The one commit `recorded` saw: its write and the instant it was accepted at.
 fn single_commit(recorded: &RecordedCommits) -> (AtomicWrite, SystemInstant) {
@@ -102,7 +102,7 @@ async fn append_attrs_settles_at_the_instant_its_commit_records_the_history_at()
 #[tokio::test]
 async fn merge_settles_at_the_instant_its_commit_records_the_history_at() {
     let (service, recorded) = recording_service_counting_enqueued().await;
-    let fragment: EntityPatch<_> = serde_json::from_value(json!({"category": {"type": "Property", "value": "retail"}})).expect("a merge fragment");
+    let fragment: EntityPatch<_> = sonic_rs::from_value(&json!({"category": {"type": "Property", "value": "retail"}})).expect("a merge fragment");
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
     service
         .merge(
@@ -122,7 +122,7 @@ async fn merge_settles_at_the_instant_its_commit_records_the_history_at() {
 async fn replace_entity_settles_at_the_instant_its_commit_records_the_history_at() {
     let (service, recorded) = recording_service_counting_enqueued().await;
     let replacement: EntityPatch<_> =
-        serde_json::from_value(json!({"type": "Building", "category": {"type": "Property", "value": "retail"}})).expect("a replacement");
+        sonic_rs::from_value(&json!({"type": "Building", "category": {"type": "Property", "value": "retail"}})).expect("a replacement");
     let admitted = admitted_entity::<ReplaceEntity>(&service, &replacement, &core_context()).await;
     service
         .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)

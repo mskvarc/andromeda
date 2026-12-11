@@ -4,6 +4,7 @@ use crate::notification_invariant::NotificationInvariant;
 use andromeda_entity::error::EntityError;
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_compaction::compaction_error::CompactionError;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_render::error::RenderError;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_registration::error::RegistrationError;
@@ -29,8 +30,8 @@ pub enum NotificationError {
     #[error(transparent)]
     Compaction(#[from] CompactionError),
     /// A notification value could not be represented.
-    #[error("notification representation failed: {0}")]
-    Representation(#[source] serde_json::Error),
+    #[error("notification representation failed: {}", JsonErrorText::new(.0))]
+    Representation(#[source] sonic_rs::Error),
     /// A notified entity could not be written in the subscription's
     /// `notification.format`.
     #[error(transparent)]

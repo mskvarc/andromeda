@@ -16,14 +16,14 @@ use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
-use serde_json::json;
+use sonic_rs::json;
 use std::{num::NonZeroU32, sync::Arc};
 use wiremock::{MockServer, ResponseTemplate};
 
 const QUERY_PATH: &str = "/ngsi-ld/v1/entities";
 
 fn registration(source: &MockServer, id: &str, mode: &str) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": id,
         "type": "ContextSourceRegistration",
         "endpoint": endpoint(source),
@@ -39,7 +39,7 @@ fn registration(source: &MockServer, id: &str, mode: &str) -> ContextSourceRegis
 
 fn answer(number: usize) -> ResponseTemplate {
     let entities = json!([{"id": format!("urn:ngsi-ld:Vehicle:{number:04}"), "type": "Vehicle"}]);
-    ResponseTemplate::new(StatusCode::OK).set_body_raw(serde_json::to_vec(&entities).expect("the answer serializes"), "application/json")
+    ResponseTemplate::new(StatusCode::OK).set_body_raw(sonic_rs::to_vec(&entities).expect("the answer serializes"), "application/json")
 }
 
 /// Clause 4.3.6.2: a query reaching an inclusive and an auxiliary registration

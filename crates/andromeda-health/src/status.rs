@@ -23,7 +23,7 @@ pub enum HealthStatus {
 #[cfg(test)]
 mod tests {
     use crate::status::HealthStatus;
-    use serde_json::Value;
+    use sonic_rs::Value;
 
     #[test]
     fn degraded_sorts_between_up_and_down_so_the_worst_component_decides_the_whole() {
@@ -34,11 +34,8 @@ mod tests {
 
     #[test]
     fn a_status_serialises_lowercase() {
-        pretty_assertions::assert_eq!(serde_json::to_value(HealthStatus::Up).expect("serialises"), Value::String("up".to_owned()));
-        pretty_assertions::assert_eq!(
-            serde_json::to_value(HealthStatus::Degraded).expect("serialises"),
-            Value::String("degraded".to_owned())
-        );
-        pretty_assertions::assert_eq!(serde_json::to_value(HealthStatus::Down).expect("serialises"), Value::String("down".to_owned()));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&HealthStatus::Up).expect("serialises"), Value::from("up"));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&HealthStatus::Degraded).expect("serialises"), Value::from("degraded"));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&HealthStatus::Down).expect("serialises"), Value::from("down"));
     }
 }

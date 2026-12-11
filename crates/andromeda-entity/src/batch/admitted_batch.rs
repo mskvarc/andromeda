@@ -214,7 +214,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity};
     use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// A Vehicle carrying `speed` and `brandName`, as a client writes it.
     fn vehicle(id: &str) -> Entity {
@@ -227,7 +227,7 @@ mod tests {
     }
 
     fn entity(written: &Value) -> Entity {
-        serde_json::from_value(written.clone()).expect("the fixture is a valid entity")
+        sonic_rs::from_value(written).expect("the fixture is a valid entity")
     }
 
     fn names(raw: &[&str]) -> Vec<AttributeName> {

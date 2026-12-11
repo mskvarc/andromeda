@@ -67,8 +67,8 @@ impl ListingWalk {
 /// # Errors
 ///
 /// Returns the parse error when the body is not a JSON array.
-pub fn entry_count(page: &Response<Bytes>) -> Result<usize, serde_json::Error> {
-    serde_json::from_slice::<Vec<IgnoredAny>>(page.body()).map(|entries| entries.len())
+pub fn entry_count(page: &Response<Bytes>) -> Result<usize, sonic_rs::Error> {
+    sonic_rs::from_slice::<Vec<IgnoredAny>>(page.body()).map(|entries| entries.len())
 }
 
 /// How many times `text` occurs in the body of `page`: an entry's identifier occurs on the page that lists it.

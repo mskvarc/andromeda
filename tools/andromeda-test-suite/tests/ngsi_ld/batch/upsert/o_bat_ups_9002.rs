@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{APPLICATION_JSON, ErrorType, NgsiLdMediaType},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Pins: Batch Entity Upsert of a valid entity beside a null item, an item without an id, or an item whose id is
 /// not a URI answers 400 `BadRequestData` naming the item, and stores nothing each time
@@ -30,7 +30,7 @@ async fn o_bat_ups_9002_an_item_with_no_uri_to_report_against_fails_the_request_
         "speed": {"type": "Property", "value": 1}
     });
     let cases = [
-        (Value::Null, "batch item 1 is null".to_owned()),
+        (Value::default(), "batch item 1 is null".to_owned()),
         (
             json!({"type": format!("BatchEntityError_{namespace}")}),
             "batch item 1 has no 'id' string".to_owned(),

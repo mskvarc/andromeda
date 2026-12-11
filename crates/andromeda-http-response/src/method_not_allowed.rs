@@ -70,7 +70,7 @@ mod tests {
             Some("application/json")
         );
         let body = to_bytes(response.into_body(), usize::MAX).await?;
-        let document: serde_json::Value = serde_json::from_slice(&body)?;
+        let document: sonic_rs::Value = sonic_rs::from_slice(&body)?;
         pretty_assertions::assert_eq!(document["type"], "https://uri.etsi.org/ngsi-ld/errors/MethodNotAllowed");
         pretty_assertions::assert_eq!(document["title"], "Method not allowed");
         pretty_assertions::assert_eq!(document["status"], 405);

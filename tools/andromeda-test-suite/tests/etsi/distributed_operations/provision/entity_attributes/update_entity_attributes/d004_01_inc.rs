@@ -13,7 +13,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::ContextDelivery, model::EntityFragment};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that if one request the Context Broker to update an entity that matches an inclusive registration, this
 /// is updated on the Context Source too
@@ -36,6 +36,9 @@ async fn d004_01_inc_query_the_context_broker_with_type() -> Result<()> {
     update_attributes(&writer, &namespace.urn("Vehicle", 1)?, &fragment).await?;
     let forwarded = wait_for_redirected(&source, &rule()).await?;
     expect_that!(stub_count(&source, &rule()).await?, gt(0));
-    expect_that!(forwarded_body(&forwarded)?.pointer("/brandname/value"), some(eq(&json!("BMW"))));
+    expect_that!(
+        forwarded_body(&forwarded)?.pointer(&sonic_rs::pointer!["brandname", "value"]),
+        some(eq(&json!("BMW")))
+    );
     unregister(&broker, &namespace, 1).await
 }

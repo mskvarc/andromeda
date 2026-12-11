@@ -54,7 +54,7 @@ const FRACTIONAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [27, 27];
 const INTEGRAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [27, 27];
 
 /// Allocations expanding the `JsonProperty` of 1,000 and of 2,000 values.
-const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_985, 4_046];
+const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [227, 438];
 
 /// Allocations expanding the Entity whose one Property value is a string
 /// written without an escape, and the one whose value is written with two.

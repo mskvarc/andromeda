@@ -24,7 +24,7 @@ use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, uri::Uri};
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape, context_reading::ContextReading};
 use serde::de::DeserializeSeed;
-use serde_json::Deserializer as JsonReader;
+use sonic_rs::Deserializer as JsonReader;
 use std::borrow::Cow;
 
 impl<'a: 'n, 'n> CompactNode<'n> for &'n Compacted<'a> {
@@ -49,13 +49,13 @@ impl<'a: 'n, 'n> CompactNode<'n> for &'n Compacted<'a> {
         Compacted::is_null(self)
     }
 
-    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
+    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
         if reading.reads_as_written() {
             self.decoded_by(seed)
         } else if reading.undone_containers().is_none() {
             self.decoded_by(reading.typed_member_seed(seed))
         } else {
-            let text = serde_json::to_string(self)?;
+            let text = sonic_rs::to_string(self)?;
             let mut reader = JsonReader::from_str(&text);
             let value = reading.typed_member_seed(seed).deserialize(&mut reader)?;
             reader.end()?;
@@ -113,9 +113,9 @@ impl<'a: 'n, 'n> CompactNode<'n> for &'n Compacted<'a> {
         JsonLiteral::admit_value(self)
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, sonic_rs::Error> {
         match self {
-            Compacted::Geometry(form) => serde_json::to_string(form).and_then(|text| seed.deserialize(&mut JsonReader::from_str(&text))),
+            Compacted::Geometry(form) => sonic_rs::to_string(form).and_then(|text| seed.deserialize(&mut JsonReader::from_str(&text))),
             Compacted::Null
             | Compacted::Boolean(_)
             | Compacted::Number(_)

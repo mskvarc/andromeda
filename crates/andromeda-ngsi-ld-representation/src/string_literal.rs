@@ -209,12 +209,12 @@ mod tests {
         string_literal::{StringForm, StringLiteral, ValueObjectFault, is_null_string, string_literal},
     };
     use andromeda_json_literal::piece::JsonPiece;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
     use std::borrow::Cow;
 
     /// The text of `value` as raw JSON.
-    fn raw(value: &Value) -> Box<RawValue> {
-        RawValue::from_string(value.to_string()).expect("the fixture is JSON")
+    fn raw(value: &Value) -> String {
+        sonic_rs::to_string(value).expect("the fixture is JSON")
     }
 
     /// What `value` reads as, read through the keyword spellings alone.

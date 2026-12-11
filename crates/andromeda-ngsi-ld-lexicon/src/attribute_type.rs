@@ -372,7 +372,7 @@ mod tests {
         core_context::NGSI_LD_CORE_CONTEXT_V19,
         expanded::properties as expanded_properties,
     };
-    use serde_json::Value;
+    use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value};
     use std::str::FromStr;
 
     /// Clause 4.5.1 bars the core `@context`'s non-reified terms as Attribute
@@ -380,15 +380,15 @@ mod tests {
     /// family defines is a term of the v1.9 core `@context`.
     #[test]
     fn every_member_a_family_defines_is_a_core_context_term() {
-        let context: Value = serde_json::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the core context is JSON");
+        let context: Value = sonic_rs::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the core context is JSON");
         let terms = context.get("@context").and_then(Value::as_object).expect("a context object");
         for variant in AttributeType::ALL {
             for member in variant.reserved_fields() {
-                assert!(terms.contains_key(*member), "{variant} defines {member}, which the core context does not");
+                assert!(terms.contains_key(member), "{variant} defines {member}, which the core context does not");
             }
         }
         for member in NON_REIFIED_SUB_PROPERTIES {
-            assert!(terms.contains_key(member), "{member} is no core context term");
+            assert!(terms.contains_key(&member), "{member} is no core context term");
         }
     }
 
@@ -596,8 +596,8 @@ mod tests {
     #[test]
     fn serde_round_trip() {
         for variant in AttributeType::ALL {
-            let json = serde_json::to_string(&variant).unwrap();
-            let parsed: AttributeType = serde_json::from_str(&json).unwrap();
+            let json = sonic_rs::to_string(&variant).unwrap();
+            let parsed: AttributeType = sonic_rs::from_str(&json).unwrap();
             pretty_assertions::assert_eq!(variant, parsed);
         }
     }

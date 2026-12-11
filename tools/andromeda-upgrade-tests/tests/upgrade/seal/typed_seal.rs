@@ -11,7 +11,7 @@ use crate::fixtures::{
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::{Array, JsonContainerTrait, json};
 
 #[tokio::test]
 async fn a_complete_seal_becomes_a_typed_seal_naming_the_interned_type() -> Result<(), UpgradeTestError> {
@@ -26,7 +26,7 @@ async fn a_complete_seal_becomes_a_typed_seal_naming_the_interned_type() -> Resu
     let sub_attributes = current_sub_attributes(database.pool(), keys.temperature)
         .await?
         .ok_or(UpgradeTestError::Missing { what: "the sub-attributes" })?;
-    assert_eq!(sub_attributes.as_array().map(Vec::len), Some(1));
+    assert_eq!(sub_attributes.as_array().map(Array::len), Some(1));
     assert_typed_seal(&sub_attributes[0], seal_key, keys.store);
     assert_eq!(current_proofs_as_written(database.pool()).await?, [proof_node()]);
     let read = current_seals_as_the_broker_reads(database.pool()).await?;

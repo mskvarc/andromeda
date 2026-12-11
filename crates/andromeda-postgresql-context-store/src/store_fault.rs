@@ -10,6 +10,7 @@
 use crate::{error::ContextStoreError, jsonld_context::mapper::ContextMapperError};
 use andromeda_json_literal::admission::JsonLiteralError;
 use andromeda_ngsi_ld_lexicon::{identifier::IdentifierParseError, ngsi_ld_urn::JsonLdContextIdParseError};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_encoding::ewkb::EwkbError;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookupError;
@@ -44,7 +45,7 @@ impl StoreFault for NameLookupError {
     }
 }
 
-impl StoreFault for serde_json::Error {
+impl StoreFault for JsonErrorText<'_> {
     fn failure_class(&self) -> PersistenceFailure {
         PersistenceFailure::Undecodable
     }
@@ -124,6 +125,7 @@ mod tests {
         error::ContextStoreError,
         store_fault::{StoreFault, persistence_failure},
     };
+    use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
     use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
     use pretty_assertions::assert_eq;
 
@@ -143,7 +145,7 @@ mod tests {
 
     #[test]
     fn an_undecodable_json_document_is_undecodable() {
-        let error = serde_json::from_str::<serde_json::Value>("{").expect_err("an unterminated object");
-        assert_eq!(error.failure_class(), PersistenceFailure::Undecodable);
+        let error = sonic_rs::from_str::<sonic_rs::Value>("{").expect_err("an unterminated object");
+        assert_eq!(JsonErrorText::new(&error).failure_class(), PersistenceFailure::Undecodable);
     }
 }

@@ -16,13 +16,12 @@
     clippy::expect_used,
     reason = "clippy reaches only `#[test]` functions in a member crate's integration test, and these helpers fail the test by panicking"
 )]
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_expansion::{error::ExpansionError, normalization::Normalization, typed_expander::TypedExpander, typed_expansion::TypedExpansion};
 use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::{compact_node::produced_node::ProducedNode, payload_budget::PayloadBudgetExceeded};
-use serde_json::value::RawValue;
 use std::{
     fmt::{Error as FormatError, Write},
     num::NonZeroUsize,
@@ -45,7 +44,7 @@ const EXPANSION_PEAK_BUDGET: u64 = 256 * 1024 * 1024;
 const DOCUMENT_BYTES_PER_VALUE: i64 = 128;
 
 /// A create body whose one Property holds the numbers `0..numbers`.
-fn body(numbers: usize) -> Result<Box<RawValue>, FormatError> {
+fn body(numbers: usize) -> Result<RawJson, FormatError> {
     let mut body = String::with_capacity(numbers * 8 + 128);
     body.push_str(r#"{"id":"urn:ngsi-ld:Big:1","type":"Big","v":{"type":"Property","value":["#);
     for number in 0..numbers {
@@ -55,12 +54,12 @@ fn body(numbers: usize) -> Result<Box<RawValue>, FormatError> {
         write!(body, "{number}")?;
     }
     body.push_str("]}}");
-    Ok(RawValue::from_string(body).expect("the body is JSON"))
+    Ok(RawJson::validated(body).expect("the body is JSON"))
 }
 
 /// The body read into the typed Entity, as the transport reads it.
-fn decoded(body: &RawValue) -> Entity<AttributeValue> {
-    Entity::from_node(ProducedNode::new(JsonPiece::new(body))).expect("the body is an Entity")
+fn decoded(body: &RawJson) -> Entity<AttributeValue> {
+    Entity::from_node(ProducedNode::new(body.piece())).expect("the body is an Entity")
 }
 
 /// The default entity value limit.

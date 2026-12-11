@@ -221,16 +221,16 @@ mod tests {
     fn a_scope_query_round_trips_through_its_clause_4_19_text() {
         let raw = "(/A;/B),/C/#";
         let query = raw.parse::<ScopeQuery>().expect("valid scope query");
-        let json = serde_json::to_string(&query).expect("serialises");
+        let json = sonic_rs::to_string(&query).expect("serialises");
         pretty_assertions::assert_eq!(json, "\"(/A;/B),/C/#\"");
-        let decoded: ScopeQuery = serde_json::from_str(&json).expect("deserialises");
+        let decoded: ScopeQuery = sonic_rs::from_str(&json).expect("deserialises");
         pretty_assertions::assert_eq!(decoded, query);
     }
 
     #[test]
     fn a_malformed_scope_query_is_rejected_when_the_resource_is_deserialized() {
         // Clause 4.19 admits `#` only as the last segment.
-        assert!(serde_json::from_str::<ScopeQuery>("\"/A/#/C\"").is_err());
+        assert!(sonic_rs::from_str::<ScopeQuery>("\"/A/#/C\"").is_err());
     }
 
     /// Clause 4.19 `ScopesQ =/ "/" "#"`: a stored or posted expression holding
@@ -238,9 +238,9 @@ mod tests {
     #[test]
     fn a_bare_any_scope_beside_another_scope_is_rejected_when_the_resource_is_deserialized() {
         for json in ["\"/#,/A\"", "\"(/#;/A)\"", "\"(/#;/A),/B\""] {
-            assert!(serde_json::from_str::<ScopeQuery>(json).is_err(), "{json}");
+            assert!(sonic_rs::from_str::<ScopeQuery>(json).is_err(), "{json}");
         }
-        let query = serde_json::from_str::<ScopeQuery>("\"/#\"").expect("deserialises");
+        let query = sonic_rs::from_str::<ScopeQuery>("\"/#\"").expect("deserialises");
         pretty_assertions::assert_eq!(query.to_string(), "/#");
     }
 

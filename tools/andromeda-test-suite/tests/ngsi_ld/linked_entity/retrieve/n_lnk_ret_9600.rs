@@ -54,7 +54,7 @@ async fn n_lnk_ret_9600_a_linked_entity_holding_a_unit_code_is_joined_inline_und
     expect_that!(&body, json_equals("$.refBuilding.entity.id", building_id.to_string()));
     expect_that!(
         &body,
-        json_equals("$.refBuilding.entity.temperature.unitCode", serde_json::json!({"@value": "CEL"}))
+        json_equals("$.refBuilding.entity.temperature.unitCode", sonic_rs::json!({"@value": "CEL"}))
     );
     Ok(())
 }

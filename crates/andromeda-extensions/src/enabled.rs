@@ -250,6 +250,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_query::filter::language_targeting::LanguageTargeting;
     use enumset::EnumSet;
+    use sonic_rs::JsonContainerTrait;
 
     /// The configuration table each extension is switched on in; both
     /// target-language extensions share one.
@@ -437,14 +438,14 @@ mod tests {
     /// token never disagree on it.
     #[test]
     fn each_extension_table_is_marked_with_the_extension_stability() {
-        let descriptor = serde_json::to_value(configuration_descriptor().expect("the descriptor")).expect("the descriptor as JSON");
+        let descriptor = sonic_rs::to_value(&configuration_descriptor().expect("the descriptor")).expect("the descriptor as JSON");
         for extension in EnumSet::<Extension>::all() {
             let marked = descriptor["tables"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .find(|listed| listed["path"] == table(extension))
-                .map(|listed| serde_json::from_value::<Stability>(listed["stability"].clone()).expect("a stability"));
+                .map(|listed| sonic_rs::from_value::<Stability>(&listed["stability"].clone()).expect("a stability"));
             pretty_assertions::assert_eq!(marked, Some(extension.stability()), "{extension:?}");
         }
     }

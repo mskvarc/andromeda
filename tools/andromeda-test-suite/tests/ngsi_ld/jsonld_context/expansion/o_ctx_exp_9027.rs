@@ -16,7 +16,7 @@ use ngsi_ld::{
     http::{ContextDelivery, headers::Accept, operation::CreateEntity},
     model::{Context, ContextEntry, Entity, InlineContext, Lossless, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: In a tenant of its own, Create Entity naming as its @context the root-relative path Add @context answered
 /// there expands through that tenant's stored @context, and the use is counted against that entry

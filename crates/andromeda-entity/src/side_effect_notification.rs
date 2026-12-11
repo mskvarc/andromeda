@@ -96,7 +96,7 @@ mod tests {
     };
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     const ENTITY_ID: &str = "urn:ngsi-ld:Building:owed";

@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_representation::{
     expansion_key_terms::ExpansionKeyTerms,
 };
 use serde::Serialize;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The terms of a context that aliases `type` as `tps`, `value` as `val` and
 /// defines `tps` with `@container: @set`, `speed` and `brand` with an `@index`
@@ -52,7 +52,9 @@ fn read_plain<T: RequestBody>(text: &Value) -> T {
 
 /// `value` as the JSON it is written as.
 fn written<T: Serialize>(value: &T) -> Value {
-    serde_json::to_value(value).expect("the resource is written")
+    sonic_rs::to_string(&value)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the resource is written")
 }
 
 #[test]

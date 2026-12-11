@@ -15,7 +15,7 @@ use ngsi_ld::{
     model::NgsiLdMediaType,
     registration::{CSourceRegistration, DistributedOperation, RegistrationInfo},
 };
-use serde_json::json;
+use sonic_rs::{Array, JsonContainerTrait, json};
 
 /// The terms of the `@context` the cases register.
 const TERMS: [&str; 4] = ["Vehicle", "brandName", "isParked", "providedBy"];
@@ -91,7 +91,7 @@ pub(crate) async fn expect_forwarded_query(binding: Binding) -> Result<()> {
     };
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(1)));
+    expect_that!(body.as_array().map(Array::len), some(eq(1)));
     expect_that!(listed_ids(&body), contains(eq(&id.as_str())));
     unregister(&broker, &namespace, 1).await
 }

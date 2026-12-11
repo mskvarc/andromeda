@@ -95,7 +95,7 @@ fn stored(id: &Identifier, key: i64, geo_q: Option<&GeoConstraint<Expanded>>) ->
     let text = format!(
         r#"{{"id":"{id}","type":"Subscription","entities":[{{"type":"https://example.org/Vehicle"}}],"notification":{{"endpoint":{{"uri":"http://subscriber.example.org/notify","accept":"application/json"}}}},"status":"active","createdAt":"2024-01-01T00:00:00Z","modifiedAt":"2024-01-01T00:00:00Z"}}"#
     );
-    let mut subscription: Subscription = serde_json::from_str(&text)?;
+    let mut subscription: Subscription = sonic_rs::from_str(&text)?;
     subscription.filters.geo_q = geo_q.cloned(); // clone: the stored subscription owns the geoQ the listing keeps
     Ok(StoredSubscription {
         key: SubscriptionKey::try_from(key).map_err(|_| SubscriptionError::from(PersistenceFailure::Undecodable))?,
@@ -114,7 +114,7 @@ impl SubscriptionStore for AnsweringStore {
         match self.answer {
             StoredAnswer::Unreadable => Err(SubscriptionError::from(PersistenceFailure::Unavailable)),
             StoredAnswer::UnreadableForReads(failing) if read < failing => Err(SubscriptionError::from(PersistenceFailure::Unavailable)),
-            StoredAnswer::UndecodableRow => serde_json::from_str::<u8>("not a number")
+            StoredAnswer::UndecodableRow => sonic_rs::from_str::<u8>("not a number")
                 .map(|_| None)
                 .map_err(SubscriptionError::Representation),
             StoredAnswer::Absent => Ok(None),

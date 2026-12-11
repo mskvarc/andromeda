@@ -87,6 +87,7 @@ pub const NGSI_LD_CORE_CONTEXT_RELEASES: [CoreContextRelease; 8] = [
 mod tests {
     use crate::core_context::{NGSI_LD_CORE_CONTEXT_RELEASES, NGSI_LD_CORE_CONTEXT_V10, NGSI_LD_CORE_CONTEXT_V19};
     use sha2::{Digest, Sha256};
+    use sonic_rs::JsonContainerTrait;
     use std::{fs, path::PathBuf};
 
     #[test]
@@ -147,15 +148,15 @@ mod tests {
     /// where v1.9 leaves `name` to its `@vocab` and maps `title` to Dublin Core.
     #[test]
     fn the_version_1_0_document_defines_terms_v1_9_does_not() {
-        let document: serde_json::Value = serde_json::from_str(NGSI_LD_CORE_CONTEXT_V10).expect("the embedded core context is JSON");
+        let document: sonic_rs::Value = sonic_rs::from_str(NGSI_LD_CORE_CONTEXT_V10).expect("the embedded core context is JSON");
         let terms = document["@context"].as_object().expect("the core context is a term map");
-        pretty_assertions::assert_eq!(terms.get("name"), Some(&serde_json::json!("https://uri.etsi.org/ngsi-ld/name")));
-        pretty_assertions::assert_eq!(terms.get("title"), Some(&serde_json::json!("https://uri.etsi.org/ngsi-ld/title")));
+        pretty_assertions::assert_eq!(terms.get(&"name"), Some(&sonic_rs::json!("https://uri.etsi.org/ngsi-ld/name")));
+        pretty_assertions::assert_eq!(terms.get(&"title"), Some(&sonic_rs::json!("https://uri.etsi.org/ngsi-ld/title")));
 
-        let current: serde_json::Value = serde_json::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the embedded core context is JSON");
+        let current: sonic_rs::Value = sonic_rs::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the embedded core context is JSON");
         let current_terms = current["@context"].as_object().expect("the core context is a term map");
-        assert!(!current_terms.contains_key("name"));
-        assert_ne!(current_terms.get("title"), terms.get("title"));
+        assert!(!current_terms.contains_key(&"name"));
+        assert_ne!(current_terms.get(&"title"), terms.get(&"title"));
     }
 
     /// Annex B is normative ("the definition of the Core NGSI-LD @context
@@ -186,20 +187,20 @@ mod tests {
     /// which is the way this file could silently stop interoperating.
     #[test]
     fn the_served_core_context_carries_the_documented_deviations_from_annex_b() {
-        let document: serde_json::Value = serde_json::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the embedded core context is JSON");
+        let document: sonic_rs::Value = sonic_rs::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the embedded core context is JSON");
         let terms = document["@context"].as_object().expect("the core context is a term map");
 
         for absent_from_annex_b in ["EntityMap", "entityMapLifetime", "jsonldContext", "lastN", "ngsildConformance", "splitEntities"] {
-            assert!(terms.contains_key(absent_from_annex_b), "{absent_from_annex_b} is defined by the spec body");
+            assert!(terms.contains_key(&absent_from_annex_b), "{absent_from_annex_b} is defined by the spec body");
         }
 
         pretty_assertions::assert_eq!(
-            terms.get("entityMap"),
-            Some(&serde_json::json!({"@id": "ngsi-ld:hasEntityMap", "@container": "@index"})),
+            terms.get(&"entityMap"),
+            Some(&sonic_rs::json!({"@id": "ngsi-ld:hasEntityMap", "@container": "@index"})),
             "clause 4.5.25 makes entityMap a JSON-LD index map"
         );
-        pretty_assertions::assert_eq!(terms.get("attributeCount"), Some(&serde_json::json!("ngsi-ld:attributeCount")));
-        pretty_assertions::assert_eq!(terms.get("attributeDetails"), Some(&serde_json::json!("ngsi-ld:attributeDetails")));
+        pretty_assertions::assert_eq!(terms.get(&"attributeCount"), Some(&sonic_rs::json!("ngsi-ld:attributeCount")));
+        pretty_assertions::assert_eq!(terms.get(&"attributeDetails"), Some(&sonic_rs::json!("ngsi-ld:attributeDetails")));
     }
 
     /// The seals of clause 4.5.2.2 are reachable only inside `ngsildproof`'s own
@@ -209,15 +210,15 @@ mod tests {
     /// spelling clauses 4.5.3.2 and 4.5.3.3 prohibit outright.
     #[test]
     fn the_proof_seals_stay_scoped_to_the_ngsildproof_term() {
-        let document: serde_json::Value = serde_json::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the embedded core context is JSON");
+        let document: sonic_rs::Value = sonic_rs::from_str(NGSI_LD_CORE_CONTEXT_V19).expect("the embedded core context is JSON");
         let terms = document["@context"].as_object().expect("the core context is a term map");
 
-        assert!(!terms.contains_key("entityIdSealed"), "a top-level seal would apply to every attribute");
-        assert!(!terms.contains_key("entityTypeSealed"), "a top-level seal would apply to every attribute");
+        assert!(!terms.contains_key(&"entityIdSealed"), "a top-level seal would apply to every attribute");
+        assert!(!terms.contains_key(&"entityTypeSealed"), "a top-level seal would apply to every attribute");
 
         let scoped = terms["ngsildproof"]["@context"].as_array().expect("ngsildproof carries a scoped context");
         let declarations = scoped[0].as_object().expect("the scoped context declares the seals");
-        assert!(declarations.contains_key("entityIdSealed"));
-        assert!(declarations.contains_key("entityTypeSealed"));
+        assert!(declarations.contains_key(&"entityIdSealed"));
+        assert!(declarations.contains_key(&"entityTypeSealed"));
     }
 }

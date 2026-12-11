@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::{headers::Accept, operation::SystemAttributes};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can replace an existing entity and that its createdAt Temporal Property remains unchanged
 /// Clause: 5.6.18, 6.5.3.3
@@ -31,7 +31,7 @@ async fn e054_01_01_replace_an_existing_entity() -> Result<()> {
         .await;
     verify_that!(&before, answered(StatusCode::OK))?;
     let before = json_body(&before?)?;
-    let created_at = before.pointer("/createdAt");
+    let created_at = before.pointer(&sonic_rs::pointer!["createdAt"]);
     verify_that!(created_at, some(anything()))?;
     let replacement = pisa_tower_located_at_pisa(&namespace, 1)?;
     let replaced = client.with_responses().entities().replace(&replacement).send().await;
@@ -59,7 +59,7 @@ async fn e054_01_01_replace_an_existing_entity() -> Result<()> {
         .hiding_everywhere("createdAt")
         .hiding_everywhere("modifiedAt")
     );
-    expect_that!(after.pointer("/createdAt"), eq(created_at));
+    expect_that!(after.pointer(&sonic_rs::pointer!["createdAt"]), eq(created_at));
     expect_that!(non_empty_member(&after, "createdAt"), some(anything()));
     delete_entities(&broker, &[&original.id]).await;
     Ok(())

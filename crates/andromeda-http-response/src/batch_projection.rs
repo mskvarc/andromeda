@@ -119,11 +119,11 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, uri::Uri};
     use andromeda_ngsi_ld_problem_details::{batch_operation::BatchErrorKind, error_type::NgsiLdErrorType, problem_detail::ProblemClassification};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{error::Error, sync::Arc, time::Duration};
 
-    fn text(body: &serde_json::Value) -> AnswerBody {
-        AnswerBody::Text(Arc::from(body.to_string().into_bytes()))
+    fn text(body: &sonic_rs::Value) -> AnswerBody {
+        AnswerBody::Text(Arc::from(body.to_string()))
     }
 
     fn uri(raw: &str) -> Identifier {

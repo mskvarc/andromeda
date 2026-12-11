@@ -16,7 +16,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::registration::{CSourceRegistration, RegistrationId, RegistrationInfo};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Queries the registrations of `OffStreetParking` whose id matches `urn:ngsi-ld:OffStreetParking:<ns>-.*downtown$`
 /// in `vocabulary`'s context with `client`: requires 200 and answers the body.

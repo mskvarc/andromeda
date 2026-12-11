@@ -149,7 +149,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use chrono::DateTime;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn at(unix_seconds: i64) -> StoreInstant {
         StoreInstant::new(DateTime::from_timestamp(unix_seconds, 0).expect("a fixture timestamp in range"))
@@ -221,7 +221,7 @@ mod tests {
 
     /// An entity subscription as it stands in the store.
     fn stored() -> Subscription {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:stored",
             "type": "Subscription",
             "entities": [{"type": "https://example.com/Vehicle"}],

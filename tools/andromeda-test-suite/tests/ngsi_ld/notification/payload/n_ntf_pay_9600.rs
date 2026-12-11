@@ -49,7 +49,7 @@ async fn n_ntf_pay_9600_a_notification_under_a_context_with_a_default_language_h
     let notification = sink.wait_for(1, 1).await?;
     expect_that!(
         &notification.body,
-        json_equals("$.data[0].temperature.unitCode", serde_json::json!({"@value": "CEL"}))
+        json_equals("$.data[0].temperature.unitCode", sonic_rs::json!({"@value": "CEL"}))
     );
     broker.subscriptions().delete(&subscription_id).send().await?;
     Ok(())

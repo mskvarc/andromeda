@@ -18,7 +18,7 @@ use andromeda_json_literal::{
     piece::{JsonKind, JsonPiece},
 };
 use serde::de::DeserializeSeed;
-use serde_json::Deserializer as JsonReader;
+use sonic_rs::Deserializer as JsonReader;
 use std::{borrow::Cow, vec::IntoIter};
 
 impl<'n> CompactNode<'n> for JsonPiece<'n> {
@@ -55,7 +55,7 @@ impl<'n> CompactNode<'n> for JsonPiece<'n> {
         self.to_literal()
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, sonic_rs::Error> {
         // Only the kind is looked at: the walk of an array or an object holds
         // a node per item, and held across the decode it would add the size of
         // the value to the size of what it decodes into.

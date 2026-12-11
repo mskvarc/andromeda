@@ -42,7 +42,7 @@ enum Decoding {
 
 /// `text` read as an [`Expiring`] through [`aliases`] by `decoding`, reading
 /// through `holding` when one is given.
-fn read_by(decoding: Decoding, text: &str, holding: Option<&MemberHolding>) -> Result<Expiring, serde_json::Error> {
+fn read_by(decoding: Decoding, text: &str, holding: Option<&MemberHolding>) -> Result<Expiring, sonic_rs::Error> {
     let aliases = aliases();
     let containers = ContainerTerms::none();
     let plain = ContextReading::new(&aliases, &containers);
@@ -51,13 +51,13 @@ fn read_by(decoding: Decoding, text: &str, holding: Option<&MemberHolding>) -> R
         Decoding::First => reading,
         Decoding::Retracing => reading.retracing(),
     };
-    let mut reader = serde_json::Deserializer::from_str(text);
+    let mut reader = sonic_rs::Deserializer::from_str(text);
     Expiring::deserialize(AliasedDeserializer::new(&mut reader, reading))
 }
 
 /// `text` read as an [`Expiring`] through [`aliases`], reading through
 /// `holding` when one is given.
-fn read(text: &str, holding: Option<&MemberHolding>) -> Result<Expiring, serde_json::Error> {
+fn read(text: &str, holding: Option<&MemberHolding>) -> Result<Expiring, sonic_rs::Error> {
     read_by(Decoding::First, text, holding)
 }
 

@@ -88,3 +88,6 @@ andromeda_architecture_checks::dependency_boundary! {
 
 #[cfg(test)]
 andromeda_architecture_checks::forbid_sql!();
+
+#[cfg(test)]
+mod query_identity_golden_tests;

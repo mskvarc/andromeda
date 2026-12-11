@@ -10,6 +10,7 @@
 use crate::entity_body::family_value::FamilyValue;
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_representation::concise_reading::{bare_value_family, typeless_value_family};
 use thiserror::Error;
 
@@ -26,8 +27,8 @@ pub(crate) fn kept_instance<T>(instances: &[T], dataset_id: impl Fn(&T) -> Optio
 #[derive(Debug, Error)]
 pub(crate) enum GeneralizationError {
     /// The value could not be written as JSON text.
-    #[error("the reformatted value cannot be written: {0}")]
-    Written(#[source] serde_json::Error),
+    #[error("the reformatted value cannot be written: {}", JsonErrorText::new(.0))]
+    Written(#[source] sonic_rs::Error),
     /// The written text is no admissible JSON value.
     #[error("the reformatted value is no JSON value: {0}")]
     Admitted(#[source] JsonLiteralError),
@@ -48,7 +49,7 @@ impl GeneralizedValue {
     /// Returns [`GeneralizationError`] when the value cannot be written as
     /// JSON text, which no held value causes.
     pub(crate) fn of(value: &FamilyValue<'_>) -> Result<GeneralizedValue, GeneralizationError> {
-        let text = serde_json::to_string(value).map_err(GeneralizationError::Written)?;
+        let text = sonic_rs::to_string(value).map_err(GeneralizationError::Written)?;
         JsonLiteral::admit(&text).map(GeneralizedValue).map_err(GeneralizationError::Admitted)
     }
 

@@ -107,7 +107,7 @@ mod tests {
         page_reach::PageReach,
         page_window::{PageStart, PageWindow},
     };
-    use serde_json::json;
+    use sonic_rs::json;
     use std::num::NonZeroU32;
 
     /// An entity whose `speed` was observed once a day for five days.

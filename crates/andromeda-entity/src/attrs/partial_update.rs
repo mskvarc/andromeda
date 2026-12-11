@@ -88,7 +88,7 @@ mod tests {
     };
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[tokio::test]
     async fn partial_update_attr_rejects_the_scope_target() {

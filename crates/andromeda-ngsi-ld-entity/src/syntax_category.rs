@@ -2,7 +2,7 @@
 //! the refusal naming it.
 
 use crate::refusal::EntityRefusal;
-use serde_json::error::Category;
+use sonic_rs::error::Category;
 use strum::Display;
 
 /// The kind of failure a JSON reader met, as a refusal names it.
@@ -23,14 +23,17 @@ pub enum SyntaxCategory {
 }
 
 impl From<Category> for SyntaxCategory {
-    // Hand-written: the category is a foreign enum, and each of its four kinds
-    // maps to the one this crate names.
+    // Hand-written: the category is a foreign enum, and each of its kinds maps
+    // to the one this crate names. A value of the wrong type and a missing one
+    // are both JSON not shaped as expected. The enum is open to new kinds,
+    // which are named as syntax.
     fn from(category: Category) -> SyntaxCategory {
         match category {
             Category::Io => SyntaxCategory::Input,
             Category::Syntax => SyntaxCategory::Syntax,
-            Category::Data => SyntaxCategory::Data,
+            Category::TypeUnmatched | Category::NotFound => SyntaxCategory::Data,
             Category::Eof => SyntaxCategory::EndOfInput,
+            _other => SyntaxCategory::Syntax,
         }
     }
 }
@@ -38,7 +41,7 @@ impl From<Category> for SyntaxCategory {
 impl EntityRefusal {
     /// The refusal for a JSON text the reader could not read.
     #[must_use]
-    pub fn syntax(error: &serde_json::Error) -> EntityRefusal {
+    pub fn syntax(error: &sonic_rs::Error) -> EntityRefusal {
         EntityRefusal::Syntax {
             category: SyntaxCategory::from(error.classify()),
             line: error.line(),
@@ -53,7 +56,7 @@ mod tests {
 
     #[test]
     fn a_truncated_document_is_named_as_ending_early() {
-        let error = serde_json::from_str::<serde_json::Value>("[1, 2").expect_err("truncated");
+        let error = sonic_rs::from_str::<Vec<u8>>("[1, 2").expect_err("truncated");
         pretty_assertions::assert_eq!(SyntaxCategory::from(error.classify()).to_string(), "end-of-input");
     }
 }

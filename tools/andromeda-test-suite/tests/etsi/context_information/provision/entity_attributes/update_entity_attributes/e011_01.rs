@@ -9,7 +9,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::model::{EntityFragment, Input, NgsiLdMediaType, Property, Relationship};
-use serde_json::json;
+use sonic_rs::json;
 
 /// The `isParked` Relationship that the update cases send: the `OffStreetParking` Downtown1 observed on 2017-07-29 at
 /// 12:00:04 UTC, provided by `JohnDoe`, in the dataset of [`parked_dataset`].
@@ -44,7 +44,7 @@ fn speed_99_over_gps(namespace: &Namespace) -> Result<Property<Input>> {
 
 /// The `speed` instances the setup creates, which an update that does not name `speed` leaves as they are: 55 from a
 /// Speedometer with no dataset, and 54.5 from a GPS in the dataset of [`gps_speed_dataset`].
-fn speed_as_created(namespace: &Namespace) -> serde_json::Value {
+fn speed_as_created(namespace: &Namespace) -> sonic_rs::Value {
     json!([
         {"type": "Property", "value": 55, "source": {"type": "Property", "value": "Speedometer"}},
         {

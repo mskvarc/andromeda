@@ -385,7 +385,7 @@ mod tests {
     fn a_sum_beyond_the_exact_double_range_keeps_its_integer_shape() {
         let number = exact_aggregate(decimal("9007199254740993"), AggregationColumn::AggSum).expect("an integer aggregate");
         pretty_assertions::assert_eq!(number, JsonNumber::from(9_007_199_254_740_993_i64));
-        pretty_assertions::assert_eq!(serde_json::to_string(&number).expect("a JSON number"), "9007199254740993");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&number).expect("a JSON number"), "9007199254740993");
     }
 
     /// An integer above the signed range is still an integer rather than the
@@ -417,7 +417,7 @@ mod tests {
     fn a_scaled_zero_is_a_number_like_any_other() {
         let number = exact_aggregate(decimal("0.000"), AggregationColumn::AggStddev).expect("a zero aggregate");
         pretty_assertions::assert_eq!(number, JsonNumber::from(0));
-        pretty_assertions::assert_eq!(serde_json::to_string(&number).expect("a JSON number"), "0");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&number).expect("a JSON number"), "0");
     }
 
     /// The failure names the column, because one aggregation row carries

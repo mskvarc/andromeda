@@ -6,6 +6,7 @@ use andromeda_test_suite::{
     json_literal_probes::{Probe, create_json_property},
     json_literal_reads::{Subject, expect_everywhere},
     namespace::Namespace,
+    written_value::written_value,
 };
 use googletest::prelude::*;
 
@@ -28,7 +29,7 @@ async fn n_ctx_cmp_9019_a_json_property_array_is_answered_as_written_under_every
     for (index, json) in ARRAYS.into_iter().enumerate() {
         let probe = Probe::numbered(&namespace, index)?;
         create_json_property(&broker, &probe, json).await?;
-        probes.push((probe, serde_json::from_str::<serde_json::Value>(json)?));
+        probes.push((probe, written_value(json.as_bytes())?));
     }
     for route in [Route::Core, Route::Walk, Route::Index, Route::Nest, Route::Coordinates] {
         let client = reader(&broker, &namespace, route, Terms::None).await?;

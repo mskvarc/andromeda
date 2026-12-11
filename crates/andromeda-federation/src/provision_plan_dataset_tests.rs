@@ -16,7 +16,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
-use serde_json::json;
+use sonic_rs::json;
 
 const ENTITY_ID: &str = "urn:ngsi-ld:Vehicle:1";
 
@@ -37,7 +37,7 @@ fn registration(id: &str, datasets: Option<&[&str]>) -> ContextSourceRegistratio
     if let Some(datasets) = datasets {
         document["datasetId"] = json!(datasets);
     }
-    serde_json::from_value(document).expect("valid registration")
+    sonic_rs::from_value(&document).expect("valid registration")
 }
 
 /// The registrations a Delete Attribute of the fixture entity's `speed`

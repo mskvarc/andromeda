@@ -9,6 +9,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, problem::answered, wire
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::headers::Accept;
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that if one retrieves entity living on a Context Source from a Context Broker, and the registration
 /// only allows the retrieveEntity operation, the request is forwarded as expected
@@ -30,7 +31,7 @@ async fn d010_01_exc_query_context_broker_and_retrieve_entity_by_id() -> Result<
         .await;
     verify_that!(&retrieved, answered(StatusCode::OK))?;
     let body = json_body(&retrieved?)?;
-    expect_that!(body.pointer("/speed"), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["speed"]), some(anything()));
     expect_that!(stub_count(&source, &vehicle_retrieval_rule(&namespace, "/broker1", 1)).await?, gt(0));
     torn_down(&broker, &namespace, &[1]).await
 }

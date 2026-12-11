@@ -67,14 +67,14 @@ mod tests {
     };
     use andromeda_ngsi_ld_model::{request_body::RequestBody, subscription_request::SubscriptionRequest};
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     /// The write values a create body of `members` describes, over a
     /// notification that names its endpoint.
     fn extract_create_fields(members: &Value) -> Result<SubscriptionWriteValues, SubscriptionError> {
         let mut wire = json!({"notification": {"endpoint": {"uri": "https://receiver.example.com/notify"}}});
         if let (Some(target), Some(extra)) = (wire.as_object_mut(), members.as_object()) {
-            target.extend(extra.iter().map(|(key, value)| (key.clone(), value.clone())));
+            target.extend(extra);
         }
         let request = SubscriptionRequest::from_request_text(wire.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable request");
         let expanded = ExpandedTerms::under_example_namespace(&request);

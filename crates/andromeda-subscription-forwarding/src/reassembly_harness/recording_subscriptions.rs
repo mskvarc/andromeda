@@ -17,7 +17,7 @@ use andromeda_subscription::{
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
@@ -157,7 +157,7 @@ impl SubscriptionStore for RecordingSubscriptions {
         let Some(document) = self.document(id) else {
             return Ok(None);
         };
-        let subscription: Subscription = serde_json::from_value(document)?;
+        let subscription: Subscription = sonic_rs::from_value(&document)?;
         let key = SubscriptionKey::try_from(KEY).map_err(|_unrepresentable| SubscriptionError::StoreUnavailable)?;
         let since = StoreInstant::new(subscription.lifecycle.created_at);
         let notifying_since = NotifyingSince {

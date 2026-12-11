@@ -24,7 +24,7 @@ async fn a_mgt_ver_0002_the_component_report_names_the_build_and_the_storage() -
         answer.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok()),
         some(eq("application/json"))
     );
-    let report: ComponentReportList = serde_json::from_slice(answer.body())?;
+    let report: ComponentReportList = sonic_rs::from_slice(answer.body())?;
     expect_that!(report.id.as_str(), contains_regex("^urn:ngsi-ld:ComponentReportList:."));
     expect_that!(report.report_type, eq(ReportType::ComponentReportList));
     expect_that!(report.components, not(is_empty()));

@@ -235,13 +235,13 @@ fn instant<'n, N: CompactNode<'n>>(node: N) -> Result<Option<DateTime<Utc>>, Nod
 #[cfg(test)]
 mod tests {
     use crate::temporal::aggregated_entity::{AggregateValue, AggregatedTemporalEntity, AggregatedValues};
-    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_json_literal::raw_json::RawJson;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Value, json};
 
     fn read(document: &Value) -> AggregatedTemporalEntity {
-        let raw = RawValue::from_string(document.to_string()).expect("raw JSON");
-        AggregatedTemporalEntity::from_node(JsonPiece::new(&raw)).expect("an aggregated entity")
+        let raw = RawJson::validated(document.to_string()).expect("raw JSON");
+        AggregatedTemporalEntity::from_node(raw.piece()).expect("an aggregated entity")
     }
 
     /// The aggregated entity a peer wrote is written back as it was read.
@@ -280,15 +280,15 @@ mod tests {
     /// An attribute holding no aggregate is no aggregate.
     #[test]
     fn an_attribute_without_a_method_is_refused() {
-        let raw = RawValue::from_string(json!({"id": "urn:a", "type": "T", "w": {"type": "Property"}}).to_string()).expect("raw JSON");
-        assert!(AggregatedTemporalEntity::from_node(JsonPiece::new(&raw)).is_err());
+        let raw = RawJson::validated(json!({"id": "urn:a", "type": "T", "w": {"type": "Property"}}).to_string()).expect("raw JSON");
+        assert!(AggregatedTemporalEntity::from_node(raw.piece()).is_err());
     }
 
     /// A normalized instance is no aggregate: it names no method, so a peer's
     /// instance answer is never mistaken for one.
     #[test]
     fn a_member_naming_no_method_is_refused() {
-        let raw = RawValue::from_string(json!({"id": "urn:a", "type": "T", "w": {"type": "Property", "colour": "red"}}).to_string()).expect("raw JSON");
-        assert!(AggregatedTemporalEntity::from_node(JsonPiece::new(&raw)).is_err());
+        let raw = RawJson::validated(json!({"id": "urn:a", "type": "T", "w": {"type": "Property", "colour": "red"}}).to_string()).expect("raw JSON");
+        assert!(AggregatedTemporalEntity::from_node(raw.piece()).is_err());
     }
 }

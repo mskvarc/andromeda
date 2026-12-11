@@ -28,7 +28,7 @@ use ngsi_ld::{
         SupportedOperation,
     },
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use url::Url;
 
 /// The case's setup: registers `terms` and `registration` in their context (201, the answer's `Location` naming its

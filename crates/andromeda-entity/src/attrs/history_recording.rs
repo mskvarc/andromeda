@@ -27,7 +27,7 @@ use andromeda_context_commit::history_record::HistoryRecord;
 use andromeda_ngsi_ld_entity::operation::selection::OverwritePolicy;
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Clause 5.5.8 EXAMPLE 1: a partial update leaves the sub-attributes the
 /// Fragment omits in place, and the recorded instance is the patched one.
@@ -247,7 +247,9 @@ async fn partial_update_attr_with_an_empty_fragment_leaves_the_instance_as_it_wa
 
     let writes = recorded.lock().expect("the recording buffer");
     for write in writes.iter() {
-        let stored = serde_json::to_value(write.entity.record().expect("an entity record").state.as_ref()).expect("the state encodes");
+        let stored = sonic_rs::to_string(&write.entity.record().expect("an entity record").state.as_ref())
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the state encodes");
         let category = &stored[0][CATEGORY_IRI][0];
         assert_eq!(category[properties::VALUE.as_str()][0]["@value"], json!("office"), "{stored}");
         assert_eq!(category[ACCURACY_IRI][0][properties::VALUE.as_str()][0]["@value"], json!("high"), "{stored}");
@@ -305,7 +307,7 @@ async fn append_attrs_with_an_empty_fragment_stores_nothing() {
 
 /// The fixture `category` restated whole: its value and its `accuracy`
 /// sub-Property as the Building holds them.
-fn restated_category() -> serde_json::Value {
+fn restated_category() -> sonic_rs::Value {
     json!({"type": "Property", "value": "office", "accuracy": {"type": "Property", "value": "high"}})
 }
 

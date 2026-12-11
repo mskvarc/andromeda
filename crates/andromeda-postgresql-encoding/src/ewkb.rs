@@ -224,7 +224,7 @@ mod tests {
         position::Position,
     };
     use geozero::error::GeozeroError;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// Bit set in the EWKB type word when Z coordinates are present.
     const EWKB_Z_FLAG: u32 = 0x8000_0000;
@@ -315,7 +315,7 @@ mod tests {
         let ewkb = Ewkb::try_from(original.form()).expect("encodes");
         let decoded = Geometry::try_from(&ewkb).expect("decodes");
         pretty_assertions::assert_eq!(decoded, original);
-        pretty_assertions::assert_eq!(serde_json::to_string(&decoded).expect("renders"), written);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&decoded).expect("renders"), written);
     }
 
     #[test]

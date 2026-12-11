@@ -249,7 +249,7 @@ mod tests {
     use andromeda_ngsi_ld_query::{dataset_selector::DatasetSelector, projection::expanded_projection_term::ExpandedProjectionTerm};
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
     const SPEED: &str = "https://example.com/speed";
@@ -294,7 +294,7 @@ mod tests {
             NAME: [property(&json!("bus"), None)],
             LOCATION: [point(None), point(Some(NAMED))]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     fn selectors(raw: &[&str]) -> Vec<DatasetSelector> {
@@ -603,7 +603,7 @@ mod tests {
             .map(|index| property(&json!(index), Some(&format!("urn:ngsi-ld:Dataset:{index}"))))
             .collect();
         let document = json!([{"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.com/Vehicle"], SPEED: instances}]);
-        let previous = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
+        let previous = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
         let empty = EntityState::new(previous.id().clone(), previous.types().clone());
         let every: Vec<AttributeInstanceKey> = (0..50_000).map(|index| key(SPEED, Some(&format!("urn:ngsi-ld:Dataset:{index}")))).collect();
         let selection = Selection::deleted(&previous, &empty, &every, rule(ListInForce::Unrestricted, None)).expect("deleted instances");

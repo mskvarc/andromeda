@@ -11,23 +11,25 @@ use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjectio
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use chrono::{TimeZone, Utc};
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// An entity read from its compact document.
-fn entity(document: Value) -> Entity {
-    serde_json::from_value(document).expect("an entity")
+fn entity(document: &Value) -> Entity {
+    sonic_rs::from_value(document).expect("an entity")
 }
 
 /// `notified` in `format` with `changes` reported beside it.
 fn rendered(notified: &Entity, changes: NotifiedChanges<'_>, format: ResponseFormat) -> Value {
     let stamped = StampedInstants::default();
     let written = NotificationEntity::new(notified, &stamped, format).with_changes(changes);
-    serde_json::to_value(written).expect("the walk writes it")
+    sonic_rs::to_string(&written)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the walk writes it")
 }
 
 /// Every Attribute an entity held, one instance per family and one of two.
 fn every_family() -> Entity {
-    entity(json!({
+    entity(&json!({
         "id": "urn:ngsi-ld:Vehicle:1",
         "type": "Vehicle",
         "scope": "/Madrid",
@@ -101,7 +103,7 @@ fn every_instance_of_fifty_thousand_carries_its_own_previous_value() {
     let instances: Vec<Value> = (0..50_000)
         .map(|index| json!({"type": "Property", "value": index, "datasetId": format!("urn:ngsi-ld:Dataset:{index}")}))
         .collect();
-    let notified = entity(json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": instances}));
+    let notified = entity(&json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": instances}));
     let document = rendered(&notified, entity_deletion(Some(&notified)), ResponseFormat::Normalized);
     let speed = document["speed"].as_array().expect("every instance is reported");
     assert_eq!(speed.len(), 50_000);
@@ -118,9 +120,11 @@ fn a_dataset_map_of_fifty_thousand_instances_holds_every_instance() {
     let instances: Vec<Value> = (0..50_000)
         .map(|index| json!({"type": "Property", "value": index, "datasetId": format!("urn:ngsi-ld:Dataset:{index}")}))
         .collect();
-    let notified = entity(json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": instances}));
+    let notified = entity(&json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": instances}));
     let stamped = StampedInstants::default();
-    let document = serde_json::to_value(NotificationEntity::new(&notified, &stamped, ResponseFormat::Simplified)).expect("the walk writes it");
+    let document = sonic_rs::to_string(&NotificationEntity::new(&notified, &stamped, ResponseFormat::Simplified))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the walk writes it");
     let dataset = document["speed"]["dataset"].as_object().expect("a dataset map");
     assert_eq!(dataset.len(), 50_000);
     for index in 0..50_000 {
@@ -132,7 +136,7 @@ fn a_dataset_map_of_fifty_thousand_instances_holds_every_instance() {
 /// one key of the `dataset` map, holding the instance reported last.
 #[test]
 fn a_dataset_id_held_and_deleted_keeps_the_deleted_instance_in_the_dataset_map() {
-    let notified = entity(json!({
+    let notified = entity(&json!({
         "id": "urn:ngsi-ld:Vehicle:1",
         "type": "Vehicle",
         "speed": [
@@ -140,7 +144,7 @@ fn a_dataset_id_held_and_deleted_keeps_the_deleted_instance_in_the_dataset_map()
             {"type": "Property", "value": 2, "datasetId": "urn:ngsi-ld:Dataset:b"}
         ]
     }));
-    let deleted = entity(json!({
+    let deleted = entity(&json!({
         "id": "urn:ngsi-ld:Vehicle:1",
         "type": "Vehicle",
         "speed": {"type": "Property", "value": 3, "datasetId": "urn:ngsi-ld:Dataset:a"}
@@ -197,12 +201,12 @@ fn a_concise_deletion_collapses_only_a_bare_property() {
 /// stamped with `deletedAt`, after the instances still held.
 #[test]
 fn every_instance_one_change_deleted_is_reported_after_the_held_ones() {
-    let notified = entity(json!({
+    let notified = entity(&json!({
         "id": "urn:ngsi-ld:Vehicle:1",
         "type": "Vehicle",
         "speed": {"type": "Property", "value": 3, "datasetId": "urn:ngsi-ld:Dataset:b"}
     }));
-    let deleted = entity(json!({
+    let deleted = entity(&json!({
         "id": "urn:ngsi-ld:Vehicle:1",
         "type": "Vehicle",
         "speed": [{"type": "Property", "value": 1}, {"type": "Property", "value": 2, "datasetId": "urn:ngsi-ld:Dataset:a"}],
@@ -218,7 +222,7 @@ fn every_instance_one_change_deleted_is_reported_after_the_held_ones() {
         previous: None,
     };
     let document = rendered(&notified, changes, ResponseFormat::Normalized);
-    assert_eq!(document["speed"].as_array().map(Vec::len), Some(3), "{document}");
+    assert_eq!(document["speed"].as_array().map(Array::len), Some(3), "{document}");
     assert_eq!(
         document["speed"][0],
         json!({"type": "Property", "value": 3, "datasetId": "urn:ngsi-ld:Dataset:b"})
@@ -239,7 +243,7 @@ fn every_instance_one_change_deleted_is_reported_after_the_held_ones() {
 /// instance of an untouched dataset gains no previous member.
 #[test]
 fn show_changes_marks_only_the_instances_the_change_touched() {
-    let notified = entity(json!({
+    let notified = entity(&json!({
         "id": "urn:ngsi-ld:Vehicle:1",
         "type": "Vehicle",
         "speed": [
@@ -249,7 +253,7 @@ fn show_changes_marks_only_the_instances_the_change_touched() {
         ],
         "brand": {"type": "Property", "value": "x"}
     }));
-    let previous = entity(json!({
+    let previous = entity(&json!({
         "id": "urn:ngsi-ld:Vehicle:1",
         "type": "Vehicle",
         "speed": [{"type": "Property", "value": 1}, {"type": "Property", "value": 3, "datasetId": "urn:ngsi-ld:Dataset:b"}]
@@ -271,8 +275,8 @@ fn show_changes_marks_only_the_instances_the_change_touched() {
 /// previous value spelled in another family's member is not reported.
 #[test]
 fn a_previous_value_of_another_family_is_not_reported() {
-    let notified = entity(json!({"id": "urn:ngsi-ld:A:1", "type": "A", "readings": {"type": "ListProperty", "valueList": [3, 4]}}));
-    let previous = entity(json!({"id": "urn:ngsi-ld:A:1", "type": "A", "readings": {"type": "Property", "value": 1}}));
+    let notified = entity(&json!({"id": "urn:ngsi-ld:A:1", "type": "A", "readings": {"type": "ListProperty", "valueList": [3, 4]}}));
+    let previous = entity(&json!({"id": "urn:ngsi-ld:A:1", "type": "A", "readings": {"type": "Property", "value": 1}}));
     let changes = NotifiedChanges {
         held: HeldAttributes::Current,
         deleted: None,
@@ -286,9 +290,9 @@ fn a_previous_value_of_another_family_is_not_reported() {
 /// `objectList`, so the concise representation writes bare URIs for both.
 #[test]
 fn a_concise_previous_object_list_holds_bare_uris() {
-    let notified = entity(json!({"id": "urn:ngsi-ld:A:1", "type": "A", "rooms": {"type": "ListRelationship", "objectList": ["urn:ngsi-ld:Room:3"]}}));
+    let notified = entity(&json!({"id": "urn:ngsi-ld:A:1", "type": "A", "rooms": {"type": "ListRelationship", "objectList": ["urn:ngsi-ld:Room:3"]}}));
     let previous = entity(
-        json!({"id": "urn:ngsi-ld:A:1", "type": "A", "rooms": {"type": "ListRelationship", "objectList": ["urn:ngsi-ld:Room:1", "urn:ngsi-ld:Room:2"]}}),
+        &json!({"id": "urn:ngsi-ld:A:1", "type": "A", "rooms": {"type": "ListRelationship", "objectList": ["urn:ngsi-ld:Room:1", "urn:ngsi-ld:Room:2"]}}),
     );
     let changes = NotifiedChanges {
         held: HeldAttributes::Current,
@@ -309,7 +313,7 @@ fn a_concise_previous_object_list_holds_bare_uris() {
 /// does not need one.
 #[test]
 fn a_concise_deleted_geo_property_carrying_more_than_its_value_keeps_its_type() {
-    let notified = entity(json!({
+    let notified = entity(&json!({
         "id": "urn:ngsi-ld:A:1",
         "type": "A",
         "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}, "datasetId": "urn:ngsi-ld:Dataset:gps"},
@@ -329,7 +333,7 @@ fn a_concise_deleted_geo_property_carrying_more_than_its_value_keeps_its_type() 
 /// instance stays the bare Null and a held instance its bare value.
 #[test]
 fn a_simplified_deleted_single_instance_of_a_dataset_keeps_its_dataset_id() {
-    let notified = entity(json!({
+    let notified = entity(&json!({
         "id": "urn:ngsi-ld:A:1",
         "type": "A",
         "speed": {"type": "Property", "value": 1, "datasetId": "urn:ngsi-ld:Dataset:gps"},
@@ -347,7 +351,12 @@ fn a_simplified_deleted_single_instance_of_a_dataset_keeps_its_dataset_id() {
     assert_eq!(deleted["colour"], json!("urn:ngsi-ld:null"));
     let stamped = StampedInstants::default();
     let held = NotificationEntity::new(&notified, &stamped, ResponseFormat::Simplified);
-    assert_eq!(serde_json::to_value(held).expect("the walk writes it")["speed"], json!(1));
+    assert_eq!(
+        sonic_rs::to_string(&held)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the walk writes it")["speed"],
+        json!(1)
+    );
 }
 
 /// A relayed deletion holds its family's Null as its value: written in the
@@ -355,7 +364,7 @@ fn a_simplified_deleted_single_instance_of_a_dataset_keeps_its_dataset_id() {
 /// does, and in the concise one a `GeoProperty` keeps its `type`.
 #[test]
 fn a_held_deletion_of_a_dataset_is_written_as_a_reported_one() {
-    let relayed = entity(json!({
+    let relayed = entity(&json!({
         "id": "urn:ngsi-ld:A:1",
         "type": "A",
         "speed": {"type": "Property", "value": "urn:ngsi-ld:null", "datasetId": "urn:ngsi-ld:Dataset:gps"},
@@ -363,7 +372,9 @@ fn a_held_deletion_of_a_dataset_is_written_as_a_reported_one() {
     }));
     let projection = ExpandedProjection::default();
     let written = |format| {
-        serde_json::to_value(NotificationEntity::relayed(&relayed, format, StructuralProjection::from(&projection), None)).expect("the walk writes it")
+        sonic_rs::to_string(&NotificationEntity::relayed(&relayed, format, StructuralProjection::from(&projection), None))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the walk writes it")
     };
     let simplified = written(ResponseFormat::Simplified);
     assert_eq!(simplified["speed"], json!({"dataset": {"urn:ngsi-ld:Dataset:gps": "urn:ngsi-ld:null"}}));
@@ -380,7 +391,7 @@ fn a_held_deletion_of_a_dataset_is_written_as_a_reported_one() {
 /// deleted in that family's value member, in the representation asked for.
 #[test]
 fn a_concise_member_is_nullified_in_the_value_member_of_its_family() {
-    let notified = entity(json!({"id": "urn:ngsi-ld:A:1", "type": "A", "conciseLink": {"object": "urn:ngsi-ld:B:1"}}));
+    let notified = entity(&json!({"id": "urn:ngsi-ld:A:1", "type": "A", "conciseLink": {"object": "urn:ngsi-ld:B:1"}}));
     let document = rendered(&notified, entity_deletion(None), ResponseFormat::Normalized);
     assert_eq!(document["conciseLink"], json!({"type": "Relationship", "object": "urn:ngsi-ld:null"}));
 }
@@ -389,7 +400,7 @@ fn a_concise_member_is_nullified_in_the_value_member_of_its_family() {
 /// written as that Null in every representation.
 #[test]
 fn a_member_reported_by_the_bare_null_is_written_bare() {
-    let notified = entity(json!({"id": "urn:ngsi-ld:A:1", "type": "A", "owner": "urn:ngsi-ld:null"}));
+    let notified = entity(&json!({"id": "urn:ngsi-ld:A:1", "type": "A", "owner": "urn:ngsi-ld:null"}));
     for format in [ResponseFormat::Normalized, ResponseFormat::Concise, ResponseFormat::Simplified] {
         let document = rendered(&notified, entity_deletion(None), format);
         assert_eq!(document["owner"], json!("urn:ngsi-ld:null"), "{format:?}");
@@ -405,7 +416,9 @@ fn a_pick_naming_an_attribute_or_scope_leaves_the_id_and_type_out() {
     let written = |pick: Vec<ExpandedProjectionTerm>| {
         let projection = ExpandedProjection { pick, omit: Vec::new() };
         let entity = NotificationEntity::new(&notified, &stamped, ResponseFormat::Normalized).with_projection(StructuralProjection::from(&projection));
-        serde_json::to_value(entity).expect("the walk writes it")
+        sonic_rs::to_string(&entity)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the walk writes it")
     };
     let scope_only = written(vec![ExpandedProjectionTerm::Scope]);
     assert!(scope_only.get("id").is_none() && scope_only.get("type").is_none(), "{scope_only}");

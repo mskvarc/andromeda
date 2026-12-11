@@ -301,7 +301,7 @@ mod tests {
 
     /// A POST Query Entities body selecting `entities`.
     async fn posted_query(entities: &str) -> Result<RequestFingerprint, EntityMapError> {
-        let query = serde_json::from_str::<Query>(&format!(r#"{{"type":"Query","entities":{entities}}}"#)).expect("a valid test fixture");
+        let query = sonic_rs::from_str::<Query>(&format!(r#"{{"type":"Query","entities":{entities}}}"#)).expect("a valid test fixture");
         let params = EntityQueryParameters::try_from(query).expect("a valid test fixture");
         let selection = compiled(&params.selectors(), None, None, None, &EXAMPLE_NAMESPACE).await;
         fingerprint_of(FingerprintedRequest::QueryEntities {
@@ -313,7 +313,7 @@ mod tests {
 
     /// A POST Query Temporal Evolution of Entities body selecting `entities`.
     async fn posted_temporal_query(entities: &str) -> Result<RequestFingerprint, EntityMapError> {
-        let query = serde_json::from_str::<Query>(&format!(
+        let query = sonic_rs::from_str::<Query>(&format!(
             r#"{{"type":"Query","entities":{entities},"temporalQ":{{"timerel":"after","timeAt":"2020-01-01T00:00:00Z"}}}}"#
         ))
         .expect("a valid test fixture");
@@ -403,7 +403,7 @@ mod tests {
         let within = |coordinates: &str| {
             CompiledGeoQuery::new(
                 GeoRel::Within,
-                serde_json::from_str::<Geometry>(&format!(r#"{{"type":"Polygon","coordinates":{coordinates}}}"#)).expect("a polygon"),
+                sonic_rs::from_str::<Geometry>(&format!(r#"{{"type":"Polygon","coordinates":{coordinates}}}"#)).expect("a polygon"),
                 "https://uri.etsi.org/ngsi-ld/location".parse().expect("an attribute name"),
             )
         };

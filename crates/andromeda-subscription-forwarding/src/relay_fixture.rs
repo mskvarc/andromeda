@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_render::{
     structural_projection::StructuralProjection,
 };
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
-use serde_json::Value;
+use sonic_rs::Value;
 
 /// An engine that resolves only what is embedded, never the network.
 pub(crate) fn offline_engine() -> JsonLdEngine {
@@ -65,12 +65,13 @@ pub(crate) async fn written(
         .await
         .map_err(|error| error.to_string())?;
     let projection = ExpandedProjection::default();
-    serde_json::to_value(NotificationEntity::relayed(
+    sonic_rs::to_string(&NotificationEntity::relayed(
         &respelled,
         format,
         StructuralProjection::from(&projection),
         language,
     ))
+    .and_then(|text| sonic_rs::from_str::<Value>(&text))
     .map_err(|error| error.to_string())
 }
 
@@ -103,6 +104,7 @@ pub(crate) async fn relayed_with_changes(engine: &JsonLdEngine, received: &Recei
         deleted: None,
         previous: Some(&previous),
     };
-    serde_json::to_value(NotificationEntity::relayed(&entity, format, StructuralProjection::from(&projection), None).with_changes(changes))
+    sonic_rs::to_string(&NotificationEntity::relayed(&entity, format, StructuralProjection::from(&projection), None).with_changes(changes))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
         .expect("the entity writes")
 }

@@ -9,7 +9,7 @@ use crate::{
 use andromeda_test_suite::namespace::Namespace;
 use googletest::prelude::*;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The attribute detail `id` named `name` of the one kind `kind`.
 fn detail(id: &str, name: &str, kind: &str) -> Value {

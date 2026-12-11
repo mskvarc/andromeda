@@ -22,7 +22,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Pins: Check that if one requests the Context Broker to create a batch of entities that match an inclusive
 /// registration, these are created on the Context Source too

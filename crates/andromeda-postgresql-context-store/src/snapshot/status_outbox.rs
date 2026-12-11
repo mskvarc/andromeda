@@ -6,14 +6,15 @@
 
 use crate::{
     error::ContextStoreError,
-    json_text::JsonText,
     snapshot::{json_value::optional_json, mapper::row_to_snapshot, record::snapshot_select, unencodable_snapshot_error::UnencodableSnapshotError},
     store_fault::{persistence_error, undecodable},
 };
 use andromeda_context_commit::{lease_acknowledgement::LeaseAcknowledgement, lease_holder::LeaseHolder};
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{key_value_pair::KeyValuePair, snapshot::SnapshotStatus};
 use andromeda_notification::delivery_backoff::BackoffStep;
+use andromeda_postgresql_json::{json_text::JsonText, raw_json_column::RawJsonColumn};
 use andromeda_postgresql_schema::snapshot::{SnapshotNotificationOutbox, Snapshots};
 use andromeda_postgresql_seaquery::{
     cast::cast,
@@ -25,7 +26,6 @@ use andromeda_postgresql_seaquery::{
 use andromeda_snapshot::error::SnapshotError;
 use chrono::{DateTime, Utc};
 use sea_query::{Alias, CaseStatement, Expr, ExprTrait, InsertStatement, JoinType, Keyword, LockBehavior, LockType, Order, Query, UpdateStatement};
-use serde_json::value::RawValue;
 use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use std::{num::NonZeroU32, time::Duration};
 use url::Url;
@@ -44,7 +44,7 @@ pub struct SnapshotStatusDelivery {
     pub receiver_info: Option<Vec<KeyValuePair>>,
     /// The `SnapshotNotification` (clause 5.3.4) as it was written when the
     /// lifecycle event committed, `@context` included.
-    pub notification: Box<RawValue>,
+    pub notification: RawJson,
     /// Number of attempts already completed before this lease.
     pub attempt_count: i32,
 }
@@ -316,7 +316,7 @@ pub(crate) async fn enqueue_terminal_notification(transaction: &mut Transaction<
         return Ok(());
     }
     let snapshot_key: i64 = row.try_get("snapshot_key").map_err(|error| persistence_error::<SnapshotError>(error))?;
-    let payload = serde_json::to_string(&snapshot.build_notification())
+    let payload = sonic_rs::to_string(&snapshot.build_notification())
         .map_err(|error| persistence_error::<SnapshotError>(ContextStoreError::from(UnencodableSnapshotError::Notification(error))))?;
     let insert = outbox_insert(snapshot_key, endpoint, snapshot.receiver_info.as_deref(), payload)?;
     insert
@@ -355,12 +355,11 @@ fn outbox_insert(snapshot_key: i64, endpoint: &Url, receiver_info: Option<&[KeyV
 fn map_delivery(row: &PgRow) -> Result<SnapshotStatusDelivery, SnapshotError> {
     let raw_snapshot: String = row.try_get("snapshot_id").map_err(|error| persistence_error::<SnapshotError>(error))?;
     let raw_endpoint: String = row.try_get("endpoint").map_err(|error| persistence_error::<SnapshotError>(error))?;
-    let payload: JsonText<'_> = row.try_get("payload").map_err(|error| persistence_error::<SnapshotError>(error))?;
-    let notification: Box<RawValue> = serde_json::from_slice(payload.as_bytes())?;
+    let RawJsonColumn(notification) = row.try_get("payload").map_err(|error| persistence_error::<SnapshotError>(error))?;
     let receiver_info = row
         .try_get::<Option<JsonText<'_>>, _>("receiver_info")
         .map_err(|error| persistence_error::<SnapshotError>(error))?
-        .map(|text| serde_json::from_slice(text.as_bytes()))
+        .map(|text| sonic_rs::from_str(text.as_str()))
         .transpose()?;
     Ok(SnapshotStatusDelivery {
         id: row.try_get("id").map_err(|error| persistence_error::<SnapshotError>(error))?,

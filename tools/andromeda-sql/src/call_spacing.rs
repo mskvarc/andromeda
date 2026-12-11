@@ -22,6 +22,7 @@ use crate::{
     plpgsql_tree::{PlpgsqlError, PlpgsqlRoutine},
     sql_statement::{SqlStatement, SqlStatementError},
 };
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use pg_query::{
     NodeEnum,
     protobuf::{KeywordKind, ScanToken, Token},
@@ -182,8 +183,8 @@ pub enum CallSpacingError {
     #[error("the migration's statements could not be read: {0}")]
     Unparsed(SqlStatementError),
     /// A statement's tree could not be walked.
-    #[error("a statement's tree could not be walked: {0}")]
-    Unwalkable(serde_json::Error),
+    #[error("a statement's tree could not be walked: {}", JsonErrorText::new(.0))]
+    Unwalkable(sonic_rs::Error),
     /// A PL/pgSQL body does not parse.
     #[error(transparent)]
     Routine(PlpgsqlError),

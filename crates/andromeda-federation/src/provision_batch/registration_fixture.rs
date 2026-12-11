@@ -4,7 +4,7 @@ use andromeda_ngsi_ld_entity::document::{EntityDocument, attribute_member::Attri
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use indexmap::IndexMap;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Parse a fixture identifier.
 pub(super) fn uri(raw: &str) -> Identifier {
@@ -35,7 +35,7 @@ pub(super) fn registration(
     if !properties.is_empty() {
         information["propertyNames"] = json!(properties);
     }
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
     "id": id,
     "type": "ContextSourceRegistration",
     "endpoint": "https://peer.example.org",

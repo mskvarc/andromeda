@@ -24,7 +24,7 @@ pub enum GeoQueryError {
     InvalidGeometryType(#[source] strum::ParseError),
     /// Coordinates held as text are not valid JSON.
     #[error("geo: coordinates is not valid JSON")]
-    InvalidCoordinates(#[source] serde_json::Error),
+    InvalidCoordinates(#[source] sonic_rs::Error),
     /// The `geometry` and `coordinates` pair does not form a `GeoJSON` geometry.
     ///
     /// Carries the geometry diagnostic verbatim so that a position with an

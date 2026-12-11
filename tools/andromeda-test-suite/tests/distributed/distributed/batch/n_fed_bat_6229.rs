@@ -59,13 +59,10 @@ async fn n_fed_bat_6229_delete_forwards_each_redirect_source_only_the_ids_it_reg
     let forwarded = source.received_on(Method::POST, "/s1/ngsi-ld/v1/entityOperations/delete").await?;
     expect_that!(forwarded, len(eq(1)));
     let forwarded_one = forwarded.first().or_fail()?;
-    expect_that!(serde_json::from_slice::<Vec<EntityId>>(&forwarded_one.body)?, elements_are![eq(&vehicle_id)]);
+    expect_that!(sonic_rs::from_slice::<Vec<EntityId>>(&forwarded_one.body)?, elements_are![eq(&vehicle_id)]);
     let forwarded_2 = source.received_on(Method::POST, "/s2/ngsi-ld/v1/entityOperations/delete").await?;
     expect_that!(forwarded_2, len(eq(1)));
     let forwarded_one_2 = forwarded_2.first().or_fail()?;
-    expect_that!(
-        serde_json::from_slice::<Vec<EntityId>>(&forwarded_one_2.body)?,
-        elements_are![eq(&vehicle_2_id)]
-    );
+    expect_that!(sonic_rs::from_slice::<Vec<EntityId>>(&forwarded_one_2.body)?, elements_are![eq(&vehicle_2_id)]);
     Ok(())
 }

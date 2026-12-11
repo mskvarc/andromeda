@@ -9,10 +9,10 @@ use crate::{
     tenant_response::build_tenant,
 };
 use andromeda_http_extraction::query::ValidatedQuery;
-use andromeda_http_response::problem_response::ProblemResponse;
+use andromeda_http_response::{json_body::JsonBody, problem_response::ProblemResponse};
 use axum::{
-    Json,
     extract::{OriginalUri, Path, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 
@@ -47,7 +47,7 @@ pub async fn get(
             let tenant = build_tenant(&view, options, state.usage())
                 .await
                 .map_err(|error| ProblemResponse::classified(classify(&error), uri.clone()))?;
-            Ok(Json(tenant).into_response())
+            Ok(JsonBody::new(StatusCode::OK, tenant).into_response())
         }
         None => Err(nonexistent_tenant(&name, &uri)),
     }

@@ -26,7 +26,7 @@ use ngsi_ld::{
         temporal_query::{self, builders::TemporalQueryBuilder},
     },
 };
-use serde_json::Value;
+use sonic_rs::{Array, JsonContainerTrait, Value};
 
 /// The `Content-Range` of an answer with `headers`, which names the unit `DateTime` and whose bounds read as NGSI-LD
 /// dates.
@@ -104,7 +104,7 @@ async fn e021_15_01_retrieve_the_entity_with_last_n_and_timerel_before() -> Resu
     expect_that!(range.start, eq("2021-01-01T01:01:00Z"));
     expect_that!(range.size, eq("20"));
     let body = json_body(&received)?;
-    expect_that!(body.as_array().map(Vec::len), some(ge(2)));
+    expect_that!(body.as_array().map(Array::len), some(ge(2)));
     let texts = body_instants(&body, InstantForm::ObservedAtMember).or_fail()?;
     expect_least_recent(&texts, range.end);
 
@@ -138,7 +138,7 @@ async fn e021_15_02_retrieve_the_entity_with_last_n_and_timerel_between() -> Res
     let range = partial_range(received.head.headers())?;
     expect_that!(range.start, eq("2021-01-01T01:01:00Z"));
     let body = json_body(&received)?;
-    expect_that!(body.as_array().map(Vec::len), some(ge(2)));
+    expect_that!(body.as_array().map(Array::len), some(ge(2)));
     let texts = body_instants(&body, InstantForm::ObservedAtMember).or_fail()?;
     expect_least_recent(&texts, range.end);
 
@@ -172,7 +172,7 @@ async fn e021_15_03_retrieve_the_entity_with_last_n_and_timerel_after() -> Resul
     let range = partial_range(received.head.headers())?;
     expect_that!(range.size, eq("20"));
     let body = json_body(&received)?;
-    expect_that!(body.as_array().map(Vec::len), some(ge(2)));
+    expect_that!(body.as_array().map(Array::len), some(ge(2)));
     let texts = body_instants(&body, InstantForm::ObservedAtMember).or_fail()?;
     expect_most_recent(&texts, range.start);
     expect_least_recent(&texts, range.end);
@@ -201,8 +201,8 @@ async fn e021_15_04_retrieve_the_entity_with_timerel_before() -> Result<()> {
     let response = answer?;
     let range = partial_range(response.headers())?;
     expect_that!(range.size, eq("*"));
-    let body: Value = serde_json::from_slice(response.body())?;
-    expect_that!(body.as_array().map(Vec::len), some(ge(2)));
+    let body: Value = sonic_rs::from_slice(response.body())?;
+    expect_that!(body.as_array().map(Array::len), some(ge(2)));
     let texts = body_instants(&body, InstantForm::ObservedAtMember).or_fail()?;
     expect_most_recent(&texts, range.end);
 
@@ -233,8 +233,8 @@ async fn e021_15_05_retrieve_the_entity_with_timerel_between() -> Result<()> {
     let response = answer?;
     let range = partial_range(response.headers())?;
     expect_that!(range.start, eq("2019-01-01T01:01:00Z"));
-    let body: Value = serde_json::from_slice(response.body())?;
-    expect_that!(body.as_array().map(Vec::len), some(ge(2)));
+    let body: Value = sonic_rs::from_slice(response.body())?;
+    expect_that!(body.as_array().map(Array::len), some(ge(2)));
     let texts = body_instants(&body, InstantForm::ObservedAtMember).or_fail()?;
     expect_most_recent(&texts, range.end);
 
@@ -262,8 +262,8 @@ async fn e021_15_06_retrieve_the_entity_with_timerel_after() -> Result<()> {
     let response = answer?;
     let range = partial_range(response.headers())?;
     expect_that!(range.start, eq("2019-01-01T01:01:00Z"));
-    let body: Value = serde_json::from_slice(response.body())?;
-    expect_that!(body.as_array().map(Vec::len), some(ge(2)));
+    let body: Value = sonic_rs::from_slice(response.body())?;
+    expect_that!(body.as_array().map(Array::len), some(ge(2)));
     let texts = body_instants(&body, InstantForm::ObservedAtMember).or_fail()?;
     expect_most_recent(&texts, range.end);
 
@@ -297,7 +297,7 @@ async fn e021_15_07_retrieve_the_entity_with_temporal_values_and_timerel_after()
     let range = partial_range(received.head.headers())?;
     expect_that!(range.start, eq("2019-01-01T01:01:00Z"));
     let body = json_body(&received)?;
-    expect_that!(body.as_array().map(Vec::len), some(ge(2)));
+    expect_that!(body.as_array().map(Array::len), some(ge(2)));
     let texts = body_instants(&body, InstantForm::ValuePair).or_fail()?;
     expect_most_recent(&texts, range.end);
 
@@ -331,7 +331,7 @@ async fn e021_15_08_retrieve_the_entity_with_temporal_values_last_n_and_timerel_
     let range = partial_range(received.head.headers())?;
     expect_that!(range.start, eq("2021-01-01T01:01:00Z"));
     let body = json_body(&received)?;
-    expect_that!(body.as_array().map(Vec::len), some(ge(2)));
+    expect_that!(body.as_array().map(Array::len), some(ge(2)));
     let texts = body_instants(&body, InstantForm::ValuePair).or_fail()?;
     expect_least_recent(&texts, range.end);
 

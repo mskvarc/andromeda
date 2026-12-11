@@ -22,7 +22,7 @@ use crate::fixtures::{
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::json;
 use std::collections::BTreeMap;
 
 /// The client-supplied identifier of the seal's one recorded instance.

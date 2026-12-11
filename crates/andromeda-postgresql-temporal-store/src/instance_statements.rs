@@ -207,7 +207,7 @@ pub(crate) fn update_instance_statement(
             (AttributeHistory::ValueBoolean, Expr::val(value.value_boolean)),
             (
                 AttributeHistory::ValueObject,
-                jsonb_text(value.value_object.as_ref().map(|object| object.get())),
+                jsonb_text(value.value_object.as_ref().map(|object| object.0.text())),
             ),
             (AttributeHistory::ValueDateTime, Expr::val(value.value_date_time)),
             (AttributeHistory::ValueUri, Expr::val(value.value_uri.clone())),
@@ -217,7 +217,7 @@ pub(crate) fn update_instance_statement(
             (AttributeHistory::AttributeKind, Expr::val(replacement.attribute_kind)),
             (
                 AttributeHistory::ValueGeometryMembers,
-                jsonb_text(value.value_geometry_members.as_ref().map(|members| members.get())),
+                jsonb_text(value.value_geometry_members.as_ref().map(|members| members.0.text())),
             ),
             (AttributeHistory::ObjectTypeKeys, Expr::val(object_type_keys)),
             (AttributeHistory::ExpiresAt, Expr::val(replacement.expires_at)),
@@ -586,7 +586,7 @@ mod tests {
     fn the_instance_modification_writes_the_geometry_as_given_its_repair_and_its_reach() {
         for instance in identities() {
             let point = StoredValue::Geometry {
-                form: serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [13.5, 52.25]}))
+                form: sonic_rs::from_value::<Geometry>(&sonic_rs::json!({"type": "Point", "coordinates": [13.5, 52.25]}))
                     .expect("a point")
                     .into_parts()
                     .0,

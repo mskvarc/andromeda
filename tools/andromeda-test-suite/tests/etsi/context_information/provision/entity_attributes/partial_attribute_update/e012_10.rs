@@ -17,7 +17,7 @@ use ngsi_ld::{
     http::UncheckedDocument,
     model::{Attribute, AttributeKind, AttributeName, Change, Entity, Input, InstanceDeletion, Lossless, NgsiLdMediaType, Patch, Property, Relationship},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Building `urn:ngsi-ld:Building:<ns>-1` of the setup: an `airQualityLevel` of 4 in C62, observed at
 /// 2020-09-09T16:40:00Z, with a `hasWeatherObserved` Relationship to the Sensor `urn:ngsi-ld:Sensor:<ns>-43a1af27-...`.

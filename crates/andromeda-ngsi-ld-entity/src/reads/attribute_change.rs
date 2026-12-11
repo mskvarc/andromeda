@@ -122,16 +122,16 @@ mod tests {
             attribute_instance_key::AttributeInstanceKey,
         },
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
 
     fn state(members: &Value) -> EntityState {
         let mut node = json!({"@id": "urn:ngsi-ld:E:1", "@type": ["https://ex.org/T"]});
         if let (Some(node), Some(members)) = (node.as_object_mut(), members.as_object()) {
-            node.extend(members.iter().map(|(key, value)| (key.clone(), value.clone())));
+            node.extend(members.iter());
         }
-        EntityState::from_slice(&serde_json::to_vec(&json!([node])).expect("JSON")).expect("a state")
+        EntityState::from_slice(&sonic_rs::to_vec(&json!([node])).expect("JSON")).expect("a state")
     }
 
     fn instance(value: i64, dataset: Option<&str>, modified: &str) -> Value {
@@ -240,6 +240,6 @@ mod tests {
 
     #[test]
     fn the_change_kind_keeps_its_persisted_spelling() {
-        pretty_assertions::assert_eq!(serde_json::to_value(AttributeChangeKind::Updated).ok(), Some(json!("updated")));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&AttributeChangeKind::Updated).ok(), Some(json!("updated")));
     }
 }

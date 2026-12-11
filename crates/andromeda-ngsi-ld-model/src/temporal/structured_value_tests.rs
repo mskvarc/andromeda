@@ -13,10 +13,13 @@ use andromeda_ngsi_ld_entity::{
     value_mode::{Fragment, FragmentMember, FragmentText},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
-use andromeda_ngsi_ld_number::{JsonNumber, json_value::READER_NESTING_LIMIT};
+use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingLimit;
 use cefact_units::UnitCode;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
+
+/// The most containers the JSON reader nests in a text no admission reads.
+const STORED_NESTING_LIMIT: usize = 254;
 
 fn attribute() -> AttributeName {
     "https://example.org/speed".parse().expect("a valid attribute name")
@@ -25,24 +28,37 @@ fn attribute() -> AttributeName {
 /// The metadata the expanded members `json` of a Property instance of
 /// `attribute()` carry.
 fn read_metadata(json: &str) -> Result<Option<ObservationMetadata>, EntityRefusal> {
-    let mut instance: Value = serde_json::from_str(json).expect("expanded members");
-    if let Some(members) = instance.as_object_mut() {
-        members.insert("@type".to_owned(), json!(["https://uri.etsi.org/ngsi-ld/Property"]));
-    }
-    let bytes = serde_json::to_vec(&instance).expect("JSON");
-    ObservationMetadata::admit(InstanceDocument::from_slice(&attribute(), &bytes)?.into_parts())
+    let members = json.trim().strip_prefix('{').expect("an object of expanded members").trim_start();
+    let separator = if members.starts_with('}') { "" } else { "," };
+    let instance = format!(r#"{{"@type":["https://uri.etsi.org/ngsi-ld/Property"]{separator}{members}"#);
+    ObservationMetadata::admit(InstanceDocument::from_slice(&attribute(), instance.as_bytes())?.into_parts())
+}
+
+/// The text of the expanded members `metadata` renders as.
+fn written_text(metadata: &ObservationMetadata) -> String {
+    sonic_rs::to_string(&InstanceDocument::from(metadata.clone())).expect("metadata writes")
 }
 
 /// The expanded members `metadata` renders as.
 fn written(metadata: &ObservationMetadata) -> Value {
-    serde_json::to_value(InstanceDocument::from(metadata.clone())).expect("metadata writes")
+    sonic_rs::from_str(&written_text(metadata)).expect("the written metadata is JSON")
+}
+
+/// `inner` wrapped `levels` times between `open` and `close`, as text: a deep
+/// chain held as a JSON tree costs stack at every level.
+fn wrapped(levels: usize, open: &str, inner: &str, close: &str) -> String {
+    format!("{}{inner}{}", open.repeat(levels), close.repeat(levels))
 }
 
 /// Decode `stored` as a value of `family` and write it back.
 fn round_trip(family: AttributeType, stored: &Value) -> Value {
-    let value = StructuredValue::from_stored(family, &attribute(), &stored.to_string()).expect("the stored JSON reads as a value of its family");
-    let written = value.to_stored_json().expect("the value writes");
-    serde_json::from_str(written.get()).expect("the written JSON parses")
+    sonic_rs::from_str(&round_trip_text(family, &stored.to_string())).expect("the written JSON parses")
+}
+
+/// Decode the stored text `stored` as a value of `family` and write it back.
+fn round_trip_text(family: AttributeType, stored: &str) -> String {
+    let value = StructuredValue::from_stored(family, &attribute(), stored).expect("the stored JSON reads as a value of its family");
+    value.to_stored_json().expect("the value writes").text().to_owned()
 }
 
 /// Every stored shape the history and the current-attribute projection hold
@@ -55,10 +71,6 @@ fn every_stored_shape_reads_and_writes_back_unchanged() {
         (AttributeType::Property, json!(["a", "b"])),
         (AttributeType::Property, json!([])),
         (AttributeType::Property, json!([1, 2.5, true])),
-        (
-            AttributeType::Property,
-            serde_json::from_str::<Value>("[0.100000000000000005, 9007199254740993]").expect("exact numbers"),
-        ),
         (AttributeType::Property, json!([1, {"https://example.org/a": [{"@value": 1}]}])),
         (AttributeType::Property, json!([3, {"@value": {"k": [1, 2]}, "@type": "@json"}])),
         (
@@ -234,7 +246,7 @@ fn a_single_json_literal_holding_a_scalar_reads_back_as_the_literal() {
 #[test]
 fn an_empty_array_valued_property_is_stored_as_the_empty_array() {
     let written = StructuredValue::Values(Vec::new()).to_stored_json().expect("the value writes");
-    pretty_assertions::assert_eq!(written.get(), "[]");
+    pretty_assertions::assert_eq!(written.text(), "[]");
     pretty_assertions::assert_eq!(
         StructuredValue::from_stored(AttributeType::Property, &attribute(), "[]").expect("a stored empty array"),
         StructuredValue::Values(Vec::new())
@@ -249,45 +261,48 @@ fn an_empty_array_valued_property_is_stored_as_the_empty_array() {
 #[test]
 fn values_and_metadata_at_the_decodable_ceiling_read_back() {
     // A chain of `levels` expanded nodes ending in a string value object.
-    let node_chain = |levels: usize| (0..levels).fold(json!({"@value": "leaf"}), |inner, _| json!({"https://example.org/inner": [inner]}));
-    // A chain of `levels` list objects, the innermost holding one number.
-    let list_chain = |levels: usize| (1..levels).fold(json!({"@list": [{"@value": 1}]}), |inner, _| json!({"@list": [inner]}));
+    let node_chain = |levels: usize| wrapped(levels, r#"{"https://example.org/inner":["#, r#"{"@value":"leaf"}"#, "]}");
+    // The body of a chain of `levels` list objects, the innermost holding one
+    // number.
+    let list_body = |levels: usize| format!("[{}]", wrapped(levels.saturating_sub(1), r#"{"@list":["#, r#"{"@value":1}"#, "]}"));
     // A chain of `levels` JSON objects ending in a string.
-    let object_chain = |levels: usize| (0..levels).fold(json!("leaf"), |inner, _| json!({"k": inner}));
+    let object_chain = |levels: usize| wrapped(levels, r#"{"k":"#, r#""leaf""#, "}");
 
     let ceiling = AttributeNestingLimit::DECODABLE_CEILING.get();
-    pretty_assertions::assert_eq!(round_trip(AttributeType::Property, &node_chain(ceiling)), node_chain(ceiling));
-    let list_body = list_chain(ceiling)["@list"].clone();
-    pretty_assertions::assert_eq!(round_trip(AttributeType::ListProperty, &list_body), list_body);
-    pretty_assertions::assert_eq!(round_trip(AttributeType::JsonProperty, &object_chain(ceiling)), object_chain(ceiling));
-    // A node chain of `levels` spells 2 * levels + 1 containers and a list
-    // body 2 * levels, so this many levels pass the reader's limit in both.
-    let past_the_reader = READER_NESTING_LIMIT / 2 + 1;
-    assert!(StructuredValue::from_stored(AttributeType::Property, &attribute(), &node_chain(past_the_reader).to_string()).is_err());
-    let deeper_list = list_chain(past_the_reader)["@list"].to_string();
-    assert!(StructuredValue::from_stored(AttributeType::ListProperty, &attribute(), &deeper_list).is_err());
+    pretty_assertions::assert_eq!(round_trip_text(AttributeType::Property, &node_chain(ceiling)), node_chain(ceiling));
+    pretty_assertions::assert_eq!(round_trip_text(AttributeType::ListProperty, &list_body(ceiling)), list_body(ceiling));
+    pretty_assertions::assert_eq!(round_trip_text(AttributeType::JsonProperty, &object_chain(ceiling)), object_chain(ceiling));
+    // A stored value is read by the JSON reader alone, which takes at most
+    // 254 nested containers; a node chain of `levels` spells 2 * levels + 1
+    // containers and a list body 2 * levels, so this many levels pass it in
+    // both.
+    let past_the_limit = STORED_NESTING_LIMIT / 2 + 1;
+    assert!(StructuredValue::from_stored(AttributeType::Property, &attribute(), &node_chain(past_the_limit)).is_err());
+    assert!(StructuredValue::from_stored(AttributeType::ListProperty, &attribute(), &list_body(past_the_limit)).is_err());
 
     // The metadata of a Property carrying a chain of `ceiling` sub-attributes,
     // each a stored Property of a scalar.
-    let sub_attribute = |inner: Option<Value>| {
-        let mut instance = json!({
-            "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
-            "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}],
-            "https://uri.etsi.org/ngsi-ld/createdAt": [{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": "2026-01-01T00:00:00Z"}],
-            "https://uri.etsi.org/ngsi-ld/modifiedAt": [{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": "2026-01-01T00:00:00Z"}],
-        });
-        if let (Some(members), Some(inner)) = (instance.as_object_mut(), inner) {
-            members.insert("https://example.org/inner".to_owned(), json!([inner]));
-        }
-        instance
+    let sub_attribute = |inner: Option<String>| {
+        let inner = inner.map_or_default(|inner| format!(r#","https://example.org/inner":[{inner}]"#));
+        format!(
+            r#"{{"@type":["https://uri.etsi.org/ngsi-ld/Property"],"https://uri.etsi.org/ngsi-ld/hasValue":[{{"@value":1}}],"https://uri.etsi.org/ngsi-ld/createdAt":[{{"@type":"https://uri.etsi.org/ngsi-ld/DateTime","@value":"2026-01-01T00:00:00Z"}}],"https://uri.etsi.org/ngsi-ld/modifiedAt":[{{"@type":"https://uri.etsi.org/ngsi-ld/DateTime","@value":"2026-01-01T00:00:00Z"}}]{inner}}}"#
+        )
     };
     let chain = (1..ceiling).fold(sub_attribute(None), |inner, _| sub_attribute(Some(inner)));
-    let members = json!({"https://example.org/inner": [chain]});
-    let metadata = read_metadata(&members.to_string())
+    let members = format!(r#"{{"https://example.org/inner":[{chain}]}}"#);
+    let metadata = read_metadata(&members)
         .expect("the stored metadata reads")
         .expect("the sub-attributes are metadata");
-    let reread = read_metadata(&written(&metadata).to_string()).expect("the written metadata reads");
+    let reread = read_metadata(&written_text(&metadata)).expect("the written metadata reads");
     pretty_assertions::assert_eq!(reread, Some(metadata));
+}
+
+/// Numbers past every double keep their exact spelling through the stored
+/// form.
+#[test]
+fn exact_numbers_read_and_write_back_unchanged() {
+    let stored = "[0.100000000000000005,9007199254740993]";
+    pretty_assertions::assert_eq!(round_trip_text(AttributeType::Property, stored), stored);
 }
 
 /// Decode `stored` as a value of `family`.

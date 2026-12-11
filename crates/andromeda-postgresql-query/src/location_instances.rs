@@ -243,7 +243,7 @@ mod tests {
     fn geo(georel: GeoRel) -> CompiledGeoQuery {
         CompiledGeoQuery::new(
             georel,
-            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [1.0, 2.0] })).expect("point parses"),
             LOCATION.parse().expect("valid attribute name"),
         )
     }
@@ -501,7 +501,7 @@ mod tests {
     fn a_near_semi_join_against_a_polygon_states_its_hoisted_instance_is_located() {
         let geo = CompiledGeoQuery::new(
             near("500"),
-            serde_json::from_value::<Geometry>(serde_json::json!({
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
                 "type": "Polygon",
                 "coordinates": [[[1.0, 2.0], [1.01, 2.0], [1.01, 2.01], [1.0, 2.01], [1.0, 2.0]]]
             }))
@@ -532,7 +532,7 @@ mod tests {
     fn the_dataset_instance_arm_prefilters_both_sides_of_the_antimeridian() {
         let geo = CompiledGeoQuery::new(
             near("300"),
-            serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [179.999, -17.0] })).expect("point parses"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [179.999, -17.0] })).expect("point parses"),
             LOCATION.parse().expect("valid attribute name"),
         );
         let statement = render(
@@ -693,7 +693,7 @@ mod tests {
     /// The `orderFrom` reference of a page sorted by distance, 0.05 degrees
     /// of longitude east of the geo-query's point.
     fn order_from() -> Geometry {
-        serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [1.05, 2.0] })).expect("point parses")
+        sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [1.05, 2.0] })).expect("point parses")
     }
 
     /// The semi-join of `near(1000)` around (1, 2) of a page narrowed to

@@ -2,7 +2,7 @@
 //! a type so a test states members, not paths.
 
 use serde::Deserialize;
-use serde_json::{Map, Number, Value};
+use sonic_rs::{JsonNumberTrait, Number, Object, Value};
 use std::{collections::BTreeMap, net::Ipv6Addr};
 use url::{Host, Url};
 
@@ -167,12 +167,12 @@ pub struct MqttDetails {
 }
 
 /// One component's indicator.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Indicator {
     /// `status`: any string; the database indicator is `up` on a serving broker.
     pub status: String,
     /// `details`: a JSON object, null never.
-    pub details: Map<String, Value>,
+    pub details: Object,
 }
 
 impl Indicator {
@@ -180,42 +180,42 @@ impl Indicator {
     ///
     /// # Errors
     ///
-    /// Returns [`serde_json::Error`] when `stoppedTasks` is missing or a task lacks a member, or when another member is present.
-    pub fn background_task_details(&self) -> Result<BackgroundTaskDetails, serde_json::Error> {
-        BackgroundTaskDetails::deserialize(Value::Object(self.details.clone()))
+    /// Returns [`sonic_rs::Error`] when `stoppedTasks` is missing or a task lacks a member, or when another member is present.
+    pub fn background_task_details(&self) -> Result<BackgroundTaskDetails, sonic_rs::Error> {
+        sonic_rs::from_value(&Value::from(self.details.clone()))
     }
 
     /// The details read as the MQTT indicator's.
     ///
     /// # Errors
     ///
-    /// Returns [`serde_json::Error`] when a count is missing or a connection lacks a member, or when another member is
+    /// Returns [`sonic_rs::Error`] when a count is missing or a connection lacks a member, or when another member is
     /// present.
-    pub fn mqtt_details(&self) -> Result<MqttDetails, serde_json::Error> {
-        MqttDetails::deserialize(Value::Object(self.details.clone()))
+    pub fn mqtt_details(&self) -> Result<MqttDetails, sonic_rs::Error> {
+        sonic_rs::from_value(&Value::from(self.details.clone()))
     }
 
     /// The details read as the database indicator's.
     ///
     /// # Errors
     ///
-    /// Returns [`serde_json::Error`] when a member is missing, is not a number or is not one of the four.
-    pub fn postgresql_details(&self) -> Result<PostgresqlDetails, serde_json::Error> {
-        PostgresqlDetails::deserialize(Value::Object(self.details.clone()))
+    /// Returns [`sonic_rs::Error`] when a member is missing, is not a number or is not one of the four.
+    pub fn postgresql_details(&self) -> Result<PostgresqlDetails, sonic_rs::Error> {
+        sonic_rs::from_value(&Value::from(self.details.clone()))
     }
 
     /// The details read as the database indicator's once the database did not answer.
     ///
     /// # Errors
     ///
-    /// Returns [`serde_json::Error`] when `error` is missing or another member is present.
-    pub fn postgresql_failure(&self) -> Result<PostgresqlFailure, serde_json::Error> {
-        PostgresqlFailure::deserialize(Value::Object(self.details.clone()))
+    /// Returns [`sonic_rs::Error`] when `error` is missing or another member is present.
+    pub fn postgresql_failure(&self) -> Result<PostgresqlFailure, sonic_rs::Error> {
+        sonic_rs::from_value(&Value::from(self.details.clone()))
     }
 }
 
 /// The `healthCheck` member: the aggregate and the indicators of the active components.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct HealthReport {
     /// `status`.
     pub status: AggregateStatus,
@@ -224,7 +224,7 @@ pub struct HealthReport {
 }
 
 /// The document the health endpoint answers: `id`, `type` and `healthCheck`, nothing else.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HealthDocument {
     /// `id`: `urn:ngsi-ld:HealthCheck:` and a token.
@@ -247,7 +247,7 @@ mod tests {
 
     #[gtest]
     fn a_document_reads_its_aggregate_and_its_indicators() -> Result<()> {
-        let document: HealthDocument = serde_json::from_str(DOCUMENT)?;
+        let document: HealthDocument = sonic_rs::from_str(DOCUMENT)?;
         expect_that!(document.health_check.status, eq(AggregateStatus::Up));
         let database = document.health_check.components.get(&IndicatorName::Postgresql).or_fail()?;
         expect_that!(database.postgresql_details(), ok(anything()));
@@ -272,7 +272,7 @@ mod tests {
             ),
             1,
         );
-        let document: HealthDocument = serde_json::from_str(&text)?;
+        let document: HealthDocument = sonic_rs::from_str(&text)?;
         let details = document.health_check.components.get(&IndicatorName::Mqtt).or_fail()?.mqtt_details()?;
         expect_that!(details.unhealthy_connections, eq(1));
         expect_that!(
@@ -303,14 +303,14 @@ mod tests {
             r#""activeConnections":0,"degradedConnections":0,"unhealthyConnections":0}"#,
             1,
         );
-        let document: HealthDocument = serde_json::from_str(&text)?;
+        let document: HealthDocument = sonic_rs::from_str(&text)?;
         let details = document.health_check.components.get(&IndicatorName::Mqtt).or_fail()?.mqtt_details()?;
         verify_that!(details.connections, is_empty())
     }
 
     #[gtest]
     fn a_platform_pool_with_every_connection_open_and_none_idle_reads_saturated() -> Result<()> {
-        let idle: HealthDocument = serde_json::from_str(DOCUMENT)?;
+        let idle: HealthDocument = sonic_rs::from_str(DOCUMENT)?;
         let database = idle.health_check.components.get(&IndicatorName::Postgresql).or_fail()?;
         expect_that!(database.postgresql_details()?.platform_pool_saturated(), eq(false));
         let text = DOCUMENT.replacen(
@@ -318,7 +318,7 @@ mod tests {
             r#""idleConnections":0,"maxConnections":2,"pingLatencyMs":0,"poolSize":2"#,
             1,
         );
-        let saturated: HealthDocument = serde_json::from_str(&text)?;
+        let saturated: HealthDocument = sonic_rs::from_str(&text)?;
         let database = saturated.health_check.components.get(&IndicatorName::Postgresql).or_fail()?;
         verify_that!(database.postgresql_details()?.platform_pool_saturated(), eq(true))
     }
@@ -332,7 +332,7 @@ mod tests {
                 r#""postgresql":{"status":"down","details":{"error":"the database did not answer within 1000 ms"}}"#,
                 1,
             );
-        let document: HealthDocument = serde_json::from_str(&text)?;
+        let document: HealthDocument = sonic_rs::from_str(&text)?;
         expect_that!(document.health_check.status, eq(AggregateStatus::Down));
         let database = document.health_check.components.get(&IndicatorName::Postgresql).or_fail()?;
         expect_that!(database.postgresql_details(), err(anything()));
@@ -345,12 +345,12 @@ mod tests {
     #[gtest]
     fn an_indicator_of_an_unknown_component_is_refused() {
         let text = DOCUMENT.replacen(r#""mqtt""#, r#""kafka""#, 1);
-        expect_that!(serde_json::from_str::<HealthDocument>(&text), err(anything()));
+        expect_that!(sonic_rs::from_str::<HealthDocument>(&text), err(anything()));
     }
 
     #[gtest]
     fn a_member_beside_the_documented_three_is_refused() {
         let text = DOCUMENT.replacen(r#""type":"HealthCheck""#, r#""type":"HealthCheck","@context":"x""#, 1);
-        expect_that!(serde_json::from_str::<HealthDocument>(&text), err(anything()));
+        expect_that!(sonic_rs::from_str::<HealthDocument>(&text), err(anything()));
     }
 }

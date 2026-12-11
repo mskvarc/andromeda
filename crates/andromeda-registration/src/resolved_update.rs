@@ -161,10 +161,10 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, context_source_pseudonym::ContextSourcePseudonym};
     use andromeda_ngsi_ld_model::{clearable::Clearable, registration::ContextSourceRegistration};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn stored() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:merge",
             "type": "ContextSourceRegistration",
             "information": [{"propertyNames": ["speed"]}],
@@ -258,7 +258,7 @@ mod tests {
     /// deletes it, and a value replaces it.
     #[test]
     fn a_geometry_is_kept_removed_or_replaced_as_the_fragment_says() {
-        let replacement = serde_json::from_value(json!({"type": "Point", "coordinates": [9, 9]})).expect("a geometry");
+        let replacement = sonic_rs::from_value(&json!({"type": "Point", "coordinates": [9, 9]})).expect("a geometry");
         let fragment = CsrUpdateFragment {
             location: Clearable::Absent,
             observation_space: Clearable::NgsiLdNull,
@@ -269,14 +269,16 @@ mod tests {
         let resolved = apply_fragment(stored(), &fragment);
 
         pretty_assertions::assert_eq!(
-            resolved.location.map(|geometry| serde_json::to_value(geometry).expect("a geometry writes")),
+            resolved.location.map(|geometry| sonic_rs::to_string(&geometry)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("a geometry writes")),
             Some(json!({"type": "Point", "coordinates": [1, 2]}))
         );
         assert!(resolved.observation_space.is_none());
         pretty_assertions::assert_eq!(
-            resolved
-                .operation_space
-                .map(|geometry| serde_json::to_value(geometry).expect("a geometry writes")),
+            resolved.operation_space.map(|geometry| sonic_rs::to_string(&geometry)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("a geometry writes")),
             Some(json!({"type": "Point", "coordinates": [9, 9]}))
         );
     }

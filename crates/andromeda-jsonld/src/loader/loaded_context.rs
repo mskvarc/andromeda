@@ -219,7 +219,7 @@ mod tests {
     };
     use iri_rs::IriBuf;
     use moka::Expiry;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::time::{Duration, Instant};
 
     fn expiry_of(lifetime: EntryLifetime) -> Option<Duration> {

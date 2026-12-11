@@ -932,7 +932,7 @@ mod tests {
 
     /// A Vehicle with a `speed` of 80, a `location` and two scopes.
     fn entity_with_geo_and_scope() -> EntityState {
-        let document = serde_json::json!([{
+        let document = sonic_rs::json!([{
             "@id": "urn:ngsi-ld:Vehicle:A1",
             "@type": ["https://example.com/Vehicle"],
             "https://example.com/speed": [{
@@ -948,7 +948,7 @@ mod tests {
             }],
             "https://uri.etsi.org/ngsi-ld/scope": [{"@value": "/Madrid/Gardens"}, {"@value": "/Spain"}]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     #[test]
@@ -1013,7 +1013,7 @@ mod tests {
     #[test]
     fn matches_entity_filters_geo_near() {
         let mut sub = make_sub("sub1", vec![], vec!["attributeUpdated"], None);
-        let stored = serde_json::from_value(serde_json::json!({"georel": "near;maxDistance==100000", "geometry": "Point", "coordinates": "[8.6724, 49.3988]"}))
+        let stored = sonic_rs::from_value(&sonic_rs::json!({"georel": "near;maxDistance==100000", "geometry": "Point", "coordinates": "[8.6724, 49.3988]"}))
             .expect("a readable geoQ");
         sub.compiled_geo_q = SubscriptionGeoFilter::from_stored(Some(&stored), "test");
         assert!(matches_entity_filters(&sub, &entity_with_geo_and_scope(), NoLinkedEntities));
@@ -1022,7 +1022,7 @@ mod tests {
     #[test]
     fn matches_entity_filters_geo_near_too_far() {
         let mut sub = make_sub("sub1", vec![], vec!["attributeUpdated"], None);
-        let stored = serde_json::from_value(serde_json::json!({"georel": "near;maxDistance==10", "geometry": "Point", "coordinates": "[8.6724, 49.3988]"}))
+        let stored = sonic_rs::from_value(&sonic_rs::json!({"georel": "near;maxDistance==10", "geometry": "Point", "coordinates": "[8.6724, 49.3988]"}))
             .expect("a readable geoQ");
         sub.compiled_geo_q = SubscriptionGeoFilter::from_stored(Some(&stored), "test");
         assert!(!matches_entity_filters(&sub, &entity_with_geo_and_scope(), NoLinkedEntities));
@@ -1097,7 +1097,7 @@ mod tests {
         let subscription_id = sub.id.clone();
         let candidates = vec![Arc::new(sub)];
         let vehicle = EntityState::from_slice(
-            &serde_json::to_vec(&serde_json::json!([{
+            &sonic_rs::to_vec(&sonic_rs::json!([{
                 "@id": "urn:ngsi-ld:Vehicle:A1",
                 "@type": ["https://example.com/Vehicle"],
                 "https://example.com/isParkedIn": [{
@@ -1112,7 +1112,7 @@ mod tests {
             let mut linked = LinkedStates::new();
             linked.insert(Arc::new(
                 EntityState::from_slice(
-                    &serde_json::to_vec(&serde_json::json!([{
+                    &sonic_rs::to_vec(&sonic_rs::json!([{
                         "@id": "urn:ngsi-ld:Parking:1",
                         "@type": ["https://example.com/Parking"],
                         "https://example.com/category": [{

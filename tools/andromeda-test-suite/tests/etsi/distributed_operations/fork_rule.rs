@@ -6,7 +6,7 @@
 //! empty `attrs`. A percent-encoded `:` or `@` reads as the character it encodes.
 
 use http::Method;
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value};
 use wiremock::{Match, Request};
 
 /// What a stub requires of the request target after its path.
@@ -133,9 +133,9 @@ pub(crate) struct QueriedEntity {
 
 impl Match for QueriedEntity {
     fn matches(&self, request: &Request) -> bool {
-        serde_json::from_slice::<Value>(&request.body).is_ok_and(|body| {
-            body.pointer("/entities/0/type").and_then(Value::as_str) == Some(self.entity_type.as_str())
-                && body.pointer("/entities/0/id").and_then(Value::as_str) == Some(self.id.as_str())
+        sonic_rs::from_slice::<Value>(&request.body).is_ok_and(|body| {
+            body.pointer(&sonic_rs::pointer!["entities", 0, "type"]).and_then(Value::as_str) == Some(self.entity_type.as_str())
+                && body.pointer(&sonic_rs::pointer!["entities", 0, "id"]).and_then(Value::as_str) == Some(self.id.as_str())
         })
     }
 }

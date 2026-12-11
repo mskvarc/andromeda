@@ -21,7 +21,7 @@ use ngsi_ld::{
     model::{EntityId, Input, InstanceId, evolution::TemporalEntity},
     query::temporal_query::TemporalProperty,
 };
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value};
 
 /// `Create Temporal Entity`: posts `evolution` to `/temporal/entities` with the vocabulary as a one-element `@context`
 /// list in the body, and requires the creation, not an update of an existing evolution.
@@ -86,7 +86,11 @@ pub(crate) async fn retrieve_temporal_sys_attrs_json(client: &BrokerClient, id: 
 
 /// The `instanceId` of the first `speed` instance of a temporal body, which the cases that delete an instance name.
 pub(crate) fn first_speed_instance_id(body: &Value) -> Result<InstanceId> {
-    Ok(body.pointer("/speed/0/instanceId").and_then(Value::as_str).or_fail()?.parse()?)
+    Ok(body
+        .pointer(&sonic_rs::pointer!["speed", 0, "instanceId"])
+        .and_then(Value::as_str)
+        .or_fail()?
+        .parse()?)
 }
 
 /// The teardown of a temporal case: `Delete Temporal Entity` for each of `ids`, whose answers are ignored.

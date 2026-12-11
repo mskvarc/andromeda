@@ -307,7 +307,7 @@ mod tests {
         BlankIdBuf,
         vocabulary::{no_vocabulary, no_vocabulary_mut},
     };
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{sync::Arc, thread};
 
     /// An engine that resolves only what is embedded, never the network.
@@ -551,7 +551,7 @@ mod tests {
             .into_json_with(no_vocabulary())
             .compact_print()
             .to_string();
-        let expanded: serde_json::Value = serde_json::from_str(&written).expect("the expanded document is JSON");
+        let expanded: sonic_rs::Value = sonic_rs::from_str(&written).expect("the expanded document is JSON");
 
         pretty_assertions::assert_eq!(
             expanded[0]["https://uri.etsi.org/ngsi-ld/default-context/p"][0]["https://uri.etsi.org/ngsi-ld/hasValue"],

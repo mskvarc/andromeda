@@ -62,7 +62,7 @@ mod tests {
         name_stage::{Expanded, Written},
         namespace_expander::EXAMPLE_NAMESPACE,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// An entity whose `a` Relationship names X through one instance and Y
     /// through another, and whose `p` Property spells a URI.

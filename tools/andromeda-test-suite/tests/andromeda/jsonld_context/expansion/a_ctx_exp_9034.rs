@@ -15,7 +15,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RetrieveEntity},
     model::{Context, Entity, Lossless, NgsiLdMediaType, Proof, Property},
 };
-use serde_json::Value as Json;
+use sonic_rs::Value as Json;
 
 /// Pins: On a broker with remote @context fetching disabled, Create Entity with a Link header naming
 /// `https://w3id.org/security/data-integrity/v2`, of an Entity whose Property carries an ngsildproof written with the
@@ -45,7 +45,7 @@ async fn a_ctx_exp_9034_a_broker_that_fetches_nothing_resolves_a_user_context_na
     let retrieve = RetrieveEntity::builder().id(&store_id).format(Lossless::Normalized).build();
     let answer = send_versioned(&linked.with_accept(Accept::new(NgsiLdMediaType::Json)), &retrieve, None).await?;
     expect_that!(answer.status, eq(StatusCode::OK));
-    let body: Json = serde_json::from_slice(&answer.body)?;
+    let body: Json = sonic_rs::from_slice(&answer.body)?;
     expect_that!(body["address"]["ngsildproof"]["value"], eq(&proof_json()));
     Ok(())
 }

@@ -27,7 +27,7 @@ use proptest::{
     strategy::ValueTree,
     test_runner::{Config, TestRunner},
 };
-use serde_json::{Map, Value, json};
+use sonic_rs::{JsonValueMutTrait, JsonValueTrait, Object, Value, json};
 use std::sync::LazyLock;
 
 /// The attributes a generated Entity draws from.
@@ -85,7 +85,7 @@ fn content() -> BoxedStrategy<(String, Value)> {
         json!([{"@language": "en", "@value": "cat"}, {"@language": "de", "@value": "Katze"}]),
     ]);
     prop_oneof![
-        3 => vec(literal(), 1..=2).prop_map(|values| (core_iri("hasValue"), Value::Array(values))),
+        3 => vec(literal(), 1..=2).prop_map(|values| (core_iri("hasValue"), Value::from(values))),
         1 => object().prop_map(|object| (core_iri("hasObject"), json!([object]))),
         1 => vec(object(), 1..=2).prop_map(|objects| (core_iri("hasObjectList"), json!([{"@list": objects}]))),
         1 => vec(literal(), 1..=2).prop_map(|values| (core_iri("hasValueList"), json!([{"@list": values}]))),
@@ -102,18 +102,19 @@ fn instance() -> BoxedStrategy<Value> {
     let sub_property = option::of(select(vec![json!(1), json!(5), json!("abc")]));
     (content(), observed, sub_property)
         .prop_map(|((member, nodes), observed, sub_property)| {
-            let mut members = Map::new();
-            members.insert(member, nodes);
+            let mut members = Object::new();
+            members.insert(&member, nodes);
             if let Some(instant) = observed {
                 members.insert(
-                    core_iri("observedAt"),
+                    &core_iri("observedAt"),
                     json!([{"@value": instant, "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}]),
                 );
             }
             if let Some(value) = sub_property {
-                members.insert(generated_iri(SUB_PROPERTY), json!([{core_iri("hasValue"): [{"@value": value}]}]));
+                let has_value = core_iri("hasValue");
+                members.insert(&generated_iri(SUB_PROPERTY), json!([{(has_value): [{"@value": value}]}]));
             }
-            Value::Object(members)
+            Value::from(members)
         })
         .boxed()
 }
@@ -123,11 +124,13 @@ fn instances() -> BoxedStrategy<Value> {
     (instance(), option::of(instance()))
         .prop_map(|(default, dataset)| {
             let mut instances = vec![default];
-            if let Some(Value::Object(mut members)) = dataset {
-                members.insert(core_iri("datasetId"), json!([{"@id": "urn:ngsi-ld:Dataset:d"}]));
-                instances.push(Value::Object(members));
+            if let Some(mut members) = dataset.filter(Value::is_object) {
+                if let Some(object) = members.as_object_mut() {
+                    object.insert(&core_iri("datasetId"), json!([{"@id": "urn:ngsi-ld:Dataset:d"}]));
+                }
+                instances.push(members);
             }
-            Value::Array(instances)
+            Value::from(instances)
         })
         .boxed()
 }
@@ -137,13 +140,13 @@ fn instances() -> BoxedStrategy<Value> {
 fn entity(id: &'static str) -> BoxedStrategy<Value> {
     vec((select(NAMES.to_vec()), instances()), 1..=4)
         .prop_map(move |attributes| {
-            let mut document = Map::new();
-            document.insert("@id".to_owned(), json!(id));
-            document.insert("@type".to_owned(), json!([ENTITY_TYPE]));
+            let mut document = Object::new();
+            document.insert("@id", json!(id));
+            document.insert("@type", json!([ENTITY_TYPE]));
             for (name, instances) in attributes {
-                document.insert(generated_iri(name), instances);
+                document.insert(&generated_iri(name), instances);
             }
-            Value::Array(vec![Value::Object(document)])
+            Value::from(vec![Value::from(document)])
         })
         .boxed()
 }
@@ -155,7 +158,7 @@ pub(crate) fn generated_case() -> BoxedStrategy<(Vec<Value>, String)> {
         .prop_flat_map(|(first, second)| {
             let held: Vec<&'static str> = NAMES
                 .into_iter()
-                .filter(|name| [&first, &second].iter().any(|document| document[0].get(generated_iri(name)).is_some()))
+                .filter(|name| [&first, &second].iter().any(|document| document[0].get(generated_iri(name).as_str()).is_some()))
                 .collect();
             (Just(vec![first, second]), filter_over(generated_path(held)))
         })

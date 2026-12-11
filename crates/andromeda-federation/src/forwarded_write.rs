@@ -311,10 +311,10 @@ mod tests {
     use crate::{forwarded_write::update_result_naming, forwarding_context::BodyPresence, multi_status_body::MultiStatusBody};
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn registration() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",

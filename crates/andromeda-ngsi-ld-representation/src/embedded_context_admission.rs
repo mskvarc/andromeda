@@ -31,7 +31,6 @@ use andromeda_ngsi_ld_number::json_value::{
     text_observer::{JsonValueKind, MemberValue, TextLocation, TextObserver},
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
-use serde_json::value::RawValue;
 use thiserror::Error;
 
 /// A user `@context` standing below the top level of an NGSI-LD document
@@ -99,7 +98,7 @@ impl<'de> TextObserver<'de> for EmbeddedContextSearch {
         MemberValue::Walked
     }
 
-    fn captured(&mut self, _object: TextLocation<'_, 'de>, _name: &str, _value: &'de RawValue) {}
+    fn captured(&mut self, _object: TextLocation<'_, 'de>, _name: &str, _written: &'de str) {}
 }
 
 /// Whether the object at `object` stands inside the value of a native JSON
@@ -114,7 +113,7 @@ fn within_native_json(object: TextLocation<'_, '_>) -> bool {
 mod tests {
     use crate::embedded_context_admission::{EmbeddedContext, EmbeddedContextSearch};
     use andromeda_ngsi_ld_number::json_value::text_admission::{JsonTextRefusal, admit_observed_json_text};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The first embedded `@context` the walk admitting `text` meets.
     fn search(text: &[u8]) -> Result<Option<EmbeddedContext>, JsonTextRefusal> {
@@ -198,11 +197,11 @@ mod tests {
         );
     }
 
-    /// An arbitrary-precision number reaches the walk as the reader's own
-    /// object, which is no object of the document.
+    /// A number no double holds is a number, never an object of the
+    /// document.
     #[test]
-    fn an_arbitrary_precision_number_is_not_an_object() {
-        let text = br#"{"speed": {"type": "Property", "value": 0.100000000000000005, "n": [18446744073709551616]}}"#;
+    fn a_number_past_a_double_is_no_object() {
+        let text = br#"{"speed": {"type": "Property", "value": 0.100000000000000005, "n": [18446744073709551616, 1e400]}}"#;
         assert_eq!(search(text).expect("an admitted text"), None);
     }
 

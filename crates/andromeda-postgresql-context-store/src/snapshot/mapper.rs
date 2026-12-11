@@ -2,7 +2,6 @@
 
 use crate::{
     error::ContextStoreError,
-    json_text::JsonText,
     snapshot::{status_code::status_of, stored_snapshot_error::StoredSnapshotError},
 };
 use andromeda_json_literal::JsonLiteral;
@@ -13,6 +12,7 @@ use andromeda_ngsi_ld_model::{
     snapshot::{ExecutionResultDetails, Snapshot, SnapshotPriority},
     snapshot_filter::PurgeCandidate,
 };
+use andromeda_postgresql_json::json_text::JsonText;
 use andromeda_postgresql_schema::snapshot::{SnapshotPreparation, Snapshots};
 use andromeda_postgresql_stored_values::snapshot_status::SnapshotStatusCode;
 use sea_query::Iden;
@@ -34,10 +34,10 @@ use url::Url;
 pub fn deserialize_json_column<T: DeserializeOwned>(
     row: &PgRow,
     column: impl Iden + Copy,
-    unreadable: fn(serde_json::Error) -> StoredSnapshotError,
+    unreadable: fn(sonic_rs::Error) -> StoredSnapshotError,
 ) -> Result<Option<T>, ContextStoreError> {
     let text: Option<JsonText<'_>> = row.try_get(column.unquoted())?;
-    Ok(text.map(|text| serde_json::from_slice(text.as_bytes()).map_err(unreadable)).transpose()?)
+    Ok(text.map(|text| sonic_rs::from_str(text.as_str()).map_err(unreadable)).transpose()?)
 }
 
 /// Read the `@context` a Snapshot's queries run under from its `snapshots` row.
@@ -49,7 +49,7 @@ pub fn deserialize_json_column<T: DeserializeOwned>(
 /// literal.
 pub fn row_query_context(row: &PgRow) -> Result<JsonLiteral, ContextStoreError> {
     let text: JsonText<'_> = row.try_get(Snapshots::QueryContext.unquoted())?;
-    Ok(serde_json::from_slice(text.as_bytes()).map_err(StoredSnapshotError::QueryContext)?)
+    Ok(sonic_rs::from_str(text.as_str()).map_err(StoredSnapshotError::QueryContext)?)
 }
 
 /// Convert a `snapshots` row into the domain [`Snapshot`].

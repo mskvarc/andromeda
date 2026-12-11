@@ -30,7 +30,7 @@ impl DecodeContext {
 
     /// The recorded refusal, or the reader's own failure when the decoder
     /// refused nothing itself.
-    pub(crate) fn into_refusal(self, error: &serde_json::Error) -> EntityRefusal {
+    pub(crate) fn into_refusal(self, error: &sonic_rs::Error) -> EntityRefusal {
         self.refusal.into_inner().unwrap_or_else(|| EntityRefusal::syntax(error))
     }
 }

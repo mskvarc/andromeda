@@ -84,10 +84,7 @@ where
                 Err(ExtractorRejection::Classified(ProblemResponse::classified(refusal.report(), instance)))
             }
             Err(LimitedTextRefusal::Refused(
-                refused @ (JsonTextRefusal::OutOfRange(_)
-                | JsonTextRefusal::Unholdable { .. }
-                | JsonTextRefusal::ReservedMemberName { .. }
-                | JsonTextRefusal::DuplicateMember { .. }),
+                refused @ (JsonTextRefusal::OutOfRange(_) | JsonTextRefusal::Unholdable { .. } | JsonTextRefusal::DuplicateMember { .. }),
             )) => Err(BodyAdmissionRefusal::Inadmissible(refused).into_rejection(instance)),
         }
     }
@@ -183,7 +180,7 @@ mod tests {
         routing::post,
     };
     use futures::stream;
-    use serde_json::Value;
+    use sonic_rs::{JsonValueTrait, Value};
     use std::{convert::Infallible, num::NonZeroUsize};
     use tower::ServiceExt;
 
@@ -212,7 +209,7 @@ mod tests {
         let response = router.oneshot(request).await.expect("the router answers");
         let status = response.status();
         let body = to_bytes(response.into_body(), usize::MAX).await.expect("a readable body");
-        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+        (status, sonic_rs::from_slice(&body).unwrap_or_else(|_| Value::new_null()))
     }
 
     /// A body `size` bytes long that declares its length.
@@ -311,7 +308,7 @@ mod tests {
         let (status, problem) = answer(router(true), request).await;
 
         pretty_assertions::assert_eq!(status, StatusCode::LENGTH_REQUIRED);
-        pretty_assertions::assert_eq!(problem, Value::Null);
+        pretty_assertions::assert_eq!(problem, Value::new_null());
     }
 
     /// Clause 6.3.4: `application/merge-patch+json` on a POST, and a missing
@@ -328,7 +325,7 @@ mod tests {
             let (status, problem) = answer(router(true), request).await;
 
             pretty_assertions::assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{content_type:?}");
-            pretty_assertions::assert_eq!(problem, Value::Null);
+            pretty_assertions::assert_eq!(problem, Value::new_null());
         }
     }
 

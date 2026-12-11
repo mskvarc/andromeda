@@ -3,7 +3,7 @@
 //! 4.18, 4.22, 5.2.4 to 5.2.38).
 
 use crate::{
-    expansion_fixture::{attribute, engine, entity, patch},
+    expansion_fixture::{attribute, engine, entity, entity_as_written, patch},
     normalization::Normalization,
 };
 use andromeda_ngsi_ld_entity::{
@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_entity::{
 use andromeda_ngsi_ld_geometry::geometry_type::GeometryType;
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_number::JsonNumber;
-use serde_json::json;
+use sonic_rs::json;
 
 /// The core context's default vocabulary, which every undefined term expands
 /// against (clause 5.5.7).
@@ -264,7 +264,7 @@ async fn a_property_holding_geojson_keeps_its_digits_and_is_no_geometry() {
         "sketch": {"type": "Property", "value": {"type": "Point", "coordinates": [13.123456789012345678, 52.5]}},
         "off": {"type": "Property", "value": {"type": "Point", "coordinates": [200, 0, 1, 2]}},
         "group": {"type": "Property", "value": {"type": "GeometryCollection", "geometries": [{"type": "Point", "coordinates": [13, 52]}]}}}"#;
-    let document = entity(&engine(), serde_json::from_str(body).expect("exact JSON"), Normalization::Entity)
+    let document = entity_as_written(&engine(), body, Normalization::Entity)
         .await
         .expect("the fixture expands")
         .agreed();
@@ -289,7 +289,7 @@ async fn a_property_holding_geojson_keeps_its_digits_and_is_no_geometry() {
 #[tokio::test]
 async fn numbers_keep_their_exact_value() {
     let body = r#"{"id": "urn:ngsi-ld:Device:n", "type": "Device", "reading": {"type": "Property", "value": [0.100000000000000005, 123456789012345678901234567890, 1e-400, -0, 1.50]}}"#;
-    let document = entity(&engine(), serde_json::from_str(body).expect("exact JSON"), Normalization::Entity)
+    let document = entity_as_written(&engine(), body, Normalization::Entity)
         .await
         .expect("the fixture expands")
         .agreed();
@@ -520,8 +520,8 @@ async fn a_json_array_expands_to_one_literal_holding_the_array() {
             literals
                 .as_slice()
                 .iter()
-                .map(|literal| serde_json::from_str(literal.text()).expect("JSON"))
-                .collect::<Vec<serde_json::Value>>(),
+                .map(|literal| sonic_rs::from_str(literal.text()).expect("JSON"))
+                .collect::<Vec<sonic_rs::Value>>(),
             vec![written.clone()],
             "{written}"
         );

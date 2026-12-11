@@ -26,13 +26,16 @@ use andromeda_json_literal::{
     JsonLiteral,
     admission::JsonLiteralError,
     piece::{JsonKind, JsonPiece},
+    raw_json::RawJson,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_number::json_value::text_admission::{JsonTextRefusal, admit_json_text};
+use andromeda_ngsi_ld_number::json_value::{
+    json_error_text::JsonErrorText,
+    text_admission::{JsonTextRefusal, admit_json_text},
+};
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, context_reading::ContextReading};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::de::DeserializeOwned;
-use serde_json::value::RawValue;
 use thiserror::Error;
 
 /// One element of a received array, decoded on its own.
@@ -67,12 +70,12 @@ pub enum ElementRefusalReason {
     #[error("its @context is not admissible JSON: {0}")]
     Context(#[source] JsonLiteralError),
     /// The element does not decode as the resource it stands for.
-    #[error(transparent)]
-    Undecodable(serde_json::Error),
+    #[error("{}", JsonErrorText::new(.0))]
+    Undecodable(#[source] sonic_rs::Error),
     /// The element's text is refused as the text of a request is: an object of
     /// it names one member twice (IETF RFC 8259 section 4), or it holds a
-    /// number outside the supported range, a string the broker cannot hold or
-    /// a member named like the JSON reader's own tokens. A broker "reject[s] data that is invalid"
+    /// number outside the supported range, or a string the broker cannot hold.
+    /// A broker "reject[s] data that is invalid"
     /// (clause 4.3.6.8), and a peer's data is judged as a client's is.
     #[error(transparent)]
     Inadmissible(JsonTextRefusal),
@@ -82,8 +85,8 @@ pub enum ElementRefusalReason {
 #[derive(Debug, Error)]
 pub enum ReceivedDocumentError {
     /// The text is no JSON.
-    #[error("the document is not JSON: {0}")]
-    Syntax(#[source] serde_json::Error),
+    #[error("the document is not JSON: {}", JsonErrorText::new(.0))]
+    Syntax(#[source] sonic_rs::Error),
     /// The document is JSON, but neither an array nor an object.
     #[error("the document is neither an array nor an object")]
     NotAnElementOrArray,
@@ -104,7 +107,7 @@ pub struct ContextualEntity {
     /// Where the entity stands in the array it was received in, from zero.
     index: usize,
     /// The entity as written, its own `@context` among its members.
-    written: Box<RawValue>,
+    written: RawJson,
 }
 
 impl ContextualEntity {
@@ -116,7 +119,7 @@ impl ContextualEntity {
     /// Returns the [`ElementRefusal`] of an entity the model cannot hold,
     /// naming the element and the `id` it names, located in the entity.
     pub fn entity(&self, reading: ContextReading<'_>) -> Result<Entity, Box<ElementRefusal>> {
-        Entity::from_node(reading.read(JsonPiece::new(&self.written))).map_err(|error| self.refusal(error))
+        Entity::from_node(reading.read(self.written.piece())).map_err(|error| self.refusal(error))
     }
 
     /// The Temporal Evolution, the instances of its attributes or the
@@ -128,7 +131,7 @@ impl ContextualEntity {
     /// Returns the [`ElementRefusal`] of an evolution the model cannot hold,
     /// naming the element and the `id` it names, located in the evolution.
     pub fn temporal(&self, reading: ContextReading<'_>) -> Result<TemporalBody, Box<ElementRefusal>> {
-        TemporalBody::from_node(reading.read(JsonPiece::new(&self.written))).map_err(|error| self.refusal(error))
+        TemporalBody::from_node(reading.read(self.written.piece())).map_err(|error| self.refusal(error))
     }
 
     /// The refusal of the element as what `error` says it could not be read as.
@@ -212,7 +215,7 @@ pub fn decoded_elements<T: DeserializeOwned>(elements: Vec<JsonPiece<'_>>) -> Ve
             if let Some(inadmissible) = inadmissible_text(element) {
                 return refused(inadmissible);
             }
-            match serde_json::from_str::<T>(element.text()) {
+            match sonic_rs::from_str::<T>(element.text()) {
                 Ok(read) => ReceivedElement::Read(read),
                 Err(error) => refused(ElementRefusalReason::Undecodable(error)),
             }
@@ -236,8 +239,7 @@ enum ReceivedDocument<'a> {
 
 /// The received document `text` is, by its outermost shape.
 fn received_document(text: &[u8]) -> Result<ReceivedDocument<'_>, ReceivedDocumentError> {
-    let raw: &RawValue = serde_json::from_slice(text).map_err(ReceivedDocumentError::Syntax)?;
-    let document = JsonPiece::new(raw);
+    let document = JsonPiece::read(text).map_err(ReceivedDocumentError::Syntax)?;
     match document.kind() {
         JsonKind::Array => Ok(ReceivedDocument::Array(document.elements().unwrap_or_default())),
         JsonKind::Object => Ok(ReceivedDocument::Object(document)),
@@ -273,7 +275,7 @@ fn contextual_entity(index: usize, element: JsonPiece<'_>) -> ReceivedElement<Co
         context,
         id: named_id(element),
         index,
-        written: element.raw().to_owned(),
+        written: RawJson::copied(element),
     })
 }
 
@@ -423,7 +425,7 @@ mod tests {
             panic!("one entity is read");
         };
         let entity = contextual.entity(ContextReading::keyword_spellings()).expect("the entity reads");
-        let written = serde_json::to_string(&entity).expect("the entity writes");
+        let written = sonic_rs::to_string(&entity).expect("the entity writes");
         assert!(written.contains("1.1"), "{written}");
     }
 

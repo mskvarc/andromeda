@@ -69,7 +69,7 @@ mod tests {
     use crate::{context_spec::ContextSpec, engine::processor::JsonLdEngine, expansion_key_terms::expansion_key_terms, test_documents::literal};
     use andromeda_ngsi_ld_representation::expansion_key_terms::{ExpansionKeyTerms, TermReading};
     use jsonld::syntax::Keyword;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The key terms of `context`, processed with the Core `@context`.
     async fn key_terms_of(context: &Value) -> ExpansionKeyTerms {

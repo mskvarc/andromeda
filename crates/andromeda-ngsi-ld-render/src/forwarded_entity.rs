@@ -203,14 +203,16 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::spec_version::SpecVersion;
     use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::EntityPatch};
-    use serde_json::{Value, json};
+    use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
     fn patch(written: &Value) -> EntityPatch {
-        serde_json::from_value(written.clone()).expect("a partial entity")
+        sonic_rs::from_value(written).expect("a partial entity")
     }
 
     fn written(entity: &EntityPatch, conformance: Option<SpecVersion>, element: AdaptedPayload) -> Value {
-        serde_json::to_value(ForwardedEntity::new(entity, conformance, element)).expect("the entity writes")
+        sonic_rs::to_string(&ForwardedEntity::new(entity, conformance, element))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the entity writes")
     }
 
     /// An entity is written normalized, whatever representation it was read in.
@@ -269,9 +271,9 @@ mod tests {
         }));
         let version: SpecVersion = "1.0".parse().expect("a version");
         let body = written(&entity, Some(version), AdaptedPayload::TemporalEvolution);
-        pretty_assertions::assert_eq!(body["speed"].as_array().map(Vec::len), Some(2));
+        pretty_assertions::assert_eq!(body["speed"].as_array().map(Array::len), Some(2));
         assert!(body["speed"][0].get("observedAt").is_some(), "{body}");
-        pretty_assertions::assert_eq!(body["rpm"].as_array().map(Vec::len), Some(1));
+        pretty_assertions::assert_eq!(body["rpm"].as_array().map(Array::len), Some(1));
     }
 
     /// Clause 4.5.6: a reified Scope is written as the sequence of its
@@ -280,12 +282,13 @@ mod tests {
     #[test]
     fn a_reified_scope_is_written_as_its_instance_sequence() {
         let entity = patch(&json!({"speed": [{"type": "Property", "value": 1, "observedAt": "2025-01-01T00:00:00Z"}]}));
-        let history: AttributeValue = serde_json::from_value(json!([
+        let history: AttributeValue = sonic_rs::from_value(&json!([
             {"type": "Property", "value": "/Madrid", "observedAt": "2025-01-01T00:00:00Z", "createdAt": "2025-01-01T00:00:01Z"},
             {"type": "Property", "value": "urn:ngsi-ld:null", "observedAt": "2025-01-02T00:00:00Z", "deletedAt": "2025-01-02T00:00:00Z"}
         ]))
         .expect("a reified scope");
-        let body = serde_json::to_value(ForwardedEntity::new(&entity, None, AdaptedPayload::TemporalEvolution).with_scope_history(&history))
+        let body = sonic_rs::to_string(&ForwardedEntity::new(&entity, None, AdaptedPayload::TemporalEvolution).with_scope_history(&history))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
             .expect("the entity writes");
         let scope = body["scope"].as_array().expect("the scope is a sequence");
         pretty_assertions::assert_eq!(scope.len(), 2);
@@ -293,7 +296,8 @@ mod tests {
         pretty_assertions::assert_eq!(scope[0]["createdAt"], json!("2025-01-01T00:00:01Z"));
         pretty_assertions::assert_eq!(scope[1]["deletedAt"], json!("2025-01-02T00:00:00Z"));
         let version: SpecVersion = "1.0".parse().expect("a version");
-        let old = serde_json::to_value(ForwardedEntity::new(&entity, Some(version), AdaptedPayload::TemporalEvolution).with_scope_history(&history))
+        let old = sonic_rs::to_string(&ForwardedEntity::new(&entity, Some(version), AdaptedPayload::TemporalEvolution).with_scope_history(&history))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
             .expect("the entity writes");
         assert!(old.get("scope").is_none(), "{old}");
     }
@@ -327,7 +331,7 @@ mod tests {
     /// request path names.
     #[test]
     fn an_attribute_is_written_as_its_instance_under_the_fallback() {
-        let attribute: AttributeValue = serde_json::from_value(json!({
+        let attribute: AttributeValue = sonic_rs::from_value(&json!({
             "type": "Property",
             "value": 10,
             "observedAt": "2025-01-01T00:00:00Z",
@@ -336,7 +340,9 @@ mod tests {
         }))
         .expect("an attribute");
         let version: SpecVersion = "1.0".parse().expect("a version");
-        let body = serde_json::to_value(ForwardedAttribute::new(&attribute, Some(version), AdaptedPayload::Entity)).expect("the attribute writes");
+        let body = sonic_rs::to_string(&ForwardedAttribute::new(&attribute, Some(version), AdaptedPayload::Entity))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the attribute writes");
         pretty_assertions::assert_eq!(body, json!({"type": "Property", "value": 10}));
     }
 }

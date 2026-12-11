@@ -82,7 +82,7 @@ mod tests {
     };
     use chrono::Utc;
     use iri_rs::IriBuf;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     const SPEED: &str = "https://example.com/speed";
     const NAME: &str = "https://example.com/name";
@@ -101,7 +101,7 @@ mod tests {
             NAME: property(&json!("Bus")),
             LOCATION: property(&json!("here"))
         }]);
-        let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored state");
+        let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state");
         vec![ReceivedState {
             state,
             system_times: EntitySystemTimes::default(),

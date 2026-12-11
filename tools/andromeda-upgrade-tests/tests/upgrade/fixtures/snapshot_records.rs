@@ -10,7 +10,7 @@ use andromeda_context_space::{snapshot_branch::SnapshotBranch, snapshot_key::Sna
 use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType, statement::Statement};
 use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase};
 use sea_query::{Expr, ExprTrait, Order, Query, SimpleExpr};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use sqlx::PgPool;
 
 /// When every seeded Snapshot was created.

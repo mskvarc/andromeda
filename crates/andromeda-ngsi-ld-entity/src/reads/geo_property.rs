@@ -72,7 +72,7 @@ mod tests {
     use andromeda_ngsi_ld_geometry::form::GeometryForm;
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::date_time::NgsiLdDateTime};
     use chrono::{DateTime, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
 
@@ -93,7 +93,7 @@ mod tests {
 
     fn state(attribute: &str, instances: &Value) -> EntityState {
         let document = json!([{"@id": "urn:ngsi-ld:Building:001", "@type": ["https://ex.org/Building"], attribute: instances}]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a state")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a state")
     }
 
     fn longitude(form: Option<&GeometryForm>) -> Option<f64> {
@@ -119,7 +119,7 @@ mod tests {
             LOCATION: [instance(&point(1.0, 2.0), None, None)],
             "https://ex.org/name": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "tower"}]}]
         }]);
-        let entity = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a state");
+        let entity = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a state");
         let names: Vec<&str> = entity.geo_property_names().map(AttributeName::as_str).collect();
         pretty_assertions::assert_eq!(names, vec![LOCATION]);
     }

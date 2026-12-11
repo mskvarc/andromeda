@@ -19,7 +19,7 @@ use ngsi_ld::{
         q::attr,
     },
 };
-use serde_json::Value;
+use sonic_rs::Value;
 
 /// Queries the Buildings ordered by `ordering`, requires 200 and answers the body.
 async fn query_ordered(broker: &BrokerClient, vocabulary: &Vocabulary, ordering: EntityOrderingBuilder) -> Result<Value> {

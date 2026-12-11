@@ -6,7 +6,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
 };
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Create Entity with the value of a Property written as `"bonjour"` under a term for `hasValue` whose definition
 /// holds `"@language": "fr"`, `"@direction": "rtl"`, or both, under a body @context and under a Link header naming a

@@ -27,6 +27,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, model::AttributeName, query::Locality, registration::RegistrationMode};
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that if one request the Context Broker to partially update an attribute whose id matches an inclusive
 /// registration, this is updated on the Context Source too
@@ -62,8 +63,8 @@ async fn d005_01_inc_partial_partial_attribute_update() -> Result<()> {
     let retrieved = reader.with_responses().entities().retrieve(&id).locality(Locality::Local).send().await;
     verify_that!(&retrieved, answered(StatusCode::OK))?;
     let body = json_body(&retrieved?)?;
-    expect_that!(body.pointer("/isParked2"), some(anything()));
-    expect_that!(body.pointer("/speed"), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["isParked2"]), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["speed"]), some(anything()));
     unregister(&broker, &namespace, 1).await?;
     delete_entities(&broker, &[&id]).await;
     Ok(())

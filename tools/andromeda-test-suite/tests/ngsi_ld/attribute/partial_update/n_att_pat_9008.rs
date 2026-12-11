@@ -12,7 +12,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{Attribute, AttributeKind, AttributeName, Entity, EntityFragment, JsonProperty, NgsiLdMediaType, RawJson},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Partial Attribute Update, Append Attributes, Merge Entity and Replace Attribute each writing a `JsonProperty`
 /// holding a one-element array answer 204, and each reads back as that array

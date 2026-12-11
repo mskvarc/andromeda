@@ -18,7 +18,7 @@ use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{Value, json};
 use std::num::NonZeroUsize;
 
 /// A document nesting arrays and objects four levels deep.
@@ -38,13 +38,13 @@ pub(super) fn limit(positions: usize) -> GeometryPositionLimit {
 }
 
 /// The text of `value` as raw JSON, the way a request hands it over.
-fn raw(value: &Value) -> Box<RawValue> {
-    RawValue::from_string(value.to_string()).expect("the fixture is JSON")
+fn raw(value: &Value) -> String {
+    sonic_rs::to_string(value).expect("the fixture is JSON")
 }
 
 /// The text `text` as raw JSON, written as it stands.
-fn written(text: &str) -> Box<RawValue> {
-    RawValue::from_string(text.to_owned()).expect("the fixture is JSON")
+fn written(text: &str) -> String {
+    text.to_owned()
 }
 
 /// A shape, summarised as text for comparison.

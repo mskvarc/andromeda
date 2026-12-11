@@ -1,20 +1,19 @@
 //! The canonical writer driven by a value's own serialization.
 //!
-//! Every value serde can hand over is written as `serde_json` writes it: a
+//! Every value serde can hand over is written as the JSON writer writes it: a
 //! unit or `None` as `null`, bytes as an array of numbers, a unit variant as
 //! its name, any other variant as an object of one member named after it. A
-//! floating-point number no JSON number spells is refused where `serde_json`
-//! writes `null`.
-//! `serde_json`'s own tokens are recognised: an arbitrary-precision number
-//! hands over its spelling, which is written as the number it spells, and a
-//! raw value hands over its JSON text, which is written in its canonical
-//! spelling.
+//! floating-point number no JSON number spells is refused where the JSON
+//! writer writes `null`.
+//! The JSON writer's raw tokens are recognised: a raw number hands over its
+//! spelling, which is written as the number it spells, and a raw value hands
+//! over its JSON text, which is written in its canonical spelling.
 
 use crate::{
     canonical_writer::{CanonicalWriter, WriteError},
     captured_text::CapturedText,
 };
-use andromeda_ngsi_ld_number::json_value::reader_private_members::{SERDE_JSON_PRIVATE_NUMBER_MEMBER, SERDE_JSON_PRIVATE_RAW_VALUE_MEMBER};
+use andromeda_ngsi_ld_number::json_value::reader_tokens::{RAW_NUMBER_TOKEN, RAW_VALUE_TOKEN};
 use serde::{
     Serialize,
     Serializer,
@@ -32,10 +31,10 @@ enum Closing {
     VariantArray,
     /// The object of a struct variant inside the object naming the variant.
     VariantObject,
-    /// Nothing: `serde_json`'s arbitrary-precision number token, whose one
-    /// field is the number's spelling.
+    /// Nothing: the JSON writer's raw-number token, whose one field is the
+    /// number's spelling.
     NumberToken,
-    /// Nothing: `serde_json`'s raw-value token, whose one field is the JSON
+    /// Nothing: the JSON writer's raw-value token, whose one field is the JSON
     /// text of the value.
     RawToken,
 }
@@ -226,10 +225,10 @@ impl<'w> Serializer for &'w mut CanonicalWriter {
     }
 
     fn serialize_struct(self, name: &'static str, _len: usize) -> Result<Compound<'w>, WriteError> {
-        if name == SERDE_JSON_PRIVATE_NUMBER_MEMBER {
+        if name == RAW_NUMBER_TOKEN {
             return Ok(Compound::new(self, Closing::NumberToken));
         }
-        if name == SERDE_JSON_PRIVATE_RAW_VALUE_MEMBER {
+        if name == RAW_VALUE_TOKEN {
             return Ok(Compound::new(self, Closing::RawToken));
         }
         self.open_object()?;

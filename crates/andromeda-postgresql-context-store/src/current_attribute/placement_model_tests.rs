@@ -10,7 +10,7 @@ use crate::current_attribute::{
 use andromeda_ngsi_ld_entity::{attribute_instances::AttributeInstances, entity_state::EntityState, instance::Instance};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use proptest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The attribute names an edit draws from.
@@ -89,7 +89,7 @@ impl Pool {
                 let state = committed(&document(&json!({ex("v"): [property(&json!([{"@value": value}]))]})));
                 state
                     .attributes()
-                    .get(&ex("v"))
+                    .get(ex("v"))
                     .and_then(|instances| instances.get(None))
                     .expect("the committed instance")
                     .clone()

@@ -9,6 +9,7 @@ use crate::jsonld_context::{
 use andromeda_test_suite::{broker, namespace::Namespace, teardown::AnyAnswer};
 use googletest::prelude::*;
 use ngsi_ld::http::operation::{ContextKindFilter, ServeContextDetails};
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that the numberOfHits is increased after using a `ImplicitlyCreated` context
 /// Clause: 5.13.4

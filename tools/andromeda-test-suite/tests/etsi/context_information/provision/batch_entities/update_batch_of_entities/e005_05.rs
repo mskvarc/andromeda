@@ -8,7 +8,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use ngsi_ld::model::{EntityFragment, NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that you can update types of entities in a batch update operation
 /// Clause: 5.6.9, 4.16

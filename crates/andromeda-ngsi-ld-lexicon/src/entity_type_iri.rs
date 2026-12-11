@@ -113,23 +113,23 @@ mod tests {
     #[test]
     fn an_entity_type_iri_round_trips_as_a_json_string() {
         let iri: EntityTypeIri = "https://example.com/Vehicle".parse().expect("absolute IRI");
-        let json = serde_json::to_value(&iri).expect("serialises");
-        pretty_assertions::assert_eq!(json, serde_json::json!("https://example.com/Vehicle"));
-        pretty_assertions::assert_eq!(serde_json::from_value::<EntityTypeIri>(json).expect("deserialises"), iri);
+        let json = sonic_rs::to_value(&iri).expect("serialises");
+        pretty_assertions::assert_eq!(json, sonic_rs::json!("https://example.com/Vehicle"));
+        pretty_assertions::assert_eq!(sonic_rs::from_value::<EntityTypeIri>(&json).expect("deserialises"), iri);
     }
 
     #[test]
     fn an_entity_type_iri_refuses_a_bare_term_when_deserialising() {
-        assert!(serde_json::from_value::<EntityTypeIri>(serde_json::json!("Vehicle")).is_err());
+        assert!(sonic_rs::from_value::<EntityTypeIri>(&sonic_rs::json!("Vehicle")).is_err());
     }
 
     #[test]
     fn an_entity_type_iri_round_trips_as_a_json_object_key() {
         let mut map: IndexMap<EntityTypeIri, u8> = IndexMap::new();
         map.insert("https://example.com/Vehicle".parse().expect("absolute IRI"), 3);
-        let json = serde_json::to_value(&map).expect("serialises");
-        pretty_assertions::assert_eq!(json, serde_json::json!({"https://example.com/Vehicle": 3}));
-        let decoded: IndexMap<EntityTypeIri, u8> = serde_json::from_value(json).expect("deserialises");
+        let json = sonic_rs::to_value(&map).expect("serialises");
+        pretty_assertions::assert_eq!(json, sonic_rs::json!({"https://example.com/Vehicle": 3}));
+        let decoded: IndexMap<EntityTypeIri, u8> = sonic_rs::from_value(&json).expect("deserialises");
         pretty_assertions::assert_eq!(decoded.get("https://example.com/Vehicle"), Some(&3));
     }
 }

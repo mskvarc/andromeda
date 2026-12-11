@@ -22,7 +22,7 @@ use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngin
 use andromeda_ngsi_ld_lexicon::context_source_alias::ContextSourceAlias;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
-use serde_json::json;
+use sonic_rs::json;
 use std::sync::Arc;
 use url::Url;
 use wiremock::{
@@ -35,7 +35,7 @@ use wiremock::{
 const READ_PATH: &str = "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1";
 
 fn registration(source: &MockServer) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:ContextSourceRegistration:guarded",
         "type": "ContextSourceRegistration",
         "endpoint": endpoint(source),

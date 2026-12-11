@@ -194,12 +194,12 @@ impl GeoParts<'_> {
 /// what a fragment that declared no family carries when a write applies it to
 /// a stored `GeoProperty`.
 pub(crate) fn geo_value_of(attribute: &AttributeName, values: &[ExpandedValue<Fragment>]) -> Result<GeoDecoded, EntityRefusal> {
-    let bytes = serde_json::to_vec(&ValuesOut(values)).map_err(|_| EntityRefusal::Malformed {
+    let text = sonic_rs::to_string(&ValuesOut(values)).map_err(|_| EntityRefusal::Malformed {
         attribute: Some(attribute.clone()),
         member: MemberShape::Value,
     })?;
     let context = DecodeContext::default();
-    let mut deserializer = serde_json::Deserializer::from_slice(&bytes);
+    let mut deserializer = sonic_rs::Deserializer::from_str(&text);
     GeoValueSeed { context: &context, attribute }
         .deserialize(&mut deserializer)
         .map_err(|error| context.into_refusal(&error))

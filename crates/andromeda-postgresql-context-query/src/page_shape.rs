@@ -559,7 +559,7 @@ mod tests {
     /// a plain page under the plan cache spells in.
     #[test]
     fn a_distance_ordering_reads_its_reference_as_its_page_is_planned() {
-        let from = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [13.3986, 52.5547] })).expect("point parses");
+        let from = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [13.3986, 52.5547] })).expect("point parses");
         let by_distance = |mut query: CompiledEntityQuery| {
             query.ordering.geometry = Some(OrderingGeometry::new(from.clone()));
             query.ordering.terms = vec![ordering_term(own_value(LOCATION.as_str()), OrderingDirection::DistAsc)];

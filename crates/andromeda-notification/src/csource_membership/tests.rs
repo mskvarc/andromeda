@@ -13,7 +13,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_subscription::{change::UpsertKind, compiled::CompiledCsrSubscription, geo_filter::SubscriptionGeoFilter};
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 use std::{collections::BTreeSet, sync::Arc};
 use url::Url;
 
@@ -37,7 +37,7 @@ fn subscription_with(status: SubscriptionStatus, time_interval_secs: Option<f64>
         endpoint_notifier_info: None,
         endpoint_cooldown: None,
         endpoint_timeout: None,
-        selectors: vec![serde_json::from_value(json!({"type": VEHICLE})).expect("selector parses")],
+        selectors: vec![sonic_rs::from_value(&json!({"type": VEHICLE})).expect("selector parses")],
         matching_attrs: Vec::new(),
         temporal_q: None,
         geo_q: SubscriptionGeoFilter::Unrestricted,
@@ -55,7 +55,7 @@ fn subscription() -> Arc<CompiledCsrSubscription> {
 }
 
 fn registration(id: &str, raw_type: &str) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": id,
         "type": "ContextSourceRegistration",
         "information": [{"entities": [{"type": raw_type}]}],
@@ -77,7 +77,9 @@ fn summary(planned: &[PlannedNotification<'_>]) -> Vec<(CsrTriggerReason, String
     planned
         .iter()
         .map(|notification| {
-            let carried = serde_json::to_value(notification.registration).expect("registration serialises");
+            let carried = sonic_rs::to_string(&notification.registration)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("registration serialises");
             (
                 notification.reason,
                 carried["information"][0]["entities"][0]["type"].as_str().unwrap_or_default().to_owned(),

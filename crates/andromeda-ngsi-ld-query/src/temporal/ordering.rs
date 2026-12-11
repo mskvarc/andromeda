@@ -98,7 +98,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     fn parameters(order_by: &str) -> OrderingParameters {
-        serde_json::from_value(serde_json::json!({"orderBy": order_by})).expect("a well-formed orderBy")
+        sonic_rs::from_value(&sonic_rs::json!({"orderBy": order_by})).expect("a well-formed orderBy")
     }
 
     /// Clause 6.18.3.2 makes `collation` part of Entity ordering, so a request
@@ -160,7 +160,7 @@ mod tests {
     fn a_distance_sorting_style_is_rejected() {
         for rejected in ["id;dist-asc", "id;dist-desc"] {
             let ordering: OrderingParameters =
-                serde_json::from_value(serde_json::json!({"orderBy": rejected, "orderFrom": "[8, 40]"})).expect("a distance ordering with its reference");
+                sonic_rs::from_value(&sonic_rs::json!({"orderBy": rejected, "orderFrom": "[8, 40]"})).expect("a distance ordering with its reference");
             let error = TemporalEntityOrdering::of_parameters(&ordering).expect_err("a distance ordering has no GeoProperty to measure");
             assert!(matches!(error, OrderingError::TemporalDirection(_)), "{rejected}: got {error:?}");
         }

@@ -9,7 +9,7 @@ use ngsi_ld::{
     http::headers::Accept,
     query::{Locality, temporal_query},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query all temporal evolution of entities if query is local
 /// Clause: 5.7.4

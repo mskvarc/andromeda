@@ -242,7 +242,7 @@ impl<T> HeldMemberBody<T> {
 
     /// The `BadRequestData` of a body whose text, or a value of it, is no
     /// JSON value the reader reads.
-    fn undecodable(&self, error: serde_json::Error) -> ProblemResponse {
+    fn undecodable(&self, error: sonic_rs::Error) -> ProblemResponse {
         let refusal = UndecodableBody::Document {
             reason: DecodeReason::Refused(error),
         };

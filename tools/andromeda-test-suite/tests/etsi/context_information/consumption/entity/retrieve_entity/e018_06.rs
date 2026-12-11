@@ -17,7 +17,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::{Map, json};
+use sonic_rs::{JsonContainerTrait, Object, json};
 
 /// Pins: Check that the JSON-LD @context is obtained from a Link header if present and that the default JSON-LD
 /// @context is used if not present
@@ -40,16 +40,19 @@ async fn e018_06_01_empty_json_ld_context() -> Result<()> {
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
     let air_quality_level = namespace.expanded_term("airQualityLevel")?;
+    let key_name = namespace.expanded_term("name")?;
+    let key_almost_full = namespace.expanded_term("almostFull")?;
+    let key_sub_category = namespace.expanded_term("subCategory")?;
     let expected = json!({
         "id": building.id.to_string(),
         "type": namespace.expanded_term("Building")?,
-        namespace.expanded_term("name")?: {"type": "Property", "value": "Eiffel Tower"},
+        key_name: {"type": "Property", "value": "Eiffel Tower"},
         air_quality_level.as_str(): {"type": "Property", "value": 4, "unitCode": "C62", "observedAt": "2020-09-09T16:40:00.000Z"},
-        namespace.expanded_term("almostFull")?: {"type": "Property", "value": false},
-        namespace.expanded_term("subCategory")?: {"type": "Property", "value": "tourism"},
+        key_almost_full: {"type": "Property", "value": false},
+        key_sub_category: {"type": "Property", "value": "tourism"},
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(6)));
+    expect_that!(body.as_object().map(Object::len), some(eq(6)));
     expect_that!(observed_at(&body, &air_quality_level), some(matches_regex(OBSERVED_AT_WHOLE_SECOND)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
@@ -86,7 +89,7 @@ async fn e018_06_02_creation_time_json_ld_context() -> Result<()> {
         "almostFull": {"type": "Property", "value": false},
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(6)));
+    expect_that!(body.as_object().map(Object::len), some(eq(6)));
     expect_that!(observed_at(&body, "airQualityLevel"), some(matches_regex(OBSERVED_AT_WHOLE_SECOND)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();

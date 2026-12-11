@@ -19,6 +19,7 @@ use ngsi_ld::{
         operation::{ContextKindFilter, SummaryDetails},
     },
 };
+use sonic_rs::JsonContainerTrait;
 use url::Url;
 
 /// Lists every stored context with `details` in the shared tenant, after the implicit setup: requires 200 only, since

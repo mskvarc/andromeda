@@ -20,6 +20,7 @@ use andromeda_test_suite::{broker, cleanup::Cleanup, context_source::ContextSour
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, registration::RegistrationMode};
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that an entity attribute is appended and the inclusive registration forwards the request to the Context
 /// Source with the noOverwrite flag
@@ -50,8 +51,11 @@ async fn d003_02_inc_append_entity_attribute() -> Result<()> {
     append_without_overwrite(&ld_json_body_client(&broker, &vocabulary)?, &id, &parked_by_john_doe_and_speed(&namespace)?).await?;
     expect_no_overwrite_forwarded(&wait_for_request(&source, &rule()).await?);
     let body = retrieve_entity_json(&reader, &id).await?;
-    expect_that!(body.pointer("/speed"), some(anything()));
-    expect_that!(body.pointer("/isParked"), eq(old_body.pointer("/isParked")));
+    expect_that!(body.pointer(&sonic_rs::pointer!["speed"]), some(anything()));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["isParked"]),
+        eq(old_body.pointer(&sonic_rs::pointer!["isParked"]))
+    );
     unregister(&broker, &namespace, 1).await?;
     delete_entities(&broker, &[&id]).await;
     Ok(())

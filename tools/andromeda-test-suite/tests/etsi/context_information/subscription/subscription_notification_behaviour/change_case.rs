@@ -23,7 +23,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{ChangeReporting, Endpoint, NotificationParams, NotificationTrigger, Subscription, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use url::Url;
 
 /// How the body that creates a case's entities names the vocabulary's `@context`.

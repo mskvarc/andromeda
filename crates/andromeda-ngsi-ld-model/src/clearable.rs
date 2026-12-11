@@ -15,35 +15,10 @@
 //! too it is never a value. Clause 5.2.1 refuses the Null outside an update,
 //! which [`Clearable::into_created`] leaves to the caller to have checked.
 
-use andromeda_ngsi_ld_number::json_value::reader_private_members::SERDE_JSON_PRIVATE_NUMBER_MEMBER;
+use crate::ngsi_ld_null_spotting::{NullSighting, NullSpotting};
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::{NULL_URI, is_ngsi_ld_null};
-use serde::{
-    Deserialize,
-    Deserializer,
-    Serialize,
-    Serializer,
-    de::{
-        DeserializeSeed,
-        Error as DeserializeError,
-        MapAccess,
-        SeqAccess,
-        Unexpected,
-        Visitor,
-        value::{
-            BoolDeserializer,
-            BorrowedStrDeserializer,
-            F64Deserializer,
-            I64Deserializer,
-            MapAccessDeserializer,
-            SeqAccessDeserializer,
-            StrDeserializer,
-            StringDeserializer,
-            U64Deserializer,
-        },
-    },
-};
-use serde_json::Deserializer as JsonReader;
-use std::{fmt, marker::PhantomData};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::cell::Cell;
 
 /// A member of an update fragment, as the fragment wrote it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -219,7 +194,14 @@ impl<T> Default for Clearable<T> {
 // string: the string is told from the value before the value is read.
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Clearable<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Clearable<T>, D::Error> {
-        deserializer.deserialize_any(ClearableVisitor(PhantomData))
+        let sighting = Cell::new(NullSighting::Unseen);
+        match T::deserialize(NullSpotting::new(deserializer, &sighting)) {
+            Ok(value) => Ok(Clearable::Set(value)),
+            Err(refusal) => match sighting.get() {
+                NullSighting::Seen => Ok(Clearable::NgsiLdNull),
+                NullSighting::Unseen => Err(refusal),
+            },
+        }
     }
 }
 
@@ -231,115 +213,65 @@ impl<T: Serialize> Serialize for Clearable<T> {
     }
 }
 
-/// Reads a member: the NGSI-LD Null is told from a value of `T`, which every
-/// other JSON value is handed on to be read as, and a JSON `null` is refused.
-struct ClearableVisitor<T>(PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>> Visitor<'de> for ClearableVisitor<T> {
-    type Value = Clearable<T>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a value or the NGSI-LD Null \"urn:ngsi-ld:null\"")
-    }
-
-    fn visit_bool<E: DeserializeError>(self, value: bool) -> Result<Clearable<T>, E> {
-        T::deserialize(BoolDeserializer::new(value)).map(Clearable::Set)
-    }
-
-    fn visit_i64<E: DeserializeError>(self, value: i64) -> Result<Clearable<T>, E> {
-        T::deserialize(I64Deserializer::new(value)).map(Clearable::Set)
-    }
-
-    fn visit_u64<E: DeserializeError>(self, value: u64) -> Result<Clearable<T>, E> {
-        T::deserialize(U64Deserializer::new(value)).map(Clearable::Set)
-    }
-
-    fn visit_f64<E: DeserializeError>(self, value: f64) -> Result<Clearable<T>, E> {
-        T::deserialize(F64Deserializer::new(value)).map(Clearable::Set)
-    }
-
-    fn visit_str<E: DeserializeError>(self, text: &str) -> Result<Clearable<T>, E> {
-        Clearable::from_text(text, |text| T::deserialize(StrDeserializer::new(text)))
-    }
-
-    fn visit_borrowed_str<E: DeserializeError>(self, text: &'de str) -> Result<Clearable<T>, E> {
-        if is_ngsi_ld_null(text) {
-            return Ok(Clearable::NgsiLdNull);
-        }
-        T::deserialize(BorrowedStrDeserializer::new(text)).map(Clearable::Set)
-    }
-
-    fn visit_string<E: DeserializeError>(self, text: String) -> Result<Clearable<T>, E> {
-        if is_ngsi_ld_null(&text) {
-            return Ok(Clearable::NgsiLdNull);
-        }
-        T::deserialize(StringDeserializer::new(text)).map(Clearable::Set)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, elements: A) -> Result<Clearable<T>, A::Error> {
-        T::deserialize(SeqAccessDeserializer::new(elements)).map(Clearable::Set)
-    }
-
-    // With `arbitrary_precision`, `serde_json` hands a number that is no 64-bit
-    // integer over as a map of one private member holding its text; the text
-    // is read back as the number by `serde_json`'s own reader, which a `T` such
-    // as `f64` asks for a number directly.
-    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<Clearable<T>, A::Error> {
-        let first = members.next_key::<String>()?;
-        if first.as_deref() == Some(SERDE_JSON_PRIVATE_NUMBER_MEMBER) {
-            let number = members.next_value::<String>()?;
-            return T::deserialize(&mut JsonReader::from_reader(number.as_bytes()))
-                .map(Clearable::Set)
-                .map_err(A::Error::custom);
-        }
-        T::deserialize(MapAccessDeserializer::new(ReplayedMembers { first, members })).map(Clearable::Set)
-    }
-
-    // Clause 4.5.0: "null cannot be used as a value in NGSI-LD".
-    fn visit_unit<E: DeserializeError>(self) -> Result<Clearable<T>, E> {
-        Err(E::invalid_type(Unexpected::Unit, &self))
-    }
-
-    fn visit_none<E: DeserializeError>(self) -> Result<Clearable<T>, E> {
-        Err(E::invalid_type(Unexpected::Unit, &self))
-    }
-}
-
-/// The members of an object whose first name was read before the object was
-/// handed on: that name first, then the members still to come.
-struct ReplayedMembers<A> {
-    /// The name read first, until it is handed on; `None` once it is, and for
-    /// an object without members.
-    first: Option<String>,
-    /// The members after the first.
-    members: A,
-}
-
-impl<'de, A: MapAccess<'de>> MapAccess<'de> for ReplayedMembers<A> {
-    type Error = A::Error;
-
-    fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, A::Error> {
-        match self.first.take() {
-            Some(name) => seed.deserialize(StringDeserializer::new(name)).map(Some),
-            None => self.members.next_key_seed(seed),
-        }
-    }
-
-    fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, A::Error> {
-        self.members.next_value_seed(seed)
-    }
-
-    fn size_hint(&self) -> Option<usize> {
-        self.members.size_hint()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::clearable::Clearable;
-    use serde::{Deserialize, Serialize};
-    use serde_json::json;
+    use crate::{clearable::Clearable, request_body::RequestBody};
+    use andromeda_json_literal::JsonLiteral;
+    use andromeda_ngsi_ld_number::JsonNumber;
+    use andromeda_ngsi_ld_representation::{
+        container_terms::ContainerTerms,
+        context_terms::ContextTerms,
+        core_term_aliases::CoreTermAliases,
+        expansion_key_terms::ExpansionKeyTerms,
+    };
+    use serde::{Deserialize, Serialize, de::IgnoredAny};
+    use sonic_rs::json;
     use std::collections::BTreeMap;
+
+    /// A merge fragment whose members hold JSON as written.
+    #[derive(Debug, Deserialize)]
+    struct WrittenFragment {
+        #[serde(default)]
+        value: Clearable<JsonLiteral>,
+        #[serde(default)]
+        number: Clearable<JsonNumber>,
+        #[serde(default)]
+        ignored: Clearable<IgnoredAny>,
+        #[serde(default)]
+        kind: Clearable<Kind>,
+    }
+
+    impl RequestBody for WrittenFragment {}
+
+    /// A fragment whose member is an object naming a core term.
+    #[derive(Debug, Deserialize)]
+    struct TypedFragment {
+        #[serde(default)]
+        member: Clearable<Typed>,
+    }
+
+    impl RequestBody for TypedFragment {}
+
+    /// An object naming the core term `type`.
+    #[derive(Debug, PartialEq, Eq, Deserialize)]
+    struct Typed {
+        #[serde(rename = "type")]
+        kind: String,
+    }
+
+    /// The terms of a context aliasing `kind` to `type`.
+    fn aliasing() -> ContextTerms {
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.alias("kind", "type");
+        ContextTerms::new(aliases, ContainerTerms::none(), ExpansionKeyTerms::core().clone())
+    }
+
+    /// A member read as an enum, a unit variant spelled as a string.
+    #[derive(Debug, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    enum Kind {
+        Plain,
+    }
 
     /// A carrier standing in for an update fragment.
     #[derive(Debug, Serialize, Deserialize)]
@@ -354,8 +286,8 @@ mod tests {
         object: Clearable<BTreeMap<String, u8>>,
     }
 
-    fn read(fragment: &serde_json::Value) -> Result<Fragment, serde_json::Error> {
-        serde_json::from_str(&fragment.to_string())
+    fn read(fragment: &sonic_rs::Value) -> Result<Fragment, sonic_rs::Error> {
+        sonic_rs::from_str(&fragment.to_string())
     }
 
     /// Clause 5.5.8: a member is told absent from deleted from set, and each
@@ -369,9 +301,16 @@ mod tests {
         pretty_assertions::assert_eq!(set.flag, Clearable::Set(false));
         pretty_assertions::assert_eq!(set.text, Clearable::Set("a".to_owned()));
         pretty_assertions::assert_eq!(set.object, Clearable::Set(BTreeMap::from([("k".to_owned(), 1)])));
-        pretty_assertions::assert_eq!(serde_json::to_value(&absent).expect("writes"), json!({}));
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&set).expect("writes"),
+            sonic_rs::to_string(&absent)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({})
+        );
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&set)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
             json!({"number": 5.0, "flag": false, "text": "a", "object": {"k": 1}})
         );
     }
@@ -384,7 +323,58 @@ mod tests {
         let null = json!({"number": "urn:ngsi-ld:null", "flag": "urn:ngsi-ld:null", "text": "urn:ngsi-ld:null", "object": "urn:ngsi-ld:null"});
         let deleted = read(&null).expect("the Null");
         assert!(deleted.number.is_ngsi_ld_null() && deleted.flag.is_ngsi_ld_null() && deleted.text.is_ngsi_ld_null() && deleted.object.is_ngsi_ld_null());
-        pretty_assertions::assert_eq!(serde_json::to_value(&deleted).expect("writes"), null);
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&deleted)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            null
+        );
+    }
+
+    /// Clauses 4.6.3 and 4.6.4 keep a number's value: a member read as written
+    /// keeps every digit of a number the fragment holds at its top level.
+    #[test]
+    fn a_number_member_is_read_as_written() {
+        for written in ["1.50", "123456789012345678901234567890", "1e400"] {
+            let fragment: WrittenFragment = sonic_rs::from_str(&format!(r#"{{"value": {written}, "number": {written}}}"#)).expect(written);
+            pretty_assertions::assert_eq!(fragment.value, Clearable::Set(JsonLiteral::admit(written).expect(written)), "{written}");
+            pretty_assertions::assert_eq!(fragment.number, Clearable::Set(written.parse::<JsonNumber>().expect(written)), "{written}");
+        }
+    }
+
+    /// Clause 4.5.0 with clause 5.5.8: the NGSI-LD Null is told apart on a
+    /// member read as written, as an enum and as ignored alike, and a JSON
+    /// `null` is refused on each.
+    #[test]
+    fn the_ngsi_ld_null_is_told_apart_on_a_member_read_as_written() {
+        let null = r#"{"value": "urn:ngsi-ld:null", "number": "urn:ngsi-ld:null", "ignored": "urn:ngsi-ld:null", "kind": "urn:ngsi-ld:null"}"#;
+        let deleted: WrittenFragment = sonic_rs::from_str(null).expect("the Null");
+        assert!(deleted.value.is_ngsi_ld_null() && deleted.number.is_ngsi_ld_null() && deleted.ignored.is_ngsi_ld_null() && deleted.kind.is_ngsi_ld_null());
+        let set: WrittenFragment = sonic_rs::from_str(r#"{"value": "urn:ngsi-ld:other", "ignored": {"a": [1]}, "kind": "plain"}"#).expect("values");
+        pretty_assertions::assert_eq!(set.value, Clearable::Set(JsonLiteral::admit(r#""urn:ngsi-ld:other""#).expect("a string")));
+        assert!(matches!(set.ignored, Clearable::Set(IgnoredAny)));
+        pretty_assertions::assert_eq!(set.kind, Clearable::Set(Kind::Plain));
+        for member in ["value", "number", "ignored", "kind"] {
+            assert!(sonic_rs::from_str::<WrittenFragment>(&format!(r#"{{"{member}": null}}"#)).is_err(), "{member}");
+        }
+    }
+
+    /// Clause 5.5.7 with clause 5.5.8: read through the terms of its context,
+    /// a member keeps the aliases inside its value, the Null is told apart and
+    /// a number keeps every digit.
+    #[test]
+    fn a_member_read_through_its_context_keeps_aliases_numbers_and_the_null() {
+        let terms = aliasing();
+        let typed = TypedFragment::from_request_text(br#"{"member": {"kind": "Point"}}"#, terms.reading()).expect("an aliased member");
+        pretty_assertions::assert_eq!(typed.member, Clearable::Set(Typed { kind: "Point".to_owned() }));
+        let deleted = TypedFragment::from_request_text(br#"{"member": "urn:ngsi-ld:null"}"#, terms.reading()).expect("the Null");
+        assert!(deleted.member.is_ngsi_ld_null());
+        let written = WrittenFragment::from_request_text(br#"{"value": 1e400, "number": 123456789012345678901234567890}"#, terms.reading()).expect("numbers");
+        pretty_assertions::assert_eq!(written.value, Clearable::Set(JsonLiteral::admit("1e400").expect("a number")));
+        pretty_assertions::assert_eq!(
+            written.number,
+            Clearable::Set("123456789012345678901234567890".parse::<JsonNumber>().expect("a number"))
+        );
     }
 
     /// Clause 4.5.0: "null cannot be used as a value in NGSI-LD".

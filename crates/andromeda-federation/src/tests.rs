@@ -7,7 +7,7 @@ use crate::{
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use url::Url;
 
 fn attribute_name(raw: &str) -> AttributeName {

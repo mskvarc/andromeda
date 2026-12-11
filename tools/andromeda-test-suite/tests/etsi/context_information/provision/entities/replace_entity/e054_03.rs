@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can replace an existing entity and that scopes are replaced
 /// Clause: 4.18, 5.6.18, 6.5.3.3

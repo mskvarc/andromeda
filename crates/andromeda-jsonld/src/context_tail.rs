@@ -191,7 +191,7 @@ mod tests {
         core_context::{NGSI_LD_CORE_CONTEXT_V10_URL, NGSI_LD_CORE_CONTEXT_V13_URL, NGSI_LD_CORE_CONTEXT_V18_URL},
     };
     use iri_rs::{IriBuf, IriRefBuf};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn url(value: &str) -> IriBuf {
         IriBuf::new(value.to_owned()).expect("a valid URL")
@@ -202,19 +202,19 @@ mod tests {
     }
 
     /// `value` as an admitted literal.
-    fn literal(value: &serde_json::Value) -> JsonLiteral {
+    fn literal(value: &sonic_rs::Value) -> JsonLiteral {
         JsonLiteral::admit(&value.to_string()).expect("an admissible document")
     }
 
-    fn of_document(document: &serde_json::Value) -> ContextTail {
+    fn of_document(document: &sonic_rs::Value) -> ContextTail {
         ContextTail::of_document(literal(document).piece())
     }
 
-    fn of_context(context: &serde_json::Value) -> ContextTail {
+    fn of_context(context: &sonic_rs::Value) -> ContextTail {
         ContextTail::of_context(literal(context).piece())
     }
 
-    fn of_request_context(context: &serde_json::Value, hosted: &dyn HostedContextRecognizer) -> ContextTail {
+    fn of_request_context(context: &sonic_rs::Value, hosted: &dyn HostedContextRecognizer) -> ContextTail {
         let context = literal(context);
         ContextTail::of_request_context(&ContextEntry::of(context.piece()), hosted)
     }

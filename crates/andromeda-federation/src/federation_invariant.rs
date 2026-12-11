@@ -7,6 +7,7 @@ use andromeda_ngsi_ld_lexicon::{
     reference::NgsiLdReferenceError,
 };
 use andromeda_ngsi_ld_model::context_source_info::ContextSourceInfoError;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::geo::geo_query_error::GeoQueryError;
 use andromeda_retry::schedule_error::BackoffScheduleError;
 use mediatype::MediaTypeBuf;
@@ -27,8 +28,8 @@ pub enum FederationInvariant {
     },
     /// A geo-query geometry admitted under clause 4.10 cannot be written back
     /// to its wire form for a forwarded query.
-    #[error("an admitted geo-query geometry cannot be written back to its wire form: {0}")]
-    ForwardedGeometry(#[source] serde_json::Error),
+    #[error("an admitted geo-query geometry cannot be written back to its wire form: {}", JsonErrorText::new(.0))]
+    ForwardedGeometry(#[source] sonic_rs::Error),
     /// A name spelled for a forwarded request in its forwarding context is not
     /// an NGSI-LD name (clause 4.6.2): the context maps an IRI to text no name
     /// can be.

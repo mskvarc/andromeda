@@ -3,7 +3,10 @@
 //! positions, each checked against the WGS 84 ranges (section 4); and a geometry as the `GeoJSON` object it is
 //! written as, so a matcher reads its members by path.
 
-use crate::value::{from_json, object};
+use crate::{
+    value::{from_json, object},
+    written_value::written_value,
+};
 use ngsi_ld::model::{
     Value,
     geometry::{Geometry, GeometryError, Polygon, Position, Shape},
@@ -39,9 +42,7 @@ pub(crate) fn geometry_value(geometry: &Geometry) -> Value {
     let mut value = geometry_object(geometry);
     if let Value::Object(members) = &mut value {
         for (name, raw) in geometry.foreign_members().iter() {
-            let member = serde_json::from_str::<serde_json::Value>(&raw.to_string())
-                .ok()
-                .and_then(|json| from_json(&json));
+            let member = written_value(raw.to_string().as_bytes()).ok().and_then(|json| from_json(&json));
             if let Some(member) = member {
                 members.insert(name.to_string(), member);
             }

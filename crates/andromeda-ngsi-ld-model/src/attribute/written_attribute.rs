@@ -11,15 +11,40 @@
 use crate::{
     attribute::member_reading::MemberReading,
     node_refusal::{NodeReadError, RefusedNode},
-    request_body::{DecodeBounds, RequestBody, read_as_written},
+    request_body::{DecodeBounds, RequestBody},
 };
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, bounded_piece::BoundedPiece, context_reading::ContextReading, produced_node::ProducedNode},
     value_budget::ValueBudget,
 };
-use serde::Deserialize;
+use andromeda_ngsi_ld_vocabulary::keyword;
+use serde::{Deserialize, Serialize, Serializer, de::Error as DeserializeError};
+use std::borrow::Cow;
+use thiserror::Error;
+
+/// A request body that is no JSON object, which no attribute fragment is.
+#[derive(Debug, Error)]
+#[error("an attribute fragment is a JSON object")]
+struct FragmentNotAnObject;
+
+/// The members of a written object other than its `@context`, in the order
+/// they were written.
+struct WithoutContext<'m, 'a>(&'m [(Cow<'a, str>, JsonPiece<'a>)]);
+
+// Hand-written: the object is written from pieces of the request text, each
+// member's value as written, which no derive over a slice of pairs spells.
+impl Serialize for WithoutContext<'_, '_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(
+            self.0
+                .iter()
+                .filter(|(name, _)| name != keyword::CONTEXT)
+                .map(|(name, value)| (name.as_ref(), value)),
+        )
+    }
+}
 
 /// A bare Attribute Fragment as a request wrote it, its `@context` left out.
 #[derive(Debug, Clone, Deserialize)]
@@ -36,13 +61,15 @@ impl RequestBody for WrittenAttribute {
     /// Hold the fragment as written, its top-level `@context` left out: which
     /// members it has depends on the attribute it is read for, so the reading
     /// of its context is applied once, by [`WrittenAttribute::read`].
-    fn from_request_text(text: &[u8], _reading: ContextReading<'_>) -> Result<WrittenAttribute, serde_json::Error> {
-        read_as_written(text)
+    fn from_request_text(text: &[u8], _reading: ContextReading<'_>) -> Result<WrittenAttribute, sonic_rs::Error> {
+        let members = JsonPiece::read(text)?.members().ok_or_else(|| sonic_rs::Error::custom(FragmentNotAnObject))?;
+        let literal = JsonLiteral::admit_value(&WithoutContext(&members)).map_err(sonic_rs::Error::custom)?;
+        Ok(WrittenAttribute { literal, bounds: None })
     }
 
     /// Hold the fragment as [`RequestBody::from_request_text`] does and keep
     /// the bounds it is read within once the attribute name is known.
-    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenAttribute, serde_json::Error> {
+    fn from_bounded_request_text(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenAttribute, sonic_rs::Error> {
         let mut written = WrittenAttribute::from_request_text(text, reading)?;
         written.bounds = Some(bounds);
         Ok(written)
@@ -119,7 +146,7 @@ mod tests {
         )
         .expect("the fragment decodes");
         let member: AttributeValue = written.read(&name("speed"), ContextReading::keyword_spellings()).expect("a Property");
-        pretty_assertions::assert_eq!(serde_json::to_string(&member).expect("written"), r#"{"type":"Property","value":7}"#);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&member).expect("written"), r#"{"type":"Property","value":7}"#);
     }
 
     /// The name decides the seals: under `ngsildproof` they are the Property's
@@ -170,7 +197,7 @@ mod tests {
             instance.family.is_none() && instance.value.is_none() && instance.sub_attributes.is_empty(),
             "{instance:?}"
         );
-        pretty_assertions::assert_eq!(serde_json::to_string(&instance).expect("written"), "{}");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&instance).expect("written"), "{}");
         written
             .read::<AttributeValue>(&name("speed"), ContextReading::keyword_spellings())
             .expect_err("a whole attribute requires its value");
@@ -233,11 +260,11 @@ mod tests {
         let within: AttributeValue = bounded(text, 4, 1_000)
             .read(&name("location"), ContextReading::keyword_spellings())
             .expect("a GeoProperty");
-        serde_json::to_string(&within).expect("a geometry within the limit");
+        sonic_rs::to_string(&within).expect("a geometry within the limit");
         let past: AttributeValue = bounded(text, 1, 1_000)
             .read(&name("location"), ContextReading::keyword_spellings())
             .expect("a GeoProperty");
-        serde_json::to_string(&past).expect_err("a geometry past the limit is not recorded");
+        sonic_rs::to_string(&past).expect_err("a geometry past the limit is not recorded");
     }
 
     #[test]

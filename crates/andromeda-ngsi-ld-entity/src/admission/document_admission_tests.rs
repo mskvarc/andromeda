@@ -7,7 +7,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier_length::IDENTIFIER_BYTE_LIMIT};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Every admission, so a case can state what each one does with a payload.
 const ADMISSIONS: [NullSentinelAdmission; 4] = [
@@ -37,7 +37,7 @@ fn entity_with_instance(instance: &Value) -> Value {
 
 /// Decode `document` and admit it under `admission`.
 fn admit(document: &Value, admission: NullSentinelAdmission) -> Result<(), EntityRefusal> {
-    let bytes = serde_json::to_vec(document).expect("JSON");
+    let bytes = sonic_rs::to_vec(document).expect("JSON");
     EntityDocument::from_slice(&bytes)?.admit(admission, WrittenFamilies::Final)
 }
 
@@ -51,7 +51,7 @@ fn admit_fragment(fragment: &Value, admission: NullSentinelAdmission) -> Result<
 /// an instance of the `completeness` the operation writing it requires.
 fn admit_fragment_as(fragment: &Value, admission: NullSentinelAdmission, completeness: InstanceCompleteness) -> Result<(), EntityRefusal> {
     let attribute: AttributeName = "https://example.org/member".parse().expect("a name");
-    let bytes = serde_json::to_vec(fragment).expect("JSON");
+    let bytes = sonic_rs::to_vec(fragment).expect("JSON");
     InstanceDocument::from_slice(&attribute, &bytes)?.admit_fragment(&attribute, admission, completeness)
 }
 
@@ -521,19 +521,19 @@ fn an_attribute_fragment_json_literal_holding_a_null_under_a_key_is_refused_outs
 #[test]
 fn the_null_placements_alone_skip_the_envelope_rules() {
     let valueless = entity_with_instance(&json!({"@type": [AttributeType::Property.iri().as_str()]}));
-    let document = EntityDocument::from_slice(&serde_json::to_vec(&valueless).expect("JSON")).expect("a document");
+    let document = EntityDocument::from_slice(&sonic_rs::to_vec(&valueless).expect("JSON")).expect("a document");
     document
         .admit_null_placements(NullSentinelAdmission::TemporalEvolution)
         .expect("no NGSI-LD Null stands in the document");
     let nested = entity_with(&json_literal_property(&json!({"b": "urn:ngsi-ld:null"})));
-    let document = EntityDocument::from_slice(&serde_json::to_vec(&nested).expect("JSON")).expect("a document");
+    let document = EntityDocument::from_slice(&sonic_rs::to_vec(&nested).expect("JSON")).expect("a document");
     let error = document
         .admit_null_placements(NullSentinelAdmission::TemporalEvolution)
         .expect_err("the third prohibition");
     assert!(matches!(error, EntityRefusal::NestedNullValue { .. }), "{error:?}");
     let attribute: AttributeName = "https://example.org/member".parse().expect("a name");
     let fragment = json_literal_property(&json!({"b": "urn:ngsi-ld:null"}));
-    let instance = InstanceDocument::from_slice(&attribute, &serde_json::to_vec(&fragment).expect("JSON")).expect("an instance");
+    let instance = InstanceDocument::from_slice(&attribute, &sonic_rs::to_vec(&fragment).expect("JSON")).expect("an instance");
     let error = instance
         .admit_null_placements(&attribute, NullSentinelAdmission::TemporalEvolution)
         .expect_err("the third prohibition");
@@ -722,7 +722,7 @@ fn property_instance(value: i64, dataset_id: Option<&str>) -> Value {
 
 /// `instance` carrying the sub-attribute `sub_attribute` with `instances`.
 fn with_sub_attribute(mut instance: Value, sub_attribute: &str, instances: Vec<Value>) -> Value {
-    instance[sub_attribute] = Value::Array(instances);
+    instance[sub_attribute] = Value::from(instances);
     instance
 }
 

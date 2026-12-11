@@ -19,7 +19,7 @@ use ngsi_ld::model::{
     Value,
     geometry::{Position, Shape},
 };
-use serde_json::{Value as Json, json};
+use sonic_rs::{JsonValueTrait, Value as Json, json};
 use url::Url;
 
 /// Serves the example's `@context`, the Store type carrying the namespace.
@@ -138,7 +138,10 @@ async fn c_11_0002_the_proof_carries_the_printed_data_integrity_members() -> Res
     let store = signed_store(&namespace)?;
     broker.entities().create(&store).send().await?;
     let body = retrieved_ld(&broker, &store.id).await?;
-    expect_that!(body.pointer("/address/ngsildproof"), some(eq(&printed_proof(&store, &namespace))));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["address", "ngsildproof"]),
+        some(eq(&printed_proof(&store, &namespace)))
+    );
     served.stop();
     Ok(())
 }
@@ -154,16 +157,19 @@ async fn c_11_0003_an_update_of_another_attribute_leaves_the_signed_one_alone() 
     let store = signed_store(&namespace)?;
     broker.entities().create(&store).send().await?;
     let body = retrieved_ld(&broker, &store.id).await?;
-    expect_that!(body.pointer("/location/type"), some(eq(&json!("GeoProperty"))));
-    expect_that!(body.pointer("/location/ngsildproof"), none());
+    expect_that!(body.pointer(&sonic_rs::pointer!["location", "type"]), some(eq(&json!("GeoProperty"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["location", "ngsildproof"]), none());
     let fragment = EntityFragment::builder()
         .geo_property("location", GeoProperty::builder(Shape::Point(Position::try_new(1.0, 2.0)?)))
         .build()?;
     let updated = broker.with_responses().entities().update_attributes(&store.id, &fragment).send().await;
     expect_that!(&updated, answered(StatusCode::NO_CONTENT));
     let body = retrieved_ld(&broker, &store.id).await?;
-    expect_that!(body.pointer("/location/value/coordinates/0").and_then(Json::as_f64), some(eq(1.0)));
-    expect_that!(body.pointer("/address"), some(eq(&printed_address(&store, &namespace))));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["location", "value", "coordinates", 0]).and_then(Json::as_f64),
+        some(eq(1.0))
+    );
+    expect_that!(body.pointer(&sonic_rs::pointer!["address"]), some(eq(&printed_address(&store, &namespace))));
     served.stop();
     Ok(())
 }

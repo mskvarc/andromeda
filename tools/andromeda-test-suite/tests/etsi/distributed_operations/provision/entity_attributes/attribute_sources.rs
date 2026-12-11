@@ -20,7 +20,7 @@ use ngsi_ld::{
     model::{APPLICATION_JSON, Attribute, AttributeName, DatasetId, Entity, EntityFragment, EntityId, EntityTypeName, Input, Lossless, Property, Relationship},
     registration::{CSourceRegistration, EntityInfo, OperationGroup, RegistrationInfo, RegistrationMode},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 use url::Url;
 use wiremock::Request;
 

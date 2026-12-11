@@ -33,7 +33,7 @@ use andromeda_ngsi_ld_representation::{
 use andromeda_ngsi_ld_request::{query::temporal::TemporalQueryParameters, representation_parameter::WrittenValue};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use async_trait::async_trait;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{Value, json};
 use std::{
     collections::HashMap,
     num::NonZeroU32,
@@ -57,7 +57,7 @@ fn context() -> ContextSpec {
 
 /// A flat join `join_level` levels deep over all history, normalized.
 fn flat_join(join_level: u32) -> TemporalQueryParameters {
-    let mut params = serde_json::from_value::<TemporalQueryParameters>(json!({})).expect("empty temporal query");
+    let mut params = sonic_rs::from_value::<TemporalQueryParameters>(&json!({})).expect("empty temporal query");
     params.timerel = Some(TimeRel::After);
     params.time_at = Some("1970-01-01T00:00:00Z".parse().expect("valid instant"));
     params.format = Some(WrittenValue::Supported(TemporalFormat::Normalized));
@@ -72,8 +72,8 @@ fn level(value: u32) -> NonZeroU32 {
 
 /// The compact Temporal Evolution `document` is.
 fn body(document: &Value) -> TemporalBody {
-    let raw = RawValue::from_string(document.to_string()).expect("raw JSON");
-    TemporalBody::Evolution(TemporalEntity::from_node(JsonPiece::new(&raw)).expect("a Temporal Evolution"))
+    let text = document.to_string();
+    TemporalBody::Evolution(TemporalEntity::from_node(JsonPiece::new(&text)).expect("a Temporal Evolution"))
 }
 
 /// The root the traversal starts from, compacted the way the endpoints compact

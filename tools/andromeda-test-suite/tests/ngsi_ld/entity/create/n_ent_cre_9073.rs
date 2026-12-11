@@ -11,7 +11,7 @@ use ngsi_ld::{
     },
     model::{Entity, Lossless, NgsiLdMediaType, RawJson},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Create Entity with `"tickets": {"json": [{"code": "a"}, {"code": "b"}]}` and `"none": {"json": []}`, both
 /// without `type`, answers 201, and Retrieve Entity answers each as a `JsonProperty` holding its array as written:

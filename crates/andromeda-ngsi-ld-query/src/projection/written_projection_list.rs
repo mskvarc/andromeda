@@ -53,7 +53,7 @@ mod tests {
         written_projection_list::WrittenProjectionList,
         written_projection_term::WrittenProjectionTerm,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The terms one clause 4.21 string parses to.
     fn parsed(raw: &str) -> Result<Vec<WrittenProjectionTerm>, ProjectionError> {
@@ -207,7 +207,7 @@ mod tests {
     fn a_projection_list_serializes_as_a_term_tree() {
         let list: WrittenProjectionList = "owner{name}".parse().expect("valid projection list");
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&list).expect("serializes"),
+            sonic_rs::to_value(&list).expect("serializes"),
             json!([{"name": "owner", "linked": [{"name": "name", "linked": []}]}])
         );
     }
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn a_projection_list_deserializes_from_a_term_tree() {
         let list: WrittenProjectionList =
-            serde_json::from_value(json!([{"name": "owner", "linked": [{"name": "name", "linked": []}]}, {"name": "speed", "linked": []}]))
+            sonic_rs::from_value(&json!([{"name": "owner", "linked": [{"name": "name", "linked": []}]}, {"name": "speed", "linked": []}]))
                 .expect("deserializes");
         pretty_assertions::assert_eq!(list, "owner{name},speed".parse::<WrittenProjectionList>().expect("valid projection list"));
     }
@@ -228,7 +228,7 @@ mod tests {
             name: "https://example.com/a,b".parse().expect("valid attribute name"),
             linked: vec![leaf("https://example.com/c")],
         }]);
-        let stored = serde_json::to_value(&list).expect("serializes");
-        pretty_assertions::assert_eq!(serde_json::from_value::<WrittenProjectionList>(stored).expect("deserializes"), list);
+        let stored = sonic_rs::to_value(&list).expect("serializes");
+        pretty_assertions::assert_eq!(sonic_rs::from_value::<WrittenProjectionList>(&stored).expect("deserializes"), list);
     }
 }

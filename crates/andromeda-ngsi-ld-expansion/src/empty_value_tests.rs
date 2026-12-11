@@ -17,7 +17,7 @@ use andromeda_ngsi_ld_entity::document::{
     written_value::{ValueSlot, WrittenValue},
 };
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The core context's default vocabulary, which every undefined term expands
 /// against (clause 5.5.7).

@@ -15,7 +15,7 @@ use ngsi_ld::model::{
     Value,
     geometry::{Position, Shape},
 };
-use serde_json::{Map, Value as Json, json};
+use sonic_rs::{JsonContainerTrait, Object, Value as Json, json};
 
 /// What the annex states of one parking.
 pub(crate) struct Parking {
@@ -140,30 +140,34 @@ pub(crate) fn downtown_one(namespace: &Namespace, representation: Representation
 
 /// `parking` as an Entity in `representation`, without an `@context`.
 pub(crate) fn entity(namespace: &Namespace, parking: &Parking, representation: Representation) -> Json {
-    let mut members = Map::from_iter([
-        ("id".to_owned(), json!(namespace.urn_text("OffStreetParking", parking.suffix))),
-        ("type".to_owned(), json!(namespace.suffixed("OffStreetParking"))),
-    ]);
+    let mut members = Object::new();
+    members.insert(&"id", json!(namespace.urn_text("OffStreetParking", parking.suffix)));
+    members.insert(&"type", json!(namespace.suffixed("OffStreetParking")));
     match parking.scope {
         [] => {}
         [scope] => {
-            members.insert("scope".to_owned(), json!(scope));
+            members.insert(&"scope", json!(scope));
         }
         scopes => {
-            members.insert("scope".to_owned(), json!(scopes));
+            members.insert(&"scope", json!(scopes));
         }
     }
-    if let Json::Object(attributes) = attributes(namespace, parking, representation) {
-        members.extend(attributes);
+    if let Some(attributes) = attributes(namespace, parking, representation).as_object() {
+        for (name, attribute) in attributes {
+            members.insert(name, attribute.clone());
+        }
     }
-    Json::Object(members)
+    Json::from(members)
 }
 
 /// `parking` as a `GeoJSON` Feature in `representation`, without an `@context`.
 fn feature(namespace: &Namespace, parking: &Parking, representation: Representation) -> Json {
-    let mut properties = Map::from_iter([("type".to_owned(), json!(namespace.suffixed("OffStreetParking")))]);
-    if let Json::Object(attributes) = attributes(namespace, parking, representation) {
-        properties.extend(attributes);
+    let mut properties = Object::new();
+    properties.insert(&"type", json!(namespace.suffixed("OffStreetParking")));
+    if let Some(attributes) = attributes(namespace, parking, representation).as_object() {
+        for (name, attribute) in attributes {
+            properties.insert(name, attribute.clone());
+        }
     }
     json!({
         "id": namespace.urn_text("OffStreetParking", parking.suffix),
@@ -180,5 +184,10 @@ pub(crate) fn downtown_one_feature(namespace: &Namespace, representation: Repres
 
 /// Both parkings as the Features of a `FeatureCollection` in `representation`, ordered by id.
 pub(crate) fn parking_features(namespace: &Namespace, representation: Representation) -> Json {
-    Json::Array(PARKINGS.iter().map(|parking| feature(namespace, parking, representation)).collect())
+    Json::from(
+        PARKINGS
+            .iter()
+            .map(|parking| feature(namespace, parking, representation))
+            .collect::<Vec<Json>>(),
+    )
 }

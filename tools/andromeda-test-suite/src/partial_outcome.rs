@@ -94,7 +94,7 @@ pub enum UnreportedError<E: Debug> {
     Failed(Box<ClientError<E>>),
     /// The body is not the report the operation answers.
     #[error("the 207 body is not a report: {0}")]
-    Body(#[from] serde_json::Error),
+    Body(#[from] sonic_rs::Error),
 }
 
 /// The report of the partial success an unchecked request was answered with: a `BatchOperationResult` or an
@@ -108,7 +108,7 @@ pub fn reported<R: DeserializeOwned, E: Debug>(answer: Result<Response<Bytes>, C
     if response.status() != StatusCode::MULTI_STATUS {
         return Err(UnreportedError::Status(response.status()));
     }
-    Ok(serde_json::from_slice(response.body())?)
+    Ok(sonic_rs::from_slice(response.body())?)
 }
 
 #[cfg(test)]

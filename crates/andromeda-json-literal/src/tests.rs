@@ -3,9 +3,20 @@ use crate::{
     admission::JsonLiteralError,
     piece::{JsonKind, JsonPiece},
 };
-use andromeda_ngsi_ld_number::json_value::{READER_NESTING_LIMIT, json_pointer::JsonPointerSegment};
-use serde_json::value::RawValue;
+use andromeda_ngsi_ld_number::json_value::{JSON_NESTING_LIMIT, json_pointer::JsonPointerSegment};
+use serde::{
+    Deserialize,
+    de::{
+        Deserializer,
+        Error as DeserializeError,
+        MapAccess,
+        SeqAccess,
+        Visitor,
+        value::{BorrowedStrDeserializer, F64Deserializer, MapAccessDeserializer, SeqAccessDeserializer, StrDeserializer, U64Deserializer},
+    },
+};
 use std::{
+    fmt,
     thread,
     time::{Duration, Instant},
 };
@@ -19,7 +30,7 @@ fn literal(text: &str) -> JsonLiteral {
 fn members_keep_their_written_order() {
     pretty_assertions::assert_eq!(literal(r#"{ "b" : 1, "a" : [ 2 , true, null ] }"#).text(), r#"{"b":1,"a":[2,true,null]}"#);
     pretty_assertions::assert_eq!(
-        serde_json::to_string(&literal(r#"{"b":1,"a":2}"#)).expect("a written literal"),
+        sonic_rs::to_string(&literal(r#"{"b":1,"a":2}"#)).expect("a written literal"),
         r#"{"b":1,"a":2}"#
     );
 }
@@ -66,9 +77,9 @@ fn malformed_text_is_refused() {
 #[test]
 fn nesting_is_bounded_by_the_reader_limit() {
     let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
-    assert!(JsonLiteral::admit(&nested(READER_NESTING_LIMIT)).is_ok());
+    assert!(JsonLiteral::admit(&nested(JSON_NESTING_LIMIT)).is_ok());
     assert!(matches!(
-        JsonLiteral::admit(&nested(READER_NESTING_LIMIT + 1)),
+        JsonLiteral::admit(&nested(JSON_NESTING_LIMIT + 1)),
         Err(JsonLiteralError::TooDeep { .. })
     ));
 }
@@ -108,9 +119,7 @@ fn objects_of_many_members_compare_whatever_their_order() {
 /// comparison with another piece answers alike whichever side it stands on.
 #[test]
 fn a_piece_naming_a_member_twice_compares_alike_from_either_side() {
-    let twice = RawValue::from_string(r#"{"a":1,"a":1}"#.to_owned()).expect("JSON");
-    let distinct = RawValue::from_string(r#"{"a":1,"b":2}"#.to_owned()).expect("JSON");
-    let (twice, distinct) = (JsonPiece::new(&twice), JsonPiece::new(&distinct));
+    let (twice, distinct) = (JsonPiece::new(r#"{"a":1,"a":1}"#), JsonPiece::new(r#"{"a":1,"b":2}"#));
     pretty_assertions::assert_eq!((twice == distinct, distinct == twice), (false, false));
 }
 
@@ -255,33 +264,94 @@ fn the_whole_value_being_the_sentinel_is_not_the_nested_prohibition() {
 /// What is read back is what was admitted, and what is written is the text.
 #[test]
 fn a_literal_round_trips_through_serde_as_its_text() {
-    let read: JsonLiteral = serde_json::from_str(r#" {"a" : [1.50, "x"]} "#).expect("a literal");
+    let read: JsonLiteral = sonic_rs::from_str(r#" {"a" : [1.50, "x"]} "#).expect("a literal");
     pretty_assertions::assert_eq!(read.text(), r#"{"a":[1.5,"x"]}"#);
-    pretty_assertions::assert_eq!(serde_json::to_string(&read).expect("a written literal"), read.text());
-    assert!(serde_json::from_str::<JsonLiteral>(r#"{"a":1,"a":2}"#).is_err());
+    pretty_assertions::assert_eq!(sonic_rs::to_string(&read).expect("a written literal"), read.text());
+    assert!(sonic_rs::from_str::<JsonLiteral>(r#"{"a":1,"a":2}"#).is_err());
 }
 
-/// A literal is read through serde's buffered content too, as a flattened
-/// struct or a tagged enum reads it, and from a parsed tree, with numbers
-/// kept exact.
+/// A literal read from its text keeps every number exact; one read through
+/// serde's buffered content, as a flattened struct or a tagged enum reads it,
+/// or from a parsed tree, is transcribed from the values the buffer holds, the
+/// same literal for every number a double or a 64-bit integer holds.
 #[test]
 fn a_literal_is_read_from_any_deserializer() {
+    /// A literal among members.
     #[derive(serde::Deserialize)]
     struct Inner {
+        /// The literal.
         json: JsonLiteral,
     }
+    /// Members flattened into an outer object.
     #[derive(serde::Deserialize)]
     struct Outer {
+        /// The flattened members.
         #[serde(flatten)]
         inner: Inner,
     }
-    let text = r#"{"json": {"n": 0.100000000000000005, "big": 123456789012345678901234567890, "a": [true, null, "x"], "e": {}}}"#;
-    let expected = r#"{"n":0.100000000000000005,"big":123456789012345678901234567890,"a":[true,null,"x"],"e":{}}"#;
-    pretty_assertions::assert_eq!(serde_json::from_str::<Outer>(text).expect("a flattened literal").inner.json.text(), expected);
-    // serde's buffered content holds no 128-bit integer, so the tree is read
-    // unflattened; the tree sorts its members, which equality ignores.
-    let tree: serde_json::Value = serde_json::from_str(text).expect("a tree");
-    pretty_assertions::assert_eq!(serde_json::from_value::<Inner>(tree).expect("a literal from a tree").json, literal(expected));
+    let exact = r#"{"json": {"n": 0.100000000000000005, "big": 123456789012345678901234567890, "huge": 1e400}}"#;
+    pretty_assertions::assert_eq!(
+        sonic_rs::from_str::<Inner>(exact).expect("a literal").json.text(),
+        r#"{"n":0.100000000000000005,"big":123456789012345678901234567890,"huge":1e+400}"#
+    );
+    let text = r#"{"json": {"n": 0.5, "big": -9223372036854775808, "a": [true, null, "x"], "e": {}}}"#;
+    let expected = r#"{"n":0.5,"big":-9223372036854775808,"a":[true,null,"x"],"e":{}}"#;
+    pretty_assertions::assert_eq!(sonic_rs::from_str::<Outer>(text).expect("a flattened literal").inner.json.text(), expected);
+    let tree: sonic_rs::Value = sonic_rs::from_str(text).expect("a tree");
+    pretty_assertions::assert_eq!(sonic_rs::from_value::<Inner>(&tree).expect("a literal from a tree").json, literal(expected));
+}
+
+/// A literal is written as its text, verbatim, and read back from that text as
+/// the same literal of the same text, member order and number spellings
+/// kept, alone and as a field of a derived struct.
+#[test]
+fn a_literal_round_trips_through_the_json_reader_and_writer_alone_and_as_a_field() {
+    /// A document carrying a literal among other members.
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Carrier {
+        /// A member before the literal.
+        before: String,
+        /// The literal.
+        json: JsonLiteral,
+        /// A member after the literal.
+        after: u8,
+    }
+    for text in [
+        r#"{"z":1,"a":[1.5,-2.5E-400,123456789012345678901234567890,1e+400],"m":{"y":null,"x":true},"s":"a\"b\\c\nd é😀"}"#,
+        r#"[{},[],"",0]"#,
+        r#""plain""#,
+        "18446744073709551616",
+    ] {
+        let original = literal(text);
+        pretty_assertions::assert_eq!(original.text(), text);
+        let written = sonic_rs::to_string(&original).expect("a written literal");
+        pretty_assertions::assert_eq!(written, text);
+        let read = sonic_rs::from_slice::<JsonLiteral>(written.as_bytes()).expect("the literal reads back");
+        pretty_assertions::assert_eq!(read.text(), text);
+        let carried = sonic_rs::to_string(&Carrier {
+            before: "b".to_owned(),
+            json: original,
+            after: 7,
+        })
+        .expect("a carrier");
+        pretty_assertions::assert_eq!(carried, format!(r#"{{"before":"b","json":{text},"after":7}}"#));
+        let read_back = sonic_rs::from_slice::<Carrier>(carried.as_bytes()).expect("the carrier reads back");
+        pretty_assertions::assert_eq!((read_back.before.as_str(), read_back.json.text(), read_back.after), ("b", text, 7));
+    }
+}
+
+/// A string written with an escape the JSON grammar does not need is admitted
+/// as written, and read through the JSON reader it is written again from its
+/// characters, as a transcription of the value writes it: both are the same
+/// literal.
+#[test]
+fn a_string_read_through_the_json_reader_is_written_again_from_its_characters() {
+    let text = r#"{"s":"a\/b\tc"}"#;
+    let admitted = literal(text);
+    pretty_assertions::assert_eq!(admitted.text(), text);
+    let read = sonic_rs::from_str::<JsonLiteral>(text).expect("a literal");
+    pretty_assertions::assert_eq!(read.text(), r#"{"s":"a/b\tc"}"#);
+    pretty_assertions::assert_eq!(read, admitted);
 }
 
 /// The processor's own JSON type is built from the text and read back into
@@ -297,7 +367,7 @@ fn a_literal_round_trips_through_the_processor_json() {
 /// dropping it needs no stack in proportion to its depth.
 #[test]
 fn a_deep_literal_drops_on_a_small_stack() {
-    let deep = literal(&format!("{}{}", "[".repeat(READER_NESTING_LIMIT), "]".repeat(READER_NESTING_LIMIT)));
+    let deep = literal(&format!("{}{}", "[".repeat(JSON_NESTING_LIMIT), "]".repeat(JSON_NESTING_LIMIT)));
     let handle = thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(move || {
@@ -306,5 +376,109 @@ fn a_deep_literal_drops_on_a_small_stack() {
             copy.text().len()
         })
         .expect("a thread");
-    pretty_assertions::assert_eq!(handle.join().expect("the thread finishes"), 2 * READER_NESTING_LIMIT);
+    pretty_assertions::assert_eq!(handle.join().expect("the thread finishes"), 2 * JSON_NESTING_LIMIT);
+}
+
+/// A value handed on by a visitor that already opened it, the way a reader
+/// telling one kind of value from the others hands the rest to the type it
+/// wraps.
+struct HandedOn(JsonLiteral);
+
+impl<'de> Deserialize<'de> for HandedOn {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<HandedOn, D::Error> {
+        deserializer.deserialize_any(HandedOnVisitor)
+    }
+}
+
+/// Hands every value on to a literal through serde's value deserializers.
+struct HandedOnVisitor;
+
+impl<'de> Visitor<'de> for HandedOnVisitor {
+    type Value = HandedOn;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_f64<E: DeserializeError>(self, value: f64) -> Result<HandedOn, E> {
+        JsonLiteral::deserialize(F64Deserializer::new(value)).map(HandedOn)
+    }
+
+    fn visit_u64<E: DeserializeError>(self, value: u64) -> Result<HandedOn, E> {
+        JsonLiteral::deserialize(U64Deserializer::new(value)).map(HandedOn)
+    }
+
+    fn visit_str<E: DeserializeError>(self, text: &str) -> Result<HandedOn, E> {
+        JsonLiteral::deserialize(StrDeserializer::new(text)).map(HandedOn)
+    }
+
+    fn visit_borrowed_str<E: DeserializeError>(self, text: &'de str) -> Result<HandedOn, E> {
+        JsonLiteral::deserialize(BorrowedStrDeserializer::new(text)).map(HandedOn)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, elements: A) -> Result<HandedOn, A::Error> {
+        JsonLiteral::deserialize(SeqAccessDeserializer::new(elements)).map(HandedOn)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, members: A) -> Result<HandedOn, A::Error> {
+        JsonLiteral::deserialize(MapAccessDeserializer::new(members)).map(HandedOn)
+    }
+}
+
+/// A literal handed an object or an array a visitor already opened reads
+/// each member and element as written, every number exact; a string or a
+/// number handed on alone is that string or that number, never JSON text.
+#[test]
+fn a_literal_handed_on_by_a_visitor_that_opened_it_reads_as_written() {
+    let read = |text: &str| sonic_rs::from_str::<HandedOn>(text).expect("a literal").0.text().to_owned();
+    pretty_assertions::assert_eq!(
+        read(r#"{"street": 1.50, "n": 123456789012345678901234567890, "e": 1e400, "s": "5", "z": null, "o": {"k": [2.0]}}"#),
+        r#"{"street":1.5,"n":123456789012345678901234567890,"e":1e+400,"s":"5","z":null,"o":{"k":[2]}}"#
+    );
+    pretty_assertions::assert_eq!(read("[1.50, 123456789012345678901234567890]"), "[1.5,123456789012345678901234567890]");
+    pretty_assertions::assert_eq!(read(r#""5""#), r#""5""#);
+    pretty_assertions::assert_eq!(read(r#""[1]""#), r#""[1]""#);
+    pretty_assertions::assert_eq!(read(r#""tab\there""#), r#""tab\there""#);
+    pretty_assertions::assert_eq!(read("21.5"), "21.5");
+    pretty_assertions::assert_eq!(read("7"), "7");
+    assert!(sonic_rs::from_str::<HandedOn>(r#"{"k":1,"k":2}"#).is_err());
+}
+
+/// A literal nesting as deep as the broker admits, an object chain and an
+/// array chain, is admitted in a pass that needs no stack in proportion to its
+/// depth.
+#[test]
+fn the_deepest_literal_is_admitted_on_a_small_stack() {
+    let objects = format!("{}1{}", r#"{"a":"#.repeat(JSON_NESTING_LIMIT), "}".repeat(JSON_NESTING_LIMIT));
+    let arrays = format!("{}{}", "[".repeat(JSON_NESTING_LIMIT), "]".repeat(JSON_NESTING_LIMIT));
+    let handle = thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            [
+                JsonLiteral::admit(&objects).map(|literal| literal.text().len()),
+                JsonLiteral::admit(&arrays).map(|literal| literal.text().len()),
+            ]
+        })
+        .expect("a thread");
+    let [objects, arrays] = handle.join().expect("the thread finishes");
+    pretty_assertions::assert_eq!(objects.ok(), Some(6 * JSON_NESTING_LIMIT + 1));
+    pretty_assertions::assert_eq!(arrays.ok(), Some(2 * JSON_NESTING_LIMIT));
+}
+
+/// IETF RFC 8259 section 8.1: a JSON text is UTF-8 throughout. Bytes that are
+/// not, in a string the reader passes over, in a member name or anywhere in a
+/// value read as written, are refused as a syntax error.
+#[test]
+fn bytes_that_are_not_utf8_are_refused_wherever_they_stand() {
+    for bytes in [
+        &b"{\"a\":\"\xff\xfe\"}"[..],
+        b"{\"\xff\":1}",
+        b"[1,\"x\xc3\"]",
+        b"\"\xed\xa0\x80\"",
+        b"[1] \xff",
+    ] {
+        let refused = JsonPiece::read(bytes).expect_err("not UTF-8");
+        assert!(refused.is_syntax(), "{refused}");
+    }
+    pretty_assertions::assert_eq!(JsonPiece::read("{\"a\":\"é\"}".as_bytes()).map(JsonPiece::text).ok(), Some("{\"a\":\"é\"}"));
 }

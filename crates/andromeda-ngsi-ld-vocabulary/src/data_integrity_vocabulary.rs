@@ -35,11 +35,11 @@ mod tests {
             expanded::{classes, properties},
         },
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The term definitions the context gives inside `DataIntegrityProof`.
     fn proof_terms() -> Value {
-        let document: Value = serde_json::from_str(DATA_INTEGRITY_CONTEXT).expect("the document is JSON");
+        let document: Value = sonic_rs::from_str(DATA_INTEGRITY_CONTEXT).expect("the document is JSON");
         document["@context"]["DataIntegrityProof"]["@context"].clone()
     }
 

@@ -152,22 +152,22 @@ mod tests {
     use andromeda_ngsi_ld_entity::{entity_state::EntityState, instance::Instance, operation::selection::OverwritePolicy};
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
     use andromeda_ngsi_ld_model::entity::Entity;
-    use serde_json::{Value, json};
+    use sonic_rs::{Object, Value, json};
 
     /// One expanded stored Property instance holding `value`, with
     /// `sub_attributes`, each carrying the clause 4.8 `createdAt` and
     /// `modifiedAt` every stored instance has.
     fn building_property(value: i64, sub_attributes: &[(&str, i64)]) -> Value {
         let stamp = json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": "2024-06-01T10:00:00.000000Z"}]);
-        let mut instance = serde_json::Map::new();
-        instance.insert("@type".to_owned(), json!(["https://uri.etsi.org/ngsi-ld/Property"]));
-        instance.insert("https://uri.etsi.org/ngsi-ld/hasValue".to_owned(), json!([{"@value": value}]));
-        instance.insert("https://uri.etsi.org/ngsi-ld/createdAt".to_owned(), stamp.clone());
-        instance.insert("https://uri.etsi.org/ngsi-ld/modifiedAt".to_owned(), stamp);
+        let mut instance = Object::new();
+        instance.insert("@type", json!(["https://uri.etsi.org/ngsi-ld/Property"]));
+        instance.insert("https://uri.etsi.org/ngsi-ld/hasValue", json!([{"@value": value}]));
+        instance.insert("https://uri.etsi.org/ngsi-ld/createdAt", stamp.clone());
+        instance.insert("https://uri.etsi.org/ngsi-ld/modifiedAt", stamp);
         for (name, value) in sub_attributes {
-            instance.insert(term(name), building_property(*value, &[]));
+            instance.insert(&term(name), building_property(*value, &[]));
         }
-        json!([Value::Object(instance)])
+        json!([instance])
     }
 
     /// A service whose store holds the Building `a`, its `name` carrying the
@@ -179,7 +179,7 @@ mod tests {
             "@type": [BUILDING_TYPE_IRI],
             term("name"): building_property(1, &[("accuracy", 5)]),
         }]);
-        let payload = serde_json::to_vec(&node).expect("JSON");
+        let payload = sonic_rs::to_vec(&node).expect("JSON");
         contended
             .store
             .seed(&id, EntityState::from_slice(&payload).expect("the fixture is a stored entity"));
@@ -200,7 +200,7 @@ mod tests {
     fn default_instance<'a>(state: &'a EntityState, attribute: &str) -> &'a Instance {
         let (_, instance) = state
             .attributes()
-            .get(term(attribute).as_str())
+            .get(term(attribute))
             .and_then(|held| held.default_instance())
             .expect("the attribute holds a default instance");
         instance
@@ -209,7 +209,7 @@ mod tests {
     /// Whether the stored `name` of the Building `id` carries `accuracy`.
     fn stored_name_keeps_accuracy(contended: &ContendedService, id: &Identifier) -> bool {
         let (state, _) = contended.store.stored(id).expect("the Building is stored");
-        default_instance(&state, "name").sub_attributes().contains(term("accuracy").as_str())
+        default_instance(&state, "name").sub_attributes().contains(term("accuracy"))
     }
 
     /// The `modifiedAt` the `name` of every write submitted for `id` carries.
@@ -360,10 +360,10 @@ mod tests {
         pretty_assertions::assert_eq!(result.success.len(), 3, "{:?}", result.errors);
         let (state, _) = contended.store.stored(&id).expect("the Building is stored");
         assert!(
-            !default_instance(&state, "name").sub_attributes().contains(term("accuracy").as_str()),
+            !default_instance(&state, "name").sub_attributes().contains(term("accuracy")),
             "the later name replaced the earlier one"
         );
-        assert!(state.attributes().contains(term("first").as_str()) && state.attributes().contains(term("second").as_str()));
+        assert!(state.attributes().contains(term("first")) && state.attributes().contains(term("second")));
         let stamps = written_name_modified_at(&contended, &id);
         pretty_assertions::assert_eq!(stamps.len(), 2, "one write per instance");
         assert!(stamps[0].is_some(), "{stamps:?}");

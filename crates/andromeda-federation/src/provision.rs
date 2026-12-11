@@ -293,7 +293,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use indexmap::IndexMap;
-    use serde_json::json;
+    use sonic_rs::json;
 
     const SPEED: &str = "https://example.org/speed";
 
@@ -302,7 +302,7 @@ mod tests {
     /// An exclusive registration covering the fixture entity that advertises
     /// no write, so the forwarding answers it without contacting it.
     fn exclusive_registration_advertising_no_write() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:exclusive",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",
@@ -331,7 +331,7 @@ mod tests {
     /// A redirect registration covering the fixture entity that advertises
     /// Create Entity.
     fn redirect_registration_advertising_create() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:redirect",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",
@@ -446,7 +446,7 @@ mod tests {
     #[tokio::test]
     async fn an_inclusive_registration_is_planned_with_the_attributes_it_covers() {
         let service = offline_service(Vec::new());
-        let registration: ContextSourceRegistration = serde_json::from_value(json!({
+        let registration: ContextSourceRegistration = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:inclusive",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",

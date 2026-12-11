@@ -5,7 +5,7 @@ use crate::{
     expansion_fixture::{engine, entity, patch},
     normalization::Normalization,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The refusal both expansions give a write naming an attribute `value`,
 /// which the protected core @context expands to `ngsi-ld:hasValue` (clause

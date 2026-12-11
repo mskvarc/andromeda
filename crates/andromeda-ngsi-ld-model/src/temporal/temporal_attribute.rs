@@ -117,13 +117,13 @@ mod tests {
         node_refusal::{NodeReadError, NodeRefusal, RefusedNode},
         temporal::temporal_attribute::TemporalAttribute,
     };
-    use andromeda_json_literal::piece::JsonPiece;
-    use serde_json::{Value, json, value::RawValue};
+    use andromeda_json_literal::raw_json::RawJson;
+    use sonic_rs::{Value, json};
 
     /// The Scope history of the object `body`, or the node the read refused.
     fn history_of(body: &Value) -> Result<Option<TemporalAttribute>, RefusedNode> {
-        let raw = RawValue::from_string(body.to_string()).expect("raw JSON");
-        match TemporalAttribute::scope_history_of(JsonPiece::new(&raw)) {
+        let raw = RawJson::validated(body.to_string()).expect("raw JSON");
+        match TemporalAttribute::scope_history_of(raw.piece()) {
             Ok(history) => Ok(history),
             Err(NodeReadError::Refused(refused)) => Err(refused),
         }

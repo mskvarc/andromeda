@@ -171,11 +171,11 @@ mod tests {
     };
     use iri_rs::{IriBuf, IriRefBuf};
     use jstrict::parse::parse_str_value;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     /// Scan `context`, written as JSON, as the processor holds it.
-    fn scan(context: &serde_json::Value) -> UserContextScan {
+    fn scan(context: &sonic_rs::Value) -> UserContextScan {
         scan_user_context(&parse_str_value(&context.to_string()).expect("JSON"), None)
     }
 

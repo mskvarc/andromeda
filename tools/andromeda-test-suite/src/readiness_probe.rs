@@ -39,7 +39,7 @@ pub enum ReadinessProbeError {
     Client(#[source] Box<ClientError<ReqwestError>>),
     /// The answer is not a `HealthCheck`.
     #[error("the readiness probe answered no HealthCheck")]
-    Document(#[from] serde_json::Error),
+    Document(#[from] sonic_rs::Error),
 }
 
 /// What the readiness probe answered.
@@ -91,12 +91,12 @@ impl ReadinessProbe {
         match answer {
             Ok(answer) => Ok(Readiness {
                 status: answer.status(),
-                document: serde_json::from_slice(answer.body())?,
+                document: sonic_rs::from_slice(answer.body())?,
                 took,
             }),
             Err(ClientError::Response(ResponseError::Problem { status, body, .. })) => Ok(Readiness {
                 status,
-                document: serde_json::from_str(&body.to_string())?,
+                document: sonic_rs::from_str(&body.to_string())?,
                 took,
             }),
             Err(error) => Err(ReadinessProbeError::Client(Box::new(error))),

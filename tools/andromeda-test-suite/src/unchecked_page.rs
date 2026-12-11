@@ -14,7 +14,7 @@ use ngsi_ld::{
     http::headers::RelationType,
     model::{DocumentError, Entity, Lossless, Output},
 };
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, Value};
 
 /// What a broker answered to a request sent unchecked.
 pub type Answer = Result<Response<Bytes>, ClientError<ReqwestError>>;
@@ -24,7 +24,7 @@ pub type Answer = Result<Response<Bytes>, ClientError<ReqwestError>>;
 pub enum UncheckedPageError {
     /// The body is not JSON.
     #[error("the body is not JSON")]
-    NotJson(#[source] serde_json::Error),
+    NotJson(#[source] sonic_rs::Error),
     /// The body is not an array.
     #[error("the body is not an array of entities")]
     NotAnArray,
@@ -45,8 +45,8 @@ pub enum UncheckedPageError {
 ///
 /// Returns [`UncheckedPageError`] when the body is not an array of entities.
 pub fn entities(response: &Response<Bytes>) -> Result<Vec<Entity<Output>>, UncheckedPageError> {
-    let document: Value = serde_json::from_slice(response.body()).map_err(UncheckedPageError::NotJson)?;
-    let Value::Array(items) = document else {
+    let document: Value = sonic_rs::from_slice(response.body()).map_err(UncheckedPageError::NotJson)?;
+    let Some(items) = document.as_array() else {
         return Err(UncheckedPageError::NotAnArray);
     };
     items

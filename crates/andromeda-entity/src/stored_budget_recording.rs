@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::payload_budget::{EntityPayloadBudget, PayloadBudgetExceeded};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::num::NonZeroUsize;
 
 /// The entity value limit every test runs under: 20 values above what the
@@ -52,9 +52,11 @@ fn a_name() -> Value {
 fn building(id: &str, attributes: &Value) -> Entity<MergeMember> {
     let mut entity = json!({"id": id, "type": "Building"});
     if let (Some(entity), Some(attributes)) = (entity.as_object_mut(), attributes.as_object()) {
-        entity.extend(attributes.clone()); // clone: the fixture owns its members
+        for (name, value) in attributes {
+            entity.insert(name, value.clone());
+        }
     }
-    serde_json::from_value(entity).expect("the fixture entity is valid")
+    sonic_rs::from_value(&entity).expect("the fixture entity is valid")
 }
 
 /// Clause 6.3.2: a merge whose fragment fits the budget but whose result
@@ -62,7 +64,7 @@ fn building(id: &str, attributes: &Value) -> Entity<MergeMember> {
 #[tokio::test]
 async fn a_merge_growing_the_stored_entity_past_the_value_limit_is_refused_and_stores_nothing() {
     let (service, recorded) = budgeted_recording_service_with_writes(tight_budget());
-    let fragment: EntityPatch<MergeMember> = serde_json::from_value(twenty_readings()).expect("a merge fragment");
+    let fragment: EntityPatch<MergeMember> = sonic_rs::from_value(&twenty_readings()).expect("a merge fragment");
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
 
     let refusal = service
@@ -87,7 +89,7 @@ async fn a_merge_growing_the_stored_entity_past_the_value_limit_is_refused_and_s
 #[tokio::test]
 async fn a_merge_keeping_the_stored_entity_within_the_value_limit_lands() {
     let (service, recorded) = budgeted_recording_service_with_writes(tight_budget());
-    let fragment: EntityPatch<MergeMember> = serde_json::from_value(a_name()).expect("a merge fragment");
+    let fragment: EntityPatch<MergeMember> = sonic_rs::from_value(&a_name()).expect("a merge fragment");
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
 
     service

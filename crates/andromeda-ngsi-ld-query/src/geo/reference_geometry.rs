@@ -94,11 +94,11 @@ impl ReferenceGeometry {
     ///
     /// # Errors
     ///
-    /// Returns the `serde_json` failure of writing a read geometry, which is a
+    /// Returns the serializer's failure of writing a read geometry, which is a
     /// broken invariant of its own serialisation.
-    pub fn coordinates_text(&self) -> Result<Cow<'_, str>, serde_json::Error> {
+    pub fn coordinates_text(&self) -> Result<Cow<'_, str>, sonic_rs::Error> {
         match self {
-            ReferenceGeometry::Read(geometry) => serde_json::to_string(&CoordinatesMember::new(geometry)).map(Cow::Owned),
+            ReferenceGeometry::Read(geometry) => sonic_rs::to_string(&CoordinatesMember::new(geometry)).map(Cow::Owned),
             ReferenceGeometry::Encoded { coordinates, .. } => Ok(Cow::Borrowed(coordinates.as_str())),
         }
     }
@@ -123,7 +123,7 @@ mod tests {
         query_coordinates::WrittenCoordinates,
     };
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::num::NonZeroUsize;
 
     /// Limits of `positions` positions and a hundred other values.
@@ -173,7 +173,7 @@ mod tests {
             ),
             "{refused:?}"
         );
-        let empties = Value::Array(vec![json!([]); 200]).to_string();
+        let empties = Value::from(vec![json!([]); 200]).to_string();
         let refused = encoded(&empties).admit(limits(4)).expect_err("two hundred lists exceed a hundred values");
         assert!(
             matches!(
@@ -212,10 +212,7 @@ mod tests {
         let text = line(2).to_string();
         let encoded = encoded(&text);
         pretty_assertions::assert_eq!(encoded.geometry_type(), GeometryType::LineString);
-        pretty_assertions::assert_eq!(
-            serde_json::to_value(encoded.coordinates_member()).expect("renders"),
-            Value::String(text.clone())
-        );
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&encoded.coordinates_member()).expect("renders"), Value::from(&text));
         pretty_assertions::assert_eq!(encoded.coordinates_text().expect("renders"), text);
         let read = ReferenceGeometry::Read(
             WrittenCoordinates::from_text("[1.0, 2.0]")
@@ -224,7 +221,7 @@ mod tests {
                 .expect("a point"),
         );
         pretty_assertions::assert_eq!(read.geometry_type(), GeometryType::Point);
-        pretty_assertions::assert_eq!(serde_json::to_value(read.coordinates_member()).expect("renders"), json!([1, 2]));
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&read.coordinates_member()).expect("renders"), json!([1, 2]));
         pretty_assertions::assert_eq!(read.coordinates_text().expect("renders"), "[1,2]");
     }
 }

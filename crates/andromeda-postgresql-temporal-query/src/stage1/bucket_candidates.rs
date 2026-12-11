@@ -224,7 +224,7 @@ mod tests {
             max_distance: Some(PositiveDistance::from_str(metres).expect("positive distance")),
             min_distance: None,
         };
-        region_bounds(&near, &point(&serde_json::json!([longitude, 52.5])))
+        region_bounds(&near, &point(&sonic_rs::json!([longitude, 52.5])))
     }
 
     /// The four bounds of each rectangle of the region `georel` reaches
@@ -325,7 +325,7 @@ mod tests {
     /// query carry, and the relation stays in the probe of every instance.
     #[test]
     fn a_disjoint_point_query_reads_no_buckets() {
-        let compiled = opened(geo_query(GeoRel::Disjoint, &serde_json::json!([4.5, 52.5])));
+        let compiled = opened(geo_query(GeoRel::Disjoint, &sonic_rs::json!([4.5, 52.5])));
         assert!(BucketRead::of(&compiled, &sensor_names()).is_none());
         let statement = recorded_stage1(&compiled).select;
         assert_statement_snapshot!("bucket-candidates-a-disjoint-point-query-reads-no-buckets", statement);
@@ -341,9 +341,9 @@ mod tests {
             min_distance: Some(PositiveDistance::from_str("10").expect("positive distance")),
         };
         let disjoint = square_query(GeoRel::Disjoint);
-        let minimum = geo_query(far.clone(), &serde_json::json!([4.5, 52.5]));
+        let minimum = geo_query(far.clone(), &sonic_rs::json!([4.5, 52.5]));
         let square = disjoint.entities.geo.as_ref().expect("a geoquery").geometry().clone();
-        for (index, (compiled, georel, reference)) in [(disjoint, GeoRel::Disjoint, square), (minimum, far, point(&serde_json::json!([4.5, 52.5])))]
+        for (index, (compiled, georel, reference)) in [(disjoint, GeoRel::Disjoint, square), (minimum, far, point(&sonic_rs::json!([4.5, 52.5])))]
             .into_iter()
             .enumerate()
         {

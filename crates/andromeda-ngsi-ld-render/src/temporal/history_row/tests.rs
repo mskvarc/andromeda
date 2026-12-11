@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_vocabulary::{expanded::properties as expanded_properties, ngsi_ld_null::NULL_URI};
 use chrono::{DateTime, TimeZone, Utc};
 use langtag::LangTagBuf;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 use uuid::Uuid;
 
 /// The `DateTime` `@type` every rendered instant carries.
@@ -79,11 +79,13 @@ fn one() -> TemporalValue {
 
 /// The expanded instance `row` renders as.
 fn rendered(row: TemporalHistoryRow) -> Value {
-    serde_json::to_value(neutral_row_to_instance(row).expect("the row renders")).expect("the instance writes")
+    sonic_rs::to_string(&neutral_row_to_instance(row).expect("the row renders"))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the instance writes")
 }
 
 fn member<'a>(rendered: &'a Value, key: &str) -> Option<&'a Value> {
-    rendered.as_object().and_then(|instance| instance.get(key))
+    rendered.as_object().and_then(|instance| instance.get(&key))
 }
 
 /// Clauses 4.5.7 and 4.5.8: a deleted instance renders `urn:ngsi-ld:null`
@@ -289,7 +291,7 @@ fn a_relationship_renders_one_identifier_node_per_target() {
 fn a_number_renders_in_the_shape_it_was_stored_in() {
     for raw in ["1.0", "9007199254740993", "-0.00025"] {
         let number = raw.parse::<JsonNumber>().expect("an exact number");
-        let expected: Value = serde_json::from_str(&format!(r#"[{{"@value": {number}}}]"#)).expect("the expected node parses");
+        let expected: Value = sonic_rs::from_str(&format!(r#"[{{"@value": {number}}}]"#)).expect("the expected node parses");
         let rendered = rendered(row(TemporalValue::Number { number, datatype: None }));
         pretty_assertions::assert_eq!(member(&rendered, AttributeType::Property.value_key_str()), Some(&expected), "{raw}");
     }
@@ -326,7 +328,7 @@ fn a_structured_property_renders_the_values_it_was_stored_as() {
 #[test]
 fn a_history_geometry_renders_the_expanded_geojson_node() {
     let polygon = json!({"type": "Polygon", "coordinates": [[[0.0, 0.0, 12.5], [4.0, 0.0, 12.5], [4.0, 4.0, 12.5], [0.0, 0.0, 12.5]]]});
-    let geometry = serde_json::from_value::<Geometry>(polygon).expect("a polygon");
+    let geometry = sonic_rs::from_value::<Geometry>(&polygon).expect("a polygon");
     let rendered = rendered(row_of(
         AttributeType::GeoProperty,
         TemporalValue::Geometry(GeometryValue::new(geometry.into_parts().0)),
@@ -343,8 +345,8 @@ fn a_history_geometry_renders_the_expanded_geojson_node() {
     }]);
     let rendered_geometry = member(&rendered, AttributeType::GeoProperty.value_key_str()).expect("the geometry is rendered");
     pretty_assertions::assert_eq!(
-        serde_json::from_value::<Geometry>(compacted_geojson(rendered_geometry)).expect("the rendering reads back"),
-        serde_json::from_value::<Geometry>(compacted_geojson(&expected)).expect("the expected node reads back"),
+        sonic_rs::from_value::<Geometry>(&compacted_geojson(rendered_geometry)).expect("the rendering reads back"),
+        sonic_rs::from_value::<Geometry>(&compacted_geojson(&expected)).expect("the expected node reads back"),
     );
 }
 
@@ -359,8 +361,8 @@ fn compacted_geojson(expanded: &Value) -> Value {
 /// A nested `@list` of value nodes as the plain nested array it stands for.
 fn unlist(list: &Value) -> Value {
     match list.get("@list").and_then(Value::as_array) {
-        Some(items) => Value::Array(items.iter().map(unlist).collect()),
-        None => list.get("@value").cloned().unwrap_or(Value::Null),
+        Some(items) => items.iter().map(unlist).collect(),
+        None => list.get("@value").cloned().unwrap_or_default(),
     }
 }
 
@@ -453,7 +455,7 @@ fn the_stored_metadata_renders_beside_the_value() {
         "https://uri.etsi.org/ngsi-ld/unitCode": [{"@value": "KMH"}],
         "https://example.org/accuracy": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 0.5}]}]
     });
-    let document = InstanceDocument::from_slice(&row.attribute_name, &serde_json::to_vec(&members).expect("JSON")).expect("expanded members");
+    let document = InstanceDocument::from_slice(&row.attribute_name, &sonic_rs::to_vec(&members).expect("JSON")).expect("expanded members");
     row.metadata = ObservationMetadata::admit(document.into_parts()).expect("the members are committed");
     let rendered = rendered(row);
     pretty_assertions::assert_eq!(member(&rendered, expanded_properties::UNIT_CODE.as_str()), Some(&json!([{"@value": "KMH"}])));
@@ -468,7 +470,7 @@ fn row_with_value_type(value: TemporalValue, value_type: &str) -> TemporalHistor
         "@type": [AttributeType::Property.iri_str()],
         expanded_properties::VALUE_TYPE.as_str(): [{"@id": value_type}]
     });
-    let document = InstanceDocument::from_slice(&row.attribute_name, &serde_json::to_vec(&members).expect("JSON")).expect("expanded members");
+    let document = InstanceDocument::from_slice(&row.attribute_name, &sonic_rs::to_vec(&members).expect("JSON")).expect("expanded members");
     row.metadata = ObservationMetadata::admit(document.into_parts()).expect("the members are committed");
     row
 }

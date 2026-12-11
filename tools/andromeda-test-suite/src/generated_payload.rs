@@ -7,7 +7,7 @@ use ngsi_ld::model::{
     Value as ModelValue,
     geometry::{LinearRing, Polygon, Position, Shape},
 };
-use serde_json::Value;
+use sonic_rs::Value;
 use std::{f64::consts::TAU, iter, num::TryFromIntError};
 use thiserror::Error;
 
@@ -119,7 +119,7 @@ pub fn spaces(count: u64) -> Result<String, PayloadError> {
 /// `text` as one JSON string, quotes and escapes included.
 #[must_use]
 pub fn json_string(text: &str) -> String {
-    Value::String(text.to_owned()).to_string()
+    Value::from(text).to_string()
 }
 
 #[cfg(test)]
@@ -130,7 +130,7 @@ mod tests {
 
     #[gtest]
     fn a_polygon_holds_one_closed_ring_of_the_asked_positions() -> Result<()> {
-        let coordinates: Vec<Vec<Vec<f64>>> = serde_json::from_str(&polygon_coordinates(6)?)?;
+        let coordinates: Vec<Vec<Vec<f64>>> = sonic_rs::from_str(&polygon_coordinates(6)?)?;
         let ring = coordinates.first().or_fail()?;
         expect_that!(coordinates.len(), eq(1));
         expect_that!(ring.len(), eq(6));

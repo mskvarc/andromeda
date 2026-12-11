@@ -124,7 +124,7 @@ impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
         }
     }
 
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, sonic_rs::Error> {
         match self {
             ContextNode::Aliased(node) => node.decoded_by(seed),
             ContextNode::Contained(node) => node.decoded_by(seed),
@@ -173,7 +173,7 @@ impl<'c: 'n, 'n, N: CompactNode<'n>> CompactNode<'n> for ContextNode<'c, N> {
         }
     }
 
-    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
+    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
         match self {
             ContextNode::Aliased(node) => node.decoded_through(seed, reading),
             ContextNode::Contained(node) => node.decoded_through(seed, reading),

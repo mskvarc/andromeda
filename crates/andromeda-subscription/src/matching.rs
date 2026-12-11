@@ -234,8 +234,8 @@ mod tests {
     }
 
     /// A stored `geoQ`, read as the request model reads it.
-    fn stored_geo_q(wire: serde_json::Value) -> GeoConstraint<Expanded> {
-        serde_json::from_value(wire).expect("a readable geoQ")
+    fn stored_geo_q(wire: &sonic_rs::Value) -> GeoConstraint<Expanded> {
+        sonic_rs::from_value(wire).expect("a readable geoQ")
     }
 
     fn make_sub() -> CompiledSubscription {
@@ -325,7 +325,7 @@ mod tests {
 
     /// A stored entity whose `location` is the point given.
     fn located(longitude: f64, latitude: f64) -> EntityState {
-        state(&serde_json::json!([{
+        state(&sonic_rs::json!([{
             "@id": "urn:ngsi-ld:Building:001",
             "@type": ["https://example.com/Building"],
             (LOCATION.as_str()): [{
@@ -339,8 +339,8 @@ mod tests {
     }
 
     /// Decode a stored document into a state.
-    fn state(document: &serde_json::Value) -> EntityState {
-        EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes")
+    fn state(document: &sonic_rs::Value) -> EntityState {
+        EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored entity decodes")
     }
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
         // Clause 4.10 is one relation, so a subscription's stored `geoQ` and a
         // request's `georel`/`geometry`/`coordinates` must compile to the same
         // value, evaluated in memory by the one evaluator.
-        let from_subscription = compile_geo_q(&stored_geo_q(serde_json::json!({
+        let from_subscription = compile_geo_q(&stored_geo_q(&sonic_rs::json!({
             "georel": "near;maxDistance==1000",
             "geometry": "Point",
             "coordinates": [13.4, 52.5],
@@ -359,7 +359,7 @@ mod tests {
         let request_geo = GeoConstraint::from_wire(
             "near;maxDistance==1000",
             "Point",
-            serde_json::from_value(serde_json::json!([13.4, 52.5])).expect("coordinates"),
+            sonic_rs::from_value(&sonic_rs::json!([13.4, 52.5])).expect("coordinates"),
             Some(parse_fixture("location", "geoproperty")),
         )
         .expect("a valid test fixture");
@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn a_subscription_geo_filter_accepts_only_entities_inside_the_relation() {
-        let geo_query = compile_geo_q(&stored_geo_q(serde_json::json!({
+        let geo_query = compile_geo_q(&stored_geo_q(&sonic_rs::json!({
             "georel": "near;maxDistance==1000",
             "geometry": "Point",
             "coordinates": [13.4, 52.5],
@@ -391,7 +391,7 @@ mod tests {
         assert!(!geo_query_matches(&geo_query, &located(13.4, 53.5)));
         assert!(!geo_query_matches(
             &geo_query,
-            &state(&serde_json::json!([{"@id": "urn:ngsi-ld:Building:002", "@type": ["https://example.com/Building"]}]))
+            &state(&sonic_rs::json!([{"@id": "urn:ngsi-ld:Building:002", "@type": ["https://example.com/Building"]}]))
         ));
     }
 
@@ -408,7 +408,7 @@ mod tests {
 
         sub.compiled_geo_q = SubscriptionGeoFilter::from_stored(
             Some(&stored_geo_q(
-                serde_json::json!({"georel": "near;maxDistance==1000", "geometry": "Point", "coordinates": "[13.4, "}),
+                &sonic_rs::json!({"georel": "near;maxDistance==1000", "geometry": "Point", "coordinates": "[13.4, "}),
             )),
             "urn:ngsi-ld:Subscription:test",
         );
@@ -419,7 +419,7 @@ mod tests {
 
         sub.compiled_geo_q = SubscriptionGeoFilter::from_stored(
             Some(&stored_geo_q(
-                serde_json::json!({"georel": "near;maxDistance==1000", "geometry": "Point", "coordinates": [13.4, 52.5]}),
+                &sonic_rs::json!({"georel": "near;maxDistance==1000", "geometry": "Point", "coordinates": [13.4, 52.5]}),
             )),
             "urn:ngsi-ld:Subscription:test",
         );

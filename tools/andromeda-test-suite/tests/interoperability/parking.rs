@@ -332,10 +332,10 @@ mod tests {
     use andromeda_test_suite::namespace::Namespace;
     use googletest::prelude::*;
     use ngsi_ld::model::Representation;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueTrait, Value, json};
 
     fn rendered(sample: Sample, namespace: &Namespace) -> Result<Value> {
-        Ok(serde_json::from_str(&sample.entity(namespace)?.render(Representation::Normalized).to_string())?)
+        Ok(sonic_rs::from_str(&sample.entity(namespace)?.render(Representation::Normalized).to_string())?)
     }
 
     #[gtest]

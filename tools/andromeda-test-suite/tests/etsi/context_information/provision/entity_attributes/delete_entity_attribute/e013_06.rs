@@ -11,7 +11,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::InstanceSelection},
     model::{AttributeName, Entity},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the `@context` the case registers.
 const TERMS: [&str; 1] = ["Building"];

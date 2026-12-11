@@ -9,7 +9,7 @@ use andromeda_test_suite::{
 };
 use googletest::prelude::*;
 use ngsi_ld::model::Context;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: an Entity created under a stored @context setting `"@language": "fr"` with the `scope` `["/Madrid",
 /// {"@value": "/Fleet"}]` answers 201, and reads back with the `scope` `["/Madrid", "/Fleet"]` under the Core

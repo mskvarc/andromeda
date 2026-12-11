@@ -31,7 +31,7 @@ use andromeda_ngsi_ld_query::{geo::compiled_geo_query::CompiledGeoQuery, name_st
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_telemetry::subscription::CandidateFunnel;
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Value, json};
 use std::{num::NonZeroU32, sync::Arc};
 use url::Url;
 
@@ -131,10 +131,10 @@ pub(crate) fn subscription_id(key: i64) -> Identifier {
 /// The expanded JSON-LD form of `GeoJSON` coordinates: every array a list and
 /// every number a value.
 fn expanded_coordinates(coordinates: &Value) -> Value {
-    match coordinates {
-        Value::Array(members) => json!({"@list": members.iter().map(expanded_coordinates).collect::<Vec<_>>()}),
-        leaf @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_)) => json!({"@value": leaf}),
-    }
+    coordinates.as_array().map_or_else(
+        || json!({"@value": coordinates}),
+        |members| json!({"@list": members.iter().map(expanded_coordinates).collect::<Vec<_>>()}),
+    )
 }
 
 /// One instance of a `GeoProperty` holding `geometry`, tagged `dataset_id`
@@ -148,7 +148,7 @@ pub(crate) fn instance(geometry: &Value, dataset_id: Option<&str>) -> Value {
         }]
     });
     if let (Some(dataset_id), Some(members)) = (dataset_id, instance.as_object_mut()) {
-        members.insert("https://uri.etsi.org/ngsi-ld/datasetId".to_owned(), json!([{"@id": dataset_id}]));
+        members.insert(&"https://uri.etsi.org/ngsi-ld/datasetId", json!([{"@id": dataset_id}]));
     }
     instance
 }
@@ -159,10 +159,10 @@ pub(crate) fn entity(id: &str, types: &[&str], geo_properties: &[(&str, Vec<Valu
     let mut node = json!({"@id": id, "@type": types});
     if let Some(members) = node.as_object_mut() {
         for (name, instances) in geo_properties {
-            members.insert((*name).to_owned(), Value::Array(instances.clone()));
+            members.insert(name, Value::from(instances.clone()));
         }
     }
-    EntityState::from_slice(&serde_json::to_vec(&json!([node])).expect("JSON")).expect("a stored entity decodes")
+    EntityState::from_slice(&sonic_rs::to_vec(&json!([node])).expect("JSON")).expect("a stored entity decodes")
 }
 
 /// The change `lifecycle` of the Entity `id` of `types`, through the

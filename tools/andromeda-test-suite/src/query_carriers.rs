@@ -16,14 +16,14 @@ use ngsi_ld::{
     model::{ErrorType, NgsiLdMediaType},
     subscription::SubscriptionId,
 };
-use serde_json::json;
+use sonic_rs::json;
 use url::Url;
 
 /// Records a failed expectation unless `response`, read as received, is 403 with a `TooComplexQuery` problem (clause
 /// 6.3.2) whose `status` member repeats the status and whose `detail` contains `detail`.
 fn expect_too_complex(response: &Response<Bytes>, detail: &str) {
     expect_that!(response.status(), eq(StatusCode::FORBIDDEN));
-    expect_that!(response.body(), json_equals("$.type", ErrorType::TooComplexQuery.to_string()));
+    expect_that!(response.body(), json_equals("$.type", ErrorType::TooComplexQuery.to_string().as_str()));
     expect_that!(response.body(), json_equals("$.status", StatusCode::FORBIDDEN.as_u16()));
     expect_that!(response.body(), json_contains_text("$.detail", detail));
 }

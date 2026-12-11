@@ -1,8 +1,9 @@
 //! Stored entity documents nesting one attribute as deeply as a test asks, in
 //! each shape an attribute nests in (clause 4.5), as the expanded document
 //! holds them.
-
-use serde_json::{Map, Value, json};
+//!
+//! The documents are written as JSON text: a deep chain held as a JSON tree
+//! costs stack at every level when it is written or dropped.
 
 /// The expanded name of the attribute every probe nests.
 pub(crate) const NESTED_ATTRIBUTE: &str = "https://example.org/nested";
@@ -34,49 +35,52 @@ fn core(term: &str) -> String {
     format!("https://uri.etsi.org/ngsi-ld/{term}")
 }
 
-/// An instance of `family` carrying `members`, with the system times every
-/// stored instance carries.
-fn stored_instance(family: &str, members: Vec<(String, Value)>) -> Value {
-    let created = json!([{"@type": core("DateTime"), "@value": "2026-01-01T00:00:00Z"}]);
-    let mut instance = Map::from_iter([("@type".to_owned(), json!([core(family)]))]);
-    instance.extend(members);
-    instance.insert(core("modifiedAt"), created.clone()); // clone: both system times hold the same instant
-    instance.insert(core("createdAt"), created);
-    Value::Object(instance)
+/// `inner` wrapped `levels` times between `open` and `close`.
+fn wrapped(levels: usize, open: &str, inner: &str, close: &str) -> String {
+    format!("{}{inner}{}", open.repeat(levels), close.repeat(levels))
+}
+
+/// The text of an instance of `family` carrying `members`, each a member
+/// name and its value's text, with the system times every stored instance
+/// carries.
+fn stored_instance(family: &str, members: &[(&str, &str)]) -> String {
+    let created = format!(r#"[{{"@type":"{}","@value":"2026-01-01T00:00:00Z"}}]"#, core("DateTime"));
+    let members = members.iter().map(|(name, value)| format!(r#","{name}":{value}"#)).collect::<Vec<_>>().concat();
+    format!(
+        r#"{{"@type":["{}"]{members},"{}":{created},"{}":{created}}}"#,
+        core(family),
+        core("modifiedAt"),
+        core("createdAt")
+    )
 }
 
 /// A chain of `levels` expanded nodes ending in a string value object.
-pub(crate) fn node_chain(levels: usize) -> Value {
-    (0..levels).fold(json!({"@value": "leaf"}), |inner, _| json!({NESTED_MEMBER: [inner]}))
+pub(crate) fn node_chain(levels: usize) -> String {
+    wrapped(levels, &format!(r#"{{"{NESTED_MEMBER}":["#), r#"{"@value":"leaf"}"#, "]}")
 }
 
 /// The stored attribute instance nesting `levels` levels in `chain`.
-pub(crate) fn nested_instance(chain: NestingChain, levels: usize) -> Value {
+pub(crate) fn nested_instance(chain: NestingChain, levels: usize) -> String {
     match chain {
-        NestingChain::Nodes => stored_instance("Property", vec![(core("hasValue"), json!([node_chain(levels)]))]),
+        NestingChain::Nodes => stored_instance("Property", &[(&core("hasValue"), &format!("[{}]", node_chain(levels)))]),
         NestingChain::Lists => {
-            let lists = (1..levels).fold(json!({"@list": [{"@value": 1}]}), |inner, _| json!({"@list": [inner]}));
-            stored_instance("ListProperty", vec![(core("hasValueList"), json!([lists]))])
+            let lists = wrapped(levels.saturating_sub(1), r#"{"@list":["#, r#"{"@list":[{"@value":1}]}"#, "]}");
+            stored_instance("ListProperty", &[(&core("hasValueList"), &format!("[{lists}]"))])
         }
         NestingChain::JsonObjects => {
-            let objects = (0..levels).fold(json!("leaf"), |inner, _| json!({"k": inner}));
-            stored_instance("JsonProperty", vec![(core("hasJSON"), json!([{"@type": "@json", "@value": objects}]))])
+            let objects = wrapped(levels, r#"{"k":"#, r#""leaf""#, "}");
+            stored_instance("JsonProperty", &[(&core("hasJSON"), &format!(r#"[{{"@type":"@json","@value":{objects}}}]"#))])
         }
-        NestingChain::SubAttributes => (0..levels).fold(stored_instance("Property", vec![(core("hasValue"), json!([{"@value": 1}]))]), |inner, _| {
-            stored_instance(
-                "Property",
-                vec![(core("hasValue"), json!([{"@value": 1}])), (NESTED_MEMBER.to_owned(), json!([inner]))],
-            )
+        NestingChain::SubAttributes => (0..levels).fold(stored_instance("Property", &[(&core("hasValue"), r#"[{"@value":1}]"#)]), |inner, _| {
+            stored_instance("Property", &[(&core("hasValue"), r#"[{"@value":1}]"#), (NESTED_MEMBER, &format!("[{inner}]"))])
         }),
     }
 }
 
 /// The stored entity document of `id` holding `instance` under
-/// [`NESTED_ATTRIBUTE`].
-pub(crate) fn stored_entity(id: &str, instance: &Value) -> Value {
-    json!([{
-        "@id": id,
-        "@type": ["https://example.org/NestingProbe"],
-        NESTED_ATTRIBUTE: [instance],
-    }])
+/// [`NESTED_ATTRIBUTE`], beside the `extra` members, each a member name and
+/// its value's text.
+pub(crate) fn stored_entity(id: &str, instance: &str, extra: &[(&str, &str)]) -> String {
+    let extra = extra.iter().map(|(name, value)| format!(r#","{name}":{value}"#)).collect::<Vec<_>>().concat();
+    format!(r#"[{{"@id":"{id}","@type":["https://example.org/NestingProbe"],"{NESTED_ATTRIBUTE}":[{instance}]{extra}}}]"#)
 }

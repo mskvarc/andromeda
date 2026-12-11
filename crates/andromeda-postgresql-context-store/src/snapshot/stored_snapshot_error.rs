@@ -9,6 +9,7 @@
 use andromeda_context_space::snapshot_key::SnapshotKeyError;
 use andromeda_ngsi_ld_lexicon::{duration::Iso8601DurationError, identifier::IdentifierParseError};
 use andromeda_ngsi_ld_model::snapshot::SnapshotPriorityParseError;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_postgresql_stored_values::registry::UnknownCompactCode;
 use std::num::TryFromIntError;
 use thiserror::Error;
@@ -38,21 +39,21 @@ pub enum StoredSnapshotError {
     #[error("a stored snapshot endpoint is not a URL: {0}")]
     Endpoint(#[source] url::ParseError),
     /// The `queries_details` column does not deserialize.
-    #[error("the stored snapshot queriesDetails do not deserialize: {0}")]
-    QueriesDetails(#[source] serde_json::Error),
+    #[error("the stored snapshot queriesDetails do not deserialize: {}", JsonErrorText::new(.0))]
+    QueriesDetails(#[source] sonic_rs::Error),
     /// The `temporal_queries_details` column does not deserialize.
-    #[error("the stored snapshot temporalQueriesDetails do not deserialize: {0}")]
-    TemporalQueriesDetails(#[source] serde_json::Error),
+    #[error("the stored snapshot temporalQueriesDetails do not deserialize: {}", JsonErrorText::new(.0))]
+    TemporalQueriesDetails(#[source] sonic_rs::Error),
     /// The `snapshot_queries` column does not deserialize.
-    #[error("the stored snapshotQueries do not deserialize: {0}")]
-    SnapshotQueries(#[source] serde_json::Error),
+    #[error("the stored snapshotQueries do not deserialize: {}", JsonErrorText::new(.0))]
+    SnapshotQueries(#[source] sonic_rs::Error),
     /// The `snapshot_temporal_queries` column does not deserialize.
-    #[error("the stored snapshotTemporalQueries do not deserialize: {0}")]
-    SnapshotTemporalQueries(#[source] serde_json::Error),
+    #[error("the stored snapshotTemporalQueries do not deserialize: {}", JsonErrorText::new(.0))]
+    SnapshotTemporalQueries(#[source] sonic_rs::Error),
     /// The `query_context` column is not an admissible JSON `@context`.
-    #[error("the stored snapshot query context is not an admissible JSON literal: {0}")]
-    QueryContext(#[source] serde_json::Error),
+    #[error("the stored snapshot query context is not an admissible JSON literal: {}", JsonErrorText::new(.0))]
+    QueryContext(#[source] sonic_rs::Error),
     /// The `receiver_info` column does not deserialize.
-    #[error("the stored snapshot receiverInfo does not deserialize: {0}")]
-    ReceiverInfo(#[source] serde_json::Error),
+    #[error("the stored snapshot receiverInfo does not deserialize: {}", JsonErrorText::new(.0))]
+    ReceiverInfo(#[source] sonic_rs::Error),
 }

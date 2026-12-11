@@ -16,7 +16,7 @@ use ngsi_ld::{
     model::{NgsiLdMediaType, evolution::TemporalAttributeName},
     query::{q::Query, temporal_query},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Queries the evolution of the Vehicles that are not a Mercedes between 12:00 and 13:00, reduced to `attrs`, and
 /// answers the body with every `instanceId` of B9211's speed removed.
@@ -60,7 +60,7 @@ async fn c_5_5_0001_the_speed_evolution_of_the_vehicle_not_a_mercedes() -> Resul
     let broker = linked(&broker::front()?, &aggregated_context(&served, &namespace).await?)?;
     record_b9211(&broker, &namespace, BrandObserved::AtWindowStart).await?;
     let body = not_a_mercedes(&broker, &namespace, vec!["speed".parse()?]).await?;
-    expect_flat(body, vec![printed_speed(&namespace)])?;
+    expect_flat(&body, vec![printed_speed(&namespace)])?;
     served.stop();
     Ok(())
 }
@@ -78,7 +78,7 @@ async fn c_5_5_0002_a_brand_name_observed_before_the_window_selects_nothing() ->
     let broker = linked(&broker::front()?, &aggregated_context(&served, &namespace).await?)?;
     record_b9211(&broker, &namespace, BrandObserved::BeforeWindow).await?;
     let body = not_a_mercedes(&broker, &namespace, vec!["speed".parse()?, "brandName".parse()?]).await?;
-    expect_flat(body, Vec::new())?;
+    expect_flat(&body, Vec::new())?;
     served.stop();
     Ok(())
 }

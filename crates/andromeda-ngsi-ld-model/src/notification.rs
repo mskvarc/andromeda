@@ -1,11 +1,10 @@
 //! Change events and the notification payloads they produce (ETSI GS CIM 009 clause 5.3).
 
 use crate::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_ngsi_ld_lexicon::{constant_string, identifier::Identifier, time::instant_serde};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use strum::{Display, EnumCount, EnumIter, EnumString};
 use typed_builder::TypedBuilder;
 
@@ -133,19 +132,19 @@ pub struct Notification<'a> {
 /// into the notification as written.
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
-pub struct NotificationData(Box<RawValue>);
+pub struct NotificationData(RawJson);
 
 impl NotificationData {
     /// The `data` member `written` holds.
     #[must_use]
-    pub const fn written(written: Box<RawValue>) -> NotificationData {
+    pub const fn written(written: RawJson) -> NotificationData {
         NotificationData(written)
     }
 
     /// The written member.
     #[must_use]
     pub fn text(&self) -> &str {
-        self.0.get()
+        self.0.text()
     }
 }
 
@@ -240,10 +239,10 @@ mod tests {
         notification::{CsourceNotification, CsrTriggerReason, Notification, NotificationData, NotificationTrigger, effective_notification_triggers},
         registration::ContextSourceRegistration,
     };
-    use andromeda_json_literal::JsonLiteral;
+    use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use chrono::{TimeZone, Utc};
-    use serde_json::{json, value::RawValue};
+    use sonic_rs::{JsonValueTrait, json};
 
     /// The instant every fixture in this module is stamped with.
     fn instant() -> chrono::DateTime<Utc> {
@@ -260,7 +259,7 @@ mod tests {
     }
 
     fn data(text: &str) -> NotificationData {
-        NotificationData::written(RawValue::from_string(text.to_owned()).expect("written JSON"))
+        NotificationData::written(RawJson::validated(text.to_owned()).expect("written JSON"))
     }
 
     /// An instant read from a clock that resolves nanoseconds.
@@ -279,7 +278,9 @@ mod tests {
             .notified_at(nanosecond_instant())
             .data(data("[]"))
             .build();
-        let rendered = serde_json::to_value(&notification).expect("serialises");
+        let rendered = sonic_rs::to_string(&notification)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(rendered["notifiedAt"], json!("2026-10-19T16:27:34.800524Z"));
     }
 
@@ -295,7 +296,9 @@ mod tests {
             .data(&[])
             .trigger_reason(CsrTriggerReason::Updated)
             .build();
-        let rendered = serde_json::to_value(&notification).expect("serialises");
+        let rendered = sonic_rs::to_string(&notification)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(rendered["notifiedAt"], json!("2026-10-19T16:27:34.800524Z"));
     }
 
@@ -308,7 +311,9 @@ mod tests {
             .notified_at(instant())
             .data(data("[]"))
             .build();
-        let rendered = serde_json::to_value(&notification).expect("serialises");
+        let rendered = sonic_rs::to_string(&notification)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(rendered["type"], json!("Notification"));
         pretty_assertions::assert_eq!(rendered["data"], json!([]));
         assert!(rendered.get("@context").is_none(), "{rendered}");
@@ -326,7 +331,7 @@ mod tests {
             .notified_at(instant())
             .data(data("[]"))
             .build();
-        let written = serde_json::to_string(&notification).expect("serialises");
+        let written = sonic_rs::to_string(&notification).expect("serialises");
         assert!(written.starts_with(r#"{"@context":"https://example.org/ctx.jsonld","id":"#), "{written}");
     }
 
@@ -361,7 +366,7 @@ mod tests {
     #[test]
     fn a_csource_notification_carries_its_own_type_token_and_its_registrations() {
         let (id, subscription) = (notification_id(), subscription_id());
-        let registration: ContextSourceRegistration = serde_json::from_value(json!({
+        let registration: ContextSourceRegistration = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:1",
             "type": "ContextSourceRegistration",
             "information": [{"entities": [{"type": "Vehicle"}]}],
@@ -378,7 +383,9 @@ mod tests {
             .data(&registrations)
             .trigger_reason(CsrTriggerReason::NewlyMatching)
             .build();
-        let rendered = serde_json::to_value(&notification).expect("serialises");
+        let rendered = sonic_rs::to_string(&notification)
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("serialises");
         pretty_assertions::assert_eq!(rendered["type"], json!("ContextSourceNotification"));
         pretty_assertions::assert_eq!(rendered["triggerReason"], json!("newlyMatching"));
         pretty_assertions::assert_eq!(rendered["data"][0]["id"], json!("urn:ngsi-ld:ContextSourceRegistration:1"));
@@ -397,7 +404,7 @@ mod tests {
                 r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","speed":{"type":"Property","value":0.100000000000000005}}]"#,
             ))
             .build();
-        let encoded = serde_json::to_string(&notification).expect("notification JSON");
+        let encoded = sonic_rs::to_string(&notification).expect("notification JSON");
         assert!(encoded.contains("0.100000000000000005"), "{encoded}");
     }
 }

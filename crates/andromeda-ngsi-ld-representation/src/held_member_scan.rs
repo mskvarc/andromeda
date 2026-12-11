@@ -11,11 +11,9 @@
 //! stands.
 
 use crate::{core_term_aliases::CoreTermAliases, held_member::HeldMember};
-use andromeda_json_literal::{JsonLiteral, piece::JsonString};
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_ngsi_ld_number::json_value::json_tokens::{JsonToken, JsonTokens};
 use andromeda_ngsi_ld_vocabulary::keyword;
-use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use serde_json::{Deserializer as JsonReader, value::RawValue};
-use std::fmt;
 
 /// Every member of the JSON text `text` written under a term of `aliases`
 /// that redefines a core term, in written order, outside the values of such
@@ -24,87 +22,24 @@ use std::fmt;
 /// # Errors
 ///
 /// Returns the reader's refusal of a text that is not one JSON value.
-pub fn held_members(text: &[u8], aliases: &CoreTermAliases) -> Result<Vec<HeldMember>, serde_json::Error> {
+pub fn held_members(text: &[u8], aliases: &CoreTermAliases) -> Result<Vec<HeldMember>, sonic_rs::Error> {
     let mut found = Vec::new();
-    let mut reader = JsonReader::from_slice(text);
-    MemberScan { aliases, found: &mut found }.deserialize(&mut reader)?;
-    reader.end()?;
-    Ok(found)
-}
-
-/// One value of the text, walked for the members it holds.
-struct MemberScan<'s> {
-    /// The terms the text is read through.
-    aliases: &'s CoreTermAliases,
-    /// The members found so far.
-    found: &'s mut Vec<HeldMember>,
-}
-
-impl<'de> DeserializeSeed<'de> for MemberScan<'_> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-/// Implements the `Visitor` methods of a scalar, which holds no member.
-macro_rules! scalar_holds_no_member {
-    ($($method:ident($value:ty)),+ $(,)?) => {
-        $(
-            fn $method<E: DeserializeError>(self, _value: $value) -> Result<(), E> {
-                Ok(())
-            }
-        )+
-    };
-}
-
-impl<'de> Visitor<'de> for MemberScan<'_> {
-    type Value = ();
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a JSON value")
-    }
-
-    scalar_holds_no_member!(
-        visit_bool(bool),
-        visit_i64(i64),
-        visit_i128(i128),
-        visit_u64(u64),
-        visit_u128(u128),
-        visit_f64(f64),
-        visit_str(&str),
-        visit_borrowed_str(&'de str),
-        visit_string(String),
-    );
-
-    fn visit_unit<E: DeserializeError>(self) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut elements: A) -> Result<(), A::Error> {
-        let MemberScan { aliases, found } = self;
-        while let Some(()) = elements.next_element_seed(MemberScan { aliases, found: &mut *found })? {}
-        Ok(())
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
-        let MemberScan { aliases, found } = self;
-        while let Some(JsonString(name)) = members.next_key()? {
-            if name == keyword::CONTEXT {
-                members.next_value::<IgnoredAny>()?;
-            } else if let Some(term) = aliases.redefining_term(&name) {
-                let value = members.next_value::<&RawValue>()?;
-                if let Ok(value) = JsonLiteral::admit_raw(value) {
-                    // clone: the member outlives the borrow of the aliases
-                    found.push(HeldMember::new(term.clone(), value));
-                }
-            } else {
-                members.next_value_seed(MemberScan { aliases, found: &mut *found })?;
+    let mut tokens = JsonTokens::new(text);
+    while let Some(token) = tokens.next_token()? {
+        let JsonToken::MemberName(name) = token else {
+            continue;
+        };
+        if name.as_str() == keyword::CONTEXT {
+            tokens.written_value()?;
+        } else if let Some(term) = aliases.redefining_term(name.as_str()) {
+            let written = tokens.written_value()?;
+            if let Ok(value) = JsonLiteral::admit_raw(JsonPiece::new(written)) {
+                // clone: the member outlives the borrow of the aliases
+                found.push(HeldMember::new(term.clone(), value));
             }
         }
-        Ok(())
     }
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -153,6 +88,17 @@ mod tests {
         pretty_assertions::assert_eq!(
             held_members(text, &aliases()).expect("one JSON value"),
             vec![member(RedefiningTerm::new("v", "value"), r#"{"v": 1}"#)]
+        );
+    }
+
+    /// A number no double holds is held at its exact value.
+    #[test]
+    fn a_member_holding_a_number_past_a_double_is_found() {
+        let text = br#"{"v": 1e400, "a": [{"v": 123456789012345678901234567890}]}"#;
+        let v = RedefiningTerm::new("v", "value");
+        pretty_assertions::assert_eq!(
+            held_members(text, &aliases()).expect("one JSON value"),
+            vec![member(v.clone(), "1e400"), member(v, "123456789012345678901234567890")]
         );
     }
 

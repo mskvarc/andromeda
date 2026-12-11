@@ -106,7 +106,7 @@ mod tests {
     use cefact_units::UnitCode;
     use indexmap::IndexMap;
     use langtag::LangTagBuf;
-    use serde_json::json;
+    use sonic_rs::json;
 
     const ADDRESS: &str = "https://example.com/address";
     const STREET: &str = "https://example.com/street";

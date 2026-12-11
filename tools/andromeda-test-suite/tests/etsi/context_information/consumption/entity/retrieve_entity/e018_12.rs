@@ -15,7 +15,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::operation::SystemAttributes, model::EntityId};
-use serde_json::Value;
+use sonic_rs::{JsonValueTrait, Value};
 use std::num::NonZeroU32;
 
 /// The terms of the case's `@context`.
@@ -51,9 +51,9 @@ async fn e018_12_01_retrieve_entity_with_flat_linked_entity_and_sys_attrs() -> R
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
-    let body: Value = serde_json::from_slice(&received?.body)?;
-    expect_that!(body.pointer("/0/createdAt"), some(anything()));
-    expect_that!(body.pointer("/1/createdAt"), some(anything()));
+    let body: Value = sonic_rs::from_slice(&received?.body)?;
+    expect_that!(body.pointer(&sonic_rs::pointer![0, "createdAt"]), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer![1, "createdAt"]), some(anything()));
     deleted(&broker, &building, &city).await;
     Ok(())
 }

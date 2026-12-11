@@ -124,7 +124,7 @@ async fn n_ent_cre_9052_geojson_in_a_property_value_is_plain_json_kept_as_writte
                 .value_member(["geometries", "coordinates", "1"], 52)
         )
     );
-    let track_point = from_json(&serde_json::json!({"type": "Point", "coordinates": [1, 99]})).or_fail()?;
+    let track_point = from_json(&sonic_rs::json!({"type": "Point", "coordinates": [1, 99]})).or_fail()?;
     expect_that!(
         entity,
         has_attribute("track", attribute_of(AttributeKind::ListProperty).list_value(1, track_point))

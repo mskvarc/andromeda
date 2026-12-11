@@ -5,7 +5,7 @@ use crate::entity_operations::{create_entity_answer, delete_entities, expect_cre
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use ngsi_ld::model::{Entity, Input, NgsiLdMediaType, VocabProperty, VocabTerm};
-use serde_json::json;
+use sonic_rs::json;
 
 /// The Building `urn:ngsi-ld:Building:<ns>-1` whose `vocabProperty` is the single term `monument`.
 fn building_vocab_term(namespace: &Namespace) -> Result<Entity<Input>> {

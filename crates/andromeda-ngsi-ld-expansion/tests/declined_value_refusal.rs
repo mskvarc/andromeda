@@ -15,7 +15,7 @@
     clippy::expect_used,
     reason = "clippy reaches only `#[test]` functions in a member crate's integration test, and these helpers fail the test by panicking"
 )]
-use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_expansion::{
     decline::Decline,
@@ -28,7 +28,6 @@ use andromeda_ngsi_ld_expansion::{
 use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::{compact_node::produced_node::ProducedNode, payload_budget::PayloadBudgetExceeded};
-use serde_json::value::RawValue;
 use std::{fmt::Write, num::NonZeroUsize};
 use tokio::runtime::Builder;
 
@@ -49,7 +48,7 @@ const fn entity_limit() -> JsonValueLimit {
 }
 
 /// A create body holding one Property of `count` numbers.
-fn body(count: usize) -> Box<RawValue> {
+fn body(count: usize) -> RawJson {
     let mut body = String::with_capacity(count * 8 + 96);
     body.push_str(r#"{"id":"urn:ngsi-ld:Big:1","type":"Big","v":{"type":"Property","value":["#);
     for number in 0..count {
@@ -59,7 +58,7 @@ fn body(count: usize) -> Box<RawValue> {
         write!(body, "{number}").expect("a number is written");
     }
     body.push_str("]}}");
-    RawValue::from_string(body).expect("the body is JSON")
+    RawJson::validated(body).expect("the body is JSON")
 }
 
 #[test]
@@ -69,7 +68,7 @@ fn a_property_of_millions_of_numbers_under_a_declined_context_is_refused_before_
     let spec = ContextSpec::from_body(JsonLiteral::admit(DECLINING_CONTEXT).expect("an admissible context"));
     let context = runtime.block_on(engine.expansion_context(&spec)).expect("the declining context processes");
     let body = body(3_900_000);
-    let entity = Entity::<AttributeValue>::from_node(ProducedNode::new(JsonPiece::new(&body))).expect("the body is an Entity");
+    let entity = Entity::<AttributeValue>::from_node(ProducedNode::new(body.piece())).expect("the body is an Entity");
 
     let walked = TypedExpander::new(&context)
         .bounded_by(entity_limit())
@@ -83,7 +82,11 @@ fn a_property_of_millions_of_numbers_under_a_declined_context_is_refused_before_
         expanded = Some(runtime.block_on(expansion.entity(&entity, Normalization::Entity)));
     });
 
-    println!("a body of {} bytes: refusing at {} bytes above the entity", body.get().len(), refusal.bytes_max);
+    println!(
+        "a body of {} bytes: refusing at {} bytes above the entity",
+        body.text().len(),
+        refusal.bytes_max
+    );
     match expanded.expect("the expansion ran") {
         Err(ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit })) => assert_eq!(limit, entity_limit()),
         other => panic!("the entity limit refuses the body, got {:?}", other.map(|_| ())),

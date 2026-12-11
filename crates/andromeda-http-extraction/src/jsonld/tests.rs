@@ -33,7 +33,7 @@ use axum::{
 };
 use iri_rs::IriBuf;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 use std::num::NonZeroUsize;
 
 /// A body that holds no member of what it is given: whatever object a request
@@ -127,7 +127,7 @@ pub(super) fn request_of(content_type: &str, body: &Value) -> Request<Body> {
     Request::builder()
         .uri("/ngsi-ld/v1/entities")
         .header(CONTENT_TYPE, content_type)
-        .body(Body::from(serde_json::to_vec(body).expect("a serializable body")))
+        .body(Body::from(sonic_rs::to_vec(body).expect("a serializable body")))
         .expect("request builds")
 }
 
@@ -509,7 +509,7 @@ async fn nested_numbers_are_preserved_without_a_binary64_hop() {
         .expect("request builds");
 
     let extracted = extract::<Entity>(req).await.expect("supported exact numbers");
-    let encoded = serde_json::to_string(&extracted.value).expect("exact JSON");
+    let encoded = sonic_rs::to_string(&extracted.value).expect("exact JSON");
     assert!(encoded.contains("0.100000000000000005"), "{encoded}");
     assert!(encoded.contains("18446744073709551616"), "{encoded}");
     assert!(encoded.contains("123456789012345678900"), "{encoded}");
@@ -832,7 +832,7 @@ async fn answered(rejection: ExtractorRejection) -> (StatusCode, Option<HeaderVa
     let status = response.status();
     let connection = response.headers().get(CONNECTION).cloned();
     let body = to_bytes(response.into_body(), usize::MAX).await.expect("a readable body");
-    (status, connection, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    (status, connection, sonic_rs::from_slice(&body).unwrap_or_else(|_| Value::new_null()))
 }
 
 /// Clause 6.3.2: a payload holding more JSON values than the published
@@ -907,14 +907,11 @@ const ADMITTED_BODIES: [&str; 3] = [
 ];
 
 /// Bodies every decode path refuses.
-const REFUSED_BODIES: [&str; 5] = [
+const REFUSED_BODIES: [&str; 4] = [
     "[1,",
     "[]",
     r#"{"id":"urn:ngsi-ld:T:1","type":"T","p":{"type":"Property","value":[1e-16384]}}"#,
     r#"{"id":"urn:ngsi-ld:T:1","type":"T","@context":"https://example.org/a"}"#,
-    // The reader's private number member cannot be told from a number
-    // it read, so a body spelling it out is refused.
-    r#"{"id":"urn:ngsi-ld:T:1","type":"T","n":{"type":"Property","value":{"b":1,"$serde_json::private::Number":"5"}}}"#,
 ];
 
 /// A threshold of zero admits every payload on the blocking pool, and one
@@ -945,7 +942,13 @@ async fn a_malformed_body_is_refused_alike_on_both_decode_paths() {
 /// rendered back and its context, or the status and problem of its refusal.
 async fn typed_at(body: &'static str, threshold: usize) -> Result<(String, SubmittedContext), (StatusCode, Value)> {
     match extract::<Entity>(with_decode_threshold(json_request(body), threshold)).await {
-        Ok(admitted) => Ok((serde_json::to_value(&admitted.value).expect("an entity renders").to_string(), admitted.context)),
+        Ok(admitted) => Ok((
+            sonic_rs::to_string(&admitted.value)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("an entity renders")
+                .to_string(),
+            admitted.context,
+        )),
         Err(rejection) => {
             let (status, _connection, problem) = answered(rejection).await;
             Err((status, problem))
@@ -1005,7 +1008,7 @@ mod aliased_bodies {
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use andromeda_ngsi_ld_request::body::entity_map::UpdateEntityMapBody;
     use axum::extract::FromRequest;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::fmt::Debug;
 
     /// The inline user `@context` aliasing `@type`, `@id` and

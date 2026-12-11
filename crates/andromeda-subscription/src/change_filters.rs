@@ -124,7 +124,7 @@ mod tests {
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_tenancy::tenant_ref::TenantRef;
     use chrono::{DateTime, Utc};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{num::NonZeroU32, sync::Arc};
     use url::Url;
 
@@ -190,8 +190,8 @@ mod tests {
         })
     }
 
-    fn state(document: &serde_json::Value) -> EntityState {
-        EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes")
+    fn state(document: &sonic_rs::Value) -> EntityState {
+        EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored entity decodes")
     }
 
     /// A Vehicle parked in the Downtown parking, travelling at 80.

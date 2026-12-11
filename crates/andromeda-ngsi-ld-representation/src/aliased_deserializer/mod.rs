@@ -12,7 +12,7 @@
 //! is refused: clause 5.2.1 admits no null value for a member of any data
 //! type, and an update deletes a member with the NGSI-LD Null instead (clause
 //! 4.5.0). A value the resource captures as JSON of its own (a `JsonLiteral`,
-//! a `serde_json` raw value) is handed over as written: what a document holds
+//! a raw JSON text, an exact number) is handed over as written: what a document holds
 //! as JSON is never renamed inside, and may hold a `null` as data. A typed
 //! member the resource captures with a
 //! [`TypedMemberCapture`](typed_member_capture::TypedMemberCapture) is read through
@@ -22,8 +22,10 @@
 mod aliased_access;
 pub mod aliased_visitor;
 pub mod contained_members;
+mod held_text;
 mod piece_sequence;
 pub mod typed_member_capture;
+mod unlent_text;
 
 use crate::{
     aliased_deserializer::{aliased_visitor::AliasedVisitor, typed_member_capture::TYPED_MEMBER_CAPTURE},
@@ -31,7 +33,7 @@ use crate::{
     core_term_aliases::Standing,
 };
 use andromeda_json_literal::LITERAL_CAPTURE;
-use andromeda_ngsi_ld_number::json_value::reader_private_members::SERDE_JSON_PRIVATE_RAW_VALUE_MEMBER;
+use andromeda_ngsi_ld_number::json_value::reader_tokens::is_reader_token;
 use serde::de::{Deserializer, Visitor};
 use std::{borrow::Cow, cell::Cell};
 
@@ -167,8 +169,8 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for AliasedDeserializer<'_, '_
     );
 
     // A member the resource does not read is skipped as written: no name in it
-    // is read, and `serde_json` reports every skipped value as a unit, which is
-    // no `null` the body holds.
+    // is read, and the JSON reader reports every skipped value as a unit, which
+    // is no `null` the body holds.
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, D::Error> {
         self.inner.deserialize_ignored_any(visitor)
     }
@@ -179,7 +181,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for AliasedDeserializer<'_, '_
     }
 
     fn deserialize_newtype_struct<V: Visitor<'de>>(self, name: &'static str, visitor: V) -> Result<V::Value, D::Error> {
-        if name == LITERAL_CAPTURE || name == SERDE_JSON_PRIVATE_RAW_VALUE_MEMBER {
+        if name == LITERAL_CAPTURE || is_reader_token(name) {
             return self.inner.deserialize_newtype_struct(name, visitor);
         }
         if name == TYPED_MEMBER_CAPTURE {

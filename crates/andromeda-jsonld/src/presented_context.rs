@@ -250,7 +250,7 @@ mod tests {
         core_context::{NGSI_LD_CORE_CONTEXT_V13_URL, NGSI_LD_CORE_CONTEXT_V16_URL, NGSI_LD_CORE_CONTEXT_V18_URL},
     };
     use iri_rs::{IriBuf, IriRefBuf};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{
         collections::HashMap,
         future::{Future, ready},

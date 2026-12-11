@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 pub enum KeyValueTextError {
     /// A pair could not be serialized.
     #[error("the pairs could not be written as JSON")]
-    Written(#[from] serde_json::Error),
+    Written(#[from] sonic_rs::Error),
     /// The written pairs do not read back as JSON.
     #[error("the written pairs are no JSON text")]
     Json(#[from] InvalidJson),
@@ -25,5 +25,5 @@ pub fn pairs_with_values_under(term: &str, pairs: &[KeyValuePair]) -> Result<Raw
         .iter()
         .map(|pair| BTreeMap::from([("key", pair.key()), (term, pair.value())]))
         .collect::<Vec<_>>();
-    Ok(serde_json::to_string(&written)?.parse()?)
+    Ok(sonic_rs::to_string(&written)?.parse()?)
 }

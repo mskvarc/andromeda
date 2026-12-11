@@ -26,7 +26,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Activation, Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// Pins: If the response to the notification request is different than 200 OK then implementations shall: Update
 /// notification.lastFailure with a timestamp representing the current date and time, update notification.status to "failed"
@@ -64,7 +64,10 @@ async fn e046_13_01_check_that_last_failure_and_status_are_updated_if_a_notifica
     let failed = eventually(delivery_deadline(), || async {
         match retrieval.with_responses().subscriptions().retrieve(&id).send().await {
             Ok(received) => match json_body(&received) {
-                Ok(body) if body.pointer("/notification/status") == Some(&json!("failed")) && body.pointer("/notification/lastFailure").is_some() => {
+                Ok(body)
+                    if body.pointer(&sonic_rs::pointer!["notification", "status"]) == Some(&json!("failed"))
+                        && body.pointer(&sonic_rs::pointer!["notification", "lastFailure"]).is_some() =>
+                {
                     Poll::Ready(body)
                 }
                 Ok(body) => Poll::Pending(body.to_string()),
@@ -74,9 +77,9 @@ async fn e046_13_01_check_that_last_failure_and_status_are_updated_if_a_notifica
         }
     })
     .await?;
-    expect_that!(failed.pointer("/notification/status"), some(eq(&json!("failed"))));
+    expect_that!(failed.pointer(&sonic_rs::pointer!["notification", "status"]), some(eq(&json!("failed"))));
     expect_that!(
-        failed.pointer("/notification/lastFailure").and_then(Value::as_str),
+        failed.pointer(&sonic_rs::pointer!["notification", "lastFailure"]).and_then(Value::as_str),
         some(matches_regex(INSTANT_PATTERN))
     );
 

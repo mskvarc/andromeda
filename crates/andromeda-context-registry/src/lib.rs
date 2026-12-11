@@ -61,3 +61,6 @@ andromeda_architecture_checks::dependency_boundary! {
     ],
     allow_production_dependencies: [],
 }
+
+#[cfg(test)]
+mod canonical_document_golden_tests;

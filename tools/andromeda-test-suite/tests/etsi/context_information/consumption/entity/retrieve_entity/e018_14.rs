@@ -17,7 +17,7 @@ use ngsi_ld::{
     http::operation::InlineJoin,
     model::{Entity, EntityId, Input, Relationship},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use std::num::NonZeroU32;
 
 /// The terms of the case's `@context`.

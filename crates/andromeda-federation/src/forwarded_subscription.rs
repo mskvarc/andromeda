@@ -62,9 +62,9 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_model::subscription_request::SubscriptionRequest;
-    use serde_json::json;
+    use sonic_rs::json;
 
-    fn context(members: &serde_json::Value) -> ContextSpec {
+    fn context(members: &sonic_rs::Value) -> ContextSpec {
         ContextSpec::from_body(JsonLiteral::admit(&members.to_string()).expect("an admissible literal"))
     }
 
@@ -79,7 +79,7 @@ mod tests {
         let names = ForwardedNames::prepare(&engine, &resolver, &naming, Rewording::Reword)
             .await
             .expect("the forwarding context processes");
-        let request: SubscriptionRequest = serde_json::from_value(json!({
+        let request: SubscriptionRequest = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:forwarded-1",
             "type": "Subscription",
             "entities": [{"type": "Vehicle"}],
@@ -90,7 +90,9 @@ mod tests {
         }))
         .expect("a subscription request");
 
-        let respelled = serde_json::to_value(names.subscription(&request).await.expect("rewords")).expect("the request writes");
+        let respelled = sonic_rs::to_string(&names.subscription(&request).await.expect("rewords"))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the request writes");
 
         pretty_assertions::assert_eq!(respelled["entities"][0]["type"], json!("Car"));
         pretty_assertions::assert_eq!(respelled["watchedAttributes"], json!(["velocity"]));
@@ -110,20 +112,25 @@ mod tests {
         let names = ForwardedNames::prepare(&engine, &resolver, &inbound, Rewording::AsInbound)
             .await
             .expect("the forwarding context processes");
-        let request: SubscriptionRequest = serde_json::from_value(json!({"watchedAttributes": ["speed"], "q": "speed>10"})).expect("a request");
-        let kept = serde_json::to_value(names.subscription(&request).await.expect("keeps")).expect("the request writes");
+        let request: SubscriptionRequest = sonic_rs::from_value(&json!({"watchedAttributes": ["speed"], "q": "speed>10"})).expect("a request");
+        let kept = sonic_rs::to_string(&names.subscription(&request).await.expect("keeps"))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the request writes");
         pretty_assertions::assert_eq!(kept, json!({"watchedAttributes": ["speed"], "q": "speed>10"}));
     }
 
     /// The `q` of a request forwarded under `naming`, its inbound context being `inbound`, as the document the source reads.
-    async fn forwarded_q(inbound: &ContextSpec, naming: &ContextSpec, rewording: Rewording, q: &str) -> serde_json::Value {
+    async fn forwarded_q(inbound: &ContextSpec, naming: &ContextSpec, rewording: Rewording, q: &str) -> sonic_rs::Value {
         let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
         let resolver = TermResolver::new(&engine, inbound);
         let names = ForwardedNames::prepare(&engine, &resolver, naming, rewording)
             .await
             .expect("the forwarding context processes");
-        let request: SubscriptionRequest = serde_json::from_value(json!({ "q": q })).expect("a request");
-        serde_json::to_value(names.subscription(&request).await.expect("rewords")).expect("the request writes")["q"].clone()
+        let request: SubscriptionRequest = sonic_rs::from_value(&json!({ "q": q })).expect("a request");
+        sonic_rs::to_string(&names.subscription(&request).await.expect("rewords"))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the request writes")["q"]
+            .clone()
     }
 
     /// Clause 4.3.6.6: a copy written under the context it was spelled in travels as spelled, and one written under

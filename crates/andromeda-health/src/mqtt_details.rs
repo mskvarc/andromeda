@@ -68,7 +68,7 @@ pub struct MqttDetails {
 #[cfg(test)]
 mod tests {
     use crate::mqtt_details::{MqttConnectionDetail, MqttConnectionState, MqttDetails, MqttProtocolVersion};
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn a_pool_with_no_connections_omits_the_connections_member() {
@@ -79,7 +79,7 @@ mod tests {
             unhealthy_connections: 0,
         };
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&details).expect("serialises"),
+            sonic_rs::to_value(&details).expect("serialises"),
             json!({"activeConnections": 0, "degradedConnections": 0, "unhealthyConnections": 0})
         );
     }
@@ -97,7 +97,7 @@ mod tests {
             version: MqttProtocolVersion::V311,
         };
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&connection).expect("serialises"),
+            sonic_rs::to_value(&connection).expect("serialises"),
             json!({
                 "brokerUptime": "120 seconds",
                 "health": "degraded",

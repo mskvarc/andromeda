@@ -1,5 +1,6 @@
 //! Failures reported by posted-query policy and storage implementations.
 
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_request::pagination::query_digest::QueryDigest;
 use andromeda_persistence_failure::{persistence_failure::PersistenceFailure, retryability::RetryCause};
 use thiserror::Error;
@@ -20,8 +21,8 @@ pub enum PostedQueryError {
     #[error("the request names another @context than the posted query it follows was read under")]
     ContextChanged,
     /// The query cannot be written as the JSON its digest is taken over.
-    #[error("the posted query cannot be written as JSON: {0}")]
-    Unencodable(#[source] serde_json::Error),
+    #[error("the posted query cannot be written as JSON: {}", JsonErrorText::new(.0))]
+    Unencodable(#[source] sonic_rs::Error),
     /// The configured lifetime, counted from now, passes the representable
     /// time range.
     #[error("the posted query lifetime is outside the representable time range")]

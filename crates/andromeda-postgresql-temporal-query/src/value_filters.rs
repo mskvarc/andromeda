@@ -259,7 +259,7 @@ mod tests {
                 max_distance: Some(PositiveDistance::from_str("2000").expect("positive distance")),
                 min_distance: None,
             },
-            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [4.5, 52.5]})).expect("point"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({"type": "Point", "coordinates": [4.5, 52.5]})).expect("point"),
             LOCATION.parse().expect("valid attribute name"),
         ));
         compiled
@@ -269,7 +269,7 @@ mod tests {
     fn area(georel: GeoRel, mut compiled: CompiledTemporalQuery) -> CompiledTemporalQuery {
         compiled.entities.geo = Some(CompiledGeoQuery::new(
             georel,
-            serde_json::from_value::<Geometry>(serde_json::json!({
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
                 "type": "Polygon",
                 "coordinates": [[[4.49, 52.49], [4.51, 52.49], [4.51, 52.51], [4.49, 52.51], [4.49, 52.49]]],
             }))

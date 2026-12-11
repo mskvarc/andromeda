@@ -246,13 +246,13 @@ mod tests {
         request::{DeliveryRequest, NotificationDelivery, notification_media_type},
     };
     use andromeda_http_headers::{media_type::ResponseMediaType, ngsild_snapshot::NgsiLdSnapshot, ngsild_tenant::NgsiLdTenant};
-    use andromeda_json_literal::JsonLiteral;
+    use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, positive_milliseconds::PositiveMilliseconds, tenant::TenantName, time::date_time::NgsiLdDateTime};
     use andromeda_ngsi_ld_model::{key_value_pair::KeyValuePair, notification::NotificationData, notification_media_type::NotificationMediaType};
     use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use chrono::{TimeZone, Utc};
     use iri_rs::IriBuf;
-    use serde_json::{json, value::RawValue};
+    use sonic_rs::{JsonContainerTrait, JsonValueTrait, json};
     use std::str::FromStr;
     use strum::IntoEnumIterator;
     use url::Url;
@@ -400,7 +400,7 @@ mod tests {
         let subscription = subscription();
         let accept = media(accept);
         let context = context_of(Some("https://example.com/ctx.jsonld"));
-        let data = NotificationData::written(RawValue::from_string(data_text.to_owned()).expect("a JSON data member"));
+        let data = NotificationData::written(RawJson::validated(data_text.to_owned()).expect("a JSON data member"));
         NotificationDelivery::builder()
             .endpoint_uri(&endpoint)
             .accept(Some(accept))
@@ -432,12 +432,12 @@ mod tests {
     #[test]
     fn ld_json_entities_carry_their_context() {
         let data = r#"[{"@context":"https://example.com/ctx.jsonld","id":"urn:ngsi-ld:Building:1","type":"Building"}]"#;
-        let json_ld: serde_json::Value = serde_json::from_str(enveloped("application/ld+json", data).body.text()).expect("a JSON body");
+        let json_ld: sonic_rs::Value = sonic_rs::from_str(enveloped("application/ld+json", data).body.text()).expect("a JSON body");
         let expected = json!(["https://example.com/ctx.jsonld", NGSI_LD_CORE_CONTEXT_URL.as_str()]);
         pretty_assertions::assert_eq!(json_ld["@context"], expected);
         pretty_assertions::assert_eq!(json_ld["data"][0]["@context"], json!("https://example.com/ctx.jsonld"));
 
-        let plain: serde_json::Value = serde_json::from_str(
+        let plain: sonic_rs::Value = sonic_rs::from_str(
             enveloped("application/json", r#"[{"id":"urn:ngsi-ld:Building:1","type":"Building"}]"#)
                 .body
                 .text(),
@@ -449,8 +449,8 @@ mod tests {
 
     /// The top-level member names of a written notification, sorted.
     fn members(request: &DeliveryRequest) -> Vec<String> {
-        let written: serde_json::Value = serde_json::from_str(request.body.text()).expect("a JSON body");
-        let mut names: Vec<String> = written.as_object().expect("a JSON object").keys().map(ToOwned::to_owned).collect();
+        let written: sonic_rs::Value = sonic_rs::from_str(request.body.text()).expect("a JSON body");
+        let mut names: Vec<String> = written.as_object().expect("a JSON object").iter().map(|(name, _)| name.to_owned()).collect();
         names.sort();
         names
     }
@@ -463,7 +463,7 @@ mod tests {
         let data = r#"{"type":"FeatureCollection","features":[],"@context":["https://example.com/ctx.jsonld"]}"#;
         let request = enveloped("application/geo+json", data);
         pretty_assertions::assert_eq!(members(&request), ["data", "id", "notifiedAt", "subscriptionId", "type"]);
-        let written: serde_json::Value = serde_json::from_str(request.body.text()).expect("a JSON body");
+        let written: sonic_rs::Value = sonic_rs::from_str(request.body.text()).expect("a JSON body");
         pretty_assertions::assert_eq!(written["data"]["@context"], json!(["https://example.com/ctx.jsonld"]));
         assert!(request.context_link().is_none());
     }
@@ -530,11 +530,11 @@ mod tests {
             .subscription_id(&subscription)
             .build()
             .notification(
-                NotificationData::written(RawValue::from_string("[]".to_owned()).expect("written JSON")),
+                NotificationData::written(RawJson::validated("[]".to_owned()).expect("written JSON")),
                 Utc::now(),
             )
             .expect("a written notification");
-        let written: serde_json::Value = serde_json::from_str(request.body.text()).expect("the notification is JSON");
+        let written: sonic_rs::Value = sonic_rs::from_str(request.body.text()).expect("the notification is JSON");
         let notified_at = written["notifiedAt"].as_str().expect("notifiedAt is a string");
         assert!(notified_at.parse::<NgsiLdDateTime>().is_ok(), "{notified_at}");
     }
@@ -554,16 +554,16 @@ mod tests {
             .subscription_id(&subscription)
             .build()
             .notification(
-                NotificationData::written(RawValue::from_string("[]".to_owned()).expect("written JSON")),
+                NotificationData::written(RawJson::validated("[]".to_owned()).expect("written JSON")),
                 admitted_at,
             )
             .expect("a written notification");
-        let written: serde_json::Value = serde_json::from_str(request.body.text()).expect("the notification is JSON");
+        let written: sonic_rs::Value = sonic_rs::from_str(request.body.text()).expect("the notification is JSON");
         assert_eq!(written["notifiedAt"], json!("2026-10-30T12:00:00Z"));
     }
 
     fn id_of(request: &DeliveryRequest) -> String {
-        let written: serde_json::Value = serde_json::from_str(request.body.text()).expect("a JSON body");
+        let written: sonic_rs::Value = sonic_rs::from_str(request.body.text()).expect("a JSON body");
         written["id"].as_str().expect("id is a string").to_owned()
     }
 
@@ -576,7 +576,7 @@ mod tests {
             .context(&context)
             .subscription_id(&subscription)
             .build();
-        let data = NotificationData::written(RawValue::from_string("[]".to_owned()).expect("written JSON"));
+        let data = NotificationData::written(RawJson::validated("[]".to_owned()).expect("written JSON"));
         match id {
             Some(id) => delivery.notification_with_id(id.parse().expect("a Notification identifier"), data, Utc::now()),
             None => delivery.notification(data, Utc::now()),

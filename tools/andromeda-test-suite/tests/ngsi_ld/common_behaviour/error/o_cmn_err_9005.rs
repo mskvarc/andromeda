@@ -28,7 +28,7 @@ async fn o_cmn_err_9005_a_request_body_that_stops_arriving_gets_a_408_problem_do
     .await?;
     expect_that!(answer.status(), eq(StatusCode::REQUEST_TIMEOUT));
     expect_that!(answer.headers().get(CONNECTION).and_then(|value| value.to_str().ok()), some(eq("close")));
-    let details = serde_json::from_slice::<ProblemDetails>(answer.body())?;
+    let details = sonic_rs::from_slice::<ProblemDetails>(answer.body())?;
     expect_that!(details.error_type, some(eq(&request_timeout)));
     expect_that!(details.title.as_deref(), some(eq("Request timeout")));
     expect_that!(details.status, some(eq(408)));

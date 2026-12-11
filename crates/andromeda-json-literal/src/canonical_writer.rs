@@ -8,7 +8,7 @@
 //! members of each object in the order they are handed over. The checks text
 //! admission makes are made as the text is written: a member name repeated in
 //! one object (IETF RFC 8259 section 4 gives it no meaning), a container
-//! nesting deeper than the reader accepts, and a number outside the range the
+//! nesting deeper than the broker admits, and a number outside the range the
 //! broker keeps. A refusal is recorded beside the writer with the path of the
 //! refused value, so it survives a serialization that rewords the errors it
 //! passes on; the result is the same [`JsonLiteralError`] admitting the text
@@ -16,20 +16,20 @@
 
 use crate::{
     JsonLiteral,
-    admission::{JsonLiteralError, UnwritableValue, write_canonical},
+    admission::{JsonLiteralError, StringSpelling, UnwritableValue},
     json_text::push_quoted,
+    literal_walk::write_canonical,
     piece::JsonPiece,
 };
 use andromeda_ngsi_ld_number::{
     JsonNumber,
     JsonNumberError,
     json_value::{
-        READER_NESTING_LIMIT,
+        JSON_NESTING_LIMIT,
         json_pointer::{JsonPointer, JsonPointerSegment},
     },
 };
 use serde::ser::Error as SerializeError;
-use serde_json::{Error as JsonError, value::RawValue};
 use std::{
     fmt::{self, Display, Write},
     ops::Range,
@@ -39,7 +39,7 @@ use thiserror::Error;
 use zmij::{Buffer, Float};
 
 /// Append the shortest decimal that reads back to the finite `value`, the
-/// decimal `serde_json` writes it with.
+/// decimal the JSON writer writes it with.
 pub(crate) fn push_shortest<F: Float>(text: &mut String, value: F) {
     text.push_str(Buffer::new().format_finite(value));
 }
@@ -67,7 +67,7 @@ impl WriteError {
             WriteError::Unwritable(unwritable) => unwritable,
             WriteError::Format(source) => UnwritableValue::Text { source },
             refused @ WriteError::Refused => UnwritableValue::Serialization {
-                source: <JsonError as SerializeError>::custom(refused),
+                source: <sonic_rs::Error as SerializeError>::custom(refused),
             },
         }
     }
@@ -78,7 +78,7 @@ impl WriteError {
 impl SerializeError for WriteError {
     fn custom<T: Display>(message: T) -> WriteError {
         WriteError::Unwritable(UnwritableValue::Serialization {
-            source: <JsonError as SerializeError>::custom(message),
+            source: <sonic_rs::Error as SerializeError>::custom(message),
         })
     }
 }
@@ -131,10 +131,8 @@ impl CanonicalWriter {
 
     /// The literal the writing produced, or why there is none.
     ///
-    /// The text is held through `serde_json`'s raw-value constructor, which
-    /// checks it once for well-formedness without allocating; handing it over
-    /// unchecked through the serializer copies it into a buffer of its own,
-    /// which costs more than the check for the short values most literals are.
+    /// The text is checked once for well-formedness, without allocating, as it
+    /// is wrapped.
     ///
     /// # Errors
     ///
@@ -293,12 +291,12 @@ impl CanonicalWriter {
     /// Write the JSON text `text` of one value handed over as written, in its
     /// canonical spelling.
     pub(crate) fn raw(&mut self, text: &str) -> Result<(), WriteError> {
-        let raw = match serde_json::from_str::<&RawValue>(text) {
-            Ok(raw) => raw,
+        let piece = match JsonPiece::read_str(text) {
+            Ok(piece) => piece,
             Err(source) => return Err(self.refuse(|_| JsonLiteralError::Syntax { source })),
         };
         let start = self.text.len();
-        match write_canonical(JsonPiece::new(raw), &mut self.text, self.open.len()) {
+        match write_canonical(piece, &mut self.text, self.open.len(), StringSpelling::AsWritten) {
             Ok(()) => Ok(()),
             Err(located) => {
                 self.text.truncate(start);
@@ -311,7 +309,7 @@ impl CanonicalWriter {
 
     /// Refuse a container opened at the deepest level a JSON text may have.
     fn nest(&mut self) -> Result<(), WriteError> {
-        if self.open.len() >= READER_NESTING_LIMIT {
+        if self.open.len() >= JSON_NESTING_LIMIT {
             return Err(self.refuse(|path| JsonLiteralError::TooDeep { path }));
         }
         Ok(())

@@ -219,7 +219,7 @@ mod tests {
         namespace_expander::EXAMPLE_NAMESPACE,
     };
     use andromeda_ngsi_ld_query_evaluation::{q::filter_run::filter_holds, queried_entity::linked_entities::NoLinkedEntities};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// Whether the `csf` holds over the properties, read as a compiled `csf`
     /// reads them through the entity traits.

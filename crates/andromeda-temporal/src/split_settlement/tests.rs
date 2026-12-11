@@ -39,7 +39,7 @@ use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitt
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::{
     collections::HashMap,
     num::NonZeroU32,
@@ -112,8 +112,10 @@ fn parked_in(observed: &str) -> TemporalHistoryRow {
 /// The part of Vehicle 1 a source answered with, holding `members`.
 async fn vehicle_part(members: Value) -> TemporalDocument {
     let mut answer = json!({"id": VEHICLE, "type": "Vehicle"});
-    if let (Value::Object(entity), Value::Object(members)) = (&mut answer, members) {
-        entity.extend(members);
+    if let (Some(entity), Some(members)) = (answer.as_object_mut(), members.as_object()) {
+        for (name, member) in members {
+            entity.insert(name, member.clone());
+        }
     }
     answered(&answer).await
 }
@@ -407,8 +409,10 @@ impl RemoteTemporalLinkedSource for OtherHolders {
 /// What a source holds of `id`, as it answers for it.
 async fn held_by_source(id: &str, members: Value) -> (Identifier, Vec<TemporalHistory>) {
     let mut answer = json!({"id": id, "type": "Parking"});
-    if let (Value::Object(entity), Value::Object(members)) = (&mut answer, members) {
-        entity.extend(members);
+    if let (Some(entity), Some(members)) = (answer.as_object_mut(), members.as_object()) {
+        for (name, member) in members {
+            entity.insert(name, member.clone());
+        }
     }
     (uri(id), vec![TemporalHistory::Instances(answered(&answer).await)])
 }

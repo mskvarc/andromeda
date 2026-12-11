@@ -35,6 +35,7 @@ use andromeda_postgresql_encoding::{
     ewkb::EwkbError,
     ewkb_binding::{geometry_bytes, reach_bytes},
 };
+use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_seaquery::{
     external_arguments::ExternalArguments,
     pg_array::{nullable_array, text_array},
@@ -48,8 +49,6 @@ use andromeda_postgresql_stored_values::{
 };
 use chrono::{DateTime, Utc};
 use sea_query::{Expr, SimpleExpr};
-use serde_json::value::RawValue;
-use sqlx::types::Json;
 use thiserror::Error;
 
 /// A row that cannot be staged.
@@ -82,9 +81,9 @@ struct ValueColumns {
     /// hoisted, in `hoisted_geometry`.
     geometry: Option<GeometryForm>,
     /// `value_geometry_members`.
-    geometry_members: Option<Json<Box<RawValue>>>,
+    geometry_members: Option<RawJsonColumn>,
     /// `value_object`.
-    object: Option<Json<Box<RawValue>>>,
+    object: Option<RawJsonColumn>,
     /// `value_uri` and `value_long_uri`.
     uri: TextColumns,
 }
@@ -104,9 +103,9 @@ impl ValueColumns {
             FieldValue::Boolean(flag) => columns.boolean = Some(flag),
             FieldValue::Geometry { form, members } => {
                 columns.geometry = Some(form);
-                columns.geometry_members = members.map(StoredJson::into_json);
+                columns.geometry_members = members.map(StoredJson::into_column);
             }
-            FieldValue::Object(object) => columns.object = Some(object.into_json()),
+            FieldValue::Object(object) => columns.object = Some(object.into_column()),
             FieldValue::DateTime(instant) => columns.date_time = Some(instant),
             FieldValue::Uri(uri) => columns.uri = TextColumns::of_uri(String::from(uri)),
         }
@@ -146,9 +145,9 @@ pub struct StagedRows<'a> {
     /// `value_geometry_reach`, as EWKB.
     value_geometry_reaches: Vec<Option<Vec<u8>>>,
     /// `value_geometry_members`.
-    value_geometry_members: Vec<Option<Json<Box<RawValue>>>>,
+    value_geometry_members: Vec<Option<RawJsonColumn>>,
     /// `value_object`.
-    value_objects: Vec<Option<Json<Box<RawValue>>>>,
+    value_objects: Vec<Option<RawJsonColumn>>,
     /// `value_uri`.
     value_uris: Vec<Option<String>>,
     /// `value_long_uri`.
@@ -388,7 +387,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
     use andromeda_postgresql_encoding::ewkb_binding::geometry_bytes;
     use chrono::{TimeZone, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn entity_id() -> Identifier {
         "urn:ngsi-ld:Building:1".parse().expect("a valid identifier")
@@ -480,7 +479,7 @@ mod tests {
         assert!(rows.sub_eq_keys[1].is_none(), "an instance without sub-attributes stages no key");
         assert!(rows.value_uris[1].is_none());
         pretty_assertions::assert_eq!(
-            rows.value_objects[1].as_ref().map(|object| object.0.get()),
+            rows.value_objects[1].as_ref().map(|object| object.0.text()),
             Some(r#"["urn:b","urn:a"]"#),
             "the objects of a multi-object Relationship stay in written order"
         );

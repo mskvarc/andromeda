@@ -244,7 +244,7 @@ mod tests {
     use futures::FutureExt;
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{
         collections::{HashMap, HashSet},
         sync::Arc,
@@ -277,7 +277,7 @@ mod tests {
                 }]
             }]
         }]);
-        let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
+        let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes");
         let projection = SearchProjection {
             types: vec!["https://example.org/Vehicle".parse().expect("a well-formed type")],
             ..SearchProjection::default()

@@ -28,6 +28,8 @@ pub(crate) struct RustSource {
     absolute_path: PathBuf,
     /// Parsed syntax tree.
     pub(crate) syntax: File,
+    /// The source text the syntax tree was parsed from.
+    pub(crate) text: String,
     /// Workspace-relative path with forward slashes.
     pub(crate) workspace_path: String,
 }
@@ -37,6 +39,15 @@ impl RustSource {
     pub(crate) fn is_black_box_suite(&self) -> bool {
         self.workspace_path.starts_with(BLACK_BOX_SUITE)
     }
+}
+
+/// Whether the source at a workspace-relative path is production code: not the
+/// black-box suite, an integration test, a build script or a `*tests.rs` file.
+pub(crate) fn is_production_path(workspace_path: &str) -> bool {
+    !workspace_path.starts_with(BLACK_BOX_SUITE)
+        && !workspace_path.contains("/tests/")
+        && !is_build_script(workspace_path)
+        && !workspace_path.ends_with("tests.rs")
 }
 
 /// Read and parse every Rust source below the workspace production roots.
@@ -266,6 +277,7 @@ fn parse_source(workspace_root: &Path, path: &Path, unreadable: &mut Vec<String>
     Some(RustSource {
         absolute_path: path.to_path_buf(),
         syntax,
+        text: source,
         workspace_path,
     })
 }
@@ -296,7 +308,7 @@ fn test_only_external_modules(source: &RustSource) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use crate::source_scan::is_build_script;
+    use crate::source_scan::{is_build_script, is_production_path};
 
     #[test]
     fn a_build_rs_at_the_workspace_root_or_a_package_root_is_a_build_script() {
@@ -317,5 +329,21 @@ mod tests {
         assert!(!is_build_script("crates/andromeda-broker-composition/src/build.rs"));
         assert!(!is_build_script("src/build.rs"));
         assert!(!is_build_script("docs/andromeda/build.rs"));
+    }
+
+    #[test]
+    fn a_library_source_is_production_code() {
+        assert!(is_production_path("crates/andromeda-entity/src/lib.rs"));
+        assert!(is_production_path("src/main.rs"));
+        assert!(is_production_path("tools/andromeda-sql/src/squawk.rs"));
+    }
+
+    #[test]
+    fn a_test_suite_source_an_integration_test_a_build_script_and_a_tests_file_are_not_production_code() {
+        assert!(!is_production_path("tools/andromeda-test-suite/src/broker.rs"));
+        assert!(!is_production_path("crates/andromeda-entity/tests/read.rs"));
+        assert!(!is_production_path("crates/andromeda-entity/build.rs"));
+        assert!(!is_production_path("crates/andromeda-entity/src/batch/tests.rs"));
+        assert!(!is_production_path("crates/andromeda-entity/src/bounds_tests.rs"));
     }
 }

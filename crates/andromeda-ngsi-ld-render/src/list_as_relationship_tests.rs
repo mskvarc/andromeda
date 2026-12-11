@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_model::entity::Entity;
 use andromeda_ngsi_ld_query::projection::attribute_iri_index::AttributeIriIndex;
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, Value, json};
 use std::num::NonZeroU32;
 
 /// The version every case is written for, the last one before 1.8.
@@ -35,13 +35,13 @@ const TARGET: SpecVersion = SpecVersion::new(1, 7);
 const THREE: [&str; 3] = ["urn:ngsi-ld:Stop:3", "urn:ngsi-ld:Stop:1", "urn:ngsi-ld:Stop:2"];
 
 /// An entity from its normalized document.
-fn entity(document: Value) -> Entity {
-    serde_json::from_value(document).expect("the entity decodes")
+fn entity(document: &Value) -> Entity {
+    sonic_rs::from_value(document).expect("the entity decodes")
 }
 
 /// A Route whose `stops` lists `targets`.
 fn route(targets: &[&str]) -> Entity {
-    entity(json!({
+    entity(&json!({
         "id": "urn:ngsi-ld:Route:1",
         "type": "Route",
         "stops": {"type": "ListRelationship", "objectList": targets}
@@ -50,7 +50,7 @@ fn route(targets: &[&str]) -> Entity {
 
 /// A Stop, the entity a target of `stops` names.
 fn stop(id: &str) -> Entity {
-    entity(json!({"id": id, "type": "Stop", "name": {"type": "Property", "value": id}}))
+    entity(&json!({"id": id, "type": "Stop", "name": {"type": "Property", "value": id}}))
 }
 
 /// The `stops` member of `body`, written in `format` for [`TARGET`].
@@ -62,7 +62,7 @@ fn stops(body: EntityBody<'_>, format: ResponseFormat) -> Value {
         .with_entities(EntityPayload::Single(body), None)
         .render_into(&mut written)
         .expect("the entity is written");
-    let mut document: Value = serde_json::from_slice(&written).expect("the body is JSON");
+    let mut document: Value = sonic_rs::from_slice(&written).expect("the body is JSON");
     document["stops"].take()
 }
 
@@ -133,7 +133,7 @@ fn the_simplified_representation_keeps_every_target() {
 /// member, so `previousObjectList` becomes `previousObject` the same way.
 #[test]
 fn previous_targets_become_the_previous_object_in_list_order() {
-    let route = entity(json!({
+    let route = entity(&json!({
         "id": "urn:ngsi-ld:Route:1",
         "type": "Route",
         "stops": {"type": "ListRelationship", "objectList": ["urn:ngsi-ld:Stop:9"], "previousObjectList": THREE}
@@ -192,7 +192,7 @@ fn an_inline_join_nests_nothing_for_no_target() {
 /// nested under `entity` as they were carried.
 #[test]
 fn carried_entities_are_nested_whole() {
-    let route = entity(json!({
+    let route = entity(&json!({
         "id": "urn:ngsi-ld:Route:1",
         "type": "Route",
         "stops": {
@@ -207,8 +207,9 @@ fn carried_entities_are_nested_whole() {
 /// The `stops` member of `notified`, sent to a Subscription whose
 /// `ngsildConformance` is [`TARGET`] (clause 5.8.6).
 fn notified(notified: NotificationEntity<'_>) -> Value {
-    let mut document =
-        serde_json::to_value(notified.with_fallback(VersionFallback::new(TARGET, AdaptedPayload::Entity))).expect("the notified entity is written");
+    let mut document = sonic_rs::to_string(&notified.with_fallback(VersionFallback::new(TARGET, AdaptedPayload::Entity)))
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the notified entity is written");
     document["stops"].take()
 }
 

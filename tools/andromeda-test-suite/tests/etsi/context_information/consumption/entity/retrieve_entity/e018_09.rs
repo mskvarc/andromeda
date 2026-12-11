@@ -14,7 +14,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::{Entity, Input};
-use serde_json::{Map, Value, json};
+use sonic_rs::{JsonContainerTrait, Object, Value, json};
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 1] = ["Building"];
@@ -62,7 +62,7 @@ async fn e018_09_01_simplified() -> Result<()> {
         "operationSpace": {"type": "Polygon", "coordinates": ring_coordinates()},
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(3)));
+    expect_that!(body.as_object().map(Object::len), some(eq(3)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())
@@ -94,7 +94,7 @@ async fn e018_09_02_normalized() -> Result<()> {
         "operationSpace": {"type": "GeoProperty", "value": {"type": "Polygon", "coordinates": ring_coordinates()}},
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(3)));
+    expect_that!(body.as_object().map(Object::len), some(eq(3)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())

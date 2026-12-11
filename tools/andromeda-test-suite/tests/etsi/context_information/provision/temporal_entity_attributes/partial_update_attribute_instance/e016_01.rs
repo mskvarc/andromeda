@@ -9,7 +9,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::{AttributeName, NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can partially update an attribute instance of a temporal representation of an entity
 /// Clause: 5.6.14
@@ -37,7 +37,10 @@ async fn e016_01_01_modify_attribute_instance_in_temporal_representation_of_an_e
     expect_that!(modified?.body.len(), eq(0));
 
     let body = retrieve_temporal_json(&client.with_accept(NgsiLdMediaType::JsonLd), &id).await?;
-    expect_that!(body.pointer("/speed/0/instanceId"), some(eq(&json!(instance_id.to_string()))));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["speed", 0, "instanceId"]),
+        some(eq(&json!(instance_id.to_string())))
+    );
     expect_that!(
         &body,
         matches_document(json!({

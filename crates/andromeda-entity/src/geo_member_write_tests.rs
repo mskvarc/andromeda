@@ -27,7 +27,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_representation::merge_representation::MergeRepresentation;
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 use std::sync::Arc;
 
 /// The Vehicle every case writes.
@@ -53,7 +53,7 @@ fn service_and_store() -> (EntityService, Arc<InMemoryStore>) {
 /// `context` gets.
 async fn refused_creation(member: &str, node: &Value, context: &ContextSpec) -> EntityError {
     let (service, _store) = service_and_store();
-    let entity: Entity<AttributeValue> = serde_json::from_value(json!({"id": VEHICLE_ID, "type": "Vehicle", member: node})).expect("the payload decodes");
+    let entity: Entity<AttributeValue> = sonic_rs::from_value(&json!({"id": VEHICLE_ID, "type": "Vehicle", member: node})).expect("the payload decodes");
     service
         .admit_entity_write::<CreateEntity>(&entity, &admitted_context(&service, context).await, WrittenFamilies::Final)
         .await
@@ -117,7 +117,7 @@ async fn location_written_as_a_property_under_a_user_term_aliasing_it_is_refused
 #[tokio::test]
 async fn location_written_as_a_geo_property_under_a_user_term_aliasing_it_is_admitted() {
     let (service, _store) = service_and_store();
-    let entity: Entity<AttributeValue> = serde_json::from_value(json!({
+    let entity: Entity<AttributeValue> = sonic_rs::from_value(&json!({
         "id": VEHICLE_ID,
         "type": "Vehicle",
         "loc": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.4, 52.5]}}
@@ -140,7 +140,7 @@ async fn simplified_merge_into_located_vehicle(fragment: &Value, located: bool) 
     }
     let created = admitted_written::<CreateEntity>(&service, vehicle, &ContextSpec::core_only()).await;
     service.create(&ContextTarget::Live, &vehicle_id(), created).await.expect("the create lands");
-    let patch: EntityPatch<MergeMember> = serde_json::from_value(fragment.clone()).expect("a merge fragment");
+    let patch: EntityPatch<MergeMember> = sonic_rs::from_value(fragment).expect("a merge fragment");
     let context = admitted_context(&service, &ContextSpec::core_only()).await;
     let admitted = service
         .admit_entity_write::<MergeEntity>(&patch, &context, WrittenFamilies::from(MergeRepresentation::Simplified))
@@ -153,7 +153,9 @@ async fn simplified_merge_into_located_vehicle(fragment: &Value, located: bool) 
         .merge(&ContextTarget::Live, WriteTarget::new(&vehicle_id(), None), &patch, admitted, &context, options)
         .await?;
     let (state, _version) = store.stored(&vehicle_id()).expect("the Vehicle is stored");
-    let encoded = serde_json::to_value(state.as_ref()).expect("the state encodes");
+    let encoded = sonic_rs::to_string(&state.as_ref())
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the state encodes");
     Ok(encoded.get(0).cloned().unwrap_or(encoded))
 }
 
@@ -184,7 +186,7 @@ async fn a_simplified_merge_of_a_bare_text_into_an_unlocated_vehicle_is_refused(
 async fn a_normalized_merge_of_location_as_a_relationship_is_refused_before_anything_is_merged() {
     let (service, _store) = service_and_store();
     let patch: EntityPatch<MergeMember> =
-        serde_json::from_value(json!({"location": {"type": "Relationship", "object": "urn:ngsi-ld:Place:1"}})).expect("a merge fragment");
+        sonic_rs::from_value(&json!({"location": {"type": "Relationship", "object": "urn:ngsi-ld:Place:1"}})).expect("a merge fragment");
     let error = service
         .admit_entity_write::<MergeEntity>(&patch, &admitted_context(&service, &ContextSpec::core_only()).await, WrittenFamilies::Final)
         .await

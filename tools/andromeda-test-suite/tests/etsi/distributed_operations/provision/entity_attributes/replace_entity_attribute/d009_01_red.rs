@@ -13,7 +13,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, registration::RegistrationMode};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 use wiremock::{Mock, ResponseTemplate};
 
 /// Pins: Check that one can replace an existing entity attribute, the changes will be forwarded to the Context Sources
@@ -66,7 +66,7 @@ async fn d009_01_red_replace_entity_attribute() -> Result<()> {
         .await?;
     }
     let body = retrieve_entity_json(&linked.with_accept(Accept::any()), &id).await?;
-    expect_that!(body.pointer("/speed/value"), some(eq(&json!(99))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["speed", "value"]), some(eq(&json!(99))));
     unregister(&broker, &namespace, 1).await?;
     unregister(&broker, &namespace, 2).await
 }

@@ -26,7 +26,7 @@ use axum::{
         header::{CONTENT_TYPE, LINK},
     },
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use wiremock::{
     Mock,
     MockServer,
@@ -106,7 +106,7 @@ async fn an_escaped_base_key_is_left_out_of_the_processed_context() {
         .expect("the request is extracted");
     let admitted = admit_user_context(&offline_engine(), context).await.expect("the context is admitted");
 
-    let processed: Value = serde_json::from_str(admitted.resolved_context().text()).expect("the processed context is JSON");
+    let processed: Value = sonic_rs::from_str(admitted.resolved_context().text()).expect("the processed context is JSON");
     pretty_assertions::assert_eq!(processed, json!([{"speed": "https://example.org/speed"}, core]));
 }
 

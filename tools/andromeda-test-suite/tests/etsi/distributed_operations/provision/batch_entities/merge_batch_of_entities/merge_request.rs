@@ -5,7 +5,7 @@ use crate::{distributed_operations::vehicle_payloads::vehicle_speed_parked2_by_b
 use andromeda_test_suite::{broker::BrokerClient, namespace::Namespace, problem::answered, vocabulary::Vocabulary};
 use googletest::prelude::*;
 use http::StatusCode;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// `Batch Merge Entities` of the fragments of the Vehicles `-1` and `-2`, as `application/ld+json` with the vocabulary
 /// as a one-element `@context` list in each fragment: requires 204.

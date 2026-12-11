@@ -16,7 +16,7 @@ use ngsi_ld::{
     client::{ClientError, Received},
     model::{Context, EntityId, NgsiLdMediaType},
 };
-use serde_json::Value;
+use sonic_rs::Value;
 use std::{error::Error, fmt::Debug};
 use url::Url;
 
@@ -95,5 +95,5 @@ pub(crate) async fn retrieved_document(client: &BrokerClient, id: &EntityId) -> 
     let request = wire::request_to(client, Method::GET, &format!("entities/{id}"))?.append_header(ACCEPT, HeaderValue::from_static("application/ld+json"));
     let answer = client.send_unchecked(request).await;
     verify_that!(&answer, answered(StatusCode::OK))?;
-    Ok(serde_json::from_slice(answer?.body())?)
+    Ok(sonic_rs::from_slice(answer?.body())?)
 }

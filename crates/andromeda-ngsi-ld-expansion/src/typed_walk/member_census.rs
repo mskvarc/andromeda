@@ -62,7 +62,7 @@ mod tests {
     use serde::de::DeserializeOwned;
 
     fn decoded<T: DeserializeOwned>(written: &str) -> T {
-        serde_json::from_str(written).expect("the written member decodes")
+        sonic_rs::from_str(written).expect("the written member decodes")
     }
 
     #[test]

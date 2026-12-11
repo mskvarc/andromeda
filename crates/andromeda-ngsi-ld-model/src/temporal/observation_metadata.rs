@@ -172,7 +172,7 @@ mod tests {
     use andromeda_ngsi_ld_entity::document::{attribute_member::AttributeMember, instance_document::InstanceDocument};
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::system_instant::SystemInstant};
     use indexmap::IndexMap;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     /// A Property sub-attribute carrying both system times beside `nested`.
     fn stamped(nested: &Value) -> Value {
@@ -183,7 +183,7 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/modifiedAt": [{"@value": "1900-01-01T00:00:00Z", "@type": "https://uri.etsi.org/ngsi-ld/DateTime"}]
         });
         if let (Some(members), Some(nested)) = (instance.as_object_mut(), nested.as_object()) {
-            members.extend(nested.iter().map(|(name, value)| (name.clone(), value.clone())));
+            members.extend(nested.iter());
         }
         json!([instance])
     }
@@ -211,7 +211,7 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 3}],
             "https://example.org/accuracy": stamped(&json!({"https://example.org/method": stamped(&json!({}))}))
         });
-        let document = InstanceDocument::from_slice(&speed, &serde_json::to_vec(&written).expect("JSON")).expect("an expanded instance");
+        let document = InstanceDocument::from_slice(&speed, &sonic_rs::to_vec(&written).expect("JSON")).expect("an expanded instance");
 
         let metadata = ObservationMetadata::admit(document.into_parts())
             .expect("the sub-attributes are committed")
@@ -230,7 +230,7 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 3}],
             "https://uri.etsi.org/ngsi-ld/unitCode": [{"@value": "urn:ngsi-ld:null"}]
         });
-        let document = InstanceDocument::from_slice(&speed, &serde_json::to_vec(&written).expect("JSON")).expect("an expanded instance");
+        let document = InstanceDocument::from_slice(&speed, &sonic_rs::to_vec(&written).expect("JSON")).expect("an expanded instance");
         assert!(ObservationMetadata::admit(document.into_parts()).is_err());
     }
 
@@ -238,7 +238,7 @@ mod tests {
     fn an_instance_carrying_no_metadata_member_has_no_metadata() {
         let speed: AttributeName = "https://example.org/speed".parse().expect("a valid name");
         let written = json!({"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 3}]});
-        let document = InstanceDocument::from_slice(&speed, &serde_json::to_vec(&written).expect("JSON")).expect("an expanded instance");
+        let document = InstanceDocument::from_slice(&speed, &sonic_rs::to_vec(&written).expect("JSON")).expect("an expanded instance");
         assert!(ObservationMetadata::admit(document.into_parts()).expect("nothing to refuse").is_none());
     }
 }

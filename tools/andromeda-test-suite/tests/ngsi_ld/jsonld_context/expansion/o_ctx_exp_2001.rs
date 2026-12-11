@@ -19,7 +19,7 @@ use ngsi_ld::{
     },
     model::{Context, ContextEntry, Entity, EntityFragment, InlineContext, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: the Location of a stored @context, a reference relative to the broker's origin, resolves as the body
 /// @context of Batch Entity Create, Upsert and Update, and of Append Entity Attributes, as it does for Create

@@ -74,10 +74,10 @@ impl DeletedMembers {
 mod tests {
     use crate::deleted_members::{DeletableMember, DeletedMembers};
     use andromeda_ngsi_ld_model::subscription_request::SubscriptionRequest;
-    use serde_json::json;
+    use sonic_rs::json;
 
-    fn fragment(members: &serde_json::Value) -> SubscriptionRequest {
-        serde_json::from_value(members.clone()).expect("a readable fragment")
+    fn fragment(members: &sonic_rs::Value) -> SubscriptionRequest {
+        sonic_rs::from_value(members).expect("a readable fragment")
     }
 
     /// Clause 5.5.8: a member written as the NGSI-LD Null is deleted, one that

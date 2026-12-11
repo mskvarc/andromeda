@@ -9,7 +9,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::model::AttributeName;
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the cases' `@context`.
 const TERMS: [&str; 4] = ["Building", "name", "subCategory", "locatedAt"];

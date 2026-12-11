@@ -92,7 +92,7 @@ mod tests {
         test_documents::literal,
     };
     use andromeda_ngsi_ld_representation::container_terms::{ContainerTerms, TermContainer};
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// The container terms of `context`, processed with the Core `@context`.
     async fn containers_of(context: &Value) -> ContainerTerms {

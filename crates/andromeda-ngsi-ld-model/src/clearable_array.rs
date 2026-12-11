@@ -156,7 +156,7 @@ fn element<'de, E: Deserialize<'de>, Er: DeserializeError>(read: Clearable<E>) -
 mod tests {
     use crate::{clearable::Clearable, clearable_array};
     use serde::{Deserialize, Serialize};
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A carrier standing in for an update fragment.
     #[derive(Debug, Serialize, Deserialize)]
@@ -177,8 +177,8 @@ mod tests {
         numbers: Clearable<Vec<u8>>,
     }
 
-    fn read(fragment: &serde_json::Value) -> Result<Carrier, serde_json::Error> {
-        serde_json::from_str(&fragment.to_string())
+    fn read(fragment: &sonic_rs::Value) -> Result<Carrier, sonic_rs::Error> {
+        sonic_rs::from_str(&fragment.to_string())
     }
 
     /// Clause 4.5.0: an array member is deleted by an array of one NGSI-LD Null
@@ -189,7 +189,9 @@ mod tests {
             let deleted = read(&json!({"names": deletion, "numbers": deletion})).expect("the Null");
             assert!(deleted.names.is_ngsi_ld_null() && deleted.numbers.is_ngsi_ld_null(), "{deletion}");
             pretty_assertions::assert_eq!(
-                serde_json::to_value(&deleted).expect("writes"),
+                sonic_rs::to_string(&deleted)
+                    .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                    .expect("writes"),
                 json!({"names": ["urn:ngsi-ld:null"], "numbers": ["urn:ngsi-ld:null"]})
             );
         }
@@ -200,7 +202,12 @@ mod tests {
     fn the_null_beside_another_element_is_an_element() {
         let read = read(&json!({"names": ["speed", "urn:ngsi-ld:null"]})).expect("two names");
         pretty_assertions::assert_eq!(read.names, Clearable::Set(vec!["speed".to_owned(), "urn:ngsi-ld:null".to_owned()]));
-        pretty_assertions::assert_eq!(serde_json::to_value(&read).expect("writes"), json!({"names": ["speed", "urn:ngsi-ld:null"]}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&read)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("writes"),
+            json!({"names": ["speed", "urn:ngsi-ld:null"]})
+        );
     }
 
     #[test]
@@ -224,8 +231,8 @@ mod tests {
         names: Clearable<Vec<String>>,
     }
 
-    fn read_one_or_many(fragment: &serde_json::Value) -> Result<OneOrMany, serde_json::Error> {
-        serde_json::from_str(&fragment.to_string())
+    fn read_one_or_many(fragment: &sonic_rs::Value) -> Result<OneOrMany, sonic_rs::Error> {
+        sonic_rs::from_str(&fragment.to_string())
     }
 
     /// Clause 5.2.9: a single string reads as the array of that one element,

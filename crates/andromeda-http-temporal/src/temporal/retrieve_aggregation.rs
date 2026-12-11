@@ -208,7 +208,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::TemporalFormat};
     use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
     use andromeda_ngsi_ld_request::{query::temporal::TemporalQueryParameters, representation_parameter::WrittenValue};
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn asking(format: TemporalFormat) -> TemporalQueryParameters {
         TemporalQueryParameters {

@@ -47,12 +47,12 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::query::body::Query;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The query a clause 5.2.23 body describes, which is the cheapest way to
     /// build a complete set of parameters, admitted for Query Entities.
-    fn query_of(body: serde_json::Value) -> AdmittedEntityQuery {
-        let body: Query = serde_json::from_value(body).expect("a valid clause 5.2.23 body");
+    fn query_of(body: &sonic_rs::Value) -> AdmittedEntityQuery {
+        let body: Query = sonic_rs::from_value(body).expect("a valid clause 5.2.23 body");
         EntityQueryParameters::try_from(body)
             .expect("an entity-applicable query")
             .admit(EntityQueryOperation::Query, PERMISSIVE)
@@ -68,7 +68,7 @@ mod tests {
     /// entity holds a literal `value` key and drops every entity that matches.
     #[test]
     fn the_json_keys_declaration_travels_with_the_filter_it_governs() {
-        let mut query = query_of(json!({
+        let mut query = query_of(&json!({
             "type": "Query",
             "q": "parkingTickets[value]==\"Overstay 60 minutes\"",
             "jsonKeys": "parkingTickets"
@@ -98,7 +98,7 @@ mod tests {
     /// deferred filter is the one every filter without a declaration gets.
     #[test]
     fn a_query_without_a_declaration_defers_none() {
-        let mut query = query_of(json!({"type": "Query", "q": "speed>50"}));
+        let mut query = query_of(&json!({"type": "Query", "q": "speed>50"}));
 
         let deferred = query.defer_split_filters();
 
@@ -110,7 +110,7 @@ mod tests {
     /// query that carried them leaves the local read selecting on identity alone.
     #[test]
     fn the_geoquery_and_scope_query_are_deferred_beside_q() {
-        let mut query = query_of(json!({
+        let mut query = query_of(&json!({
             "type": "Query",
             "geoQ": {"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [13.4, 52.5]},
             "scopeQ": "/Madrid/Gardens"

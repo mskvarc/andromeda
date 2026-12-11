@@ -56,12 +56,12 @@ mod tests {
     use crate::forwarded_subscription::ForwardedSubscription;
     use andromeda_ngsi_ld_lexicon::spec_version::SpecVersion;
     use andromeda_ngsi_ld_model::subscription_request::SubscriptionRequest;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// An update fragment deleting `entities`, `q` and `expiresAt` while it
     /// sets `watchedAttributes` and the notification endpoint.
     fn fragment() -> SubscriptionRequest {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "entities": ["urn:ngsi-ld:null"],
             "watchedAttributes": ["speed"],
             "q": "urn:ngsi-ld:null",
@@ -72,7 +72,9 @@ mod tests {
     }
 
     fn forwarded(conformance: Option<SpecVersion>) -> Value {
-        serde_json::to_value(ForwardedSubscription::new(fragment(), conformance)).expect("the fragment writes")
+        sonic_rs::to_string(&ForwardedSubscription::new(fragment(), conformance))
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the fragment writes")
     }
 
     /// Clause 4.5.0: a source of 1.6 or later, or naming no version, reads the

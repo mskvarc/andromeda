@@ -34,7 +34,7 @@ use ngsi_ld::{
         geometry::{Position, Shape},
     },
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: a Batch Entity Upsert creating fifty entities, one Attribute of each of the eight families among them
 /// beside a Property with a sub-attribute, and a second one replacing all fifty with changed values, dropped and

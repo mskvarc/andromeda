@@ -60,10 +60,10 @@ where
 #[cfg(test)]
 mod tests {
     use crate::query::body::Query;
-    use serde_json::json;
+    use sonic_rs::json;
 
-    fn rejected(member: &str, value: &serde_json::Value) -> bool {
-        serde_json::from_value::<Query>(json!({"type": "Query", member: value})).is_err()
+    fn rejected(member: &str, value: &sonic_rs::Value) -> bool {
+        sonic_rs::from_value::<Query>(&json!({"type": "Query", member: value})).is_err()
     }
 
     #[test]
@@ -77,8 +77,8 @@ mod tests {
 
     #[test]
     fn non_empty_arrays_are_accepted() {
-        assert!(serde_json::from_value::<Query>(json!({"type": "Query", "attrs": ["name"]})).is_ok());
-        assert!(serde_json::from_value::<Query>(json!({"type": "Query", "entities": [{"type": "T"}]})).is_ok());
+        assert!(sonic_rs::from_value::<Query>(&json!({"type": "Query", "attrs": ["name"]})).is_ok());
+        assert!(sonic_rs::from_value::<Query>(&json!({"type": "Query", "entities": [{"type": "T"}]})).is_ok());
     }
 
     #[test]

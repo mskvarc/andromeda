@@ -18,7 +18,7 @@ use ngsi_ld::{
         geometry::{Position, Shape},
     },
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 use url::Url;
 
 /// The street address of the Empire State building.
@@ -121,9 +121,12 @@ async fn c_9_0001_a_colliding_term_expands_through_the_core_context() -> Result<
     let served = ServedContexts::start(&namespace).await?;
     let id = created_with_location(&namespace, &colliding_context(&served, &namespace).await?).await?;
     let body = retrieved_document(&broker::front()?, &id).await?;
-    expect_that!(body.pointer("/location/value"), some(eq(&empire_state_point())));
+    expect_that!(body.pointer(&sonic_rs::pointer!["location", "value"]), some(eq(&empire_state_point())));
     expect_that!(body.get("https://schema.org/location"), none());
-    expect_that!(body.pointer("/https:~1~1schema.org~1name/value"), some(eq(&json!("Empire State"))));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["https://schema.org/name", "value"]),
+        some(eq(&json!("Empire State")))
+    );
     served.stop();
     Ok(())
 }
@@ -147,7 +150,7 @@ async fn c_9_0002_the_core_context_wins_from_the_first_position() -> Result<()> 
         .await?;
     let id = created_with_location(&namespace, &core_first).await?;
     let body = retrieved_document(&broker::front()?, &id).await?;
-    expect_that!(body.pointer("/location/value"), some(eq(&empire_state_point())));
+    expect_that!(body.pointer(&sonic_rs::pointer!["location", "value"]), some(eq(&empire_state_point())));
     expect_that!(body.get("https://schema.org/location"), none());
     served.stop();
     Ok(())

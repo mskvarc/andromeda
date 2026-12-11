@@ -15,7 +15,7 @@ use serde::Deserialize;
 pub enum DryRunError {
     /// The body is not the `{"deleted": n}` object.
     #[error("the body is not a count of deleted instances")]
-    NotACount(#[source] serde_json::Error),
+    NotACount(#[source] sonic_rs::Error),
 }
 
 /// What a dry run answers: the number of instances the window matches.
@@ -40,7 +40,7 @@ pub fn delete_request(client: &BrokerClient, query: &str) -> Result<UncheckedReq
 ///
 /// Returns [`DryRunError`] when the body is not a count.
 pub fn dry_run_count(response: &Response<Bytes>) -> Result<u64, DryRunError> {
-    serde_json::from_slice::<DryRun>(response.body())
+    sonic_rs::from_slice::<DryRun>(response.body())
         .map(|report| report.deleted)
         .map_err(DryRunError::NotACount)
 }

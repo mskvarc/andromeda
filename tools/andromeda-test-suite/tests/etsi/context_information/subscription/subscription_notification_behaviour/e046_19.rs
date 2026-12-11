@@ -27,7 +27,7 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: If a subscription has a datasetId member instances should be filtered based on that datasetId.
 /// Clause: 4.5.5, 5.8.6
@@ -60,10 +60,10 @@ async fn e046_19_check_that_only_the_attribute_instances_that_match_the_dataset_
 
     let notification = sink.wait_for(1, 1).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data/0/id"), some(eq(&json!(building.id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(building.id.to_string()))));
     expect_that!(
-        body.pointer("/data/0"),
+        body.pointer(&sonic_rs::pointer!["data", 0]),
         some(
             matches_document(json!({
                 "type": "Building",

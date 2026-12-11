@@ -21,7 +21,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::CreateOrUpdateTemporalEvolution},
     model::APPLICATION_JSON,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can create a temporal representation of an entity
 /// Clause: 5.6.11

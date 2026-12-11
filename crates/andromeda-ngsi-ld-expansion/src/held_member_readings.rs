@@ -65,7 +65,7 @@ impl HeldMemberReadings {
         body_bytes: usize,
         aliases: &CoreTermAliases,
         expansion: &RedefinedMemberExpansion,
-    ) -> Result<HeldMemberReadings, serde_json::Error> {
+    ) -> Result<HeldMemberReadings, sonic_rs::Error> {
         let limit = body_bytes.saturating_mul(READ_BODY_LENGTHS);
         let mut read = HeldMemberReadings::default();
         let mut round = found;

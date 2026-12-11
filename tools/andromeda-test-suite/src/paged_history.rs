@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::headers::{ContentRange, ContentRangeSize},
     model::{BuildError, DateTime, DocumentError, Input, Lossless, Output, Property, TemporalError, evolution::TemporalEntity},
 };
-use serde_json::Value;
+use sonic_rs::{Array, JsonContainerTrait, JsonValueMutTrait, Value};
 use std::str::{self, Utf8Error};
 
 /// Why a history could not be built or a page not read.
@@ -33,7 +33,7 @@ pub enum PagedHistoryError {
     Utf8(#[from] Utf8Error),
     /// The body of a page is not JSON.
     #[error("the body of the page is not JSON")]
-    Json(#[from] serde_json::Error),
+    Json(#[from] sonic_rs::Error),
     /// The body of a page is not a temporal entity.
     #[error("the body of the page is not a temporal entity")]
     Document(#[from] DocumentError),
@@ -77,9 +77,9 @@ pub fn series(namespace: &Namespace, suffix: &str, speed: &[(i32, u32)], fuel: &
 ///
 /// Returns [`PagedHistoryError`] when the body is not UTF-8, not JSON or not a temporal entity.
 pub fn read(response: &Response<Bytes>) -> Result<TemporalEntity<Output>, PagedHistoryError> {
-    let mut page: Value = serde_json::from_str(str::from_utf8(response.body())?)?;
-    if let Value::Object(members) = &mut page {
-        members.retain(|_, member| !matches!(member, Value::Array(items) if items.is_empty()));
+    let mut page: Value = sonic_rs::from_str(str::from_utf8(response.body())?)?;
+    if let Some(members) = page.as_object_mut() {
+        members.retain(|_, member| !member.as_array().is_some_and(Array::is_empty));
     }
     Ok(TemporalEntity::<Output>::parse(&page.to_string(), Lossless::Normalized)?)
 }

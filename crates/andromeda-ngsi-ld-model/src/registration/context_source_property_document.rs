@@ -231,7 +231,7 @@ impl DeclaredTimeInterval {
 
 /// `value` written as JSON and admitted as a literal.
 fn admitted(value: &impl Serialize) -> Result<JsonLiteral, JsonLiteralError> {
-    JsonLiteral::admit(&serde_json::to_string(value).map_err(|source| JsonLiteralError::Syntax { source })?)
+    JsonLiteral::admit(&sonic_rs::to_string(value).map_err(|source| JsonLiteralError::Syntax { source })?)
 }
 
 impl ContextSourceRegistration {
@@ -292,13 +292,13 @@ mod tests {
         namespace_expander::EXAMPLE_NAMESPACE,
     };
     use andromeda_ngsi_ld_query_evaluation::{q::filter_run::filter_holds, queried_entity::linked_entities::NoLinkedEntities};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, Value, json};
     use std::collections::BTreeSet;
 
     /// One registration declaring every Table 5.2.9-1 member, every Table
     /// 5.2.9-2 member, both system timestamps and one added property.
     fn fully_populated() -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:1",
             "type": "ContextSourceRegistration",
             "registrationName": "vehicles",
@@ -334,7 +334,7 @@ mod tests {
 
     fn document_of(registration: &ContextSourceRegistration) -> Value {
         let document = registration.property_members().document().expect("the document builds");
-        serde_json::from_str(document.into_literal().text()).expect("the document is JSON")
+        sonic_rs::from_str(document.into_literal().text()).expect("the document is JSON")
     }
 
     /// A JSON value as the data model compares it: numbers by value.
@@ -363,8 +363,10 @@ mod tests {
     fn the_property_document_carries_table_5_2_9_1_members_under_core_iris_and_the_added_properties() {
         let registration = fully_populated();
         let document = document_of(&registration);
-        let written = serde_json::to_value(&registration).expect("the registration writes");
-        let keys: BTreeSet<&str> = document.as_object().expect("an object").keys().map(String::as_str).collect();
+        let written = sonic_rs::to_string(&registration)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the registration writes");
+        let keys: BTreeSet<&str> = document.as_object().expect("an object").iter().map(|(key, _)| key).collect();
         let expected: BTreeSet<&str> = TABLE_MEMBERS.iter().map(|(_, iri)| iri.as_str()).chain(["https://example.org/tier"]).collect();
         pretty_assertions::assert_eq!(keys, expected);
         let declared = ["expiresAt", "managementInterval", "observationInterval"];
@@ -412,7 +414,7 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/createdAt",
             "https://uri.etsi.org/ngsi-ld/modifiedAt",
         ] {
-            assert!(!members.contains_key(left_out), "{left_out}");
+            assert!(!members.contains_key(&left_out), "{left_out}");
         }
     }
 
@@ -420,7 +422,7 @@ mod tests {
     /// `mode`, and a filter reads the assumed mode.
     #[test]
     fn a_registration_declaring_no_mode_reads_as_inclusive() {
-        let registration: ContextSourceRegistration = serde_json::from_value(json!({
+        let registration: ContextSourceRegistration = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:2",
             "type": "ContextSourceRegistration",
             "information": [{"propertyNames": ["https://example.org/speed"]}],

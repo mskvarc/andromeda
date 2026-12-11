@@ -9,7 +9,7 @@ use crate::{
 use andromeda_test_suite::namespace::Namespace;
 use googletest::prelude::*;
 use ngsi_ld::model::NgsiLdMediaType;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, Value, json};
 
 /// The `EntityType` `id` named `name`, its attribute names `attributes` in text order.
 fn entity_type(id: &str, name: &str, attributes: &[&str]) -> Value {
@@ -36,9 +36,10 @@ async fn c_5_8_0001_the_detailed_entity_types() -> Result<()> {
             .await,
     )?;
     // Clause 5.7.6 leaves the order of the types and of their attribute names open.
-    let Value::Array(mut types) = body else {
+    let Some(items) = body.as_array() else {
         return fail!("the detailed entity types are not an array: {body}");
     };
+    let mut types = items.to_vec();
     sort_items_by(&mut types, "id");
     for entity_type in &mut types {
         sort_texts(entity_type, "/attributeNames");

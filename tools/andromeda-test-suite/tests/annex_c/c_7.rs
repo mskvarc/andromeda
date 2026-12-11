@@ -11,7 +11,7 @@ use andromeda_test_suite::{
 };
 use googletest::prelude::*;
 use ngsi_ld::model::{DateTime, Entity, EntityId, Property};
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 use url::Url;
 
 /// Serves the parking `@context` the Entity is written under and the abbreviated one naming the same IRIs
@@ -30,11 +30,12 @@ async fn parking_written(served: &ServedContexts, namespace: &Namespace, front: 
             }}),
         )
         .await?;
+    let abbreviated_term = namespace.suffixed("OffP");
     let abbreviated = served
         .serve(
             "parking-abbreviated.jsonld",
             &json!({"@context": {
-                namespace.suffixed("OffP"): iri,
+                abbreviated_term: iri,
                 "ava": "http://example.org/parking/availableSpotNumber",
                 "total": "http://example.org/parking/totalSpotNumber",
             }}),

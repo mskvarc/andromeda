@@ -55,7 +55,7 @@ impl GeometryChange {
 mod tests {
     use crate::hoisted_location::GeometryChange;
     use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonValueMutTrait, Value, json};
     use std::{ptr, sync::Arc};
 
     const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
@@ -80,9 +80,11 @@ mod tests {
     fn vehicle_document(members: &[(&str, Value)]) -> Vec<u8> {
         let mut node = json!({"@id": "urn:ngsi-ld:Vehicle:A", "@type": ["https://example.org/Vehicle"]});
         if let Some(node) = node.as_object_mut() {
-            node.extend(members.iter().map(|(name, value)| ((*name).to_owned(), value.clone())));
+            for (name, value) in members {
+                node.insert(name, value.clone());
+            }
         }
-        serde_json::to_vec(&json!([node])).expect("JSON")
+        sonic_rs::to_vec(&json!([node])).expect("JSON")
     }
 
     /// A Vehicle holding the given members.

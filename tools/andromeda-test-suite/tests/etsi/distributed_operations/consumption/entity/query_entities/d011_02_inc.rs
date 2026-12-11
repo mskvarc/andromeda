@@ -9,7 +9,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, query::Locality};
-use serde_json::json;
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, json};
 
 /// Pins: Check that if one queries with the local flag, no entity from Context Source gets returned
 /// Clause: 4.3.3, 4.3.6.2, 5.7.2, 6.3.18
@@ -34,10 +34,7 @@ async fn d011_02_inc_query_the_context_broker_with_local_flag() -> Result<()> {
         )
     };
     let mut reply = vehicle_reply(&namespace, 1, "Mercedes", "isParked", "Downtown1", "Bob");
-    reply
-        .as_object_mut()
-        .or_fail()?
-        .insert("@context".to_owned(), json!([vocabulary.url().as_str()]));
+    reply.as_object_mut().or_fail()?.insert(&"@context", json!([vocabulary.url().as_str()]));
     let reply = reply;
     stub(&source, rule(), StatusCode::OK, Some(&json!([reply]))).await?;
     let received = broker

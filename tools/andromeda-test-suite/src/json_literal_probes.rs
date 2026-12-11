@@ -15,6 +15,7 @@ use crate::{
     problem::answered,
     raw_temporal,
     value::from_json,
+    written_value::{object_of, written_value},
 };
 use googletest::prelude::*;
 use http::StatusCode;
@@ -204,8 +205,8 @@ pub async fn create_json_property(broker: &BrokerClient, probe: &Probe, json: &s
 ///
 /// Fails when `member` is not JSON or the broker refuses the Entity.
 pub async fn create_member(broker: &BrokerClient, probe: &Probe, member: &str) -> Result<()> {
-    let literal = serde_json::from_str::<serde_json::Value>(member)?;
-    let value = from_json(&serde_json::json!({ "settings": literal })).or_fail()?;
+    let literal = written_value(member.as_bytes())?;
+    let value = from_json(&object_of([("settings", literal)])).or_fail()?;
     probe.create(broker, Payload::Value(value)).await
 }
 

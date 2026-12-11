@@ -119,7 +119,7 @@ mod tests {
         queried_entity::{linked_entities::NoLinkedEntities, scoped_entity::ScopedEntity},
         split_filter::leaf_truths,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn selection(q: Option<&str>, scope: Option<&str>) -> EntitySelection {
         EntitySelection::builder()

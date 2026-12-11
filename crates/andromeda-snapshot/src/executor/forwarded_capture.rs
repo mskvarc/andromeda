@@ -91,7 +91,7 @@ mod tests {
     use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, registration::forwarding_mode::ForwardingMode};
     use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingLimit;
     use chrono::Utc;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{iter::once, num::NonZeroUsize};
 
     const SPEED: &str = "https://uri.etsi.org/ngsi-ld/default-context/speed";

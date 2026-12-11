@@ -184,7 +184,7 @@ mod tests {
         attribute_nesting::AttributeNestingLimit,
         payload_budget::{EntityPayloadBudget, GeometryOwner, PayloadBudgetExceeded},
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::num::NonZeroUsize;
 
     fn budget(values: usize, positions: usize) -> EntityPayloadBudget {
@@ -196,7 +196,7 @@ mod tests {
     }
 
     fn document(expanded: &Value) -> EntityDocument {
-        EntityDocument::from_slice(&serde_json::to_vec(expanded).expect("JSON")).expect("a written document")
+        EntityDocument::from_slice(&sonic_rs::to_vec(expanded).expect("JSON")).expect("a written document")
     }
 
     /// A Vehicle located by a square: one ring of five positions.
@@ -258,7 +258,7 @@ mod tests {
         let attribute: AttributeName = "https://example.org/n".parse().expect("a valid attribute name");
         let fragment = InstanceDocument::from_slice(
             &attribute,
-            &serde_json::to_vec(&json!({
+            &sonic_rs::to_vec(&json!({
                 "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
                 "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}, {"@value": 2}, {"@value": 3}]
             }))

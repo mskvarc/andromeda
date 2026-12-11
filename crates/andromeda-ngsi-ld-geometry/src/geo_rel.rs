@@ -220,7 +220,7 @@ mod tests {
     fn a_non_numeric_distance_is_a_typed_error() {
         assert!(matches!(
             "near;maxDistance==far".parse::<GeoRel>().expect_err("must fail"),
-            GeoRelParseError::InvalidDistance(PositiveDistanceParseError::InvalidSyntax(_))
+            GeoRelParseError::InvalidDistance(PositiveDistanceParseError::InvalidSyntax)
         ));
     }
 
@@ -247,7 +247,7 @@ mod tests {
             assert!(
                 matches!(
                     format!("near;maxDistance=={raw}").parse::<GeoRel>().expect_err("must fail"),
-                    GeoRelParseError::InvalidDistance(PositiveDistanceParseError::InvalidSyntax(_))
+                    GeoRelParseError::InvalidDistance(PositiveDistanceParseError::InvalidSyntax)
                 ),
                 "{raw} should be rejected as invalid syntax"
             );
@@ -333,8 +333,8 @@ mod tests {
 
     #[test]
     fn georel_serialises_as_its_wire_token() {
-        pretty_assertions::assert_eq!(serde_json::to_value(GeoRel::Within).expect("serialises"), serde_json::json!("within"));
-        let decoded: GeoRel = serde_json::from_value(serde_json::json!("near;maxDistance==1000")).expect("deserialises");
+        pretty_assertions::assert_eq!(sonic_rs::to_value(&GeoRel::Within).expect("serialises"), sonic_rs::json!("within"));
+        let decoded: GeoRel = sonic_rs::from_value(&sonic_rs::json!("near;maxDistance==1000")).expect("deserialises");
         pretty_assertions::assert_eq!(
             decoded,
             GeoRel::Near {

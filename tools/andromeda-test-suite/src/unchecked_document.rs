@@ -10,14 +10,14 @@ use ngsi_ld::{
     http::UncheckedDocument,
     model::{InvalidJson, RawJson},
 };
-use serde_json::value::RawValue;
+use sonic_rs::LazyValue;
 
 /// Why a rendering cannot become an unchecked document.
 #[derive(Debug, thiserror::Error)]
 pub enum UncheckedDocumentError {
     /// The rendering is not a JSON object.
     #[error("a rendered document is not a JSON object: {0}")]
-    NotAnObject(RawJson, #[source] serde_json::Error),
+    NotAnObject(RawJson, #[source] sonic_rs::Error),
     /// A member of the rendering is not JSON text the model reads back.
     #[error("a rendered member is not JSON")]
     Member(#[source] InvalidJson),
@@ -30,12 +30,12 @@ pub enum UncheckedDocumentError {
 /// Returns [`UncheckedDocumentError`] when `rendered` is not a JSON object.
 pub fn from_rendered(rendered: &RawJson) -> Result<UncheckedDocument, UncheckedDocumentError> {
     let text = rendered.to_string();
-    let members: IndexMap<String, Box<RawValue>> = serde_json::from_str(&text).map_err(|error| {
+    let members: IndexMap<String, LazyValue<'_>> = sonic_rs::from_str(&text).map_err(|error| {
         // clone: the error must own the rendering it reports
         UncheckedDocumentError::NotAnObject(rendered.clone(), error)
     })?;
     members.iter().try_fold(UncheckedDocument::empty(), |document, (name, value)| {
-        let raw: RawJson = value.get().parse().map_err(UncheckedDocumentError::Member)?;
+        let raw: RawJson = value.as_raw_str().parse().map_err(UncheckedDocumentError::Member)?;
         Ok(document.set_member(name, &raw))
     })
 }

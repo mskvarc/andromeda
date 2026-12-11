@@ -193,7 +193,7 @@ mod tests {
     use andromeda_jsonld::context_cache::DownloadedContext;
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
     use andromeda_ngsi_ld_query::page_reach::PageReach;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::sync::Mutex;
     use url::Url;
     use uuid::{Uuid, Version};

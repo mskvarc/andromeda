@@ -28,7 +28,7 @@ use andromeda_subscription::store::SubscriptionStore;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Query, SimpleExpr};
-use serde_json::json;
+use sonic_rs::json;
 use sqlx::PgPool;
 use std::sync::Arc;
 

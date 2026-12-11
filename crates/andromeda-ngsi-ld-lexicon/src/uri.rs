@@ -219,9 +219,9 @@ mod tests {
     #[test]
     fn uri_urn_json_round_trip() {
         let uri: Uri = "urn:ngsi-ld:Building:001".parse().unwrap();
-        let json = serde_json::to_string(&uri).unwrap();
+        let json = sonic_rs::to_string(&uri).unwrap();
         pretty_assertions::assert_eq!(json, "\"urn:ngsi-ld:Building:001\"");
-        let parsed: Uri = serde_json::from_str(&json).unwrap();
+        let parsed: Uri = sonic_rs::from_str(&json).unwrap();
         pretty_assertions::assert_eq!(parsed, uri);
     }
 
@@ -229,8 +229,8 @@ mod tests {
     fn uri_url_json_round_trip() {
         let uri: Uri = "https://example.com/entity/1".parse().unwrap();
         assert!(matches!(uri.view(), UriView::Url(_)));
-        let json = serde_json::to_string(&uri).unwrap();
-        let parsed: Uri = serde_json::from_str(&json).unwrap();
+        let json = sonic_rs::to_string(&uri).unwrap();
+        let parsed: Uri = sonic_rs::from_str(&json).unwrap();
         pretty_assertions::assert_eq!(parsed, uri);
     }
 
@@ -303,9 +303,9 @@ mod tests {
         assert!(matches!(parsed.view(), UriView::Iri(_)), "a non-ASCII identifier is held as an IRI: {parsed:?}");
         pretty_assertions::assert_eq!(parsed.as_str(), raw);
 
-        let json = serde_json::to_string(&parsed).expect("serialises");
+        let json = sonic_rs::to_string(&parsed).expect("serialises");
         pretty_assertions::assert_eq!(json, format!("{raw:?}"), "no percent-encoding on the way out");
-        let reparsed: Uri = serde_json::from_str(&json).expect("deserialises");
+        let reparsed: Uri = sonic_rs::from_str(&json).expect("deserialises");
         pretty_assertions::assert_eq!(reparsed, parsed);
     }
 
@@ -381,8 +381,8 @@ mod tests {
         ] {
             let parsed: Uri = raw.parse().expect("a URI of any length");
             pretty_assertions::assert_eq!(parsed.as_str(), raw);
-            let json = serde_json::to_string(&parsed).expect("serialises");
-            pretty_assertions::assert_eq!(serde_json::from_str::<Uri>(&json).expect("deserialises"), parsed);
+            let json = sonic_rs::to_string(&parsed).expect("serialises");
+            pretty_assertions::assert_eq!(sonic_rs::from_str::<Uri>(&json).expect("deserialises"), parsed);
         }
     }
 

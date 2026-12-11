@@ -242,9 +242,9 @@ mod tests {
 
     #[test]
     fn a_json_string_deserializes_under_the_same_rules() {
-        let parsed: NgsiLdDateTime = serde_json::from_str(r#""2026-07-25T10:00:00,5Z""#).expect("a JSON DateTime");
+        let parsed: NgsiLdDateTime = sonic_rs::from_str(r#""2026-07-25T10:00:00,5Z""#).expect("a JSON DateTime");
         pretty_assertions::assert_eq!(parsed.to_string(), "2026-07-25T10:00:00.500Z");
-        assert!(serde_json::from_str::<NgsiLdDateTime>(r#""2026-07-25T10:00:00+00:00""#).is_err());
-        assert!(serde_json::from_str::<NgsiLdDateTime>("12").is_err());
+        assert!(sonic_rs::from_str::<NgsiLdDateTime>(r#""2026-07-25T10:00:00+00:00""#).is_err());
+        assert!(sonic_rs::from_str::<NgsiLdDateTime>("12").is_err());
     }
 }

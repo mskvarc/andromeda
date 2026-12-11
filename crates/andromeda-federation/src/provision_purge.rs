@@ -242,14 +242,14 @@ mod tests {
     use crate::provision_purge::{forwarded_query_string, narrowed_query_string, reported_ids};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     fn uri(raw: &str) -> Identifier {
         raw.parse().expect("valid URI")
     }
 
     fn registration(information: &Value) -> ContextSourceRegistration {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:csr:1",
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",

@@ -127,8 +127,8 @@ impl Compacted<'_> {
 // Hand-written: a compacted value is written as the JSON it stands for, a
 // number in its compacted spelling and a typed geometry as its type and
 // positions, which no derive over the variants writes. A number is handed over
-// as the arbitrary-precision number token a `serde_json::Number` hands over,
-// its spelling borrowed from the tree rather than copied into one.
+// as its spelling, written verbatim and borrowed from the tree rather than
+// copied into a number.
 impl Serialize for Compacted<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {

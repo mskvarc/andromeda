@@ -13,8 +13,9 @@
 //! of a value as provided, so a box is checked when written and kept.
 
 use crate::{
-    coordinate_tape::{CoordinateTape, TapeItem},
+    coordinate_tape::CoordinateTape,
     position::{Position, PositionError},
+    tape_reader::TapeItem,
 };
 use strum::Display;
 use thiserror::Error;
@@ -151,7 +152,7 @@ mod tests {
         coordinate_tape::CoordinateTape,
         position::{Position, PositionError},
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn position(longitude: f64, latitude: f64, altitude: Option<f64>) -> Position {
         Position::try_new(longitude, latitude, altitude).expect("a position")

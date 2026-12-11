@@ -168,7 +168,7 @@ mod tests {
     use jsonld::syntax::IntoJsonWithContext;
     use jstrict::Print;
     use rdfx::vocabulary::no_vocabulary;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::borrow::Cow;
 
     /// The IRI of `hasValue`.

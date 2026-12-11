@@ -1,6 +1,6 @@
 //! The `PositiveNumber` distance a `near` relationship carries (clause 4.10).
 
-use serde_json::Number;
+use andromeda_ngsi_ld_number::json_value::json_tokens::{JsonToken, JsonTokens};
 use std::{fmt, str::FromStr};
 use thiserror::Error;
 
@@ -17,17 +17,19 @@ pub enum PositiveDistanceParseError {
     /// or trailing `.`, a leading zero, thousands separators, or non-numeric
     /// text all land here).
     #[error("invalid distance")]
-    InvalidSyntax(#[source] serde_json::Error),
-    /// The value parsed as a JSON number but is not representable as a finite
-    /// `f64` (`NaN` or an infinity). Left unchecked such a value reaches `PostGIS`
-    /// as a bare identifier rather than a distance.
+    InvalidSyntax,
+    /// The value is a JSON number no finite `f64` stands for: its magnitude
+    /// rounds past the largest double, to the infinity held here. Left
+    /// unchecked such a value reaches `PostGIS` as a bare identifier rather
+    /// than a distance.
     #[error("non-finite distance: {0}")]
-    NonFinite(Number),
-    /// The value is a finite number that is zero or negative. Clause 4.10's
-    /// grammar is `distance equal PositiveNumber`, so a non-positive distance is
-    /// not a `near` query at all.
+    NonFinite(f64),
+    /// The value is a finite number that is zero or negative, held as the
+    /// double it reads as. Clause 4.10's grammar is `distance equal
+    /// PositiveNumber`, so a non-positive distance is not a `near` query at
+    /// all.
     #[error("non-positive distance: {0}")]
-    NonPositive(Number),
+    NonPositive(f64),
 }
 
 /// A strictly positive distance in metres, validated against the clause 4.10
@@ -52,18 +54,45 @@ impl FromStr for PositiveDistance {
     type Err = PositiveDistanceParseError;
 
     fn from_str(value: &str) -> Result<PositiveDistance, PositiveDistanceParseError> {
-        // `serde_json::Number` accepts exactly the RFC 8259 `Number` grammar, so
-        // it rejects the leading `+`, bare `.`, and leading zeros that `f64`'s
-        // own parser tolerates but clause 4.10 forbids.
-        let number = Number::from_str(value).map_err(PositiveDistanceParseError::InvalidSyntax)?;
-        let Some(metres) = number.as_f64().filter(|metres| metres.is_finite()) else {
-            return Err(PositiveDistanceParseError::NonFinite(number));
-        };
+        if !is_json_number(value) {
+            return Err(PositiveDistanceParseError::InvalidSyntax);
+        }
+        let metres = value.parse::<f64>().map_err(|_not_a_double| PositiveDistanceParseError::InvalidSyntax)?;
+        if !metres.is_finite() {
+            return Err(PositiveDistanceParseError::NonFinite(metres));
+        }
         if metres <= 0.0 {
-            return Err(PositiveDistanceParseError::NonPositive(number));
+            return Err(PositiveDistanceParseError::NonPositive(metres));
         }
         Ok(PositiveDistance(metres))
     }
+}
+
+/// Whether `value` is exactly one JSON number, nothing around it.
+///
+/// The JSON reader accepts exactly the RFC 8259 `Number` grammar, so it
+/// rejects the leading `+`, bare `.`, and leading zeros that `f64`'s own
+/// parser tolerates but clause 4.10 forbids.
+fn is_json_number(value: &str) -> bool {
+    let mut tokens = JsonTokens::of_text(value);
+    let spelling = match tokens.next_token() {
+        Ok(Some(JsonToken::Number(spelling))) => spelling,
+        Ok(
+            Some(
+                JsonToken::Null
+                | JsonToken::Boolean(_)
+                | JsonToken::String(_)
+                | JsonToken::MemberName(_)
+                | JsonToken::ArrayStart
+                | JsonToken::ArrayEnd
+                | JsonToken::ObjectStart
+                | JsonToken::ObjectEnd,
+            )
+            | None,
+        )
+        | Err(_) => return false,
+    };
+    spelling.len() == value.len() && matches!(tokens.next_token(), Ok(None))
 }
 
 impl fmt::Display for PositiveDistance {
@@ -99,10 +128,7 @@ mod tests {
     fn a_value_outside_the_rfc_8259_number_grammar_is_a_syntax_error() {
         for input in ["+500", ".5", "5.", "007", "1,000", "", "far"] {
             assert!(
-                matches!(
-                    PositiveDistance::from_str(input).expect_err(input),
-                    PositiveDistanceParseError::InvalidSyntax(_)
-                ),
+                matches!(PositiveDistance::from_str(input).expect_err(input), PositiveDistanceParseError::InvalidSyntax),
                 "{input} must be a syntax error"
             );
         }
@@ -119,11 +145,22 @@ mod tests {
 
     #[test]
     fn a_non_positive_value_is_rejected() {
-        for input in ["0", "0.0", "-5"] {
+        for (input, rendered) in [("0", "0"), ("0.0", "0"), ("-5", "-5"), ("-0.25", "-0.25")] {
             let error = PositiveDistance::from_str(input).expect_err(input);
             assert!(
-                matches!(&error, PositiveDistanceParseError::NonPositive(number) if number.to_string() == input),
+                matches!(&error, PositiveDistanceParseError::NonPositive(number) if number.to_string() == rendered),
                 "{input} must be non-positive and name the rejected number"
+            );
+            pretty_assertions::assert_eq!(error.to_string(), format!("non-positive distance: {rendered}"));
+        }
+    }
+
+    #[test]
+    fn a_number_past_the_largest_double_is_non_finite() {
+        for input in ["1e400", "-1e400", "1.7976931348623159e308"] {
+            assert!(
+                matches!(PositiveDistance::from_str(input).expect_err(input), PositiveDistanceParseError::NonFinite(metres) if metres.is_infinite()),
+                "{input} must be non-finite"
             );
         }
     }

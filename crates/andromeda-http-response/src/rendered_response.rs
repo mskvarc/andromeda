@@ -1,8 +1,11 @@
 //! A rendered response body and what the response carrying it says about it.
 //!
-//! Every body is written straight from the typed model into the response: an
-//! entity, a temporal evolution or any other resource is serialised into its
-//! body as it is, so no document of the resource is ever held beside it.
+//! Every body is serialised from the typed model into the response's chunks:
+//! an entity, a temporal evolution or any other resource is written as it is,
+//! never built into a JSON tree first. A single body within the renderer's
+//! byte budget is serialised into memory and handed over whole, a larger one
+//! is streamed as it is serialised, and a page arrives member by member, so
+//! the bytes held beside the chunks stay within that budget.
 
 use crate::written_body::WrittenBody;
 use andromeda_ngsi_ld_render::{

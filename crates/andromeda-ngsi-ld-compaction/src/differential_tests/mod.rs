@@ -46,7 +46,7 @@ use andromeda_ngsi_ld_model::{entity::Entity, entity_system_times::EntitySystemT
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use chrono::{DateTime, TimeZone, Utc};
 use indexmap::IndexMap;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// An engine that resolves only what is embedded, never the network.
 pub(crate) fn offline_engine() -> JsonLdEngine {
@@ -61,13 +61,13 @@ fn now() -> DateTime<Utc> {
 
 /// The state a stored document decodes into.
 fn state_of(stored: &Value) -> EntityState {
-    EntityState::from_slice(&serde_json::to_vec(stored).expect("the stored document renders")).expect("the canonical codec reads the stored document")
+    EntityState::from_slice(&sonic_rs::to_vec(stored).expect("the stored document renders")).expect("the canonical codec reads the stored document")
 }
 
 /// A compaction outcome rendered for comparison: the compact entity's JSON,
 /// or the failure's text.
 fn rendered(outcome: Result<Entity, String>) -> Result<String, String> {
-    outcome.map(|entity| serde_json::to_string(&entity).expect("the compact entity renders"))
+    outcome.map(|entity| sonic_rs::to_string(&entity).expect("the compact entity renders"))
 }
 
 #[tokio::test]
@@ -129,8 +129,12 @@ async fn a_property_holding_the_empty_array_renders_the_empty_array() {
         .await
         .expect("the entity compacts");
 
-    let every_family = serde_json::to_value(&every_family).expect("the compact entity renders");
-    let structured = serde_json::to_value(&structured).expect("the compact entity renders");
+    let every_family = sonic_rs::to_string(&every_family)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the compact entity renders");
+    let structured = sonic_rs::to_string(&structured)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the compact entity renders");
     pretty_assertions::assert_eq!(every_family["untagged"], json!({"type": "Property", "value": []}));
     pretty_assertions::assert_eq!(structured["address"]["value"]["flats"], json!([]));
 }
@@ -226,7 +230,7 @@ async fn every_written_document_reads_as_the_temporal_entity_the_processor_compa
         let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
         for (name, expanded) in documents::written_documents() {
             let document =
-                EntityDocument::from_slice(&serde_json::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
+                EntityDocument::from_slice(&sonic_rs::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
             let evolution = TemporalDocument::new(document.clone(), EntitySystemTimes::default(), IndexMap::new());
             let expected = temporal_through_processor(&compactor, &terms, &document)
                 .await
@@ -250,7 +254,7 @@ fn scope_history_document() -> EntityDocument {
     let scope: AttributeName = "https://uri.etsi.org/ngsi-ld/scope".parse().expect("an attribute name");
     let instances = documents::scope_history_instances()
         .iter()
-        .map(|instance| InstanceDocument::from_slice(&scope, &serde_json::to_vec(instance).expect("the instance renders")).expect("the instance decodes"))
+        .map(|instance| InstanceDocument::from_slice(&scope, &sonic_rs::to_vec(instance).expect("the instance renders")).expect("the instance decodes"))
         .collect();
     EntityDocument::new(None, Vec::new(), None, None, IndexMap::from([(scope, AttributeMember::Instances(instances))]))
 }
@@ -300,7 +304,9 @@ async fn the_processor_fallback_reads_both_instances_of_a_scope_history() {
         .expect("the history compacts")
         .expect("the document holds a Scope history");
     pretty_assertions::assert_eq!(history.instances().len(), 2);
-    let rendered = serde_json::to_value(history.into_member()).expect("the history renders");
+    let rendered = sonic_rs::to_string(&history.into_member())
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the history renders");
     pretty_assertions::assert_eq!(rendered[0]["value"], json!("/Madrid/Gardens"));
     pretty_assertions::assert_eq!(rendered[0]["createdAt"], json!("2025-01-01T00:00:01Z"));
     pretty_assertions::assert_eq!(rendered[1]["deletedAt"], json!("2025-01-02T00:00:00Z"));
@@ -326,7 +332,7 @@ async fn every_written_document_reads_as_the_entity_the_processor_compacts_it_to
         let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
         for (name, expanded) in documents::written_documents() {
             let document =
-                EntityDocument::from_slice(&serde_json::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
+                EntityDocument::from_slice(&sonic_rs::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
             let expected = rendered(
                 document_entity_through_processor(&compactor, &terms, &document)
                     .await

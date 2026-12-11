@@ -45,6 +45,6 @@ allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
 futures = "0.3.34"
 pretty_assertions = "1.4.1"
-serde_json = "1.0.157"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt", "time"] }
 toml = "1.2.3"

@@ -153,28 +153,28 @@ mod tests {
 
     #[test]
     fn serde_deserialize_valid() {
-        let result: Result<NameBuf, _> = serde_json::from_str("\"temperature\"");
+        let result: Result<NameBuf, _> = sonic_rs::from_str("\"temperature\"");
         let name = result.expect("valid name deserializes");
         pretty_assertions::assert_eq!(name.as_str(), "temperature");
     }
 
     #[test]
     fn serde_deserialize_invalid_rejects() {
-        let result: Result<NameBuf, _> = serde_json::from_str("\"42bad\"");
+        let result: Result<NameBuf, _> = sonic_rs::from_str("\"42bad\"");
         assert!(result.is_err());
     }
 
     #[test]
     fn serde_serialize() {
         let name = NameBuf::new("temperature".to_string()).expect("valid name");
-        let json = serde_json::to_string(&name).expect("serializes");
+        let json = sonic_rs::to_string(&name).expect("serializes");
         pretty_assertions::assert_eq!(json, "\"temperature\"");
     }
 
     #[test]
     fn serde_serialize_prefixed() {
         let name = NameBuf::new("ngsild:speed".to_string()).expect("valid prefixed name");
-        let json = serde_json::to_string(&name).expect("serializes");
+        let json = sonic_rs::to_string(&name).expect("serializes");
         pretty_assertions::assert_eq!(json, "\"ngsild:speed\"");
     }
 }

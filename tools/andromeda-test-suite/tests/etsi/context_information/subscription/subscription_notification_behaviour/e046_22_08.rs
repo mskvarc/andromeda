@@ -8,7 +8,7 @@ use crate::context_information::subscription::subscription_notification_behaviou
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace};
 use googletest::prelude::*;
 use ngsi_ld::{http::operation::InstanceSelection, subscription::SubscriptionId};
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Delete all instances of an attribute and check the received notification
 /// Clause: 5.8.6, 4.5.5
@@ -20,11 +20,11 @@ async fn e046_22_08_check_that_a_notification_is_sent_with_matching_entity() -> 
     let id: SubscriptionId = namespace.urn_text("Subscription", 1).parse()?;
     let (notification, building, _subscription) = named_building_deletion_notification(&namespace, &id, NotifiedAs::Normalized, InstanceSelection::All).await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
-    expect_that!(body.pointer("/data/0/id"), some(eq(&json!(building.id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(eq(&json!(building.id.to_string()))));
     expect_that!(
-        body.pointer("/data/0"),
+        body.pointer(&sonic_rs::pointer!["data", 0]),
         some(
             matches_document(json!({
                 "type": "Building",

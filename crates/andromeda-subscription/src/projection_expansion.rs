@@ -69,7 +69,7 @@ mod tests {
         projection::{expanded_projection_list::ExpandedProjectionList, projection_error::ProjectionError, written_projection_list::WrittenProjectionList},
         query_error::QueryError,
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     fn lists(raw: &[&str]) -> Vec<WrittenProjectionList> {
         raw.iter().map(|list| list.parse().expect("valid projection list")).collect()
@@ -104,11 +104,15 @@ mod tests {
     async fn pick_and_omit_of_different_members_are_stored_expanded() {
         let (pick, omit) = expanded(&["id,speed"], &["https://schema.org/speed"]).await.expect("different members");
         assert_eq!(
-            serde_json::to_value(pick).expect("the lists write"),
+            sonic_rs::to_string(&pick)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("the lists write"),
             json!([[{"name": "id", "linked": []}, {"name": "https://example.com/speed", "linked": []}]])
         );
         assert_eq!(
-            serde_json::to_value(omit).expect("the lists write"),
+            sonic_rs::to_string(&omit)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("the lists write"),
             json!([[{"name": "https://schema.org/speed", "linked": []}]])
         );
     }

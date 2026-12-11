@@ -50,22 +50,21 @@ mod tests {
 
     #[test]
     fn a_present_geometry_binds_as_its_ewkb_buffer() {
-        let geometry =
-            GeometryForm::from_compact_text(&serde_json::json!({ "type": "Point", "coordinates": [13.38, 52.52] }).to_string()).expect("point parses");
+        let geometry = GeometryForm::from_compact_text(&sonic_rs::json!({ "type": "Point", "coordinates": [13.38, 52.52] }).to_string()).expect("point parses");
         let bytes = geometry_bytes(Some(&geometry)).expect("encodes").expect("present");
         assert_eq!(bytes.first(), Some(&0x01), "PostGIS reads little-endian EWKB: {bytes:?}");
     }
 
     #[test]
     fn a_point_binds_no_reach() {
-        let point = GeometryForm::from_compact_text(&serde_json::json!({ "type": "Point", "coordinates": [13.38, 52.52] }).to_string()).expect("point parses");
+        let point = GeometryForm::from_compact_text(&sonic_rs::json!({ "type": "Point", "coordinates": [13.38, 52.52] }).to_string()).expect("point parses");
         assert_eq!(reach_bytes(Some(&point)), None);
         assert_eq!(reach_bytes(None), None);
     }
 
     #[test]
     fn a_bowing_edge_binds_its_reach_as_a_polygon_that_decodes() {
-        let line = GeometryForm::from_compact_text(&serde_json::json!({ "type": "LineString", "coordinates": [[-30.0, 60.0], [30.0, 60.0]] }).to_string())
+        let line = GeometryForm::from_compact_text(&sonic_rs::json!({ "type": "LineString", "coordinates": [[-30.0, 60.0], [30.0, 60.0]] }).to_string())
             .expect("line parses");
         let bytes = reach_bytes(Some(&line)).expect("a long edge bows");
         let decoded = Geometry::try_from(&Ewkb::try_from(bytes.as_slice()).expect("canonical EWKB")).expect("decodes");

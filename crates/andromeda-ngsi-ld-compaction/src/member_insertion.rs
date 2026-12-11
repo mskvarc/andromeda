@@ -127,13 +127,15 @@ mod tests {
         Compacted::String(Arc::from(value))
     }
 
-    fn rendered(object: CompactedObjectBuilder<'_>) -> serde_json::Value {
-        serde_json::to_value(Compacted::Object(object.finish())).expect("a compacted object renders")
+    fn rendered(object: CompactedObjectBuilder<'_>) -> sonic_rs::Value {
+        sonic_rs::to_string(&Compacted::Object(object.finish()))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("a compacted object renders")
     }
 
     /// The entry `json` is written as under a key holding its values as
     /// `form` says, added to an object holding `existing` under the key.
-    fn json_literal_entry(existing: Option<Compacted<'static>>, json: Compacted<'static>, form: ArrayForm) -> serde_json::Value {
+    fn json_literal_entry(existing: Option<Compacted<'static>>, json: Compacted<'static>, form: ArrayForm) -> sonic_rs::Value {
         let key = CompactedKey::unchecked("a");
         let mut object = CompactedObjectBuilder::new();
         if let Some(existing) = existing {
@@ -150,8 +152,8 @@ mod tests {
         let mut kept = CompactedObjectBuilder::new();
         add_value(&mut kept, &CompactedKey::unchecked("a"), text("x"), ArrayForm::Kept);
 
-        pretty_assertions::assert_eq!(rendered(bare), serde_json::json!({"a": "x"}));
-        pretty_assertions::assert_eq!(rendered(kept), serde_json::json!({"a": ["x"]}));
+        pretty_assertions::assert_eq!(rendered(bare), sonic_rs::json!({"a": "x"}));
+        pretty_assertions::assert_eq!(rendered(kept), sonic_rs::json!({"a": ["x"]}));
     }
 
     #[test]
@@ -161,7 +163,7 @@ mod tests {
         add_value(&mut object, &CompactedKey::unchecked("a"), text("y"), ArrayForm::Collapsed);
         add_value(&mut object, &CompactedKey::unchecked("a"), text("z"), ArrayForm::Collapsed);
 
-        pretty_assertions::assert_eq!(rendered(object), serde_json::json!({"a": ["x", "y", "z"]}));
+        pretty_assertions::assert_eq!(rendered(object), sonic_rs::json!({"a": ["x", "y", "z"]}));
     }
 
     #[test]
@@ -175,7 +177,7 @@ mod tests {
             ArrayForm::Collapsed,
         );
 
-        pretty_assertions::assert_eq!(rendered(object), serde_json::json!({"a": ["x", "y", "z"]}));
+        pretty_assertions::assert_eq!(rendered(object), sonic_rs::json!({"a": ["x", "y", "z"]}));
     }
 
     #[test]
@@ -185,8 +187,8 @@ mod tests {
         let mut bare = CompactedObjectBuilder::new();
         add_value(&mut bare, &CompactedKey::unchecked("a"), Compacted::Array(Vec::new()), ArrayForm::Collapsed);
 
-        pretty_assertions::assert_eq!(rendered(kept), serde_json::json!({"a": []}));
-        pretty_assertions::assert_eq!(rendered(bare), serde_json::json!({}));
+        pretty_assertions::assert_eq!(rendered(kept), sonic_rs::json!({"a": []}));
+        pretty_assertions::assert_eq!(rendered(bare), sonic_rs::json!({}));
     }
 
     #[test]
@@ -217,7 +219,9 @@ mod tests {
             Compacted::Array(vec![text("x"), text("y")]),
             text("x"),
         ] {
-            let written = serde_json::to_value(&json).expect("the literal renders");
+            let written = sonic_rs::to_string(&json)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("the literal renders");
             pretty_assertions::assert_eq!(json_literal_entry(None, json, ArrayForm::Collapsed), written);
         }
     }
@@ -232,7 +236,9 @@ mod tests {
             Compacted::Array(vec![Compacted::Array(vec![text("x"), text("y")])]),
             Compacted::Array(vec![text("x"), text("y")]),
         ] {
-            let written = serde_json::to_value(&json).expect("the literal renders");
+            let written = sonic_rs::to_string(&json)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("the literal renders");
             pretty_assertions::assert_eq!(json_literal_entry(None, json, ArrayForm::Kept), written);
         }
     }
@@ -243,17 +249,14 @@ mod tests {
     #[test]
     fn a_json_literal_joins_the_values_a_key_already_holds() {
         let array = || Compacted::Array(vec![text("y"), text("z")]);
-        pretty_assertions::assert_eq!(
-            json_literal_entry(Some(text("x")), array(), ArrayForm::Kept),
-            serde_json::json!(["x", "y", "z"])
-        );
+        pretty_assertions::assert_eq!(json_literal_entry(Some(text("x")), array(), ArrayForm::Kept), sonic_rs::json!(["x", "y", "z"]));
         pretty_assertions::assert_eq!(
             json_literal_entry(Some(text("x")), array(), ArrayForm::Collapsed),
-            serde_json::json!(["x", ["y", "z"]])
+            sonic_rs::json!(["x", ["y", "z"]])
         );
         pretty_assertions::assert_eq!(
             json_literal_entry(Some(text("x")), Compacted::Array(Vec::new()), ArrayForm::Kept),
-            serde_json::json!(["x"])
+            sonic_rs::json!(["x"])
         );
     }
 }

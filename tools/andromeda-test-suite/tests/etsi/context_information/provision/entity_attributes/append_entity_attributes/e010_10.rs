@@ -11,7 +11,7 @@ use ngsi_ld::{
     http::operation::Overwrite,
     model::{EntityFragment, JsonProperty, NgsiLdMediaType},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The terms of the `@context` the case registers: the Vehicle of its setup and the `jsonProperty` it appends.
 const TERMS: [&str; 7] = ["Vehicle", "brandName", "isParked", "providedBy", "speed", "source", "jsonProperty"];

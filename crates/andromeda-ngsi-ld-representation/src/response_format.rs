@@ -61,8 +61,8 @@ mod tests {
             ResponseFormat::Simplified,
             ResponseFormat::Concise,
         ] {
-            let json = serde_json::to_string(&variant).expect("serialises");
-            let parsed: ResponseFormat = serde_json::from_str(&json).expect("deserialises");
+            let json = sonic_rs::to_string(&variant).expect("serialises");
+            let parsed: ResponseFormat = sonic_rs::from_str(&json).expect("deserialises");
             pretty_assertions::assert_eq!(variant, parsed);
         }
     }

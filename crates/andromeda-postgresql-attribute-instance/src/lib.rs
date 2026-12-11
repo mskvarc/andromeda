@@ -52,6 +52,7 @@ andromeda_architecture_checks::forbid_sql!();
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dependencies: [
+        "andromeda-json-literal",
         "andromeda-ngsi-ld-entity",
         "andromeda-ngsi-ld-geometry",
         "andromeda-ngsi-ld-lexicon",
@@ -59,6 +60,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-ngsi-ld-number",
         "andromeda-ngsi-ld-vocabulary",
         "andromeda-postgresql-encoding",
+        "andromeda-postgresql-json",
         "andromeda-postgresql-name-dictionary",
         "andromeda-postgresql-stored-values",
     ],

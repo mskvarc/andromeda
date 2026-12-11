@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_query_evaluation::{
     queried_entity::{linked_entities::NoLinkedEntities, scoped_entity::ScopedEntity},
     scope_query::scope_query_matches,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
 
@@ -87,7 +87,7 @@ fn evolution() -> Value {
 
 /// Decode the fragment as the document it is.
 fn document() -> EntityDocument {
-    EntityDocument::from_slice(&serde_json::to_vec(&evolution()).expect("JSON")).expect("a written document decodes")
+    EntityDocument::from_slice(&sonic_rs::to_vec(&evolution()).expect("JSON")).expect("a written document decodes")
 }
 
 /// Clause 4.9 over every written instance, several of one `datasetId`

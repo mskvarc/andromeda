@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_language_map_counts_one_string_per_expanded_entry_over_every_tag() {
-        let map: LanguageMap = serde_json::from_str(r#"{"en":"a","fr":["b","c","d"],"@none":["e"]}"#).expect("a language map");
+        let map: LanguageMap = sonic_rs::from_str(r#"{"en":"a","fr":["b","c","d"],"@none":["e"]}"#).expect("a language map");
         pretty_assertions::assert_eq!(map.string_count(), 5);
         pretty_assertions::assert_eq!(LanguageMap::default().string_count(), 0);
         pretty_assertions::assert_eq!(LanguageMapValue::Single("a".to_owned()).string_count(), 1);
@@ -242,13 +242,13 @@ mod tests {
 
     #[test]
     fn language_property_round_trip_supports_previous_language_map() {
-        let json = serde_json::json!({
+        let json = sonic_rs::json!({
             "type": "LanguageProperty",
             "languageMap": { "en": "hello" },
             "previousLanguageMap": { "en": "hi" },
             "valueType": "langString"
         });
-        let attr: Attribute = serde_json::from_value(json).expect("language property");
+        let attr: Attribute = sonic_rs::from_value(&json).expect("language property");
         let Attribute::LanguageProperty(property) = attr else {
             panic!("expected LanguageProperty");
         };
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn a_language_map_reads_each_entry_as_a_string_or_an_array_of_strings() {
-        let map: LanguageMap = serde_json::from_str(r#"{"en": "hello", "@none": ["a", "b"]}"#).expect("a language map");
+        let map: LanguageMap = sonic_rs::from_str(r#"{"en": "hello", "@none": ["a", "b"]}"#).expect("a language map");
         pretty_assertions::assert_eq!(
             map.get(&LanguageMapKey::Tag("en".parse().expect("a tag"))),
             Some(&LanguageMapValue::Single("hello".to_owned()))
@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn a_language_map_entry_of_another_kind_is_refused_naming_its_tag() {
         for written in [r#"{"en": 42}"#, r#"{"en": {"text": "hello"}}"#, r#"{"en": null}"#] {
-            let refused = serde_json::from_str::<LanguageMap>(written).expect_err(written);
+            let refused = sonic_rs::from_str::<LanguageMap>(written).expect_err(written);
             assert!(
                 refused
                     .to_string()

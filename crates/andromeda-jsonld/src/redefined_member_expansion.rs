@@ -42,7 +42,7 @@ impl RedefinedMemberExpansion {
     ///
     /// Returns the processor's refusal of the node, typed as it types it.
     pub async fn expand_member(&self, key: &str, value: &JsonLiteral) -> Result<ExpandedDocument<IriBuf, BlankIdBuf>, JsonLdError> {
-        let node = serde_json::to_vec(&BTreeMap::from([(key, value)]))?;
+        let node = sonic_rs::to_vec(&BTreeMap::from([(key, value)]))?;
         self.context.expand_text(&self.engine, &node).await
     }
 
@@ -68,7 +68,7 @@ mod tests {
     use jsonld::{BlankIdBuf, ExpandedDocument, syntax::IntoJsonWithContext};
     use jstrict::Print;
     use rdfx::vocabulary::no_vocabulary;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// The expanded document as the processor prints it.
     fn printed(document: ExpandedDocument<IriBuf, BlankIdBuf>) -> String {

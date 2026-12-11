@@ -24,7 +24,7 @@ use proptest::{
     prelude::{prop_assert_eq, proptest},
     test_runner::Config,
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 /// The members of an expanded Entity document that are not attributes.
 const IDENTITY: [&str; 2] = ["@id", "@type"];
@@ -39,21 +39,23 @@ fn states(document: &Value) -> Vec<Value> {
     let Some(members) = document[0].as_object() else {
         return vec![document.clone()];
     };
-    let attributes = members.keys().filter(|key| !IDENTITY.contains(&key.as_str()));
+    let attributes = members.iter().map(|(key, _)| key).filter(|key| !IDENTITY.contains(key));
     let mut states = vec![document.clone()];
     let mut updated = document.clone();
-    updated[0][generated_iri(UPDATED)] = json!([{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 10}]}]);
+    if let Some(members) = updated[0].as_object_mut() {
+        members.insert(&generated_iri(UPDATED), json!([{"https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 10}]}]));
+    }
     states.push(updated);
     states.extend(attributes.map(|key| {
         let mut deleted = document.clone();
         if let Some(members) = deleted[0].as_object_mut() {
-            members.remove(key);
+            members.remove(&key);
         }
         deleted
     }));
     let mut removed = document.clone();
     if let Some(members) = removed[0].as_object_mut() {
-        members.retain(|key, _| IDENTITY.contains(&key.as_str()));
+        members.retain(|key, _| IDENTITY.contains(&key));
     }
     states.push(removed);
     states

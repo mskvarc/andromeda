@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{Attribute, AttributeName, Input, Property},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// The Speedometer `speed` of 60 that replaces the default instance of the replace cases.
 fn speedometer_60() -> Result<Attribute<Input>> {
@@ -34,7 +34,7 @@ fn gps_speed_70(namespace: &Namespace) -> Result<Attribute<Input>> {
 }
 
 /// The `isParked` the replace cases keep: the Downtown1 relationship observed at 2017-07-29T12:00:04Z, provided by Bob.
-fn retained_is_parked(namespace: &Namespace) -> serde_json::Value {
+fn retained_is_parked(namespace: &Namespace) -> sonic_rs::Value {
     json!({
         "type": "Relationship",
         "object": namespace.urn_text("OffStreetParking", "Downtown1"),
@@ -57,7 +57,7 @@ async fn e055_02_01_replace_entity_attribute_giving_no_dataset_id() -> Result<()
     let client = broker.with_context(vocabulary.context())?;
 
     let before = retrieve_entity_sys_attrs_json(&client.with_accept(Accept::any()), &id).await?;
-    let created_at = before.pointer("/speed/0/createdAt");
+    let created_at = before.pointer(&sonic_rs::pointer!["speed", 0, "createdAt"]);
     verify_that!(created_at, some(anything()))?;
 
     let replaced = client
@@ -91,7 +91,7 @@ async fn e055_02_01_replace_entity_attribute_giving_no_dataset_id() -> Result<()
         .hiding_everywhere("createdAt")
         .hiding_everywhere("modifiedAt")
     );
-    expect_that!(after.pointer("/speed/0/createdAt"), eq(created_at));
+    expect_that!(after.pointer(&sonic_rs::pointer!["speed", 0, "createdAt"]), eq(created_at));
 
     delete_entities(&broker, &[&id]).await;
     Ok(())
@@ -111,7 +111,7 @@ async fn e055_02_02_replace_entity_attribute_giving_a_dataset_id() -> Result<()>
     let client = broker.with_context(vocabulary.context())?;
 
     let before = retrieve_entity_sys_attrs_json(&client.with_accept(Accept::any()), &id).await?;
-    let created_at = before.pointer("/speed/0/createdAt");
+    let created_at = before.pointer(&sonic_rs::pointer!["speed", 0, "createdAt"]);
     verify_that!(created_at, some(anything()))?;
 
     let replaced = client
@@ -146,7 +146,7 @@ async fn e055_02_02_replace_entity_attribute_giving_a_dataset_id() -> Result<()>
         .hiding_everywhere("createdAt")
         .hiding_everywhere("modifiedAt")
     );
-    expect_that!(after.pointer("/speed/0/createdAt"), eq(created_at));
+    expect_that!(after.pointer(&sonic_rs::pointer!["speed", 0, "createdAt"]), eq(created_at));
 
     delete_entities(&broker, &[&id]).await;
     Ok(())

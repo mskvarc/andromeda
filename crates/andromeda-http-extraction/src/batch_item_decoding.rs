@@ -29,6 +29,7 @@ use crate::{
 use andromeda_jsonld::batch_contexts::{AdmittedBatchContext, BatchContext};
 use andromeda_ngsi_ld_lexicon::{identifier_length::IdentifierTooLong, uri::Uri};
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::Entity};
+use andromeda_ngsi_ld_number::json_value::json_text::json_text;
 use andromeda_ngsi_ld_problem_details::batch_operation::BatchEntityError;
 use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, embedded_context_admission::EmbeddedContext};
 use axum::body::Bytes;
@@ -160,7 +161,8 @@ pub(crate) fn written_identifier(envelope: &BodyEnvelope, index: usize) -> Resul
 /// As [`written_identifier`], and [`BatchBodyRefusal::MissingId`] for an item
 /// writing its `id` under no such term.
 fn aliased_id(text: &[u8], index: usize, reading: ContextReading<'_>) -> Result<Uri, BatchBodyRefusal> {
-    let envelope = BodyEnvelope::read_under(text, reading).map_err(|source| BatchBodyRefusal::NotJson(NotJsonDocument(source)))?;
+    let not_json = |source| BatchBodyRefusal::NotJson(NotJsonDocument(source));
+    let envelope = BodyEnvelope::read_under(json_text(text).map_err(not_json)?, reading).map_err(not_json)?;
     written_identifier(&envelope, index)?.ok_or(BatchBodyRefusal::MissingId { index })
 }
 

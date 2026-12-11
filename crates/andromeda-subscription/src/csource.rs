@@ -81,7 +81,7 @@ mod tests {
     use andromeda_jsonld::engine::processor::JsonLdEngine;
     use andromeda_ngsi_ld_model::{request_body::RequestBody, subscription_request::SubscriptionRequest};
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// Table 5.2.12-1 gives `temporalQ` to Context Registration Subscriptions,
     /// so a Context Source Registration Subscription keeps it.

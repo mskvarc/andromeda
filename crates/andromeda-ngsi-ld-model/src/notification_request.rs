@@ -184,10 +184,10 @@ mod tests {
         expanded_notification_terms::ExpandedNotificationTerms,
         notification_request::{NotificationRequest, NotificationRequestError},
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
-    fn request(wire: serde_json::Value) -> NotificationRequest {
-        serde_json::from_value(wire).expect("a readable notification member")
+    fn request(wire: &sonic_rs::Value) -> NotificationRequest {
+        sonic_rs::from_value(wire).expect("a readable notification member")
     }
 
     /// Table 5.2.14.1-1: `pick` and `omit` are arrays of clause 4.21 strings,
@@ -199,9 +199,14 @@ mod tests {
             "pick": ["id", "owner{name},speed"],
             "omit": ["scope"]
         });
-        let notification = request(wire.clone());
+        let notification = request(&wire);
         pretty_assertions::assert_eq!(notification.pick.as_ref().map(Vec::len), Some(2));
-        pretty_assertions::assert_eq!(serde_json::to_value(&notification).expect("serialises"), wire);
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&notification)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            wire
+        );
     }
 
     /// Table 5.2.14.1-1: a string outside the clause 4.21 grammar, and an
@@ -210,14 +215,14 @@ mod tests {
     fn a_projection_member_that_is_not_an_array_of_projection_strings_is_refused() {
         for pick in [json!(["owner{"]), json!("id"), json!([{"name": "id", "linked": []}]), json!([["id"]])] {
             let wire = json!({"endpoint": {"uri": "https://receiver.example.com/notify"}, "pick": pick});
-            assert!(serde_json::from_value::<NotificationRequest>(wire).is_err(), "{pick}");
+            assert!(sonic_rs::from_value::<NotificationRequest>(&wire).is_err(), "{pick}");
         }
     }
 
     /// Clause 5.8.2.4: the output-only members are accepted and ignored.
     #[test]
     fn output_only_members_are_ignored_and_the_parameters_leave_them_to_the_store() {
-        let params = request(json!({
+        let params = request(&json!({
             "endpoint": {"uri": "https://receiver.example.com/notify"},
             "timesSent": 3,
             "lastNotification": "2024-01-01T00:00:00Z",
@@ -234,7 +239,7 @@ mod tests {
     fn an_unknown_notification_member_is_refused_naming_it() {
         for member in ["atributes", "formt"] {
             let wire = json!({"endpoint": {"uri": "https://receiver.example.com/notify"}, member: "x"});
-            let error = serde_json::from_value::<NotificationRequest>(wire).expect_err("an unknown member is refused");
+            let error = sonic_rs::from_value::<NotificationRequest>(&wire).expect_err("an unknown member is refused");
             assert!(error.to_string().contains(&format!("unknown field `{member}`")), "{member}: got {error}");
         }
     }
@@ -243,7 +248,7 @@ mod tests {
     /// whatever they hold, and the parameters leave every output member unset.
     #[test]
     fn the_generated_notification_members_are_accepted_whatever_they_hold() {
-        let params = request(json!({
+        let params = request(&json!({
             "endpoint": {"uri": "https://receiver.example.com/notify"},
             "status": 5,
             "timesSent": "many",
@@ -272,7 +277,7 @@ mod tests {
     fn an_empty_attributes_pick_or_omit_is_refused() {
         for member in ["attributes", "pick", "omit"] {
             let wire = json!({"endpoint": {"uri": "https://receiver.example.com/notify"}, member: []});
-            let error = serde_json::from_value::<NotificationRequest>(wire).expect_err("an empty array is refused");
+            let error = sonic_rs::from_value::<NotificationRequest>(&wire).expect_err("an empty array is refused");
             assert!(error.to_string().contains("an empty array is not allowed"), "{member}: got {error}");
         }
     }
@@ -280,7 +285,7 @@ mod tests {
     #[test]
     fn a_non_empty_attributes_pick_or_omit_is_accepted() {
         for member in ["attributes", "pick", "omit"] {
-            let notification = request(json!({"endpoint": {"uri": "https://receiver.example.com/notify"}, member: ["name"]}));
+            let notification = request(&json!({"endpoint": {"uri": "https://receiver.example.com/notify"}, member: ["name"]}));
             let listed = notification
                 .attributes
                 .map(|names| names.len())
@@ -293,7 +298,9 @@ mod tests {
     #[test]
     fn a_notification_without_an_endpoint_is_no_set_of_parameters() {
         pretty_assertions::assert_eq!(
-            request(json!({"format": "normalized"})).into_params(ExpandedNotificationTerms::default()).err(),
+            request(&json!({"format": "normalized"}))
+                .into_params(ExpandedNotificationTerms::default())
+                .err(),
             Some(NotificationRequestError::EndpointMissing)
         );
     }

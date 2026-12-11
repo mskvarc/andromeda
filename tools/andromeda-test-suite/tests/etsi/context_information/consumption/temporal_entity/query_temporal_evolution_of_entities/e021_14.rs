@@ -11,7 +11,7 @@ use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     query::temporal_query,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can query the temporal evolution of entities with the simplified representation
 /// Clause: 5.7.4

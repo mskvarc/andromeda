@@ -425,8 +425,8 @@ mod tests {
 
     /// A `GeoJSON` point reference geometry, for tests that vary the relation
     /// rather than the geometry.
-    fn point(coordinates: &serde_json::Value) -> Geometry {
-        serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses")
+    fn point(coordinates: &sonic_rs::Value) -> Geometry {
+        sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses")
     }
 
     /// A query with every filter absent, for tests that vary one part at a time.
@@ -655,7 +655,7 @@ mod tests {
                 max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
                 min_distance: None,
             },
-            point(&serde_json::json!([13.4, 52.5])),
+            point(&sonic_rs::json!([13.4, 52.5])),
             LOCATION.as_str().parse().expect("valid attribute name"),
         ));
         let built = build_counted(&q, &known_types());
@@ -820,7 +820,7 @@ mod tests {
                 max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
                 min_distance: None,
             },
-            point(&serde_json::json!([13.4, 52.5])),
+            point(&sonic_rs::json!([13.4, 52.5])),
             LOCATION.as_str().parse().expect("valid attribute name"),
         ));
         let built = build_counted(&q, &known_types());
@@ -1145,7 +1145,7 @@ mod tests {
                 max_distance: Some(PositiveDistance::from_str("1000").expect("positive distance")),
                 min_distance: None,
             },
-            point(&serde_json::json!([13.4, 52.5])),
+            point(&sonic_rs::json!([13.4, 52.5])),
             LOCATION.as_str().parse().expect("valid attribute name"),
         ));
         q.ordering.terms = vec![CompiledOrderingTerm {
@@ -1177,7 +1177,7 @@ mod tests {
     #[test]
     fn build_with_order_by_dist_with_ordering_geometry() {
         let mut q = empty_query();
-        let geometry = serde_json::from_value::<Geometry>(serde_json::json!({
+        let geometry = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
             "type": "Point",
             "coordinates": [13.3986, 52.5547],
         }))
@@ -1200,10 +1200,10 @@ mod tests {
                 max_distance: Some(PositiveDistance::from_str("1000000").expect("positive distance")),
                 min_distance: None,
             },
-            point(&serde_json::json!([2.3522, 48.8566])),
+            point(&sonic_rs::json!([2.3522, 48.8566])),
             LOCATION.as_str().parse().expect("valid attribute name"),
         ));
-        let geometry = serde_json::from_value::<Geometry>(serde_json::json!({
+        let geometry = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
             "type": "Point",
             "coordinates": [13.3986, 52.5547],
         }))
@@ -1233,12 +1233,12 @@ mod tests {
         };
 
         let mut flat_query = empty_query();
-        flat_query.ordering.geometry = Some(OrderingGeometry::new(point(&serde_json::json!([13.3986, 52.5547]))));
+        flat_query.ordering.geometry = Some(OrderingGeometry::new(point(&sonic_rs::json!([13.3986, 52.5547]))));
         flat_query.ordering.terms = vec![ordering_term.clone()];
         let flat = build(&flat_query, &known_types());
 
         let mut elevated_query = empty_query();
-        elevated_query.ordering.geometry = Some(OrderingGeometry::new(point(&serde_json::json!([13.3986, 52.5547, 34.5]))));
+        elevated_query.ordering.geometry = Some(OrderingGeometry::new(point(&sonic_rs::json!([13.3986, 52.5547, 34.5]))));
         elevated_query.ordering.terms = vec![ordering_term];
         let elevated = build(&elevated_query, &known_types());
 
@@ -1295,7 +1295,7 @@ mod tests {
                 max_distance: Some(PositiveDistance::from_str("5000").expect("positive distance")),
                 min_distance: None,
             },
-            point(&serde_json::json!([13.4, 52.5])),
+            point(&sonic_rs::json!([13.4, 52.5])),
             LOCATION.as_str().parse().expect("valid attribute name"),
         ));
         let built = build_counted(&q, &known_types());
@@ -1327,7 +1327,7 @@ mod tests {
             let mut q = empty_query();
             q.selection.geo = Some(CompiledGeoQuery::new(
                 georel,
-                point(&serde_json::json!([1.0, 2.0])),
+                point(&sonic_rs::json!([1.0, 2.0])),
                 LOCATION.as_str().parse().expect("valid attribute name"),
             ));
             let built = build_counted(&q, &known_types());
@@ -1347,7 +1347,7 @@ mod tests {
         let mut q = empty_query();
         q.selection.geo = Some(CompiledGeoQuery::new(
             GeoRel::Within,
-            point(&serde_json::json!([1.0, 2.0])),
+            point(&sonic_rs::json!([1.0, 2.0])),
             "https://example.com/customGeo".parse().expect("valid attribute name"),
         ));
         let names = attributes_only(ResolvedNames::from_pairs([(
@@ -1370,7 +1370,7 @@ mod tests {
         let mut q = empty_query();
         q.selection.geo = Some(CompiledGeoQuery::new(
             GeoRel::Within,
-            point(&serde_json::json!([1.0, 2.0])),
+            point(&sonic_rs::json!([1.0, 2.0])),
             "https://example.com/neverRecorded".parse().expect("valid attribute name"),
         ));
         let built = build(&q, &known_types());
@@ -1405,7 +1405,7 @@ mod tests {
             let mut q = empty_query();
             q.selection.geo = Some(CompiledGeoQuery::new(
                 georel,
-                point(&serde_json::json!([1.0, 2.0])),
+                point(&sonic_rs::json!([1.0, 2.0])),
                 "https://example.com/o'brien".parse().expect("valid attribute name"),
             ));
             let built = build_counted(&q, &names);
@@ -1447,7 +1447,7 @@ mod tests {
     #[test]
     fn a_distance_ordering_reads_the_geoproperty_by_key_alone() {
         let mut q = empty_query();
-        let geometry = serde_json::from_value::<Geometry>(serde_json::json!({
+        let geometry = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
             "type": "Point",
             "coordinates": [13.3986, 52.5547],
         }))

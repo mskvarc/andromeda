@@ -17,6 +17,7 @@ use andromeda_http_extraction::{
 };
 use andromeda_http_response::{
     problem_response::ProblemResponse,
+    provision::multi_status,
     render::{RenderingPreferences, start_rendering_core},
     rendered_response::RenderedResponse,
     single::NgsiLdResponse,
@@ -27,7 +28,6 @@ use andromeda_ngsi_ld_problem_details::{batch_operation::BatchOperationResult, e
 use andromeda_ngsi_ld_request::empty::EmptyParams;
 use andromeda_snapshot::service::purge::PurgeOutcome;
 use axum::{
-    Json,
     extract::OriginalUri,
     http::{StatusCode, Uri},
     response::{IntoResponse, Response},
@@ -142,14 +142,14 @@ pub(crate) async fn purge(
                 success: Vec::new(),
                 errors: failures.into_iter().map(project_purge_failure).collect(),
             };
-            Ok((StatusCode::MULTI_STATUS, Json(body)).into_response())
+            Ok(multi_status(body))
         }
         PurgeOutcome::Partial { successes, failures } => {
             let body = BatchOperationResult {
                 success: successes,
                 errors: failures.into_iter().map(project_purge_failure).collect(),
             };
-            Ok((StatusCode::MULTI_STATUS, Json(body)).into_response())
+            Ok(multi_status(body))
         }
     }
 }

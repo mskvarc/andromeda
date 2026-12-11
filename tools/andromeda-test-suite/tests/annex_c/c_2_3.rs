@@ -16,7 +16,7 @@ use ngsi_ld::{
     model::{Lossless, NgsiLdMediaType, Representation},
     query::SelectorType,
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// The client of a C.2.3 test with both parkings created, and the server of its `@context`.
 async fn parkings_created(namespace: &Namespace) -> Result<(ServedContexts, BrokerClient)> {
@@ -149,7 +149,7 @@ fn parking_type(namespace: &Namespace) -> Result<SelectorType> {
 }
 
 /// Expects `body` to be the `FeatureCollection` of both parkings in `representation`, in any order.
-fn expect_parking_collection(mut body: serde_json::Value, namespace: &Namespace, representation: Representation) {
+fn expect_parking_collection(mut body: sonic_rs::Value, namespace: &Namespace, representation: Representation) {
     // Query Entities answers its entities in no specified order (clause 5.7.2).
     sort_list_by(&mut body, "/features", "id");
     expect_with_any_context(

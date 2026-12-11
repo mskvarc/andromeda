@@ -95,7 +95,7 @@ pub(crate) fn sensors_and_gateways() -> CompiledEntityQuery {
 
 /// The Entities of type `Sensor` whose `location` lies within the square.
 pub(crate) fn sensors_within_square() -> CompiledEntityQuery {
-    let square = serde_json::from_value::<Geometry>(serde_json::json!({
+    let square = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
         "type": "Polygon",
         "coordinates": [[[0.0, 40.0], [10.0, 40.0], [10.0, 50.0], [0.0, 50.0], [0.0, 40.0]]],
     }))
@@ -112,7 +112,7 @@ pub(crate) fn sensors_within_square() -> CompiledEntityQuery {
 /// The Entities of type `Sensor` whose `location` lies within 5 km of a point,
 /// a relation whose box test builds an envelope around the reference.
 pub(crate) fn sensors_near_point() -> CompiledEntityQuery {
-    let point = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [4.5, 52.5] })).expect("point parses");
+    let point = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [4.5, 52.5] })).expect("point parses");
     let mut query = sensors();
     query.selection.geo = Some(CompiledGeoQuery::new(
         GeoRel::Near {
@@ -129,7 +129,7 @@ pub(crate) fn sensors_near_point() -> CompiledEntityQuery {
 /// (14.5906, 46.05), 7 km east of the reference [`by_distance`] orders from,
 /// so the circle meets a horizon of five to nine kilometres around it.
 pub(crate) fn sensors_near_the_reference() -> CompiledEntityQuery {
-    let point = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [14.5906, 46.05] })).expect("point parses");
+    let point = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [14.5906, 46.05] })).expect("point parses");
     let mut query = sensors();
     query.selection.geo = Some(CompiledGeoQuery::new(
         GeoRel::Near {
@@ -181,7 +181,7 @@ pub(crate) fn ordering_term(target: ExpandedOrderingTarget, direction: OrderingD
 /// `query` ordered by distance to `location` from (14.5, 46.05), in
 /// `direction`.
 pub(crate) fn by_distance(mut query: CompiledEntityQuery, direction: OrderingDirection) -> CompiledEntityQuery {
-    let from = serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": [14.5, 46.05] })).expect("point parses");
+    let from = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": [14.5, 46.05] })).expect("point parses");
     query.ordering.geometry = Some(OrderingGeometry::new(from));
     query.ordering.terms = vec![ordering_term(own_value(LOCATION.as_str()), direction)];
     query

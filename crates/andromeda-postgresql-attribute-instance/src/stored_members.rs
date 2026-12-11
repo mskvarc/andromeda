@@ -22,6 +22,7 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_number::JsonNumberError;
 use andromeda_postgresql_encoding::ewkb::EwkbError;
+use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_stored_values::{
     attribute_kind::AttributeKind,
     attribute_name_key::AttributeNameKey,
@@ -33,8 +34,6 @@ use andromeda_postgresql_stored_values::{
 use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 use langtag::{InvalidLangTag, LangTagBuf};
-use serde_json::value::RawValue;
-use sqlx::types::Json;
 use thiserror::Error;
 
 /// The members of one attribute instance a row and an element both hold.
@@ -86,9 +85,9 @@ pub struct MemberColumns {
     /// `value_geometry`.
     pub value_geometry: Option<EwkbGeometry>,
     /// `value_geometry_members`.
-    pub value_geometry_members: Option<Json<Box<RawValue>>>,
+    pub value_geometry_members: Option<RawJsonColumn>,
     /// `value_object`.
-    pub value_object: Option<Json<Box<RawValue>>>,
+    pub value_object: Option<RawJsonColumn>,
     /// `value_uri`, or a row's `value_long_uri`.
     pub value_uri: Option<String>,
     /// `value_datatype_key`.
@@ -309,9 +308,9 @@ impl InstanceMembers {
                 FieldValue::Boolean(flag) => columns.value_boolean = Some(flag),
                 FieldValue::Geometry { form, members } => {
                     columns.value_geometry = Some(EwkbGeometry::of(&form)?);
-                    columns.value_geometry_members = members.map(StoredJson::into_json);
+                    columns.value_geometry_members = members.map(StoredJson::into_column);
                 }
-                FieldValue::Object(object) => columns.value_object = Some(object.into_json()),
+                FieldValue::Object(object) => columns.value_object = Some(object.into_column()),
                 FieldValue::DateTime(instant) => columns.value_date_time = Some(instant),
                 FieldValue::Uri(uri) => columns.value_uri = Some(String::from(uri)),
             },

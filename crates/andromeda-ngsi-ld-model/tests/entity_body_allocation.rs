@@ -34,22 +34,22 @@ const JSON_VALUES: usize = 1_000;
 
 /// Allocations reading the Entity body of 50 and of 100 attributes under the
 /// Core @context.
-const CORE_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [822, 1_577];
+const CORE_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [675, 1_329];
 
 /// Allocations reading the Entity body of 50 and of 100 attributes under the
 /// user @context that gives `a0` a container.
-const USER_CONTEXT_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [824, 1_579];
+const USER_CONTEXT_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [676, 1_330];
 
 /// Allocations reading the Polygon of 10,000 and of 20,000 fractional
 /// ordinates.
-const FRACTIONAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [10_059, 20_061];
+const FRACTIONAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [53, 55];
 
 /// Allocations reading the Polygon of 10,000 and of 20,000 integral
 /// ordinates.
-const INTEGRAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [20_059, 40_061];
+const INTEGRAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [53, 55];
 
 /// Allocations reading the `JsonProperty` of 1,000 and of 2,000 values.
-const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [1_983, 4_044];
+const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [220, 431];
 
 /// The decode bounds of the default request limits: 1,000,000 geometry
 /// positions and 1,000,000 entity values.

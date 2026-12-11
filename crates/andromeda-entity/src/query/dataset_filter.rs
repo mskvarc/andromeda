@@ -38,7 +38,7 @@ mod tests {
     use crate::query::dataset_filter::filter_entity_by_dataset_id;
     use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity};
     use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     fn selectors(raw: &[&str]) -> Vec<DatasetSelector> {
         raw.iter().map(|entry| entry.parse::<DatasetSelector>().expect("valid selector")).collect()
@@ -48,12 +48,14 @@ mod tests {
         json!({"type": "Point", "coordinates": [x, 2.0]})
     }
 
-    fn entity(members: Value) -> Entity {
+    fn entity(members: &Value) -> Entity {
         let mut document = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"});
-        if let (Some(document), Value::Object(members)) = (document.as_object_mut(), members) {
-            document.extend(members);
+        if let (Some(document), Some(members)) = (document.as_object_mut(), members.as_object()) {
+            for (name, member) in members {
+                document.insert(name, member.clone());
+            }
         }
-        serde_json::from_value(document).expect("a valid entity")
+        sonic_rs::from_value(&document).expect("a valid entity")
     }
 
     fn dataset_of(member: Option<&AttributeValue>) -> Vec<Option<String>> {
@@ -68,7 +70,7 @@ mod tests {
     /// datasetIds, then the Attribute shall not be returned with the Entity".
     #[test]
     fn a_location_no_instance_of_which_carries_a_requested_dataset_id_is_left_out() {
-        let mut vehicle = entity(json!({
+        let mut vehicle = entity(&json!({
             "speed": {"type": "Property", "value": 10},
             "position": {"type": "GeoProperty", "value": point(3.0)},
             "location": {"type": "GeoProperty", "value": point(1.0)}
@@ -82,7 +84,7 @@ mod tests {
 
     #[test]
     fn an_observation_space_and_an_operation_space_carrying_no_requested_dataset_id_are_left_out() {
-        let mut vehicle = entity(json!({
+        let mut vehicle = entity(&json!({
             "observationSpace": {"type": "GeoProperty", "value": point(1.0)},
             "operationSpace": {"type": "GeoProperty", "value": point(2.0)}
         }));
@@ -95,7 +97,7 @@ mod tests {
 
     #[test]
     fn the_location_instance_carrying_the_requested_dataset_id_is_kept_alone() {
-        let mut vehicle = entity(json!({
+        let mut vehicle = entity(&json!({
             "location": [
                 {"type": "GeoProperty", "value": point(1.0)},
                 {"type": "GeoProperty", "value": point(2.0), "datasetId": "urn:ngsi-ld:Dataset:gps"}
@@ -110,7 +112,7 @@ mod tests {
 
     #[test]
     fn the_none_token_keeps_the_default_location_instance() {
-        let mut vehicle = entity(json!({
+        let mut vehicle = entity(&json!({
             "location": [
                 {"type": "GeoProperty", "value": point(1.0)},
                 {"type": "GeoProperty", "value": point(2.0), "datasetId": "urn:ngsi-ld:Dataset:gps"}
@@ -124,7 +126,7 @@ mod tests {
 
     #[test]
     fn instances_of_an_attribute_matching_several_requested_dataset_ids_stay_an_array() {
-        let mut vehicle = entity(json!({
+        let mut vehicle = entity(&json!({
             "speed": [
                 {"type": "Property", "value": 1},
                 {"type": "Property", "value": 2, "datasetId": "urn:ngsi-ld:Dataset:a"},

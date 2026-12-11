@@ -4,8 +4,11 @@
 //! and the rule refuses as no language tag.
 
 use crate::expansion_fixture::engine;
-use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
-use andromeda_jsonld::{context_spec::ContextSpec, engine::expansion_context::ExpansionContext};
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
+use andromeda_jsonld::{
+    context_spec::ContextSpec,
+    engine::{expanded_document_text::expanded_document_text, expansion_context::ExpansionContext},
+};
 use andromeda_ngsi_ld_model::attribute::{
     instance::AttributeValue,
     key_screening::{member_segment, screen_keys_in_member},
@@ -16,7 +19,7 @@ use andromeda_ngsi_ld_representation::{
     expansion_key_terms::ExpansionKeyTerms,
 };
 use jsonld::syntax::Keyword;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{JsonContainerTrait, Value, json};
 use std::sync::Arc;
 
 /// The expanded `hasValue` of the Property `p`.
@@ -51,7 +54,8 @@ async fn expanded_value_under(context: &ExpansionContext, value: &Value) -> Valu
 /// the Property `p` under `context`; `None` when it refuses the document.
 async fn expansion_under(context: &ExpansionContext, value: &Value) -> Option<Value> {
     let document = json!({"id": "urn:ngsi-ld:Probe:1", "type": "Probe", "p": {"type": "Property", "value": value}});
-    let expanded = context.expand_text(&engine(), document.to_string().as_bytes()).await.ok()?.into_serde_json();
+    let expanded = context.expand_text(&engine(), document.to_string().as_bytes()).await.ok()?;
+    let expanded: Value = sonic_rs::from_str(&expanded_document_text(expanded)).expect("an expanded document is JSON");
     Some(expanded[0][P][0][HAS_VALUE].clone())
 }
 
@@ -63,8 +67,8 @@ fn screened(value: &Value) -> Result<(), CompactKeyError> {
 /// What the rule makes of `value`, written as a Property value, its keys read
 /// through `terms`.
 fn screened_under(value: &Value, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
-    let text = RawValue::from_string(value.to_string()).expect("the fixture is JSON");
-    screen_keys_in_nested_value(JsonPiece::new(&text), terms)
+    let text = RawJson::validated(value.to_string()).expect("the fixture is JSON");
+    screen_keys_in_nested_value(text.piece(), terms)
 }
 
 /// A value a node object may hold under `keyword` without the processor
@@ -123,7 +127,9 @@ async fn every_keyword_the_processor_drops_from_a_node_object_is_one_the_rule_re
     for keyword in NODE_KEYWORDS {
         let value = json!({(keyword.into_str()): probe_value(keyword), "name": "y"});
         let expanded = expanded_value(&value).await;
-        let kept = expanded[0].as_object().is_some_and(|node| node.keys().any(|key| key != NAME));
+        let kept = expanded[0]
+            .as_object()
+            .is_some_and(|node| node.iter().map(|(key, _)| key).any(|key| key != NAME));
         let refused = matches!(screened(&value), Err(CompactKeyError::DroppedKeyword { keyword: refused, .. }) if refused == keyword);
         pretty_assertions::assert_eq!(refused, !kept, "{keyword}: {expanded}");
         if refused {
@@ -226,14 +232,14 @@ async fn an_empty_entry_of_a_language_property_is_dropped_by_the_processor_and_r
     let expanded = context
         .expand_text(&engine(), document.to_string().as_bytes())
         .await
-        .expect("the processor expands the document")
-        .into_serde_json();
+        .expect("the processor expands the document");
+    let expanded: Value = sonic_rs::from_str(&expanded_document_text(expanded)).expect("an expanded document is JSON");
     pretty_assertions::assert_eq!(
         expanded[0]["https://uri.etsi.org/ngsi-ld/default-context/label"][0][HAS_LANGUAGE_MAP],
         json!([{"@language": "fr", "@value": "x"}])
     );
-    let text = RawValue::from_string(label.to_string()).expect("the fixture is JSON");
-    let member = <AttributeValue as MemberReading>::from_node("label", JsonPiece::new(&text)).expect("the attribute decodes");
+    let text = RawJson::validated(label.to_string()).expect("the fixture is JSON");
+    let member = <AttributeValue as MemberReading>::from_node("label", text.piece()).expect("the attribute decodes");
     assert!(matches!(
         screen_keys_in_member(&member, &[member_segment("label")], ExpansionKeyTerms::core()),
         Err(CompactKeyError::EmptyMapEntry { .. })

@@ -235,11 +235,11 @@ mod tests {
     #[test]
     fn a_string_reads_as_one_element_and_an_array_as_the_elements() {
         pretty_assertions::assert_eq!(
-            serde_json::from_str::<OneOrMany<String>>(r#""a""#).expect("a string"),
+            sonic_rs::from_str::<OneOrMany<String>>(r#""a""#).expect("a string"),
             OneOrMany::One("a".to_owned())
         );
         pretty_assertions::assert_eq!(
-            serde_json::from_str::<OneOrMany<String>>(r#"["a", "b"]"#).expect("an array"),
+            sonic_rs::from_str::<OneOrMany<String>>(r#"["a", "b"]"#).expect("an array"),
             OneOrMany::Many(vec!["a".to_owned(), "b".to_owned()])
         );
     }
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn an_element_refusal_is_the_refusal_of_the_member_in_both_forms() {
         for written in [r#""Bio-geographicalRegion""#, r#"["Building", "Bio-geographicalRegion"]"#] {
-            let refused = serde_json::from_str::<OneOrMany<EntityTypeName>>(written).expect_err(written);
+            let refused = sonic_rs::from_str::<OneOrMany<EntityTypeName>>(written).expect_err(written);
             assert!(
                 refused.to_string().starts_with("a name must be a term, a compact IRI or an absolute IRI"),
                 "{refused}"
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn a_member_of_another_kind_is_refused_as_neither_a_string_nor_an_array() {
         for written in ["42", "true", "null", r#"{"a": "b"}"#] {
-            let refused = serde_json::from_str::<OneOrMany<String>>(written).expect_err(written);
+            let refused = sonic_rs::from_str::<OneOrMany<String>>(written).expect_err(written);
             assert!(refused.to_string().contains("expected a string or an array of strings"), "{refused}");
         }
     }

@@ -47,6 +47,7 @@ mod tests {
     use crate::result_bound::ResultBound;
     use andromeda_configuration::reference::descriptor::configuration_descriptor;
     use pretty_assertions::assert_eq;
+    use sonic_rs::{JsonContainerTrait, JsonValueTrait};
     use std::collections::BTreeSet;
     use strum::IntoEnumIterator;
 
@@ -68,7 +69,9 @@ mod tests {
     /// is one the configuration file holds.
     #[test]
     fn every_bound_names_a_key_of_the_configuration_file() {
-        let descriptor = serde_json::to_value(configuration_descriptor().expect("the configuration is listed")).expect("the descriptor serialises");
+        let descriptor = sonic_rs::to_string(&configuration_descriptor().expect("the configuration is listed"))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the descriptor serialises");
         let keys: BTreeSet<&str> = descriptor["keys"]
             .as_array()
             .into_iter()

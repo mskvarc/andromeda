@@ -41,7 +41,6 @@ use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, ke
 use chrono::{DateTime, Utc};
 use jsonld::Term;
 use serde::{Serialize, Serializer};
-use serde_json::value::RawValue;
 use std::{borrow::Cow, slice::from_ref};
 
 /// The concise Property clause 4.5.2.3 reads the NGSI-LD Null written in place
@@ -82,11 +81,10 @@ pub(crate) fn expanded<M: WrittenMember>(member: &M, scope: &TermScope<'_>, key:
 /// The concise Property clause 4.5.2.3 reads the NGSI-LD Null written in place
 /// of the member `key` as.
 pub(crate) fn null_property(scope: &TermScope<'_>, key: &str) -> Result<Option<(String, Vec<ExpandedItem>)>, Decline> {
-    let raw: &RawValue = serde_json::from_str(NULL_PROPERTY).map_err(|_| Decline::CompactSerialization)?;
     let Some(name) = member_name(scope, key)? else {
         return Ok(None);
     };
-    Ok(expand_member(scope, key, JsonPiece::new(raw))?.map(|items| (name, items)))
+    Ok(expand_member(scope, key, JsonPiece::new(NULL_PROPERTY))?.map(|items| (name, items)))
 }
 
 /// Add the member `key` of `scope` to `node`, as its expansion reads it.
@@ -273,7 +271,7 @@ fn geometry_item(scope: &TermScope<'_>, key: &str, geometry: &Geometry) -> Resul
         expanded.bbox = members.bbox().copied();
         if !members.foreign().is_empty() {
             let text = written_text(&ForeignObject(members.foreign()))?;
-            match expand_element(scope, Some(key), JsonPiece::new(&text))? {
+            match expand_element(scope, Some(key), text.piece())? {
                 Expanded::One(ExpandedItem::Node(node)) if node.id.is_none() && node.types.is_empty() => expanded.foreign = node.members,
                 Expanded::Null => {}
                 Expanded::One(ExpandedItem::Node(_) | ExpandedItem::Value(_) | ExpandedItem::Json(_) | ExpandedItem::List(_) | ExpandedItem::Geometry(_))
@@ -320,7 +318,7 @@ pub(crate) fn add_field<F: WrittenField + ?Sized>(node: &mut NodeBuilder, scope:
     match field.node()? {
         FieldNode::String(text) => add_json(node, scope, key, StringNode::new(text)),
         FieldNode::Instant(instant) => add_instant(node, scope, key, instant),
-        FieldNode::Json(text) => add_json(node, scope, key, JsonPiece::new(&text)),
+        FieldNode::Json(text) => add_json(node, scope, key, text.piece()),
     }
 }
 

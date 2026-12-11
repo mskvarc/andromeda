@@ -14,7 +14,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 const VEHICLE: &str = "urn:ngsi-ld:Vehicle:1";
 const SPEED: &str = "https://example.com/speed";
@@ -37,8 +37,10 @@ fn query(filters: &str) -> TemporalQueryParameters {
 /// Vehicle 1 holding `members`, as a source answered it.
 async fn vehicle(members: Value) -> TemporalDocument {
     let mut answer = json!({"id": VEHICLE, "type": "Vehicle"});
-    if let (Value::Object(entity), Value::Object(members)) = (&mut answer, members) {
-        entity.extend(members);
+    if let (Some(entity), Some(members)) = (answer.as_object_mut(), members.as_object()) {
+        for (name, member) in members {
+            entity.insert(name, member.clone());
+        }
     }
     answered(&answer).await
 }

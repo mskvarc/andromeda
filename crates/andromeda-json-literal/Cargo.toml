@@ -21,9 +21,10 @@ test-support = []
 andromeda-configuration.workspace = true
 andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
+derive_more = { version = "2.1.1", features = ["debug", "display"] }
 jstrict = "0.16.2"
 serde = "1.0.230"
-serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
+sonic-rs = "0.5.12"
 thiserror = "2.0.21"
 zmij = "1.0.23"
 
@@ -31,6 +32,7 @@ zmij = "1.0.23"
 allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
+sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 toml = "1.2.3"
 
 [[test]]

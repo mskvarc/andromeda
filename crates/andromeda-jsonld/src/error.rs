@@ -19,6 +19,7 @@ use crate::{
     loader::error::{ContextUnavailable, InvalidContextDocument, LoaderError},
 };
 use andromeda_json_literal::{admission::JsonLiteralError, json_text::quoted};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_representation::embedded_context_admission::EmbeddedContext;
 use iri_rs::{InvalidIri, IriBuf};
 use jsonld::{CompactError, ContextLoadError, ErrorChain, ExpandError, ExtractContextError, context_processing, expansion};
@@ -208,8 +209,8 @@ pub enum JsonLdError {
     ContextGraph(#[from] ContextGraphError),
 
     /// JSON serialisation / deserialisation error.
-    #[error("JSON processing failed: {0}")]
-    Json(#[from] serde_json::Error),
+    #[error("JSON processing failed: {}", JsonErrorText::new(.0))]
+    Json(#[from] sonic_rs::Error),
 
     /// A `@context` value assembled from the contexts a request named could
     /// not be held as JSON text, which text written from admitted pieces never

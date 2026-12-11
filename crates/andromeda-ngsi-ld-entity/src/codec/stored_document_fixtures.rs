@@ -2,7 +2,7 @@
 //! family with every optional member, instances in stored order, and the
 //! spellings of an object list.
 
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 pub(crate) const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
 pub(crate) const GEO_PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/GeoProperty";
@@ -18,8 +18,9 @@ pub(crate) const GEOJSON: &str = "https://purl.org/geojson/vocab#";
 pub(crate) const COORDINATES: &str = "https://purl.org/geojson/vocab#coordinates";
 
 /// The expanded IRI of an NGSI-LD core term.
-pub(crate) fn ngsi(term: &str) -> String {
-    format!("{NGSI}{term}")
+/// Leaked, so a `json!` key borrows it for the whole test.
+pub(crate) fn ngsi(term: &str) -> &'static str {
+    format!("{NGSI}{term}").leak()
 }
 
 /// A typed `DateTime` member.
@@ -40,7 +41,7 @@ pub(crate) fn stamped(mut instance: Value) -> Value {
 pub(crate) fn entity(members: &Value) -> Value {
     let mut node = json!({"@id": "urn:ngsi-ld:Building:1", "@type": ["https://ex.org/Building"]});
     if let (Some(node), Some(members)) = (node.as_object_mut(), members.as_object()) {
-        node.extend(members.iter().map(|(key, value)| (key.clone(), value.clone())));
+        node.extend(members.iter());
     }
     json!([node])
 }
@@ -78,7 +79,7 @@ pub(crate) fn every_family_document() -> Value {
         ngsi("datasetId"): [{"@id": "urn:ngsi-ld:Dataset:a"}]
     });
     if let (Some(speed), Some(nested)) = (speed.as_object_mut(), nested_sub_attributes().as_object()) {
-        speed.extend(nested.iter().map(|(key, value)| (key.clone(), value.clone())));
+        speed.extend(nested.iter());
     }
     entity(&json!({
         ngsi("scope"): [{"@value": "/Madrid/Gardens"}, {"@value": "/Madrid/Parks"}],
@@ -90,7 +91,7 @@ pub(crate) fn every_family_document() -> Value {
         }))],
         ngsi("location"): [stamped(json!({
             "@type": [GEO_PROPERTY],
-            ngsi("hasValue"): [{"@type": [format!("{GEOJSON}Point")], format!("{GEOJSON}coordinates"): [{"@list": [{"@value": 13.38}, {"@value": 52.52}, {"@value": 34.5}]}]}],
+            ngsi("hasValue"): [{"@type": [format!("{GEOJSON}Point")], (COORDINATES): [{"@list": [{"@value": 13.38}, {"@value": 52.52}, {"@value": 34.5}]}]}],
             ngsi("unitCode"): [{"@value": "MTR"}],
             ngsi("hasValueType"): [{"@id": "https://ex.org/Location"}]
         }))],

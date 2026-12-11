@@ -38,13 +38,13 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::operation::selection::OverwritePolicy;
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::Entity, notification::NotificationTrigger};
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 use std::sync::Arc;
 
 /// A single-entity batch input carrying one `category` Property, in the compact
 /// form a request submits.
 fn building_entity<M: MemberReading>(value: &str) -> Entity<M> {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": ENTITY_ID,
         "type": "Building",
         "category": {"type": "Property", "value": value}
@@ -240,7 +240,9 @@ async fn batch_upsert_update_replaces_the_whole_instance_dropping_a_subattribute
 
     let write = single_recorded_write(&recorded);
     let state = &write.entity.record().expect("an upsert update carries an entity record").state;
-    let stored = serde_json::to_value(&**state).expect("the stored state encodes");
+    let stored = sonic_rs::to_string(&**state)
+        .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+        .expect("the stored state encodes");
     let category = &stored[0][CATEGORY_IRI][0];
     assert_eq!(category["https://uri.etsi.org/ngsi-ld/hasValue"][0]["@value"], json!("retail"));
     assert!(

@@ -102,7 +102,7 @@ mod tests {
     use crate::{attribute_name_csv, clearable::Clearable};
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use serde::{Deserialize, Serialize};
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A carrier for a member an update fragment may delete.
     #[derive(Debug, Serialize, Deserialize)]
@@ -120,18 +120,33 @@ mod tests {
     /// it, and a string replaces it.
     #[test]
     fn a_clearable_member_tells_absent_from_the_null_from_a_list() {
-        let absent: ClearableCarrier = serde_json::from_value(json!({})).expect("absent");
+        let absent: ClearableCarrier = sonic_rs::from_value(&json!({})).expect("absent");
         assert!(absent.names.is_absent());
-        let cleared: ClearableCarrier = serde_json::from_value(json!({"names": "urn:ngsi-ld:null"})).expect("the Null");
+        let cleared: ClearableCarrier = sonic_rs::from_value(&json!({"names": "urn:ngsi-ld:null"})).expect("the Null");
         assert!(cleared.names.is_ngsi_ld_null());
-        let named: ClearableCarrier = serde_json::from_value(json!({"names": "speed,colour"})).expect("a list");
+        let named: ClearableCarrier = sonic_rs::from_value(&json!({"names": "speed,colour"})).expect("a list");
         pretty_assertions::assert_eq!(
             named.names.as_set().map(|names| names.iter().map(AttributeName::as_str).collect::<Vec<_>>()),
             Some(vec!["speed", "colour"])
         );
-        pretty_assertions::assert_eq!(serde_json::to_value(&cleared).expect("serialises"), json!({"names": "urn:ngsi-ld:null"}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&named).expect("serialises"), json!({"names": "speed,colour"}));
-        pretty_assertions::assert_eq!(serde_json::to_value(&absent).expect("serialises"), json!({}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&cleared)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"names": "urn:ngsi-ld:null"})
+        );
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&named)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"names": "speed,colour"})
+        );
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&absent)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({})
+        );
     }
 
     /// A carrier standing in for any resource that owns one of these members.
@@ -148,17 +163,22 @@ mod tests {
 
     #[test]
     fn a_comma_separated_member_round_trips_through_its_wire_string() {
-        let parsed: Carrier = serde_json::from_value(json!({"names": "speed,colour"})).expect("the member parses");
+        let parsed: Carrier = sonic_rs::from_value(&json!({"names": "speed,colour"})).expect("the member parses");
         pretty_assertions::assert_eq!(
             parsed.names.as_deref().map(|names| names.iter().map(AttributeName::as_str).collect::<Vec<_>>()),
             Some(vec!["speed", "colour"])
         );
-        pretty_assertions::assert_eq!(serde_json::to_value(&parsed).expect("serialises"), json!({"names": "speed,colour"}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&parsed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"names": "speed,colour"})
+        );
     }
 
     #[test]
     fn surrounding_whitespace_around_a_member_is_not_part_of_the_name() {
-        let parsed: Carrier = serde_json::from_value(json!({"names": " speed , colour "})).expect("the member parses");
+        let parsed: Carrier = sonic_rs::from_value(&json!({"names": " speed , colour "})).expect("the member parses");
         pretty_assertions::assert_eq!(
             parsed.names.as_deref().map(|names| names.iter().map(AttributeName::as_str).collect::<Vec<_>>()),
             Some(vec!["speed", "colour"])
@@ -167,18 +187,23 @@ mod tests {
 
     #[test]
     fn an_absent_member_stays_absent_in_both_directions() {
-        let parsed: Carrier = serde_json::from_value(json!({})).expect("the member is optional");
+        let parsed: Carrier = sonic_rs::from_value(&json!({})).expect("the member is optional");
         assert!(parsed.names.is_none());
-        pretty_assertions::assert_eq!(serde_json::to_value(&parsed).expect("serialises"), json!({}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&parsed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({})
+        );
     }
 
     #[test]
     fn an_empty_member_and_a_non_string_member_are_rejected() {
-        assert!(serde_json::from_value::<Carrier>(json!({"names": "speed,"})).is_err());
-        assert!(serde_json::from_value::<Carrier>(json!({"names": ""})).is_err());
-        assert!(serde_json::from_value::<Carrier>(json!({"names": ["speed"]})).is_err());
-        assert!(serde_json::from_value::<Carrier>(json!({"names": 5})).is_err());
-        assert!(serde_json::from_value::<Carrier>(json!({"names": null})).is_err());
-        assert!(serde_json::from_value::<ClearableCarrier>(json!({"names": null})).is_err());
+        assert!(sonic_rs::from_value::<Carrier>(&json!({"names": "speed,"})).is_err());
+        assert!(sonic_rs::from_value::<Carrier>(&json!({"names": ""})).is_err());
+        assert!(sonic_rs::from_value::<Carrier>(&json!({"names": ["speed"]})).is_err());
+        assert!(sonic_rs::from_value::<Carrier>(&json!({"names": 5})).is_err());
+        assert!(sonic_rs::from_value::<Carrier>(&json!({"names": null})).is_err());
+        assert!(sonic_rs::from_value::<ClearableCarrier>(&json!({"names": null})).is_err());
     }
 }

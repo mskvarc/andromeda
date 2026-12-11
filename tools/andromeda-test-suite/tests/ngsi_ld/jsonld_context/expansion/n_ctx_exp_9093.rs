@@ -7,7 +7,7 @@ use andromeda_test_suite::{
     namespace::Namespace,
 };
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Create Entity with the value of a Property written as `"urn:x"` under a term for `hasValue` typed `@id`, as
 /// `"urn:x"` under one typed `@vocab`, and as `"Celsius"` under one typed `@vocab`, under a body @context and under a

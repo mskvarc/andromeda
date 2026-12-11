@@ -55,15 +55,15 @@ mod tests {
     #[test]
     fn set_serializes_as_token_array() {
         let set: EnumSet<ContentCoding> = ContentCoding::Gzip | ContentCoding::Brotli;
-        let value = serde_json::to_value(set).expect("set serialises");
-        pretty_assertions::assert_eq!(value, serde_json::json!(["gzip", "brotli"]));
+        let value = sonic_rs::to_value(&set).expect("set serialises");
+        pretty_assertions::assert_eq!(value, sonic_rs::json!(["gzip", "brotli"]));
     }
 
     #[test]
     fn duplicate_codings_collapse() {
         // The `list` representation is a set: repeating a coding in the wire array
         // yields a single membership rather than two.
-        let set: EnumSet<ContentCoding> = serde_json::from_value(serde_json::json!(["gzip", "gzip", "brotli"])).expect("set parses");
+        let set: EnumSet<ContentCoding> = sonic_rs::from_value(&sonic_rs::json!(["gzip", "gzip", "brotli"])).expect("set parses");
         pretty_assertions::assert_eq!(set.len(), 2);
         assert!(set.contains(ContentCoding::Gzip));
         assert!(set.contains(ContentCoding::Brotli));

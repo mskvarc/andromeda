@@ -28,7 +28,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::headers::Accept, model::NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Check that if one requests the Context Broker to replace a batch of entities that match an inclusive
 /// registration, these are replaced on the Context Source too
@@ -78,12 +78,10 @@ async fn d013_01_inc_batch_upsert_entities_with_inclusive_registration_without_u
     let entities = body.as_array().or_fail()?;
     for n in [1, 2] {
         let id = namespace.urn_text("Vehicle", n);
-        let entity = entities
-            .iter()
-            .find(|entity| entity.get("id").and_then(serde_json::Value::as_str) == Some(id.as_str()));
+        let entity = entities.iter().find(|entity| entity.get("id").and_then(Value::as_str) == Some(id.as_str()));
         expect_that!(entity.and_then(leading_context), some(eq(vocabulary.url().as_str())));
     }
-    expect_that!(body.pointer("/0/brandName"), some(not(eq(old_brand_name))));
+    expect_that!(body.pointer(&sonic_rs::pointer![0, "brandName"]), some(not(eq(old_brand_name))));
     expect_that!(stub_count(&source, &rule()).await?, eq(1));
     delete_vehicles(&broker, &namespace).await?;
     unregister(&broker, &namespace, 1).await

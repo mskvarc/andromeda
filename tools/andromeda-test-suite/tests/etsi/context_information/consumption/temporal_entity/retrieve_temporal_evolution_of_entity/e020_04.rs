@@ -20,7 +20,7 @@ use ngsi_ld::{
     model::EntityId,
     query::temporal_query::{self, builders::TemporalQueryBuilder},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Retrieves the temporal evolution of `id` under `vocabulary`'s context, selected by `query`, requires 200 and answers
 /// the body.

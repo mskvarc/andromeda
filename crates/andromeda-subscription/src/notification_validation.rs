@@ -120,10 +120,10 @@ mod tests {
         subscription_validation_reason::SubscriptionValidationReason,
     };
     use andromeda_ngsi_ld_model::notification_request::NotificationRequest;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
-    fn notification(wire: Value) -> NotificationRequest {
-        serde_json::from_value(wire).expect("a readable notification")
+    fn notification(wire: &Value) -> NotificationRequest {
+        sonic_rs::from_value(wire).expect("a readable notification")
     }
 
     /// Clause 5.2.14.1, Table 5.2.14.1-1: "showChanges cannot be true in case
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn show_changes_under_a_simplified_notification_format_is_rejected() {
         for format in ["keyValues", "simplified"] {
-            let notification = notification(json!({"format": format, "showChanges": true, "endpoint": {"uri": "http://127.0.0.1:8085/notify"}}));
+            let notification = notification(&json!({"format": format, "showChanges": true, "endpoint": {"uri": "http://127.0.0.1:8085/notify"}}));
             let error = validate_notification(&notification).expect_err("clause 5.2.14.1 forbids the combination");
             assert!(error.to_string().contains("showChanges"), "{format}: {error}");
         }
@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn show_changes_under_a_normalized_or_concise_format_is_accepted() {
         for format in ["normalized", "concise"] {
-            let notification = notification(json!({"format": format, "showChanges": true, "endpoint": {"uri": "http://127.0.0.1:8085/notify"}}));
+            let notification = notification(&json!({"format": format, "showChanges": true, "endpoint": {"uri": "http://127.0.0.1:8085/notify"}}));
             let result = validate_notification(&notification);
             assert!(result.is_ok(), "{format}: {result:?}");
         }
@@ -158,7 +158,7 @@ mod tests {
             json!({"pick": ["id"], "attributes": ["speed"]}),
             json!({"omit": ["type"], "attributes": ["speed"]}),
         ] {
-            let result = validate_notification(&notification(wire.clone()));
+            let result = validate_notification(&notification(&wire));
             assert!(
                 matches!(&result, Err(SubscriptionError::Validation(SubscriptionValidationReason::Projection(_)))),
                 "{wire}: {result:?}"
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn pick_and_omit_of_different_members_are_admitted() {
-        let result = validate_notification(&notification(json!({"pick": ["id", "speed"], "omit": ["type"]})));
+        let result = validate_notification(&notification(&json!({"pick": ["id", "speed"], "omit": ["type"]})));
         assert!(result.is_ok(), "{result:?}");
     }
 
@@ -182,18 +182,18 @@ mod tests {
             json!({"pick": ["owner{employer{name}}"], "join": "flat", "joinLevel": 1}),
             json!({"omit": ["owner{email}"], "join": "@none"}),
         ] {
-            let result = validate_notification(&notification(wire.clone()));
+            let result = validate_notification(&notification(&wire));
             assert!(result.is_ok(), "{wire}: {result:?}");
         }
     }
 
     #[test]
     fn a_notification_without_an_endpoint_is_refused() {
-        let result = validate_endpoint_present(&notification(json!({"format": "normalized"})));
+        let result = validate_endpoint_present(&notification(&json!({"format": "normalized"})));
         assert!(
             matches!(result, Err(SubscriptionError::Validation(SubscriptionValidationReason::EndpointRequired))),
             "{result:?}"
         );
-        assert!(validate_endpoint_present(&notification(json!({"endpoint": {"uri": "http://127.0.0.1:8085/notify"}}))).is_ok());
+        assert!(validate_endpoint_present(&notification(&json!({"endpoint": {"uri": "http://127.0.0.1:8085/notify"}}))).is_ok());
     }
 }

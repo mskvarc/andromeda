@@ -4,6 +4,7 @@ use crate::{federation_invariant::FederationInvariant, federation_operation_unsu
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_compaction::compaction_error::CompactionError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::{filter::language_targeting::LanguageTargeting, query_error::QueryError};
 use andromeda_registration::error::RegistrationError;
 use std::time::Duration;
@@ -75,17 +76,17 @@ pub enum FederationError {
     #[error(transparent)]
     Compaction(#[from] CompactionError),
     /// An upstream representation was invalid.
-    #[error(transparent)]
-    Representation(#[from] serde_json::Error),
+    #[error("an upstream representation is not the JSON expected: {}", JsonErrorText::new(.0))]
+    Representation(#[from] sonic_rs::Error),
     /// The write payload could not be serialised for the registration it is
     /// forwarded to, or the serialised payload not read back for the part a
     /// registration left local.
-    #[error("the forwarded write payload could not be serialised or read back: {0}")]
-    ForwardedBody(#[source] serde_json::Error),
+    #[error("the forwarded write payload could not be serialised or read back: {}", JsonErrorText::new(.0))]
+    ForwardedBody(#[source] sonic_rs::Error),
     /// A context source answered a forwarded attribute write 207 with a body
     /// that is no clause 5.2.18 `UpdateResult`.
-    #[error("the 207 body is not an UpdateResult: {0}")]
-    MultiStatusUnreadable(#[source] serde_json::Error),
+    #[error("the 207 body is not an UpdateResult: {}", JsonErrorText::new(.0))]
+    MultiStatusUnreadable(#[source] sonic_rs::Error),
     /// A `q` naming a target language a `q_target_languages` level above the
     /// specification's admits would reach a Context Source that does not
     /// advertise that level. The source refuses a full tag outright, and reads

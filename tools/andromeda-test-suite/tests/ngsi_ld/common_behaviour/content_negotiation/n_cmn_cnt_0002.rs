@@ -3,7 +3,7 @@
 use andromeda_test_suite::{body_json::json_includes, broker, not_acceptable::not_acceptable, wire::accept};
 use googletest::prelude::*;
 use ngsi_ld::http::operation::RetrieveEntityTypes;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Retrieve Available Entity Types asked for application/geo+json answers 406, and the body names the
 /// representations the resource has, application/json and application/ld+json

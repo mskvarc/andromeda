@@ -16,7 +16,7 @@ use andromeda_context_space::snapshot_branch::SnapshotBranch;
 use andromeda_postgresql_branch::snapshot_schema_name;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::json;
 use sqlx::PgPool;
 
 /// The Snapshot whose branch holds instances of its own.

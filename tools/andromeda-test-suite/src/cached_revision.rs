@@ -118,16 +118,17 @@ fn first_document(namespace: &Namespace) -> String {
 mod tests {
     use crate::{cached_revision::first_document, namespace::Namespace};
     use googletest::prelude::*;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     #[gtest]
     fn the_first_download_defines_the_entity_type_and_speed_under_the_namespace() -> Result<()> {
         let namespace = Namespace::fresh();
-        let document: Value = serde_json::from_str(&first_document(&namespace))?;
+        let document: Value = sonic_rs::from_str(&first_document(&namespace))?;
+        let vehicle_term = format!("Vehicle_{namespace}");
         verify_that!(
             document,
             eq(&json!({ "@context": {
-                format!("Vehicle_{namespace}"): format!("https://test.andromeda/{namespace}/Vehicle"),
+                vehicle_term: format!("https://test.andromeda/{namespace}/Vehicle"),
                 "speed": format!("https://test.andromeda/{namespace}/speed"),
             } }))
         )

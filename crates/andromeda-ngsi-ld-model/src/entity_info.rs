@@ -97,45 +97,60 @@ impl EntityInfo {
 #[cfg(test)]
 mod tests {
     use crate::entity_info::{EntityInfo, EntityTypeSelection};
-    use serde_json::json;
+    use sonic_rs::json;
 
     #[test]
     fn an_entity_info_type_round_trips_both_wire_shapes_as_written() {
-        let single: EntityInfo = serde_json::from_value(json!({"type": "Vehicle"})).expect("string form parses");
+        let single: EntityInfo = sonic_rs::from_value(&json!({"type": "Vehicle"})).expect("string form parses");
         assert!(matches!(&single.type_, EntityTypeSelection::Single(name) if name.as_str() == "Vehicle"));
-        pretty_assertions::assert_eq!(serde_json::to_value(&single).expect("serialises"), json!({"type": "Vehicle"}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&single)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"type": "Vehicle"})
+        );
 
-        let several: EntityInfo = serde_json::from_value(json!({"type": ["Vehicle", "Car"]})).expect("array form parses");
+        let several: EntityInfo = sonic_rs::from_value(&json!({"type": ["Vehicle", "Car"]})).expect("array form parses");
         assert!(matches!(&several.type_, EntityTypeSelection::Several(names) if names.len() == 2));
-        pretty_assertions::assert_eq!(serde_json::to_value(&several).expect("serialises"), json!({"type": ["Vehicle", "Car"]}));
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&several)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"type": ["Vehicle", "Car"]})
+        );
 
-        let one: EntityInfo = serde_json::from_value(json!({"type": ["Vehicle"]})).expect("one-element array parses");
-        pretty_assertions::assert_eq!(serde_json::to_value(&one).expect("serialises"), json!({"type": ["Vehicle"]}));
+        let one: EntityInfo = sonic_rs::from_value(&json!({"type": ["Vehicle"]})).expect("one-element array parses");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&one)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            json!({"type": ["Vehicle"]})
+        );
     }
 
     #[test]
     fn an_empty_type_array_a_non_string_type_and_a_missing_type_are_rejected() {
-        assert!(serde_json::from_value::<EntityInfo>(json!({"type": []})).is_err());
-        assert!(serde_json::from_value::<EntityInfo>(json!({"type": 5})).is_err());
-        assert!(serde_json::from_value::<EntityInfo>(json!({"id": "urn:ngsi-ld:Vehicle:1"})).is_err());
+        assert!(sonic_rs::from_value::<EntityInfo>(&json!({"type": []})).is_err());
+        assert!(sonic_rs::from_value::<EntityInfo>(&json!({"type": 5})).is_err());
+        assert!(sonic_rs::from_value::<EntityInfo>(&json!({"id": "urn:ngsi-ld:Vehicle:1"})).is_err());
     }
 
     #[test]
     fn a_selection_names_every_type_and_reads_as_their_alternation() {
-        let several: EntityTypeSelection = serde_json::from_value(json!(["Vehicle", "Car"])).expect("parses");
+        let several: EntityTypeSelection = sonic_rs::from_value(&json!(["Vehicle", "Car"])).expect("parses");
         pretty_assertions::assert_eq!(several.names().len(), 2);
         pretty_assertions::assert_eq!(
             several.as_type_selection().map(|selection| selection.to_string()),
             Some("Vehicle,Car".to_owned())
         );
-        let single: EntityTypeSelection = serde_json::from_value(json!("Vehicle")).expect("parses");
+        let single: EntityTypeSelection = sonic_rs::from_value(&json!("Vehicle")).expect("parses");
         pretty_assertions::assert_eq!(single.as_type_selection().map(|selection| selection.to_string()), Some("Vehicle".to_owned()));
         pretty_assertions::assert_eq!(EntityTypeSelection::Several(Vec::new()).as_type_selection(), None);
     }
 
     #[test]
     fn only_an_entry_naming_an_id_without_a_pattern_names_one_entity() {
-        let entry = |wire| serde_json::from_value::<EntityInfo>(wire).expect("a readable entry");
+        let entry = |wire| sonic_rs::from_value::<EntityInfo>(&wire).expect("a readable entry");
         assert!(entry(json!({"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:1"})).names_one_entity());
         assert!(!entry(json!({"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:1", "idPattern": "^urn:ngsi-ld:Vehicle:"})).names_one_entity());
         assert!(!entry(json!({"type": "Vehicle", "idPattern": "^urn:ngsi-ld:Vehicle:"})).names_one_entity());

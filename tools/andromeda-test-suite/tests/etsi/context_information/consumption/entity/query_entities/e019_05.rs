@@ -10,7 +10,7 @@ use crate::{
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, problem::answered, vocabulary::Vocabulary, wire::json_body};
 use googletest::prelude::*;
 use http::StatusCode;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The Feature of the Building `urn:ngsi-ld:Building:<ns>-<suffix>`, named Eiffel Tower and located at 13.3986, 52.5547,
 /// with compact property names as the case's vocabulary writes them.

@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::{ContextDelivery, headers::Accept},
     model::{AttributeKind, Entity, JsonProperty, NgsiLdMediaType, RawJson},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Create Entity with a `JsonProperty` whose json holds @context keys at its top, in a nested object and in
 /// an array item answers 201, and the json reads back unchanged

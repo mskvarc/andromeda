@@ -102,7 +102,7 @@ mod tests {
     use std::num::NonZeroU32;
 
     fn canonical(body: &str) -> Query {
-        serde_json::from_str::<Query>(body).expect("valid canonical temporal query")
+        sonic_rs::from_str::<Query>(body).expect("valid canonical temporal query")
     }
 
     /// The POST body carries both ends of the projection as the query string

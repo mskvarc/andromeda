@@ -9,6 +9,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, problem::answered, wire
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::headers::Accept;
+use sonic_rs::JsonValueTrait;
 
 /// Pins: Check that if one retrieves an entity on the Context Source, entity gets redirected correctly
 /// Clause: 4.3.3, 4.3.6.3, 5.7.1
@@ -28,8 +29,8 @@ async fn d010_01_red_query_context_broker_and_retrieve_entity_by_id() -> Result<
         .await;
     verify_that!(&retrieved, answered(StatusCode::OK))?;
     let body = json_body(&retrieved?)?;
-    expect_that!(body.pointer("/isParked"), some(anything()));
-    expect_that!(body.pointer("/isParked2"), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["isParked"]), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["isParked2"]), some(anything()));
     let [first, second] = redirect_rules(&namespace);
     expect_that!(stub_count(&source, &first).await?, gt(0));
     expect_that!(stub_count(&source, &second).await?, gt(0));

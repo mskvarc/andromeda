@@ -84,7 +84,7 @@ mod tests {
     use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, registration::forwarding_mode::ForwardingMode};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::num::NonZeroU32;
 
     fn entity(id: &str) -> ReceivedState {

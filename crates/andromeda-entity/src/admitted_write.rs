@@ -195,7 +195,7 @@ mod tests {
         attribute::merge_member::MergeMember,
         entity::{Entity, EntityPatch},
     };
-    use serde_json::json;
+    use sonic_rs::json;
 
     /// A decoded entity, a decoded patch and a decoded merge fragment of one
     /// compact document expand to the same written document.
@@ -206,9 +206,9 @@ mod tests {
             .await
             .expect("the core context processes");
         let written = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": {"type": "Property", "value": 1}, "owner": "urn:ngsi-ld:Person:1"});
-        let entity: Entity = serde_json::from_value(written.clone()).expect("an entity");
-        let patch: EntityPatch = serde_json::from_value(written.clone()).expect("a patch");
-        let fragment: EntityPatch<MergeMember> = serde_json::from_value(written).expect("a merge fragment");
+        let entity: Entity = sonic_rs::from_value(&written).expect("an entity");
+        let patch: EntityPatch = sonic_rs::from_value(&written).expect("a patch");
+        let fragment: EntityPatch<MergeMember> = sonic_rs::from_value(&written).expect("a merge fragment");
         let from_entity = entity.expand(&expansion, Normalization::Entity).await.expect("the entity expands");
         let from_patch = patch.expand(&expansion, Normalization::Entity).await.expect("the patch expands");
         let from_fragment = fragment.expand(&expansion, Normalization::Entity).await.expect("the fragment expands");

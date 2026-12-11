@@ -19,7 +19,7 @@ fn budget(limit: usize) -> ValueBudget {
 }
 
 fn read<T, S: for<'de> DeserializeSeed<'de, Value = T>>(seed: S, text: &str) -> T {
-    seed.deserialize(&mut serde_json::Deserializer::from_str(text)).expect("the member reads")
+    seed.deserialize(&mut sonic_rs::Deserializer::from_str(text)).expect("the member reads")
 }
 
 fn scopes(paths: &[&str]) -> Slot<Scopes> {

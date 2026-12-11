@@ -20,13 +20,16 @@ use ngsi_ld::{
     query::EntitySelector,
     subscription::{Activation, Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// Checks the members every notification carries: its `type`, the `subscriptionId` and the `notifiedAt` instant.
 fn expect_envelope(body: &Value, id: &SubscriptionId) {
-    expect_that!(body.pointer("/type"), some(eq(&json!("Notification"))));
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/notifiedAt").and_then(Value::as_str), some(matches_regex(INSTANT_PATTERN)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["type"]), some(eq(&json!("Notification"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["notifiedAt"]).and_then(Value::as_str),
+        some(matches_regex(INSTANT_PATTERN))
+    );
 }
 
 /// Pins: The structure of the notification message shall be as mandated by clause 5.3. Valid notification with attributes
@@ -97,9 +100,9 @@ async fn e046_07_02_check_correct_attributes_are_included() -> Result<()> {
     let notification = sink.wait_for(1, 1).await?;
     let body = notification.json()?;
     expect_envelope(&body, &id);
-    expect_that!(body.pointer("/data/0"), some(predicate(Value::is_object)));
-    expect_that!(body.pointer("/data/0/name"), none());
-    expect_that!(body.pointer("/data/0/airQualityLevel"), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0]), some(predicate(Value::is_object)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "name"]), none());
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "airQualityLevel"]), some(anything()));
 
     teardown(&broker, &id, &building).await;
     Ok(())
@@ -138,7 +141,8 @@ async fn e046_07_03_check_uri_expansion_is_observed() -> Result<()> {
     let body = notification.json()?;
     expect_envelope(&body, &id);
     expect_that!(
-        body.pointer("/data/0").and_then(|entity| entity.get(air_quality_level.as_str())),
+        body.pointer(&sonic_rs::pointer!["data", 0])
+            .and_then(|entity| entity.get(air_quality_level.as_str())),
         some(anything())
     );
 

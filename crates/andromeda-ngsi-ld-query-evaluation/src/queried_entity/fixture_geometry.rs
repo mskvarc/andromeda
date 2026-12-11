@@ -9,7 +9,7 @@ use crate::queried_entity::{
 };
 use andromeda_ngsi_ld_geometry::{bounding_box::BoundingBox, form::GeometryForm, position::Position};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use serde_json::Value;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value};
 
 /// A `GeoProperty` geometry decoded from an expanded fixture: its positions
 /// and the members its node carries beside them.
@@ -43,7 +43,7 @@ pub(crate) fn geometry_of(node: &Value) -> FixtureItem {
                 .as_object()
                 .into_iter()
                 .flatten()
-                .filter(|(key, _)| !key.starts_with('@') && ![GEOJSON_COORDINATES, GEOJSON_BBOX].contains(&key.as_str()))
+                .filter(|(key, _)| !key.starts_with('@') && ![GEOJSON_COORDINATES, GEOJSON_BBOX].contains(key))
                 .map(|(key, values)| {
                     (
                         attribute_name(key),

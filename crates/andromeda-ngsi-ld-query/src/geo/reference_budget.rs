@@ -44,16 +44,16 @@ mod tests {
         geometry_census::{GeometryCensusLimits, GeometryOverLimit, GeometryPositionLimit},
     };
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::num::NonZeroUsize;
 
     /// A Polygon whose one ring holds `positions` positions.
     fn polygon(positions: usize) -> Geometry {
-        let mut ring: Vec<serde_json::Value> = (0..positions - 1)
+        let mut ring: Vec<sonic_rs::Value> = (0..positions - 1)
             .map(|index| json!([f64::from(u32::try_from(index).expect("a small fixture index")) * 0.001, 0.5]))
             .collect();
         ring.push(json!([0.0, 0.5]));
-        serde_json::from_value::<Geometry>(json!({"type": "Polygon", "coordinates": [ring]})).expect("a valid polygon")
+        sonic_rs::from_value::<Geometry>(&json!({"type": "Polygon", "coordinates": [ring]})).expect("a valid polygon")
     }
 
     /// Limits of `positions` positions.

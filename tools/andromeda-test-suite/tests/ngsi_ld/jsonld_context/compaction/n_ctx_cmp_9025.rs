@@ -7,9 +7,9 @@ use andromeda_test_suite::{
     json_literal_probes::{Probe, create_has_value, create_json_property},
     json_literal_reads::{Subject, expect_everywhere},
     namespace::Namespace,
+    written_value::{object_of, written_value},
 };
 use googletest::prelude::*;
-use serde_json::json;
 
 /// The JSON of the `JsonProperty`: an object, the only `json` that is no array (clause 4.5.24.2).
 const JSON_LITERALS: [&str; 1] = [r#"{"a": 1}"#];
@@ -38,13 +38,16 @@ async fn n_ctx_cmp_9025_a_literal_that_is_no_array_under_an_alias_of_a_json_carr
     for (index, json) in JSON_LITERALS.into_iter().enumerate() {
         let probe = Probe::numbered(&namespace, index)?;
         create_json_property(&broker, &probe, json).await?;
-        json_probes.push((probe, serde_json::from_str::<serde_json::Value>(json)?));
+        json_probes.push((probe, written_value(json.as_bytes())?));
     }
     let mut value_probes = Vec::new();
     for (index, literal) in VALUE_LITERALS.into_iter().enumerate() {
         let probe = Probe::numbered(&namespace, JSON_LITERALS.len() + index)?;
         create_has_value(&broker, &probe, literal).await?;
-        value_probes.push((probe, json!({"@value": serde_json::from_str::<serde_json::Value>(literal)?, "type": "@json"})));
+        value_probes.push((
+            probe,
+            object_of([("@value", written_value(literal.as_bytes())?), ("type", sonic_rs::Value::from("@json"))]),
+        ));
     }
     for route in [Route::Walk, Route::Index] {
         let client = reader(&broker, &namespace, route, Terms::SetAliases).await?;

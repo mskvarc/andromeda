@@ -92,12 +92,8 @@ pub fn enabled_extension_extras(base: Option<JsonLiteral>, enabled: EnabledExten
 
 /// The object listing `tokens` under [`EXTENSION_KEY`].
 fn advertised_tokens(tokens: &[&'static str]) -> Result<JsonLiteral, JsonLiteralError> {
-    let quoted = |written: Result<String, serde_json::Error>| written.map_err(|source| JsonLiteralError::Syntax { source });
-    let text = format!(
-        "{{{}:{}}}",
-        quoted(serde_json::to_string(EXTENSION_KEY))?,
-        quoted(serde_json::to_string(tokens))?
-    );
+    let quoted = |written: Result<String, sonic_rs::Error>| written.map_err(|source| JsonLiteralError::Syntax { source });
+    let text = format!("{{{}:{}}}", quoted(sonic_rs::to_string(EXTENSION_KEY))?, quoted(sonic_rs::to_string(tokens))?);
     JsonLiteral::admit(&text)
 }
 

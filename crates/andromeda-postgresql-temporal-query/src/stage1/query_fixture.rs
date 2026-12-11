@@ -63,8 +63,8 @@ pub(super) fn vehicle_is_known() -> QueryNames {
 
 /// A `GeoJSON` point reference geometry, for tests that vary the relation
 /// rather than the geometry.
-pub(super) fn point(coordinates: &serde_json::Value) -> Geometry {
-    serde_json::from_value::<Geometry>(serde_json::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses")
+pub(super) fn point(coordinates: &sonic_rs::Value) -> Geometry {
+    sonic_rs::from_value::<Geometry>(&sonic_rs::json!({ "type": "Point", "coordinates": coordinates })).expect("point parses")
 }
 
 /// A query with every filter absent, for tests that vary one part at a time.
@@ -215,7 +215,7 @@ pub(super) fn scope_query(raw: &str) -> CompiledTemporalQuery {
 
 /// A query of the `Sensor` type with the geoquery `georel` around the point
 /// `coordinates` on `location`, over the window of [`sensors`].
-pub(super) fn geo_query(georel: GeoRel, coordinates: &serde_json::Value) -> CompiledTemporalQuery {
+pub(super) fn geo_query(georel: GeoRel, coordinates: &sonic_rs::Value) -> CompiledTemporalQuery {
     let mut compiled = sensors();
     compiled.entities.geo = Some(CompiledGeoQuery::new(
         georel,
@@ -229,7 +229,7 @@ pub(super) fn geo_query(georel: GeoRel, coordinates: &serde_json::Value) -> Comp
 /// degrees from 4.5, 52.5 on `location`, over the window of [`sensors`].
 pub(super) fn square_query(georel: GeoRel) -> CompiledTemporalQuery {
     let mut compiled = sensors();
-    let square = serde_json::from_value::<Geometry>(serde_json::json!({
+    let square = sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
         "type": "Polygon",
         "coordinates": [[[4.5, 52.5], [4.51, 52.5], [4.51, 52.51], [4.5, 52.51], [4.5, 52.5]]]
     }))
@@ -250,7 +250,7 @@ pub(super) fn near_query(longitude: f64, metres: &str) -> CompiledTemporalQuery 
             max_distance: Some(PositiveDistance::from_str(metres).expect("positive distance")),
             min_distance: None,
         },
-        &serde_json::json!([longitude, 52.5]),
+        &sonic_rs::json!([longitude, 52.5]),
     )
 }
 
@@ -265,7 +265,7 @@ pub(super) fn within_the_hour() -> CompiledTemporalQuery {
     };
     compiled.entities.geo = Some(CompiledGeoQuery::new(
         GeoRel::Within,
-        serde_json::from_value::<Geometry>(serde_json::json!({
+        sonic_rs::from_value::<Geometry>(&sonic_rs::json!({
             "type": "Polygon",
             "coordinates": [[[4.49, 52.49], [4.51, 52.49], [4.51, 52.51], [4.49, 52.51], [4.49, 52.49]]],
         }))

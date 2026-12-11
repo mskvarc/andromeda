@@ -24,7 +24,7 @@ use ngsi_ld::{
     model::{APPLICATION_JSON, Output},
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo},
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// The cases' setup: the Vehicle and parking registration `-1`, the registration `-2` of every `Building` located at
 /// the point -8.521, 41.2 and the [`building_registration`] `-3`; answers the vocabulary and the cleanup that deletes
@@ -64,10 +64,10 @@ async fn page(broker: &BrokerClient, vocabulary: &Vocabulary, limit: u32, offset
 /// The `type` of each registration of `body`: of each element of a list, or of the body itself when it is a single
 /// object, `null` where it has none.
 fn registration_types(body: &Bytes) -> Result<Vec<Value>> {
-    let body: Value = serde_json::from_slice(body)?;
+    let body: Value = sonic_rs::from_slice(body)?;
     let types = match body.as_array() {
-        Some(items) => items.iter().map(|item| item.get("type").cloned().unwrap_or(Value::Null)).collect(),
-        None => vec![body.get("type").cloned().unwrap_or(Value::Null)],
+        Some(items) => items.iter().map(|item| item.get("type").cloned().unwrap_or_default()).collect(),
+        None => vec![body.get("type").cloned().unwrap_or_default()],
     };
     Ok(types)
 }
@@ -139,9 +139,9 @@ async fn e037_11_03_query_all_registrations() -> Result<()> {
     let (vocabulary, _registrations) = created(&broker, &namespace).await?;
     let received = page(&broker, &vocabulary, 15, 0).await?;
     let body = json_body(&received)?;
-    expect_that!(body.as_array().map(Vec::len), some(eq(2)));
-    expect_that!(body.pointer("/0/type"), some(eq(&json!("ContextSourceRegistration"))));
-    expect_that!(body.pointer("/1/type"), some(eq(&json!("ContextSourceRegistration"))));
+    expect_that!(body.as_array().map(Array::len), some(eq(2)));
+    expect_that!(body.pointer(&sonic_rs::pointer![0, "type"]), some(eq(&json!("ContextSourceRegistration"))));
+    expect_that!(body.pointer(&sonic_rs::pointer![1, "type"]), some(eq(&json!("ContextSourceRegistration"))));
     expect_page_links(received.head.headers(), &[])?;
     delete_registrations(&broker, &namespace, &[1, 2, 3]).await
 }

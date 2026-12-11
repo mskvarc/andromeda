@@ -14,7 +14,7 @@ use ngsi_ld::{
     model::{EntityFragment, JsonProperty, RawJson},
     subscription::SubscriptionId,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Update the `JsonProperty` in the entity and check the notification contains the previous value
 /// Clause: 5.8.6, 4.5.24
@@ -36,8 +36,8 @@ async fn e046_32_01_update_json_property_and_check_previous_value_in_notificatio
     )
     .await?;
     let body = notification.json()?;
-    expect_that!(body.pointer("/subscriptionId"), some(eq(&json!(id.to_string()))));
-    expect_that!(body.pointer("/data").and_then(Value::as_array).map(Vec::len), some(eq(1)));
+    expect_that!(body.pointer(&sonic_rs::pointer!["subscriptionId"]), some(eq(&json!(id.to_string()))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data"]).and_then(Value::as_array).map(Array::len), some(eq(1)));
     let expected = json!({
         "type": "Building",
         "jsonProperty": {

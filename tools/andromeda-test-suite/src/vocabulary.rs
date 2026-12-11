@@ -31,7 +31,7 @@ pub enum VocabularyError {
     Namespace(#[from] NamespaceError),
     /// The term object could not be written as JSON.
     #[error("the term object could not be written")]
-    TermsText(#[source] serde_json::Error),
+    TermsText(#[source] sonic_rs::Error),
     /// The written term object is not JSON the model reads.
     #[error("the term object is not JSON")]
     TermsJson(#[source] InvalidJson),
@@ -71,7 +71,7 @@ impl Vocabulary {
             .iter()
             .map(|term| namespace.vocabulary_iri(term).map(|iri| (*term, iri.into_inner())))
             .collect::<Result<BTreeMap<_, _>, _>>()?;
-        let text = serde_json::to_string(&mapping).map_err(VocabularyError::TermsText)?;
+        let text = sonic_rs::to_string(&mapping).map_err(VocabularyError::TermsText)?;
         let inline = text
             .parse::<RawJson>()
             .map_err(VocabularyError::TermsJson)

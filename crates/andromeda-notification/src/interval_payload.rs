@@ -174,7 +174,7 @@ mod tests {
     use andromeda_ngsi_ld_model::subscription::Subscription;
     use andromeda_subscription::compilation::{notification_attributes, notification_projection};
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     const NAME: &str = "https://example.org/name";
     const FRENCH: &str = "urn:ngsi-ld:Dataset:french-name";
@@ -192,9 +192,11 @@ mod tests {
             "modifiedAt": "2024-01-01T00:00:00Z"
         });
         if let (Some(target), Some(extra)) = (subscription.as_object_mut(), extra.as_object()) {
-            target.extend(extra.iter().map(|(key, value)| (key.clone(), value.clone())));
+            for (key, value) in extra {
+                target.insert(key, value.clone());
+            }
         }
-        serde_json::from_value(subscription).expect("valid subscription")
+        sonic_rs::from_value(&subscription).expect("valid subscription")
     }
 
     /// A Building whose `name` holds a default and a French instance.
@@ -214,7 +216,7 @@ mod tests {
             "@type": ["https://example.org/Building"],
             NAME: [instance("Eiffel Tower", None), instance("Tour Eiffel", Some(FRENCH))]
         }]);
-        EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
+        EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes")
     }
 
     fn name_datasets(state: &EntityState) -> Vec<Option<&str>> {

@@ -17,7 +17,7 @@ pub(crate) async fn serve_building_terms(remote: &RemoteContexts, namespace: &Na
     for term in BUILDING_SIMPLE_TERMS {
         terms.insert(term, namespace.vocabulary_iri(term)?.into_inner());
     }
-    let document = serde_json::to_string(&BTreeMap::from([("@context", terms)]))?;
+    let document = sonic_rs::to_string(&BTreeMap::from([("@context", terms)]))?;
     Ok(remote.serve(path, &document, Some("application/ld+json")).await?)
 }
 

@@ -19,7 +19,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::headers::Accept, model::EntityId};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// Creates the test's Vehicle, and answers the vocabulary it is stored under.
 async fn created_vehicle(broker: &BrokerClient, namespace: &Namespace) -> Result<Vocabulary> {

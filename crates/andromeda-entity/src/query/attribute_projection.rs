@@ -46,7 +46,7 @@ mod tests {
     use andromeda_ngsi_ld_model::entity::Entity;
     use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm};
     use iri_rs::IriBuf;
-    use serde_json::json;
+    use sonic_rs::json;
 
     const SPEED: &str = "https://example.com/speed";
     const OWNER: &str = "https://example.com/owner";
@@ -61,7 +61,7 @@ mod tests {
     }
 
     fn entity() -> Entity {
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Building:1",
             "type": "Building",
             "scope": "/Madrid",

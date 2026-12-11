@@ -32,7 +32,7 @@ pub(crate) async fn batch_create_partial(client: &BrokerClient, entities: &[Enti
 pub(crate) async fn partial_batch_answer(client: &BrokerClient, request: UncheckedRequest) -> Result<BatchOperationResult> {
     let answer = client.send_unchecked(request).await;
     verify_that!(&answer, answered(StatusCode::MULTI_STATUS))?;
-    Ok(serde_json::from_slice(answer?.body())?)
+    Ok(sonic_rs::from_slice(answer?.body())?)
 }
 
 /// Requires the partial result of a batch in which exactly the entities `succeeded` were treated and `failed` is the

@@ -271,7 +271,7 @@ mod tests {
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName};
     use andromeda_ngsi_ld_query::{filter::Filter, name_stage::Written, type_selection::TypeSelection};
-    use serde_json::json;
+    use sonic_rs::json;
     use url::form_urlencoded;
 
     /// An engine that resolves only what is embedded, never the network.
@@ -337,7 +337,7 @@ mod tests {
     }
 
     /// A context body of `members`.
-    fn context(members: &serde_json::Value) -> ContextSpec {
+    fn context(members: &sonic_rs::Value) -> ContextSpec {
         ContextSpec::from_body(JsonLiteral::admit(&members.to_string()).expect("an admissible literal"))
     }
 

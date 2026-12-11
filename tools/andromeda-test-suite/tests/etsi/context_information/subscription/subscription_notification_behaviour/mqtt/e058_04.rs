@@ -5,7 +5,7 @@ use crate::mqtt_notification::{MqttConfiguration, MqttListener, mqtt_notificatio
 use googletest::prelude::*;
 use ngsi_ld::{model::KeyValuePair, subscription::MqttNotification};
 use rumqttc::v5::mqttbytes::QoS;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 use std::str::from_utf8;
 
 /// Pins: Check that the broker send well formed data
@@ -34,12 +34,12 @@ async fn e058_04_01_basic_subscription() -> Result<()> {
     expect_that!(notification.link(), some(anything()));
     expect_that!(notification.receiver_info("test-receiver-key"), some(eq("test-receiver-info")));
 
-    let body: Value = serde_json::from_str(notification.body())?;
+    let body: Value = sonic_rs::from_str(notification.body())?;
     expect_that!(body.get("type"), some(eq(&json!("Notification"))));
     expect_that!(body.as_object(), some(anything()));
     expect_that!(body.get("data"), some(anything()));
-    expect_that!(body.pointer("/data/0").and_then(Value::as_object), some(anything()));
-    expect_that!(body.pointer("/data/0/id"), some(anything()));
-    expect_that!(body.pointer("/data/0/type"), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0]).and_then(Value::as_object), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "id"]), some(anything()));
+    expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "type"]), some(anything()));
     Ok(())
 }

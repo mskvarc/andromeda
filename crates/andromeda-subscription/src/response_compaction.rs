@@ -229,7 +229,7 @@ mod tests {
         subscription_presentation::SubscriptionPresentation,
     };
     use chrono::{Duration, Utc};
-    use serde_json::{Value, json};
+    use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
     /// An engine that resolves only what is embedded, never the network.
     fn offline_engine() -> JsonLdEngine {
@@ -258,9 +258,9 @@ mod tests {
             "modifiedAt": "2024-01-01T00:00:00Z"
         });
         if let (Some(target), Some(extra)) = (wire.as_object_mut(), members.as_object()) {
-            target.extend(extra.iter().map(|(key, value)| (key.clone(), value.clone())));
+            target.extend(extra);
         }
-        serde_json::from_value(wire).expect("a valid subscription")
+        sonic_rs::from_value(&wire).expect("a valid subscription")
     }
 
     /// The Subscription as the reader reads it, written as the document it is.

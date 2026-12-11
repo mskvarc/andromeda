@@ -7,6 +7,7 @@ use andromeda_ngsi_ld_compaction::compaction_error::CompactionError;
 use andromeda_ngsi_ld_entity::{operation::mutation_error::MutationError, refusal::EntityRefusal};
 use andromeda_ngsi_ld_expansion::error::ExpansionError;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::query_error::QueryError;
 use andromeda_ngsi_ld_representation::{attribute_nesting::AttributeNestingExceeded, payload_budget::PayloadBudgetExceeded};
 use andromeda_ngsi_ld_request::error::ParameterError;
@@ -77,8 +78,8 @@ pub enum EntityError {
     #[error(transparent)]
     Request(#[from] ParameterError),
     /// JSON representation processing failed.
-    #[error(transparent)]
-    Representation(#[from] serde_json::Error),
+    #[error("a JSON representation could not be processed: {}", JsonErrorText::new(.0))]
+    Representation(#[from] sonic_rs::Error),
     /// An atomic context write failed for a reason the client cannot act on.
     ///
     /// A commit that refused the submitted content never reaches this variant:

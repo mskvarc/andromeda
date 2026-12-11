@@ -14,8 +14,9 @@ use crate::{
     refusal::EntityRefusal,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+use andromeda_ngsi_ld_number::json_value::json_text::json_text;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeSeed};
-use std::{io::Write, iter::once};
+use std::iter::once;
 
 impl Serialize for EntityDocument {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -39,20 +40,12 @@ impl EntityDocument {
     /// document not shaped as an expanded entity.
     pub fn from_slice(bytes: &[u8]) -> Result<EntityDocument, EntityRefusal> {
         let context = DecodeContext::default();
-        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        let text = json_text(bytes).map_err(|error| EntityRefusal::syntax(&error))?;
+        let mut deserializer = sonic_rs::Deserializer::from_str(text);
         DocumentSeed { context: &context }
             .deserialize(&mut deserializer)
             .and_then(|document| deserializer.end().map(|()| document))
             .map_err(|error| context.into_refusal(&error))
-    }
-
-    /// Encode the expanded document.
-    ///
-    /// # Errors
-    ///
-    /// Returns the writer's failure.
-    pub fn to_writer<W: Write>(&self, writer: W) -> Result<(), serde_json::Error> {
-        serde_json::to_writer(writer, self)
     }
 
     /// Encode the expanded document into a byte vector.
@@ -60,8 +53,8 @@ impl EntityDocument {
     /// # Errors
     ///
     /// None in practice; the signature carries the serializer's error type.
-    pub fn to_vec(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(self)
+    pub fn to_vec(&self) -> Result<Vec<u8>, sonic_rs::Error> {
+        sonic_rs::to_vec(self)
     }
 }
 
@@ -75,7 +68,8 @@ impl InstanceDocument {
     /// fragment not shaped as an expanded attribute instance.
     pub fn from_slice(attribute: &AttributeName, bytes: &[u8]) -> Result<InstanceDocument, EntityRefusal> {
         let context = DecodeContext::default();
-        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        let text = json_text(bytes).map_err(|error| EntityRefusal::syntax(&error))?;
+        let mut deserializer = sonic_rs::Deserializer::from_str(text);
         FragmentSeed { context: &context, attribute }
             .deserialize(&mut deserializer)
             .and_then(|instance| deserializer.end().map(|()| instance))
@@ -87,7 +81,7 @@ impl InstanceDocument {
     /// # Errors
     ///
     /// None in practice; the signature carries the serializer's error type.
-    pub fn to_vec(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(&[InstanceDocumentOut(self)])
+    pub fn to_vec(&self) -> Result<Vec<u8>, sonic_rs::Error> {
+        sonic_rs::to_vec(&[InstanceDocumentOut(self)])
     }
 }

@@ -1,6 +1,6 @@
 //! The untyped-tree names each module binds through its imports, so a child
 //! module that reaches its parent's private import (`use crate::entity::Value`
-//! where `entity` imports `serde_json::Value`) is read as naming the tree.
+//! where `entity` imports `sonic_rs::Value`) is read as naming the tree.
 
 use crate::untyped_json::{forbidden_name::UntypedTree, source_reading::imported_trees};
 use std::collections::BTreeMap;
@@ -59,7 +59,7 @@ pub(crate) struct ModuleImports(BTreeMap<(String, Vec<String>), BTreeMap<String,
 
 impl ModuleImports {
     /// Read the imports of every source until no module learns a new name: a
-    /// module importing a name its parent imported from `serde_json` binds
+    /// module importing a name its parent imported from `sonic_rs` binds
     /// that tree too, and so on down the tree.
     pub(crate) fn settle(sources: &[(Option<ModulePosition>, &File)]) -> ModuleImports {
         let mut settled = ModuleImports::default();

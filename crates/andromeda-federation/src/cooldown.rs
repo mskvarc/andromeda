@@ -168,7 +168,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use andromeda_retry::{growth::Growth, schedule::BackoffSchedule};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::{
         thread,
         time::{Duration, Instant},
@@ -187,7 +187,7 @@ mod tests {
         if let Some(cooldown) = cooldown {
             document["management"] = json!({"cooldown": cooldown});
         }
-        serde_json::from_value(document).expect("valid registration")
+        sonic_rs::from_value(&document).expect("valid registration")
     }
 
     fn a(cooldown: Option<u32>) -> ContextSourceRegistration {

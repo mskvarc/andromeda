@@ -214,7 +214,7 @@ fn query_request(client: &BrokerClient, probe: &Probe, form: Form) -> Result<Unc
 
 /// Records a failure unless `body` holds `expected` at the path `reading` gives for `subject`; `label` names the
 /// context in the message.
-pub fn expect_as_written(body: &Bytes, reading: Reading, subject: Subject<'_>, expected: &serde_json::Value, label: &str) {
+pub fn expect_as_written(body: &Bytes, reading: Reading, subject: Subject<'_>, expected: &sonic_rs::Value, label: &str) {
     let path = reading.path(subject);
     expect_that!(
         matches!(json_equals(&path, expected.clone()).matches(body), MatcherResult::Match),
@@ -230,7 +230,7 @@ pub fn expect_as_written(body: &Bytes, reading: Reading, subject: Subject<'_>, e
 /// # Errors
 ///
 /// Fails when a read does not answer 200.
-pub async fn expect_everywhere(client: &BrokerClient, probe: &Probe, subject: Subject<'_>, expected: &serde_json::Value, label: &str) -> Result<()> {
+pub async fn expect_everywhere(client: &BrokerClient, probe: &Probe, subject: Subject<'_>, expected: &sonic_rs::Value, label: &str) -> Result<()> {
     for reading in Reading::ALL {
         let body = read(client, probe, reading).await?;
         expect_as_written(&body, reading, subject, expected, label);

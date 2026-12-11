@@ -4,7 +4,7 @@
 use crate::{entity_operations::delete_attribute, temporal_operations::deleted_temporal_values, vehicle_fixtures::create_vehicle_scoped_fuel};
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, teardown::AnyAnswer};
 use googletest::prelude::*;
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can retrieve the temporal evolution of a scope following the deletedAt temporal property with
 /// temporal values
@@ -26,7 +26,7 @@ async fn e020_20_01_with_a_scope() -> Result<()> {
     let body = deleted_temporal_values(&client, &id).await?;
     // The second item is the instant the deletion recorded, which the run fixes, so the expectation takes it from the
     // answer.
-    let recorded = body.pointer("/scope/values/0/1");
+    let recorded = body.pointer(&sonic_rs::pointer!["scope", "values", 0, 1]);
     expect_that!(
         &body,
         matches_document(json!({

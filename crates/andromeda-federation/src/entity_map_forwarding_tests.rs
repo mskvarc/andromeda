@@ -16,7 +16,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 use wiremock::{MockServer, ResponseTemplate};
 
 const VEHICLE: &str = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
@@ -44,7 +44,7 @@ async fn source_creating_maps(served: &str) -> MockServer {
 
 /// A registration of `source` advertising `operation` for `information`.
 fn registration(source: &MockServer, operation: &str, information: &Value) -> ContextSourceRegistration {
-    serde_json::from_value(json!({
+    sonic_rs::from_value(&json!({
         "id": "urn:ngsi-ld:ContextSourceRegistration:maps",
         "type": "ContextSourceRegistration",
         "endpoint": endpoint(source),

@@ -18,7 +18,7 @@ use ngsi_ld::model::{
     Input,
     geometry::{Position, Shape},
 };
-use serde_json::{Map, json};
+use sonic_rs::{JsonContainerTrait, Object, json};
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 1] = ["Building"];
@@ -57,7 +57,7 @@ async fn e018_08_01_simplified() -> Result<()> {
         "observationSpace": {"type": "Point", "coordinates": [13.3986, 52.5547]},
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(3)));
+    expect_that!(body.as_object().map(Object::len), some(eq(3)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())
@@ -88,7 +88,7 @@ async fn e018_08_02_normalized() -> Result<()> {
         "observationSpace": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.3986, 52.5547]}},
     });
     expect_that!(&body, matches_document(expected).hiding("instanceId"));
-    expect_that!(body.as_object().map(Map::len), some(eq(3)));
+    expect_that!(body.as_object().map(Object::len), some(eq(3)));
     broker.entities().delete(&building.id).send().await.any_answer();
     broker.temporal().delete(&building.id).send().await.any_answer();
     Ok(())

@@ -179,7 +179,7 @@ fn a_language_map_takes_its_entries_in_place_and_finishes_in_name_order() {
         );
     }
     object.insert(Arc::from("id"), Compacted::Null);
-    let rendered = serde_json::to_string(&Compacted::Object(object.finish())).expect("the object renders");
+    let rendered = sonic_rs::to_string(&Compacted::Object(object.finish())).expect("the object renders");
 
     pretty_assertions::assert_eq!(rendered, r#"{"id":null,"label":{"en":"a","fr":["z","y"]}}"#);
 }
@@ -195,7 +195,7 @@ fn a_language_map_read_as_a_member_is_closed_and_reopened_for_the_next_entry() {
     assert!(object.only_member().is_some_and(|(name, _)| &**name == "label"));
     let map = object.language_map(&key).expect("the key still holds an object");
     add_value(map, &CompactedKey::unchecked("en"), Compacted::String(Arc::from("a")), ArrayForm::Collapsed);
-    let rendered = serde_json::to_string(&Compacted::Object(object.finish())).expect("the object renders");
+    let rendered = sonic_rs::to_string(&Compacted::Object(object.finish())).expect("the object renders");
 
     pretty_assertions::assert_eq!(rendered, r#"{"label":{"en":"a","fr":"z"}}"#);
 }

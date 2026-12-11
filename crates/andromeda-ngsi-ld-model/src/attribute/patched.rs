@@ -82,13 +82,12 @@ mod tests {
         attribute::patched::{Patched, patched_member},
         node_refusal::{NodeReadError, RefusedMember},
     };
-    use andromeda_json_literal::piece::JsonPiece;
-    use serde_json::value::RawValue;
+    use andromeda_json_literal::raw_json::RawJson;
 
     /// A merge fragment's `unitCode` written as `text`, read as a string.
     fn unit_code(text: Option<&str>) -> Result<Option<Patched<String>>, NodeReadError> {
-        let written = text.map(|text| RawValue::from_string(text.to_owned()).expect("the fixture is JSON"));
-        patched_member(written.as_deref().map(JsonPiece::new), RefusedMember::UnitCode)
+        let written = text.map(|text| RawJson::validated(text.to_owned()).expect("the fixture is JSON"));
+        patched_member(written.as_ref().map(RawJson::piece), RefusedMember::UnitCode)
     }
 
     /// Clauses 5.2.1 and 5.5.12: the NGSI-LD Null removes the member, and a
@@ -103,7 +102,7 @@ mod tests {
 
     #[test]
     fn a_removal_is_written_as_the_ngsi_ld_null() {
-        pretty_assertions::assert_eq!(serde_json::to_string(&Patched::<u8>::Null).expect("written"), r#""urn:ngsi-ld:null""#);
-        pretty_assertions::assert_eq!(serde_json::to_string(&Patched::Set(7_u8)).expect("written"), "7");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&Patched::<u8>::Null).expect("written"), r#""urn:ngsi-ld:null""#);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&Patched::Set(7_u8)).expect("written"), "7");
     }
 }

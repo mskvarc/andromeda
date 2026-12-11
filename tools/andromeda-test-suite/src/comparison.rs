@@ -30,7 +30,7 @@ use googletest::{
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
 use regex::Regex;
-use serde_json::{Map, Value};
+use sonic_rs::{JsonValueTrait, Object, Value, ValueRef};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 /// The versioned NGSI-LD core `@context`s, any of which [`ContextRule::AnyCoreContextVersion`] accepts.
@@ -134,26 +134,31 @@ impl Expectation {
 
     /// Compares two values by their JSON kind.
     fn compare_value(&self, path: &DocumentPath, actual: &Value, expected: &Value, mode: Mode, out: &mut Vec<Difference>) {
-        match (actual, expected) {
-            (Value::Object(actual), Value::Object(expected)) => self.compare_objects(path, actual, expected, mode, out),
-            (Value::Array(actual), Value::Array(expected)) => self.compare_lists(path, actual, expected, mode, out),
-            (Value::Number(actual), Value::Number(expected)) => compare_numbers(path, actual, expected, mode, out),
-            (actual, expected) if actual == expected => {}
-            (actual, expected) => out.push(Difference::at(
+        if let (ValueRef::Object(actual), ValueRef::Object(expected)) = (actual.as_ref(), expected.as_ref()) {
+            return self.compare_objects(path, actual, expected, mode, out);
+        }
+        if let (ValueRef::Array(actual), ValueRef::Array(expected)) = (actual.as_ref(), expected.as_ref()) {
+            return self.compare_lists(path, actual, expected, mode, out);
+        }
+        if let (ValueRef::Number(actual), ValueRef::Number(expected)) = (actual.as_ref(), expected.as_ref()) {
+            return compare_numbers(path, &actual, &expected, mode, out);
+        }
+        if actual != expected {
+            out.push(Difference::at(
                 path,
                 Discrepancy::Unequal {
                     actual: actual.clone(), // clone: the difference outlives the compared document
                     expected: expected.clone(),
                 },
-            )),
+            ));
         }
     }
 
     /// Compares two objects member by member.
-    fn compare_objects(&self, path: &DocumentPath, actual: &Map<String, Value>, expected: &Map<String, Value>, mode: Mode, out: &mut Vec<Difference>) {
+    fn compare_objects(&self, path: &DocumentPath, actual: &Object, expected: &Object, mode: Mode, out: &mut Vec<Difference>) {
         for (name, expected) in expected.iter().filter(|(name, _)| !self.hides(path, name)) {
             let member = path.member(name);
-            match actual.get(name) {
+            match actual.get(&name) {
                 Some(actual) => self.compare(&member, Some(name), actual, expected, mode, out),
                 None => out.push(Difference::at(&member, Discrepancy::Missing(expected.clone()))), // clone: the difference outlives the expectation
             }
@@ -161,7 +166,7 @@ impl Expectation {
         out.extend(
             actual
                 .iter()
-                .filter(|(name, _)| !expected.contains_key(*name) && !self.hides(path, name))
+                .filter(|(name, _)| !expected.contains_key(name) && !self.hides(path, name))
                 .map(|(name, value)| Difference::at(&path.member(name), Discrepancy::Unexpected(value.clone()))), // clone: the difference outlives the answer
         );
     }
@@ -180,13 +185,13 @@ impl Expectation {
 
 /// The string an `@context` names alone, as a string or a one-element list.
 fn single(value: &Value) -> Option<&str> {
-    match value {
-        Value::String(text) => Some(text),
-        Value::Array(items) => match items.as_slice() {
-            [Value::String(text)] => Some(text),
-            [] | [_] | [_, _, ..] => None,
+    match value.as_ref() {
+        ValueRef::String(text) => Some(text),
+        ValueRef::Array(items) => match items.as_slice() {
+            [item] => item.as_str(),
+            [] | [_, _, ..] => None,
         },
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => None,
+        ValueRef::Null | ValueRef::Bool(_) | ValueRef::Number(_) | ValueRef::Object(_) => None,
     }
 }
 

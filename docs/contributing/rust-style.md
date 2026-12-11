@@ -12,7 +12,7 @@ Format with `cargo +nightly-2026-09-25 fmt`. `rustfmt.toml` turns on unstable op
 
 - All `use` statements sit at the top of the file in one contiguous block, with no blank lines or groups, so the formatter can sort and deduplicate them.
 - Import with `crate::` paths rather than `super::`.
-- A path of three or more segments is never written inline. Import it and use the short name. Two-segment paths such as `url::Url`, `serde_json::Value` or `std::fmt` are fine inline, and the rule applies everywhere, in bodies, field types, signatures, trait bounds and where clauses (`clippy::absolute_paths`).
+- A path of three or more segments is never written inline. Import it and use the short name. Two-segment paths such as `url::Url`, `bytes::Bytes` or `std::fmt` are fine inline, and the rule applies everywhere, in bodies, field types, signatures, trait bounds and where clauses (`clippy::absolute_paths`).
 - Glob imports are not allowed (`clippy::wildcard_imports`).
 - Clippy 1.100 reads an item of three or more segments inside a grouped import, such as `http::header::CONTENT_TYPE` in `use axum::{extract::State, http::header::CONTENT_TYPE}`, as an inline path (rust-lang/rust-clippy#17985), and the `Crate` import granularity rustfmt applies writes every import of a crate as one group. A file that trips it carries `#![expect(clippy::absolute_paths, reason = "clippy reads a nested item of a grouped import as an inline path")]` after its module documentation. A lint attribute on the `use` item itself is refused (`clippy::useless_attribute`). Once a clippy without the defect is pinned, every such expectation is unfulfilled and warns, which is the signal to delete them.
 

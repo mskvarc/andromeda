@@ -26,7 +26,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use serde_json::json;
+use sonic_rs::json;
 use std::sync::Arc;
 
 /// `hasValue`.

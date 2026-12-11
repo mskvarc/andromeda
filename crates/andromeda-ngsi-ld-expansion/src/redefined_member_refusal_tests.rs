@@ -9,7 +9,7 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_entity::{document::EntityDocument, member_shape::MemberShape, refusal::EntityRefusal};
 use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity, request_body::RequestBody};
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// What expanding the attribute `a` written as `attribute` under the body
 /// context `context` gives.

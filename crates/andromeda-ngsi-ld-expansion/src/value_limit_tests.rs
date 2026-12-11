@@ -9,7 +9,7 @@ use crate::{
     typed_expander::TypedExpander,
     typed_expansion::TypedExpansion,
 };
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::raw_json::RawJson;
 use andromeda_jsonld::engine::expansion_context::ExpansionContext;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
@@ -18,7 +18,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::{compact_node::produced_node::ProducedNode, payload_budget::PayloadBudgetExceeded};
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::{fmt::Debug, num::NonZeroUsize, sync::Arc};
 
 /// A limit of `values` values.
@@ -28,7 +28,7 @@ fn limit(values: usize) -> JsonValueLimit {
 
 /// `body` under the test terms, with the processed context it names.
 async fn under_terms(mut body: Value) -> (Value, Arc<ExpansionContext>) {
-    body.as_object_mut().expect("an entity body").insert("@context".to_owned(), json!(TERMS));
+    body.as_object_mut().expect("an entity body").insert(&"@context", json!(TERMS));
     let (body, spec) = admitted(body);
     let context = engine().expansion_context(&spec).await.expect("the test context processes");
     (body, context)
@@ -38,7 +38,7 @@ async fn under_terms(mut body: Value) -> (Value, Arc<ExpansionContext>) {
 /// for an expanded document, `Ok(false)` for a declined one.
 async fn walk_entity(body: Value, values: usize) -> Result<bool, ExpansionError> {
     let (body, context) = under_terms(body).await;
-    let entity: Entity = serde_json::from_value(body).expect("a typed entity");
+    let entity: Entity = sonic_rs::from_value(&body).expect("a typed entity");
     let walked = TypedExpander::new(&context).bounded_by(limit(values)).entity(&entity, Normalization::Entity)?;
     Ok(matches!(walked, TypedExpansion::Expanded(_)))
 }
@@ -61,7 +61,7 @@ fn assert_refused<T: Debug>(walked: Result<T, ExpansionError>, values: usize) {
 /// An entity carrying `members` beside its identifier and type.
 fn entity(members: &Value) -> Value {
     let mut body = json!({"id": "urn:ngsi-ld:Car:1", "type": "Car"});
-    body.as_object_mut().expect("an object").extend(members.as_object().expect("members").clone());
+    body.as_object_mut().expect("an object").extend(members.as_object().expect("members"));
     body
 }
 
@@ -228,7 +228,7 @@ async fn a_merge_fragment_counts_its_relationship_vocab_language_and_scope_membe
         "name": {"type": "LanguageProperty", "languageMap": {"en": "a", "fr": ["b", "c"]}}
     }))
     .await;
-    let patch: EntityPatch<MergeMember> = serde_json::from_value(body).expect("a typed fragment");
+    let patch: EntityPatch<MergeMember> = sonic_rs::from_value(&body).expect("a typed fragment");
     let expander = TypedExpander::new(&context);
     let values = 2 + 2 + 2 + 2 + 4;
     assert!(expander.bounded_by(limit(values)).entity_patch(&patch, Normalization::MemberDeletions).is_ok());
@@ -244,8 +244,8 @@ async fn a_merge_fragment_counts_its_relationship_vocab_language_and_scope_membe
 async fn an_attribute_fragment_counts_its_relationship_object() {
     let (_, context) = under_terms(json!({})).await;
     let written =
-        RawValue::from_string(json!({"type": "Relationship", "object": ["urn:ngsi-ld:Person:1", "urn:ngsi-ld:Person:2"]}).to_string()).expect("a JSON text");
-    let member = MergeMember::from_fragment_node("owner", ProducedNode::new(JsonPiece::new(&written))).expect("a typed fragment");
+        RawJson::validated(json!({"type": "Relationship", "object": ["urn:ngsi-ld:Person:1", "urn:ngsi-ld:Person:2"]}).to_string()).expect("a JSON text");
+    let member = MergeMember::from_fragment_node("owner", ProducedNode::new(written.piece())).expect("a typed fragment");
     let attribute: AttributeName = "https://example.org/terms#owner".parse().expect("an attribute name");
     let expander = TypedExpander::new(&context);
     assert!(expander.bounded_by(limit(2)).attribute(&attribute, &member).is_ok());
@@ -256,7 +256,7 @@ async fn an_attribute_fragment_counts_its_relationship_object() {
 #[tokio::test]
 async fn an_unbounded_walk_refuses_no_value() {
     let (body, context) = under_terms(entity(&json!({"speed": {"type": "Property", "value": [1, 2, 3, 4, 5]}}))).await;
-    let entity: Entity = serde_json::from_value(body).expect("a typed entity");
+    let entity: Entity = sonic_rs::from_value(&body).expect("a typed entity");
     let walked = TypedExpander::new(&context).entity(&entity, Normalization::Entity).expect("an unbounded walk");
     assert!(matches!(walked, TypedExpansion::Expanded(_)), "{walked:?}");
 }
@@ -265,7 +265,7 @@ async fn an_unbounded_walk_refuses_no_value() {
 #[tokio::test]
 async fn a_merge_fragment_counts_its_values() {
     let (body, context) = under_terms(json!({"speed": {"type": "Property", "value": [1, 2, 3]}})).await;
-    let patch: EntityPatch<MergeMember> = serde_json::from_value(body).expect("a typed fragment");
+    let patch: EntityPatch<MergeMember> = sonic_rs::from_value(&body).expect("a typed fragment");
     let expander = TypedExpander::new(&context);
     assert!(expander.bounded_by(limit(3)).entity_patch(&patch, Normalization::MemberDeletions).is_ok());
     assert_refused(expander.bounded_by(limit(2)).entity_patch(&patch, Normalization::MemberDeletions), 2);
@@ -276,8 +276,8 @@ async fn a_merge_fragment_counts_its_values() {
 #[tokio::test]
 async fn an_attribute_fragment_counts_its_values() {
     let (_, context) = under_terms(json!({})).await;
-    let written = RawValue::from_string(json!({"type": "Property", "value": [1, 2, 3]}).to_string()).expect("a JSON text");
-    let member = MergeMember::from_fragment_node("speed", ProducedNode::new(JsonPiece::new(&written))).expect("a typed fragment");
+    let written = RawJson::validated(json!({"type": "Property", "value": [1, 2, 3]}).to_string()).expect("a JSON text");
+    let member = MergeMember::from_fragment_node("speed", ProducedNode::new(written.piece())).expect("a typed fragment");
     let attribute: AttributeName = "https://example.org/terms#speed".parse().expect("an attribute name");
     let expander = TypedExpander::new(&context);
     assert!(expander.bounded_by(limit(3)).attribute(&attribute, &member).is_ok());

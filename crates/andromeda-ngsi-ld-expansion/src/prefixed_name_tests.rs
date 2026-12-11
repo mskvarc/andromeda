@@ -7,7 +7,7 @@ use crate::{
     normalization::Normalization,
 };
 use andromeda_ngsi_ld_entity::{name_refusal::NameRefusal, refusal::EntityRefusal};
-use serde_json::json;
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, json};
 
 /// Attribute names whose expansion under `{"ex": "http://example.org/"}` is no
 /// absolute IRI: an IRI admits no `{`, `"` or `%` that two hexadecimal digits
@@ -223,7 +223,7 @@ async fn an_object_type_whose_part_after_the_prefix_breaks_the_grammar_is_refuse
     ];
     for (attribute, members) in cases {
         let mut body = json!({"@context": {"ex": "http://example.org/"}, "id": "urn:ngsi-ld:Vehicle:p", "type": "Vehicle"});
-        body.as_object_mut().expect("an object").extend(members.as_object().expect("an object").clone());
+        body.as_object_mut().expect("an object").extend(members.as_object().expect("an object"));
         let refusal = entity(&engine(), body, Normalization::Entity)
             .await
             .expect("the fixture expands")

@@ -14,7 +14,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::query::Locality;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// Pins: Verify that, when one has an inclusive registration on a Context Broker, one is able to delete entities
 /// locally and should get a `BatchOperationResult` structure
@@ -40,8 +40,11 @@ async fn d002_02_01_inc_delete_entity_on_the_context_broker() -> Result<()> {
     .await?;
     let deleted = broker.with_responses().entities().delete(&id).send().await;
     verify_that!(&deleted, answered(StatusCode::MULTI_STATUS))?;
-    let body = serde_json::from_slice::<Value>(&deleted?.body)?;
-    expect_that!(body.pointer("/errors/0/error/status"), some(any![eq(&json!(404)), eq(&json!("404"))]));
+    let body = sonic_rs::from_slice::<Value>(&deleted?.body)?;
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["errors", 0, "error", "status"]),
+        some(any![eq(&json!(404)), eq(&json!("404"))])
+    );
     broker.temporal().delete(&id).send().await.any_answer();
     let retrieved = broker.with_responses().entities().retrieve(&id).locality(Locality::Local).send().await;
     expect_that!(&retrieved, answered(StatusCode::NOT_FOUND));

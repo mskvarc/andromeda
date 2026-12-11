@@ -26,7 +26,7 @@ use ngsi_ld::{
     query::{EntitySelector, geoquery, q},
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::{JsonValueTrait, json};
 
 /// The id of the example's subscription.
 fn subscription_id(namespace: &Namespace) -> Result<SubscriptionId> {
@@ -106,10 +106,16 @@ async fn c_4_0001_the_subscription_round_trips_with_an_in_range_reference() -> R
         body.get("geoQ"),
         some(eq(&json!({"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [100, -1]})))
     );
-    expect_that!(body.pointer("/notification/attributes"), some(eq(&json!(["speed"]))));
-    expect_that!(body.pointer("/notification/format"), some(eq(&json!("keyValues"))));
-    expect_that!(body.pointer("/notification/endpoint/uri"), some(eq(&json!("http://my.endpoint.org/notify"))));
-    expect_that!(body.pointer("/notification/endpoint/accept"), some(eq(&json!("application/json"))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["notification", "attributes"]), some(eq(&json!(["speed"]))));
+    expect_that!(body.pointer(&sonic_rs::pointer!["notification", "format"]), some(eq(&json!("keyValues"))));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["notification", "endpoint", "uri"]),
+        some(eq(&json!("http://my.endpoint.org/notify")))
+    );
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["notification", "endpoint", "accept"]),
+        some(eq(&json!("application/json")))
+    );
     broker.subscriptions().delete(&id).send().await?;
     served.stop();
     Ok(())

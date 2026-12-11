@@ -121,14 +121,14 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// # Errors
     ///
     /// Returns the decoding's own error for a node `seed` refuses.
-    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error>;
+    fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, sonic_rs::Error>;
 
     /// The node decoded as a `T`, a string handed over as the string it is.
     ///
     /// # Errors
     ///
     /// Returns the decoding's own error for a node that is no `T`.
-    fn decoded<T: DeserializeOwned>(self) -> Result<T, serde_json::Error> {
+    fn decoded<T: DeserializeOwned>(self) -> Result<T, sonic_rs::Error> {
         self.decoded_by(PhantomData::<T>)
     }
 
@@ -174,7 +174,7 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// # Errors
     ///
     /// Returns the decoding's own error for a node `seed` refuses.
-    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, serde_json::Error> {
+    fn decoded_through<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S, reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
         if reading.reads_as_written() {
             self.decoded_by(seed)
         } else {
@@ -190,7 +190,7 @@ pub trait CompactNode<'n>: Copy + 'n {
     /// # Errors
     ///
     /// Returns the decoding's own error for a node `seed` refuses.
-    fn decoded_through_terms<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, serde_json::Error> {
+    fn decoded_through_terms<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, sonic_rs::Error> {
         self.decoded_through(seed, ContextReading::of_typed_member())
     }
 
@@ -223,7 +223,7 @@ pub trait CompactNode<'n>: Copy + 'n {
     ///
     /// Returns the geometry reader's error for a node that is no geometry
     /// object.
-    fn read_geometry(self) -> Result<WrittenGeometry, serde_json::Error> {
+    fn read_geometry(self) -> Result<WrittenGeometry, sonic_rs::Error> {
         self.decoded_through_terms(WrittenGeometry::within(self.geometry_limit(), MemberNaming::NgsiLdDocument))
     }
 

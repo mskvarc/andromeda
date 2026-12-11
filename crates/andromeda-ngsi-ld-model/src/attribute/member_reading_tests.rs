@@ -19,31 +19,33 @@ use crate::{
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember, RefusedNode},
     request_body::RequestBody,
 };
-use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, time::rendering::instant_text};
+use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
     compact_node::context_reading::ContextReading,
     container_terms::{ContainerTerms, TermContainer},
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
-    decode_message::DecodeMessage,
     expansion_key_terms::{ExpansionKeyTerms, TermReading},
     string_literal::StringForm,
 };
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json, value::RawValue};
+use sonic_rs::{JsonValueMutTrait, Value, json};
 use std::thread;
 
 /// The member `member` reads as under the name `name`, read from its text.
 fn read(name: &str, member: &Value) -> Result<AttributeValue, NodeReadError> {
-    let text = RawValue::from_string(member.to_string()).expect("the member is JSON");
-    <AttributeValue as MemberReading>::from_node(name, JsonPiece::new(&text))
+    let text = RawJson::validated(member.to_string()).expect("the member is JSON");
+    <AttributeValue as MemberReading>::from_node(name, text.piece())
 }
 
 /// The member as the JSON it renders back to.
 fn rendered(member: &AttributeValue) -> Value {
-    serde_json::to_value(member).expect("an attribute member renders")
+    sonic_rs::to_string(&member)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("an attribute member renders")
 }
 
 /// The one instance a member read as.
@@ -249,8 +251,8 @@ fn every_spelling_of_the_null_in_place_of_the_member_reads_as_the_ngsi_ld_null()
 #[test]
 fn a_merge_reads_the_null_written_as_a_value_object_as_a_removal() {
     let merged = |member: &Value| {
-        let text = RawValue::from_string(member.to_string()).expect("the member is JSON");
-        <MergeMember as MemberReading>::from_node("owner", JsonPiece::new(&text)).expect("the merge member reads")
+        let text = RawJson::validated(member.to_string()).expect("the member is JSON");
+        <MergeMember as MemberReading>::from_node("owner", text.piece()).expect("the merge member reads")
     };
     let value_object = json!({"@value": "urn:ngsi-ld:null"});
     assert!(matches!(merged(&value_object), MergeMember::NgsiLdNull));
@@ -276,8 +278,8 @@ fn a_merge_reads_the_null_written_as_a_value_object_under_a_json_term_as_data() 
     keys.record("settings", TermReading::Literal);
     let terms = ContextTerms::new(CoreTermAliases::keyword_spellings().clone(), ContainerTerms::none(), keys);
     let merged = |name: &str, member: &Value| {
-        let text = RawValue::from_string(member.to_string()).expect("the member is JSON");
-        <MergeMember as MemberReading>::from_node(name, terms.reading().read(JsonPiece::new(&text))).expect("the merge member reads")
+        let text = RawJson::validated(member.to_string()).expect("the member is JSON");
+        <MergeMember as MemberReading>::from_node(name, terms.reading().read(text.piece())).expect("the merge member reads")
     };
     let value_object = json!({"@value": "urn:ngsi-ld:null"});
     assert!(matches!(merged("settings", &json!("urn:ngsi-ld:null")), MergeMember::NgsiLdNull));
@@ -296,8 +298,8 @@ fn a_merge_reads_the_null_written_as_a_value_object_under_a_json_term_as_data() 
 fn a_merge_reads_a_language_map_holding_the_null_as_a_language_map() {
     for language_map in [json!({"@value": "urn:ngsi-ld:null"}), json!({"@value": "urn:ngsi-ld:null", "@language": "fr"})] {
         let instance = json!({"type": "LanguageProperty", "languageMap": language_map});
-        let text = RawValue::from_string(instance.to_string()).expect("the member is JSON");
-        let read = <MergeMember as MemberReading>::from_node("name", JsonPiece::new(&text));
+        let text = RawJson::validated(instance.to_string()).expect("the member is JSON");
+        let read = <MergeMember as MemberReading>::from_node("name", text.piece());
         let Err(NodeReadError::Refused(RefusedNode { path, refusal })) = read else {
             panic!("refused as a language map: {read:?}");
         };
@@ -335,7 +337,7 @@ fn a_geo_property_valued_with_the_null_lookalike_iri_is_refused() {
 /// No member admits a JSON `null` directly (clause 5.2.1).
 #[test]
 fn a_json_null_member_or_family_value_is_refused() {
-    assert!(matches!(refused(&Value::Null).refusal, NodeRefusal::Null));
+    assert!(matches!(refused(&Value::new()).refusal, NodeRefusal::Null));
     for (member, at) in [
         (json!({"type": "Property", "value": null}), "/value"),
         (json!({"type": "GeoProperty", "value": null}), "/value"),
@@ -491,7 +493,7 @@ fn a_system_member_a_producer_writes_is_ignored() {
     assert!(entity.created_at.is_none());
     let speed = entity.attrs.get("speed").and_then(|speed| speed.instances().next()).expect("the attribute");
     assert!(speed.common().created_at.is_none() && speed.common().modified_at.is_none());
-    assert!(serde_json::from_str::<Entity>(&text).is_err(), "a peer's malformed system member is refused");
+    assert!(sonic_rs::from_str::<Entity>(&text).is_err(), "a peer's malformed system member is refused");
 }
 
 /// A sub-attribute named by no attribute name is refused at its name.
@@ -529,9 +531,9 @@ fn the_value_of_ngsildproof_is_one_json_object() {
     let with_value = |value: Value, family: Option<&str>| {
         let mut proof = seals.clone();
         if let Some(members) = proof.as_object_mut() {
-            members.insert("value".to_owned(), value);
+            members.insert("value", value);
             if let Some(family) = family {
-                members.insert("type".to_owned(), json!(family));
+                members.insert("type", json!(family));
             }
         }
         proof
@@ -662,14 +664,14 @@ fn an_entity_that_is_none_is_refused() {
         (json!({"id": "urn:ngsi-ld:T:1", "type": "T", "scope": "no scope"}), "/scope"),
         (json!({"id": "urn:ngsi-ld:T:1", "type": "T", "speed": {"type": "Property"}}), "/speed"),
     ] {
-        let text = RawValue::from_string(refused_entity.to_string()).expect("the fixture is JSON");
-        let Err(NodeReadError::Refused(refusal)) = <Entity>::from_node(JsonPiece::new(&text)) else {
+        let text = RawJson::validated(refused_entity.to_string()).expect("the fixture is JSON");
+        let Err(NodeReadError::Refused(refusal)) = <Entity>::from_node(text.piece()) else {
             panic!("refused: {refused_entity}");
         };
         assert_eq!(refusal.path.to_string(), at, "{refused_entity}");
     }
-    let array = RawValue::from_string(json!([{"id": "urn:ngsi-ld:T:1", "type": "T"}]).to_string()).expect("the fixture is JSON");
-    assert!(<Entity>::from_node(JsonPiece::new(&array)).is_err());
+    let array = RawJson::validated(json!([{"id": "urn:ngsi-ld:T:1", "type": "T"}]).to_string()).expect("the fixture is JSON");
+    assert!(<Entity>::from_node(array.piece()).is_err());
 }
 
 /// Clause 4.5.2.3: the empty array is the value of a concise Property, at the
@@ -688,8 +690,8 @@ fn an_empty_array_member_reads_as_an_empty_property_value() {
 /// The instance `member` reads as under the name `member`, read through
 /// `reading`.
 fn single_through(member: &Value, reading: ContextReading<'_>) -> Attribute {
-    let text = RawValue::from_string(member.to_string()).expect("the member is JSON");
-    match <AttributeValue as MemberReading>::from_node("member", reading.read(JsonPiece::new(&text))) {
+    let text = RawJson::validated(member.to_string()).expect("the member is JSON");
+    match <AttributeValue as MemberReading>::from_node("member", reading.read(text.piece())) {
         Ok(AttributeValue::Single(instance)) => *instance,
         other => panic!("one instance: {other:?} from {member}"),
     }
@@ -754,7 +756,9 @@ fn an_aliased_geometry_and_object_list_read_typed() {
         panic!("a GeoProperty: {identified:?}");
     };
     assert_eq!(
-        serde_json::to_value(&identified.value).expect("the geometry renders"),
+        sonic_rs::to_string(&identified.value)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("the geometry renders"),
         json!({"type": "Point", "coordinates": [1, 2], "id": "urn:ngsi-ld:Geometry:1"})
     );
     let list = single_through(
@@ -790,8 +794,8 @@ fn an_object_list_entry_written_as_a_node_reference_is_refused_in_every_spelling
     ] {
         let mut instance = json!({"type": "ListRelationship", "objectList": [target]});
         instance[member] = json!([entry]);
-        let text = RawValue::from_string(instance.to_string()).expect("the member is JSON");
-        let Err(NodeReadError::Refused(refusal)) = <AttributeValue as MemberReading>::from_node("member", reading.read(JsonPiece::new(&text))) else {
+        let text = RawJson::validated(instance.to_string()).expect("the member is JSON");
+        let Err(NodeReadError::Refused(refusal)) = <AttributeValue as MemberReading>::from_node("member", reading.read(text.piece())) else {
             panic!("refused: {instance}");
         };
         assert_eq!(refusal.path.to_string(), format!("/{member}"), "{instance}");
@@ -799,7 +803,7 @@ fn an_object_list_entry_written_as_a_node_reference_is_refused_in_every_spelling
             panic!("a member refusal: {refusal}");
         };
         assert_eq!(
-            DecodeMessage(source).to_string(),
+            JsonErrorText::without_position(source).to_string(),
             ObjectListEntryRefusal::NodeReference.to_string(),
             "{instance}"
         );
@@ -836,7 +840,9 @@ fn a_concise_geo_property_written_with_the_keyword_spelling_of_type_is_read() {
     let ValueMember::Read(GeoPropertyValue::Geometry(geometry)) = &area.value else {
         panic!("a geometry: {area:?}");
     };
-    let rendered = serde_json::to_value(geometry).expect("the geometry renders");
+    let rendered = sonic_rs::to_string(&geometry)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the geometry renders");
     assert_eq!((&rendered["type"], &rendered["coordinates"]), (&json!("Point"), &json!([3.5, 4.5])));
     assert_eq!(
         geometry
@@ -869,7 +875,7 @@ fn a_json_null_on_an_optional_instance_member_is_refused() {
         ] {
             let mut instance = json!({"type": family});
             instance[value_member] = value.clone();
-            instance[member] = Value::Null;
+            instance[member] = Value::new();
             assert!(read("speed", &instance).is_err(), "{family}.{member}");
         }
     }
@@ -881,7 +887,7 @@ fn a_json_null_on_an_optional_instance_member_is_refused() {
 fn a_json_null_on_an_optional_entity_member_is_refused() {
     for member in ["scope", "expiresAt", "location", "observationSpace", "operationSpace"] {
         let mut entity = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"});
-        entity[member] = Value::Null;
+        entity[member] = Value::new();
         assert!(
             <Entity>::from_request_text(entity.to_string().as_bytes(), ContextReading::keyword_spellings()).is_err(),
             "{member}"
@@ -889,7 +895,7 @@ fn a_json_null_on_an_optional_entity_member_is_refused() {
     }
     for member in ["id", "type", "scope", "location"] {
         let mut patch = json!({"speed": {"type": "Property", "value": 1}});
-        patch[member] = Value::Null;
+        patch[member] = Value::new();
         assert!(
             <EntityPatch>::from_request_text(patch.to_string().as_bytes(), ContextReading::keyword_spellings()).is_err(),
             "{member}"
@@ -929,7 +935,9 @@ fn a_geometry_foreign_member_under_an_attribute_set_term_reads_as_written() {
         let entity = json!({"id": "urn:ngsi-ld:T:1", "type": "T", "location": {"type": "GeoProperty", "value": geometry}});
         let read = <Entity>::from_request_text(entity.to_string().as_bytes(), terms.reading()).expect("the entity reads");
         assert_eq!(
-            serde_json::to_value(&read).expect("the entity renders")["location"]["value"],
+            sonic_rs::to_string(&read)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the entity renders")["location"]["value"],
             json!({"type": "Point", "coordinates": [1, 2], "tags": ["a"]}),
             "{geometry}"
         );
@@ -981,7 +989,9 @@ fn a_merge_reads_an_object_list_entry_through_the_term_for_has_object() {
         let text = json!({"members": {"type": "ListRelationship", "objectList": [entry]}}).to_string();
         let merge = <EntityPatch<MergeMember>>::from_request_text(text.as_bytes(), terms.reading()).expect("the merge fragment reads");
         assert_eq!(
-            serde_json::to_value(&merge).expect("the merge fragment renders")["members"]["objectList"],
+            sonic_rs::to_string(&merge)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the merge fragment renders")["members"]["objectList"],
             json!([{"object": "urn:ngsi-ld:T:1"}]),
             "{entry}"
         );

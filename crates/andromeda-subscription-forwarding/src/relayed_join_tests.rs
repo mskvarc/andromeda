@@ -4,7 +4,7 @@
 
 use crate::reassembly_harness::{ReassemblyScene, SceneSpec, copy_subscription, default_iri};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Value, json};
 
 /// The identifier of the City the relayed Vehicle is located in.
 const CITY: &str = "urn:ngsi-ld:City:1";
@@ -22,7 +22,7 @@ fn held_city() -> EntityState {
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "Paris"}]
         }]
     }]);
-    EntityState::from_slice(&serde_json::to_vec(&document).expect("the entity writes")).expect("a stored entity decodes")
+    EntityState::from_slice(&sonic_rs::to_vec(&document).expect("the entity writes")).expect("a stored entity decodes")
 }
 
 /// The notification a source posts, carrying one Vehicle located in the City.
@@ -44,7 +44,9 @@ fn notification() -> Value {
 fn subscription_members(notification_members: &Value) -> Value {
     let mut members = json!({"format": "normalized"});
     if let (Some(base), Some(extra)) = (members.as_object_mut(), notification_members.as_object()) {
-        base.extend(extra.iter().map(|(name, value)| (name.clone(), value.clone())));
+        for (name, value) in extra {
+            base.insert(name, value.clone());
+        }
     }
     json!({"notification": members})
 }
@@ -59,7 +61,11 @@ async fn relayed_with(notification_members: &Value, held: Vec<EntityState>) -> V
     })
     .await;
     scene.post(&notification()).await.expect("the notification is handled");
-    scene.delivered().await.and_then(|sent| sent["data"].as_array().cloned()).unwrap_or_default()
+    scene
+        .delivered()
+        .await
+        .and_then(|sent| sent["data"].as_array().map(|data| data.iter().cloned().collect()))
+        .unwrap_or_default()
 }
 
 /// The identifiers of `entities`, in order.

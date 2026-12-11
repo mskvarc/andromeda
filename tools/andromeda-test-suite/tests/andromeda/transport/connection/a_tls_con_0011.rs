@@ -42,7 +42,7 @@ async fn a_tls_con_0011_an_upload_that_stops_arriving_is_answered_408_announcing
         expect_that!(answer.status(), eq(StatusCode::REQUEST_TIMEOUT));
         expect_that!(answer.version(), eq(version.version()));
         expect_that!(header_value(answer.headers(), &CONNECTION), eq(version.connection_field()));
-        let details = serde_json::from_slice::<ProblemDetails>(answer.body())?;
+        let details = sonic_rs::from_slice::<ProblemDetails>(answer.body())?;
         expect_that!(details.error_type, some(eq(&request_timeout)));
         expect_that!(details.status, some(eq(408)));
     }

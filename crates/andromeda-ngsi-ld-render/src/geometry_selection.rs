@@ -183,10 +183,10 @@ fn is_geojson_geometry(value: JsonPiece<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::geometry_selection::GeometrySelection;
-    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{JsonValueTrait, Value, json};
 
     fn selectors(values: &[&str]) -> Vec<DatasetSelector> {
         values.iter().map(|raw| raw.parse().expect("a valid dataset selector")).collect()
@@ -203,9 +203,9 @@ mod tests {
     /// The geometry `selection` takes from the member of `entity` the
     /// selection names.
     fn selected(selection: GeometrySelection<'_>, entity: &Value) -> Option<Value> {
-        let located = RawValue::from_string(entity.get(selection.property_name())?.to_string()).expect("a rendered member");
-        let geometry = selection.geometry(JsonPiece::new(&located))?;
-        Some(serde_json::from_str(geometry.text()).expect("a geometry is JSON"))
+        let located = RawJson::validated(entity.get(selection.property_name())?.to_string()).expect("a rendered member");
+        let geometry = selection.geometry(located.piece())?;
+        Some(sonic_rs::from_str(geometry.text()).expect("a geometry is JSON"))
     }
 
     /// Clause 4.5.16.1: with no `geometryProperty` named, "the default name of

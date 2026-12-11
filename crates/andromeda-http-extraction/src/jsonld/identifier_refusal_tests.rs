@@ -28,7 +28,7 @@ use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelectorError;
 use axum::{body::Body, extract::FromRequest, http::Request};
 use serde::de::Error as DecodeError;
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The request `@context` that sets a base every relative reference below
 /// would resolve against, beside the core context.
@@ -89,7 +89,7 @@ async fn member_refusal<T: RequestBody + Send + 'static>(context: Option<&Value>
         .await
         .unwrap_or_else(|rejection| panic!("{body} is admitted: {rejection:?}"));
     let admitted = admit_user_context(&offline_engine(), submitted).await.expect("the context is admitted");
-    let text = serde_json::to_vec(&written_body(context, body)).expect("the body renders");
+    let text = sonic_rs::to_vec(&written_body(context, body)).expect("the body renders");
     let reading = admitted.terms().reading();
     let Err(source) = read_within::<T>(None, &text, reading) else {
         panic!("{body} was decoded");

@@ -21,6 +21,7 @@ pub mod lifecycle;
 pub mod operation;
 pub mod selection;
 pub mod status;
+mod written_registration;
 
 use crate::registration::{access::ContextSourceAccess, coverage::RegistrationCoverage, health::RegistrationHealth, lifecycle::RegistrationLifecycle};
 use andromeda_json_literal::JsonLiteral;
@@ -42,7 +43,7 @@ constant_string!(pub ContextSourceRegistrationType, "ContextSourceRegistration")
 /// registration applies. Every group is flattened, so the wire form stays the
 /// single flat object clause 5.2.9 defines.
 #[derive(Debug, Clone, Serialize, Deserialize, TypedBuilder)]
-#[serde(rename_all = "camelCase")]
+#[serde(remote = "Self", rename_all = "camelCase")]
 pub struct ContextSourceRegistration {
     /// Registration identifier (clause 5.2.9: a URI, not necessarily an NGSI-LD URN).
     pub id: Identifier,
@@ -77,10 +78,11 @@ pub struct ContextSourceRegistration {
     pub lifecycle: RegistrationLifecycle,
     /// The Context Source Properties of the registration (clause 4.9): the
     /// members beyond Table 5.2.9-1, which the specification does not define and
-    /// the broker carries as data, in the order they were written.
+    /// the broker carries as data, in the order they were written, every
+    /// number as written.
     ///
-    /// Declared last: it is the catch-all flatten, and it collects whatever the
-    /// groups above did not claim.
+    /// Written flattened after the groups above; read from the registration's
+    /// text as written, never through the derived reading.
     #[serde(flatten, skip_serializing_if = "IndexMap::is_empty")]
     #[builder(default = Default::default())]
     pub additional_properties: IndexMap<AttributeName, JsonLiteral>,
@@ -90,7 +92,9 @@ pub struct ContextSourceRegistration {
 mod tests {
     use crate::registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode, info::RegistrationInfo, operation::CsrOperation, status::CsrStatus};
     use andromeda_json_literal::JsonLiteral;
+    use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry::Geometry};
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+    use sonic_rs::JsonValueMutTrait;
     use std::str::FromStr;
 
     #[test]
@@ -134,8 +138,8 @@ mod tests {
     /// One registration carrying every member clause 5.2.9 defines plus a
     /// non-standard one, so the flattened groups and the catch-all are proven
     /// to leave the wire form flat.
-    fn fully_populated_registration() -> serde_json::Value {
-        serde_json::json!({
+    fn fully_populated_registration() -> sonic_rs::Value {
+        sonic_rs::json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:1",
             "type": "ContextSourceRegistration",
             "registrationName": "vehicles",
@@ -172,13 +176,18 @@ mod tests {
     #[test]
     fn a_registration_reserialises_to_the_flat_object_it_was_read_from() {
         let original = fully_populated_registration();
-        let registration: ContextSourceRegistration = serde_json::from_value(original.clone()).expect("registration parses");
-        pretty_assertions::assert_eq!(serde_json::to_value(&registration).expect("serialises"), original);
+        let registration: ContextSourceRegistration = sonic_rs::from_value(&original).expect("registration parses");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&registration)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            original
+        );
     }
 
     #[test]
     fn a_registration_keeps_a_non_standard_member_in_its_catch_all() {
-        let registration: ContextSourceRegistration = serde_json::from_value(fully_populated_registration()).expect("registration parses");
+        let registration: ContextSourceRegistration = sonic_rs::from_value(&fully_populated_registration()).expect("registration parses");
         let extras = registration.additional_properties;
         let custom = "customThing".parse::<AttributeName>().expect("a valid name");
         pretty_assertions::assert_eq!(extras.get(&custom).map(JsonLiteral::text), Some(r#"{"kept":true}"#));
@@ -191,9 +200,9 @@ mod tests {
     #[test]
     fn a_context_source_registration_round_trips_through_its_typed_model() {
         let posted = fully_populated_registration().to_string();
-        let registration: ContextSourceRegistration = serde_json::from_str(&posted).expect("registration parses");
-        let written = serde_json::to_string(&registration).expect("registration writes");
-        let reread: serde_json::Value = serde_json::from_str(&written).expect("the written body is JSON");
+        let registration: ContextSourceRegistration = sonic_rs::from_str(&posted).expect("registration parses");
+        let written = sonic_rs::to_string(&registration).expect("registration writes");
+        let reread: sonic_rs::Value = sonic_rs::from_str(&written).expect("the written body is JSON");
         pretty_assertions::assert_eq!(reread, fully_populated_registration());
         assert!(
             written.contains(r#""customThing":{"kept":true}"#),
@@ -201,9 +210,98 @@ mod tests {
         );
     }
 
+    /// The posted text of the fully populated registration with `extras`, a
+    /// JSON object's members, in place of its one non-standard member.
+    fn posted_with(extras: &str) -> String {
+        let posted = fully_populated_registration().to_string();
+        let defined = posted.replace(r#","customThing":{"kept":true}"#, "");
+        format!("{},{extras}}}", defined.trim_end_matches('}'))
+    }
+
+    /// Clause 4.9 with clauses 4.6.3 and 4.6.4: a Context Source Property keeps
+    /// every number as written, past a double and past its range included,
+    /// whichever way the registration is decoded, and is written back so.
+    #[test]
+    fn a_context_source_property_keeps_every_number_as_written() {
+        let extras = r#""price":1.50,"serial":123456789012345678901234567890,"huge":1e400,"nested":{"n":[1.50,1e400]}"#;
+        let posted = posted_with(extras);
+        let expected = [
+            ("price", "1.50"),
+            ("serial", "123456789012345678901234567890"),
+            ("huge", "1e400"),
+            ("nested", r#"{"n":[1.50,1e400]}"#),
+        ];
+        let from_text: ContextSourceRegistration = sonic_rs::from_str(&posted).expect("registration parses");
+        let in_array: Vec<ContextSourceRegistration> = sonic_rs::from_str(&format!("[{posted}]")).expect("registrations parse");
+        for (path, registration) in [("text", &from_text), ("array", &in_array[0])] {
+            let properties: Vec<(&str, &str)> = registration
+                .additional_properties
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.text()))
+                .collect();
+            let admitted: Vec<(&str, String)> = expected
+                .iter()
+                .map(|(name, written)| (*name, JsonLiteral::admit(written).expect("a literal").text().to_owned()))
+                .collect();
+            pretty_assertions::assert_eq!(
+                properties,
+                admitted.iter().map(|(name, text)| (*name, text.as_str())).collect::<Vec<_>>(),
+                "{path}"
+            );
+            let written = sonic_rs::to_string(registration).expect("registration writes");
+            for (name, text) in &admitted {
+                assert!(
+                    written.contains(&format!(r#""{name}":{text}"#)),
+                    "{path}: {name} written as {text} in {written}"
+                );
+            }
+        }
+        pretty_assertions::assert_eq!(
+            JsonLiteral::admit("123456789012345678901234567890").expect("a literal").text(),
+            "123456789012345678901234567890"
+        );
+    }
+
+    /// Clause 4.7: a registration's geometry is read as the geometry reads
+    /// itself from the same text, a negative zero included, never through a
+    /// buffer that rereads its coordinates.
+    #[test]
+    fn a_registration_geometry_reads_as_the_geometry_itself_reads() {
+        let posted = posted_with(r#""extra":1"#).replace(
+            r#""location":{"coordinates":[13,52],"type":"Point"}"#,
+            r#""location":{"coordinates":[-0,52.5],"type":"Point"}"#,
+        );
+        assert!(posted.contains("[-0,52.5]"), "{posted}");
+        let registration: ContextSourceRegistration = sonic_rs::from_str(&posted).expect("registration parses");
+        let direct: Geometry = sonic_rs::from_str(r#"{"coordinates":[-0,52.5],"type":"Point"}"#).expect("a geometry");
+        let Some(GeometryForm::Point(position)) = registration.coverage.location.as_ref().map(Geometry::form) else {
+            panic!("the location is a Point");
+        };
+        assert!(position.longitude() == 0.0 && position.longitude().is_sign_negative(), "the sign of -0 is kept");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&registration.coverage.location).expect("the location writes"),
+            sonic_rs::to_string(&Some(direct)).expect("the geometry writes")
+        );
+    }
+
+    /// The members Table 5.2.9-1 defines are exactly those the registration's
+    /// derived reading claims: none reaches the Context Source Properties.
+    #[test]
+    fn every_defined_member_is_read_by_the_registration_and_none_other() {
+        let registration: ContextSourceRegistration = sonic_rs::from_str(&posted_with(r#""extra":1"#)).expect("registration parses");
+        let names: Vec<&str> = registration.additional_properties.keys().map(AttributeName::as_str).collect();
+        pretty_assertions::assert_eq!(names, vec!["extra"]);
+    }
+
+    /// A Context Source Property named by no attribute name is refused.
+    #[test]
+    fn a_context_source_property_named_by_no_attribute_name_is_refused() {
+        assert!(sonic_rs::from_str::<ContextSourceRegistration>(&posted_with(r#""bad name":1"#)).is_err());
+    }
+
     #[test]
     fn a_registration_builder_produces_the_same_value_as_the_parsed_form() {
-        let parsed: ContextSourceRegistration = serde_json::from_value(fully_populated_registration()).expect("registration parses");
+        let parsed: ContextSourceRegistration = sonic_rs::from_value(&fully_populated_registration()).expect("registration parses");
         let built = ContextSourceRegistration::builder()
             .id(parsed.id.clone())
             .registration_name(parsed.registration_name.clone())
@@ -216,25 +314,29 @@ mod tests {
             .additional_properties(parsed.additional_properties.clone())
             .build();
         pretty_assertions::assert_eq!(
-            serde_json::to_value(&built).expect("serialises"),
-            serde_json::to_value(&parsed).expect("serialises")
+            sonic_rs::to_string(&built)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises"),
+            sonic_rs::to_string(&parsed)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialises")
         );
     }
 
     #[test]
     fn a_registration_without_a_type_is_rejected_because_clause_5_2_9_makes_it_mandatory() {
         let mut document = fully_populated_registration();
-        document.as_object_mut().expect("object").remove("type");
-        assert!(serde_json::from_value::<ContextSourceRegistration>(document).is_err());
+        document.as_object_mut().expect("object").remove(&"type");
+        assert!(sonic_rs::from_value::<ContextSourceRegistration>(&document).is_err());
     }
 
     #[test]
     fn an_empty_registration_name_or_description_is_rejected() {
         for member in ["registrationName", "description"] {
             let mut document = fully_populated_registration();
-            document[member] = serde_json::json!("");
+            document[member] = sonic_rs::json!("");
             assert!(
-                serde_json::from_value::<ContextSourceRegistration>(document).is_err(),
+                sonic_rs::from_value::<ContextSourceRegistration>(&document).is_err(),
                 "empty {member} must be rejected"
             );
         }
@@ -242,17 +344,17 @@ mod tests {
 
     #[test]
     fn a_registration_info_with_no_member_or_an_empty_member_is_rejected() {
-        assert!(serde_json::from_value::<RegistrationInfo>(serde_json::json!({})).is_err());
-        assert!(serde_json::from_value::<RegistrationInfo>(serde_json::json!({"entities": []})).is_err());
-        assert!(serde_json::from_value::<RegistrationInfo>(serde_json::json!({"propertyNames": []})).is_err());
-        assert!(serde_json::from_value::<RegistrationInfo>(serde_json::json!({"relationshipNames": []})).is_err());
-        assert!(serde_json::from_value::<RegistrationInfo>(serde_json::json!({"propertyNames": ["speed"]})).is_ok());
+        assert!(sonic_rs::from_value::<RegistrationInfo>(&sonic_rs::json!({})).is_err());
+        assert!(sonic_rs::from_value::<RegistrationInfo>(&sonic_rs::json!({"entities": []})).is_err());
+        assert!(sonic_rs::from_value::<RegistrationInfo>(&sonic_rs::json!({"propertyNames": []})).is_err());
+        assert!(sonic_rs::from_value::<RegistrationInfo>(&sonic_rs::json!({"relationshipNames": []})).is_err());
+        assert!(sonic_rs::from_value::<RegistrationInfo>(&sonic_rs::json!({"propertyNames": ["speed"]})).is_ok());
     }
 
     #[test]
     fn a_registration_info_yields_its_names_from_both_axes() {
         let info: RegistrationInfo =
-            serde_json::from_value(serde_json::json!({"propertyNames": ["speed"], "relationshipNames": ["isParked"]})).expect("info parses");
+            sonic_rs::from_value(&sonic_rs::json!({"propertyNames": ["speed"], "relationshipNames": ["isParked"]})).expect("info parses");
         let names: Vec<&str> = info.attribute_names().map(AttributeName::as_str).collect();
         pretty_assertions::assert_eq!(names, vec!["speed", "isParked"]);
     }
@@ -281,6 +383,6 @@ mod tests {
     #[test]
     fn csr_operation_unknown_token_is_rejected() {
         assert!("customOp".parse::<CsrOperation>().is_err());
-        assert!(serde_json::from_str::<CsrOperation>(r#""customOp""#).is_err());
+        assert!(sonic_rs::from_str::<CsrOperation>(r#""customOp""#).is_err());
     }
 }

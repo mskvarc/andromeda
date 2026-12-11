@@ -6,11 +6,10 @@
 //! members a body's rules ask about, a `@context` embedded where none may
 //! stand) learns it from that same walk instead of reading the text again. A
 //! [`TextObserver`] is told of every value the walk reaches and of every member
-//! name, and may ask for the value of a member as written, which the walk then
-//! hands over before it walks the value like any other.
+//! name, and may ask for the value of a member as written, which the walk
+//! walks like any other and then hands over as the text it was written as.
 
 use crate::json_value::json_pointer::{JsonPointer, PathSegment};
-use serde_json::value::RawValue;
 use std::borrow::Cow;
 
 /// What kind of JSON value a walk reached.
@@ -35,7 +34,7 @@ pub enum JsonValueKind {
 pub enum MemberValue {
     /// Walked like every other value.
     Walked,
-    /// Handed to [`TextObserver::captured`] as written, then walked.
+    /// Walked, then handed to [`TextObserver::captured`] as written.
     Captured,
 }
 
@@ -94,8 +93,11 @@ pub trait TextObserver<'de> {
     fn member(&mut self, object: TextLocation<'_, 'de>, name: &str) -> MemberValue;
 
     /// The value of the member `name` of the object at `object`, which
-    /// [`TextObserver::member`] asked for, as written.
-    fn captured(&mut self, object: TextLocation<'_, 'de>, name: &str, value: &'de RawValue);
+    /// [`TextObserver::member`] asked for, as written: the text of one JSON
+    /// value, without the whitespace around it, borrowed from the text. It is
+    /// told once the walk has read the value and everything it holds, and
+    /// the value is one well-formed JSON value however the text goes on.
+    fn captured(&mut self, object: TextLocation<'_, 'de>, name: &str, written: &'de str);
 }
 
 /// No observer: the walk admits the text and nothing more.
@@ -106,7 +108,7 @@ impl<'de> TextObserver<'de> for () {
         MemberValue::Walked
     }
 
-    fn captured(&mut self, _object: TextLocation<'_, 'de>, _name: &str, _value: &'de RawValue) {}
+    fn captured(&mut self, _object: TextLocation<'_, 'de>, _name: &str, _written: &'de str) {}
 }
 
 #[cfg(test)]

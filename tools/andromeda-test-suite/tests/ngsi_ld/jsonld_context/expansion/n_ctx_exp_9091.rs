@@ -7,7 +7,7 @@ use andromeda_test_suite::{
 };
 use googletest::prelude::*;
 use iri_rs::{Iri, iri};
-use serde_json::json;
+use sonic_rs::json;
 
 /// The datatype the term maps its values to.
 const CELSIUS: Iri<&str> = iri!("https://example.org/Celsius");

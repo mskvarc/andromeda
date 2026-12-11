@@ -458,11 +458,11 @@ mod tests {
     /// renders as, and reads a ranked list as the query parameter does.
     #[test]
     fn a_filter_serializes_as_its_string_and_deserializes_from_it() {
-        let filter: LanguageFilter = serde_json::from_str(r#""fr-CH,fr;q=0.9,*;q=0.5""#).expect("a ranked filter");
+        let filter: LanguageFilter = sonic_rs::from_str(r#""fr-CH,fr;q=0.9,*;q=0.5""#).expect("a ranked filter");
         pretty_assertions::assert_eq!(filter.preferences().len(), 3);
-        pretty_assertions::assert_eq!(serde_json::to_string(&filter).expect("writes"), r#""fr-CH,fr;q=0.9,*;q=0.5""#);
-        assert!(serde_json::from_str::<LanguageFilter>(r#""not_a_language""#).is_err());
-        assert!(serde_json::from_str::<LanguageFilter>(r#""""#).is_err());
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&filter).expect("writes"), r#""fr-CH,fr;q=0.9,*;q=0.5""#);
+        assert!(sonic_rs::from_str::<LanguageFilter>(r#""not_a_language""#).is_err());
+        assert!(sonic_rs::from_str::<LanguageFilter>(r#""""#).is_err());
     }
 
     #[test]

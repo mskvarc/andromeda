@@ -255,7 +255,7 @@ mod tests {
     use andromeda_ngsi_ld_query::{filter::filter_error::FilterError, page_reach::PageReach, page_window::PageWindow, query_error::QueryError};
     use andromeda_ngsi_ld_request::query::csr::CsrQueryParameters;
     use iri_rs::{Iri, iri};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     fn service(store: FixedStore) -> RegistrationService {

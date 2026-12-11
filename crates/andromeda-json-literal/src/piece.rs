@@ -2,18 +2,25 @@
 //! one, or a value of the text a request or a peer sent.
 //!
 //! A piece is a slice of JSON text; looking inside it parses only the level
-//! asked for, and every nested value stays a slice. Nothing here builds a
-//! tree.
+//! asked for, and every nested value stays a slice of the same text, escapes
+//! or not. Nothing here builds a tree.
 
 use crate::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_number::JsonNumber;
+use andromeda_ngsi_ld_number::{
+    JsonNumber,
+    json_value::{
+        json_text::json_text,
+        reader_tokens::{deserialize_raw_value, serialize_raw_value},
+    },
+};
 use serde::{
     Serialize,
     Serializer,
-    de::{Deserialize, Deserializer, Error as DeserializeError, MapAccess, Visitor},
+    de::{Deserialize, DeserializeSeed, Deserializer, Error as DeserializeError, MapAccess, SeqAccess, Visitor},
 };
-use serde_json::value::RawValue;
-use std::{borrow::Cow, fmt, str::FromStr};
+use sonic_rs::Deserializer as JsonReader;
+use std::{borrow::Cow, fmt, str, str::FromStr};
+use thiserror::Error;
 
 /// What kind of JSON value a piece is (IETF RFC 8259 section 3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,24 +42,55 @@ pub enum JsonKind {
 /// One JSON value read in place: a literal, a value nested in one, or a value
 /// of a JSON text the broker received.
 #[derive(Clone, Copy, Debug)]
-pub struct JsonPiece<'a>(&'a RawValue);
+pub struct JsonPiece<'a>(&'a str);
 
 impl<'a> JsonPiece<'a> {
-    /// The piece the raw text of one JSON value is.
+    /// The piece `text`, the text of one JSON value already validated: read
+    /// by the JSON reader, stored by PostgreSQL, or written by this crate.
+    /// Looking inside text that is no JSON gives `None` or an error.
     #[must_use]
-    pub const fn new(raw: &'a RawValue) -> JsonPiece<'a> {
-        JsonPiece(raw)
+    pub const fn new(text: &'a str) -> JsonPiece<'a> {
+        JsonPiece(text)
+    }
+
+    /// The one JSON value the bytes `text` hold, read in place without the
+    /// whitespace around it.
+    ///
+    /// The bytes are checked to be UTF-8 as a whole first: the reader checks
+    /// the text of a value it passes over for its grammar alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reader's error when `text` is not UTF-8 or not exactly one
+    /// well-formed JSON value.
+    pub fn read(text: &'a [u8]) -> Result<JsonPiece<'a>, sonic_rs::Error> {
+        json_text(text).and_then(JsonPiece::read_str)
+    }
+
+    /// The one JSON value `text` holds, read in place without the whitespace
+    /// around it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reader's error when `text` is not exactly one well-formed
+    /// JSON value.
+    pub fn read_str(text: &'a str) -> Result<JsonPiece<'a>, sonic_rs::Error> {
+        let mut reader = JsonReader::from_str(text);
+        let piece = JsonPiece::seed(text).deserialize(&mut reader)?;
+        reader.end()?;
+        Ok(piece)
+    }
+
+    /// A seed reading one value of a JSON reader over `text` as a piece
+    /// borrowed from `text`.
+    #[must_use]
+    pub const fn seed(text: &'a str) -> PieceSeed<'a> {
+        PieceSeed { text }
     }
 
     /// The JSON text of the piece.
     #[must_use]
-    pub fn text(self) -> &'a str {
-        self.0.get()
-    }
-
-    /// The raw JSON value the piece reads.
-    #[must_use]
-    pub const fn raw(self) -> &'a RawValue {
+    pub const fn text(self) -> &'a str {
         self.0
     }
 
@@ -73,9 +111,18 @@ impl<'a> JsonPiece<'a> {
     #[must_use]
     pub fn as_str(self) -> Option<Cow<'a, str>> {
         match self.kind() {
-            JsonKind::String => serde_json::from_str::<JsonString<'a>>(self.text()).ok().map(|text| text.0),
+            JsonKind::String => self.string().ok(),
             JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::Array | JsonKind::Object => None,
         }
+    }
+
+    /// The string the piece is, unescaped.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reader's error when the piece is not a string.
+    pub(crate) fn string(self) -> Result<Cow<'a, str>, sonic_rs::Error> {
+        sonic_rs::from_str::<JsonString<'a>>(self.text()).map(|text| text.0)
     }
 
     /// The number the piece is.
@@ -110,8 +157,11 @@ impl<'a> JsonPiece<'a> {
     /// # Errors
     ///
     /// Returns the reader's error when the piece is not an array.
-    pub(crate) fn array_elements(self) -> Result<Vec<JsonPiece<'a>>, serde_json::Error> {
-        serde_json::from_str::<Vec<&'a RawValue>>(self.text()).map(|elements| elements.into_iter().map(JsonPiece).collect())
+    pub(crate) fn array_elements(self) -> Result<Vec<JsonPiece<'a>>, sonic_rs::Error> {
+        let mut reader = JsonReader::from_str(self.text());
+        let elements = Deserializer::deserialize_seq(&mut reader, ElementsVisitor { text: self.text() })?;
+        reader.end()?;
+        Ok(elements)
     }
 
     /// The members of the object the piece is, in written order.
@@ -128,8 +178,11 @@ impl<'a> JsonPiece<'a> {
     /// # Errors
     ///
     /// Returns the reader's error when the piece is not an object.
-    pub(crate) fn object_members(self) -> Result<Vec<(Cow<'a, str>, JsonPiece<'a>)>, serde_json::Error> {
-        serde_json::from_str::<Members<'a>>(self.text()).map(|members| members.0)
+    pub(crate) fn object_members(self) -> Result<Vec<(Cow<'a, str>, JsonPiece<'a>)>, sonic_rs::Error> {
+        let mut reader = JsonReader::from_str(self.text());
+        let members = Deserializer::deserialize_map(&mut reader, MembersVisitor { text: self.text() })?;
+        reader.end()?;
+        Ok(members)
     }
 
     /// The member of the object the piece is named `name`; of a name written
@@ -173,17 +226,87 @@ impl<'a> JsonPiece<'a> {
     ///
     /// Returns [`JsonLiteralError`] for a piece of text no literal holds: a
     /// member named twice in one object, a number outside the supported
-    /// range, or nesting deeper than the reader accepts.
+    /// range, or nesting deeper than the broker admits.
     pub fn to_literal(self) -> Result<JsonLiteral, JsonLiteralError> {
-        JsonLiteral::admit_raw(self.0)
+        JsonLiteral::admit_raw(self)
     }
 }
 
-// Hand-written: a piece is written as the JSON text it is, which no derive
-// over a borrowed slice expresses.
+// Hand-written: a piece is written as the JSON text it is, verbatim, which no
+// derive over a borrowed slice expresses.
 impl Serialize for JsonPiece<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
+        serialize_raw_value(self.0, serializer)
+    }
+}
+
+/// The part of `text` that `written`, a slice a JSON reader over `text` handed
+/// over, is; `None` for a slice of any other text.
+fn slice_of<'a>(text: &'a str, written: &str) -> Option<&'a str> {
+    let start = written.as_ptr().addr().checked_sub(text.as_ptr().addr())?;
+    let slice = text.get(start..start.checked_add(written.len())?)?;
+    (slice.as_ptr() == written.as_ptr()).then_some(slice)
+}
+
+/// A value handed over that is no slice of the text a piece borrows from.
+#[derive(Debug, Error)]
+#[error("the value is not read from the text the piece borrows from")]
+struct ForeignText;
+
+/// Reads one value of a JSON reader over `text` as a piece borrowed from
+/// `text`, whether or not the value is written with an escape.
+#[derive(Clone, Copy, Debug)]
+pub struct PieceSeed<'a> {
+    /// The text the reader reads.
+    text: &'a str,
+}
+
+impl PieceSeed<'_> {
+    /// The refusal of a value that is no slice of the text.
+    fn foreign<E: DeserializeError>() -> E {
+        E::custom(ForeignText)
+    }
+}
+
+impl<'de, 'a> DeserializeSeed<'de> for PieceSeed<'a> {
+    type Value = JsonPiece<'a>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<JsonPiece<'a>, D::Error> {
+        deserialize_raw_value(deserializer, self)
+    }
+}
+
+impl<'a> Visitor<'_> for PieceSeed<'a> {
+    type Value = JsonPiece<'a>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON value as written")
+    }
+
+    fn visit_str<E: DeserializeError>(self, written: &str) -> Result<JsonPiece<'a>, E> {
+        slice_of(self.text, written).map(JsonPiece).ok_or_else(PieceSeed::foreign)
+    }
+}
+
+/// Reads the elements of one array as pieces of `text`.
+struct ElementsVisitor<'a> {
+    /// The text the reader reads.
+    text: &'a str,
+}
+
+impl<'a> Visitor<'a> for ElementsVisitor<'a> {
+    type Value = Vec<JsonPiece<'a>>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON array")
+    }
+
+    fn visit_seq<A: SeqAccess<'a>>(self, mut items: A) -> Result<Vec<JsonPiece<'a>>, A::Error> {
+        let mut elements = Vec::with_capacity(items.size_hint().unwrap_or(0));
+        while let Some(element) = items.next_element_seed(JsonPiece::seed(self.text))? {
+            elements.push(element);
+        }
+        Ok(elements)
     }
 }
 
@@ -221,31 +344,26 @@ impl<'de> Visitor<'de> for JsonStringVisitor {
     }
 }
 
-/// The members of one object, each value left as text.
-struct Members<'a>(Vec<(Cow<'a, str>, JsonPiece<'a>)>);
-
-impl<'de> Deserialize<'de> for Members<'de> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Members<'de>, D::Error> {
-        deserializer.deserialize_map(MembersVisitor)
-    }
+/// Reads the members of one object of `text` in written order, each value a
+/// piece of `text`.
+struct MembersVisitor<'a> {
+    /// The text the reader reads.
+    text: &'a str,
 }
 
-/// Reads the members of one object in written order.
-struct MembersVisitor;
-
-impl<'de> Visitor<'de> for MembersVisitor {
-    type Value = Members<'de>;
+impl<'a> Visitor<'a> for MembersVisitor<'a> {
+    type Value = Vec<(Cow<'a, str>, JsonPiece<'a>)>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("a JSON object")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Members<'de>, A::Error> {
+    fn visit_map<A: MapAccess<'a>>(self, mut map: A) -> Result<Vec<(Cow<'a, str>, JsonPiece<'a>)>, A::Error> {
         let mut members = Vec::with_capacity(map.size_hint().unwrap_or(0));
-        while let Some(JsonString(name)) = map.next_key::<JsonString<'de>>()? {
-            let value: &'de RawValue = map.next_value()?;
-            members.push((name, JsonPiece(value)));
+        while let Some(JsonString(name)) = map.next_key::<JsonString<'a>>()? {
+            let value = map.next_value_seed(JsonPiece::seed(self.text))?;
+            members.push((name, value));
         }
-        Ok(Members(members))
+        Ok(members)
     }
 }

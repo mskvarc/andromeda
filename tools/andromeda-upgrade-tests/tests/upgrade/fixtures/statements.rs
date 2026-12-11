@@ -11,7 +11,7 @@ use andromeda_postgresql_seaquery::{
     statement::Statement,
 };
 use sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, Order, Query, SelectStatement, SimpleExpr};
-use serde_json::Value;
+use sonic_rs::Value;
 use sqlx::{FromRow, PgPool, postgres::PgRow};
 
 /// A column or table name.
@@ -117,13 +117,17 @@ pub(crate) async fn read_documents(
 ) -> Result<Vec<Option<Value>>, UpgradeTestError> {
     let mut select = Query::select();
     select
-        .expr(to_jsonb(Expr::col(name(column))))
+        .expr(cast(to_jsonb(Expr::col(name(column))), PostgresType::Text))
         .from(name(table))
         .order_by(name(order_by), Order::Asc);
     if let Some((filter_column, filter_value)) = filter {
         select.and_where(Expr::col(name(filter_column)).eq(filter_value));
     }
-    Ok(select.to_query_scalar::<Option<Value>>().fetch_all(pool).await?)
+    let texts = select.to_query_scalar::<Option<String>>().fetch_all(pool).await?;
+    Ok(texts
+        .iter()
+        .map(|text| text.as_deref().map(sonic_rs::from_str).transpose())
+        .collect::<Result<_, _>>()?)
 }
 
 /// One column of `table`, a value per row, in the column's own order.

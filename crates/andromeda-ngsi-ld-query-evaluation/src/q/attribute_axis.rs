@@ -254,7 +254,7 @@ mod tests {
         },
         name_stage::{Expanded, Written},
     };
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
 
     /// An attribute name for a test path.
     fn name(raw: &str) -> AttributeName {

@@ -91,7 +91,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState};
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, entity_type_name::EntityTypeName, identifier::Identifier};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::sync::Arc;
 
     const VEHICLE: &str = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
@@ -110,7 +110,7 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 42}]
             }]
         }]);
-        Arc::new(EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored entity decodes"))
+        Arc::new(EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity decodes"))
     }
 
     /// A Temporal Evolution fragment written under another type than the
@@ -124,7 +124,7 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 42}]
             }]
         }]);
-        Arc::new(EntityDocument::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a written document decodes"))
+        Arc::new(EntityDocument::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a written document decodes"))
     }
 
     fn named(types: &[EntityTypeName]) -> Vec<&str> {

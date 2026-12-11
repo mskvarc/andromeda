@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use futures::{StreamExt, stream};
-use serde_json::json;
+use sonic_rs::json;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -38,7 +38,7 @@ fn read_vehicle(number: u32) -> StoredEntry<RetrievedEntity> {
         "@type": ["https://example.com/Vehicle"],
         "https://example.com/speed": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 80}]}]
     }]);
-    let state = EntityState::from_slice(&serde_json::to_vec(&document).expect("JSON")).expect("a stored state");
+    let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state");
     let instant = "2026-01-01T00:00:00Z".parse::<NgsiLdDateTime>().expect("a valid instant").get();
     StoredEntry::Read(RetrievedEntity {
         state: Arc::new(state),

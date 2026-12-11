@@ -17,7 +17,7 @@ use ngsi_ld::{
     http::{ContextDelivery, headers::Accept},
     query::Locality,
 };
-use serde_json::{Value, json};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 
 /// Pins: Check that if one requests the Context Broker to create an entity that matches an inclusive registration and
 /// already exists remotely, this raises an error on the Context Source, but it works just fine on the Context Broker
@@ -42,8 +42,11 @@ async fn d001_03_03_inc_create_entity_already_existing_remotely_on_the_context_b
     let writer = broker.with_context(vocabulary.context())?.with_context_delivery(ContextDelivery::LdJsonBody);
     let answer = send_create_entity(&writer, &vehicle_parked(&namespace, 1)?).await;
     verify_that!(&answer, answered(StatusCode::MULTI_STATUS))?;
-    let body = serde_json::from_slice::<Value>(answer?.body())?;
-    expect_that!(body.pointer("/errors/0/error/status"), some(any![eq(&json!(409)), eq(&json!("409"))]));
+    let body = sonic_rs::from_slice::<Value>(answer?.body())?;
+    expect_that!(
+        body.pointer(&sonic_rs::pointer!["errors", 0, "error", "status"]),
+        some(any![eq(&json!(409)), eq(&json!("409"))])
+    );
     let listed = broker
         .with_context(vocabulary.context())?
         .with_accept(Accept::any())

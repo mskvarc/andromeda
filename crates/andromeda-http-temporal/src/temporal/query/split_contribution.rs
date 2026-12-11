@@ -353,7 +353,7 @@ mod tests {
     use andromeda_ngsi_ld_query::temporal::contributed_entities::{ContributedEntities, ContributedRendering};
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use andromeda_temporal::{local_in_effect::LocalInEffect, split_settlement::SplitSettlement};
-    use serde_json::json;
+    use sonic_rs::json;
     use std::num::NonZeroU32;
 
     fn id(raw: &str) -> Identifier {

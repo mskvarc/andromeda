@@ -228,7 +228,7 @@ mod tests {
     use andromeda_subscription::{error::SubscriptionError, notification_slot::Withholding};
     use chrono::{DateTime, TimeDelta, TimeZone, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use sonic_rs::{Value, json};
     use std::{sync::Arc, time::Duration};
     use uuid::Uuid;
 
@@ -237,7 +237,7 @@ mod tests {
 
     /// Decode a stored document into a state.
     fn state(document: &Value) -> Arc<EntityState> {
-        Arc::new(EntityState::from_slice(&serde_json::to_vec(document).expect("JSON")).expect("a stored entity decodes"))
+        Arc::new(EntityState::from_slice(&sonic_rs::to_vec(document).expect("JSON")).expect("a stored entity decodes"))
     }
 
     /// An Entity carrying `name` and `airQualityLevel`.

@@ -203,7 +203,7 @@ mod tests {
     };
     use chrono::Utc;
     use futures::future::BoxFuture;
-    use serde_json::Value;
+    use sonic_rs::{JsonValueTrait, Value};
     use std::{error::Error, sync::Arc};
     use tower::ServiceExt;
     use url::Url;
@@ -514,7 +514,7 @@ mod tests {
             "{allow:?}"
         );
         let body = to_bytes(response.into_body(), usize::MAX).await?;
-        let document: Value = serde_json::from_slice(&body)?;
+        let document: Value = sonic_rs::from_slice(&body)?;
         pretty_assertions::assert_eq!(document["type"], "https://uri.etsi.org/ngsi-ld/errors/MethodNotAllowed");
         pretty_assertions::assert_eq!(document["title"], "Method not allowed");
         pretty_assertions::assert_eq!(document["status"], 405);
@@ -650,7 +650,7 @@ mod tests {
     /// The `ProblemDetails` `type` of a response, by its last segment.
     async fn problem_type(response: Response) -> Result<String, Box<dyn Error>> {
         let body = to_bytes(response.into_body(), usize::MAX).await?;
-        let problem: Value = serde_json::from_slice(&body)?;
+        let problem: Value = sonic_rs::from_slice(&body)?;
         Ok(problem["type"].as_str().and_then(|uri| uri.rsplit('/').next()).unwrap_or_default().to_owned())
     }
 

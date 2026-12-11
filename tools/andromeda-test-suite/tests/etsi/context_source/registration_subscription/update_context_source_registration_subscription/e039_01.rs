@@ -27,7 +27,7 @@ use ngsi_ld::{
     model::NgsiLdMediaType,
     subscription::{Activation, SubscriptionId},
 };
-use serde_json::json;
+use sonic_rs::json;
 
 /// Pins: Check that one can update a context source registration subscription
 /// Clause: 5.11.3

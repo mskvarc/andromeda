@@ -49,13 +49,13 @@ mod tests {
 
     #[test]
     fn malformed_json_is_invalid_request() {
-        let error = JsonLdError::Json(serde_json::from_str::<serde_json::Value>("{").expect_err("malformed JSON"));
+        let error = JsonLdError::Json(sonic_rs::from_str::<sonic_rs::Value>("{").expect_err("malformed JSON"));
         pretty_assertions::assert_eq!(classify_jsonld_error(&error).error_type(), NgsiLdErrorType::InvalidRequest);
     }
 
     #[test]
     fn valid_json_with_a_deserialization_error_is_bad_request_data() {
-        let error = JsonLdError::Json(serde_json::from_value::<u64>(serde_json::json!("not a number")).expect_err("wrong JSON type"));
+        let error = JsonLdError::Json(sonic_rs::from_value::<u64>(&sonic_rs::json!("not a number")).expect_err("wrong JSON type"));
         pretty_assertions::assert_eq!(classify_jsonld_error(&error).error_type(), NgsiLdErrorType::BadRequestData);
     }
 

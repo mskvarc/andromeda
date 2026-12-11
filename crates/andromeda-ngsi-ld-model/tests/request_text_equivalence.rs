@@ -7,7 +7,7 @@
 //! write as a plain JSON literal, kept in the spelling they wrote it in, and
 //! the annex C corpus; the cases below it cover what the corpus leaves out.
 
-use andromeda_json_literal::piece::JsonPiece;
+use andromeda_json_literal::{piece::JsonPiece, raw_json::RawJson};
 use andromeda_ngsi_ld_model::{
     attribute::instance::{Attribute, AttributeValue},
     entity::{Entity, EntityPatch},
@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_representation::{
     expansion_key_terms::ExpansionKeyTerms,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json, value::RawValue};
+use sonic_rs::{JsonValueMutTrait, Object, Value, json};
 use std::{collections::BTreeMap, fmt::Debug};
 
 /// The request body corpus, spelled as the suites write it.
@@ -47,24 +47,24 @@ trait ReadFromNode: Sized {
 
 impl ReadFromNode for Entity {
     fn read(document: &Value) -> Result<Entity, String> {
-        let text = RawValue::from_string(document.to_string()).map_err(|error| error.to_string())?;
-        <Entity>::from_node(ProducedNode::new(JsonPiece::new(&text))).map_err(|error| error.to_string())
+        let text = RawJson::validated(document.to_string()).map_err(|error| error.to_string())?;
+        <Entity>::from_node(ProducedNode::new(text.piece())).map_err(|error| error.to_string())
     }
 }
 
 impl ReadFromNode for EntityPatch {
     fn read(document: &Value) -> Result<EntityPatch, String> {
-        let text = RawValue::from_string(document.to_string()).map_err(|error| error.to_string())?;
-        <EntityPatch>::from_node(ProducedNode::new(JsonPiece::new(&text))).map_err(|error| error.to_string())
+        let text = RawJson::validated(document.to_string()).map_err(|error| error.to_string())?;
+        <EntityPatch>::from_node(ProducedNode::new(text.piece())).map_err(|error| error.to_string())
     }
 }
 
 /// Decode `text` the parsed-tree way.
 fn through_tree<T: ReadFromNode>(text: &str) -> Result<T, String> {
-    let mut document: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let mut document: Value = sonic_rs::from_str(text).map_err(|error| error.to_string())?;
     admit_json_text(text.as_bytes()).map_err(|error| error.to_string())?;
-    if let Value::Object(members) = &mut document {
-        members.remove("@context");
+    if let Some(members) = document.as_object_mut() {
+        members.remove(&"@context");
     }
     T::read(&document)
 }
@@ -90,12 +90,10 @@ fn member_shape(member: &AttributeValue) -> Value {
 
 /// The family and sub-attribute shapes of one instance.
 fn instance_shape(instance: &Attribute) -> Value {
-    let subs: Map<String, Value> = instance
-        .common()
-        .sub_attributes
-        .iter()
-        .map(|(name, member)| (name.to_string(), member_shape(member)))
-        .collect();
+    let mut subs = Object::new();
+    for (name, member) in &instance.common().sub_attributes {
+        subs.insert(name.as_str(), member_shape(member));
+    }
     json!({"family": instance.attribute_type().to_string(), "subs": subs})
 }
 
@@ -121,7 +119,9 @@ fn patch_shape(patch: &EntityPatch) -> Result<Shape, String> {
 
 /// `value` rendered as JSON.
 fn rendered<T: Serialize>(value: &T) -> Result<Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
+    sonic_rs::to_string(&value)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .map_err(|error| error.to_string())
 }
 
 /// How the two routes disagree on `text` decoded as a `T`, if they do.
@@ -162,7 +162,7 @@ enum Kinds {
 
 #[test]
 fn every_corpus_body_decodes_from_its_text_as_from_its_tree() {
-    let corpus: Vec<CorpusBody> = serde_json::from_str(CORPUS).expect("the corpus is JSON");
+    let corpus: Vec<CorpusBody> = sonic_rs::from_str(CORPUS).expect("the corpus is JSON");
     assert!(corpus.len() > 50, "the corpus holds {} bodies", corpus.len());
     let mut found = Vec::new();
     for body in &corpus {
@@ -170,9 +170,12 @@ fn every_corpus_body_decodes_from_its_text_as_from_its_tree() {
             "entity" => found.extend(disagreements(&body.text, &body.source, Kinds::EntityAndPatch)),
             "patch" => found.extend(disagreements(&body.text, &body.source, Kinds::Patch)),
             "entity-array" => {
-                let items: Vec<&RawValue> = serde_json::from_str(&body.text).expect("an array of entities");
+                let items = JsonPiece::read(body.text.as_bytes())
+                    .ok()
+                    .and_then(JsonPiece::elements)
+                    .expect("an array of entities");
                 for item in items {
-                    found.extend(disagreements(item.get(), &body.source, Kinds::Entity));
+                    found.extend(disagreements(item.text(), &body.source, Kinds::Entity));
                 }
             }
             other => panic!("{}: unknown corpus kind {other}", body.source),
@@ -219,7 +222,7 @@ fn every_case_decodes_from_its_text_as_from_its_tree() {
 #[test]
 fn a_number_held_as_json_is_respelled() {
     let entity: Entity = through_text(r#"{"id":"urn:ngsi-ld:T:1","type":"T","n":{"type":"Property","value":[1.50,1E+2,-0]},"raw":2.0}"#).expect("an entity");
-    let rendered = serde_json::to_string(&entity).expect("an entity renders");
+    let rendered = sonic_rs::to_string(&entity).expect("an entity renders");
     assert!(rendered.contains("[1.5,100,0]"), "{rendered}");
     assert!(rendered.contains(r#""raw":{"type":"Property","value":2}"#), "{rendered}");
 }
@@ -240,8 +243,8 @@ fn a_body_reads_alike_from_text_and_tree_under_aliases() {
         r#"{"id": "urn:ngsi-ld:Vehicle:1", "kind": "Vehicle", "speed": {"kind": "Property", "v": 5, "accuracy": {"kind": "Property", "v": 0.5}}}"#,
     ] {
         let from_text = <Entity>::from_request_text(spelled.as_bytes(), terms.reading()).expect("the text reads");
-        let tree = RawValue::from_string(spelled.to_owned()).expect("the fixture is JSON");
-        let from_tree = <Entity>::from_node(ProducedNode::new(terms.reading().read(JsonPiece::new(&tree)))).expect("the tree reads");
+        let tree = RawJson::validated(spelled.to_owned()).expect("the fixture is JSON");
+        let from_tree = <Entity>::from_node(ProducedNode::new(terms.reading().read(tree.piece()))).expect("the tree reads");
         let expected = entity_shape(&through_text::<Entity>(plain).expect("the plain spelling reads"));
         pretty_assertions::assert_eq!(entity_shape(&from_text), entity_shape(&from_tree), "{spelled}");
         pretty_assertions::assert_eq!(entity_shape(&from_text), expected, "{spelled}");

@@ -12,9 +12,9 @@
 //! under the Core @context alone is handed over as written.
 //!
 //! The capture asks its deserializer for a newtype of a name only the aliased
-//! deserializer recognises. Every deserializer of `serde_json` hands the
-//! content of any other newtype over as written, so a member decoded without
-//! a context is read as written too.
+//! deserializer recognises. The JSON reader hands the content of any other
+//! newtype over as written, so a member decoded without a context is read as
+//! written too.
 
 use serde::de::{DeserializeSeed, Deserializer, Visitor};
 use std::fmt;

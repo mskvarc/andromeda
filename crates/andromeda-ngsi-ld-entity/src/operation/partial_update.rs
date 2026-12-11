@@ -105,7 +105,7 @@ mod tests {
     use cefact_units::UnitCode;
     use indexmap::IndexMap;
     use langtag::LangTagBuf;
-    use serde_json::json;
+    use sonic_rs::json;
 
     const WEATHER: &str = "https://example.org/hasWeatherObserved";
 
@@ -387,9 +387,9 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 99}],
             "https://uri.etsi.org/ngsi-ld/datasetId": [{"@id": long_dataset}]
         });
-        let refused = InstanceDocument::from_slice(&name(SPEED), &serde_json::to_vec(&fragment).expect("JSON")).expect_err("an unreadable datasetId");
+        let refused = InstanceDocument::from_slice(&name(SPEED), &sonic_rs::to_vec(&fragment).expect("JSON")).expect_err("an unreadable datasetId");
         assert!(matches!(refused, EntityRefusal::DatasetId { .. }), "{refused:?}");
         let not_a_uri = json!({"https://uri.etsi.org/ngsi-ld/datasetId": [{"@id": "not a uri"}]});
-        assert!(InstanceDocument::from_slice(&name(SPEED), &serde_json::to_vec(&not_a_uri).expect("JSON")).is_err());
+        assert!(InstanceDocument::from_slice(&name(SPEED), &sonic_rs::to_vec(&not_a_uri).expect("JSON")).is_err());
     }
 }

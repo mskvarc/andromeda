@@ -12,7 +12,7 @@ use crate::{
     expansion_fixture::{engine, entity},
     normalization::Normalization,
 };
-use serde_json::{Value, json};
+use sonic_rs::{Value, json};
 
 /// The clause 4.7.2 string of a Point.
 const POINT: &str = r#"{"type":"Point","coordinates":[1,2]}"#;

@@ -166,7 +166,7 @@ mod tests {
     fn one_column_per_leaf_in_leaf_order() {
         let geo = CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
         );
         let compiled = compiled("\"https://example.com/speed\">50", Some(geo), Some("/Madrid"));
@@ -181,7 +181,7 @@ mod tests {
     fn a_split_leaf_reads_inside_the_window_only() {
         let geo = CompiledGeoQuery::new(
             GeoRel::Within,
-            serde_json::from_value::<Geometry>(serde_json::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
         );
         let compiled = compiled("\"https://example.com/speed\">100", Some(geo), Some("/Madrid"));

@@ -59,14 +59,14 @@ mod tests {
         entity::Entity,
         request_body::{DecodeBounds, RequestBody},
     };
-    use andromeda_json_literal::piece::JsonPiece;
+    use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
         value_budget::{Spent, ValueBudget},
     };
-    use serde_json::{Value, json, value::RawValue};
+    use sonic_rs::{Object, Value, json};
     use std::num::NonZeroUsize;
 
     fn bounds(entity_values: usize) -> DecodeBounds {
@@ -90,11 +90,13 @@ mod tests {
     }
 
     fn entity_with(members: impl IntoIterator<Item = (String, Value)>) -> String {
-        let mut entity = serde_json::Map::new();
-        entity.insert("id".to_owned(), json!("urn:ngsi-ld:T:1"));
-        entity.insert("type".to_owned(), json!("T"));
-        entity.extend(members);
-        Value::Object(entity).to_string()
+        let mut entity = Object::new();
+        entity.insert("id", json!("urn:ngsi-ld:T:1"));
+        entity.insert("type", json!("T"));
+        for (name, member) in members {
+            entity.insert(&name, member);
+        }
+        Value::from(entity).to_string()
     }
 
     fn attributes(count: usize) -> String {
@@ -120,7 +122,7 @@ mod tests {
 
     #[test]
     fn the_instances_of_an_attribute_past_the_limit_are_cut() {
-        let text = entity_with([("a".to_owned(), Value::Array(vec![property(); 60]))]);
+        let text = entity_with([("a".to_owned(), Value::from(vec![property(); 60]))]);
         let AttributeValue::Multiple(instances) = &read(&text, Some(10)).attrs["a"] else {
             panic!("an array of instances");
         };
@@ -131,7 +133,7 @@ mod tests {
     fn the_sub_attributes_of_an_instance_past_the_limit_are_cut() {
         let mut instance = property();
         for index in 0..60 {
-            instance[format!("s{index}")] = property();
+            instance[format!("s{index}").as_str()] = property();
         }
         let text = entity_with([("a".to_owned(), instance)]);
         let AttributeValue::Single(attribute) = &read(&text, Some(10)).attrs["a"] else {
@@ -149,7 +151,7 @@ mod tests {
     fn an_attribute_written_again_gives_back_what_the_replaced_one_was_recorded_for() {
         let text = format!(
             r#"{{"id":"urn:ngsi-ld:T:1","type":"T",{repeated},"z":{{"type":"Property","value":1}}}}"#,
-            repeated = vec![format!(r#""a":{}"#, Value::Array(vec![property(); 10])); 4].join(",")
+            repeated = vec![format!(r#""a":{}"#, Value::from(vec![property(); 10])); 4].join(",")
         );
         let entity = read(&text, Some(30));
         assert!(entity.attrs.contains_key("z"));
@@ -158,10 +160,10 @@ mod tests {
 
     #[test]
     fn a_recorded_element_spends_the_budget_and_a_refund_gives_it_back() {
-        let raw = RawValue::from_string("{}".to_owned()).expect("JSON");
+        let raw = RawJson::validated("{}".to_owned()).expect("JSON");
         let budget = ValueBudget::new(JsonValueLimit::new(NonZeroUsize::MIN));
         let node = andromeda_ngsi_ld_representation::compact_node::bounded_piece::BoundedPiece::new(
-            JsonPiece::new(&raw),
+            raw.piece(),
             GeometryPositionLimit::new(NonZeroUsize::MIN),
             &budget,
         );
@@ -175,8 +177,8 @@ mod tests {
 
     #[test]
     fn a_node_without_a_budget_is_never_spent() {
-        let raw = RawValue::from_string("{}".to_owned()).expect("JSON");
-        let node = JsonPiece::new(&raw);
+        let raw = RawJson::validated("{}".to_owned()).expect("JSON");
+        let node = raw.piece();
         spend(node);
         assert!(!is_spent(node));
         pretty_assertions::assert_eq!(spent_since(node, mark(node)), Spent::default());

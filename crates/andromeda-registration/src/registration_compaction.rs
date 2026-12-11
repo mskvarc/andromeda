@@ -23,7 +23,7 @@ mod tests {
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_compaction::name_compaction::NameCompaction;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-    use serde_json::json;
+    use sonic_rs::{JsonValueTrait, json};
 
     /// Clause 5.10.4.5: the names a registration holds compact under the
     /// response's context, whichever member holds them.
@@ -37,7 +37,7 @@ mod tests {
                 .await
                 .expect("the core context processes"),
         );
-        let stored: ContextSourceRegistration = serde_json::from_value(json!({
+        let stored: ContextSourceRegistration = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:ContextSourceRegistration:compact",
             "type": "ContextSourceRegistration",
             "information": [{"entities": [{"type": "https://uri.etsi.org/ngsi-ld/default-context/Vehicle"}]}],
@@ -48,7 +48,9 @@ mod tests {
         }))
         .expect("a stored registration");
 
-        let written = serde_json::to_value(compacted_registration(&names, stored)).expect("a registration writes");
+        let written = sonic_rs::to_string(&compacted_registration(&names, stored))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("a registration writes");
 
         pretty_assertions::assert_eq!(written["information"], json!([{"entities": [{"type": "Vehicle"}]}]));
         pretty_assertions::assert_eq!(written["tier"], json!(3));

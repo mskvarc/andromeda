@@ -13,12 +13,12 @@ use crate::{
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::EntityPatch};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use sonic_rs::{JsonValueTrait, Value, json};
 
 /// Build an [`EntityPatch`] from a compact fixture payload; short-form terms
 /// expand through the NGSI-LD default `@vocab` under the empty context.
-fn patch<M: MemberReading>(payload: Value) -> EntityPatch<M> {
-    serde_json::from_value(payload).expect("the fixture patch is a valid entity patch")
+fn patch<M: MemberReading>(payload: &Value) -> EntityPatch<M> {
+    sonic_rs::from_value(payload).expect("the fixture patch is a valid entity patch")
 }
 
 /// Clause 5.5.12: the merge keeps the `accuracy` sub-Property the Fragment
@@ -26,7 +26,7 @@ fn patch<M: MemberReading>(payload: Value) -> EntityPatch<M> {
 #[tokio::test]
 async fn merge_records_the_merged_instance_keeping_its_untouched_sub_property() {
     let (service, recorded) = recording_service().await;
-    let fragment = patch(json!({"category": {"type": "Property", "value": "retail"}}));
+    let fragment = patch(&json!({"category": {"type": "Property", "value": "retail"}}));
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
     service
         .merge(
@@ -54,7 +54,7 @@ async fn merge_records_the_merged_instance_keeping_its_untouched_sub_property() 
 #[tokio::test]
 async fn merge_records_the_instance_without_the_sub_property_it_deleted_and_without_the_sentinel() {
     let (service, recorded) = recording_service().await;
-    let fragment = patch(json!({"category": {"type": "Property", "value": "retail", "accuracy": "urn:ngsi-ld:null"}}));
+    let fragment = patch(&json!({"category": {"type": "Property", "value": "retail", "accuracy": "urn:ngsi-ld:null"}}));
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
     service
         .merge(
@@ -84,7 +84,7 @@ async fn replace_entity_records_every_stored_attribute_of_the_replacement() {
     let (service, recorded) = recording_service().await;
     let admitted = admitted_entity::<ReplaceEntity>(
         &service,
-        &patch(json!({
+        &patch(&json!({
             "type": "Building",
             "category": {"type": "Property", "value": "retail"},
             "name": {"type": "Property", "value": "lobby"}
@@ -116,7 +116,7 @@ fn restated_building() -> Value {
 #[tokio::test]
 async fn replace_entity_restating_the_held_entity_stores_nothing() {
     let (service, recorded) = recording_service().await;
-    let admitted = admitted_entity::<ReplaceEntity>(&service, &patch(restated_building()), &core_context()).await;
+    let admitted = admitted_entity::<ReplaceEntity>(&service, &patch(&restated_building()), &core_context()).await;
     service
         .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
         .await
@@ -132,7 +132,7 @@ async fn replace_entity_records_only_the_attribute_it_modified() {
     let (service, recorded) = recording_service().await;
     let mut replacement = restated_building();
     replacement["name"] = json!({"type": "Property", "value": "lobby"});
-    let admitted = admitted_entity::<ReplaceEntity>(&service, &patch(replacement), &core_context()).await;
+    let admitted = admitted_entity::<ReplaceEntity>(&service, &patch(&replacement), &core_context()).await;
     service
         .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
         .await
@@ -147,7 +147,7 @@ async fn replace_entity_records_only_the_attribute_it_modified() {
 #[tokio::test]
 async fn merge_restating_the_held_value_stores_nothing() {
     let (service, recorded) = recording_service().await;
-    let fragment = patch(json!({"category": {"type": "Property", "value": "office"}}));
+    let fragment = patch(&json!({"category": {"type": "Property", "value": "office"}}));
     let admitted = admitted_entity::<MergeEntity>(&service, &fragment, &core_context()).await;
     service
         .merge(

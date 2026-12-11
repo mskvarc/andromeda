@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn a_detail_read_from_a_document_is_folded_too() {
-        let detail = serde_json::from_str::<DetailText>(r#""a\nb""#).expect("a string");
+        let detail = sonic_rs::from_str::<DetailText>(r#""a\nb""#).expect("a string");
         pretty_assertions::assert_eq!(detail.as_str(), "a b");
     }
 }

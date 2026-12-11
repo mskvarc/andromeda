@@ -42,7 +42,7 @@ impl<'a> FeatureBody<'a> {
         entity: &TypedEntity<'a>,
         selection: GeometrySelection<'_>,
         context: Option<&'a JsonLiteral>,
-    ) -> Result<FeatureBody<'a>, serde_json::Error> {
+    ) -> Result<FeatureBody<'a>, sonic_rs::Error> {
         let properties = TypedEntity {
             identifier: IdentifierMember::Promoted,
             context: None,

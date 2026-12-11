@@ -4,7 +4,7 @@ use andromeda_ngsi_ld_model::{
     registration::ContextSourceRegistration,
 };
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use sonic_rs::json;
 
 /// Every mutation and selection takes the step that records, withdraws or
 /// keeps the registration.
@@ -84,7 +84,7 @@ fn an_update_into_the_selection_is_not_reported_as_updated_when_already_recorded
 /// A registration with `id` covering `entity_type`.
 fn registration(id: &str, entity_type: &str) -> Box<ContextSourceRegistration> {
     Box::new(
-        serde_json::from_value(json!({
+        sonic_rs::from_value(&json!({
             "id": id,
             "type": "ContextSourceRegistration",
             "endpoint": "https://peer.example.org",

@@ -99,7 +99,7 @@ async fn an_entity_reads_back_with_its_members_in_the_order_of_their_names() {
         now: now(),
     };
     let entity = EntityCompactor::new(&compactor).entity(&state, &read).await.expect("the entity compacts");
-    let text = serde_json::to_string(&entity).expect("the entity renders");
+    let text = sonic_rs::to_string(&entity).expect("the entity renders");
 
     let ordered = |names: &[&str]| {
         let at = positions(&text, names);

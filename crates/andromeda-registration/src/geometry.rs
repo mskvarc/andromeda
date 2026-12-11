@@ -133,11 +133,11 @@ mod tests {
         geometry_census::{GeometryCensusLimits, GeometryOverLimit, GeometryPositionLimit},
     };
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-    use serde_json::json;
+    use sonic_rs::json;
     use std::num::NonZeroUsize;
 
-    fn read(member: &serde_json::Value) -> Result<Geometry, serde_json::Error> {
-        serde_json::from_str::<RegistrationGeometry>(&member.to_string()).map(RegistrationGeometry::into_geometry)
+    fn read(member: &sonic_rs::Value) -> Result<Geometry, sonic_rs::Error> {
+        sonic_rs::from_str::<RegistrationGeometry>(&member.to_string()).map(RegistrationGeometry::into_geometry)
     }
 
     fn limits(positions: usize, values: usize) -> GeometryCensusLimits {
@@ -157,7 +157,12 @@ mod tests {
     fn raw_geojson_returns_as_is() {
         let input = json!({"type": "Point", "coordinates": [1, 2]});
         let geometry = read(&input).expect("decode");
-        pretty_assertions::assert_eq!(serde_json::to_value(&geometry).expect("serialize"), input);
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&geometry)
+                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+                .expect("serialize"),
+            input
+        );
     }
 
     #[test]
@@ -178,7 +183,7 @@ mod tests {
     /// entity model reads; a registration holds the geometry object itself.
     #[test]
     fn a_geometry_written_as_a_string_is_no_registration_geometry() {
-        let encoded = serde_json::Value::String(json!({"type": "Point", "coordinates": [1, 2]}).to_string());
+        let encoded = sonic_rs::Value::from(json!({"type": "Point", "coordinates": [1, 2]}).to_string().as_str());
         assert!(read(&encoded).is_err());
     }
 

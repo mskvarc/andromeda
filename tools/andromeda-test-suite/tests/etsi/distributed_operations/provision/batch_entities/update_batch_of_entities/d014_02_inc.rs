@@ -18,7 +18,7 @@ use andromeda_test_suite::{broker, context_source::ContextSource, namespace::Nam
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{http::operation::Overwrite, model::NgsiLdMediaType};
-use serde_json::json;
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, json};
 
 /// Pins: Check that if one request the Context Broker to update a batch of entities that match an inclusive
 /// registration, they are updated on the Context Source too
@@ -63,9 +63,9 @@ async fn d014_02_inc_update_batch_entities_with_the_no_overwrite_option() -> Res
         .await?;
     let body = json_body(&received)?;
     let parking = json!(namespace.urn_text("OffStreetParking", "Downtown1"));
-    expect_that!(body.as_array().map(Vec::len), some(eq(2)));
-    expect_that!(body.pointer("/0/isParked/object"), some(eq(&parking)));
-    expect_that!(body.pointer("/1/isParked/object"), some(eq(&parking)));
+    expect_that!(body.as_array().map(Array::len), some(eq(2)));
+    expect_that!(body.pointer(&sonic_rs::pointer![0, "isParked", "object"]), some(eq(&parking)));
+    expect_that!(body.pointer(&sonic_rs::pointer![1, "isParked", "object"]), some(eq(&parking)));
     delete_vehicles(&broker, &namespace).await?;
     unregister(&broker, &namespace, 1).await
 }

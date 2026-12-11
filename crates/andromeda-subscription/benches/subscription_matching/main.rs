@@ -134,7 +134,7 @@ enum SetupError {
     Endpoint(#[from] url::ParseError),
     /// A listed `geoQ` does not read as a geo-query.
     #[error("a listed geoQ does not read")]
-    ListedGeoQ(#[from] serde_json::Error),
+    ListedGeoQ(#[from] sonic_rs::Error),
     /// The cache could not reload the listing.
     #[error("the cache could not reload")]
     Reload(#[from] SubscriptionError),
