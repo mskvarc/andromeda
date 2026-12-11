@@ -28,6 +28,12 @@ impl Attributes {
         Attributes(IndexMap::default())
     }
 
+    /// No attribute, with room for `count`.
+    #[must_use]
+    pub fn with_capacity(count: usize) -> Attributes {
+        Attributes(IndexMap::with_capacity_and_hasher(count, RandomState::default()))
+    }
+
     /// The instances of `name`, when the attribute exists.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&AttributeInstances> {

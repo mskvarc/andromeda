@@ -182,7 +182,9 @@ impl<'de> Visitor<'de> for MembersSeed<'_> {
         let mut members = MembersRead::default();
         while let Some(key) = map.next_key::<ObjectKey>()? {
             match key {
-                ObjectKey::Name(name) if name.as_str() != properties::COORDINATES.as_str() => members.read(self.context, self.attribute, name, &mut map)?,
+                ObjectKey::Name(name) if name.as_str() != properties::COORDINATES.as_str() => {
+                    members.read(self.context, self.attribute, name.into_owned(), &mut map)?;
+                }
                 ObjectKey::Name(_)
                 | ObjectKey::Value
                 | ObjectKey::Type

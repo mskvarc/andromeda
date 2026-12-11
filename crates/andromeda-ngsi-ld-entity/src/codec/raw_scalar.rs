@@ -109,6 +109,15 @@ pub(crate) enum ScalarContent {
     Boolean(bool),
 }
 
+/// The text of the string `written` holds when it holds no escape: the
+/// reader validated the string, so the text is what stands between its quotes.
+fn unescaped(written: &str) -> Option<&str> {
+    if written.contains('\\') {
+        return None;
+    }
+    written.strip_prefix('"')?.strip_suffix('"')
+}
+
 impl<'de> RawScalar<'de> {
     /// Read the content captured as `raw`. The capture tells a string from any
     /// other content only once it is read, so a string is unescaped from the
@@ -119,9 +128,13 @@ impl<'de> RawScalar<'de> {
     /// Returns the reader's failure for a string it cannot unescape.
     pub(crate) fn from_written(raw: Cow<'de, str>) -> Result<RawScalar<'de>, sonic_rs::Error> {
         let text = match &raw {
-            Cow::Borrowed(written) if written.starts_with('"') => Some(sonic_rs::from_str::<ScalarText<'de>>(written)?),
+            Cow::Borrowed(written) => match unescaped(written) {
+                Some(text) => Some(ScalarText::InPlace(text)),
+                None if written.starts_with('"') => Some(sonic_rs::from_str::<ScalarText<'de>>(written)?),
+                None => None,
+            },
             Cow::Owned(written) if written.starts_with('"') => Some(ScalarText::Unescaped(sonic_rs::from_str::<ScalarText<'_>>(written)?.into_compact())),
-            Cow::Borrowed(_) | Cow::Owned(_) => None,
+            Cow::Owned(_) => None,
         };
         Ok(RawScalar { raw, text })
     }

@@ -3,12 +3,15 @@
 //! Every object of an expanded document is keyed by JSON-LD keywords and by
 //! expanded names. The key is classified as it is read, so the visitors match
 //! on a typed key rather than comparing strings. A name is read as the wider
-//! [`ExpandedValueName`] a member of a structured value may carry; an entity or
-//! an attribute instance, whose members are attributes and NGSI-LD members,
-//! narrows it to an [`AttributeName`] with [`attribute_key`].
+//! expanded name a member of a structured value may carry, borrowed from the
+//! document where the reader lends it: most names of an attribute instance are
+//! the NGSI-LD members it knows, matched as text and never copied. A member a
+//! reader holds on to is copied then; an entity or an attribute instance,
+//! whose members are attributes and NGSI-LD members, narrows it to an
+//! [`AttributeName`] with [`attribute_key`].
 
 use crate::{
-    expanded_value_name::{ExpandedValueName, ExpandedValueNameError},
+    expanded_value_name::{ExpandedValueNameError, WrittenValueName},
     refusal::EntityRefusal,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -17,11 +20,11 @@ use serde::{
     Deserializer,
     de::{Error, Visitor},
 };
-use std::fmt;
+use std::{borrow::Cow, fmt};
 
 /// One member name of an expanded object.
 #[derive(Debug)]
-pub(crate) enum ObjectKey {
+pub(crate) enum ObjectKey<'de> {
     /// `@id`.
     Id,
     /// `@type`.
@@ -37,24 +40,29 @@ pub(crate) enum ObjectKey {
     /// Any other keyword, which the entity model admits nowhere.
     OtherKeyword,
     /// An expanded name.
-    Name(ExpandedValueName),
+    Name(WrittenValueName<'de>),
     /// A member name expansion never produces.
     InvalidName(ExpandedValueNameError),
 }
 
-impl ObjectKey {
-    /// Classify one member name.
-    fn classify(text: &str) -> ObjectKey {
+impl<'de> ObjectKey<'de> {
+    /// The keyword `text` is, when it is one.
+    fn keyword(text: &str) -> Option<ObjectKey<'de>> {
         match text {
-            "@id" => ObjectKey::Id,
-            "@type" => ObjectKey::Type,
-            "@value" => ObjectKey::Value,
-            "@language" => ObjectKey::Language,
-            "@direction" => ObjectKey::Direction,
-            "@list" => ObjectKey::List,
-            keyword if keyword.starts_with('@') => ObjectKey::OtherKeyword,
-            name => name.parse::<ExpandedValueName>().map_or_else(ObjectKey::InvalidName, ObjectKey::Name),
+            "@id" => Some(ObjectKey::Id),
+            "@type" => Some(ObjectKey::Type),
+            "@value" => Some(ObjectKey::Value),
+            "@language" => Some(ObjectKey::Language),
+            "@direction" => Some(ObjectKey::Direction),
+            "@list" => Some(ObjectKey::List),
+            keyword if keyword.starts_with('@') => Some(ObjectKey::OtherKeyword),
+            _name => None,
         }
+    }
+
+    /// The name `text` is, which is no keyword.
+    fn name(text: Cow<'de, str>) -> ObjectKey<'de> {
+        WrittenValueName::new(text).map_or_else(ObjectKey::InvalidName, ObjectKey::Name)
     }
 }
 
@@ -65,12 +73,12 @@ impl ObjectKey {
 ///
 /// Returns [`EntityRefusal::ExpandedAttributeName`] for a name that is no
 /// attribute name.
-pub(crate) fn attribute_key(name: &ExpandedValueName) -> Result<AttributeName, EntityRefusal> {
+pub(crate) fn attribute_key(name: &WrittenValueName<'_>) -> Result<AttributeName, EntityRefusal> {
     name.as_str().parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)
 }
 
-impl<'de> Deserialize<'de> for ObjectKey {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ObjectKey, D::Error> {
+impl<'de> Deserialize<'de> for ObjectKey<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ObjectKey<'de>, D::Error> {
         deserializer.deserialize_str(ObjectKeyVisitor)
     }
 }
@@ -78,15 +86,23 @@ impl<'de> Deserialize<'de> for ObjectKey {
 /// Reads one member name.
 struct ObjectKeyVisitor;
 
-impl Visitor<'_> for ObjectKeyVisitor {
-    type Value = ObjectKey;
+impl<'de> Visitor<'de> for ObjectKeyVisitor {
+    type Value = ObjectKey<'de>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("a member name")
     }
 
-    fn visit_str<E: Error>(self, text: &str) -> Result<ObjectKey, E> {
-        Ok(ObjectKey::classify(text))
+    fn visit_borrowed_str<E: Error>(self, text: &'de str) -> Result<ObjectKey<'de>, E> {
+        Ok(ObjectKey::keyword(text).unwrap_or_else(|| ObjectKey::name(Cow::Borrowed(text))))
+    }
+
+    fn visit_str<E: Error>(self, text: &str) -> Result<ObjectKey<'de>, E> {
+        Ok(ObjectKey::keyword(text).unwrap_or_else(|| ObjectKey::name(Cow::Owned(text.to_owned()))))
+    }
+
+    fn visit_string<E: Error>(self, text: String) -> Result<ObjectKey<'de>, E> {
+        Ok(ObjectKey::keyword(&text).unwrap_or_else(|| ObjectKey::name(Cow::Owned(text))))
     }
 }
 

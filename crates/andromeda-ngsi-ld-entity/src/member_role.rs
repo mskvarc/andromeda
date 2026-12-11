@@ -11,7 +11,7 @@
 //! of clause 4.5.2.2. None of them is an attribute.
 
 use crate::document::value_carrier::ValueCarrier;
-use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, expanded::properties};
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, expanded::properties, prefix};
 use derive_more::Display;
 use iri_rs::Iri;
 
@@ -84,29 +84,36 @@ const OUTPUT_ONLY: [Iri<&'static str>; 16] = [
     properties::ENTITY_LIST,
 ];
 
+/// The members each named by one IRI, with the role each plays.
+const FIXED: [(Iri<&'static str>, MemberRole); 13] = [
+    (properties::SCOPE, MemberRole::Scope),
+    (properties::EXPIRES_AT, MemberRole::ExpiresAt),
+    (properties::DATASET_ID, MemberRole::DatasetId),
+    (properties::INSTANCE_ID, MemberRole::InstanceId),
+    (properties::OBSERVED_AT, MemberRole::ObservedAt),
+    (properties::CREATED_AT, MemberRole::CreatedAt),
+    (properties::MODIFIED_AT, MemberRole::ModifiedAt),
+    (properties::DELETED_AT, MemberRole::DeletedAt),
+    (properties::UNIT_CODE, MemberRole::UnitCode),
+    (properties::VALUE_TYPE, MemberRole::ValueType),
+    (properties::OBJECT_TYPE, MemberRole::ObjectType),
+    (properties::ENTITY_ID_SEALED, MemberRole::Seal(ProofSeal::EntityId)),
+    (properties::ENTITY_TYPE_SEALED, MemberRole::Seal(ProofSeal::EntityType)),
+];
+
 impl MemberRole {
     /// The role of the expanded member `name`.
     #[must_use]
     pub fn of(name: &str) -> MemberRole {
+        // Every member NGSI-LD reserves is named in its core vocabulary, so a
+        // name outside it is an attribute without a comparison.
+        if !name.starts_with(prefix::NGSI_LD.as_str()) {
+            return MemberRole::Attribute;
+        }
         if let Some(carrier) = ValueCarrier::from_iri(name) {
             return MemberRole::Carrier(carrier);
         }
-        let fixed = [
-            (properties::SCOPE, MemberRole::Scope),
-            (properties::EXPIRES_AT, MemberRole::ExpiresAt),
-            (properties::DATASET_ID, MemberRole::DatasetId),
-            (properties::INSTANCE_ID, MemberRole::InstanceId),
-            (properties::OBSERVED_AT, MemberRole::ObservedAt),
-            (properties::CREATED_AT, MemberRole::CreatedAt),
-            (properties::MODIFIED_AT, MemberRole::ModifiedAt),
-            (properties::DELETED_AT, MemberRole::DeletedAt),
-            (properties::UNIT_CODE, MemberRole::UnitCode),
-            (properties::VALUE_TYPE, MemberRole::ValueType),
-            (properties::OBJECT_TYPE, MemberRole::ObjectType),
-            (properties::ENTITY_ID_SEALED, MemberRole::Seal(ProofSeal::EntityId)),
-            (properties::ENTITY_TYPE_SEALED, MemberRole::Seal(ProofSeal::EntityType)),
-        ];
-        if let Some((_, role)) = fixed.into_iter().find(|(iri, _)| iri.as_str() == name) {
+        if let Some((_, role)) = FIXED.into_iter().find(|(iri, _)| iri.as_str() == name) {
             return role;
         }
         if OUTPUT_ONLY.iter().any(|iri| iri.as_str() == name) {
@@ -126,9 +133,26 @@ impl MemberRole {
 mod tests {
     use crate::{
         document::value_carrier::ValueCarrier,
-        member_role::{MemberRole, ProofSeal},
+        member_role::{FIXED, MemberRole, OUTPUT_ONLY, ProofSeal},
     };
-    use andromeda_ngsi_ld_vocabulary::expanded::properties;
+    use andromeda_ngsi_ld_vocabulary::{expanded::properties, prefix};
+    use iri_rs::Iri;
+    use strum::IntoEnumIterator;
+
+    /// The role of a name is first narrowed by the core vocabulary's prefix,
+    /// which holds only while every reserved member is named in it.
+    #[test]
+    fn every_reserved_member_is_named_in_the_core_vocabulary() {
+        let reserved = FIXED
+            .iter()
+            .map(|(iri, _)| iri.as_str())
+            .chain(OUTPUT_ONLY.iter().map(Iri::as_str))
+            .chain(ValueCarrier::iter().map(|carrier| carrier.iri().into_inner()));
+        for name in reserved {
+            assert!(name.starts_with(prefix::NGSI_LD.as_str()), "{name}");
+            assert!(MemberRole::is_reserved(name), "{name}");
+        }
+    }
 
     #[test]
     fn the_entity_members_the_specification_defines_are_not_attributes() {

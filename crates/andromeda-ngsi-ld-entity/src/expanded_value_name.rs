@@ -22,7 +22,10 @@
 use compact_str::CompactString;
 use derive_more::{AsRef, Display};
 use iri_rs::Iri;
-use std::{borrow::Borrow, str::FromStr};
+use std::{
+    borrow::{Borrow, Cow},
+    str::FromStr,
+};
 use thiserror::Error;
 
 /// Why a text is no expanded name inside a structured value.
@@ -57,18 +60,52 @@ impl ExpandedValueName {
     }
 }
 
+/// Refuse `text` when it is no expanded name inside a structured value.
+fn check(text: &str) -> Result<(), ExpandedValueNameError> {
+    if text.starts_with('@') {
+        return Err(ExpandedValueNameError::KeywordSpace);
+    }
+    if !text.contains(':') {
+        return Err(ExpandedValueNameError::NoColon);
+    }
+    Ok(())
+}
+
 // Validating parser: no derive expresses a fallible parse.
 impl FromStr for ExpandedValueName {
     type Err = ExpandedValueNameError;
 
     fn from_str(text: &str) -> Result<ExpandedValueName, ExpandedValueNameError> {
-        if text.starts_with('@') {
-            return Err(ExpandedValueNameError::KeywordSpace);
-        }
-        if !text.contains(':') {
-            return Err(ExpandedValueNameError::NoColon);
-        }
+        check(text)?;
         Ok(ExpandedValueName(CompactString::from(text)))
+    }
+}
+
+/// An expanded name as a document writes it, checked but not yet copied: a
+/// reader matches it against the names it knows and keeps a copy only of a
+/// name it holds on to.
+#[derive(Debug)]
+pub(crate) struct WrittenValueName<'a>(Cow<'a, str>);
+
+impl<'a> WrittenValueName<'a> {
+    /// The name `text` is.
+    ///
+    /// # Errors
+    ///
+    /// As [`ExpandedValueName`]'s parse.
+    pub(crate) fn new(text: Cow<'a, str>) -> Result<WrittenValueName<'a>, ExpandedValueNameError> {
+        check(&text)?;
+        Ok(WrittenValueName(text))
+    }
+
+    /// The name as text.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The name as a structured value keeps it.
+    pub(crate) fn into_owned(self) -> ExpandedValueName {
+        ExpandedValueName(CompactString::from(self.0))
     }
 }
 

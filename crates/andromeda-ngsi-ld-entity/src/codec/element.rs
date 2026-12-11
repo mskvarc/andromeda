@@ -26,7 +26,7 @@ use crate::{
     value_mode::{Fragment, FragmentMember},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReference};
-use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
+use andromeda_ngsi_ld_vocabulary::{expanded::classes, keyword, ngsi_ld_null::is_ngsi_ld_null};
 use foldhash::fast::RandomState;
 use indexmap::IndexMap;
 use langtag::LangTagBuf;
@@ -149,7 +149,7 @@ impl<'de> Visitor<'de> for ElementSeed<'_> {
                 ObjectKey::Id => parts.id = Some(map.next_value::<BorrowedText<'de>>()?.0),
                 ObjectKey::Name(name) => {
                     let values = map.next_value_seed(nested)?;
-                    parts.members.insert(name, values);
+                    parts.members.insert(name.into_owned(), values);
                 }
                 ObjectKey::OtherKeyword => return Err(self.context.refuse(self.refusal())),
                 ObjectKey::InvalidName(source) => return Err(self.context.refuse(EntityRefusal::ExpandedMemberName(source))),
@@ -272,7 +272,7 @@ impl ElementParts<'_> {
                     .map(|literal| Decoded::Value(ExpandedValue::Json(literal)))
                     .map_err(|_| malformed(owner));
             }
-            Some(TypeEntries::Single(datatype)) => Some(datatype.parse::<NgsiLdReference>().map_err(|_| malformed(owner))?),
+            Some(TypeEntries::Single(datatype)) => Some(datatype_reference(&datatype).ok_or_else(|| malformed(owner))?),
             Some(TypeEntries::Array(_)) => return Err(malformed(owner)),
         };
         let scalar = match value.into_scalar().ok_or_else(|| malformed(owner))? {
@@ -367,6 +367,16 @@ fn malformed(owner: Option<&AttributeName>) -> EntityRefusal {
         attribute: owner.cloned(),
         member: MemberShape::NestedValue,
     }
+}
+
+/// The reference a value object's `@type` names. The NGSI-LD `DateTime`,
+/// which every stored system time and temporal member carries, is the
+/// vocabulary's own reference; any other is read by the reference grammar.
+fn datatype_reference(datatype: &str) -> Option<NgsiLdReference> {
+    if datatype == classes::DATE_TIME.as_str() {
+        return Some(NgsiLdReference::from_static(classes::DATE_TIME));
+    }
+    datatype.parse::<NgsiLdReference>().ok()
 }
 
 #[cfg(test)]
