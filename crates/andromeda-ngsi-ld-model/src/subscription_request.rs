@@ -42,7 +42,7 @@ use crate::{
     notification::NotificationTrigger,
     notification_request::NotificationRequest,
     query::temporal_query::TemporalQuery,
-    request_body::{Bounding, RequestBody, read_members_within},
+    request_body::{Bounding, HeldMembers, RequestBody, read_members_within},
     subscription::SubscriptionType,
     subscription_member::SubscriptionMember,
 };
@@ -206,6 +206,7 @@ pub struct SubscriptionRequest {
 impl RequestBody for SubscriptionRequest {
     /// The reference geometry of its `geoQ` is recorded within the bounds.
     const BOUNDING: Bounding<SubscriptionRequest> = Bounding::Within(read_members_within);
+    const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
 }
 
 impl SubscriptionRequest {

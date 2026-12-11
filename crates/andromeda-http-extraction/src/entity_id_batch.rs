@@ -25,6 +25,7 @@ use andromeda_ngsi_ld_lexicon::{
     identifier::{Identifier, IdentifierParseError},
     uri::Uri,
 };
+use andromeda_ngsi_ld_model::request_body::HeldMembers;
 use andromeda_ngsi_ld_problem_details::batch_operation::BatchEntityError;
 use axum::extract::{FromRequest, Request};
 use serde::{
@@ -75,7 +76,7 @@ where
                 let context = SubmittedContext::new(context, embedded);
                 // An array of strings names no term a context could alias, so the
                 // items are read as written.
-                let batch = SubmittedBody::new(text, uri, blocking_decode, |text, _aliases, uri| {
+                let batch = SubmittedBody::new(text, uri, blocking_decode, HeldMembers::AsWritten, |text, _aliases, uri| {
                     entity_id_batch(text).map_err(|refusal| refusal.into_problem(uri.clone()))
                 });
                 Ok(JsonLdEntityIds { batch, context })

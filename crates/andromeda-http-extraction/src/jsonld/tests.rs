@@ -10,7 +10,7 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
     attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember, written_attribute::WrittenAttribute},
     entity::{Entity, EntityPatch},
-    request_body::{Bounding, RequestBody},
+    request_body::{Bounding, HeldMembers, RequestBody},
     temporal::written_temporal_entity::WrittenTemporalEntity,
 };
 use andromeda_ngsi_ld_number::json_value::{
@@ -44,6 +44,7 @@ struct AnyObject {}
 
 impl RequestBody for AnyObject {
     const BOUNDING: Bounding<AnyObject> = Bounding::NothingToBound;
+    const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
 }
 
 /// A body that refuses every member but the two an Entity must carry, so a
@@ -60,6 +61,7 @@ struct Identified {
 
 impl RequestBody for Identified {
     const BOUNDING: Bounding<Identified> = Bounding::NothingToBound;
+    const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
 }
 
 /// Declare the fixed length of a test request's body.
@@ -614,6 +616,7 @@ async fn a_typed_body_that_does_not_decode_is_bad_request_data_naming_the_member
 
     impl RequestBody for Named {
         const BOUNDING: Bounding<Named> = Bounding::NothingToBound;
+        const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
     }
 
     match extract::<Named>(json_request(r#"{"name":5}"#)).await {
@@ -784,6 +787,7 @@ async fn a_nested_member_that_does_not_decode_is_named_by_its_path() {
 
     impl RequestBody for Hooked {
         const BOUNDING: Bounding<Hooked> = Bounding::NothingToBound;
+        const HELD_MEMBERS: HeldMembers = HeldMembers::ReadByProcessor;
     }
 
     match extract::<Hooked>(json_request(r#"{"endpoint":{"port":"x"}}"#)).await {

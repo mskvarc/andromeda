@@ -1,0 +1,323 @@
+//! A value member written under a term that redefines its core term is held
+//! as written for the JSON-LD processor, and the typed walk declines the
+//! instance holding it. It is counted against the entity value limit before the
+//! processor expands it (clause 6.3.2): a Property `value` or `valueList` as
+//! the walk counts the value it expands under that term, the other value
+//! members by the census rule of each.
+
+use crate::{
+    declined_value_tests::{assert_refused, limit, numbers},
+    entity_expansion::EntityExpansion,
+    expansion_fixture::engine,
+    model_census::ModelCensus,
+    normalization::Normalization,
+};
+use andromeda_json_literal::JsonLiteral;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+use andromeda_ngsi_ld_model::{
+    attribute::{
+        instance::{Attribute, AttributeValue},
+        merge_member::MergeMember,
+        written_attribute::WrittenAttribute,
+    },
+    entity::{Entity, EntityPatch},
+    request_body::RequestBody,
+};
+use sonic_rs::{JsonValueMutTrait, Value, json};
+
+/// The IRI of the core term `value`.
+const HAS_VALUE: &str = "https://uri.etsi.org/ngsi-ld/hasValue";
+
+/// The IRI of the core term `valueList`.
+const HAS_VALUE_LIST: &str = "https://uri.etsi.org/ngsi-ld/hasValueList";
+
+/// The IRI of the core term `object`.
+const HAS_OBJECT: &str = "https://uri.etsi.org/ngsi-ld/hasObject";
+
+/// The IRI of the core term `objectList`.
+const HAS_OBJECT_LIST: &str = "https://uri.etsi.org/ngsi-ld/hasObjectList";
+
+/// The IRI of the core term `vocab`.
+const HAS_VOCAB: &str = "https://uri.etsi.org/ngsi-ld/hasVocab";
+
+/// The IRI of the core term `languageMap`.
+const HAS_LANGUAGE_MAP: &str = "https://uri.etsi.org/ngsi-ld/hasLanguageMap";
+
+/// The IRI of the core term `json`.
+const HAS_JSON: &str = "https://uri.etsi.org/ngsi-ld/hasJSON";
+
+/// The IRI of the core term `scope`.
+const SCOPE: &str = "https://uri.etsi.org/ngsi-ld/scope";
+
+/// A body context defining `v` for `hasValue` with a `@list` container.
+fn list_value_context() -> Value {
+    json!({"v": {"@id": HAS_VALUE, "@container": "@list"}})
+}
+
+/// The expansion of a request under the body context `context`.
+async fn prepared<'e>(engine: &'e JsonLdEngine, context: &Value) -> EntityExpansion<'e> {
+    let spec = ContextSpec::from_body(JsonLiteral::admit(&context.to_string()).expect("an admissible context"));
+    EntityExpansion::prepare(engine, &spec).await.expect("the context processes")
+}
+
+/// `body` read as the transport reads a request under the context of
+/// `expansion`, a member written under a term redefining its core term held as
+/// written.
+fn read<T: RequestBody>(expansion: &EntityExpansion<'_>, body: &Value) -> T {
+    T::from_request_text(body.to_string().as_bytes(), expansion.context().reading()).expect("the body reads")
+}
+
+/// An entity whose one attribute `a` is `attribute`.
+fn entity_body(attribute: &Value) -> Value {
+    json!({"id": "urn:ngsi-ld:Thing:held", "type": "Thing", "a": attribute})
+}
+
+/// Whether an instance of `member`, or of one of its sub-attributes, holds a
+/// member as written.
+fn holds(member: &AttributeValue) -> bool {
+    let instance_holds = |instance: &Attribute| !instance.common().redefined.is_empty() || instance.common().sub_attributes.values().any(holds);
+    match member {
+        AttributeValue::Single(instance) => instance_holds(instance),
+        AttributeValue::Multiple(instances) => instances.iter().any(instance_holds),
+        AttributeValue::NgsiLdNull => false,
+    }
+}
+
+/// Whether an instance of the merge member `member` holds a member as written.
+fn merge_holds(member: &MergeMember) -> bool {
+    match member {
+        MergeMember::Single(instance) => !instance.redefined.is_empty(),
+        MergeMember::Multiple(instances) => instances.iter().any(|instance| !instance.redefined.is_empty()),
+        MergeMember::NgsiLdNull => false,
+    }
+}
+
+/// The entity whose attribute `a` is `attribute`, read under `expansion`,
+/// asserting that it holds a member as written.
+fn held_entity(expansion: &EntityExpansion<'_>, attribute: &Value) -> Entity<AttributeValue> {
+    let entity: Entity<AttributeValue> = read(expansion, &entity_body(attribute));
+    assert!(entity.attribute_members().any(|(_name, member)| holds(member)), "{attribute} holds no member");
+    entity
+}
+
+/// Assert that the entity whose attribute `a` is `attribute`, under the body
+/// context `context`, is admitted at `values` values and refused at one fewer.
+async fn assert_counts(context: &Value, attribute: &Value, values: usize) {
+    let engine = engine();
+    let expansion = prepared(&engine, context).await;
+    let entity = held_entity(&expansion, attribute);
+    expansion
+        .clone()
+        .bounded_by(limit(values))
+        .entity(&entity, Normalization::Entity)
+        .await
+        .expect("the write is within the limit");
+    assert_refused(expansion.bounded_by(limit(values - 1)).entity(&entity, Normalization::Entity).await, values - 1);
+}
+
+/// Assert that the census counts `entity`, read under `expansion`, at `values`
+/// values: admitted at them and refused at one fewer.
+fn assert_census_counts(expansion: &EntityExpansion<'_>, entity: &Entity<AttributeValue>, values: usize) {
+    ModelCensus::new(limit(values), expansion.context())
+        .entity(entity)
+        .expect("the write is within the limit");
+    assert_refused(ModelCensus::new(limit(values - 1), expansion.context()).entity(entity), values - 1);
+}
+
+/// The list object the `@list` container wraps the numbers in, and the twenty
+/// numbers.
+#[tokio::test]
+async fn a_value_held_under_a_list_term_counts_its_list_and_each_number() {
+    assert_counts(&list_value_context(), &json!({"type": "Property", "v": numbers(20)}), 21).await;
+}
+
+/// A `@set` container alone defines `hasValue` faithfully, so it holds
+/// nothing; a `@vocab` type mapping redefines it, and leaves each number one
+/// value object.
+#[tokio::test]
+async fn a_value_held_under_a_term_typed_vocab_counts_each_number() {
+    let context = json!({"v": {"@id": HAS_VALUE, "@type": "@vocab"}});
+    assert_counts(&context, &json!({"type": "Property", "v": numbers(20)}), 20).await;
+}
+
+/// A term typed `@json` keeps the twenty numbers as one JSON literal, which
+/// counts beside the number of the sub-attribute `s`.
+#[tokio::test]
+async fn a_value_held_under_a_term_typed_json_counts_once() {
+    let context = json!({"v": {"@id": HAS_VALUE, "@type": "@json"}});
+    let attribute = json!({"type": "Property", "v": numbers(20), "s": {"type": "Property", "value": 1}});
+    assert_counts(&context, &attribute, 2).await;
+}
+
+/// The list object, the node it holds, the one JSON literal `blob` keeps its
+/// twenty numbers as, and the number under `n`.
+#[tokio::test]
+async fn a_structured_value_held_under_a_list_term_counts_as_its_context_expands_it() {
+    let context = json!({
+        "v": {"@id": HAS_VALUE, "@container": "@list"},
+        "blob": {"@id": "https://example.org/blob", "@type": "@json"}
+    });
+    assert_counts(&context, &json!({"type": "Property", "v": {"blob": numbers(20), "n": 1}}), 4).await;
+}
+
+/// The outer list object and twenty inner ones: an array inside a list is a
+/// list of its own.
+#[tokio::test]
+async fn empty_arrays_held_under_a_list_term_count_one_list_each() {
+    let empty: Vec<Vec<u32>> = vec![Vec::new(); 20];
+    assert_counts(&list_value_context(), &json!({"type": "Property", "v": empty}), 21).await;
+}
+
+/// The list object and the twenty numbers.
+#[tokio::test]
+async fn a_value_list_held_under_a_redefining_term_counts_its_list_and_each_item() {
+    let context = json!({"vl": {"@id": HAS_VALUE_LIST, "@container": "@list", "@type": "@vocab"}});
+    assert_counts(&context, &json!({"type": "ListProperty", "vl": numbers(20)}), 21).await;
+}
+
+/// One value per target.
+#[tokio::test]
+async fn an_object_held_under_a_redefining_term_counts_each_target() {
+    let context = json!({"o": {"@id": HAS_OBJECT, "@type": "@vocab"}});
+    let targets: Vec<String> = (0..20).map(|target| format!("urn:ngsi-ld:Target:{target}")).collect();
+    assert_counts(&context, &json!({"type": "Relationship", "o": targets}), 20).await;
+}
+
+/// The list and each entry, never the node and the reference an entry written
+/// normalized expands to.
+#[tokio::test]
+async fn an_object_list_held_under_a_redefining_term_counts_the_list_and_each_entry() {
+    let context = json!({"ol": {"@id": HAS_OBJECT_LIST, "@container": "@list", "@type": "@id"}});
+    let entries: Vec<Value> = (0..20).map(|target| json!({"object": format!("urn:ngsi-ld:Target:{target}")})).collect();
+    assert_counts(&context, &json!({"type": "ListRelationship", "ol": entries}), 21).await;
+}
+
+/// One value per term.
+#[tokio::test]
+async fn a_vocab_held_under_a_redefining_term_counts_each_term() {
+    let context = json!({"vo": {"@id": HAS_VOCAB, "@type": "@id"}});
+    let terms: Vec<String> = (0..20).map(|term| format!("https://example.org/term{term}")).collect();
+    assert_counts(&context, &json!({"type": "VocabProperty", "vo": terms}), 20).await;
+}
+
+/// The map and each of its twenty strings.
+#[tokio::test]
+async fn a_language_map_held_under_a_redefining_term_counts_the_map_and_each_string() {
+    let context = json!({"lm": {"@id": HAS_LANGUAGE_MAP, "@container": "@language", "@direction": "ltr"}});
+    let strings: Vec<String> = (0..10).map(|string| format!("s{string}")).collect();
+    assert_counts(&context, &json!({"type": "LanguageProperty", "lm": {"en": strings, "fr": strings}}), 21).await;
+}
+
+/// The walk declines an `@index` container, so the value counts from its
+/// written form: the object, the three numbers under `a` and the one under
+/// `b`, where the census counts the four numbers alone. The processor's
+/// reading of an indexed value is no NGSI-LD value, so the count is taken
+/// without it.
+#[tokio::test]
+async fn a_value_held_under_a_term_the_walk_declines_counts_from_its_written_form() {
+    let engine = engine();
+    let expansion = prepared(&engine, &json!({"v": {"@id": HAS_VALUE, "@container": "@index"}})).await;
+    let entity = held_entity(&expansion, &json!({"type": "Property", "v": {"a": [1, 2, 3], "b": 4}}));
+    assert_census_counts(&expansion, &entity, 5);
+}
+
+/// JSON-LD 1.1 expansion reads the members of the entity under the
+/// type-scoped context of its type, which the walk does not model, so the
+/// held value counts from its written form: the twenty numbers, without the
+/// list object the census counts besides.
+#[tokio::test]
+async fn a_value_held_in_an_entity_whose_type_declares_a_scoped_context_counts_from_its_written_form() {
+    let context = json!({
+        "v": {"@id": HAS_VALUE, "@container": "@list"},
+        "Thing": {"@id": "https://example.org/Thing", "@context": {"x": "https://example.org/x"}}
+    });
+    assert_counts(&context, &json!({"type": "Property", "v": numbers(20)}), 20).await;
+}
+
+/// The number of the attribute and the list object and twenty numbers of its
+/// sub-attribute.
+#[tokio::test]
+async fn a_value_held_by_a_sub_attribute_counts_as_the_walk_expands_it() {
+    let attribute = json!({"type": "Property", "value": 1, "s": {"type": "Property", "v": numbers(20)}});
+    assert_counts(&list_value_context(), &attribute, 22).await;
+}
+
+/// The list object and the twenty numbers.
+#[tokio::test]
+async fn a_value_held_by_a_merge_fragment_counts_its_list_and_each_number() {
+    let engine = engine();
+    let expansion = prepared(&engine, &list_value_context()).await;
+    let patch: EntityPatch<MergeMember> = read(&expansion, &json!({"a": {"type": "Property", "v": numbers(20)}}));
+    assert!(
+        patch.attribute_members().any(|(_name, member)| merge_holds(member)),
+        "the fragment holds no member"
+    );
+    expansion
+        .clone()
+        .bounded_by(limit(21))
+        .entity_patch(&patch, Normalization::MemberDeletions)
+        .await
+        .expect("the fragment is within the limit");
+    assert_refused(expansion.bounded_by(limit(20)).entity_patch(&patch, Normalization::MemberDeletions).await, 20);
+}
+
+/// The list object and the twenty numbers.
+#[tokio::test]
+async fn a_value_held_by_an_attribute_fragment_counts_its_list_and_each_number() {
+    let engine = engine();
+    let expansion = prepared(&engine, &list_value_context()).await;
+    let attribute: AttributeName = "https://example.org/a".parse().expect("an attribute name");
+    let written: WrittenAttribute = read(&expansion, &json!({"type": "Property", "v": numbers(20)}));
+    let member: MergeMember = written.read(&attribute, expansion.context().reading()).expect("a typed fragment");
+    assert!(merge_holds(&member), "the fragment holds no member");
+    expansion
+        .clone()
+        .bounded_by(limit(21))
+        .attribute(&attribute, &member)
+        .await
+        .expect("the fragment is within the limit");
+    assert_refused(expansion.bounded_by(limit(20)).attribute(&attribute, &member).await, 20);
+}
+
+/// One value per scope, beside the one number of `a`.
+#[tokio::test]
+async fn a_scope_held_under_a_redefining_term_counts_each_scope() {
+    let engine = engine();
+    let expansion = prepared(&engine, &json!({"sc": {"@id": SCOPE, "@type": "@vocab"}})).await;
+    let scopes: Vec<String> = (0..20).map(|scope| format!("/s{scope}")).collect();
+    let mut body = entity_body(&json!({"type": "Property", "value": 1}));
+    body.as_object_mut().expect("an object").insert(&"sc", json!(scopes));
+    let entity: Entity<AttributeValue> = read(&expansion, &body);
+    assert!(
+        entity.scope.is_none() && entity.redefined.iter().any(|member| member.core() == "scope"),
+        "the entity holds no scope"
+    );
+    assert_census_counts(&expansion, &entity, 21);
+}
+
+/// A geometry is bounded by the position limit and a JSON literal is outside
+/// the value count, held as written or not: only the two numbers of `a`
+/// count.
+#[tokio::test]
+async fn a_geometry_or_a_json_literal_held_under_a_redefining_term_counts_nothing() {
+    let engine = engine();
+    let context = json!({
+        "g": {"@id": HAS_VALUE, "@context": {"x": "https://example.org/x"}},
+        "j": {"@id": HAS_JSON, "@type": "@json", "@container": "@list"}
+    });
+    let expansion = prepared(&engine, &context).await;
+    let mut body = entity_body(&json!({"type": "Property", "value": [1, 2]}));
+    let members = body.as_object_mut().expect("an object");
+    members.insert(&"geo", json!({"type": "GeoProperty", "g": {"type": "Point", "coordinates": [1, 2]}}));
+    members.insert(&"doc", json!({"type": "JsonProperty", "j": numbers(20)}));
+    let entity: Entity<AttributeValue> = read(&expansion, &body);
+    let mut held: Vec<&str> = entity
+        .attribute_members()
+        .filter(|(_name, member)| holds(member))
+        .map(|(name, _member)| name)
+        .collect();
+    held.sort_unstable();
+    pretty_assertions::assert_eq!(held, ["doc", "geo"]);
+    assert_census_counts(&expansion, &entity, 2);
+}

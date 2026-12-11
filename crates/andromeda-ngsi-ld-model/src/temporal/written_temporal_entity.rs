@@ -28,7 +28,7 @@ use crate::{
     entity_type::EntityTypeValue,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     redefined_reading::hold_under,
-    request_body::{Bounding, RequestBody},
+    request_body::{Bounding, HeldMembers, RequestBody},
     request_node::{NodeRead, read_bounded_request_node, read_request_node},
     scope_member::ScopeMember,
     temporal::simplified_unfold::instances_of,
@@ -276,6 +276,9 @@ impl RequestBody for WrittenTemporalEntity {
     /// The evolution document is held to the entity value limit as a whole
     /// (clause 6.3.2), so the same budget bounds the instances it carries.
     const BOUNDING: Bounding<WrittenTemporalEntity> = Bounding::Within(read_bounded_request_node);
+    /// A member under a term redefining a core term is held as written, as
+    /// an entity's is.
+    const HELD_MEMBERS: HeldMembers = HeldMembers::AsWritten;
 
     /// Decode a Temporal Evolution from the JSON text of a request body, read
     /// in place as a Context Producer wrote it.

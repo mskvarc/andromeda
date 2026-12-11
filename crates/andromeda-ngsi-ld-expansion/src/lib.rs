@@ -71,6 +71,8 @@ mod geometry_members_tests;
 #[cfg(test)]
 mod held_member_reading_tests;
 #[cfg(test)]
+mod held_value_census_tests;
+#[cfg(test)]
 mod json_literal_alias_tests;
 #[cfg(test)]
 mod nesting_stack_tests;
