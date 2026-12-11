@@ -17,9 +17,12 @@ pub mod aggregation_grid;
 pub mod aggregation_group;
 pub mod aggregation_grouping;
 pub mod alias;
+pub mod capped_count;
 pub mod entity_reads;
 pub mod history;
+pub mod kept_counts;
 mod listed_period_page;
+pub mod page_edges;
 mod period_edge;
 pub mod projected_members;
 pub mod recorded_shape;
@@ -30,6 +33,8 @@ pub mod shape_mask_walk;
 pub mod split_filter_leaves;
 pub mod split_part_rows;
 pub mod stage1;
+pub mod stream_bound;
+pub mod stream_openings;
 mod stream_page;
 mod stream_parts;
 mod stream_probes;
@@ -37,6 +42,9 @@ pub mod structured_json;
 mod value_filters;
 mod value_text;
 
+/// The statements that read a page whose streams can be cut.
+#[cfg(test)]
+mod cut_page_statements_tests;
 /// The statements that read the history of a page of Entities.
 #[cfg(test)]
 mod page_statements_tests;

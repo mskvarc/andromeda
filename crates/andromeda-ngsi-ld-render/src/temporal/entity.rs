@@ -56,6 +56,10 @@ pub struct TemporalEntityRenderer<'a> {
     /// The cut the partial response the entity belongs to is made at, absent
     /// when the response is complete.
     cut: Option<PageCut>,
+    /// The attributes every instance of which lies beyond the cut and was
+    /// left unread, each with the family of the first instance its page
+    /// holds.
+    unread: Vec<(AttributeName, AttributeType)>,
 }
 
 impl<'a> TemporalEntityRenderer<'a> {
@@ -74,7 +78,18 @@ impl<'a> TemporalEntityRenderer<'a> {
             rows,
             compiled,
             cut,
+            unread: Vec::new(),
         }
+    }
+
+    /// The same renderer, rendering `unread` too: attributes every instance
+    /// of which lies beyond the cut and was left unread, each with the family
+    /// of the first instance its page holds. Each renders as an attribute the
+    /// cut left without an instance, in the place its name takes among the
+    /// attributes of `rows`, as it would had its instances been read.
+    #[must_use]
+    pub fn with_unread(self, unread: Vec<(AttributeName, AttributeType)>) -> TemporalEntityRenderer<'a> {
+        TemporalEntityRenderer { unread, ..self }
     }
 }
 
@@ -97,6 +112,7 @@ impl TemporalEntityRenderer<'_> {
             rows,
             compiled,
             cut,
+            unread,
         } = self;
         let timeproperty = compiled.window.timeproperty;
 
@@ -129,6 +145,7 @@ impl TemporalEntityRenderer<'_> {
                 instances.push(neutral_row_to_instance(row)?);
             }
         }
+        place_unread(&mut attrs, unread);
 
         project_attrs(&mut attrs, &compiled.projection);
 
@@ -148,6 +165,26 @@ impl TemporalEntityRenderer<'_> {
             document: TemporalDocument::new(entity, EntitySystemTimes::default(), emptied),
             time_range: min_time.zip(max_time),
         })
+    }
+}
+
+/// Place each of `unread` that `attrs` lacks among its attributes, with no
+/// instance, where its name sorts.
+///
+/// A store hands the rows of an entity over ordered by attribute name, its
+/// Scope history leading them, so the attribute map holds the attributes in
+/// the bytewise order of their names after the Scope: the place an attribute
+/// read and left out whole by the cut would have taken.
+fn place_unread(attrs: &mut TemporalAttrMap, unread: Vec<(AttributeName, AttributeType)>) {
+    for (name, family) in unread {
+        if attrs.contains_key(&name) {
+            continue;
+        }
+        let place = attrs
+            .keys()
+            .position(|held| !is_scope_attribute(held) && held.as_str() > name.as_str())
+            .unwrap_or(attrs.len());
+        attrs.shift_insert(place, name, (family, Vec::new()));
     }
 }
 
@@ -195,7 +232,8 @@ fn leave_deleted_scope_unobserved(row: &mut TemporalHistoryRow) {
 }
 
 /// Whether `attr_name` is the clause 4.21 `scope` keyword's attribute row.
-pub(crate) fn is_scope_attribute(attr_name: &AttributeName) -> bool {
+#[must_use]
+pub fn is_scope_attribute(attr_name: &AttributeName) -> bool {
     attr_name.as_str() == expanded_properties::SCOPE.as_str()
 }
 
@@ -503,6 +541,44 @@ mod tests {
         let mut row = row(attr, instance);
         row.observed_at = Some(instant() + Duration::minutes(minutes));
         row
+    }
+
+    /// An attribute the cut emptied whose instances were never read renders
+    /// as one read and left out whole: empty, in the place its name sorts to
+    /// after the Scope, with the family it was named with.
+    #[test]
+    fn an_unread_attribute_takes_the_place_its_name_sorts_to() {
+        let mut scope = scope_row(0, set_scope());
+        scope.observed_at = Some(instant());
+        let rows = vec![scope, row("alpha", 1), row("gamma", 2)];
+        let compiled = compiled(ExpandedProjection::default());
+        let built = TemporalEntityRenderer::new(&entity_id(), &entity_types(), rows, &compiled, None)
+            .with_unread(vec![
+                (attr_name("beta"), AttributeType::Relationship),
+                (attr_name("alpha"), AttributeType::Relationship),
+            ])
+            .render()
+            .expect("the rows render");
+        let names: Vec<&str> = built.document.entity().attributes().keys().map(AttributeName::as_str).collect();
+        assert_eq!(
+            names,
+            vec![
+                expanded_properties::SCOPE.as_str(),
+                "https://example.com/alpha",
+                "https://example.com/beta",
+                "https://example.com/gamma"
+            ]
+        );
+        assert_eq!(instances(built.document.entity(), "https://example.com/alpha"), Some(1));
+        assert_eq!(
+            built
+                .document
+                .emptied()
+                .iter()
+                .map(|(name, family)| (name.clone(), *family))
+                .collect::<Vec<_>>(),
+            vec![(attr_name("beta"), AttributeType::Relationship)]
+        );
     }
 
     /// Clause 6.3.10: the instances beyond the response's common cut are left

@@ -33,8 +33,8 @@ use andromeda_ngsi_ld_query::{
     split_filter::LeafTruths,
     temporal::contributed_entities::ContributedEntities,
 };
+use andromeda_ngsi_ld_render::temporal::entity::is_scope_attribute;
 use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
-use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use andromeda_retry::retry_delay::RetryDelay;
 use async_trait::async_trait;
 use std::{
@@ -49,6 +49,8 @@ use std::{
 
 /// The history the stubbed broker reads for one entity.
 mod linked_history;
+/// The paged read of the stubbed broker.
+mod paged_history;
 /// The ports the stubbed broker implements.
 mod ports;
 
@@ -96,8 +98,14 @@ pub(crate) struct StubBroker {
     listed: Vec<Identifier>,
     /// The entities whose stored history does not read back.
     unreadable: HashSet<Identifier>,
+    /// The entities whose edges a paged read reads do not read back.
+    unreadable_edges: HashSet<Identifier>,
+    /// The entities whose kept counts a paged read reads do not read back.
+    unreadable_counts: HashSet<Identifier>,
     /// How many Entity histories the page reads have handed over.
     history_pulls: Arc<AtomicUsize>,
+    /// How many paged reads were finished without their history being read.
+    finished_reads: Arc<AtomicUsize>,
 }
 
 /// Whether the stubbed entities have current state.
@@ -125,13 +133,21 @@ impl StubBroker {
             window_relationships: HashMap::new(),
             listed: Vec::new(),
             unreadable: HashSet::new(),
+            unreadable_edges: HashSet::new(),
+            unreadable_counts: HashSet::new(),
             history_pulls: Arc::new(AtomicUsize::new(0)),
+            finished_reads: Arc::new(AtomicUsize::new(0)),
         }
     }
 
     /// How many Entity histories the page reads have handed over so far.
     pub(crate) fn history_pulls(&self) -> usize {
         self.history_pulls.load(Ordering::Relaxed)
+    }
+
+    /// How many paged reads were finished without their history being read.
+    pub(crate) fn finished_reads(&self) -> usize {
+        self.finished_reads.load(Ordering::Relaxed)
     }
 
     /// The same broker listing `entity_ids`, in that order, for every query.
@@ -145,6 +161,20 @@ impl StubBroker {
     pub(crate) fn unreadable(mut self, entity_id: Identifier) -> StubBroker {
         self.links.entry(entity_id.clone()).or_default();
         self.unreadable.insert(entity_id);
+        self
+    }
+
+    /// The same broker with the edges a paged read reads of `entity_id` not
+    /// reading back, while its stored history still does.
+    pub(crate) fn unreadable_edges(mut self, entity_id: Identifier) -> StubBroker {
+        self.unreadable_edges.insert(entity_id);
+        self
+    }
+
+    /// The same broker with the kept counts a paged read reads of `entity_id`
+    /// not reading back, while its edges and stored history still do.
+    pub(crate) fn unreadable_counts(mut self, entity_id: Identifier) -> StubBroker {
+        self.unreadable_counts.insert(entity_id);
         self
     }
 
@@ -186,7 +216,7 @@ impl StubBroker {
     pub(crate) fn in_effect_of(&self, entity_ids: &[Identifier]) -> HashMap<Identifier, Vec<TemporalHistoryRow>> {
         let mut held = StubBroker::of_entities(&self.in_effect, entity_ids);
         for rows in held.values_mut() {
-            rows.retain(|row| row.attribute_name.as_str() == expanded_properties::SCOPE.as_str());
+            rows.retain(|row| is_scope_attribute(&row.attribute_name));
         }
         held.retain(|_, rows| !rows.is_empty());
         held
@@ -296,7 +326,13 @@ pub(crate) fn service_under(broker: Arc<StubBroker>, remote: Option<Arc<dyn Remo
 /// A service whose history is read through `reader`, every other port of it
 /// an empty stubbed broker.
 pub(crate) fn service_reading(reader: Arc<dyn TemporalHistoryReader>) -> TemporalService {
-    service_over_reader(Arc::new(StubBroker::new([])), reader, None, limits())
+    service_reading_under(reader, limits())
+}
+
+/// A service whose history is read through `reader`, bounded by `limits`,
+/// every other port of it an empty stubbed broker.
+pub(crate) fn service_reading_under(reader: Arc<dyn TemporalHistoryReader>, limits: TemporalServiceLimits) -> TemporalService {
+    service_over_reader(Arc::new(StubBroker::new([])), reader, None, limits)
 }
 
 /// A service reading and writing current state through `entities`, every

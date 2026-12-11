@@ -385,7 +385,7 @@ pub(crate) fn in_listing_order(select: &mut SelectStatement, rows: impl IntoIden
 
 #[cfg(test)]
 mod tests {
-    use crate::{aggregation::build_aggregation_query, history::build_temporal_history_query};
+    use crate::{aggregation::build_aggregation_query, history::build_temporal_history_query, stream_bound::StreamBound};
     use andromeda_ngsi_ld_lexicon::{
         aggr_method::AggrMethod,
         attribute_iri::AttributeIri,
@@ -769,6 +769,7 @@ mod tests {
             slice::from_ref(&"urn:ngsi-ld:Vehicle:1".parse::<Identifier>().expect("a valid identifier")),
             &aggregated(vec![AggrMethod::Avg], Some("PT1H")),
             &QueryNames::default(),
+            StreamBound::OwnEdge,
         )
         .expect("a renderable history read");
         assert_statement_snapshot!("aggregation-the-rows-arrive-ordered-by-attribute-dataset-and-period-2", read);

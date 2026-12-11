@@ -104,17 +104,39 @@ impl StatementPlanning {
     pub fn transaction(self) -> Option<TransactionStart> {
         match self.settings() {
             [] => None,
-            settings => Some(settings.iter().fold(TransactionStart::at(Isolation::ReadCommitted), |start, planning| {
-                start.with_local(planning.setting, planning.value)
-            })),
+            [_, ..] => Some(self.transaction_at(Isolation::ReadCommitted)),
         }
+    }
+
+    /// The transaction at `isolation` that puts
+    /// [`settings`](StatementPlanning::settings) in force for every statement
+    /// run in it.
+    #[must_use]
+    pub fn transaction_at(self, isolation: Isolation) -> TransactionStart {
+        self.settings().iter().fold(TransactionStart::at(isolation), |start, planning| {
+            start.with_local(planning.setting, planning.value)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{command::rendering::RenderedCommand, statement_planning::StatementPlanning};
+    use crate::{command::rendering::RenderedCommand, statement_planning::StatementPlanning, transaction::Isolation};
     use pretty_assertions::assert_eq;
+
+    /// A read of several statements over one snapshot begins at its isolation
+    /// level with the planning's settings in the same command.
+    #[test]
+    fn a_planned_transaction_at_an_isolation_level_begins_there_with_the_planning_s_settings() {
+        assert_eq!(
+            StatementPlanning::Cached.transaction_at(Isolation::RepeatableRead).rendered(),
+            "BEGIN ISOLATION LEVEL REPEATABLE READ"
+        );
+        assert_eq!(
+            StatementPlanning::GenericSerial.transaction_at(Isolation::RepeatableRead).rendered(),
+            "BEGIN ISOLATION LEVEL REPEATABLE READ; SET LOCAL plan_cache_mode = 'force_generic_plan'; SET LOCAL max_parallel_workers_per_gather = '0'"
+        );
+    }
 
     #[test]
     fn a_cached_statement_runs_outside_a_transaction_of_its_own() {

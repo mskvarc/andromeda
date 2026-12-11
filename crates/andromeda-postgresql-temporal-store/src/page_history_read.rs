@@ -16,22 +16,54 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_query::history_source::HistoryBranch;
+use andromeda_postgresql_seaquery::unnest::UnnestAliased;
 use andromeda_postgresql_temporal_query::{
     entity_reads::ENTITY_READ_PLANNING,
     history::build_temporal_history_query,
     scope_history::{build_scope_history_query, scope_is_selected},
+    stream_bound::StreamBound,
 };
 use andromeda_telemetry::statement::ObservedStatement;
 use andromeda_temporal::{
     error::TemporalError,
     port::history_reader::{TemporalAggregationOutcome, TemporalHistoryObservation},
 };
+use sea_query::SelectStatement;
+use sqlx::postgres::PgRow;
 use std::collections::HashMap;
 
 /// What a read of several entities answered for each of them: its rows, or
 /// the failure that kept them from reading back. An entity the read found
 /// nothing of is absent.
 type EntityAnswers<T> = HashMap<Identifier, Result<T, TemporalError>>;
+
+/// The Scope events each Entity of a page holds, or the failure that kept
+/// them from reading back.
+pub(crate) type ScopeEvents = HashMap<Identifier, Result<Vec<TemporalHistoryObservation>, TemporalStoreError>>;
+
+/// The statement reading the Scope events of each of `entity_ids` the
+/// compiled window selects, `None` when the request's `attrs` leaves the
+/// Scope out and nothing is read.
+pub(crate) fn scope_history_statement(
+    branch: &HistoryBranch,
+    entity_ids: &[Identifier],
+    compiled: &CompiledTemporalQuery,
+) -> Option<UnnestAliased<SelectStatement>> {
+    scope_is_selected(compiled).then(|| build_scope_history_query(branch, entity_ids, compiled))
+}
+
+/// The Scope events the rows of the statement [`scope_history_statement`]
+/// builds hold for each Entity.
+///
+/// # Errors
+///
+/// Returns [`TemporalError`] when a row does not name its Entity.
+pub(crate) fn entity_scope_events(rows: &[PgRow]) -> Result<ScopeEvents, TemporalError> {
+    Ok(by_entity(rows)?
+        .into_iter()
+        .map(|(entity_id, run)| (entity_id, decode_scope_history(run)))
+        .collect())
+}
 
 impl TemporalRepository {
     /// The Scope events of each of `entity_ids` the compiled window selects,
@@ -54,18 +86,14 @@ impl TemporalRepository {
         branch: &HistoryBranch,
         entity_ids: &[Identifier],
         compiled: &CompiledTemporalQuery,
-    ) -> Result<HashMap<Identifier, Result<Vec<TemporalHistoryObservation>, TemporalStoreError>>, TemporalError> {
-        if !scope_is_selected(compiled) {
+    ) -> Result<ScopeEvents, TemporalError> {
+        let Some(statement) = scope_history_statement(branch, entity_ids, compiled) else {
             return Ok(HashMap::new());
-        }
-        let statement = build_scope_history_query(branch, entity_ids, compiled);
+        };
         let rows = self
             .execute_temporal_query(ObservedStatement::TemporalScopeHistory, &statement, ENTITY_READ_PLANNING)
             .await?;
-        Ok(by_entity(&rows)?
-            .into_iter()
-            .map(|(entity_id, run)| (entity_id, decode_scope_history(run)))
-            .collect())
+        entity_scope_events(&rows)
     }
 
     /// The aggregated periods of each of `entity_ids` the compiled query
@@ -81,7 +109,7 @@ impl TemporalRepository {
         compiled: &CompiledTemporalQuery,
     ) -> Result<EntityAnswers<TemporalAggregationOutcome>, TemporalError> {
         let names = self.resolve_query_names(compiled).await?;
-        let statement = build_temporal_history_query(branch, entity_ids, compiled, &names).map_err(TemporalStoreError::Render)?;
+        let statement = build_temporal_history_query(branch, entity_ids, compiled, &names, StreamBound::OwnEdge).map_err(TemporalStoreError::Render)?;
         let rows = self
             .execute_temporal_query(ObservedStatement::TemporalAggregation, &statement, ENTITY_READ_PLANNING)
             .await?;

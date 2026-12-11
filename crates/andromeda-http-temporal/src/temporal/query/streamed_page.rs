@@ -1,7 +1,9 @@
 //! A page of a temporal query written one Entity at a time as the store reads
 //! it: a page this broker answers alone (no context source returned an Entity
 //! and none contributed to a split query), with no clause 4.5.23 join to walk
-//! from it, and no attribute stream the page could cut.
+//! from it. A page whose streams are cut at a common instant carries the
+//! status, `Content-Range` and continuation its cut settled before its first
+//! Entity was read (clause 6.3.10).
 //!
 //! Each Entity is compacted and written before the next is read. The page
 //! writer refuses the Entity that takes the page past its byte ceiling; the
@@ -71,6 +73,7 @@ pub(super) async fn answer_streamed_page(
     let read = answering.read;
     let total_count = local_match_count(page.total_count()).with_instance(uri)?;
     let reach = page.reach();
+    let range = page.range();
     let mut writer = start_temporal_page(rendering, read.params, answering.ceiling, page.members()).with_instance(uri)?;
     let mut boundary: Option<(Identifier, Identifier)> = None;
     let written = read
@@ -104,7 +107,7 @@ pub(super) async fn answer_streamed_page(
     let outline = PageOutline {
         warnings,
         total_count,
-        range: None,
+        range,
         reach,
         boundary,
         contributions,

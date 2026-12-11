@@ -16,85 +16,17 @@
 
 use crate::{
     connection_origin::{ConnectionOrigin, FailedStatement},
+    open_read::OpenRead,
     planned_connection::PlannedConnection,
     rerun::Rerun,
 };
 use andromeda_postgresql_seaquery::statement::Statement;
 use async_stream::try_stream;
 use futures::{TryStreamExt, stream::BoxStream};
-use sqlx::{PgConnection, Postgres, Transaction, pool::PoolConnection, postgres::PgRow};
+use sqlx::{PgConnection, Postgres, Transaction, postgres::PgRow};
 
 /// The rows of one read statement, in the order the server sends them.
 pub type RowStream = BoxStream<'static, Result<PgRow, sqlx::Error>>;
-
-/// How far a read on a connection got.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ReadProgress {
-    /// The statement may still be sending rows.
-    Open,
-    /// Every row was read and the statement's transaction ended.
-    Ended,
-}
-
-impl ReadProgress {
-    /// What becomes of the connection of a read this far once the read lets
-    /// go of it.
-    const fn closing(self) -> Closing {
-        match self {
-            ReadProgress::Ended => Closing::Returned,
-            ReadProgress::Open => Closing::Closed,
-        }
-    }
-}
-
-/// What becomes of a read's connection once the read lets go of it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Closing {
-    /// The connection goes back to its pool.
-    Returned,
-    /// The connection is closed.
-    Closed,
-}
-
-/// A connection running one read, closed unless the read reached its end.
-#[derive(Debug)]
-struct OpenRead {
-    /// The connection.
-    connection: PoolConnection<Postgres>,
-    /// How far the read got.
-    progress: ReadProgress,
-}
-
-impl OpenRead {
-    /// A read starting on `connection`.
-    const fn new(connection: PoolConnection<Postgres>) -> OpenRead {
-        OpenRead {
-            connection,
-            progress: ReadProgress::Open,
-        }
-    }
-
-    /// The connection the read runs on.
-    fn connection(&mut self) -> &mut PgConnection {
-        &mut self.connection
-    }
-
-    /// Record that every row was read and the transaction ended.
-    const fn ended(&mut self) {
-        self.progress = ReadProgress::Ended;
-    }
-}
-
-// A manual `Drop`: whether the connection is closed depends on how far the
-// read got, which no derive can express.
-impl Drop for OpenRead {
-    fn drop(&mut self) {
-        match self.progress.closing() {
-            Closing::Returned => {}
-            Closing::Closed => self.connection.close_on_drop(),
-        }
-    }
-}
 
 impl PlannedConnection {
     /// Run `statement`, which only reads, handing its rows over as the server
@@ -161,20 +93,5 @@ impl PlannedConnection {
                 }
             }
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::row_stream::{Closing, ReadProgress};
-
-    #[test]
-    fn a_read_that_reached_its_end_returns_its_connection() {
-        pretty_assertions::assert_eq!(ReadProgress::Ended.closing(), Closing::Returned);
-    }
-
-    #[test]
-    fn a_read_let_go_of_before_its_end_closes_its_connection() {
-        pretty_assertions::assert_eq!(ReadProgress::Open.closing(), Closing::Closed);
     }
 }

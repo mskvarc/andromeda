@@ -1,6 +1,7 @@
 //! Query Temporal Evolution of Entities (clause 5.7.4): the matching entities of
-//! one page, each rendered at the page's common clause 6.3.10 cut, or one at a
-//! time when no stream of the page can be cut.
+//! one page, each rendered one at a time at the page's common clause 6.3.10
+//! cut, or read whole first when the page is aggregated or holds a
+//! contributed Entity read over its whole window.
 
 use crate::{
     error::TemporalError,
@@ -22,13 +23,14 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
     projection::attrs_selection::AttrsAdmission,
-    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities},
+    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities, instance_page::DirectedPage},
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_telemetry::{
     operation::OpenOperation,
     temporal::{self, TemporalOperation},
 };
+use std::collections::HashMap;
 
 impl TemporalService {
     /// Query the page `window` selects of the temporal entities matching the
@@ -139,24 +141,56 @@ impl TemporalService {
             total_count,
             reach,
         };
-        if reads_one_entity_at_a_time(&compiled, &selected.entity_ids) {
-            let history = self.reader.read_page_history(&scope, &selected.entity_ids, &compiled).await?;
-            return Ok(TemporalQueryPage::Streamed(Box::new(StreamedTemporalPage::new(history, compiled, selected))));
+        match page_reading(&compiled, &selected.entity_ids) {
+            PageReading::Uncut => {
+                let history = self.reader.read_page_history(&scope, &selected.entity_ids, &compiled).await?;
+                Ok(TemporalQueryPage::Streamed(Box::new(StreamedTemporalPage::new(
+                    history,
+                    compiled,
+                    selected,
+                    None,
+                    HashMap::new(),
+                ))))
+            }
+            PageReading::Cut(directed) => {
+                let page = self.open_cut_page(&scope, compiled, selected, directed).await?;
+                Ok(TemporalQueryPage::Streamed(Box::new(page)))
+            }
+            PageReading::Assembled => {
+                let compactor = self.engine.compactor(context);
+                let compactor = EntityCompactor::new(&compactor);
+                let assembled = self.assembled_page(&scope, compiled, selected, &compactor).await?;
+                Ok(TemporalQueryPage::Assembled(Box::new(assembled)))
+            }
         }
-        let compactor = self.engine.compactor(context);
-        let compactor = EntityCompactor::new(&compactor);
-        let assembled = self.assembled_page(&scope, compiled, selected, &compactor).await?;
-        Ok(TemporalQueryPage::Assembled(Box::new(assembled)))
     }
 }
 
-/// Whether the page of `entity_ids` is read one Entity at a time: an instance
-/// page no stream of which can be cut (clause 6.3.10), holding no local part
-/// of a contributed Entity read over its whole window.
-fn reads_one_entity_at_a_time(compiled: &CompiledTemporalQuery, entity_ids: &[Identifier]) -> bool {
-    !compiled.representation.format.is_aggregated()
-        && compiled.instances.page.direction().is_none()
-        && !entity_ids.iter().any(|entity_id| compiled.contributed.reads_whole_window(entity_id))
+/// How a page of a temporal query is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageReading {
+    /// One Entity at a time, no stream of the page being cut (clause 6.3.10).
+    Uncut,
+    /// One Entity at a time, at the common cut its streams' edges settle
+    /// before any value is read, every stream walked as the page given.
+    Cut(DirectedPage),
+    /// Read and rendered whole: aggregated, or holding the local part of a
+    /// contributed Entity read over its whole window.
+    Assembled,
+}
+
+/// How the page of `entity_ids` is read: an instance page holding no local
+/// part of a contributed Entity read over its whole window streams its
+/// Entities, at a common cut when its instance page has a direction and it
+/// holds an Entity whose streams the cut could end.
+fn page_reading(compiled: &CompiledTemporalQuery, entity_ids: &[Identifier]) -> PageReading {
+    if compiled.representation.format.is_aggregated() || entity_ids.iter().any(|entity_id| compiled.contributed.reads_whole_window(entity_id)) {
+        return PageReading::Assembled;
+    }
+    match compiled.instances.page.directed() {
+        Some(directed) if !entity_ids.is_empty() => PageReading::Cut(directed),
+        Some(_) | None => PageReading::Uncut,
+    }
 }
 
 /// Whether the rendered entity is part of the result set.

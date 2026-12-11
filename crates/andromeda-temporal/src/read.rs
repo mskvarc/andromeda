@@ -263,8 +263,12 @@ mod aggregated_page;
 mod assembled_page;
 /// Compacting the histories one read gathered under its request context.
 pub(crate) mod compacted_history;
+/// Answering a page with a direction one Entity at a time at its common cut.
+mod cut_page;
 /// Whether a temporal read carries the `datasetId` step.
 pub(crate) mod dataset_step;
+/// What the edges of a page's streams settle before any value is read.
+mod edge_settlement;
 /// Whether a projection leaves a history an Entity member.
 mod entity_members;
 /// Rendering the contributed entities of a split query over their merged instances.
@@ -274,7 +278,7 @@ pub(crate) mod query;
 /// Rendering the temporal evolution of one entity over a compiled window.
 pub(crate) mod rendered_entity;
 /// The cut a partial response is made at, and the request that continues it.
-mod response_cut;
+pub(crate) mod response_cut;
 /// An entity of a page whose stored history did not read back.
 pub(crate) mod unread_entity;
 

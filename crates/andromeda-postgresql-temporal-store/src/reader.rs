@@ -11,7 +11,12 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, TemporalHistoryRow};
-use andromeda_ngsi_ld_query::{count_policy::CountPolicy, page_window::PageWindow, split_filter::LeafTruths, temporal::compiled::CompiledTemporalQuery};
+use andromeda_ngsi_ld_query::{
+    count_policy::CountPolicy,
+    page_window::PageWindow,
+    split_filter::LeafTruths,
+    temporal::{compiled::CompiledTemporalQuery, instance_page::DirectedPage},
+};
 use andromeda_postgresql_stored_values::{
     attribute_kind_code::{attribute_type_of, stored_attribute_kind},
     recorded_shape::RecordedShape,
@@ -24,6 +29,7 @@ use andromeda_temporal::{
     outcome::TemporalEntityIdOutcome,
     port::{
         history_reader::{HistoryStream, RecordedAttributeShape, RecordedValueKind, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
+        paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope},
     },
 };
@@ -227,6 +233,17 @@ impl TemporalHistoryReader for TemporalRepository {
         compiled: &CompiledTemporalQuery,
     ) -> Result<HistoryStream, TemporalError> {
         self.stream_entities_history(&branch_of(scope), entity_ids, compiled).await
+    }
+
+    async fn open_paged_history(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        entity_ids: &[Identifier],
+        compiled: &CompiledTemporalQuery,
+        page: DirectedPage,
+        edge_group: u32,
+    ) -> Result<OpenedPagedHistory, TemporalError> {
+        self.open_page_snapshot(branch_of(scope), entity_ids, compiled, page, edge_group).await
     }
 
     async fn query_merged_entity_aggregation(

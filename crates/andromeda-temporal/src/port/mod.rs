@@ -3,6 +3,8 @@
 pub mod history_reader;
 pub mod mutation_barrier;
 pub mod mutator;
+/// The read of a page whose streams a common cut may end, over one snapshot.
+pub mod paged_history;
 /// What one temporal read knows of its branch before its first statement.
 pub mod read_scope;
 /// The caller-owned ports temporal policy is constructed over.

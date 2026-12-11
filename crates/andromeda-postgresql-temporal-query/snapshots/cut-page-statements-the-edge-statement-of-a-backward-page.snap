@@ -1,0 +1,290 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/cut_page_statements_tests.rs
+---
+SELECT
+  "read_entity"."read_entity" AS "read_entity_id",
+  "stream_edges".*
+FROM
+  UNNEST($1)
+WITH
+ORDINALITY AS "read_entity"
+JOIN LATERAL (
+  SELECT
+    "an"."name" AS "attribute_name",
+    "st"."dataset_key",
+    "opening"."instant" AS "first_instant",
+    "stream_edge"."edge" AS "edge",
+    "stream_edge"."stream_continues" AS "stream_continues",
+    (
+      SELECT
+        COUNT(*)
+      FROM
+        (
+          SELECT
+            1
+          FROM
+            (
+              SELECT
+                "part".*
+              FROM
+                (
+                  SELECT
+                    1
+                  FROM
+                    (
+                      SELECT
+                        "st"."entity_id" AS "entity_id",
+                        "st"."attribute_name_key" AS "attribute_name_key",
+                        "st"."dataset_key" AS "dataset_key",
+                        "rh"."recorded_at",
+                        "rh"."write_id",
+                        "rh"."write_ordinal",
+                        "rh"."attribute_kind" AS "attribute_kind",
+                        "rh"."value_kind" AS "value_kind",
+                        "rh"."observed_at" AS "observed_at",
+                        "rh"."created_at" AS "created_at",
+                        "rh"."modified_at" AS "modified_at",
+                        "rh"."deleted_at" AS "deleted_at",
+                        "rh"."value_date_time" AS "value_date_time",
+                        "rh"."expires_at" AS "expires_at",
+                        "rh"."generated_instance_id" AS "generated_instance_id",
+                        "rh"."value_type_key" AS "value_type_key",
+                        "rh"."value_datatype_key" AS "value_datatype_key",
+                        "rh"."unit_code_id" AS "unit_code_id",
+                        "rh"."value_boolean" AS "value_boolean",
+                        "rh"."verbatim_instance_id" AS "verbatim_instance_id",
+                        "rh"."value_number" AS "value_number",
+                        "rh"."value_string" AS "value_string",
+                        "rh"."value_language" AS "value_language",
+                        "rh"."value_geometry" AS "value_geometry",
+                        "rh"."value_geometry_valid" AS "value_geometry_valid",
+                        "rh"."value_geometry_reach" AS "value_geometry_reach",
+                        "rh"."value_geometry_members" AS "value_geometry_members",
+                        "rh"."value_object" AS "value_object",
+                        "rh"."value_uri" AS "value_uri",
+                        "rh"."object_type_keys" AS "object_type_keys",
+                        "rh"."sub_attributes" AS "sub_attributes"
+                      FROM
+                        "attribute_history" AS "rh"
+                      WHERE
+                        "rh"."stream_key" = "st"."stream_key"
+                    ) AS "ah"
+                  WHERE
+                    "ah"."observed_at" IS NOT NULL
+                    AND "ah"."observed_at" < $2
+                    AND TRUE
+                    AND "ah"."observed_at" = "stream_edge"."edge"
+                  LIMIT
+                    100001
+                ) AS "part"
+            ) AS "held"
+          LIMIT
+            100001
+        ) AS "counted"
+    ) AS "edge_group",
+    0::bigint AS "lower_group"
+  FROM
+    (
+      SELECT
+        "re"."id" AS "entity_id",
+        "rs"."attribute_name_key" AS "attribute_name_key",
+        "rs"."dataset_key" AS "dataset_key",
+        "rs"."stream_key" AS "stream_key"
+      FROM
+        "temporal_attribute_streams" AS "rs"
+        JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+      WHERE
+        "re"."id" = "read_entity"."read_entity"
+    ) AS "st"
+    JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "st"."attribute_name_key"
+    JOIN LATERAL (
+      SELECT
+        "found"."instant"
+      FROM
+        (
+          SELECT
+            "part".*
+          FROM
+            (
+              SELECT
+                "ah"."observed_at" AS "instant"
+              FROM
+                (
+                  SELECT
+                    "st"."entity_id" AS "entity_id",
+                    "st"."attribute_name_key" AS "attribute_name_key",
+                    "st"."dataset_key" AS "dataset_key",
+                    "rh"."recorded_at",
+                    "rh"."write_id",
+                    "rh"."write_ordinal",
+                    "rh"."attribute_kind" AS "attribute_kind",
+                    "rh"."value_kind" AS "value_kind",
+                    "rh"."observed_at" AS "observed_at",
+                    "rh"."created_at" AS "created_at",
+                    "rh"."modified_at" AS "modified_at",
+                    "rh"."deleted_at" AS "deleted_at",
+                    "rh"."value_date_time" AS "value_date_time",
+                    "rh"."expires_at" AS "expires_at",
+                    "rh"."generated_instance_id" AS "generated_instance_id",
+                    "rh"."value_type_key" AS "value_type_key",
+                    "rh"."value_datatype_key" AS "value_datatype_key",
+                    "rh"."unit_code_id" AS "unit_code_id",
+                    "rh"."value_boolean" AS "value_boolean",
+                    "rh"."verbatim_instance_id" AS "verbatim_instance_id",
+                    "rh"."value_number" AS "value_number",
+                    "rh"."value_string" AS "value_string",
+                    "rh"."value_language" AS "value_language",
+                    "rh"."value_geometry" AS "value_geometry",
+                    "rh"."value_geometry_valid" AS "value_geometry_valid",
+                    "rh"."value_geometry_reach" AS "value_geometry_reach",
+                    "rh"."value_geometry_members" AS "value_geometry_members",
+                    "rh"."value_object" AS "value_object",
+                    "rh"."value_uri" AS "value_uri",
+                    "rh"."object_type_keys" AS "object_type_keys",
+                    "rh"."sub_attributes" AS "sub_attributes"
+                  FROM
+                    "attribute_history" AS "rh"
+                  WHERE
+                    "rh"."stream_key" = "st"."stream_key"
+                ) AS "ah"
+              WHERE
+                "ah"."observed_at" IS NOT NULL
+                AND "ah"."observed_at" < $2
+                AND TRUE
+                AND "ah"."observed_at" IS NOT NULL
+              ORDER BY
+                "ah"."observed_at" DESC
+              LIMIT
+                1
+            ) AS "part"
+        ) AS "found"
+      ORDER BY
+        "found"."instant" DESC
+      LIMIT
+        1 OFFSET 0
+    ) AS "opening" ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT
+        "edge_row"."edge" AS "edge",
+        EXISTS (
+          SELECT
+            1
+          FROM
+            (
+              SELECT
+                "st"."entity_id" AS "entity_id",
+                "st"."attribute_name_key" AS "attribute_name_key",
+                "st"."dataset_key" AS "dataset_key",
+                "rh"."recorded_at",
+                "rh"."write_id",
+                "rh"."write_ordinal",
+                "rh"."attribute_kind" AS "attribute_kind",
+                "rh"."value_kind" AS "value_kind",
+                "rh"."observed_at" AS "observed_at",
+                "rh"."created_at" AS "created_at",
+                "rh"."modified_at" AS "modified_at",
+                "rh"."deleted_at" AS "deleted_at",
+                "rh"."value_date_time" AS "value_date_time",
+                "rh"."expires_at" AS "expires_at",
+                "rh"."generated_instance_id" AS "generated_instance_id",
+                "rh"."value_type_key" AS "value_type_key",
+                "rh"."value_datatype_key" AS "value_datatype_key",
+                "rh"."unit_code_id" AS "unit_code_id",
+                "rh"."value_boolean" AS "value_boolean",
+                "rh"."verbatim_instance_id" AS "verbatim_instance_id",
+                "rh"."value_number" AS "value_number",
+                "rh"."value_string" AS "value_string",
+                "rh"."value_language" AS "value_language",
+                "rh"."value_geometry" AS "value_geometry",
+                "rh"."value_geometry_valid" AS "value_geometry_valid",
+                "rh"."value_geometry_reach" AS "value_geometry_reach",
+                "rh"."value_geometry_members" AS "value_geometry_members",
+                "rh"."value_object" AS "value_object",
+                "rh"."value_uri" AS "value_uri",
+                "rh"."object_type_keys" AS "object_type_keys",
+                "rh"."sub_attributes" AS "sub_attributes"
+              FROM
+                "attribute_history" AS "rh"
+              WHERE
+                "rh"."stream_key" = "st"."stream_key"
+            ) AS "ah"
+          WHERE
+            "ah"."observed_at" IS NOT NULL
+            AND "ah"."observed_at" < $2
+            AND TRUE
+            AND "ah"."observed_at" < "edge_row"."edge"
+        ) AS "stream_continues"
+      FROM
+        (
+          SELECT
+            "edge_candidates"."edge"
+          FROM
+            (
+              SELECT
+                "part".*
+              FROM
+                (
+                  SELECT
+                    "ah"."observed_at" AS "edge"
+                  FROM
+                    (
+                      SELECT
+                        "st"."entity_id" AS "entity_id",
+                        "st"."attribute_name_key" AS "attribute_name_key",
+                        "st"."dataset_key" AS "dataset_key",
+                        "rh"."recorded_at",
+                        "rh"."write_id",
+                        "rh"."write_ordinal",
+                        "rh"."attribute_kind" AS "attribute_kind",
+                        "rh"."value_kind" AS "value_kind",
+                        "rh"."observed_at" AS "observed_at",
+                        "rh"."created_at" AS "created_at",
+                        "rh"."modified_at" AS "modified_at",
+                        "rh"."deleted_at" AS "deleted_at",
+                        "rh"."value_date_time" AS "value_date_time",
+                        "rh"."expires_at" AS "expires_at",
+                        "rh"."generated_instance_id" AS "generated_instance_id",
+                        "rh"."value_type_key" AS "value_type_key",
+                        "rh"."value_datatype_key" AS "value_datatype_key",
+                        "rh"."unit_code_id" AS "unit_code_id",
+                        "rh"."value_boolean" AS "value_boolean",
+                        "rh"."verbatim_instance_id" AS "verbatim_instance_id",
+                        "rh"."value_number" AS "value_number",
+                        "rh"."value_string" AS "value_string",
+                        "rh"."value_language" AS "value_language",
+                        "rh"."value_geometry" AS "value_geometry",
+                        "rh"."value_geometry_valid" AS "value_geometry_valid",
+                        "rh"."value_geometry_reach" AS "value_geometry_reach",
+                        "rh"."value_geometry_members" AS "value_geometry_members",
+                        "rh"."value_object" AS "value_object",
+                        "rh"."value_uri" AS "value_uri",
+                        "rh"."object_type_keys" AS "object_type_keys",
+                        "rh"."sub_attributes" AS "sub_attributes"
+                      FROM
+                        "attribute_history" AS "rh"
+                      WHERE
+                        "rh"."stream_key" = "st"."stream_key"
+                    ) AS "ah"
+                  WHERE
+                    "ah"."observed_at" IS NOT NULL
+                    AND "ah"."observed_at" < $2
+                    AND TRUE
+                  ORDER BY
+                    "ah"."observed_at" DESC
+                  LIMIT
+                    1000
+                ) AS "part"
+            ) AS "edge_candidates"
+          ORDER BY
+            "edge_candidates"."edge" DESC
+          LIMIT
+            1 OFFSET 999
+        ) AS "edge_row"
+    ) AS "stream_edge" ON TRUE OFFSET 0
+) AS "stream_edges" ON TRUE
+ORDER BY
+  "read_entity"."ordinality" ASC,
+  "stream_edges"."attribute_name" ASC,
+  "stream_edges"."dataset_key" ASC
+1: Array ARRAY ['urn:ngsi-ld:Sensor:1','urn:ngsi-ld:Sensor:2']
+2: ChronoDateTimeUtc '2026-06-01 00:00:00.000000 +00:00'

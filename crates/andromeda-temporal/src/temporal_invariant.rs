@@ -41,6 +41,10 @@ pub enum TemporalInvariant {
     /// A joined retrieval came back without its root entity.
     #[error("the join left the retrieval without its root")]
     RetrievalWithoutRoot,
+    /// A stream a page's common cut left without an instance had no first
+    /// instance in the read of the streams' first instances.
+    #[error("a stream the common cut emptied has no first instance")]
+    UnopenedStream,
     /// A query the broker derived to read a Linked Entity carried a `q` no
     /// request validation admitted.
     #[error("a derived query carries a filter no request admitted: {0}")]

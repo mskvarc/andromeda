@@ -49,7 +49,7 @@ use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_query::history_source::HistoryBranch;
 use andromeda_postgresql_seaquery::{command::Command, statement::Statement, transaction::TransactionStart};
 use andromeda_postgresql_stored_values::dataset_key::DatasetKey;
-use andromeda_postgresql_temporal_query::history::build_temporal_history_query;
+use andromeda_postgresql_temporal_query::{history::build_temporal_history_query, stream_bound::StreamBound};
 use andromeda_temporal::{error::TemporalError, merged_parts::LocalPart};
 use chrono::Utc;
 use sea_query::DynIden;
@@ -93,8 +93,14 @@ impl TemporalRepository {
         }
         self.stage_answered(&mut tx, entity_id, entity_types, answered).await?;
         let names = self.resolve_query_names(compiled).await?;
-        let statement = build_temporal_history_query(&HistoryBranch::recorded_in(temporary_schema()), slice::from_ref(entity_id), compiled, &names)
-            .map_err(TemporalStoreError::Render)?;
+        let statement = build_temporal_history_query(
+            &HistoryBranch::recorded_in(temporary_schema()),
+            slice::from_ref(entity_id),
+            compiled,
+            &names,
+            StreamBound::OwnEdge,
+        )
+        .map_err(TemporalStoreError::Render)?;
         let pg_rows = statement.to_query().fetch_all(&mut *tx).await.map_err(TemporalStoreError::from)?;
         let rows = decode_aggregation_rows(&pg_rows, entity_id, compiled)?;
         tx.commit().await.map_err(TemporalStoreError::from)?;

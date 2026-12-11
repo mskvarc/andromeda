@@ -7,6 +7,7 @@ use crate::{
     outcome::TemporalEntityIdOutcome,
     port::{
         history_reader::{HistoryStream, RecordedAttributeShape, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
+        paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope},
     },
     stub_broker::StubBroker,
@@ -14,18 +15,25 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, TemporalHistoryRow};
-use andromeda_ngsi_ld_query::{count_policy::CountPolicy, page_window::PageWindow, split_filter::LeafTruths, temporal::compiled::CompiledTemporalQuery};
+use andromeda_ngsi_ld_query::{
+    count_policy::CountPolicy,
+    page_window::PageWindow,
+    split_filter::LeafTruths,
+    temporal::{compiled::CompiledTemporalQuery, instance_page::DirectedPage},
+};
 use async_trait::async_trait;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 
-/// The reader of `broker` that notes each page history read it serves.
+/// The reader of `broker` that notes each page history read it serves, a
+/// paged read among them.
 pub(super) struct RecordingReader {
     /// The broker every read is answered by.
     broker: Arc<StubBroker>,
-    /// The identifiers each page history read was asked for, in order.
+    /// The identifiers each page history read, paged or not, was asked for,
+    /// in order.
     reads: Mutex<Vec<Vec<Identifier>>>,
 }
 
@@ -41,6 +49,16 @@ impl RecordingReader {
     /// reads ran.
     pub(super) fn history_reads(&self) -> Vec<Vec<Identifier>> {
         self.reads.lock().expect("the recording lock is never poisoned").clone()
+    }
+
+    /// How many Entity histories the reads have handed over so far.
+    pub(super) fn history_pulls(&self) -> usize {
+        self.broker.history_pulls()
+    }
+
+    /// How many paged reads were finished without their history being read.
+    pub(super) fn finished_reads(&self) -> usize {
+        self.broker.finished_reads()
     }
 }
 
@@ -103,6 +121,18 @@ impl TemporalHistoryReader for RecordingReader {
     ) -> Result<HistoryStream, TemporalError> {
         self.reads.lock().expect("the recording lock is never poisoned").push(entity_ids.to_vec());
         self.broker.read_page_history(scope, entity_ids, compiled).await
+    }
+
+    async fn open_paged_history(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        entity_ids: &[Identifier],
+        compiled: &CompiledTemporalQuery,
+        page: DirectedPage,
+        edge_group: u32,
+    ) -> Result<OpenedPagedHistory, TemporalError> {
+        self.reads.lock().expect("the recording lock is never poisoned").push(entity_ids.to_vec());
+        self.broker.open_paged_history(scope, entity_ids, compiled, page, edge_group).await
     }
 
     async fn query_entities_aggregation(

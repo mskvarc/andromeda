@@ -57,6 +57,16 @@ pub enum ObservedStatement {
     TemporalHistory,
     /// The reified Scope events of one selected entity (clause 4.18).
     TemporalScopeHistory,
+    /// The edge of every attribute stream of a page whose streams can be cut
+    /// (clause 6.3.10), read before any value.
+    TemporalPageEdges,
+    /// The instances each attribute stream of a page keeps of its common cut
+    /// (clause 6.3.10).
+    TemporalPageKeptCounts,
+    /// The family of the first instance of each attribute stream's page, for
+    /// the streams a page's common cut leaves without an instance (clause
+    /// 4.5.9).
+    TemporalStreamOpenings,
     /// The aggregated history of one selected entity.
     TemporalAggregation,
     /// Which shapes that rule out aggregation the aggregated instances carry
@@ -196,6 +206,9 @@ mod tests {
                 "temporal-candidate-entity-count",
                 "temporal-history",
                 "temporal-scope-history",
+                "temporal-page-edges",
+                "temporal-page-kept-counts",
+                "temporal-stream-openings",
                 "temporal-aggregation",
                 "temporal-aggregation-shape-check",
                 "temporal-source-filter-evaluation",

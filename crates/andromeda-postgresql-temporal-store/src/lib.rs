@@ -79,6 +79,10 @@ pub(crate) mod merged_aggregation;
 pub mod mutator;
 /// Reading the history or the aggregates of every entity of a page at once.
 pub(crate) mod page_history_read;
+/// The read of a page whose streams a common cut may end, over one snapshot.
+mod paged_history;
+/// Reading back the rows a page whose streams can be cut reads before its history.
+mod paged_history_rows;
 /// Resolving the names and the attribute holders a temporal statement renders
 /// against.
 pub(crate) mod query_names_resolution;

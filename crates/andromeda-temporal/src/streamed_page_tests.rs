@@ -128,13 +128,14 @@ async fn a_page_no_stream_of_which_can_be_cut_is_answered_one_entity_at_a_time_i
 }
 
 /// Clause 6.3.10: a forward page can cut its streams at one instant common to
-/// every Entity, so it is read whole before any Entity is rendered.
+/// every Entity, which the edges of its streams settle before any value is
+/// read, so its Entities are answered one at a time too.
 #[tokio::test]
-async fn a_page_whose_streams_can_be_cut_is_answered_assembled() {
+async fn a_page_whose_streams_can_be_cut_is_answered_one_entity_at_a_time() {
     let broker = StubBroker::new([]).paging(vehicle(1), three_speeds(1)).listing([vehicle(1)]);
     let service = service(broker);
     let page = page_of(&service, &after_2020(None)).await.expect("a readable page");
-    assert!(matches!(page, TemporalQueryPage::Assembled(_)));
+    assert!(matches!(page, TemporalQueryPage::Streamed(_)));
 }
 
 #[tokio::test]

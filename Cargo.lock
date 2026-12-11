@@ -2559,6 +2559,7 @@ dependencies = [
  "iri-rs",
  "langtag",
  "pretty_assertions",
+ "proptest",
  "serde_json",
  "serde_urlencoded",
  "strum",

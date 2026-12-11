@@ -33,6 +33,8 @@ pub mod observation_metadata;
 pub mod plural_member_refusal;
 /// Unfolding the simplified temporal representation while a body is read.
 mod simplified_unfold;
+/// Where one attribute stream's page ends, read before any value.
+pub mod stream_edge;
 /// The structured value of one observation and the JSON a history row stores it as.
 pub mod structured_value;
 /// Reading and writing the stored JSON of a structured value.

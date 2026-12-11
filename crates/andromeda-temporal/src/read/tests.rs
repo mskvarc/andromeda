@@ -14,6 +14,11 @@ use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitt
 use chrono::{DateTime, Duration, Utc};
 use std::{num::NonZeroU32, sync::Arc};
 
+/// A page with a direction answered one Entity at a time at its common cut,
+/// against the page read whole over generated histories.
+mod cut_page_equivalence;
+/// A page with a direction answered one Entity at a time at its common cut.
+mod cut_pages;
 /// The reads a page makes of its history, and how it settles an Entity that fails.
 mod page_reads;
 /// A history reader recording the identifiers of each page history read.

@@ -89,7 +89,7 @@ pub struct TemporalReadResult {
 
 /// Neutral metadata the HTTP binding builds a temporal `Content-Range` from
 /// (clause 6.3.10).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TemporalRange {
     /// Compiled temporal interval used by the read.
     pub interval: TimeInterval,
