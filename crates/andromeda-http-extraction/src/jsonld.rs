@@ -65,7 +65,7 @@ where
              }| {
                 let context = SubmittedContext::new(context, embedded);
                 Ok(JsonLd {
-                    body: SubmittedBody::new(text, uri, blocking_decode, T::HELD_MEMBERS, move |text, reading, uri| {
+                    body: SubmittedBody::new(text, uri, blocking_decode, decode_bounds, T::HELD_MEMBERS, move |text, reading, uri| {
                         read_request_body::<T>(text, reading, uri, decode_bounds)
                     }),
                     context,

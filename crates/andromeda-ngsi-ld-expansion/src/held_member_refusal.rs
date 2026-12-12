@@ -5,6 +5,7 @@ use crate::held_member_readings::READ_BODY_LENGTHS;
 use andromeda_json_literal::admission::JsonLiteralError;
 use andromeda_jsonld::{core_term_values::CoreTermValues, error::JsonLdError};
 use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
+use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::redefining_term::RedefiningTerm;
 use thiserror::Error;
 
@@ -57,5 +58,17 @@ pub enum HeldMemberRefusal {
         member: RedefiningTerm,
         /// The bytes the values read for the body may hold together.
         limit: usize,
+    },
+    /// Reading the member would take the values read for the body past the
+    /// entity value limit the request is held to: a payload over it is too
+    /// large to process (ETSI GS CIM 009 v1.9.1 clause 6.3.2).
+    #[error(
+        "the member {member} is not read: the members written under terms redefining core terms would hold more than the {limit} JSON values this broker accepts in one entity, a value counted once for every such member it stands in; remove values from them"
+    )]
+    OverValues {
+        /// The term the member was written under.
+        member: RedefiningTerm,
+        /// The values the members read for the body may hold together.
+        limit: JsonValueLimit,
     },
 }

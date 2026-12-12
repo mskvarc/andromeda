@@ -7,6 +7,7 @@
 use crate::{
     blocking_decode::BlockingDecodePolicy,
     jsonld::{JsonLd, read_request_body, tests::with_content_length},
+    request_decode_bounds::RequestDecodeBounds,
     submitted_body::{HELD_MEMBER_WORK_LENGTHS, SubmittedBody},
 };
 use andromeda_failure_classification::classified_report::ClassifiedReport;
@@ -16,6 +17,7 @@ use andromeda_jsonld::{
     user_context_admission::{AdmittedContext, admit_user_context},
 };
 use andromeda_ngsi_ld_expansion::{held_member_readings::READ_BODY_LENGTHS, held_member_refusal::HeldMemberRefusal};
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_model::{
     query::body::Query,
     request_body::{HeldMembers, RequestBody},
@@ -24,6 +26,7 @@ use andromeda_ngsi_ld_model::{
     snapshot_patch::SnapshotPatch,
     subscription_request::SubscriptionRequest,
 };
+use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_representation::{aliased_deserializer::AliasedDeserializer, redefining_term::RedefiningTerm};
 use andromeda_ngsi_ld_request::body::entity_map::UpdateEntityMapBody;
@@ -76,6 +79,13 @@ async fn admitted_context<T: RequestBody + Send + 'static>(text: &[u8]) -> Admit
 /// The `application/ld+json` body `text` read as a `T` once the context it
 /// carries was admitted, and how many times it was decoded on the way.
 async fn read_text<T: RequestBody + Send + 'static>(text: Vec<u8>) -> (Result<T, ProblemResponse>, usize) {
+    read_text_within::<T>(text, None).await
+}
+
+/// The `application/ld+json` body `text` read as a `T` within
+/// `decode_bounds` once the context it carries was admitted, and how many
+/// times it was decoded on the way.
+async fn read_text_within<T: RequestBody + Send + 'static>(text: Vec<u8>, decode_bounds: Option<RequestDecodeBounds>) -> (Result<T, ProblemResponse>, usize) {
     let context = admitted_context::<T>(&text).await;
     let decodings = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&decodings);
@@ -83,10 +93,11 @@ async fn read_text<T: RequestBody + Send + 'static>(text: Vec<u8>) -> (Result<T,
         Bytes::from(text),
         Uri::from_static("/ngsi-ld/v1/subscriptions"),
         None,
+        decode_bounds,
         T::HELD_MEMBERS,
         move |text, reading, uri| {
             counted.fetch_add(1, Ordering::SeqCst);
-            read_request_body::<T>(text, reading, uri, None)
+            read_request_body::<T>(text, reading, uri, decode_bounds)
         },
     );
     let read = body.admitted(&context).await;
@@ -505,6 +516,7 @@ async fn a_member_nested_past_the_values_the_body_lets_be_read_is_refused_naming
         Bytes::from(text),
         Uri::from_static("/ngsi-ld/v1/subscriptions"),
         None,
+        None,
         HeldMembers::ReadByProcessor,
         |text, reading, uri| {
             let mut reader = Deserializer::from_slice(text);
@@ -522,6 +534,72 @@ async fn a_member_nested_past_the_values_the_body_lets_be_read_is_refused_naming
         (refusal.problem().error_type(), refusal.problem().detail()),
         (NgsiLdErrorType::BadRequestData, expected.to_string().as_str())
     );
+}
+
+/// The entity value limit of 10 values.
+fn ten_values() -> JsonValueLimit {
+    JsonValueLimit::new(NonZeroUsize::new(10).expect("a positive limit"))
+}
+
+/// The bounds of a request whose entity value limit is [`ten_values`].
+fn ten_value_bounds() -> RequestDecodeBounds {
+    RequestDecodeBounds::new(
+        GeometryPositionLimit::new(NonZeroUsize::new(1_000_000).expect("a positive limit")),
+        ten_values(),
+    )
+}
+
+/// `count` attribute names.
+fn attribute_names(count: usize) -> Value {
+    json!((0..count).map(|index| format!("a{index}")).collect::<Vec<_>>())
+}
+
+/// `count` attribute names written as absolute IRIs, which expand alike
+/// under `@id` and `@vocab`.
+fn attribute_iris(count: usize) -> Value {
+    json!((0..count).map(|index| format!("https://example.org/a{index}")).collect::<Vec<_>>())
+}
+
+/// A context defining `w` for `watchedAttributes`, typed `@id` where the core
+/// term is typed `@vocab`.
+fn watched_id_term() -> Value {
+    json!({"w": {"@id": core("watchedAttributes"), "@type": "@id"}})
+}
+
+/// Clause 6.3.2: the members the processor reads before a body is decoded
+/// hold the entity value limit together, so a member of one value more than
+/// the limit is never read, and the decoding meeting it refuses the body as
+/// too large, naming the limit.
+#[tokio::test]
+async fn a_member_holding_more_values_than_the_entity_value_limit_is_refused_as_too_large_naming_the_limit() {
+    let watched = written(&watched_id_term(), &subscription(&json!({"w": attribute_iris(11)})));
+    let (subscription, _) = read_text_within::<SubscriptionRequest>(watched, Some(ten_value_bounds())).await;
+    let attrs = json!({"t": {"@id": core("attrs"), "@container": "@list"}});
+    let (query, _) = read_text_within::<Query>(written(&attrs, &json!({"type": "Query", "t": attribute_names(11)})), Some(ten_value_bounds())).await;
+    for (read, member) in [
+        (subscription.map(drop), RedefiningTerm::new("w", "watchedAttributes")),
+        (query.map(drop), RedefiningTerm::new("t", "attrs")),
+    ] {
+        let refusal = read.expect_err("the member past the limit is not read");
+        let expected = HeldMemberRefusal::OverValues { member, limit: ten_values() };
+        pretty_assertions::assert_eq!(
+            (refusal.problem().error_type(), refusal.problem().detail()),
+            (NgsiLdErrorType::RequestEntityTooLarge, expected.to_string().as_str())
+        );
+    }
+}
+
+/// A member holding the entity value limit of values is read, and the body
+/// reads as the one written under the core term.
+#[tokio::test]
+async fn watched_attributes_holding_the_entity_value_limit_under_a_term_typed_id_read_as_under_the_core_term() {
+    let watched = written(&watched_id_term(), &subscription(&json!({"w": attribute_iris(10)})));
+    let (held, _) = read_text_within::<SubscriptionRequest>(watched, Some(ten_value_bounds())).await;
+    let held = held.unwrap_or_else(|refusal| panic!("the names within the limit are read: {refusal:?}"));
+    let expected = read::<SubscriptionRequest>(&json!({}), &subscription(&json!({"watchedAttributes": attribute_iris(10)})))
+        .await
+        .expect("the names are read under the core term");
+    pretty_assertions::assert_eq!(format!("{held:?}"), format!("{expected:?}"));
 }
 
 /// A Snapshot body whose `receiverInfo` entries carry their value under
@@ -549,6 +627,7 @@ async fn snapshot_decoding(context: &Value, body: &Value, threshold: impl FnOnce
         Bytes::from(text),
         Uri::from_static("/ngsi-ld/v1/snapshots"),
         Some(policy),
+        None,
         SnapshotInput::HELD_MEMBERS,
         move |text, reading, uri| {
             decoding.get_or_init(|| thread::current().id());

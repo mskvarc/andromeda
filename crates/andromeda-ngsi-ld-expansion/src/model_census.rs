@@ -184,7 +184,7 @@ impl<'c> ModelCensus<'c> {
 
     /// Count the JSON a Property carries as its value.
     fn literal(&self, value: &NgsiLdValue) -> Result<(), ExpansionError> {
-        count_literal(&self.tally, value.literal().piece().text())
+        written_census(count_literal(&self.tally, value.literal().piece().text()))
     }
 
     /// Count one attribute member written under `name` in `parent`, of an
@@ -303,7 +303,7 @@ impl<'c> ModelCensus<'c> {
     /// `scope`; from its written form where there is no scope or the walk
     /// declines what the term makes of it.
     fn held_expansion(&self, scope: Option<&TermScope<'_>>, member: &RedefinedMember) -> Result<(), ExpansionError> {
-        let written = || count_literal(&self.tally, member.value().text());
+        let written = || written_census(count_literal(&self.tally, member.value().text()));
         let Some(scope) = scope else {
             return written();
         };

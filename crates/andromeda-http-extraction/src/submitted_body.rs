@@ -22,7 +22,10 @@
 //! held to its value limit (clause 6.3.2), and the decoding would drop what it
 //! read. The members are found in one pass over the text and read
 //! in rounds bounded by how deep they nest, never by how many there are, and
-//! the body is decoded once with those readings. A body large enough to leave
+//! the body is decoded once with those readings. The members read hold at
+//! most the request's entity value limit of values together, each counted
+//! from its text before the processor is handed it, as the processor's
+//! expansion of a value costs many times its text. A body large enough to leave
 //! the executor by its length alone has its members found, read and decoded on
 //! the blocking pool together, under one permit. A smaller body has its
 //! members found on the calling task, where its decoding alone would run, and
@@ -31,11 +34,13 @@
 //! whose reading costs what a large decode does leaves the executor too. A
 //! body holding none is decoded where its length decides. The first member
 //! the decoding meets that the processor read as no value of its core member
-//! refuses the body with `BadRequestData` naming that member. A body read
-//! under any other context is read with no reading.
+//! refuses the body with `BadRequestData` naming that member, and one left
+//! unread past the value limit with `RequestEntityTooLarge` (clause 6.3.2).
+//! A body read under any other context is read with no reading.
 
 use crate::{
     blocking_decode::{BlockingDecodePolicy, DecodeSite, decode_payload, decode_site, read_payload},
+    request_decode_bounds::RequestDecodeBounds,
     undecodable_body::{DecodeReason, UndecodableBody},
 };
 use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
@@ -50,6 +55,7 @@ use andromeda_ngsi_ld_model::{
     attribute::{member_reading::MemberReading, written_attribute::WrittenAttribute},
     request_body::HeldMembers,
 };
+use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_representation::{
     compact_node::context_reading::ContextReading,
@@ -93,6 +99,10 @@ pub struct SubmittedBody<T> {
     /// How the body is decoded beside the executor, when the stack published
     /// it.
     blocking_decode: Option<BlockingDecodePolicy>,
+    /// The bounds the request's payload is recorded within, when the stack
+    /// published them: the members read before the body is decoded hold at
+    /// most their entity value limit of values together.
+    decode_bounds: Option<RequestDecodeBounds>,
     /// How the decoding takes a member under a term redefining a core term.
     held_members: HeldMembers,
     /// How the body is read from its text.
@@ -102,11 +112,12 @@ pub struct SubmittedBody<T> {
 impl<T: Send + 'static> SubmittedBody<T> {
     /// The body `text` of the request `uri`, read with `read` once its context
     /// is admitted, taking a member under a term redefining a core term as
-    /// `held_members` says.
+    /// `held_members` says, within the request's `decode_bounds`.
     pub(crate) fn new(
         text: Bytes,
         uri: Uri,
         blocking_decode: Option<BlockingDecodePolicy>,
+        decode_bounds: Option<RequestDecodeBounds>,
         held_members: HeldMembers,
         read: impl Fn(&[u8], ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + Sync + 'static,
     ) -> SubmittedBody<T> {
@@ -114,6 +125,7 @@ impl<T: Send + 'static> SubmittedBody<T> {
             text,
             uri,
             blocking_decode,
+            decode_bounds,
             held_members,
             read: Arc::new(read),
         }
@@ -128,8 +140,10 @@ impl<T: Send + 'static> SubmittedBody<T> {
     ///
     /// Returns the refusal the body's payload rules gave it, a
     /// `BadRequestData` naming a member written under a term redefining a core
-    /// term whose expansion is no value of the core member, and an
-    /// `InternalError` when the blocking decoding task fails.
+    /// term whose expansion is no value of the core member, a
+    /// `RequestEntityTooLarge` naming the entity value limit for such a member
+    /// left unread past it, and an `InternalError` when the blocking decoding
+    /// task fails.
     pub async fn admitted(self, context: &AdmittedContext) -> Result<T, ProblemResponse> {
         match (self.held_members, context.redefined_member_expansion()) {
             (HeldMembers::ReadByProcessor, Some(expansion)) => self.read_with_held_members(context.terms(), expansion).await,
@@ -144,6 +158,7 @@ impl<T: Send + 'static> SubmittedBody<T> {
             text,
             uri,
             blocking_decode,
+            decode_bounds: _,
             held_members: _,
             read,
         } = self;
@@ -163,6 +178,7 @@ impl<T: Send + 'static> SubmittedBody<T> {
             text,
             uri,
             blocking_decode,
+            decode_bounds,
             held_members: _,
             read,
         } = self;
@@ -173,6 +189,7 @@ impl<T: Send + 'static> SubmittedBody<T> {
             uri,
             terms: Arc::clone(terms),
             expansion: expansion.clone(), // clone: the reading may move to the blocking pool, which takes what it reads by value
+            values: decode_bounds.map(|bounds| bounds.bounds().entity_values()),
             read,
         };
         let policy = blocking_decode.as_ref();
@@ -198,6 +215,10 @@ struct HeldMemberBody<T> {
     terms: Arc<ContextTerms>,
     /// The processor the members are read by, under the same context.
     expansion: RedefinedMemberExpansion,
+    /// The most JSON values the members read may hold together: the
+    /// request's entity value limit, or `None` where the stack published no
+    /// bounds and the members are bounded by their bytes alone.
+    values: Option<JsonValueLimit>,
     /// How the body is read from its text.
     read: BodyReading<T>,
 }
@@ -230,7 +251,7 @@ impl<T> HeldMemberBody<T> {
     /// with no reading refuses it.
     async fn read_found(self, found: Vec<HeldMember>) -> Result<T, ProblemResponse> {
         let aliases = self.terms.reading().aliases();
-        let (holding, mut refusals) = HeldMemberReadings::read(found, self.text.len(), aliases, &self.expansion)
+        let (holding, mut refusals) = HeldMemberReadings::read(found, self.text.len(), self.values, aliases, &self.expansion)
             .await
             .map_err(|error| self.undecodable(error))?
             .into_parts();
@@ -242,10 +263,18 @@ impl<T> HeldMemberBody<T> {
     }
 
     /// The refusal of the body for `member`, which its decoding met with no
-    /// reading: `refusal`, the processor's, as `BadRequestData`.
+    /// reading: `refusal` as `RequestEntityTooLarge` for a member left unread
+    /// past the value limit (clause 6.3.2), and as `BadRequestData` otherwise.
     fn refused(&self, member: &HeldMember, refusal: Option<HeldMemberRefusal>) -> ProblemResponse {
         let report = match refusal {
-            Some(refusal) => ClassifiedReport::public(NgsiLdErrorType::BadRequestData, refusal.to_string()),
+            Some(refusal @ HeldMemberRefusal::OverValues { .. }) => ClassifiedReport::public(NgsiLdErrorType::RequestEntityTooLarge, refusal.to_string()),
+            Some(
+                refusal @ (HeldMemberRefusal::Unexpandable { .. }
+                | HeldMemberRefusal::Unshaped { .. }
+                | HeldMemberRefusal::Unheld { .. }
+                | HeldMemberRefusal::Unwritable { .. }
+                | HeldMemberRefusal::OverRead { .. }),
+            ) => ClassifiedReport::public(NgsiLdErrorType::BadRequestData, refusal.to_string()),
             None => ClassifiedReport::internal(
                 &UnfoundHeldMember {
                     member: member.term().clone(), // clone: the failure outlives the borrowed member
@@ -302,18 +331,30 @@ mod tests {
 
     /// A body read as the number it holds.
     fn decodable() -> SubmittedBody<u8> {
-        SubmittedBody::new(Bytes::from_static(b"7"), uri(), None, HeldMembers::ReadByProcessor, |text, _reading, _uri| {
-            Ok(str::from_utf8(text).ok().and_then(|digits| digits.parse().ok()).unwrap_or_default())
-        })
+        SubmittedBody::new(
+            Bytes::from_static(b"7"),
+            uri(),
+            None,
+            None,
+            HeldMembers::ReadByProcessor,
+            |text, _reading, _uri| Ok(str::from_utf8(text).ok().and_then(|digits| digits.parse().ok()).unwrap_or_default()),
+        )
     }
 
     fn refused() -> SubmittedBody<u8> {
-        SubmittedBody::new(Bytes::from_static(b"x"), uri(), None, HeldMembers::ReadByProcessor, |_text, _reading, uri| {
-            Err(ProblemResponse::classified(
-                ClassifiedReport::public(NgsiLdErrorType::BadRequestData, "undecodable"),
-                uri.clone(),
-            ))
-        })
+        SubmittedBody::new(
+            Bytes::from_static(b"x"),
+            uri(),
+            None,
+            None,
+            HeldMembers::ReadByProcessor,
+            |_text, _reading, uri| {
+                Err(ProblemResponse::classified(
+                    ClassifiedReport::public(NgsiLdErrorType::BadRequestData, "undecodable"),
+                    uri.clone(),
+                ))
+            },
+        )
     }
 
     /// A body read as the core term the name it holds stands for.
@@ -321,6 +362,7 @@ mod tests {
         SubmittedBody::new(
             Bytes::from_static(name.as_bytes()),
             uri(),
+            None,
             None,
             HeldMembers::ReadByProcessor,
             |text, reading, _uri| {
