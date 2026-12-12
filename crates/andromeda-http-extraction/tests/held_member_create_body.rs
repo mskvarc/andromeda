@@ -1,12 +1,14 @@
 //! A create body holding millions of numbers under a term that redefines
-//! `hasValue` costs the broker a bounded amount of memory on its way to the
+//! `hasValue`, or in an attribute held under a term that redefines
+//! `location`, costs the broker a bounded amount of memory on its way to the
 //! entity value limit's refusal (clause 6.3.2).
 //!
 //! The body takes the route a create takes: the extractor admits its text, the
 //! user `@context` is admitted, the body is decoded under it, and the bounded
 //! expansion counts the entity before the JSON-LD processor would expand it.
 //! An entity holds a member under a redefining term as written, so nothing
-//! expands the numbers before the count refuses them.
+//! expands the numbers before the count refuses them; a held `location` is
+//! read as the attribute it stands for and counted with the rest.
 //!
 //! The measurement counts the allocations of the calling thread alone, so the
 //! other tests of the binary do not disturb it; the route runs on a
@@ -52,28 +54,54 @@ const fn entity_limit() -> JsonValueLimit {
     JsonValueLimit::new(NonZeroUsize::new(ENTITY_VALUES).expect("a positive limit"))
 }
 
-/// An `application/ld+json` create body defining `held` for `hasValue` with a
-/// `@list` container, and one Property `v` holding [`NUMBERS`] numbers under
-/// it.
-fn held_body() -> Bytes {
-    let mut body = String::with_capacity(NUMBERS * 8 + 192);
-    body.push_str(r#"{"@context":[{"held":{"@id":"https://uri.etsi.org/ngsi-ld/hasValue","@container":"@list"}}],"#);
-    body.push_str(r#""id":"urn:ngsi-ld:Big:1","type":"Big","v":{"type":"Property","held":["#);
+/// An `application/ld+json` create body: `head`, then [`NUMBERS`] numbers,
+/// then `tail`.
+fn numbers_body(head: &str, tail: &str) -> Bytes {
+    let mut body = String::with_capacity(NUMBERS * 8 + 256);
+    body.push_str(head);
     for number in 0..NUMBERS {
         if number > 0 {
             body.push(',');
         }
         write!(body, "{number}").expect("a number is written");
     }
-    body.push_str("]}}");
+    body.push_str(tail);
     Bytes::from(body)
+}
+
+/// A create body defining `held` for `hasValue` with a `@list` container,
+/// and one Property `v` holding [`NUMBERS`] numbers under it.
+fn held_body() -> Bytes {
+    numbers_body(
+        r#"{"@context":[{"held":{"@id":"https://uri.etsi.org/ngsi-ld/hasValue","@container":"@list"}}],"id":"urn:ngsi-ld:Big:1","type":"Big","v":{"type":"Property","held":["#,
+        "]}}",
+    )
+}
+
+/// A create body defining `loc` for `location` typed `@id`, and the location
+/// under it, whose sub-attribute `note` holds [`NUMBERS`] numbers.
+fn held_location_body() -> Bytes {
+    numbers_body(
+        r#"{"@context":[{"loc":{"@id":"https://uri.etsi.org/ngsi-ld/location","@type":"@id"}}],"id":"urn:ngsi-ld:Big:1","type":"Big","loc":{"type":"GeoProperty","value":{"type":"Point","coordinates":[0,0]},"note":{"type":"Property","value":["#,
+        "]}}}",
+    )
 }
 
 #[test]
 fn a_create_holding_millions_of_numbers_under_a_term_redefining_has_value_is_refused_before_the_processor_reads_them() {
+    assert_refused_within_budget("held create", held_body());
+}
+
+#[test]
+fn a_create_whose_location_held_under_a_redefining_term_holds_millions_of_numbers_is_refused_before_the_processor_reads_them() {
+    assert_refused_within_budget("held location create", held_location_body());
+}
+
+/// Assert that the create `body` is refused by the entity value limit, its
+/// route peaking within [`PEAK_BUDGET`].
+fn assert_refused_within_budget(name: &str, body: Bytes) {
     let runtime = Builder::new_current_thread().enable_all().build().expect("the runtime builds");
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
-    let body = held_body();
     let mut request = Request::builder()
         .uri("/ngsi-ld/v1/entities")
         .header(CONTENT_TYPE, "application/ld+json")
@@ -92,12 +120,9 @@ fn a_create_holding_millions_of_numbers_under_a_term_redefining_has_value_is_ref
     let measured = allocation_counter::measure(|| {
         expanded = Some(runtime.block_on(async {
             let Ok(extracted) = extraction.oneshot(request).await;
-            let JsonLd { body, context } = extracted.unwrap_or_else(|rejection| panic!("the body is admitted, got {rejection:?}"));
+            let JsonLd { body, context } = extracted.expect("the body is admitted");
             let context = admit_user_context(&engine, context).await.expect("the inline context is admitted");
-            let entity = body
-                .admitted(&context)
-                .await
-                .unwrap_or_else(|refusal| panic!("the body decodes, got {refusal:?}"));
+            let entity = body.admitted(&context).await.expect("the body decodes");
             let expansion = EntityExpansion::prepare(&engine, &context)
                 .await
                 .expect("the context processes")
@@ -109,12 +134,12 @@ fn a_create_holding_millions_of_numbers_under_a_term_redefining_has_value_is_ref
     let expanded = expanded.expect("the route ran");
     assert!(
         matches!(&expanded, Err(ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit })) if *limit == entity_limit()),
-        "the entity value limit refuses the body, got {expanded:?}"
+        "the entity value limit refuses the {name}, got {expanded:?}"
     );
-    println!("refusing the held create peaked at {} bytes", measured.bytes_max);
+    println!("refusing the {name} peaked at {} bytes", measured.bytes_max);
     assert!(
         measured.bytes_max < PEAK_BUDGET,
-        "refusing the held create peaked at {} bytes, over the {PEAK_BUDGET} byte budget",
+        "refusing the {name} peaked at {} bytes, over the {PEAK_BUDGET} byte budget",
         measured.bytes_max
     );
 }
