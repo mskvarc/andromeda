@@ -468,22 +468,28 @@ mod tests {
     }
 
     /// JSON-LD 1.1 section 4.1.10 merges an imported context into the
-    /// definition importing it, `@base` included, and the processor applies
-    /// that base; the processed context still holds none.
+    /// definition importing it, `@base` included; the document the processor
+    /// imports carries none, so an absolute, relative or `null` one leaves no
+    /// base IRI and the context processes whatever the value.
     #[tokio::test]
     async fn a_base_an_inline_definition_imports_leaves_no_base_iri() {
-        let engine = engine_preloading(&[(
-            "https://example.org/based.jsonld".to_owned(),
-            json!({ "@context": { "@base": BASE, "speed": "https://example.org/speed" } }),
-        )]);
-        let spec = ContextSpec::from_body(literal(&json!({ "@import": "https://example.org/based.jsonld" })));
+        let documents = [("absolute", json!(BASE)), ("relative", json!("things/")), ("null", json!(null))].map(|(name, base)| {
+            (
+                format!("https://example.org/{name}.jsonld"),
+                json!({ "@context": { "@base": base, "speed": "https://example.org/speed" } }),
+            )
+        });
+        let engine = engine_preloading(&documents);
+        for (url, _) in &documents {
+            let spec = ContextSpec::from_body(literal(&json!({ "@import": url })));
 
-        let expansion = engine.expansion_context(&spec).await.expect("the context processes");
-        let compaction = engine.compactor(&spec).processed_context().await.expect("the context processes");
+            let expansion = engine.expansion_context(&spec).await.expect("the context processes");
+            let compaction = engine.compactor(&spec).processed_context().await.expect("the context processes");
 
-        assert!(expansion.active().base_iri().is_none());
-        assert!(compaction.active_context().base_iri().is_none());
-        pretty_assertions::assert_eq!(key_iri(expansion.active(), "speed"), "https://example.org/speed");
+            assert!(expansion.active().base_iri().is_none(), "{url}");
+            assert!(compaction.active_context().base_iri().is_none(), "{url}");
+            pretty_assertions::assert_eq!(key_iri(expansion.active(), "speed"), "https://example.org/speed", "{url}");
+        }
     }
 
     /// The property-scoped contexts kept beside the active context hold no

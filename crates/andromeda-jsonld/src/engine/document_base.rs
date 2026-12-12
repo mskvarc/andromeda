@@ -12,13 +12,14 @@
 //! reference (JSON-LD 1.1 section 4.1.3).
 //!
 //! This module owns both halves of the rule. [`is_removable_base`] decides
-//! which `@base` member is left out of a context written in place, wherever
-//! the entries of a `@context` value are read: the value a document is
-//! processed under, a context document checked before it is used or stored,
-//! and the context a forwarded request carries inline. [`without_base_iri`]
-//! clears the active context every document is expanded and compacted under
-//! once it is processed, which also clears a base an inline definition's
-//! `@import` brought in.
+//! which `@base` member is left out, wherever the entries of a `@context`
+//! value are read: the value a document is processed under, a context document
+//! checked before it is used or stored, a context document as the processor
+//! reads it, so that an `@import` merges no base into the definition importing
+//! it, and the context a forwarded request carries inline.
+//! [`without_base_iri`] clears the active context every document is expanded
+//! and compacted under once it is processed, and each property-scoped context
+//! processed on top of it, whose own `@base` the processing applies.
 
 use andromeda_json_literal::piece::{JsonKind, JsonPiece};
 use iri_rs::{IriBuf, IriRef};

@@ -23,17 +23,15 @@
 //! value stays and is refused as the context syntax it violates.
 
 use crate::{
-    context_subtree::local_context_document,
-    context_value::written_without_base,
     engine::{
+        context_document::document_without_base,
         context_fault_reading::{extraction_failure, processing_fault},
         expansion_context::processing_options,
         processing_warning::LoggedWarnings,
     },
     loader::error::InvalidContextDocument,
 };
-use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
-use andromeda_ngsi_ld_vocabulary::keyword;
+use andromeda_json_literal::JsonLiteral;
 use jsonld::{
     Context as ActiveContext,
     ExtractContext,
@@ -41,7 +39,7 @@ use jsonld::{
     context_processing::{Process, algorithm::requires_loader},
 };
 use rdfx::vocabulary::no_vocabulary_mut;
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 
 /// Check that `document`, a JSON object with a top-level `@context` member,
 /// holds a valid JSON-LD context.
@@ -54,7 +52,7 @@ use std::{borrow::Cow, sync::Arc};
 /// document.
 pub async fn check_context_document(document: &JsonLiteral) -> Result<(), InvalidContextDocument> {
     let not_json = |error| InvalidContextDocument::NotJson(Arc::new(error));
-    let document = without_base(document).map_err(not_json)?;
+    let document = document_without_base(document).map_err(not_json)?;
     let value = document.to_processor_json().map_err(not_json)?;
     let context = value.into_ld_context().map_err(|error| extraction_failure(&error))?;
     if requires_loader(&context) {
@@ -72,16 +70,6 @@ pub async fn check_context_document(document: &JsonLiteral) -> Result<(), Invali
         .await
         .map(|_| ())
         .map_err(|error| InvalidContextDocument::InvalidContext(processing_fault(&error)))
-}
-
-/// `document` with its `@context` written without the `@base` members an
-/// NGSI-LD document gives no effect, or `document` itself when it carries none.
-fn without_base(document: &JsonLiteral) -> Result<Cow<'_, JsonLiteral>, JsonLiteralError> {
-    let Some(written) = document.piece().member(keyword::CONTEXT).and_then(written_without_base) else {
-        return Ok(Cow::Borrowed(document));
-    };
-    let context = JsonLiteral::admit(&written)?;
-    local_context_document(context.piece()).map(Cow::Owned)
 }
 
 #[cfg(test)]
