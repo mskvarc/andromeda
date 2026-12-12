@@ -106,6 +106,7 @@ pub mod header_matcher;
 pub mod health_check;
 pub mod held_attribute_member;
 pub mod held_connection;
+pub mod held_geometry;
 pub mod held_retrieval;
 pub mod held_series;
 pub mod host_name;

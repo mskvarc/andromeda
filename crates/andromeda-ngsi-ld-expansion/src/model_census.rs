@@ -38,6 +38,7 @@ use crate::{
     written_member::{WrittenMember, WrittenMemberRef},
 };
 use andromeda_jsonld::engine::expansion_context::ExpansionContext;
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
 use andromeda_ngsi_ld_model::{
     attribute::{
@@ -67,16 +68,20 @@ pub(crate) struct ModelCensus<'c> {
     /// The terms of the request context a member held as written is read
     /// through.
     reading: ContextReading<'c>,
+    /// The most positions a geometry held as written may hold; `None` holds
+    /// it to nothing.
+    positions: Option<GeometryPositionLimit>,
 }
 
 impl<'c> ModelCensus<'c> {
     /// A census of nothing yet, under `limit`, of a write read under
-    /// `context`.
-    pub(crate) fn new(limit: JsonValueLimit, context: &'c ExpansionContext) -> ModelCensus<'c> {
+    /// `context`, a geometry held as written held to `positions`.
+    pub(crate) fn new(limit: JsonValueLimit, positions: Option<GeometryPositionLimit>, context: &'c ExpansionContext) -> ModelCensus<'c> {
         ModelCensus {
             tally: ValueTally::new(limit),
             root: TermScope::root(context).ok(),
             reading: context.reading(),
+            positions,
         }
     }
 
@@ -202,7 +207,7 @@ impl<'c> ModelCensus<'c> {
             Attribute::GeoProperty(_) | Attribute::JsonProperty(_) => Ok(()),
         }?;
         let scope = instance_scope(parent, name);
-        self.held(scope.as_ref(), instance.attribute_type(), &instance.common().redefined)?;
+        self.held(scope.as_ref(), name, instance.attribute_type(), &instance.common().redefined)?;
         self.sub_attributes(scope.as_ref(), instance.common())
     }
 
@@ -233,7 +238,7 @@ impl<'c> ModelCensus<'c> {
             Some(Patched::Null) | None => Ok(()),
         }?;
         let scope = instance_scope(parent, name);
-        self.held(scope.as_ref(), instance.family.unwrap_or(AttributeType::Property), &instance.redefined)?;
+        self.held(scope.as_ref(), name, instance.family.unwrap_or(AttributeType::Property), &instance.redefined)?;
         instance
             .sub_attributes
             .iter()

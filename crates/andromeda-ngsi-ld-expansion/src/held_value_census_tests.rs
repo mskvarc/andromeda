@@ -15,6 +15,7 @@ use crate::{
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
     attribute::{
@@ -25,7 +26,9 @@ use andromeda_ngsi_ld_model::{
     entity::{Entity, EntityPatch},
     request_body::RequestBody,
 };
+use andromeda_ngsi_ld_representation::payload_budget::{GeometryOwner, PayloadBudgetExceeded};
 use sonic_rs::{JsonValueMutTrait, Value, json};
+use std::num::NonZeroUsize;
 
 /// The IRI of the core term `value`.
 const HAS_VALUE: &str = "https://uri.etsi.org/ngsi-ld/hasValue";
@@ -120,10 +123,10 @@ async fn assert_counts(context: &Value, attribute: &Value, values: usize) {
 /// Assert that the census counts `entity`, read under `expansion`, at `values`
 /// values: admitted at them and refused at one fewer.
 fn assert_census_counts(expansion: &EntityExpansion<'_>, entity: &Entity<AttributeValue>, values: usize) {
-    ModelCensus::new(limit(values), expansion.context())
+    ModelCensus::new(limit(values), None, expansion.context())
         .entity(entity)
         .expect("the write is within the limit");
-    assert_refused(ModelCensus::new(limit(values - 1), expansion.context()).entity(entity), values - 1);
+    assert_refused(ModelCensus::new(limit(values - 1), None, expansion.context()).entity(entity), values - 1);
 }
 
 /// The list object the `@list` container wraps the numbers in, and the twenty
@@ -343,7 +346,7 @@ const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
 
 /// The fewest values, up to 100, at which `census` admits a write.
 fn admitted_at(census: impl Fn(&ModelCensus<'_>) -> Result<(), ExpansionError>, expansion: &EntityExpansion<'_>) -> Option<usize> {
-    (1..=100).find(|&values| census(&ModelCensus::new(limit(values), expansion.context())).is_ok())
+    (1..=100).find(|&values| census(&ModelCensus::new(limit(values), None, expansion.context())).is_ok())
 }
 
 /// A `location` held at the top of an entity under a term typed `@id` is read
@@ -369,4 +372,39 @@ async fn a_location_held_under_a_redefining_term_counts_as_the_attribute_it_stan
     assert!(!entity.redefined.is_empty() && !patch.redefined.is_empty(), "the location is held as written");
     pretty_assertions::assert_eq!(admitted_at(|census| census.entity(&entity), &held), Some(counted));
     pretty_assertions::assert_eq!(admitted_at(|census| census.entity_patch(&patch), &held), Some(counted));
+}
+
+/// A census whose geometries held as written may hold `positions` positions.
+fn geometry_census<'x>(expansion: &'x EntityExpansion<'_>, positions: usize) -> ModelCensus<'x> {
+    let positions = GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit"));
+    ModelCensus::new(limit(1_000), Some(positions), expansion.context())
+}
+
+/// A geometry held under a term for `hasValue` typed `@id` is held to the
+/// position limit from its text: a `MultiPoint` of eleven positions, and a
+/// collection of two of five and six positions, pass a limit of ten and
+/// are refused naming the limit and the attribute, and meet a limit of
+/// eleven; the census without a position limit holds them to nothing.
+#[tokio::test]
+async fn a_geometry_held_under_a_redefining_term_is_held_to_the_position_limit_from_its_text() {
+    let engine = engine();
+    let expansion = prepared(&engine, &json!({"g": {"@id": HAS_VALUE, "@type": "@id"}})).await;
+    let points = |count: usize| json!({"type": "MultiPoint", "coordinates": (0..count).map(|index| [index, 0]).collect::<Vec<_>>()});
+    let collection = json!({"type": "GeometryCollection", "geometries": [points(5), points(6)]});
+    for geometry in [points(11), collection] {
+        let entity = held_entity(&expansion, &json!({"type": "GeoProperty", "g": geometry}));
+        geometry_census(&expansion, 11).entity(&entity).expect("eleven positions within eleven");
+        ModelCensus::new(limit(1_000), None, expansion.context())
+            .entity(&entity)
+            .expect("no position limit");
+        let refused = geometry_census(&expansion, 10).entity(&entity);
+        assert!(
+            matches!(
+                &refused,
+                Err(ExpansionError::PayloadBudget(PayloadBudgetExceeded::GeometryPositions { owner: GeometryOwner::Attribute(name), limit }))
+                    if name.as_str() == "a" && limit.get() == 10
+            ),
+            "{geometry}: {refused:?}"
+        );
+    }
 }

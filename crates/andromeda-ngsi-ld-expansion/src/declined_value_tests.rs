@@ -236,10 +236,14 @@ async fn a_declined_attribute_fragment_counts_its_values() {
 async fn the_scope_of_a_fragment_counts_each_path_and_its_deletion_once() {
     let context = engine().expansion_context(&ContextSpec::core_only()).await.expect("the core context processes");
     let scopes: EntityPatch<MergeMember> = sonic_rs::from_value(&json!({"scope": ["/a", "/b", "/c"]})).expect("a typed fragment");
-    ModelCensus::new(limit(3), &context).entity_patch(&scopes).expect("three scopes within three");
-    assert_refused(ModelCensus::new(limit(2), &context).entity_patch(&scopes), 2);
+    ModelCensus::new(limit(3), None, &context)
+        .entity_patch(&scopes)
+        .expect("three scopes within three");
+    assert_refused(ModelCensus::new(limit(2), None, &context).entity_patch(&scopes), 2);
     let deleted: EntityPatch<MergeMember> = sonic_rs::from_value(&json!({"scope": "urn:ngsi-ld:null"})).expect("a typed fragment");
-    ModelCensus::new(limit(1), &context).entity_patch(&deleted).expect("a deletion counts once");
+    ModelCensus::new(limit(1), None, &context)
+        .entity_patch(&deleted)
+        .expect("a deletion counts once");
 }
 
 /// The walk counts the value object and the one JSON literal a term typed

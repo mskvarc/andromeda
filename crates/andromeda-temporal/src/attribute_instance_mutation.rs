@@ -98,7 +98,8 @@ impl TemporalService {
         // naming another Attribute is refused only once the target is known.
         let expansion = EntityExpansion::prepare(&self.engine, context)
             .await?
-            .bounded_by(self.limits.payload_budget.json_values);
+            .bounded_by(self.limits.payload_budget.json_values)
+            .holding_geometries_to(self.limits.payload_budget.geometry_positions);
         let (patch, _reified_scope) = fragment.into_fragment();
         let document = expand_fragment(&expansion, &patch, self.limits.payload_budget.geometry_positions).await?;
         let replacement = fragment_instance(document, &attr_iri)?;

@@ -1,7 +1,8 @@
 //! A create body holding millions of numbers under a term that redefines
 //! `hasValue` or `unitCode`, or in an attribute held under a term that
-//! redefines `location`, costs the broker a bounded amount of memory on its way to the
-//! entity value limit's refusal (clause 6.3.2).
+//! redefines `location`, or a geometry of over a million positions held under
+//! a term that redefines `hasValue`, costs the broker a bounded amount of memory on its way to the
+//! refusal of the entity value or the position limit (clause 6.3.2).
 //!
 //! The body takes the route a create takes: the extractor admits its text, the
 //! user `@context` is admitted, the body is decoded under it, and the bounded
@@ -24,7 +25,7 @@ use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, error::Expa
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_model::entity::Entity;
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
+use andromeda_ngsi_ld_representation::payload_budget::{GeometryOwner, PayloadBudgetExceeded};
 use axum::{
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, FromRequest},
@@ -98,22 +99,60 @@ fn held_unit_code_body() -> Bytes {
 
 #[test]
 fn a_create_holding_millions_of_numbers_under_a_term_redefining_has_value_is_refused_before_the_processor_reads_them() {
-    assert_refused_within_budget("held create", held_body());
+    assert_refused_within_budget("held create", held_body(), &values_refusal());
 }
 
 #[test]
 fn a_create_whose_location_held_under_a_redefining_term_holds_millions_of_numbers_is_refused_before_the_processor_reads_them() {
-    assert_refused_within_budget("held location create", held_location_body());
+    assert_refused_within_budget("held location create", held_location_body(), &values_refusal());
 }
 
 #[test]
 fn a_create_holding_millions_of_unit_codes_under_a_list_term_is_refused_before_the_processor_reads_them() {
-    assert_refused_within_budget("held unit code create", held_unit_code_body());
+    assert_refused_within_budget("held unit code create", held_unit_code_body(), &values_refusal());
 }
 
-/// Assert that the create `body` is refused by the entity value limit, its
-/// route peaking within [`PEAK_BUDGET`].
-fn assert_refused_within_budget(name: &str, body: Bytes) {
+/// The positions the held geometry holds: past the default position limit.
+const POSITIONS: usize = 1_200_000;
+
+/// The default position limit.
+const fn position_limit() -> GeometryPositionLimit {
+    GeometryPositionLimit::new(NonZeroUsize::new(1_000_000).expect("a positive limit"))
+}
+
+/// A create body defining `g` for `hasValue` typed `@id`, and the
+/// `GeoProperty` `zone` holding a `MultiPoint` of [`POSITIONS`] positions
+/// under it.
+fn held_geometry_body() -> Bytes {
+    let mut body = String::with_capacity(POSITIONS * 12 + 256);
+    body.push_str(r#"{"@context":[{"g":{"@id":"https://uri.etsi.org/ngsi-ld/hasValue","@type":"@id"}}],"id":"urn:ngsi-ld:Big:1","type":"Big","zone":{"type":"GeoProperty","g":{"type":"MultiPoint","coordinates":["#);
+    for position in 0..POSITIONS {
+        if position > 0 {
+            body.push(',');
+        }
+        write!(body, "[{},0]", position % 180).expect("a position is written");
+    }
+    body.push_str("]}}}");
+    Bytes::from(body)
+}
+
+#[test]
+fn a_create_holding_a_geometry_past_the_position_limit_under_a_term_redefining_has_value_is_refused_before_the_processor_reads_it() {
+    let refusal = PayloadBudgetExceeded::GeometryPositions {
+        owner: GeometryOwner::Attribute("zone".parse().expect("an attribute name")),
+        limit: position_limit(),
+    };
+    assert_refused_within_budget("held geometry create", held_geometry_body(), &refusal);
+}
+
+/// The entity value limit's refusal.
+const fn values_refusal() -> PayloadBudgetExceeded {
+    PayloadBudgetExceeded::EntityJsonValues { limit: entity_limit() }
+}
+
+/// Assert that the create `body` is refused with `refusal`, its route peaking
+/// within [`PEAK_BUDGET`].
+fn assert_refused_within_budget(name: &str, body: Bytes, refusal: &PayloadBudgetExceeded) {
     let runtime = Builder::new_current_thread().enable_all().build().expect("the runtime builds");
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
     let mut request = Request::builder()
@@ -122,10 +161,7 @@ fn assert_refused_within_budget(name: &str, body: Bytes) {
         .header(CONTENT_LENGTH, body.len())
         .body(Body::from(body))
         .expect("the request builds");
-    request.extensions_mut().insert(RequestDecodeBounds::new(
-        GeometryPositionLimit::new(NonZeroUsize::new(1_000_000).expect("a positive limit")),
-        entity_limit(),
-    ));
+    request.extensions_mut().insert(RequestDecodeBounds::new(position_limit(), entity_limit()));
     let extraction = DefaultBodyLimit::disable().layer(service_fn(|request: Request<Body>| async move {
         Ok::<_, Infallible>(JsonLd::<Entity>::from_request(request, &()).await)
     }));
@@ -140,15 +176,16 @@ fn assert_refused_within_budget(name: &str, body: Bytes) {
             let expansion = EntityExpansion::prepare(&engine, &context)
                 .await
                 .expect("the context processes")
-                .bounded_by(entity_limit());
+                .bounded_by(entity_limit())
+                .holding_geometries_to(position_limit());
             expansion.entity(&entity, Normalization::Entity).await.map(|_document| ())
         }));
     });
 
     let expanded = expanded.expect("the route ran");
     assert!(
-        matches!(&expanded, Err(ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit })) if *limit == entity_limit()),
-        "the entity value limit refuses the {name}, got {expanded:?}"
+        matches!(&expanded, Err(ExpansionError::PayloadBudget(refused)) if refused == refusal),
+        "{refusal} refuses the {name}, got {expanded:?}"
     );
     println!("refusing the {name} peaked at {} bytes", measured.bytes_max);
     assert!(
