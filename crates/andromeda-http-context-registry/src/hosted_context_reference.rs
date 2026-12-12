@@ -205,11 +205,10 @@ mod tests {
     }
 
     /// No URL the broker mints for a stored `@context` carries a query, so a
-    /// reference with any query, the former tenant parameter included, is not
-    /// one of the broker's own.
+    /// reference with any query is not one of the broker's own.
     #[test]
     fn a_reference_with_any_query_is_not_ours() {
-        for query in ["?andromedaTenant=acme", "?x=1", "?details=true", "?"] {
+        for query in ["?x=1", "?details=true", "?"] {
             for origin in ["", "http://127.0.0.1:1056"] {
                 let reference = format!("{origin}/ngsi-ld/v1/jsonldContexts/{ID}{query}");
                 pretty_assertions::assert_eq!(parsed(&reference, None), None, "{reference}");
@@ -251,7 +250,7 @@ mod tests {
             pretty_assertions::assert_eq!(recognizer.recognize(&reference(&text)), own, "{text}");
         }
         pretty_assertions::assert_eq!(
-            recognizer.recognize(&reference(&format!("/ngsi-ld/v1/jsonldContexts/{ID}?andromedaTenant=acme"))),
+            recognizer.recognize(&reference(&format!("/ngsi-ld/v1/jsonldContexts/{ID}?details=true"))),
             HostedReference::Unrelated
         );
         pretty_assertions::assert_eq!(

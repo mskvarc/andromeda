@@ -3,14 +3,11 @@
 //! A problem detail names the request it refuses in its `instance` member, "a
 //! URI reference that identifies the specific occurrence of the problem" (IETF
 //! RFC 7807 section 3.1, the object ETSI GS CIM 009 v1.9.1 clause 5.5.3 makes
-//! every NGSI-LD error body). The
-//! broker mounts each API family under a nested router, and nesting strips the
-//! mount prefix from the URI its routes and extractors see: inside
-//! `/ngsi-ld/v1` a query for entities reads `/entities`, which resolves
-//! against the broker to a resource that does not exist. The outermost router
-//! records the URI the client sent as an [`OriginalUri`] extension before any
-//! nesting rewrites it, and every `instance` an extractor reports is read from
-//! there.
+//! every NGSI-LD error body). That reference is the target the client sent,
+//! API root prefix and query included. The outermost router records it as an
+//! [`OriginalUri`] extension before routing, and every `instance` an extractor
+//! reports is read from there, so it stays whole even under a router that
+//! strips a mount prefix from the URI its routes see.
 
 use axum::{
     extract::{OriginalUri, Request},
@@ -20,7 +17,7 @@ use axum::{
 /// The URI the client addressed, read off a request's parts.
 ///
 /// Falls back to the routed URI only for a request that never passed through a
-/// router, such as a unit test driving an extractor directly, where no nesting
+/// router, such as a unit test driving an extractor directly, where nothing
 /// can have rewritten it.
 #[must_use]
 pub fn addressed_uri(parts: &Parts) -> Uri {

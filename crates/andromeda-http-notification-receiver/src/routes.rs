@@ -4,6 +4,7 @@ use crate::{
     handler,
     state::{NotificationReceiverResolver, NotificationReceiverState},
 };
+use andromeda_http_extraction::andromeda_path;
 use axum::{Router, routing::post};
 use std::sync::Arc;
 
@@ -17,7 +18,7 @@ impl NotificationReceiverRoutes {
     /// Construct `POST /notifications` over a resolver.
     pub fn new(resolver: Arc<dyn NotificationReceiverResolver>) -> NotificationReceiverRoutes {
         let router = Router::new()
-            .route("/notifications", post(handler::receive))
+            .route(andromeda_path!("/notifications"), post(handler::receive))
             .with_state(NotificationReceiverState { resolver });
         NotificationReceiverRoutes { router }
     }
@@ -77,7 +78,7 @@ mod tests {
         let response = NotificationReceiverRoutes::new(Arc::new(FailingTenantResolver))
             .into_router()
             .oneshot(
-                Request::post("/notifications")
+                Request::post("/ngsi-ld/andromeda/v1/notifications")
                     .header("content-type", "application/json")
                     .header("content-length", body.len())
                     .body(Body::from(body))?,
@@ -100,7 +101,7 @@ mod tests {
         let response = NotificationReceiverRoutes::new(Arc::new(UnknownResolver))
             .into_router()
             .oneshot(
-                Request::post("/notifications")
+                Request::post("/ngsi-ld/andromeda/v1/notifications")
                     .header("content-type", "application/json")
                     .header("content-length", body.len())
                     .header("NGSILD-Tenant", "peer")
@@ -119,7 +120,7 @@ mod tests {
         let response = NotificationReceiverRoutes::new(Arc::new(UnknownResolver))
             .into_router()
             .oneshot(
-                Request::post("/notifications")
+                Request::post("/ngsi-ld/andromeda/v1/notifications")
                     .header("content-type", "application/json")
                     .header("content-length", body.len())
                     .body(Body::from(body))?,
@@ -138,7 +139,7 @@ mod tests {
         let response = NotificationReceiverRoutes::new(Arc::new(UnknownResolver))
             .into_router()
             .oneshot(
-                Request::post("/notifications")
+                Request::post("/ngsi-ld/andromeda/v1/notifications")
                     .header("content-type", "application/json")
                     .header("content-length", body.len())
                     .body(Body::from(body))?,

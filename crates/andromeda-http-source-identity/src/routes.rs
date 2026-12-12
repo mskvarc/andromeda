@@ -1,7 +1,7 @@
 //! Typed, state-complete source-identity route inventory.
 
 use crate::{handler, state::SourceIdentityState};
-use andromeda_http_extraction::snapshot_scope_guard::SnapshotScopeGuard;
+use andromeda_http_extraction::{ngsi_ld_path, snapshot_scope_guard::SnapshotScopeGuard};
 use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use axum::{Router, routing::get};
 
@@ -16,10 +16,11 @@ impl SourceIdentityRoutes {
     /// is a Distributed API operation, which takes no Snapshot
     /// (clause 5.5.15), so the route refuses one.
     pub fn new(state: SourceIdentityState) -> SourceIdentityRoutes {
-        let router = Router::new().route("/sourceIdentity", get(handler::get)).with_state(state);
-        SourceIdentityRoutes {
-            router: Router::new().nest("/info", router).layer(RequestGuardLayer::new(SnapshotScopeGuard)),
-        }
+        let router = Router::new()
+            .route(ngsi_ld_path!("/info/sourceIdentity"), get(handler::get))
+            .with_state(state)
+            .layer(RequestGuardLayer::new(SnapshotScopeGuard));
+        SourceIdentityRoutes { router }
     }
 
     /// Consume the state-complete route fragment.
@@ -206,7 +207,7 @@ mod tests {
 
     /// The identity document the fragment answers `tenant` with.
     async fn identity_for(tenant: Option<&str>) -> Result<(StatusCode, Value), Box<dyn Error + Send + Sync>> {
-        let mut request = Request::get("/info/sourceIdentity").header("host", "broker.example");
+        let mut request = Request::get("/ngsi-ld/v1/info/sourceIdentity").header("host", "broker.example");
         if let Some(tenant) = tenant {
             request = request.header("NGSILD-Tenant", tenant);
         }
@@ -249,7 +250,7 @@ mod tests {
     #[tokio::test]
     async fn an_undefined_parameter_is_invalid_request() -> Result<(), Box<dyn Error + Send + Sync>> {
         let response = answer(
-            Request::get("/info/sourceIdentity?bogus=x")
+            Request::get("/ngsi-ld/v1/info/sourceIdentity?bogus=x")
                 .header("host", "broker.example")
                 .body(Body::empty())?,
         )
@@ -271,7 +272,7 @@ mod tests {
         let json = routes(Arc::clone(&store))?
             .into_router()
             .oneshot(
-                Request::get("/info/sourceIdentity")
+                Request::get("/ngsi-ld/v1/info/sourceIdentity")
                     .header("host", "broker.example")
                     .header("accept", "application/json")
                     .body(Body::empty())?,
@@ -288,7 +289,7 @@ mod tests {
         let json_ld = routes(Arc::clone(&store))?
             .into_router()
             .oneshot(
-                Request::get("/info/sourceIdentity")
+                Request::get("/ngsi-ld/v1/info/sourceIdentity")
                     .header("host", "broker.example")
                     .header("accept", "application/ld+json")
                     .body(Body::empty())?,
@@ -307,7 +308,7 @@ mod tests {
     #[tokio::test]
     async fn a_user_context_hosts_one_wrapper_in_the_default_tenant_and_the_link_names_it() -> Result<(), Box<dyn Error + Send + Sync>> {
         let store = Arc::new(RecordingStore::default());
-        let request = Request::get("/info/sourceIdentity")
+        let request = Request::get("/ngsi-ld/v1/info/sourceIdentity")
             .header("host", "broker.example")
             .header("accept", "application/json")
             .header(

@@ -146,8 +146,8 @@ mod tests {
         );
     }
 
-    /// The pointers rebuild the URI the client addressed below the configured
-    /// `apiRoot`, not the URI a nested router rewrote.
+    /// The pointers rebuild the URI the client addressed, as the outermost
+    /// router recorded it, below the configured `apiRoot`.
     #[tokio::test]
     async fn the_pointers_rebuild_the_addressed_uri_under_the_configured_api_root() {
         let (mut parts, ()) = Request::get("/entities?type=Vehicle").body(()).expect("a request").into_parts();

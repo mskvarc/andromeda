@@ -62,6 +62,7 @@ pub mod request_links;
 pub mod request_payload;
 pub mod resource_location;
 pub mod response_context_request;
+mod route_path;
 pub mod scoped_response;
 pub mod snapshot;
 pub mod snapshot_purge;

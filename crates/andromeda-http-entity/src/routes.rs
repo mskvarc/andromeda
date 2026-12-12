@@ -2,7 +2,7 @@
 
 use crate::{attribute, entity, entity_operations, entity_type, state::EntityRouteServices};
 use andromeda_extensions::enabled::EnabledExtensions;
-use andromeda_http_extraction::{accept_language::AcceptLanguageReading, scoped_response::SnapshotEcho, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{accept_language::AcceptLanguageReading, ngsi_ld_path, scoped_response::SnapshotEcho, tenant_state::TenantServicesResolver};
 use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
 use axum::{
     Extension,
@@ -34,37 +34,38 @@ impl EntityRoutes {
     ) -> EntityRoutes {
         let snapshot_echo = ExchangeHookLayer::new(SnapshotEcho);
         let entity_routes = Router::new()
-            .route("/", post(entity::create::create))
-            .route("/", accept_language.negotiate(get(entity::query::query)))
-            .route("/", delete(entity::delete_by_query::delete_by_query))
-            .route("/{id}", accept_language.negotiate(get(entity::retrieve::get)))
-            .route("/{id}", delete(entity::delete::delete))
-            .route("/{id}", patch(entity::merge::merge))
-            .route("/{id}", put(entity::replace::update))
-            .route("/{id}/attrs", post(entity::append_attributes::append_attrs))
-            .route("/{id}/attrs", patch(entity::update_attributes::update_attrs))
-            .route("/{id}/attrs/{attr_id}", patch(entity::partial_update_attribute::partial_update_attr))
-            .route("/{id}/attrs/{attr_id}", delete(entity::delete_attribute::delete_attr))
-            .route("/{id}/attrs/{attr_id}", put(entity::replace_attribute::replace_attr))
+            .route(ngsi_ld_path!("/entities"), post(entity::create::create))
+            .route(ngsi_ld_path!("/entities"), accept_language.negotiate(get(entity::query::query)))
+            .route(ngsi_ld_path!("/entities"), delete(entity::delete_by_query::delete_by_query))
+            .route(ngsi_ld_path!("/entities/{id}"), accept_language.negotiate(get(entity::retrieve::get)))
+            .route(ngsi_ld_path!("/entities/{id}"), delete(entity::delete::delete))
+            .route(ngsi_ld_path!("/entities/{id}"), patch(entity::merge::merge))
+            .route(ngsi_ld_path!("/entities/{id}"), put(entity::replace::update))
+            .route(ngsi_ld_path!("/entities/{id}/attrs"), post(entity::append_attributes::append_attrs))
+            .route(ngsi_ld_path!("/entities/{id}/attrs"), patch(entity::update_attributes::update_attrs))
+            .route(
+                ngsi_ld_path!("/entities/{id}/attrs/{attr_id}"),
+                patch(entity::partial_update_attribute::partial_update_attr),
+            )
+            .route(ngsi_ld_path!("/entities/{id}/attrs/{attr_id}"), delete(entity::delete_attribute::delete_attr))
+            .route(ngsi_ld_path!("/entities/{id}/attrs/{attr_id}"), put(entity::replace_attribute::replace_attr))
             .layer(ServiceBuilder::new().layer(snapshot_echo).layer(Extension(enabled)));
-
-        let entity_operation_routes = Router::new()
-            .route("/create", post(entity_operations::create::batch_create))
-            .route("/upsert", post(entity_operations::upsert::batch_upsert))
-            .route("/update", post(entity_operations::update::batch_update))
-            .route("/merge", post(entity_operations::merge::batch_merge))
-            .route("/delete", post(entity_operations::delete::batch_delete))
-            .route("/query", accept_language.negotiate(post(entity_operations::query::query)));
-
-        let type_routes = Router::new().route("/", get(entity_type::query)).route("/{type_}", get(entity_type::get));
-        let attribute_routes = Router::new().route("/", get(attribute::query)).route("/{attr_id}", get(attribute::get));
-        let state = resolver;
         let other_routes = Router::new()
-            .nest("/entityOperations", entity_operation_routes)
-            .nest("/types", type_routes)
-            .nest("/attributes", attribute_routes)
+            .route(ngsi_ld_path!("/entityOperations/create"), post(entity_operations::create::batch_create))
+            .route(ngsi_ld_path!("/entityOperations/upsert"), post(entity_operations::upsert::batch_upsert))
+            .route(ngsi_ld_path!("/entityOperations/update"), post(entity_operations::update::batch_update))
+            .route(ngsi_ld_path!("/entityOperations/merge"), post(entity_operations::merge::batch_merge))
+            .route(ngsi_ld_path!("/entityOperations/delete"), post(entity_operations::delete::batch_delete))
+            .route(
+                ngsi_ld_path!("/entityOperations/query"),
+                accept_language.negotiate(post(entity_operations::query::query)),
+            )
+            .route(ngsi_ld_path!("/types"), get(entity_type::query))
+            .route(ngsi_ld_path!("/types/{type_}"), get(entity_type::get))
+            .route(ngsi_ld_path!("/attributes"), get(attribute::query))
+            .route(ngsi_ld_path!("/attributes/{attr_id}"), get(attribute::get))
             .layer(snapshot_echo);
-        let router = Router::new().nest("/entities", entity_routes).merge(other_routes).with_state(state);
+        let router = entity_routes.merge(other_routes).with_state(resolver);
         EntityRoutes { router }
     }
 
@@ -113,28 +114,28 @@ mod tests {
     async fn complete_entity_route_inventory_is_owned_by_this_fragment() -> Result<(), Box<dyn Error>> {
         let routes = EntityRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
-            (Method::POST, "/entities"),
-            (Method::GET, "/entities"),
-            (Method::DELETE, "/entities"),
-            (Method::GET, "/entities/urn:ngsi-ld:Entity:1"),
-            (Method::DELETE, "/entities/urn:ngsi-ld:Entity:1"),
-            (Method::PATCH, "/entities/urn:ngsi-ld:Entity:1"),
-            (Method::PUT, "/entities/urn:ngsi-ld:Entity:1"),
-            (Method::POST, "/entities/urn:ngsi-ld:Entity:1/attrs"),
-            (Method::PATCH, "/entities/urn:ngsi-ld:Entity:1/attrs"),
-            (Method::PATCH, "/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
-            (Method::DELETE, "/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
-            (Method::PUT, "/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
-            (Method::POST, "/entityOperations/create"),
-            (Method::POST, "/entityOperations/upsert"),
-            (Method::POST, "/entityOperations/update"),
-            (Method::POST, "/entityOperations/merge"),
-            (Method::POST, "/entityOperations/delete"),
-            (Method::POST, "/entityOperations/query"),
-            (Method::GET, "/types"),
-            (Method::GET, "/types/Vehicle"),
-            (Method::GET, "/attributes"),
-            (Method::GET, "/attributes/speed"),
+            (Method::POST, "/ngsi-ld/v1/entities"),
+            (Method::GET, "/ngsi-ld/v1/entities"),
+            (Method::DELETE, "/ngsi-ld/v1/entities"),
+            (Method::GET, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1"),
+            (Method::DELETE, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1"),
+            (Method::PATCH, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1"),
+            (Method::PUT, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1"),
+            (Method::POST, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1/attrs"),
+            (Method::PATCH, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1/attrs"),
+            (Method::PATCH, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
+            (Method::DELETE, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
+            (Method::PUT, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/create"),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/upsert"),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/update"),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/merge"),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/delete"),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/query"),
+            (Method::GET, "/ngsi-ld/v1/types"),
+            (Method::GET, "/ngsi-ld/v1/types/Vehicle"),
+            (Method::GET, "/ngsi-ld/v1/attributes"),
+            (Method::GET, "/ngsi-ld/v1/attributes/speed"),
         ] {
             let response = routes.clone().oneshot(request(method.clone(), path)?).await?;
             assert_ne!(response.status(), StatusCode::NOT_FOUND, "{method} {path} was not routed");
@@ -149,13 +150,13 @@ mod tests {
     async fn snapshot_scoped_core_operations_reach_their_handlers() -> Result<(), Box<dyn Error>> {
         let routes = EntityRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
-            (Method::POST, "/entities"),
-            (Method::PATCH, "/entities/urn:ngsi-ld:Entity:1"),
-            (Method::DELETE, "/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
-            (Method::POST, "/entityOperations/upsert"),
-            (Method::GET, "/entities"),
-            (Method::POST, "/entityOperations/query"),
-            (Method::GET, "/types"),
+            (Method::POST, "/ngsi-ld/v1/entities"),
+            (Method::PATCH, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1"),
+            (Method::DELETE, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/upsert"),
+            (Method::GET, "/ngsi-ld/v1/entities"),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/query"),
+            (Method::GET, "/ngsi-ld/v1/types"),
         ] {
             let mut scoped = request(method.clone(), path)?;
             scoped
@@ -176,7 +177,7 @@ mod tests {
         for content_type in [Some("application/xml"), Some("text/plain"), None] {
             let mut builder = Request::builder()
                 .method(Method::POST)
-                .uri("/entityOperations/delete")
+                .uri("/ngsi-ld/v1/entityOperations/delete")
                 .header("content-length", "2");
             if let Some(content_type) = content_type {
                 builder = builder.header("content-type", content_type);
@@ -195,11 +196,11 @@ mod tests {
     async fn methods_outside_the_inventory_are_rejected() -> Result<(), Box<dyn Error>> {
         let routes = EntityRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
-            (Method::PATCH, "/entities"),
-            (Method::PUT, "/entities"),
-            (Method::POST, "/types"),
-            (Method::DELETE, "/attributes/speed"),
-            (Method::GET, "/entityOperations/create"),
+            (Method::PATCH, "/ngsi-ld/v1/entities"),
+            (Method::PUT, "/ngsi-ld/v1/entities"),
+            (Method::POST, "/ngsi-ld/v1/types"),
+            (Method::DELETE, "/ngsi-ld/v1/attributes/speed"),
+            (Method::GET, "/ngsi-ld/v1/entityOperations/create"),
         ] {
             let response = routes.clone().oneshot(request(method, path)?).await?;
             pretty_assertions::assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);

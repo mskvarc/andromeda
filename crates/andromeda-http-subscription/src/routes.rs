@@ -1,7 +1,7 @@
 //! Typed, state-complete inventory of subscription routes.
 
 use crate::{csource_subscription, state::SubscriptionRouteServices, subscription};
-use andromeda_http_extraction::{scoped_response::SnapshotEcho, snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{ngsi_ld_path, scoped_response::SnapshotEcho, snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
 use andromeda_http_middleware::{exchange_hook::ExchangeHookLayer, request_guard::RequestGuardLayer};
 use axum::{
     Router,
@@ -22,25 +22,25 @@ impl SubscriptionRoutes {
     /// refuse one (clause 5.5.15).
     pub fn new(resolver: Arc<dyn TenantServicesResolver<SubscriptionRouteServices>>) -> SubscriptionRoutes {
         let subscriptions = Router::new()
-            .route("/", post(subscription::create).get(subscription::query))
+            .route(ngsi_ld_path!("/subscriptions"), post(subscription::create).get(subscription::query))
             .route(
-                "/{subscription_id}",
+                ngsi_ld_path!("/subscriptions/{subscription_id}"),
                 get(subscription::get).patch(subscription::update).delete(subscription::delete),
             )
             .layer(ExchangeHookLayer::new(SnapshotEcho));
         let csource_subscriptions = Router::new()
-            .route("/", post(csource_subscription::create).get(csource_subscription::query))
             .route(
-                "/{subscription_id}",
+                ngsi_ld_path!("/csourceSubscriptions"),
+                post(csource_subscription::create).get(csource_subscription::query),
+            )
+            .route(
+                ngsi_ld_path!("/csourceSubscriptions/{subscription_id}"),
                 get(csource_subscription::get)
                     .patch(csource_subscription::update)
                     .delete(csource_subscription::delete),
             )
             .layer(RequestGuardLayer::new(SnapshotScopeGuard));
-        let router = Router::new()
-            .nest("/subscriptions", subscriptions)
-            .nest("/csourceSubscriptions", csource_subscriptions)
-            .with_state(resolver);
+        let router = subscriptions.merge(csource_subscriptions).with_state(resolver);
         SubscriptionRoutes { router }
     }
 
@@ -80,16 +80,16 @@ mod tests {
     async fn owns_subscription_route_inventory() -> Result<(), Box<dyn Error>> {
         let routes = SubscriptionRoutes::new(Arc::new(RejectingResolver)).into_router();
         for (method, path) in [
-            (Method::POST, "/subscriptions"),
-            (Method::GET, "/subscriptions"),
-            (Method::GET, "/subscriptions/urn:ngsi-ld:Subscription:1"),
-            (Method::PATCH, "/subscriptions/urn:ngsi-ld:Subscription:1"),
-            (Method::DELETE, "/subscriptions/urn:ngsi-ld:Subscription:1"),
-            (Method::POST, "/csourceSubscriptions"),
-            (Method::GET, "/csourceSubscriptions"),
-            (Method::GET, "/csourceSubscriptions/urn:ngsi-ld:Subscription:2"),
-            (Method::PATCH, "/csourceSubscriptions/urn:ngsi-ld:Subscription:2"),
-            (Method::DELETE, "/csourceSubscriptions/urn:ngsi-ld:Subscription:2"),
+            (Method::POST, "/ngsi-ld/v1/subscriptions"),
+            (Method::GET, "/ngsi-ld/v1/subscriptions"),
+            (Method::GET, "/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:1"),
+            (Method::PATCH, "/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:1"),
+            (Method::DELETE, "/ngsi-ld/v1/subscriptions/urn:ngsi-ld:Subscription:1"),
+            (Method::POST, "/ngsi-ld/v1/csourceSubscriptions"),
+            (Method::GET, "/ngsi-ld/v1/csourceSubscriptions"),
+            (Method::GET, "/ngsi-ld/v1/csourceSubscriptions/urn:ngsi-ld:Subscription:2"),
+            (Method::PATCH, "/ngsi-ld/v1/csourceSubscriptions/urn:ngsi-ld:Subscription:2"),
+            (Method::DELETE, "/ngsi-ld/v1/csourceSubscriptions/urn:ngsi-ld:Subscription:2"),
         ] {
             let request = Request::builder()
                 .method(method.clone())

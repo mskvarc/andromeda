@@ -31,7 +31,8 @@ pub struct PointedRequest {
     /// when none is configured and the request's own path is the one a client
     /// reaches.
     api_root: Option<Url>,
-    /// The URI the request reached the broker with, mount prefix included.
+    /// The URI the request reached the broker with, its API root prefix
+    /// included.
     addressed: Uri,
 }
 

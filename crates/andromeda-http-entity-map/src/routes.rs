@@ -2,11 +2,12 @@
 
 use crate::{handler, query_creation, state::EntityMapRouteServices};
 use andromeda_extensions::enabled::EnabledExtensions;
-use andromeda_http_extraction::{snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{ngsi_ld_path, snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
 use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use andromeda_http_temporal::extension_gate::TemporalExtensionGate;
 use axum::{Extension, Router, routing::get};
 use std::sync::Arc;
+use tower::ServiceBuilder;
 
 /// Current and temporal Entity Map route fragments.
 pub struct EntityMapRoutes {
@@ -21,21 +22,28 @@ impl EntityMapRoutes {
     /// operations and an operation on a Snapshot is always local
     /// (clause 5.5.15), so each route refuses a Snapshot.
     pub fn new(resolver: Arc<dyn TenantServicesResolver<EntityMapRouteServices>>, enabled: EnabledExtensions) -> EntityMapRoutes {
-        let state = resolver;
+        let snapshot_refusal = RequestGuardLayer::new(SnapshotScopeGuard);
         let current_routes = Router::new()
-            .route("/", get(query_creation::create_from_query).post(query_creation::create_from_query_post))
-            .route("/{entity_map_id}", get(handler::get).patch(handler::update).delete(handler::delete));
+            .route(
+                ngsi_ld_path!("/entityMaps"),
+                get(query_creation::create_from_query).post(query_creation::create_from_query_post),
+            )
+            .route(
+                ngsi_ld_path!("/entityMaps/{entity_map_id}"),
+                get(handler::get).patch(handler::update).delete(handler::delete),
+            )
+            .layer(snapshot_refusal);
         let temporal_routes = Router::new()
             .route(
-                "/",
+                ngsi_ld_path!("/temporal/entityMaps"),
                 get(query_creation::create_temporal_from_query).post(query_creation::create_temporal_from_query_post),
             )
-            .layer(Extension(TemporalExtensionGate::new(enabled)));
-        let router = Router::new()
-            .nest("/entityMaps", current_routes)
-            .nest("/temporal/entityMaps", temporal_routes)
-            .with_state(state)
-            .layer(RequestGuardLayer::new(SnapshotScopeGuard));
+            .layer(
+                ServiceBuilder::new()
+                    .layer(snapshot_refusal)
+                    .layer(Extension(TemporalExtensionGate::new(enabled))),
+            );
+        let router = current_routes.merge(temporal_routes).with_state(resolver);
         EntityMapRoutes { router }
     }
 
@@ -76,13 +84,13 @@ mod tests {
     async fn owns_current_and_temporal_entity_map_inventory() -> Result<(), Box<dyn Error>> {
         let routes = EntityMapRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none()).into_router();
         for (method, path) in [
-            (Method::GET, "/entityMaps"),
-            (Method::POST, "/entityMaps"),
-            (Method::GET, "/entityMaps/urn:ngsi-ld:EntityMap:1"),
-            (Method::PATCH, "/entityMaps/urn:ngsi-ld:EntityMap:1"),
-            (Method::DELETE, "/entityMaps/urn:ngsi-ld:EntityMap:1"),
-            (Method::GET, "/temporal/entityMaps"),
-            (Method::POST, "/temporal/entityMaps"),
+            (Method::GET, "/ngsi-ld/v1/entityMaps"),
+            (Method::POST, "/ngsi-ld/v1/entityMaps"),
+            (Method::GET, "/ngsi-ld/v1/entityMaps/urn:ngsi-ld:EntityMap:1"),
+            (Method::PATCH, "/ngsi-ld/v1/entityMaps/urn:ngsi-ld:EntityMap:1"),
+            (Method::DELETE, "/ngsi-ld/v1/entityMaps/urn:ngsi-ld:EntityMap:1"),
+            (Method::GET, "/ngsi-ld/v1/temporal/entityMaps"),
+            (Method::POST, "/ngsi-ld/v1/temporal/entityMaps"),
         ] {
             let request = Request::builder()
                 .method(method.clone())

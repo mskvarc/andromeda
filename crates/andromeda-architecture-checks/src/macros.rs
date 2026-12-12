@@ -224,6 +224,12 @@ macro_rules! workspace_architecture {
                 $crate::outbound_http_client::assert_outbound_http_has_one_owner(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// Every route is registered under its absolute path, and no middleware is built from `axum::middleware`.
+            #[test]
+            fn routes_are_registered_unnested_behind_tower_layers() {
+                $crate::route_layering::assert_no_nested_routers_or_axum_middleware(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// Time values are read and written by the lexicon's `time` module only.
             #[test]
             fn time_values_have_one_owner() {

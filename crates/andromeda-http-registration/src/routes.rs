@@ -1,7 +1,7 @@
 //! Typed, state-complete inventory of context-source registration routes.
 
 use crate::{handler, state::RegistrationRouteServices};
-use andromeda_http_extraction::{snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{ngsi_ld_path, snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
 use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use axum::{
     Router,
@@ -22,11 +22,12 @@ impl RegistrationRoutes {
     /// converts the `LanguageProperty` Attributes of Entities, and a
     /// registration holds none (Table 5.2.9-1).
     pub fn new(resolver: Arc<dyn TenantServicesResolver<RegistrationRouteServices>>) -> RegistrationRoutes {
-        let registration_routes = Router::new()
-            .route("/", post(handler::create).get(handler::query))
-            .route("/{registration_id}", get(handler::get).patch(handler::update).delete(handler::delete));
         let router = Router::new()
-            .nest("/csourceRegistrations", registration_routes)
+            .route(ngsi_ld_path!("/csourceRegistrations"), post(handler::create).get(handler::query))
+            .route(
+                ngsi_ld_path!("/csourceRegistrations/{registration_id}"),
+                get(handler::get).patch(handler::update).delete(handler::delete),
+            )
             .with_state(resolver)
             .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         RegistrationRoutes { router }
@@ -68,11 +69,11 @@ mod tests {
     async fn owns_the_complete_registration_inventory() -> Result<(), Box<dyn Error>> {
         let routes = RegistrationRoutes::new(Arc::new(RejectingResolver)).into_router();
         for (method, path) in [
-            (Method::POST, "/csourceRegistrations"),
-            (Method::GET, "/csourceRegistrations"),
-            (Method::GET, "/csourceRegistrations/urn:ngsi-ld:ContextSourceRegistration:1"),
-            (Method::PATCH, "/csourceRegistrations/urn:ngsi-ld:ContextSourceRegistration:1"),
-            (Method::DELETE, "/csourceRegistrations/urn:ngsi-ld:ContextSourceRegistration:1"),
+            (Method::POST, "/ngsi-ld/v1/csourceRegistrations"),
+            (Method::GET, "/ngsi-ld/v1/csourceRegistrations"),
+            (Method::GET, "/ngsi-ld/v1/csourceRegistrations/urn:ngsi-ld:ContextSourceRegistration:1"),
+            (Method::PATCH, "/ngsi-ld/v1/csourceRegistrations/urn:ngsi-ld:ContextSourceRegistration:1"),
+            (Method::DELETE, "/ngsi-ld/v1/csourceRegistrations/urn:ngsi-ld:ContextSourceRegistration:1"),
         ] {
             let request = Request::builder()
                 .method(method.clone())

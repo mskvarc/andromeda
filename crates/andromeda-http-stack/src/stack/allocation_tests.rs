@@ -7,12 +7,14 @@
 //! is that of a request after several have warmed every cache, measured on the
 //! calling thread alone, so the other tests of the binary do not disturb it.
 //!
-//! Applied as one routed service per scope, the stacks make 107 allocations
-//! for the request. Applied as one routed service per layer, each layer boxing
-//! its future and cloning every layer beneath it on every call, the same
-//! layers make 581. The ceiling is the first count with a tenth of headroom, so
-//! boxing per layer fails it. A change that moves the count updates the figures
-//! here in the same change.
+//! With the route registered under its absolute path and the stacks applied as
+//! one routed service per scope, the request makes 95 allocations. Applied as
+//! one routed service per layer, each layer boxing its future and cloning every
+//! layer beneath it on every call, the same layers make 474 more. Mounting the
+//! route in a router nested under the API root, which rewrites the URI of every
+//! request it routes, makes 12 more. The ceiling is the first count with a
+//! tenth of headroom, so either fails it. A change that moves the count updates
+//! the figures here in the same change.
 
 use crate::stack::HttpStack;
 use andromeda_configuration::{
@@ -46,9 +48,9 @@ use std::{error::Error, num::NonZeroUsize};
 use tokio::runtime::Builder;
 use tower::ServiceExt;
 
-/// The most allocations one request through both stacks may make: the 107 it
+/// The most allocations one request through both stacks may make: the 95 it
 /// makes, and a tenth more.
-const REQUEST_ALLOCATION_CEILING: u64 = 117;
+const REQUEST_ALLOCATION_CEILING: u64 = 104;
 
 /// The requests answered before the measured one.
 const WARM_UP_REQUESTS: usize = 64;
@@ -103,8 +105,8 @@ fn probe_request() -> Result<Request<Body>, RequestBuildError> {
 #[test]
 fn a_request_through_every_optional_layer_makes_at_most_the_pinned_allocations() -> Result<(), Box<dyn Error>> {
     let stack = HttpStack::new(every_layer_config(), RequestLimitsConfig::default())?;
-    let api = Router::new().route("/probe", get(|| async { "probe" }));
-    let service = stack.apply_process(Router::new().nest("/ngsi-ld/v1", api.layer(stack.api_layers())));
+    let api = Router::new().route("/ngsi-ld/v1/probe", get(|| async { "probe" }));
+    let service = stack.apply_process(api.layer(stack.api_layers()));
     let runtime = Builder::new_current_thread().enable_time().build()?;
     for _ in 0..WARM_UP_REQUESTS {
         let response = runtime.block_on(service.clone().oneshot(probe_request()?))?;
