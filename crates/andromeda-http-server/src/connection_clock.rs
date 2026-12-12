@@ -45,19 +45,21 @@ pub(crate) enum Phase {
 
 impl Phase {
     /// When the request head the connection waits for must have arrived by,
-    /// `head` after the wait began; `None` while it waits for no head.
+    /// `head` after the wait began; `None` while it waits for no head, and
+    /// when that moment lies past what the clock can represent, since the
+    /// head is then never late.
     pub(crate) fn head_deadline(self, head: Duration) -> Option<Instant> {
         match self {
-            Phase::Opening { since } | Phase::Receiving { since } => Some(since + head),
+            Phase::Opening { since } | Phase::Receiving { since } => since.checked_add(head),
             Phase::Busy { .. } | Phase::Idle { .. } => None,
         }
     }
 
-    /// When the connection is closed for being idle, `idle` after it went
-    /// idle; `None` while it is not idle.
-    pub(crate) fn idle_deadline(self, idle: Duration) -> Option<Instant> {
+    /// How much of its idle bound `idle` the connection has left at `now`,
+    /// zero once the bound has run out; `None` while it is not idle.
+    pub(crate) fn idle_remaining(self, idle: Duration, now: Instant) -> Option<Duration> {
         match self {
-            Phase::Idle { since } => Some(since + idle),
+            Phase::Idle { since } => Some(idle.saturating_sub(now.saturating_duration_since(since))),
             Phase::Opening { .. } | Phase::Busy { .. } | Phase::Receiving { .. } => None,
         }
     }
@@ -149,7 +151,7 @@ mod tests {
         clock.head_began();
         assert_eq!(clock.phase(), Phase::Opening { since: opened });
         assert_eq!(clock.phase().head_deadline(HEAD), Some(opened + HEAD));
-        assert_eq!(clock.phase().idle_deadline(IDLE), None);
+        assert_eq!(clock.phase().idle_remaining(IDLE, Instant::now()), None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -166,13 +168,27 @@ mod tests {
         drop(first);
         assert_eq!(clock.phase(), Phase::Busy { requests: NonZeroUsize::MIN });
         assert_eq!(clock.phase().head_deadline(HEAD), None);
-        assert_eq!(clock.phase().idle_deadline(IDLE), None);
+        assert_eq!(clock.phase().idle_remaining(IDLE, Instant::now()), None);
         advance(STEP).await;
         let ended = Instant::now();
         drop(second);
         assert_eq!(clock.phase(), Phase::Idle { since: ended });
-        assert_eq!(clock.phase().idle_deadline(IDLE), Some(ended + IDLE));
+        assert_eq!(clock.phase().idle_remaining(IDLE, ended), Some(IDLE));
         assert_eq!(clock.phase().head_deadline(HEAD), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_connection_has_the_rest_of_its_bound_left_and_nothing_once_it_has_run_out() {
+        let clock = ConnectionClock::opened();
+        drop(clock.request_began());
+        let ended = Instant::now();
+        assert_eq!(clock.phase().idle_remaining(IDLE, ended + STEP), Some(IDLE.saturating_sub(STEP)));
+        assert_eq!(clock.phase().idle_remaining(IDLE, ended + IDLE), Some(Duration::ZERO));
+        assert_eq!(clock.phase().idle_remaining(IDLE, ended + IDLE + STEP), Some(Duration::ZERO));
+        assert_eq!(
+            clock.phase().idle_remaining(Duration::MAX, ended + STEP),
+            Some(Duration::MAX.saturating_sub(STEP))
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -186,7 +202,16 @@ mod tests {
         clock.head_began();
         assert_eq!(clock.phase(), Phase::Receiving { since: began });
         assert_eq!(clock.phase().head_deadline(HEAD), Some(began + HEAD));
-        assert_eq!(clock.phase().idle_deadline(IDLE), None);
+        assert_eq!(clock.phase().idle_remaining(IDLE, Instant::now()), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_head_bound_past_what_the_clock_can_represent_sets_no_deadline() {
+        let clock = ConnectionClock::opened();
+        assert_eq!(clock.phase().head_deadline(Duration::MAX), None);
+        drop(clock.request_began());
+        clock.head_began();
+        assert_eq!(clock.phase().head_deadline(Duration::MAX), None);
     }
 
     #[tokio::test(start_paused = true)]

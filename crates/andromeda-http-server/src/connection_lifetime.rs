@@ -7,7 +7,7 @@
 //! once its open streams are done (RFC 9113 section 6.8), so a client never
 //! sees a connection vanish under a request it already sent.
 
-use crate::connection_clock::{ConnectionClock, Phase};
+use crate::connection_clock::ConnectionClock;
 use std::{
     future::Future,
     pin::{Pin, pin},
@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::{
     sync::watch,
-    time::{Instant, sleep_until},
+    time::{Instant, sleep},
 };
 
 /// Serve `connection` until it ends, shutting it down with
@@ -26,9 +26,11 @@ use tokio::{
 /// The idle timer reads `clock` when it fires, so a request beginning or
 /// ending wakes nothing. When it fires on a connection whose idle bound has
 /// run out, the connection is shut down; otherwise the timer is set again for
-/// the end of an idle connection's bound, or `idle` ahead on any other. An
+/// what is left of an idle connection's bound, or for `idle` on any other. An
 /// idle connection therefore closes exactly `idle` after its last response,
-/// and one that stays busy costs a timer fire per `idle`.
+/// and one that stays busy costs a timer fire per `idle`. The timer waits for
+/// spans rather than instants, so an idle bound longer than the clock can
+/// represent only means the connection is never shut down for idleness.
 pub(crate) async fn serve_until_closed<C, E>(
     connection: C,
     graceful_shutdown: fn(Pin<&mut C>),
@@ -41,32 +43,23 @@ where
 {
     let mut connection = pin!(connection);
     let mut drained = pin!(draining.changed());
-    let started = Instant::now();
-    let mut timer = pin!(sleep_until(next_reading(clock.phase(), idle, started)));
+    let mut timer = pin!(sleep(clock.phase().idle_remaining(idle, Instant::now()).unwrap_or(idle)));
     loop {
         tokio::select! {
             biased;
             ended = connection.as_mut() => return ended,
             _ = drained.as_mut() => break,
             () = timer.as_mut() => {
-                let now = Instant::now();
-                let phase = clock.phase();
-                if phase.idle_deadline(idle).is_some_and(|deadline| deadline <= now) {
+                let remaining = clock.phase().idle_remaining(idle, Instant::now());
+                if remaining.is_some_and(|left| left.is_zero()) {
                     break;
                 }
-                timer.as_mut().reset(next_reading(phase, idle, now));
+                timer.set(sleep(remaining.unwrap_or(idle)));
             }
         }
     }
     graceful_shutdown(connection.as_mut());
     connection.await
-}
-
-/// When the idle timer next reads the clock of a connection in `phase` at
-/// `now`: at the end of an idle connection's bound, or `idle` from now while
-/// the connection is not idle.
-fn next_reading(phase: Phase, idle: Duration, now: Instant) -> Instant {
-    phase.idle_deadline(idle).unwrap_or(now + idle)
 }
 
 #[cfg(test)]
@@ -93,6 +86,10 @@ mod tests {
     /// The idle bound less the timer's resolution: the last moment the timer
     /// tells apart from the bound itself.
     const SHORT_OF_IDLE: Duration = IDLE.saturating_sub(Duration::from_millis(1));
+
+    /// Four decades, longer than the farthest deadline the timer sets, so a
+    /// timer waiting for a bound the clock cannot represent fires within it.
+    const FOUR_DECADES: Duration = Duration::from_hours(40 * 365 * 24);
 
     /// A waker that counts how often it is woken.
     #[derive(Default)]
@@ -322,6 +319,29 @@ mod tests {
             advance_and_settle(IDLE).await;
             assert!(!served.is_finished());
         }
+        served.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_bound_past_what_the_clock_can_represent_never_shuts_the_connection_down() {
+        let clock = ConnectionClock::opened();
+        let request = clock.request_began();
+        let (_drain, draining) = watch::channel(());
+        let served = tokio::spawn(serve_until_closed(
+            Connection {
+                shut_down: Arc::new(AtomicBool::new(false)),
+            },
+            shut_down,
+            clock,
+            Duration::MAX,
+            draining,
+        ));
+        yield_now().await;
+        advance_and_settle(FOUR_DECADES).await;
+        assert!(!served.is_finished());
+        drop(request);
+        advance_and_settle(FOUR_DECADES).await;
+        assert!(!served.is_finished());
         served.abort();
     }
 
