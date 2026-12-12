@@ -7,9 +7,9 @@
 //! once its open streams are done (RFC 9113 section 6.8), so a client never
 //! sees a connection vanish under a request it already sent.
 
-use crate::connection_clock::ConnectionClock;
+use crate::connection_clock::{ConnectionClock, Phase};
 use std::{
-    future::{Future, pending},
+    future::Future,
     pin::{Pin, pin},
     time::Duration,
 };
@@ -20,7 +20,15 @@ use tokio::{
 
 /// Serve `connection` until it ends, shutting it down with
 /// `graceful_shutdown` once `draining` changes or is dropped, or once the
-/// connection has been idle on `clock` for `idle`.
+/// connection has been idle on `clock` for `idle`, which the configuration
+/// holds positive.
+///
+/// The idle timer reads `clock` when it fires, so a request beginning or
+/// ending wakes nothing. When it fires on a connection whose idle bound has
+/// run out, the connection is shut down; otherwise the timer is set again for
+/// the end of an idle connection's bound, or `idle` ahead on any other. An
+/// idle connection therefore closes exactly `idle` after its last response,
+/// and one that stays busy costs a timer fire per `idle`.
 pub(crate) async fn serve_until_closed<C, E>(
     connection: C,
     graceful_shutdown: fn(Pin<&mut C>),
@@ -32,28 +40,33 @@ where
     C: Future<Output = Result<(), E>>,
 {
     let mut connection = pin!(connection);
-    // The clock is held here as well as by the connection, so its phases
-    // keep a sender for as long as they are watched.
-    let mut phases = clock.subscribe();
+    let mut drained = pin!(draining.changed());
+    let started = Instant::now();
+    let mut timer = pin!(sleep_until(next_reading(clock.phase(), idle, started)));
     loop {
-        let idle_deadline = phases.borrow_and_update().idle_deadline(idle);
         tokio::select! {
+            biased;
             ended = connection.as_mut() => return ended,
-            _ = draining.changed() => break,
-            () = until(idle_deadline) => break,
-            _ = phases.changed() => {}
+            _ = drained.as_mut() => break,
+            () = timer.as_mut() => {
+                let now = Instant::now();
+                let phase = clock.phase();
+                if phase.idle_deadline(idle).is_some_and(|deadline| deadline <= now) {
+                    break;
+                }
+                timer.as_mut().reset(next_reading(phase, idle, now));
+            }
         }
     }
     graceful_shutdown(connection.as_mut());
     connection.await
 }
 
-/// Resolves at `deadline`, or never without one.
-async fn until(deadline: Option<Instant>) {
-    match deadline {
-        Some(deadline) => sleep_until(deadline).await,
-        None => pending().await,
-    }
+/// When the idle timer next reads the clock of a connection in `phase` at
+/// `now`: at the end of an idle connection's bound, or `idle` from now while
+/// the connection is not idle.
+fn next_reading(phase: Phase, idle: Duration, now: Instant) -> Instant {
+    phase.idle_deadline(idle).unwrap_or(now + idle)
 }
 
 #[cfg(test)]
@@ -61,20 +74,39 @@ mod tests {
     use crate::{connection_clock::ConnectionClock, connection_lifetime::serve_until_closed};
     use std::{
         future::Future,
-        pin::Pin,
+        pin::{Pin, pin},
         sync::{
             Arc,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
-        task::{Context, Poll},
+        task::{Context, Poll, Wake, Waker},
         time::Duration,
     };
     use tokio::{
         sync::watch,
+        task::yield_now,
         time::{Instant, advance},
     };
 
     const IDLE: Duration = Duration::from_secs(180);
+
+    /// The idle bound less the timer's resolution: the last moment the timer
+    /// tells apart from the bound itself.
+    const SHORT_OF_IDLE: Duration = IDLE.saturating_sub(Duration::from_millis(1));
+
+    /// A waker that counts how often it is woken.
+    #[derive(Default)]
+    struct WakeCount(AtomicUsize);
+
+    impl Wake for WakeCount {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 
     /// A connection that ends as soon as it is shut down gracefully, and
     /// records the shutdown.
@@ -97,6 +129,15 @@ mod tests {
 
     fn shut_down(connection: Pin<&mut Connection>) {
         connection.get_mut().shut_down.store(true, Ordering::Relaxed);
+    }
+
+    /// Advance the clock by `step`, then let the served task handle the
+    /// timers due by then. `advance` yields once after moving the clock, and
+    /// the served task sees a timer that fell due at the new instant only at
+    /// the next yield.
+    async fn advance_and_settle(step: Duration) {
+        advance(step).await;
+        yield_now().await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -173,5 +214,143 @@ mod tests {
         assert_eq!(served.await.ok(), Some(Ok(())));
         assert!(shut.load(Ordering::Relaxed));
         drop(request);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_going_idle_after_serving_began_is_shut_down_at_the_idle_bound() {
+        let clock = ConnectionClock::opened();
+        let request = clock.request_began();
+        let shut = Arc::new(AtomicBool::new(false));
+        let (_drain, draining) = watch::channel(());
+        let served = tokio::spawn(serve_until_closed(
+            Connection { shut_down: Arc::clone(&shut) },
+            shut_down,
+            clock,
+            IDLE,
+            draining,
+        ));
+        // Armed while the request is in flight, the timer fires before the
+        // idle bound and has to be set again for it.
+        yield_now().await;
+        advance(IDLE / 3).await;
+        let went_idle = Instant::now();
+        drop(request);
+        advance_and_settle(SHORT_OF_IDLE).await;
+        assert!(!served.is_finished());
+
+        assert_eq!(served.await.ok(), Some(Ok(())));
+        assert!(shut.load(Ordering::Relaxed));
+        assert_eq!(went_idle.elapsed(), IDLE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_longer_than_the_idle_bound_keeps_its_connection() {
+        let clock = ConnectionClock::opened();
+        let request = clock.request_began();
+        let (_drain, draining) = watch::channel(());
+        let served = tokio::spawn(serve_until_closed(
+            Connection {
+                shut_down: Arc::new(AtomicBool::new(false)),
+            },
+            shut_down,
+            clock,
+            IDLE,
+            draining,
+        ));
+        yield_now().await;
+        for _ in 0..2 {
+            advance_and_settle(IDLE).await;
+            assert!(!served.is_finished());
+        }
+        let ended = Instant::now();
+        drop(request);
+        advance_and_settle(SHORT_OF_IDLE).await;
+        assert!(!served.is_finished());
+
+        assert_eq!(served.await.ok(), Some(Ok(())));
+        assert_eq!(ended.elapsed(), IDLE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_second_request_restarts_the_idle_bound() {
+        let clock = ConnectionClock::opened();
+        let first = clock.request_began();
+        let (_drain, draining) = watch::channel(());
+        let served = tokio::spawn(serve_until_closed(
+            Connection {
+                shut_down: Arc::new(AtomicBool::new(false)),
+            },
+            shut_down,
+            clock.clone(),
+            IDLE,
+            draining,
+        ));
+        let answered = Instant::now();
+        drop(first);
+        advance(IDLE / 2).await;
+        let second = clock.request_began();
+        advance(IDLE / 2).await;
+        drop(second);
+        advance_and_settle(SHORT_OF_IDLE).await;
+        assert!(!served.is_finished());
+
+        assert_eq!(served.await.ok(), Some(Ok(())));
+        assert_eq!(answered.elapsed(), IDLE * 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_waiting_for_a_head_is_not_shut_down_when_its_idle_timer_fires() {
+        let clock = ConnectionClock::opened();
+        let (_drain, draining) = watch::channel(());
+        let served = tokio::spawn(serve_until_closed(
+            Connection {
+                shut_down: Arc::new(AtomicBool::new(false)),
+            },
+            shut_down,
+            clock.clone(),
+            IDLE,
+            draining,
+        ));
+        yield_now().await;
+        for _ in 0..2 {
+            advance_and_settle(IDLE).await;
+            assert!(!served.is_finished());
+        }
+        drop(clock.request_began());
+        clock.head_began();
+        for _ in 0..2 {
+            advance_and_settle(IDLE).await;
+            assert!(!served.is_finished());
+        }
+        served.abort();
+    }
+
+    /// Polled by hand over a connection that never wakes it and a listener
+    /// that never drains, so any wake could only come from the clock.
+    #[tokio::test(start_paused = true)]
+    async fn no_phase_change_wakes_the_connection_task() {
+        let clock = ConnectionClock::opened();
+        let (_drain, draining) = watch::channel(());
+        let mut served = pin!(serve_until_closed(
+            Connection {
+                shut_down: Arc::new(AtomicBool::new(false)),
+            },
+            shut_down,
+            clock.clone(),
+            IDLE,
+            draining,
+        ));
+        let count = Arc::new(WakeCount::default());
+        let waker = Waker::from(Arc::clone(&count));
+        let mut context = Context::from_waker(&waker);
+        assert!(served.as_mut().poll(&mut context).is_pending());
+        let request = clock.request_began();
+        assert!(served.as_mut().poll(&mut context).is_pending());
+        drop(request);
+        assert!(served.as_mut().poll(&mut context).is_pending());
+        clock.head_began();
+        assert!(served.as_mut().poll(&mut context).is_pending());
+
+        assert_eq!(count.0.load(Ordering::Relaxed), 0);
     }
 }
