@@ -36,6 +36,19 @@ async fn received(peer: &mut DuplexStream) -> io::Result<String> {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_head_bound_past_what_the_clock_can_represent_never_ends_the_connection() -> io::Result<()> {
+    let (mut peer, io) = duplex(4096);
+    let stream = ClockedStream::new(io, ConnectionClock::opened(), Duration::MAX, AnnouncedClose::default());
+    let reader = read_to_end(stream);
+    advance(HEAD * 2).await;
+    peer.write_all(b"GET /ngsi-ld/v1/types HTTP/1.1\r\n").await?;
+    drop(peer);
+
+    pretty_assertions::assert_eq!(reader.await??, b"GET /ngsi-ld/v1/types HTTP/1.1\r\n".to_vec());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_partial_http1_head_late_on_a_new_connection_is_answered_408_and_the_close_is_announced() -> io::Result<()> {
     let (stream, mut peer, _clock, announcement) = fixture();
     let opened = Instant::now();
