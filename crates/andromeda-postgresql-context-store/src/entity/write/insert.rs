@@ -167,7 +167,7 @@ pub(super) fn entity_insert_statement<'entities>(
 ) -> Result<ExternallyBound<'entities, UnnestAliased<WithQuery>>, ContextStoreError> {
     let columns = insert_staging_columns();
     let mut external = ExternalArguments::default();
-    let mut staged_entities = entity_arrays(entities, &written_column(&entities.locations)?, &mut external);
+    let mut staged_entities = entity_arrays(entities, &written_column(&entities.locations)?);
     staged_entities.push(Expr::val(entities.establishes_evolution.clone())); // clone: the bound value owns its array.
     staged_entities.push(nullable_array(entities.latest_observed_ats.iter().copied()));
     let instance_arrays = rows.into_arrays(&mut external);
@@ -472,7 +472,10 @@ mod tests {
     /// membership and location rows in the projection, the attribute instance
     /// rows in the row staging. The hoisted geometry is validated once, in the
     /// projection, and each instance geometry is repaired once, beside its
-    /// written form in the row staging.
+    /// written form in the row staging. Every integer and scope array is cast
+    /// from its array literal, which the array type's input function reads at
+    /// once, and a scope literal staged NULL for an entity without a Scope
+    /// casts to the NULL the search row stores.
     #[test]
     fn the_insert_projects_once_and_lands_in_every_relation() {
         assert_named_snapshot!("entity-insert-the-insert-projects-once-and-lands-in-every-relation", laid_out(&insert()));
@@ -492,32 +495,6 @@ mod tests {
             assert!(sql.contains(&format!(r#"INSERT INTO "{ledger}""#)), "{ledger}: {sql}");
         }
         pretty_assertions::assert_eq!(sql.matches(r#"FROM "srch""#).count(), 1, "the census reads the returned rows once: {sql}");
-    }
-
-    /// The integer arrays are cast from their array literals, which the array
-    /// type's input function reads at once; the scopes expand from their JSON
-    /// arrays, once as label paths and once as written, and stay NULL for an
-    /// entity without a Scope.
-    #[test]
-    fn the_insert_casts_the_key_literals_and_expands_the_scope_arrays() {
-        let sql = insert();
-        for (literal, column, element) in [
-            ("entity_type_name_keys_literal", "entity_type_name_keys", "integer"),
-            ("attribute_name_keys_literal", "attribute_name_keys", "integer"),
-            ("attribute_instance_name_keys_literal", "attribute_instance_name_keys", "integer"),
-            ("attribute_instance_kinds_literal", "attribute_instance_kinds", "smallint"),
-        ] {
-            assert!(sql.contains(&format!(r#""d"."{literal}"::{element}[] AS "{column}""#)), "{column}: {sql}");
-        }
-        assert!(
-            sql.contains(r#"(CASE WHEN ("d"."scope_paths_json" IS NOT NULL) THEN ARRAY (SELECT jsonb_array_elements_text("d"."scope_paths_json")::ltree) ELSE NULL END) AS "scope_paths""#),
-            "{sql}"
-        );
-        assert!(
-            sql.contains(r#"(CASE WHEN ("d"."verbatim_scope_paths_json" IS NOT NULL) THEN ARRAY (SELECT jsonb_array_elements_text("d"."verbatim_scope_paths_json")::text) ELSE NULL END) AS "verbatim_scope_paths""#),
-            "{sql}"
-        );
-        assert!(sql.contains(r#""r"."object_type_keys"::integer[] AS "object_type_keys""#), "{sql}");
     }
 
     #[test]

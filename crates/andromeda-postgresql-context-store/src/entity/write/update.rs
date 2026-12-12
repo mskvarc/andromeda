@@ -193,7 +193,7 @@ pub(super) fn entity_update_statement<'entities>(
 ) -> Result<ExternallyBound<'entities, DeleteUsing<UnnestAliased<WithQuery>>>, ContextStoreError> {
     let columns = update_staging_columns();
     let mut external = ExternalArguments::default();
-    let mut staged_entities = entity_arrays(entities, &staged_column(&entities.locations), &mut external);
+    let mut staged_entities = entity_arrays(entities, &staged_column(&entities.locations));
     staged_entities.push(Expr::val(kept_column(&entities.locations)));
     staged_entities.extend(expectation_arrays(expected));
     staged_entities.push(Expr::val(entities.establishes_evolution.clone())); // clone: the bound value owns its array.

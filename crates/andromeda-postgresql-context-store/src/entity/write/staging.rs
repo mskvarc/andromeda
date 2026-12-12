@@ -3,7 +3,7 @@
 //! Each statement stages its rows with `UNNEST` under the alias `d`, then
 //! projects them once, in a common table expression `proj`, into the typed
 //! columns the entity relations store: the key array literals become
-//! `integer[]`, the JSONB scope arrays `ltree[]` and `text[]`, the EWKB
+//! `integer[]`, the scope array literals `ltree[]` and `text[]`, the EWKB
 //! geometries are validated. The relation statements that follow read `proj`
 //! rather than repeating the projection, so a geometry is validated once per
 //! row however many relations it lands in. The attribute instances are staged
@@ -22,9 +22,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_schema::current::{Entities, EntityLocation, EntitySearch};
 use andromeda_postgresql_seaquery::{
     cast::cast,
-    external_arguments::ExternalArguments,
-    jsonb::jsonb_array_elements_text,
-    pg_array::{array_of_subquery, nullable_array, text_array},
+    pg_array::{nullable_array, text_array},
     pg_type::PostgresType,
     postgis::{st_geom_from_ewkb, validated_geom_from_ewkb},
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
@@ -46,8 +44,9 @@ pub(super) struct Staged;
 /// (`entity_type_name_keys_literal`, `attribute_name_keys_literal`,
 /// `attribute_instance_name_keys_literal`, `attribute_instance_kinds_literal`)
 /// and are cast to `integer[]`/`smallint[]` in the projection; the scopes
-/// arrive as JSONB (`scope_paths_json`, `verbatim_scope_paths_json`) and are
-/// expanded to `ltree[]` and `text[]` there; the default `location` geometry
+/// arrive as array literals too (`scope_paths_literal`,
+/// `verbatim_scope_paths_literal`) and are cast to `ltree[]` and `text[]`
+/// there; the default `location` geometry
 /// arrives as EWKB (`loc`) and is validated there, beside the EWKB of its
 /// great-circle reach (`loc_reach`). Not every statement uses
 /// every column: the delete stages only `id` and the expectation, only the
@@ -69,10 +68,10 @@ pub(super) enum StagedColumn {
     /// Attribute-instance family code array, as an array literal aligned with
     /// the names.
     AttributeInstanceKindsLiteral,
-    /// Scope-path array as JSONB, in `ltree` dot notation.
-    ScopePathsJson,
-    /// The same Scopes as JSONB, as written.
-    VerbatimScopePathsJson,
+    /// Scope-path array, in `ltree` dot notation, as an array literal.
+    ScopePathsLiteral,
+    /// The same Scopes as written, as an array literal.
+    VerbatimScopePathsLiteral,
     /// Default `GeoProperty` geometry as EWKB.
     Loc,
     /// The great-circle reach of the default `GeoProperty` geometry as EWKB,
@@ -160,23 +159,6 @@ fn geometry(column: StagedColumn) -> SimpleExpr {
         .into()
 }
 
-/// The array projection of a staged JSONB array column:
-/// `CASE WHEN d.<col> IS NOT NULL THEN ARRAY (SELECT
-/// jsonb_array_elements_text(d.<col>)::element_type) ELSE NULL END`.
-///
-/// An entity without a Scope stages NULL, and the subquery over it would
-/// yield an empty array rather than the NULL the search row stores.
-fn array_of(column: StagedColumn, element_type: PostgresType) -> SimpleExpr {
-    let element: SimpleExpr = jsonb_array_elements_text(staged(column)).into();
-    CaseStatement::new()
-        .case(
-            Expr::col((Staged, column)).is_not_null(),
-            array_of_subquery(Query::select().expr(cast(element, element_type)).to_owned()),
-        )
-        .finally(Keyword::Null)
-        .into()
-}
-
 /// The twelve projected staging columns every insert and update stages, in
 /// bind order.
 const fn value_staging_columns() -> [(StagedColumn, PostgresType); 12] {
@@ -186,8 +168,8 @@ const fn value_staging_columns() -> [(StagedColumn, PostgresType); 12] {
         (StagedColumn::AttributeNameKeysLiteral, PostgresType::TextArray),
         (StagedColumn::AttributeInstanceNameKeysLiteral, PostgresType::TextArray),
         (StagedColumn::AttributeInstanceKindsLiteral, PostgresType::TextArray),
-        (StagedColumn::ScopePathsJson, PostgresType::JsonbArray),
-        (StagedColumn::VerbatimScopePathsJson, PostgresType::JsonbArray),
+        (StagedColumn::ScopePathsLiteral, PostgresType::TextArray),
+        (StagedColumn::VerbatimScopePathsLiteral, PostgresType::TextArray),
         (StagedColumn::Loc, PostgresType::ByteaArray),
         (StagedColumn::LocReach, PostgresType::ByteaArray),
         (StagedColumn::LocExpiresAt, PostgresType::TimestamptzArray),
@@ -237,15 +219,9 @@ pub(super) fn delete_staging_columns() -> Vec<UnnestColumn> {
 /// The twelve arrays the entity columns stage in `value_staging_columns`
 /// order, as the expressions standing for them in the statement.
 ///
-/// The scope arrays are `jsonb[]` values sea-query has no form for, so they
-/// travel as external arguments pushed onto `external`. `locations` is the
-/// hoisted geometry column the write stages: the EWKB of each row and of its
-/// reach, or none.
-pub(super) fn entity_arrays<'entities>(
-    entities: &'entities PreparedEntityColumns,
-    locations: &[Option<&HoistedEwkb>],
-    external: &mut ExternalArguments<'entities>,
-) -> Vec<SimpleExpr> {
+/// `locations` is the hoisted geometry column the write stages: the EWKB of
+/// each row and of its reach, or none.
+pub(super) fn entity_arrays(entities: &PreparedEntityColumns, locations: &[Option<&HoistedEwkb>]) -> Vec<SimpleExpr> {
     let ids = entities.ids.iter().map(Identifier::as_str).collect::<Vec<_>>();
     vec![
         text_array(&ids),
@@ -253,8 +229,8 @@ pub(super) fn entity_arrays<'entities>(
         text_array(&literal_texts(&entities.attribute_name_keys)),
         text_array(&literal_texts(&entities.attribute_instance_name_keys)),
         text_array(&literal_texts(&entities.attribute_instance_kinds)),
-        external.push(entities.scope_paths_bind()),
-        external.push(entities.verbatim_scope_paths_bind()),
+        nullable_array(entities.scope_paths_bind()),
+        nullable_array(entities.verbatim_scope_paths_bind()),
         nullable_array(locations.iter().map(|ewkb| ewkb.map(|ewkb| ewkb.geometry().to_vec()))),
         nullable_array(locations.iter().map(|ewkb| ewkb.and_then(HoistedEwkb::reach).map(<[u8]>::to_vec))),
         nullable_array(entities.location_expires_ats.iter().copied()),
@@ -297,9 +273,12 @@ pub(super) fn projection_cte(columns: &[UnnestColumn], arrays: Vec<SimpleExpr>, 
             cast(staged(StagedColumn::AttributeInstanceKindsLiteral), PostgresType::SmallintArray),
             EntitySearch::AttributeInstanceKinds,
         )
-        .expr_as(array_of(StagedColumn::ScopePathsJson, PostgresType::Ltree), EntitySearch::ScopePaths)
         .expr_as(
-            array_of(StagedColumn::VerbatimScopePathsJson, PostgresType::Text),
+            cast(staged(StagedColumn::ScopePathsLiteral), PostgresType::LtreeArray),
+            EntitySearch::ScopePaths,
+        )
+        .expr_as(
+            cast(staged(StagedColumn::VerbatimScopePathsLiteral), PostgresType::TextArray),
             EntitySearch::VerbatimScopePaths,
         )
         .expr_as(geometry(HOISTED_LOCATION.ewkb), HOISTED_LOCATION.stored)

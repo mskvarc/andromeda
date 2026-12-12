@@ -9,24 +9,8 @@ WITH
     "d"."attribute_name_keys_literal"::integer[] AS "attribute_name_keys",
     "d"."attribute_instance_name_keys_literal"::integer[] AS "attribute_instance_name_keys",
     "d"."attribute_instance_kinds_literal"::smallint[] AS "attribute_instance_kinds",
-    (
-      CASE
-        WHEN ("d"."scope_paths_json" IS NOT NULL) THEN ARRAY (
-          SELECT
-            jsonb_array_elements_text("d"."scope_paths_json")::ltree
-        )
-        ELSE NULL
-      END
-    ) AS "scope_paths",
-    (
-      CASE
-        WHEN ("d"."verbatim_scope_paths_json" IS NOT NULL) THEN ARRAY (
-          SELECT
-            jsonb_array_elements_text("d"."verbatim_scope_paths_json")::text
-        )
-        ELSE NULL
-      END
-    ) AS "verbatim_scope_paths",
+    "d"."scope_paths_literal"::ltree[] AS "scope_paths",
+    "d"."verbatim_scope_paths_literal"::text[] AS "verbatim_scope_paths",
     (
       CASE
         WHEN ("d"."loc" IS NOT NULL) THEN ST_MakeValid(ST_GeomFromEWKB("d"."loc"))
@@ -46,23 +30,23 @@ WITH
       $3::text[],
       $4::text[],
       $5::text[],
-      $55::jsonb[],
-      $56::jsonb[],
-      $6::bytea[],
-      $7::bytea[],
-      $8::timestamptz[],
-      $9::timestamptz[],
+      $6::text[],
+      $7::text[],
+      $8::bytea[],
+      $9::bytea[],
       $10::timestamptz[],
-      $11::boolean[],
-      $12::timestamptz[]
+      $11::timestamptz[],
+      $12::timestamptz[],
+      $13::boolean[],
+      $14::timestamptz[]
     ) AS d(
       id,
       entity_type_name_keys_literal,
       attribute_name_keys_literal,
       attribute_instance_name_keys_literal,
       attribute_instance_kinds_literal,
-      scope_paths_json,
-      verbatim_scope_paths_json,
+      scope_paths_literal,
+      verbatim_scope_paths_literal,
       loc,
       loc_reach,
       loc_expires_at,
@@ -92,19 +76,19 @@ WITH
     )
   SELECT
     "proj"."id",
-    $13,
-    $14,
+    $15,
+    $16,
     "proj"."expires_at",
     "proj"."min_attribute_expires_at",
     (
       CASE
-        WHEN ("proj"."establishes_evolution") THEN $15
+        WHEN ("proj"."establishes_evolution") THEN $17
         ELSE NULL
       END
     ),
     (
       CASE
-        WHEN ("proj"."establishes_evolution") THEN $16
+        WHEN ("proj"."establishes_evolution") THEN $18
         ELSE NULL
       END
     ),
@@ -121,9 +105,9 @@ WITH
           AND cardinality("proj"."attribute_instance_name_keys") > 0
         ) THEN date_trunc(
           'hour',
-          GREATEST($17, "proj"."latest_observed_at"),
+          GREATEST($19, "proj"."latest_observed_at"),
           'UTC'
-        ) + (make_interval(secs => $18))
+        ) + (make_interval(secs => $20))
         ELSE NULL
       END
     )
@@ -139,7 +123,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $19
+          ) > $21
         ) THEN "entities"."created_at"
         ELSE "excluded"."created_at"
       END
@@ -151,7 +135,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $20
+          ) > $22
         ) THEN "entities"."modified_at"
         ELSE "excluded"."modified_at"
       END
@@ -163,7 +147,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $21
+          ) > $23
         ) THEN "entities"."expires_at"
         ELSE "excluded"."expires_at"
       END
@@ -175,7 +159,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $22
+          ) > $24
         ) THEN "entities"."min_attribute_expires_at"
         ELSE "excluded"."min_attribute_expires_at"
       END
@@ -187,7 +171,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $23
+          ) > $25
         ) THEN "entities"."write_count"
         ELSE "entities"."write_count" + 1
       END
@@ -348,41 +332,41 @@ WITH
     "r"."rank" AS "rank"
   FROM
     UNNEST(
-      $24::text[],
-      $25::integer[],
       $26::text[],
-      $27::boolean[],
-      $28::integer[],
-      $29::smallint[],
-      $30::smallint[],
+      $27::integer[],
+      $28::text[],
+      $29::boolean[],
+      $30::integer[],
+      $31::smallint[],
+      $32::smallint[],
       $57::numeric[],
-      $31::text[],
-      $32::text[],
-      $33::boolean[],
-      $34::timestamptz[],
-      $35::bytea[],
-      $36::bytea[],
+      $33::text[],
+      $34::text[],
+      $35::boolean[],
+      $36::timestamptz[],
+      $37::bytea[],
+      $38::bytea[],
       $58::jsonb[],
       $59::jsonb[],
-      $37::text[],
-      $38::text[],
-      $39::integer[],
+      $39::text[],
       $40::text[],
       $41::integer[],
       $42::text[],
-      $43::smallint[],
-      $44::timestamptz[],
-      $45::timestamptz[],
+      $43::integer[],
+      $44::text[],
+      $45::smallint[],
       $46::timestamptz[],
       $47::timestamptz[],
+      $48::timestamptz[],
+      $49::timestamptz[],
       $60::sub_attribute_tree[],
-      $48::text[],
-      $49::bytea[],
-      $50::boolean[],
-      $51::integer[],
-      $52::integer[],
-      $53::text[],
-      $54::integer[]
+      $50::text[],
+      $51::bytea[],
+      $52::boolean[],
+      $53::integer[],
+      $54::integer[],
+      $55::text[],
+      $56::integer[]
     ) AS r(
       id,
       attribute_name_key,

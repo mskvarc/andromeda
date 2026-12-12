@@ -25,14 +25,18 @@ pub struct IntegerArrayLiteral {
 
 impl IntegerArrayLiteral {
     /// The literal of `values`, in the order given.
+    ///
+    /// Every element is formatted into one reused stack buffer, so building a
+    /// literal allocates nothing beside its own text.
     pub fn of(values: impl IntoIterator<Item = i64>) -> IntegerArrayLiteral {
+        let mut digits = itoa::Buffer::new();
         let mut text = String::from("{");
         let mut len = 0;
         for value in values {
             if len > 0 {
                 text.push(',');
             }
-            text.push_str(&value.to_string());
+            text.push_str(digits.format(value));
             len += 1;
         }
         text.push('}');
@@ -109,6 +113,14 @@ mod tests {
     #[test]
     fn negative_and_wide_integers_are_written_exactly() {
         assert_eq!(IntegerArrayLiteral::of([-1, i64::from(i32::MAX)]).as_str(), "{-1,2147483647}");
+    }
+
+    #[test]
+    fn the_extreme_integers_and_zero_are_written_exactly() {
+        assert_eq!(
+            IntegerArrayLiteral::of([i64::MIN, 0, i64::MAX]).as_str(),
+            "{-9223372036854775808,0,9223372036854775807}"
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod n_qry_scp_0005;
 mod n_qry_scp_0006;
 mod n_qry_scp_0007;
 mod n_qry_scp_0008;
+mod n_qry_scp_0009;
 mod n_qry_scp_4001;
 mod n_qry_scp_4002;
 mod n_qry_scp_4003;
