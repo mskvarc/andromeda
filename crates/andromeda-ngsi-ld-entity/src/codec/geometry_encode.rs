@@ -2,15 +2,15 @@
 //!
 //! A geometry is written as the `GeoJSON` vocabulary node expansion produces:
 //! `@type` naming the geometry type, `coordinates` as nested `@list`s of
-//! `{"@value": n}` ordinates, then the `bbox` as one `@list` of ordinates and
-//! each foreign member as the expanded values it holds. An ordinate is held as
-//! a double, and is written as the canonical spelling of that double's
-//! shortest round-trip decimal; the clause 4.7.2 string form is written back as
-//! its text.
+//! `{"@value": n}` ordinates, then the `@id`, the `bbox` as one `@list` of
+//! ordinates and each foreign member as the expanded values it holds. An
+//! ordinate is held as a double, and is written as the canonical spelling of
+//! that double's shortest round-trip decimal; the clause 4.7.2 string form is
+//! written back as its text.
 
 use crate::{
     codec::{
-        geojson_members_codec::write_members,
+        geojson_members_codec::{member_entries, write_members},
         value_encode::{ListOut, TextOut},
     },
     expanded_geometry_type::geometry_type_iri,
@@ -48,8 +48,7 @@ impl Serialize for GeometryOut<'_> {
         let form = self.0.form();
         let members = self.0.members();
         let type_iri = geometry_type_iri(form.geometry_type());
-        let entries = members.map_or(0, |members| usize::from(members.bbox().is_some()) + members.foreign().len());
-        let mut map = serializer.serialize_map(Some(2 + entries))?;
+        let mut map = serializer.serialize_map(Some(2 + members.map_or(0, member_entries)))?;
         map.serialize_entry("@type", &[type_iri])?;
         map.serialize_entry(properties::COORDINATES.as_str(), &[CoordinatesOut(form)])?;
         if let Some(members) = members {

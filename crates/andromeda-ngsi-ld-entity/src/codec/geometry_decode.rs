@@ -5,10 +5,11 @@
 //! Null of a deletion. Clause 4.7.1 admits nothing else: a `GeometryCollection`,
 //! a JSON literal, or any other value is refused. The node's `coordinates` are
 //! recorded onto a coordinate tape, whichever of them and its `@type` came
-//! first, and read as the type nests them once the node is closed. Its `bbox` (IETF RFC 7946
-//! section 5, the core context's `geojson:bbox` `@list` term) and its foreign
-//! members (section 6.1, any other expanded name) are read beside them; the
-//! NGSI-LD Null is refused inside either, as entity state never holds it.
+//! first, and read as the type nests them once the node is closed. Its `@id`
+//! (the geometry's `id`, which the core context maps to `@id`), its `bbox` (IETF
+//! RFC 7946 section 5, the core context's `geojson:bbox` `@list` term) and its
+//! foreign members (section 6.1, any other expanded name) are read beside them;
+//! the NGSI-LD Null is refused in any of them, as entity state never holds it.
 
 use crate::{
     codec::{
@@ -136,7 +137,8 @@ impl<'de> Visitor<'de> for GeoElementSeed<'_> {
                 },
                 ObjectKey::Name(name) if name.as_str() == properties::COORDINATES.as_str() => parts.coordinates = Some(map.next_value_seed(CoordinatesSeed)?),
                 ObjectKey::Name(name) => parts.members.read(seed.context, seed.attribute, name.into_owned(), &mut map)?,
-                ObjectKey::Id | ObjectKey::Language | ObjectKey::Direction | ObjectKey::List | ObjectKey::OtherKeyword | ObjectKey::InvalidName(_) => {
+                ObjectKey::Id => parts.members.read_id(seed.context, seed.attribute, &mut map)?,
+                ObjectKey::Language | ObjectKey::Direction | ObjectKey::List | ObjectKey::OtherKeyword | ObjectKey::InvalidName(_) => {
                     return Err(refuse(seed.malformed(MemberShape::Geometry)));
                 }
             }
@@ -154,7 +156,7 @@ struct GeoParts<'de> {
     geometry_type: Option<GeometryType>,
     /// The coordinates, recorded before or after the type.
     coordinates: Option<CoordinateTape>,
-    /// The `bbox` and the foreign members.
+    /// The `@id`, the `bbox` and the foreign members.
     members: MembersRead,
 }
 

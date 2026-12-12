@@ -53,6 +53,8 @@ pub(crate) enum ExpandedItem {
 pub(crate) struct ExpandedGeometry {
     /// The positions.
     pub form: GeometryForm,
+    /// The `@id` the geometry's `id`, `@id` or alias of `@id` expanded to.
+    pub id: Option<String>,
     /// The `bbox`, when one was written.
     pub bbox: Option<BoundingBox>,
     /// The foreign members by expanded name, each with its values in order.
@@ -65,6 +67,7 @@ impl ExpandedGeometry {
     pub(crate) const fn bare(form: GeometryForm) -> ExpandedGeometry {
         ExpandedGeometry {
             form,
+            id: None,
             bbox: None,
             foreign: Vec::new(),
         }

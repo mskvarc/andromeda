@@ -266,7 +266,8 @@ fn add_geometry(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, geomet
 /// expanded as the members of the object written under `key`, as the processor
 /// expands every member of a geometry object it reads. The object is the
 /// foreign members in name order, each value read in place from the literal
-/// it is held as.
+/// it is held as. A foreign member the context maps to `@id`, such as the core
+/// context's `id` (clause 4.4), gives the geometry node its identifier.
 fn geometry_item(scope: &TermScope<'_>, key: &str, geometry: &Geometry) -> Result<ExpandedItem, Decline> {
     let mut expanded = ExpandedGeometry::bare(geometry.form().clone()); // clone: the returned geometry outlives the borrowed request, so it owns the form
     if let Some(members) = geometry.members() {
@@ -278,7 +279,10 @@ fn geometry_item(scope: &TermScope<'_>, key: &str, geometry: &Geometry) -> Resul
                 .map(|(name, value)| (CompactMemberName::of_parts(Cow::Borrowed(name.as_ref()), None), value.piece()))
                 .collect();
             match expand_shaped(scope, Some(key), NodeShape::Object(NodeMembers::new(foreign)))? {
-                Expanded::One(ExpandedItem::Node(node)) if node.id.is_none() && node.types.is_empty() => expanded.foreign = node.members,
+                Expanded::One(ExpandedItem::Node(node)) if node.types.is_empty() => {
+                    expanded.id = node.id;
+                    expanded.foreign = node.members;
+                }
                 Expanded::Null => {}
                 Expanded::One(ExpandedItem::Node(_) | ExpandedItem::Value(_) | ExpandedItem::Json(_) | ExpandedItem::List(_) | ExpandedItem::Geometry(_))
                 | Expanded::Many(_) => return Err(Decline::MalformedJsonLd),

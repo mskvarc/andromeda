@@ -11,15 +11,17 @@
 //! geometry whose compacted type is its own `GeoJSON` token is then kept as
 //! the typed geometry it is (see [`Compacted::Geometry`]). Every other
 //! geometry, and any geometry of a context that redefines `coordinates`, is
-//! written in full: so is a geometry carrying a `bbox` (IETF RFC 7946 section
-//! 5, written under the core context's `bbox` `@list` term) or foreign members
-//! (section 6.1, compacted as the members of any node), which the compact
-//! model then reads back with them (clause 4.6.4).
+//! written in full: so is a geometry carrying an identifier (its node's `@id`,
+//! written as `id`, clause 4.4), a `bbox` (IETF RFC 7946 section 5, written
+//! under the core context's `bbox` `@list` term) or foreign members (section
+//! 6.1, compacted as the members of any node), which the compact model then
+//! reads back with them (clause 4.6.4).
 
 use crate::{
     compacted::Compacted,
     compacted_object_builder::CompactedObjectBuilder,
     expanded_item::ExpandedItem,
+    node_target::NodeTarget,
     reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
     selection::SelectedTerm,
@@ -27,7 +29,10 @@ use crate::{
     value_shape::ValueShape,
     walk::Walk,
 };
-use andromeda_ngsi_ld_entity::{geometry_value::GeometryValue, value_mode::Stored};
+use andromeda_ngsi_ld_entity::{
+    geometry_value::{ExpandedGeoJsonMembers, GeometryValue},
+    value_mode::Stored,
+};
 use andromeda_ngsi_ld_geometry::{
     bounding_box::BoundingBox,
     form::{GeometryForm, PolygonRings},
@@ -46,7 +51,8 @@ impl Walk<'_> {
         let coordinates = self.coordinates_key(form)?;
         let mut result = CompactedObjectBuilder::new();
         let geometry_type = self.terms.type_value(TypeName::Geometry(form.geometry_type()))?;
-        self.write_identity(&mut result, None, &[geometry_type])?;
+        let id = value.members().and_then(ExpandedGeoJsonMembers::id).map(NodeTarget::of_node_id);
+        self.write_identity(&mut result, id.as_ref().map(NodeTarget::term), &[geometry_type])?;
         let Some(members) = value.members() else {
             if reads_as_geometry(&result, form) {
                 return Ok(Compacted::Geometry(form));

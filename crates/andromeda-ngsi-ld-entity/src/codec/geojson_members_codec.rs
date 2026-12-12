@@ -1,6 +1,6 @@
 //! The `bbox` and the foreign members of a geometry (IETF RFC 7946 sections 5
 //! and 6.1) as the stored JSON holds them: the members of the expanded
-//! `GeoJSON` node beside its `@type` and `coordinates`.
+//! `GeoJSON` node beside its `@type` and `coordinates`, its `@id` among them.
 //!
 //! The stored document writes them inside the geometry node; a history row and
 //! a durable intent, which keep a geometry's positions apart, keep them as an
@@ -8,6 +8,7 @@
 
 use crate::{
     codec::{
+        borrowed_text::BorrowedText,
         decode_context::DecodeContext,
         element::{ElementsSeed, values_without_null},
         geometry_encode::BoundingBoxOut,
@@ -20,6 +21,7 @@ use crate::{
     geometry_value::ExpandedGeoJsonMembers,
     literal::LiteralValue,
     member_shape::MemberShape,
+    node_id::NodeId,
     refusal::EntityRefusal,
     value_mode::Fragment,
 };
@@ -28,7 +30,7 @@ use andromeda_ngsi_ld_geometry::{
     geojson::GeometryError,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use andromeda_ngsi_ld_vocabulary::expanded::properties;
+use andromeda_ngsi_ld_vocabulary::{expanded::properties, keyword, ngsi_ld_null::is_ngsi_ld_null};
 use indexmap::IndexMap;
 use serde::{
     Deserializer,
@@ -43,6 +45,8 @@ use std::fmt;
 /// are read.
 #[derive(Default)]
 pub(crate) struct MembersRead {
+    /// The node's `@id`, once read.
+    id: Option<NodeId>,
     /// The `bbox`, once read.
     bbox: Option<BoundingBox>,
     /// The foreign members, by expanded name.
@@ -90,9 +94,29 @@ impl MembersRead {
         Ok(())
     }
 
+    /// Read the `@id` of a geometry node of `attribute`.
+    pub(crate) fn read_id<'de, A: MapAccess<'de>>(&mut self, context: &DecodeContext, attribute: &AttributeName, map: &mut A) -> Result<(), A::Error> {
+        let BorrowedText(text) = map.next_value::<BorrowedText<'de>>()?;
+        if self.id.is_some() {
+            return Err(context.refuse(EntityRefusal::Malformed {
+                attribute: Some(attribute.clone()),
+                member: MemberShape::Geometry,
+            }));
+        }
+        // Clause 4.5.0 reserves the Null for deletion, and a geometry is
+        // replaced whole: beside its positions the Null is neither.
+        if is_ngsi_ld_null(&text) {
+            return Err(context.refuse(EntityRefusal::NullBesideData {
+                attribute: Some(attribute.clone()),
+            }));
+        }
+        self.id = Some(NodeId::from(text.as_ref()));
+        Ok(())
+    }
+
     /// The members read, or `None` when there was none.
     pub(crate) fn finish(self) -> Option<ExpandedGeoJsonMembers> {
-        ExpandedGeoJsonMembers::non_empty(self.bbox, self.foreign)
+        ExpandedGeoJsonMembers::non_empty(self.id, self.bbox, self.foreign)
     }
 }
 
@@ -115,8 +139,16 @@ fn bounding_box(values: &[ExpandedValue<Fragment>]) -> Result<BoundingBox, Geome
     Ok(BoundingBox::try_from_ordinates(&ordinates)?)
 }
 
+/// The entries [`write_members`] writes for `members`.
+pub(crate) fn member_entries(members: &ExpandedGeoJsonMembers) -> usize {
+    usize::from(members.id().is_some()) + usize::from(members.bbox().is_some()) + members.foreign().len()
+}
+
 /// Write the members as entries of the geometry node `map` is writing.
 pub(crate) fn write_members<M: SerializeMap>(map: &mut M, members: &ExpandedGeoJsonMembers) -> Result<(), M::Error> {
+    if let Some(id) = members.id() {
+        map.serialize_entry(keyword::ID, id.as_str())?;
+    }
     if let Some(bbox) = members.bbox() {
         map.serialize_entry(properties::BBOX.as_str(), &[BoundingBoxOut(bbox)])?;
     }
@@ -131,7 +163,7 @@ pub(crate) fn write_members<M: SerializeMap>(map: &mut M, members: &ExpandedGeoJ
 // and a durable intent store them as.
 impl Serialize for ExpandedGeoJsonMembers {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(usize::from(self.bbox().is_some()) + self.foreign().len()))?;
+        let mut map = serializer.serialize_map(Some(member_entries(self)))?;
         write_members(&mut map, self)?;
         map.end()
     }
@@ -144,8 +176,8 @@ impl ExpandedGeoJsonMembers {
     /// # Errors
     ///
     /// Returns the [`EntityRefusal`] of a text that is no such object: a
-    /// member that is no expanded name, a `bbox` RFC 7946 section 5 refuses,
-    /// the NGSI-LD Null anywhere.
+    /// member that is no expanded name, an `@id` that is no string, a `bbox`
+    /// RFC 7946 section 5 refuses, the NGSI-LD Null anywhere.
     pub fn from_stored(attribute: &AttributeName, json: &str) -> Result<Option<ExpandedGeoJsonMembers>, EntityRefusal> {
         let context = DecodeContext::default();
         let mut deserializer = sonic_rs::Deserializer::from_str(json);
@@ -185,10 +217,10 @@ impl<'de> Visitor<'de> for MembersSeed<'_> {
                 ObjectKey::Name(name) if name.as_str() != properties::COORDINATES.as_str() => {
                     members.read(self.context, self.attribute, name.into_owned(), &mut map)?;
                 }
+                ObjectKey::Id => members.read_id(self.context, self.attribute, &mut map)?,
                 ObjectKey::Name(_)
                 | ObjectKey::Value
                 | ObjectKey::Type
-                | ObjectKey::Id
                 | ObjectKey::Language
                 | ObjectKey::Direction
                 | ObjectKey::List
@@ -207,7 +239,7 @@ impl<'de> Visitor<'de> for MembersSeed<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{geometry_value::ExpandedGeoJsonMembers, refusal::EntityRefusal};
+    use crate::{geometry_value::ExpandedGeoJsonMembers, member_shape::MemberShape, node_id::NodeId, refusal::EntityRefusal};
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 
     fn attribute() -> AttributeName {
@@ -220,6 +252,45 @@ mod tests {
         let stored = r#"{"https://purl.org/geojson/vocab#bbox":[{"@list":[{"@value":1},{"@value":2},{"@value":3},{"@value":4}]}],"https://ex.org/plotName":[{"@value":"plot 7"}]}"#;
         let members = ExpandedGeoJsonMembers::from_stored(&attribute(), stored).expect("readable").expect("members");
         pretty_assertions::assert_eq!(sonic_rs::to_string(&members).expect("writable"), stored);
+    }
+
+    /// Clause 4.4: the geometry node's `@id` travels with the other members,
+    /// alone or beside them, and is written back first.
+    #[test]
+    fn stored_members_with_an_identifier_round_trip() {
+        for stored in [
+            r#"{"@id":"urn:ngsi-ld:Geometry:1","https://ex.org/plotName":[{"@value":"plot 7"}]}"#,
+            r#"{"@id":"_:b0"}"#,
+            r#"{"@id":"g1"}"#,
+        ] {
+            let members = ExpandedGeoJsonMembers::from_stored(&attribute(), stored).expect("readable").expect("members");
+            pretty_assertions::assert_eq!(sonic_rs::to_string(&members).expect("writable"), stored);
+        }
+        let members = ExpandedGeoJsonMembers::from_stored(&attribute(), r#"{"@id":"urn:ngsi-ld:Geometry:1"}"#)
+            .expect("readable")
+            .expect("members");
+        assert!(matches!(members.id(), Some(NodeId::Uri(_))), "{members:?}");
+    }
+
+    /// Clause 4.5.0: the NGSI-LD Null is no identifier of a geometry, and a
+    /// node holds one `@id`, which is a string.
+    #[test]
+    fn a_null_a_repeated_or_a_non_string_identifier_is_refused() {
+        let null = ExpandedGeoJsonMembers::from_stored(&attribute(), r#"{"@id":"urn:ngsi-ld:null"}"#);
+        assert!(matches!(null, Err(EntityRefusal::NullBesideData { .. })), "{null:?}");
+        let repeated = ExpandedGeoJsonMembers::from_stored(&attribute(), r#"{"@id":"urn:ngsi-ld:Geometry:1","@id":"urn:ngsi-ld:Geometry:2"}"#);
+        assert!(
+            matches!(
+                repeated,
+                Err(EntityRefusal::Malformed {
+                    member: MemberShape::Geometry,
+                    ..
+                })
+            ),
+            "{repeated:?}"
+        );
+        let number = ExpandedGeoJsonMembers::from_stored(&attribute(), r#"{"@id":7}"#);
+        assert!(matches!(number, Err(EntityRefusal::Syntax { .. })), "{number:?}");
     }
 
     /// An empty object is no member at all.

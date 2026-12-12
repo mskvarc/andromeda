@@ -10,13 +10,19 @@
 //! (clause 4.7.2: a geometry's JSON syntax "is only preserved in the regular
 //! JSON-LD representation"). The model keeps both in their expanded form, as it
 //! keeps the members of a structured Property value.
+//!
+//! A geometry's `id` is a foreign member to RFC 7946, but the core `@context`
+//! maps `id` to `@id` (clause 4.4, Annex B), so expansion makes it the
+//! identifier of the geometry node. The model keeps it beside the `bbox` and
+//! the foreign members, as a structured value node keeps its `@id`, and
+//! compaction writes it back as `id`.
 
-use crate::{expanded_value::ExpandedValue, expanded_value_name::ExpandedValueName};
+use crate::{expanded_value::ExpandedValue, expanded_value_name::ExpandedValueName, node_id::NodeId};
 use andromeda_ngsi_ld_geometry::{bounding_box::BoundingBox, form::GeometryForm};
 use indexmap::IndexMap;
 
-/// A geometry: its positions, and its `bbox` and foreign members when either
-/// was written.
+/// A geometry: its positions, and its identifier, `bbox` and foreign members
+/// when any was written.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GeometryValue {
     /// The positions, as written.
@@ -61,10 +67,13 @@ impl GeometryValue {
     }
 }
 
-/// The `bbox` and the foreign members of one geometry node, the foreign
-/// members by expanded name.
+/// The identifier, the `bbox` and the foreign members of one geometry node,
+/// the foreign members by expanded name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExpandedGeoJsonMembers {
+    /// The node's `@id`, when the geometry was written with an `id`, an `@id`
+    /// or a term its context aliases to `@id`.
+    id: Option<NodeId>,
     /// The bounding box, when one was written.
     bbox: Option<BoundingBox>,
     /// The foreign members by expanded name, in the order they were read.
@@ -72,10 +81,21 @@ pub struct ExpandedGeoJsonMembers {
 }
 
 impl ExpandedGeoJsonMembers {
-    /// The members `bbox` and `foreign` make, or `None` when there is neither.
+    /// The members `id`, `bbox` and `foreign` make, or `None` when there is
+    /// none of them.
     #[must_use]
-    pub fn non_empty(bbox: Option<BoundingBox>, foreign: IndexMap<ExpandedValueName, Vec<ExpandedValue>>) -> Option<ExpandedGeoJsonMembers> {
-        (bbox.is_some() || !foreign.is_empty()).then_some(ExpandedGeoJsonMembers { bbox, foreign })
+    pub fn non_empty(
+        id: Option<NodeId>,
+        bbox: Option<BoundingBox>,
+        foreign: IndexMap<ExpandedValueName, Vec<ExpandedValue>>,
+    ) -> Option<ExpandedGeoJsonMembers> {
+        (id.is_some() || bbox.is_some() || !foreign.is_empty()).then_some(ExpandedGeoJsonMembers { id, bbox, foreign })
+    }
+
+    /// The node's identifier, when one was written.
+    #[must_use]
+    pub const fn id(&self) -> Option<&NodeId> {
+        self.id.as_ref()
     }
 
     /// The bounding box, when one was written.
