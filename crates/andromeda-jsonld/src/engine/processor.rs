@@ -215,7 +215,11 @@ mod tests {
             preloaded_engine::engine_preloading,
             processor::JsonLdEngine,
         },
-        loader::test_origin::{TestOrigin, ok, redirect},
+        error::JsonLdError,
+        loader::{
+            error::InvalidContextDocument,
+            test_origin::{TestOrigin, ok, redirect},
+        },
         test_documents::{as_value, expanded_document, literal},
     };
     use andromeda_ngsi_ld_vocabulary::{NGSI_LD_CORE_CONTEXT_URL, core_context::NGSI_LD_CORE_CONTEXT_V16_URL};
@@ -426,6 +430,64 @@ mod tests {
         assert!(context.active().base_iri().is_none());
         let expanded = expanded_document(&engine, &vehicle_with_speed(), &spec).await.expect("expansion succeeds");
         assert!(expanded[0].get("https://example.org/speed").is_some(), "{expanded}");
+    }
+
+    /// JSON-LD 1.1 section 4.1.10 merges an imported context into the
+    /// definition importing it, `@base` included. An NGSI-LD document has no
+    /// base IRI, so a relative, `null` or absolute `@base` the imported
+    /// document sets is admitted and has no effect, as it has none in the
+    /// same document named directly.
+    #[tokio::test]
+    async fn a_base_an_imported_document_sets_is_admitted_as_one_named_directly_is() {
+        let origin = TestOrigin::start().await;
+        let engine = JsonLdEngine::builder().allow_remote(true).build().expect("engine builds");
+        for (path, base) in [
+            ("/relative.jsonld", json!("things/")),
+            ("/null.jsonld", json!(null)),
+            ("/absolute.jsonld", json!("http://example.org/things/")),
+        ] {
+            let document = json!({ "@context": { "@base": base, "speed": "https://example.org/speed" } }).to_string();
+            origin.stage(path, ok("application/ld+json", &document, &[])).await;
+            let url = origin.url(path);
+            let imported = ContextSpec::from_body(literal(&json!([{ "@import": url.as_str() }])));
+            let referenced = ContextSpec::from_body(literal(&json!([url.as_str()])));
+
+            let expansion = engine.expansion_context(&imported).await.expect("the imported context processes");
+            let compaction = engine.compactor(&imported).processed_context().await.expect("the imported context processes");
+            let named = engine.expansion_context(&referenced).await.expect("the referenced context processes");
+
+            assert!(expansion.active().base_iri().is_none(), "{base}");
+            assert!(compaction.active_context().base_iri().is_none(), "{base}");
+            assert!(named.active().base_iri().is_none(), "{base}");
+            let expanded = expanded_document(&engine, &vehicle_with_speed(), &imported).await.expect("expansion succeeds");
+            assert!(expanded[0].get("https://example.org/speed").is_some(), "{base}: {expanded}");
+        }
+    }
+
+    /// JSON-LD 1.1 section 9.15: a `@base` that is neither an IRI reference
+    /// nor `null` makes the imported document no valid context.
+    #[tokio::test]
+    async fn an_imported_document_whose_base_is_no_iri_reference_is_refused() {
+        let origin = TestOrigin::start().await;
+        let engine = JsonLdEngine::builder().allow_remote(true).build().expect("engine builds");
+        for (path, base) in [("/boolean.jsonld", json!(true)), ("/spaced.jsonld", json!("a b"))] {
+            let document = json!({ "@context": { "@base": base, "speed": "https://example.org/speed" } }).to_string();
+            origin.stage(path, ok("application/ld+json", &document, &[])).await;
+            let imported = ContextSpec::from_body(literal(&json!([{ "@import": origin.url(path).as_str() }])));
+
+            let refused = engine.expansion_context(&imported).await;
+
+            assert!(
+                matches!(
+                    refused,
+                    Err(JsonLdError::ContextInvalid {
+                        source: InvalidContextDocument::InvalidContext(_),
+                        ..
+                    })
+                ),
+                "{base}: {refused:?}"
+            );
+        }
     }
 
     #[tokio::test]

@@ -11,6 +11,16 @@
 //! context document itself is left untouched: that one *is* the definition,
 //! not a redundant import of it.
 //!
+//! A `@base` at the top of the document's `@context` that is `null` or an IRI
+//! reference is left out of that form too. JSON-LD gives the `@base` of a
+//! context read by reference no effect (JSON-LD 1.1 section 4.1.3), but merges
+//! an imported context into the definition importing it, `@base` included
+//! (section 4.1.10), and JSON-LD 1.1 API Context Processing step 5.7 then
+//! applies that base to the definition, failing a relative one that has no
+//! base to resolve against. An NGSI-LD document has no base IRI, so an
+//! `@import` brings none in, as a reference brings none. A `@base` that is
+//! neither an IRI reference nor `null` stays, for the processor to refuse.
+//!
 //! Relative references are kept as written. JSON-LD 1.1 API section 4.1.2
 //! step 5.2.6 processes a remote context with "the documentUrl of context
 //! document for base URL", the final URL of the loaded document after
@@ -24,7 +34,9 @@
 
 use crate::{
     context_graph::reference_iri,
+    context_subtree::local_context_document,
     context_tail::ContextTail,
+    context_value::written_without_base,
     core_context::is_ngsi_ld_core_context_url,
     core_context_precedence::defines_nothing_but_an_import,
     loader::remote_document::ld_json_media_type,
@@ -34,6 +46,7 @@ use andromeda_ngsi_ld_vocabulary::keyword;
 use iri_rs::IriBuf;
 use jsonld::RemoteDocument;
 use jstrict::{Object, Value};
+use std::borrow::Cow;
 
 /// A context document, prepared for the JSON-LD processor.
 #[derive(Debug)]
@@ -62,7 +75,7 @@ impl ContextDocument {
     /// refuses the admitted text.
     pub(crate) fn prepared(url: &IriBuf, written: &JsonLiteral) -> Result<PreparedContext, JsonLiteralError> {
         let tail = ContextTail::of_document(written.piece());
-        let mut json = written.to_processor_json()?;
+        let mut json = document_without_base(written)?.to_processor_json()?;
         if !is_ngsi_ld_core_context_url(url.as_ref()) {
             remove_embedded_core_references(&mut json, url);
         }
@@ -96,6 +109,21 @@ impl ContextDocument {
     pub(crate) const fn json(&self) -> &Value {
         &self.json
     }
+}
+
+/// `document` with its `@context` written without the `@base` members an
+/// NGSI-LD document gives no effect, or `document` itself when it carries none.
+///
+/// # Errors
+///
+/// Returns the [`JsonLiteralError`] of a document written again that is not
+/// admissible JSON, which one read from an admitted document never is.
+pub(crate) fn document_without_base(document: &JsonLiteral) -> Result<Cow<'_, JsonLiteral>, JsonLiteralError> {
+    let Some(written) = document.piece().member(keyword::CONTEXT).and_then(written_without_base) else {
+        return Ok(Cow::Borrowed(document));
+    };
+    let context = JsonLiteral::admit(&written)?;
+    local_context_document(context.piece()).map(Cow::Owned)
 }
 
 /// Collect the references of one `@context` slot.
@@ -319,6 +347,40 @@ mod tests {
         let (prepared, _) = prepare("https://example.com/terms.jsonld", &document);
 
         pretty_assertions::assert_eq!(prepared, document);
+    }
+
+    /// An NGSI-LD document has no base IRI, so the form the processor reads
+    /// leaves out a `@base` that is `null` or an IRI reference, at the top of
+    /// the `@context` and in an element of it, and reads what the document
+    /// leaves in force last from the document as written.
+    #[test]
+    fn a_base_that_is_null_or_an_iri_reference_is_left_out() {
+        let speed = json!({ "speed": "https://example.com/speed" });
+        for base in [json!("things/"), json!(null), json!("https://example.com/things/")] {
+            let (alone, tail) = prepare(
+                "https://example.com/based.jsonld",
+                &json!({ "@context": { "@base": base, "speed": "https://example.com/speed" } }),
+            );
+            pretty_assertions::assert_eq!(alone, json!({ "@context": speed }), "{base}");
+            pretty_assertions::assert_eq!(tail, ContextTail::LocalDefinitions, "{base}");
+            let (listed, _) = prepare(
+                "https://example.com/based.jsonld",
+                &json!({ "@context": ["https://example.com/terms.jsonld", { "@base": base }, speed] }),
+            );
+            pretty_assertions::assert_eq!(listed, json!({ "@context": ["https://example.com/terms.jsonld", {}, speed] }), "{base}");
+        }
+    }
+
+    /// JSON-LD 1.1 section 9.15: a `@base` that is neither an IRI reference
+    /// nor `null` stays, for the processor to refuse.
+    #[test]
+    fn a_base_that_is_no_iri_reference_stays() {
+        for base in [json!(true), json!("a b")] {
+            let document = json!({ "@context": { "@base": base, "speed": "https://example.com/speed" } });
+            let (prepared, _) = prepare("https://example.com/based.jsonld", &document);
+
+            pretty_assertions::assert_eq!(prepared, document, "{base}");
+        }
     }
 
     /// A reference that resolves against the document's URL to the core
