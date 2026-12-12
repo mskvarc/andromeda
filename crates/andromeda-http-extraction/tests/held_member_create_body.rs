@@ -150,9 +150,52 @@ const fn values_refusal() -> PayloadBudgetExceeded {
     PayloadBudgetExceeded::EntityJsonValues { limit: entity_limit() }
 }
 
+/// A create body under a user `@context` that defines no core term, one
+/// Relationship `r` carrying an inline entity whose Property `p` holds
+/// [`NUMBERS`] numbers.
+fn inline_entity_body() -> Bytes {
+    numbers_body(
+        r#"{"@context":[{"unrelated":"https://example.org/unrelated"}],"id":"urn:ngsi-ld:Big:1","type":"Big","r":{"type":"Relationship","object":"urn:ngsi-ld:T:1","entity":{"id":"urn:ngsi-ld:T:1","type":"T","p":{"type":"Property","value":["#,
+        "]}}}}",
+    )
+}
+
+/// Clauses 4.5.3.2 and 4.5.22.2: no write carries an inline Linked Entity,
+/// and one is refused before the processor expands it, as the reading of the
+/// expanded write refuses it.
+#[test]
+fn a_create_carrying_an_inline_entity_of_millions_of_numbers_is_refused_before_the_processor_reads_it() {
+    let (expanded, peak) = expansion_peak(inline_entity_body());
+    assert!(
+        matches!(&expanded, Err(ExpansionError::Refused(_))),
+        "the inline entity refuses the create, got {expanded:?}"
+    );
+    println!("refusing the inline entity create peaked at {peak} bytes");
+    assert!(
+        peak < PEAK_BUDGET,
+        "refusing the inline entity create peaked at {peak} bytes, over the {PEAK_BUDGET} byte budget"
+    );
+}
+
 /// Assert that the create `body` is refused with `refusal`, its route peaking
 /// within [`PEAK_BUDGET`].
 fn assert_refused_within_budget(name: &str, body: Bytes, refusal: &PayloadBudgetExceeded) {
+    let (expanded, peak) = expansion_peak(body);
+    assert!(
+        matches!(&expanded, Err(ExpansionError::PayloadBudget(refused)) if refused == refusal),
+        "{refusal} refuses the {name}, got {expanded:?}"
+    );
+    println!("refusing the {name} peaked at {peak} bytes");
+    assert!(
+        peak < PEAK_BUDGET,
+        "refusing the {name} peaked at {peak} bytes, over the {PEAK_BUDGET} byte budget"
+    );
+}
+
+/// The bounded expansion of the create `body`, taken the route a create
+/// takes, and the most bytes the route held above what was allocated before
+/// it.
+fn expansion_peak(body: Bytes) -> (Result<(), ExpansionError>, u64) {
     let runtime = Builder::new_current_thread().enable_all().build().expect("the runtime builds");
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
     let mut request = Request::builder()
@@ -182,15 +225,5 @@ fn assert_refused_within_budget(name: &str, body: Bytes, refusal: &PayloadBudget
         }));
     });
 
-    let expanded = expanded.expect("the route ran");
-    assert!(
-        matches!(&expanded, Err(ExpansionError::PayloadBudget(refused)) if refused == refusal),
-        "{refusal} refuses the {name}, got {expanded:?}"
-    );
-    println!("refusing the {name} peaked at {} bytes", measured.bytes_max);
-    assert!(
-        measured.bytes_max < PEAK_BUDGET,
-        "refusing the {name} peaked at {} bytes, over the {PEAK_BUDGET} byte budget",
-        measured.bytes_max
-    );
+    (expanded.expect("the route ran"), measured.bytes_max)
 }
