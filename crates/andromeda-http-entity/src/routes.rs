@@ -10,6 +10,7 @@ use axum::{
     routing::{delete, get, patch, post, put},
 };
 use std::sync::Arc;
+use tower::ServiceBuilder;
 
 /// The state-complete entity route fragment consumed by current router assembly.
 pub struct EntityRoutes {
@@ -22,15 +23,16 @@ impl EntityRoutes {
     /// a focused tenant resolver, the enabled-extension set, and how Retrieve
     /// and Query Entities read `Accept-Language`.
     ///
-    /// The extension set is attached as a request extension so the single
-    /// `DELETE /entities` gate reads it: the purge's parameter extractor has no
-    /// config access, so the `purge_dataset_scope` gate is applied in the
-    /// handler off this layer.
+    /// The extension set is attached as a request extension to the `/entities`
+    /// routes, and only the `DELETE /entities` handler reads it: the purge's
+    /// parameter extractor has no config access, so the `purge_dataset_scope`
+    /// gate is applied in the handler off this layer.
     pub fn new(
         resolver: Arc<dyn TenantServicesResolver<EntityRouteServices>>,
         enabled: EnabledExtensions,
         accept_language: AcceptLanguageReading,
     ) -> EntityRoutes {
+        let snapshot_echo = ExchangeHookLayer::new(SnapshotEcho);
         let entity_routes = Router::new()
             .route("/", post(entity::create::create))
             .route("/", accept_language.negotiate(get(entity::query::query)))
@@ -44,13 +46,8 @@ impl EntityRoutes {
             .route("/{id}/attrs/{attr_id}", patch(entity::partial_update_attribute::partial_update_attr))
             .route("/{id}/attrs/{attr_id}", delete(entity::delete_attribute::delete_attr))
             .route("/{id}/attrs/{attr_id}", put(entity::replace_attribute::replace_attr))
-            // The single upstream gate for the `purge_dataset_scope` extension:
-            // the enabled set is available to the `DELETE /entities` handler,
-            // which is the only one that reads it.
-            .layer(Extension(enabled));
+            .layer(ServiceBuilder::new().layer(snapshot_echo).layer(Extension(enabled)));
 
-        // The batch query is consumption over POST, so it is added after the
-        // guard layer and stays outside it.
         let entity_operation_routes = Router::new()
             .route("/create", post(entity_operations::create::batch_create))
             .route("/upsert", post(entity_operations::upsert::batch_upsert))
@@ -62,13 +59,12 @@ impl EntityRoutes {
         let type_routes = Router::new().route("/", get(entity_type::query)).route("/{type_}", get(entity_type::get));
         let attribute_routes = Router::new().route("/", get(attribute::query)).route("/{attr_id}", get(attribute::get));
         let state = resolver;
-        let router = Router::new()
-            .nest("/entities", entity_routes)
+        let other_routes = Router::new()
             .nest("/entityOperations", entity_operation_routes)
             .nest("/types", type_routes)
             .nest("/attributes", attribute_routes)
-            .layer(ExchangeHookLayer::new(SnapshotEcho))
-            .with_state(state);
+            .layer(snapshot_echo);
+        let router = Router::new().nest("/entities", entity_routes).merge(other_routes).with_state(state);
         EntityRoutes { router }
     }
 

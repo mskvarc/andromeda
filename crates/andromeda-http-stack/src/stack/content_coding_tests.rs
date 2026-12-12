@@ -55,7 +55,7 @@ fn router() -> Result<NormalizePath<Router>, Box<dyn Error>> {
         ..RequestLimitsConfig::default()
     };
     let stack = HttpStack::new(HttpStackConfig::default(), limits)?;
-    Ok(stack.apply_process(stack.apply_api(Router::new().route("/echo", post(echo)))))
+    Ok(stack.apply_process(Router::new().route("/echo", post(echo)).layer(stack.api_layers())))
 }
 
 /// `body` encoded with `coding`, by the `tower-http` response encoder.

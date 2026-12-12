@@ -19,7 +19,7 @@ use std::{
 
 /// Whose forwarded fields are believed.
 #[derive(Clone, Debug)]
-pub(crate) enum ForwardedTrustPolicy {
+pub enum ForwardedTrustPolicy {
     /// No peer's.
     Nobody,
     /// Every peer's.

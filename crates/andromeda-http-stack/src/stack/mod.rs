@@ -64,6 +64,7 @@ use tower::{
     Layer,
     ServiceBuilder,
     layer::util::{Identity, Stack},
+    util::Either,
 };
 use tower_http::{
     classify::{ServerErrorsAsFailures, SharedClassifier},
@@ -92,6 +93,46 @@ type DiagnosticLayers = ServiceBuilder<
             Stack<
                 SetSensitiveResponseHeadersLayer,
                 Stack<RequestTraceLayer, Stack<SetRequestIdLayer<MakeRequestUuid>, Stack<SetSensitiveRequestHeadersLayer, Identity>>>,
+            >,
+        >,
+    >,
+>;
+
+/// The layers scoped to an API root, outermost first: link-field layout,
+/// `Strict-Transport-Security` and the security headers when configured on,
+/// the page ceiling, the
+/// blocking-decode threshold, the decode bounds, the JSON value limit, the body
+/// limit (enforced, then published) and forwarded trust.
+///
+/// A router applies them with one `Router::layer`, together with any layers of
+/// its own inside them, so a request passes one routed service for the whole
+/// scope.
+pub type ApiLayers = ServiceBuilder<
+    Stack<
+        ExchangeHookLayer<ForwardedTrustPolicy>,
+        Stack<
+            Extension<RequestBodyLimit>,
+            Stack<
+                DefaultBodyLimit,
+                Stack<
+                    Extension<RequestJsonValueLimit>,
+                    Stack<
+                        Extension<RequestDecodeBounds>,
+                        Stack<
+                            Extension<BlockingDecodePolicy>,
+                            Stack<
+                                Extension<PageByteCeiling>,
+                                Stack<
+                                    Either<HelmetLayer, Identity>,
+                                    Stack<
+                                        Either<ExchangeHookLayer<StrictTransportSecurityOverTls>, Identity>,
+                                        Stack<ExchangeHookLayer<ResponseLinkLayout>, Identity>,
+                                    >,
+                                >,
+                            >,
+                        >,
+                    >,
+                >,
             >,
         >,
     >,
@@ -195,44 +236,38 @@ impl HttpStack {
         })
     }
 
-    /// Apply middleware scoped to the complete NGSI-LD API subtree, as one
-    /// stack.
-    pub fn apply_api(&self, router: Router) -> Router {
-        router.layer(
-            ServiceBuilder::new()
-                .layer(ExchangeHookLayer::new(ResponseLinkLayout(self.link_field)))
-                .option_layer(
-                    self.strict_transport_security
-                        .clone()
-                        .map(|policy| ExchangeHookLayer::new(StrictTransportSecurityOverTls(policy))),
-                )
-                .option_layer(self.helmet.clone())
-                // Every collection handler writes its page through a page
-                // writer held to this ceiling, so a page stops rendering at the
-                // member that passes it.
-                .layer(Extension(self.page_byte_ceiling))
-                // A payload this large or larger is decoded beside the
-                // executor.
-                .layer(Extension(self.blocking_decode.clone()))
-                // A geometry is recorded no further than this limit lets a
-                // geometry be, so refusing one past it costs the same whatever
-                // its size.
-                .layer(Extension(self.request_decode_bounds))
-                // Every payload parser counts the payload's values against this
-                // limit before it builds a tree.
-                .layer(Extension(self.request_json_value_limit))
-                // The limit travels with the request as well as bounding it, so
-                // a payload reader refusing a body names the size it would
-                // accept.
-                .layer(DefaultBodyLimit::max(self.request_body_limit.bytes()))
-                .layer(Extension(self.request_body_limit))
-                // Every absolute URL the broker mints from a request origin
-                // reads the trust decided here for the request's peer, so a
-                // router assembled without the stack treats every forwarded
-                // field as untrusted rather than inheriting a permissive
-                // default.
-                .layer(ExchangeHookLayer::new(self.forwarded_trust.clone())),
-        )
+    /// The middleware scoped to an API root, as one stack for the router
+    /// serving that root to apply.
+    pub fn api_layers(&self) -> ApiLayers {
+        ServiceBuilder::new()
+            .layer(ExchangeHookLayer::new(ResponseLinkLayout(self.link_field)))
+            .option_layer(
+                self.strict_transport_security
+                    .clone()
+                    .map(|policy| ExchangeHookLayer::new(StrictTransportSecurityOverTls(policy))),
+            )
+            .option_layer(self.helmet.clone())
+            // Every collection handler writes its page through a page writer
+            // held to this ceiling, so a page stops rendering at the member
+            // that passes it.
+            .layer(Extension(self.page_byte_ceiling))
+            // A payload this large or larger is decoded beside the executor.
+            .layer(Extension(self.blocking_decode.clone()))
+            // A geometry is recorded no further than this limit lets a geometry
+            // be, so refusing one past it costs the same whatever its size.
+            .layer(Extension(self.request_decode_bounds))
+            // Every payload parser counts the payload's values against this
+            // limit before it builds a tree.
+            .layer(Extension(self.request_json_value_limit))
+            // The limit travels with the request as well as bounding it, so a
+            // payload reader refusing a body names the size it would accept.
+            .layer(DefaultBodyLimit::max(self.request_body_limit.bytes()))
+            .layer(Extension(self.request_body_limit))
+            // Every absolute URL the broker mints from a request origin reads
+            // the trust decided here for the request's peer, so a router
+            // assembled without the stack treats every forwarded field as
+            // untrusted rather than inheriting a permissive default.
+            .layer(ExchangeHookLayer::new(self.forwarded_trust.clone()))
     }
 
     /// The shared diagnostic layers common to every listener.
@@ -559,10 +594,12 @@ mod tests {
                 },
                 test_limits(),
             )?;
-            let router = stack.apply_api(Router::new().route(
-                "/probe",
-                get(|Extension(trust): Extension<ForwardedFieldTrust>| async move { format!("{trust:?}") }),
-            ));
+            let router = Router::new()
+                .route(
+                    "/probe",
+                    get(|Extension(trust): Extension<ForwardedFieldTrust>| async move { format!("{trust:?}") }),
+                )
+                .layer(stack.api_layers());
             let response = router.oneshot(Request::get("/probe").body(Body::empty())?).await?;
             pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
             let body = to_bytes(response.into_body(), usize::MAX).await?;
@@ -590,15 +627,17 @@ mod tests {
                 },
                 test_limits(),
             )?;
-            let router = stack.apply_api(Router::new().route(
-                "/probe",
-                get(|| async {
-                    let mut headers = HeaderMap::new();
-                    headers.append(header::LINK, HeaderValue::from_static(NEXT));
-                    headers.append(header::LINK, HeaderValue::from_static(CONTEXT));
-                    headers
-                }),
-            ));
+            let router = Router::new()
+                .route(
+                    "/probe",
+                    get(|| async {
+                        let mut headers = HeaderMap::new();
+                        headers.append(header::LINK, HeaderValue::from_static(NEXT));
+                        headers.append(header::LINK, HeaderValue::from_static(CONTEXT));
+                        headers
+                    }),
+                )
+                .layer(stack.api_layers());
             let response = router.oneshot(Request::get("/probe").body(Body::empty())?).await?;
             let lines = response
                 .headers()
@@ -628,14 +667,16 @@ mod tests {
                 ..test_limits()
             },
         )?;
-        let router = stack.apply_api(Router::new().route(
-            "/probe",
-            get(
-                |Extension(limit): Extension<RequestJsonValueLimit>, Extension(policy): Extension<BlockingDecodePolicy>| async move {
-                    format!("{} {}", limit.limit(), policy.threshold_bytes())
-                },
-            ),
-        ));
+        let router = Router::new()
+            .route(
+                "/probe",
+                get(
+                    |Extension(limit): Extension<RequestJsonValueLimit>, Extension(policy): Extension<BlockingDecodePolicy>| async move {
+                        format!("{} {}", limit.limit(), policy.threshold_bytes())
+                    },
+                ),
+            )
+            .layer(stack.api_layers());
         let response = router.oneshot(Request::get("/probe").body(Body::empty())?).await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await?;
@@ -654,10 +695,12 @@ mod tests {
                 ..test_limits()
             },
         )?;
-        let router = stack.apply_api(Router::new().route(
-            "/probe",
-            get(|Extension(ceiling): Extension<PageByteCeiling>| async move { ceiling.bytes().to_string() }),
-        ));
+        let router = Router::new()
+            .route(
+                "/probe",
+                get(|Extension(ceiling): Extension<PageByteCeiling>| async move { ceiling.bytes().to_string() }),
+            )
+            .layer(stack.api_layers());
         let response = router.oneshot(Request::get("/probe").body(Body::empty())?).await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await?;
@@ -675,7 +718,7 @@ mod tests {
             },
             test_limits(),
         )?;
-        let router = stack.apply_api(Router::new().route("/probe", get(|| async { StatusCode::OK })));
+        let router = Router::new().route("/probe", get(|| async { StatusCode::OK })).layer(stack.api_layers());
         let response = router.oneshot(Request::get("/probe").body(Body::empty())?).await?;
         assert!(
             response.headers().contains_key("x-content-type-options"),
