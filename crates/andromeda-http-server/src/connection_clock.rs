@@ -4,10 +4,16 @@
 //! part of it: the connection's I/O sees octets arrive, each request sees
 //! itself begin and its response end, and the task serving the connection
 //! closes it once it has been idle too long. The clock is the record all three
-//! share, and the task serving the connection is woken whenever it changes.
+//! share. Recording a change wakes no one: the task serving the connection
+//! reads the phase when its idle timer fires, so a request beginning or ending
+//! costs that task no poll.
 
-use std::{num::NonZeroUsize, time::Duration};
-use tokio::{sync::watch, time::Instant};
+use std::{
+    num::NonZeroUsize,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+use tokio::time::Instant;
 
 /// Where a connection stands between its requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,22 +66,24 @@ impl Phase {
 /// The phase of one connection, shared by its I/O, its requests and the task
 /// serving it. Every clone records into the same phase.
 #[derive(Clone, Debug)]
-pub(crate) struct ConnectionClock(watch::Sender<Phase>);
+pub(crate) struct ConnectionClock(Arc<Mutex<Phase>>);
 
 impl ConnectionClock {
     /// The clock of a connection that opened just now.
     pub(crate) fn opened() -> ConnectionClock {
-        ConnectionClock(watch::Sender::new(Phase::Opening { since: Instant::now() }))
+        ConnectionClock(Arc::new(Mutex::new(Phase::Opening { since: Instant::now() })))
     }
 
     /// The connection's phase now.
     pub(crate) fn phase(&self) -> Phase {
-        *self.0.borrow()
+        *self.cell()
     }
 
-    /// A receiver of the connection's phase, woken at every change.
-    pub(crate) fn subscribe(&self) -> watch::Receiver<Phase> {
-        self.0.subscribe()
+    /// The phase, held for one read or one change. Every change is a single
+    /// assignment of a whole phase, so a holder that panicked left a valid
+    /// one behind.
+    fn cell(&self) -> MutexGuard<'_, Phase> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Record that the first octet of an HTTP/1.1 request head arrived. Only an
@@ -83,26 +91,24 @@ impl ConnectionClock {
     /// waits for its first, and the octets a busy connection receives belong
     /// to the requests in flight or to a head pipelined behind them.
     pub(crate) fn head_began(&self) {
-        self.0.send_if_modified(|phase| match phase {
-            Phase::Idle { .. } => {
-                *phase = Phase::Receiving { since: Instant::now() };
-                true
-            }
-            Phase::Opening { .. } | Phase::Busy { .. } | Phase::Receiving { .. } => false,
-        });
+        let mut phase = self.cell();
+        match *phase {
+            Phase::Idle { .. } => *phase = Phase::Receiving { since: Instant::now() },
+            Phase::Opening { .. } | Phase::Busy { .. } | Phase::Receiving { .. } => {}
+        }
     }
 
     /// Record that a request began; the connection stays busy until the
     /// returned record is dropped.
     pub(crate) fn request_began(&self) -> ActiveRequest {
-        self.0.send_modify(|phase| {
-            *phase = Phase::Busy {
-                requests: match phase {
-                    Phase::Busy { requests } => requests.saturating_add(1),
-                    Phase::Opening { .. } | Phase::Idle { .. } | Phase::Receiving { .. } => NonZeroUsize::MIN,
-                },
-            };
-        });
+        let mut phase = self.cell();
+        *phase = Phase::Busy {
+            requests: match *phase {
+                Phase::Busy { requests } => requests.saturating_add(1),
+                Phase::Opening { .. } | Phase::Idle { .. } | Phase::Receiving { .. } => NonZeroUsize::MIN,
+            },
+        };
+        drop(phase);
         ActiveRequest(self.clone())
     }
 }
@@ -114,14 +120,13 @@ pub(crate) struct ActiveRequest(ConnectionClock);
 
 impl Drop for ActiveRequest {
     fn drop(&mut self) {
-        self.0.0.send_modify(|phase| {
-            if let Phase::Busy { requests } = phase {
-                *phase = match NonZeroUsize::new(requests.get().saturating_sub(1)) {
-                    Some(requests) => Phase::Busy { requests },
-                    None => Phase::Idle { since: Instant::now() },
-                };
-            }
-        });
+        let mut phase = self.0.cell();
+        if let Phase::Busy { requests } = *phase {
+            *phase = match NonZeroUsize::new(requests.get().saturating_sub(1)) {
+                Some(requests) => Phase::Busy { requests },
+                None => Phase::Idle { since: Instant::now() },
+            };
+        }
     }
 }
 
@@ -191,16 +196,5 @@ mod tests {
         clock.head_began();
         assert_eq!(clock.phase(), Phase::Busy { requests: NonZeroUsize::MIN });
         drop(request);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn every_change_wakes_a_subscriber() {
-        let clock = ConnectionClock::opened();
-        let mut phases = clock.subscribe();
-        drop(clock.request_began());
-        assert!(phases.has_changed().is_ok_and(|changed| changed));
-        phases.borrow_and_update();
-        clock.head_began();
-        assert!(phases.has_changed().is_ok_and(|changed| changed));
     }
 }
