@@ -12,7 +12,7 @@ use axum::http::{Request, Response};
 /// pagination links each handler writes are laid out once, whichever handler
 /// wrote them.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ResponseLinkLayout(
+pub struct ResponseLinkLayout(
     /// The layout every response's links take.
     pub(crate) LinkFieldLayout,
 );

@@ -26,7 +26,7 @@ pub(crate) fn strict_transport_security(config: &SecurityHeadersConfig) -> Optio
 /// transport. A request with no [`ListenerScheme`] extension counts as
 /// plaintext, matching how the broker treats an unlabelled request elsewhere.
 #[derive(Clone, Debug)]
-pub(crate) struct StrictTransportSecurityOverTls(
+pub struct StrictTransportSecurityOverTls(
     /// The policy a response over TLS carries.
     pub(crate) StrictTransportSecurity,
 );

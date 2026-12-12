@@ -57,11 +57,11 @@ impl HttpApi {
         let mut api_root = Router::new()
             .nest(
                 API_ROOT_PATH,
-                stack.apply_api(ngsi_request_layers(registered_on(ngsi), routes.configured_api_root.clone(), routes.pagination)),
+                apply_api_scope(registered_on(ngsi), stack, routes.configured_api_root.clone(), routes.pagination),
             )
             .nest(
                 ANDROMEDA_API_ROOT_PATH,
-                stack.apply_api(ngsi_request_layers(registered_on(andromeda), routes.configured_api_root, routes.pagination)),
+                apply_api_scope(registered_on(andromeda), stack, routes.configured_api_root, routes.pagination),
             );
         // Merged mode mounts the management endpoints as root siblings of the
         // API nests, outside the operation-hit scope, so a metrics scrape is
@@ -97,11 +97,13 @@ impl HttpApi {
     }
 }
 
-/// The layers every request to either API nest passes before any route,
-/// applied as one stack.
-fn ngsi_request_layers(ngsi: Router, configured_api_root: Option<ConfiguredApiRoot>, pagination: PaginationPolicy) -> Router {
-    ngsi.layer(
+/// Apply the layers every request to either API root passes before any route:
+/// the stack's API layers, then the NGSI-LD request layers inside them, as one
+/// stack.
+fn apply_api_scope(router: Router, stack: &HttpStack, configured_api_root: Option<ConfiguredApiRoot>, pagination: PaginationPolicy) -> Router {
+    router.layer(
         ServiceBuilder::new()
+            .layer(stack.api_layers())
             // Clause 6.2: a configured `apiRoot`, prefix included, is the one
             // every route builds on.
             .option_layer(configured_api_root.map(Extension))
@@ -124,7 +126,7 @@ fn ngsi_request_layers(ngsi: Router, configured_api_root: Option<ConfiguredApiRo
 #[cfg(test)]
 mod tests {
     use crate::{
-        api::{HttpApi, ngsi_request_layers},
+        api::{HttpApi, apply_api_scope},
         management::ManagementRoutes,
         routes::ApiRoutes,
     };
@@ -334,9 +336,13 @@ mod tests {
     }
 
     fn test_stack() -> Result<HttpStack, Box<dyn Error>> {
+        Ok(HttpStack::new(test_http_config(), RequestLimitsConfig::default())?)
+    }
+
+    fn test_http_config() -> HttpStackConfig {
         // Every optional edge feature is switched off so the routing assertions
         // observe fragment dispatch, not middleware side effects.
-        let http_config = HttpStackConfig {
+        HttpStackConfig {
             cors: CorsConfig {
                 mode: CorsMode::Disabled,
                 ..CorsConfig::default()
@@ -354,8 +360,7 @@ mod tests {
                 trusted_origins: Vec::new(),
             },
             ..HttpStackConfig::default()
-        };
-        Ok(HttpStack::new(http_config, RequestLimitsConfig::default())?)
+        }
     }
 
     fn test_api() -> Result<HttpApi, Box<dyn Error>> {
@@ -786,11 +791,12 @@ mod tests {
         let probe = Router::new().route("/probe", get(|api_root: ApiRoot| async move { api_root.url().map_or_default(Url::to_string) }));
         let routed = Router::new().nest(
             "/ngsi-ld/v1",
-            test_stack()?.apply_api(ngsi_request_layers(
+            apply_api_scope(
                 probe,
+                &test_stack()?,
                 Some(ConfiguredApiRoot::new(configured.clone())),
                 PaginationPolicy::CursorDefault,
-            )),
+            ),
         );
 
         let response = routed.oneshot(ngsi_request(&Method::GET, "/ngsi-ld/v1/probe", &[])?).await?;
@@ -798,6 +804,37 @@ mod tests {
         pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await?;
         pretty_assertions::assert_eq!(String::from_utf8(body.to_vec())?, configured.to_string());
+        Ok(())
+    }
+
+    /// The API layers wrap the NGSI-LD request layers, so a request the link
+    /// guard refuses before any route still leaves with the security headers
+    /// the API layers set.
+    #[tokio::test]
+    async fn the_api_layers_wrap_the_ngsi_request_layers() -> Result<(), Box<dyn Error>> {
+        let stack = HttpStack::new(
+            HttpStackConfig {
+                security_headers: SecurityHeadersConfig::default(),
+                ..test_http_config()
+            },
+            RequestLimitsConfig::default(),
+        )?;
+        let probe = Router::new().route("/probe", get(|| async { StatusCode::OK }));
+        let routed = Router::new().nest("/ngsi-ld/v1", apply_api_scope(probe, &stack, None, PaginationPolicy::CursorDefault));
+        let links = [
+            ("link", "<https://contexts.example/a.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\""),
+            ("link", "<https://contexts.example/b.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\""),
+        ];
+
+        let response = routed.oneshot(ngsi_request(&Method::GET, "/ngsi-ld/v1/probe", &links)?).await?;
+
+        pretty_assertions::assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response.headers().contains_key("x-content-type-options"),
+            "the refusal skipped the API layers: {:?}",
+            response.headers()
+        );
+        pretty_assertions::assert_eq!(problem_type(response).await?, "BadRequestData");
         Ok(())
     }
 
@@ -809,10 +846,7 @@ mod tests {
             "/probe",
             get(|RequestPagination { policy, .. }: RequestPagination| async move { format!("{policy:?}") }),
         );
-        let routed = Router::new().nest(
-            "/ngsi-ld/v1",
-            test_stack()?.apply_api(ngsi_request_layers(probe, None, PaginationPolicy::OffsetOnly)),
-        );
+        let routed = Router::new().nest("/ngsi-ld/v1", apply_api_scope(probe, &test_stack()?, None, PaginationPolicy::OffsetOnly));
 
         let response = routed.oneshot(ngsi_request(&Method::GET, "/ngsi-ld/v1/probe", &[])?).await?;
 

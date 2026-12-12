@@ -44,8 +44,9 @@ async fn policy_seen_over(stack: &HttpStack, transport: ListenerTransport, tls: 
     let security = identity.tcp_security(transport)?;
     let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let port = tcp.local_addr()?.port();
-    let router = stack
-        .apply_api(Router::new().route("/", get(|| async { StatusCode::OK })))
+    let router = Router::new()
+        .route("/", get(|| async { StatusCode::OK }))
+        .layer(stack.api_layers())
         .layer(AddExtensionLayer::new(listener_scheme(transport)));
 
     let (stop, stopped) = oneshot::channel::<()>();

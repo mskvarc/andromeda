@@ -104,7 +104,7 @@ fn probe_request() -> Result<Request<Body>, RequestBuildError> {
 fn a_request_through_every_optional_layer_makes_at_most_the_pinned_allocations() -> Result<(), Box<dyn Error>> {
     let stack = HttpStack::new(every_layer_config(), RequestLimitsConfig::default())?;
     let api = Router::new().route("/probe", get(|| async { "probe" }));
-    let service = stack.apply_process(Router::new().nest("/ngsi-ld/v1", stack.apply_api(api)));
+    let service = stack.apply_process(Router::new().nest("/ngsi-ld/v1", api.layer(stack.api_layers())));
     let runtime = Builder::new_current_thread().enable_time().build()?;
     for _ in 0..WARM_UP_REQUESTS {
         let response = runtime.block_on(service.clone().oneshot(probe_request()?))?;
