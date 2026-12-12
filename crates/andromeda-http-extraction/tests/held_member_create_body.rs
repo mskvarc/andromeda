@@ -1,6 +1,6 @@
 //! A create body holding millions of numbers under a term that redefines
-//! `hasValue`, or in an attribute held under a term that redefines
-//! `location`, costs the broker a bounded amount of memory on its way to the
+//! `hasValue` or `unitCode`, or in an attribute held under a term that
+//! redefines `location`, costs the broker a bounded amount of memory on its way to the
 //! entity value limit's refusal (clause 6.3.2).
 //!
 //! The body takes the route a create takes: the extractor admits its text, the
@@ -87,6 +87,15 @@ fn held_location_body() -> Bytes {
     )
 }
 
+/// A create body defining `uc` for `unitCode` with a `@list` container, and
+/// one Property `v` holding [`NUMBERS`] codes under it.
+fn held_unit_code_body() -> Bytes {
+    numbers_body(
+        r#"{"@context":[{"uc":{"@id":"https://uri.etsi.org/ngsi-ld/unitCode","@container":"@list"}}],"id":"urn:ngsi-ld:Big:1","type":"Big","v":{"type":"Property","value":1,"uc":["#,
+        "]}}",
+    )
+}
+
 #[test]
 fn a_create_holding_millions_of_numbers_under_a_term_redefining_has_value_is_refused_before_the_processor_reads_them() {
     assert_refused_within_budget("held create", held_body());
@@ -95,6 +104,11 @@ fn a_create_holding_millions_of_numbers_under_a_term_redefining_has_value_is_ref
 #[test]
 fn a_create_whose_location_held_under_a_redefining_term_holds_millions_of_numbers_is_refused_before_the_processor_reads_them() {
     assert_refused_within_budget("held location create", held_location_body());
+}
+
+#[test]
+fn a_create_holding_millions_of_unit_codes_under_a_list_term_is_refused_before_the_processor_reads_them() {
+    assert_refused_within_budget("held unit code create", held_unit_code_body());
 }
 
 /// Assert that the create `body` is refused by the entity value limit, its

@@ -26,33 +26,15 @@
 //! or folds, so it can count values the census does not.
 //!
 //! A member written under a term that redefines its core term is held as
-//! written for the processor, with no decoded value, and the walk declines the
-//! instance holding it. A member held in the place of the family's value
-//! member is counted by that member's rule all the same. A held Property
-//! `value` or `valueList` is expanded as the walk expands a value, under the
-//! term it was written with, in the scope the walk reads the instance in: a
-//! `@list` container adds its list object and a term typed `@json` keeps one
-//! literal, as the census counts them. Where the walk has no such scope or
-//! declines the term, it is counted from its written form. A held `object`,
-//! `vocab`, `objectList`, `languageMap` or entity `scope` is counted by the
-//! census rule for the member, applied to its written text. A held geometry
-//! or JSON literal counts nothing, as a decoded one does. A `location`,
-//! `observationSpace` or `operationSpace` held at the top of an entity is read
-//! as the attribute it stands for, under the request's aliases, and counted as
-//! the others are; one that reads as no attribute is counted from its written
-//! form.
+//! written for the processor, with no decoded value, and is counted all the
+//! same, before anything is expanded.
 
 use crate::{
-    compact_walk::object::NodeBuilder,
     decline::Decline,
     error::ExpansionError,
     literal_values::count_literal,
     term_scope::TermScope,
-    typed_walk::{
-        attribute_scope,
-        instance::{add_json, expanded},
-        member_census,
-    },
+    typed_walk::{attribute_scope, instance::expanded, member_census},
     written_member::{WrittenMember, WrittenMemberRef},
 };
 use andromeda_jsonld::engine::expansion_context::ExpansionContext;
@@ -71,12 +53,9 @@ use andromeda_ngsi_ld_model::{
     scope_member::ScopeMember,
 };
 use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueCensusError, ValueTally};
-use andromeda_ngsi_ld_representation::{
-    compact_node::context_reading::ContextReading,
-    payload_budget::PayloadBudgetExceeded,
-    redefined_members::{RedefinedMember, RedefinedMembers},
-};
-use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
+use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, payload_budget::PayloadBudgetExceeded};
+
+mod held_members;
 
 /// The count of one write's values against the entity value limit.
 pub(crate) struct ModelCensus<'c> {
@@ -109,9 +88,8 @@ impl<'c> ModelCensus<'c> {
     /// passes the limit.
     pub(crate) fn entity<M: WrittenMember>(&self, entity: &Entity<M>) -> Result<(), ExpansionError> {
         self.scope(entity.scope.as_ref())?;
-        self.held_scope(&entity.redefined)?;
         let scope = self.root.and_then(|root| attribute_scope(root, Some(&entity.type_)));
-        self.held_attributes::<M>(scope.as_ref(), &entity.redefined)?;
+        self.held_entity_members::<M>(scope.as_ref(), &entity.redefined)?;
         entity
             .attribute_members()
             .try_for_each(|(name, member)| self.named_member(scope.as_ref(), name, member))
@@ -124,9 +102,8 @@ impl<'c> ModelCensus<'c> {
     /// As [`ModelCensus::entity`].
     pub(crate) fn entity_patch<M: WrittenMember>(&self, patch: &EntityPatch<M>) -> Result<(), ExpansionError> {
         self.scope(patch.scope.as_ref())?;
-        self.held_scope(&patch.redefined)?;
         let scope = self.root.and_then(|root| attribute_scope(root, patch.type_.as_ref()));
-        self.held_attributes::<M>(scope.as_ref(), &patch.redefined)?;
+        self.held_entity_members::<M>(scope.as_ref(), &patch.redefined)?;
         patch
             .attribute_members()
             .try_for_each(|(name, member)| self.named_member(scope.as_ref(), name, member))
@@ -182,35 +159,6 @@ impl<'c> ModelCensus<'c> {
     /// Count the entity `scope`.
     fn scope(&self, member: Option<&ScopeMember>) -> Result<(), ExpansionError> {
         member.map_or(Ok(()), |member| self.admit(member_census::scope(member)))
-    }
-
-    /// Count the entity `scope` held as written for the processor, by the
-    /// rule for a decoded one: one per element.
-    fn held_scope(&self, redefined: &RedefinedMembers) -> Result<(), ExpansionError> {
-        redefined
-            .iter()
-            .filter(|member| member.core() == compact_properties::SCOPE)
-            .try_for_each(|member| written_census(member_census::listed_text(&self.tally, member.value().text())))
-    }
-
-    /// Count the `location`, `observationSpace` and `operationSpace` held as
-    /// written at the top of an entity read in `scope`, each read as the
-    /// attribute it stands for, from its written form where it reads as none.
-    fn held_attributes<M: WrittenMember>(&self, scope: Option<&TermScope<'_>>, redefined: &RedefinedMembers) -> Result<(), ExpansionError> {
-        redefined
-            .iter()
-            .filter(|member| {
-                [
-                    compact_properties::LOCATION,
-                    compact_properties::OBSERVATION_SPACE,
-                    compact_properties::OPERATION_SPACE,
-                ]
-                .contains(&member.core())
-            })
-            .try_for_each(|member| match M::from_node(member.core(), self.reading.read(member.value().piece())) {
-                Ok(attribute) => self.named_member(scope, member.core(), &attribute),
-                Err(_unread) => written_census(count_literal(&self.tally, member.value().text())),
-            })
     }
 
     /// Count the JSON a Property carries as its value.
@@ -303,52 +251,6 @@ impl<'c> ModelCensus<'c> {
             MergeValue::ListRelationship(object_list) => self.admit(member_census::object_list(object_list)),
             MergeValue::GeoProperty(_) | MergeValue::JsonProperty(_) => Ok(()),
         }
-    }
-
-    /// Count the members of an instance of `family` read in `scope` that are
-    /// held as written in the place of the family's value member. A member
-    /// held in the place of any other counts nothing, as its decoded
-    /// counterpart does.
-    fn held(&self, scope: Option<&TermScope<'_>>, family: AttributeType, redefined: &RedefinedMembers) -> Result<(), ExpansionError> {
-        redefined
-            .iter()
-            .filter(|member| member.core() == family.compact_value_key())
-            .try_for_each(|member| self.held_value(scope, family, member))
-    }
-
-    /// Count the value member of a `family` instance held as written, by the
-    /// census rule of that member.
-    fn held_value(&self, scope: Option<&TermScope<'_>>, family: AttributeType, member: &RedefinedMember) -> Result<(), ExpansionError> {
-        let text = member.value().text();
-        match family {
-            AttributeType::Property | AttributeType::ListProperty => self.held_expansion(scope, member),
-            AttributeType::Relationship | AttributeType::VocabProperty => written_census(member_census::listed_text(&self.tally, text)),
-            AttributeType::ListRelationship => written_census(member_census::object_list_text(&self.tally, text)),
-            AttributeType::LanguageProperty => written_census(member_census::language_map_text(&self.tally, text)),
-            AttributeType::GeoProperty | AttributeType::JsonProperty => Ok(()),
-        }
-    }
-
-    /// Count a held Property `value` or `valueList` as the walk counts the
-    /// value it expands under the term it was written with, in the instance
-    /// `scope`; from its written form where there is no scope or the walk
-    /// declines what the term makes of it.
-    fn held_expansion(&self, scope: Option<&TermScope<'_>>, member: &RedefinedMember) -> Result<(), ExpansionError> {
-        let written = || written_census(count_literal(&self.tally, member.value().text()));
-        let Some(scope) = scope else {
-            return written();
-        };
-        self.walked_or_written(
-            |tally| {
-                add_json(
-                    &mut NodeBuilder::default(),
-                    &scope.counting_into(Some(tally)).in_value(),
-                    member.key().as_str(),
-                    member.value().piece(),
-                )
-            },
-            written,
-        )
     }
 }
 
