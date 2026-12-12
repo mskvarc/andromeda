@@ -2,7 +2,7 @@
 
 use crate::{extension_gate::TemporalExtensionGate, operation_query, state::TemporalRouteServices, temporal};
 use andromeda_extensions::enabled::EnabledExtensions;
-use andromeda_http_extraction::{accept_language::AcceptLanguageReading, scoped_response::SnapshotEcho, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{accept_language::AcceptLanguageReading, ngsi_ld_path, scoped_response::SnapshotEcho, tenant_state::TenantServicesResolver};
 use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
 use axum::{
     Extension,
@@ -32,29 +32,38 @@ impl TemporalRoutes {
         enabled: EnabledExtensions,
         accept_language: AcceptLanguageReading,
     ) -> TemporalRoutes {
-        let mut entity_routes = Router::new()
-            .route("/", post(temporal::create_or_update::create_or_update))
-            .route("/", accept_language.negotiate(get(temporal::query::request::query)))
-            .route("/{id}", accept_language.negotiate(get(temporal::retrieve::get)))
-            .route("/{id}", delete(temporal::delete::delete))
-            .route("/{id}/attrs", post(temporal::add_attributes::add_attrs))
-            .route("/{id}/attrs/{attr_id}", delete(temporal::delete_attribute::delete_attr))
+        let mut router = Router::new()
+            .route(ngsi_ld_path!("/temporal/entities"), post(temporal::create_or_update::create_or_update))
             .route(
-                "/{id}/attrs/{attr_id}/{instance_id}",
+                ngsi_ld_path!("/temporal/entities"),
+                accept_language.negotiate(get(temporal::query::request::query)),
+            )
+            .route(
+                ngsi_ld_path!("/temporal/entities/{id}"),
+                accept_language.negotiate(get(temporal::retrieve::get)),
+            )
+            .route(ngsi_ld_path!("/temporal/entities/{id}"), delete(temporal::delete::delete))
+            .route(ngsi_ld_path!("/temporal/entities/{id}/attrs"), post(temporal::add_attributes::add_attrs))
+            .route(
+                ngsi_ld_path!("/temporal/entities/{id}/attrs/{attr_id}"),
+                delete(temporal::delete_attribute::delete_attr),
+            )
+            .route(
+                ngsi_ld_path!("/temporal/entities/{id}/attrs/{attr_id}/{instance_id}"),
                 patch(temporal::update_attribute_instance::update_attr_instance),
             )
             .route(
-                "/{id}/attrs/{attr_id}/{instance_id}",
+                ngsi_ld_path!("/temporal/entities/{id}/attrs/{attr_id}/{instance_id}"),
                 delete(temporal::delete_attribute_instance::delete_attr_instance),
+            )
+            .route(
+                ngsi_ld_path!("/temporal/entityOperations/query"),
+                accept_language.negotiate(post(operation_query::query)),
             );
         if enabled.temporal_delete_by_query_enabled() {
-            entity_routes = entity_routes.route("/", delete(temporal::delete_by_query::delete_by_query));
+            router = router.route(ngsi_ld_path!("/temporal/entities"), delete(temporal::delete_by_query::delete_by_query));
         }
-        let operation_routes = Router::new().route("/query", accept_language.negotiate(post(operation_query::query)));
-        let state = resolver;
-        let router = Router::new()
-            .nest("/entities", entity_routes)
-            .nest("/entityOperations", operation_routes)
+        let router = router
             .layer(
                 ServiceBuilder::new()
                     // The temporal query bindings read their parameters through
@@ -65,7 +74,7 @@ impl TemporalRoutes {
                     .layer(Extension(TemporalExtensionGate::new(enabled)))
                     .layer(ExchangeHookLayer::new(SnapshotEcho)),
             )
-            .with_state(state);
+            .with_state(resolver);
         TemporalRoutes { router }
     }
 
@@ -114,15 +123,21 @@ mod tests {
     async fn complete_temporal_route_inventory_is_owned_by_this_fragment() -> Result<(), Box<dyn Error>> {
         let routes = TemporalRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
-            (Method::POST, "/entities"),
-            (Method::GET, "/entities"),
-            (Method::GET, "/entities/urn:ngsi-ld:Entity:1"),
-            (Method::DELETE, "/entities/urn:ngsi-ld:Entity:1"),
-            (Method::POST, "/entities/urn:ngsi-ld:Entity:1/attrs"),
-            (Method::DELETE, "/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
-            (Method::PATCH, "/entities/urn:ngsi-ld:Entity:1/attrs/speed/urn:ngsi-ld:Instance:1"),
-            (Method::DELETE, "/entities/urn:ngsi-ld:Entity:1/attrs/speed/urn:ngsi-ld:Instance:1"),
-            (Method::POST, "/entityOperations/query"),
+            (Method::POST, "/ngsi-ld/v1/temporal/entities"),
+            (Method::GET, "/ngsi-ld/v1/temporal/entities"),
+            (Method::GET, "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Entity:1"),
+            (Method::DELETE, "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Entity:1"),
+            (Method::POST, "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Entity:1/attrs"),
+            (Method::DELETE, "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Entity:1/attrs/speed"),
+            (
+                Method::PATCH,
+                "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Entity:1/attrs/speed/urn:ngsi-ld:Instance:1",
+            ),
+            (
+                Method::DELETE,
+                "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Entity:1/attrs/speed/urn:ngsi-ld:Instance:1",
+            ),
+            (Method::POST, "/ngsi-ld/v1/temporal/entityOperations/query"),
         ] {
             let response = routes.clone().oneshot(request(method.clone(), path)?).await?;
             assert_ne!(response.status(), StatusCode::NOT_FOUND, "{method} {path} was not routed");
@@ -135,9 +150,9 @@ mod tests {
     async fn methods_outside_the_inventory_are_rejected() -> Result<(), Box<dyn Error>> {
         let routes = TemporalRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
-            (Method::PUT, "/entities"),
-            (Method::POST, "/entities/urn:ngsi-ld:Entity:1"),
-            (Method::GET, "/entityOperations/query"),
+            (Method::PUT, "/ngsi-ld/v1/temporal/entities"),
+            (Method::POST, "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Entity:1"),
+            (Method::GET, "/ngsi-ld/v1/temporal/entityOperations/query"),
         ] {
             let response = routes.clone().oneshot(request(method, path)?).await?;
             pretty_assertions::assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
@@ -151,7 +166,7 @@ mod tests {
     #[tokio::test]
     async fn delete_by_query_is_absent_when_the_extension_is_off() -> Result<(), Box<dyn Error>> {
         let routes = TemporalRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
-        let response = routes.oneshot(request(Method::DELETE, "/entities")?).await?;
+        let response = routes.oneshot(request(Method::DELETE, "/ngsi-ld/v1/temporal/entities")?).await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
         Ok(())
     }
@@ -161,7 +176,9 @@ mod tests {
     #[tokio::test]
     async fn delete_by_query_is_routed_when_the_extension_is_on() -> Result<(), Box<dyn Error>> {
         let routes = TemporalRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::all(), AcceptLanguageReading::Honoured).into_router();
-        let response = routes.oneshot(request(Method::DELETE, "/entities?type=Vehicle&drop=speed")?).await?;
+        let response = routes
+            .oneshot(request(Method::DELETE, "/ngsi-ld/v1/temporal/entities?type=Vehicle&drop=speed")?)
+            .await?;
         assert_ne!(response.status(), StatusCode::NOT_FOUND, "DELETE /temporal/entities was not routed");
         assert_ne!(response.status(), StatusCode::METHOD_NOT_ALLOWED, "DELETE /temporal/entities lost its method");
         Ok(())

@@ -1,7 +1,7 @@
 //! Typed, state-complete inventory of snapshot routes.
 
 use crate::{handler, state::SnapshotRouteServices};
-use andromeda_http_extraction::{snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{ngsi_ld_path, snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
 use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use axum::{
     Router,
@@ -20,12 +20,13 @@ impl SnapshotRoutes {
     /// Snapshot API itself takes no Snapshot (clause 5.5.15), so each route
     /// refuses one.
     pub fn new(resolver: Arc<dyn TenantServicesResolver<SnapshotRouteServices>>) -> SnapshotRoutes {
-        let snapshot_routes = Router::new()
-            .route("/", post(handler::create).delete(handler::purge))
-            .route("/{snapshot_id}", get(handler::get).patch(handler::update).delete(handler::delete))
-            .route("/{snapshot_id}/clone", post(handler::clone));
         let router = Router::new()
-            .nest("/snapshots", snapshot_routes)
+            .route(ngsi_ld_path!("/snapshots"), post(handler::create).delete(handler::purge))
+            .route(
+                ngsi_ld_path!("/snapshots/{snapshot_id}"),
+                get(handler::get).patch(handler::update).delete(handler::delete),
+            )
+            .route(ngsi_ld_path!("/snapshots/{snapshot_id}/clone"), post(handler::clone))
             .with_state(resolver)
             .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         SnapshotRoutes { router }
@@ -67,12 +68,12 @@ mod tests {
     async fn owns_the_complete_snapshot_inventory() -> Result<(), Box<dyn Error>> {
         let routes = SnapshotRoutes::new(Arc::new(RejectingResolver)).into_router();
         for (method, path) in [
-            (Method::POST, "/snapshots"),
-            (Method::DELETE, "/snapshots"),
-            (Method::GET, "/snapshots/urn:ngsi-ld:Snapshot:1"),
-            (Method::PATCH, "/snapshots/urn:ngsi-ld:Snapshot:1"),
-            (Method::DELETE, "/snapshots/urn:ngsi-ld:Snapshot:1"),
-            (Method::POST, "/snapshots/urn:ngsi-ld:Snapshot:1/clone"),
+            (Method::POST, "/ngsi-ld/v1/snapshots"),
+            (Method::DELETE, "/ngsi-ld/v1/snapshots"),
+            (Method::GET, "/ngsi-ld/v1/snapshots/urn:ngsi-ld:Snapshot:1"),
+            (Method::PATCH, "/ngsi-ld/v1/snapshots/urn:ngsi-ld:Snapshot:1"),
+            (Method::DELETE, "/ngsi-ld/v1/snapshots/urn:ngsi-ld:Snapshot:1"),
+            (Method::POST, "/ngsi-ld/v1/snapshots/urn:ngsi-ld:Snapshot:1/clone"),
         ] {
             let request = Request::builder()
                 .method(method.clone())

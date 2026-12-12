@@ -1,7 +1,7 @@
 //! Typed, state-complete tenant-management route inventory.
 
 use crate::{handler, state::TenancyRouteState};
-use andromeda_http_extraction::snapshot_scope_guard::SnapshotScopeGuard;
+use andromeda_http_extraction::{andromeda_path, snapshot_scope_guard::SnapshotScopeGuard};
 use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use andromeda_tenancy::{administration::TenantAdministration, usage_probe::TenantUsageProbe};
 use axum::{Router, routing::get};
@@ -32,21 +32,22 @@ impl TenancyRoutes {
     /// Construct the tenant-management routes, present only when tenant
     /// management is [`TenantManagement::Enabled`].
     ///
-    /// When it is off the nest carries no routes, so every method on `/tenants`
+    /// When it is off no route is registered, so every method on `/tenants`
     /// answers `404` exactly like a broker that never implemented the surface. No
     /// route drops a tenant's physical database under any setting. A Snapshot
     /// lives inside one tenant (clause 5.5.15), so no route here takes one.
     pub fn new(administration: Arc<dyn TenantAdministration>, usage: Arc<dyn TenantUsageProbe>, management: TenantManagement) -> TenancyRoutes {
         let mut router = Router::new();
         if matches!(management, TenantManagement::Enabled) {
-            router = router
-                .route("/", get(handler::collection::query))
-                .route("/{tenantName}", get(handler::introspection::get).patch(handler::lifecycle::patch));
+            router = router.route(andromeda_path!("/tenants"), get(handler::collection::query)).route(
+                andromeda_path!("/tenants/{tenantName}"),
+                get(handler::introspection::get).patch(handler::lifecycle::patch),
+            );
         }
-        let router = router.with_state(TenancyRouteState::new(administration, usage));
-        TenancyRoutes {
-            router: Router::new().nest("/tenants", router).layer(RequestGuardLayer::new(SnapshotScopeGuard)),
-        }
+        let router = router
+            .with_state(TenancyRouteState::new(administration, usage))
+            .layer(RequestGuardLayer::new(SnapshotScopeGuard));
+        TenancyRoutes { router }
     }
 
     /// Consume the state-complete route fragment.
@@ -144,9 +145,9 @@ mod tests {
     async fn the_management_routes_are_present_when_the_extension_is_on() -> Result<(), Box<dyn Error>> {
         let router = routes(TenantManagement::Enabled);
         for (method, path, expected) in [
-            (Method::GET, "/tenants", StatusCode::OK),
-            (Method::GET, "/tenants/acme", StatusCode::OK),
-            (Method::PATCH, "/tenants/acme", StatusCode::NO_CONTENT),
+            (Method::GET, "/ngsi-ld/andromeda/v1/tenants", StatusCode::OK),
+            (Method::GET, "/ngsi-ld/andromeda/v1/tenants/acme", StatusCode::OK),
+            (Method::PATCH, "/ngsi-ld/andromeda/v1/tenants/acme", StatusCode::NO_CONTENT),
         ] {
             // Clause 6.3.4: a PATCH declares its payload length.
             let payload = if method == Method::PATCH { "{\"isActive\":false}" } else { "" };
@@ -165,7 +166,11 @@ mod tests {
     #[tokio::test]
     async fn the_management_routes_are_absent_when_the_extension_is_off() -> Result<(), Box<dyn Error>> {
         let router = routes(TenantManagement::Disabled);
-        for (method, path) in [(Method::GET, "/tenants"), (Method::GET, "/tenants/acme"), (Method::PATCH, "/tenants/acme")] {
+        for (method, path) in [
+            (Method::GET, "/ngsi-ld/andromeda/v1/tenants"),
+            (Method::GET, "/ngsi-ld/andromeda/v1/tenants/acme"),
+            (Method::PATCH, "/ngsi-ld/andromeda/v1/tenants/acme"),
+        ] {
             let request = Request::builder().method(method.clone()).uri(path).body(Body::empty())?;
             let response = router.clone().oneshot(request).await?;
             pretty_assertions::assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");

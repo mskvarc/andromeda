@@ -1,7 +1,7 @@
 //! Typed, state-complete inventory of Context Registry routes.
 
 use crate::{handler, served_document::VaryOnTenant, state::ContextRegistryRouteServices};
-use andromeda_http_extraction::{snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{ngsi_ld_path, snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
 use andromeda_http_middleware::{exchange_hook::ExchangeHookLayer, request_guard::RequestGuardLayer};
 use axum::{
     Router,
@@ -21,12 +21,12 @@ impl ContextRegistryRoutes {
     /// `@context` API takes no Snapshot (clause 5.5.15), so each route
     /// refuses one.
     pub fn new(resolver: Arc<dyn TenantServicesResolver<ContextRegistryRouteServices>>) -> ContextRegistryRoutes {
-        let context_routes = Router::new().route("/", post(handler::create).get(handler::query)).route(
-            "/{context_id}",
-            get(handler::get.layer(ExchangeHookLayer::new(VaryOnTenant))).delete(handler::delete),
-        );
         let router = Router::new()
-            .nest("/jsonldContexts", context_routes)
+            .route(ngsi_ld_path!("/jsonldContexts"), post(handler::create).get(handler::query))
+            .route(
+                ngsi_ld_path!("/jsonldContexts/{context_id}"),
+                get(handler::get.layer(ExchangeHookLayer::new(VaryOnTenant))).delete(handler::delete),
+            )
             .with_state(resolver)
             .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         ContextRegistryRoutes { router }
@@ -71,10 +71,10 @@ mod tests {
     async fn owns_the_complete_context_registry_inventory() -> Result<(), HttpError> {
         let routes = ContextRegistryRoutes::new(Arc::new(RejectingResolver)).into_router();
         for (method, path) in [
-            (Method::POST, "/jsonldContexts"),
-            (Method::GET, "/jsonldContexts"),
-            (Method::GET, "/jsonldContexts/context-1"),
-            (Method::DELETE, "/jsonldContexts/context-1"),
+            (Method::POST, "/ngsi-ld/v1/jsonldContexts"),
+            (Method::GET, "/ngsi-ld/v1/jsonldContexts"),
+            (Method::GET, "/ngsi-ld/v1/jsonldContexts/context-1"),
+            (Method::DELETE, "/ngsi-ld/v1/jsonldContexts/context-1"),
         ] {
             let request = Request::builder()
                 .method(method.clone())
@@ -103,7 +103,7 @@ mod tests {
         let routes = ContextRegistryRoutes::new(Arc::new(RejectingResolver)).into_router();
         let request = Request::builder()
             .method(Method::POST)
-            .uri("/jsonldContexts")
+            .uri("/ngsi-ld/v1/jsonldContexts")
             .header("content-type", "application/json")
             .body(Body::from("{}"))?;
 
@@ -128,7 +128,10 @@ mod tests {
     async fn creating_a_context_with_an_unsupported_media_type_is_the_bare_415() -> Result<(), HttpError> {
         for content_type in [Some("application/xml"), Some("text/plain"), None] {
             let routes = ContextRegistryRoutes::new(Arc::new(RejectingResolver)).into_router();
-            let mut request = Request::builder().method(Method::POST).uri("/jsonldContexts").header(CONTENT_LENGTH, "2");
+            let mut request = Request::builder()
+                .method(Method::POST)
+                .uri("/ngsi-ld/v1/jsonldContexts")
+                .header(CONTENT_LENGTH, "2");
             if let Some(content_type) = content_type {
                 request = request.header("content-type", content_type);
             }
@@ -154,7 +157,7 @@ mod tests {
         let routes = ContextRegistryRoutes::new(Arc::new(RejectingResolver)).into_router();
         let request = Request::builder()
             .method(Method::POST)
-            .uri("/jsonldContexts")
+            .uri("/ngsi-ld/v1/jsonldContexts")
             .header("content-type", "application/json")
             .header(CONTENT_LENGTH, "2")
             .body(Body::from("{}"))?;

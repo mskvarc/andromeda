@@ -23,9 +23,8 @@ pub fn registered_on(router: Router) -> Router {
 /// The clause 5.5.3 document for a request whose method the resource does not
 /// serve, with `instance` the request target and a `detail` naming the method.
 ///
-/// The fallback runs inside a nested router, so the target is read from the
-/// `OriginalUri` the outermost router recorded, not from the routed URI whose
-/// mount prefix the nesting stripped.
+/// The target is the `OriginalUri` the outermost router recorded: the path
+/// and query as the client sent them.
 async fn problem_document(method: Method, OriginalUri(uri): OriginalUri) -> ProblemResponse {
     ProblemResponse::classified(
         ClassifiedReport::public(NgsiLdErrorType::MethodNotAllowed, UnservedMethod(method).to_string()),

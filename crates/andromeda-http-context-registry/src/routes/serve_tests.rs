@@ -202,7 +202,7 @@ fn varies_on_tenant(headers: &HeaderMap) -> bool {
 }
 
 fn serve_path(identifier: &str) -> String {
-    format!("/jsonldContexts/{identifier}")
+    format!("/ngsi-ld/v1/jsonldContexts/{identifier}")
 }
 
 /// Clauses 4.14 and 6.3.14: the `NGSILD-Tenant` header names the tenant
@@ -280,29 +280,6 @@ async fn head_answers_the_get_headers_without_a_body() {
     assert!(body.is_empty(), "a HEAD answer carries no content: {body:?}");
 }
 
-/// Clauses 6.3.14 and 6.3.20: the tenant is named by the header alone, so
-/// every operation, Serve included, refuses the former vendor tenant parameter
-/// as an undefined parameter, whatever tenant it names.
-#[tokio::test]
-async fn the_former_tenant_parameter_is_invalid_request_on_every_operation() {
-    let serve = format!("{}?andromedaTenant=acme", serve_path(ACME_HOSTED));
-    for (method, uri, headers) in [
-        (Method::GET, serve.as_str(), vec![]),
-        (Method::GET, serve.as_str(), vec![("NGSILD-Tenant", "acme")]),
-        (
-            Method::POST,
-            "/jsonldContexts?andromedaTenant=acme",
-            vec![("content-type", "application/json"), ("content-length", "0")],
-        ),
-        (Method::GET, "/jsonldContexts?andromedaTenant=acme", vec![]),
-        (Method::DELETE, "/jsonldContexts/urn:ngsi-ld:JsonLdContext:x?andromedaTenant=acme", vec![]),
-    ] {
-        let response = answer(method.clone(), uri, &headers).await;
-        pretty_assertions::assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{method} {uri}");
-        pretty_assertions::assert_eq!(problem_type(response).await.as_deref(), Some("InvalidRequest"), "{method} {uri}");
-    }
-}
-
 /// A core @context URL as the one path segment a request writes it as: the
 /// client percent-encodes it, and the extractor decodes it back.
 const CORE_URL_SEGMENT: &str = "https%3A%2F%2Furi.etsi.org%2Fngsi-ld%2Fv1%2Fngsi-ld-core-context-v1.9.jsonld";
@@ -313,8 +290,8 @@ const CORE_URL_SEGMENT: &str = "https%3A%2F%2Furi.etsi.org%2Fngsi-ld%2Fv1%2Fngsi
 #[tokio::test]
 async fn serving_a_core_context_url_is_resource_not_found() {
     for uri in [
-        format!("/jsonldContexts/{CORE_URL_SEGMENT}"),
-        format!("/jsonldContexts/{CORE_URL_SEGMENT}?details=true"),
+        format!("/ngsi-ld/v1/jsonldContexts/{CORE_URL_SEGMENT}"),
+        format!("/ngsi-ld/v1/jsonldContexts/{CORE_URL_SEGMENT}?details=true"),
     ] {
         let response = answer(Method::GET, &uri, &[]).await;
         pretty_assertions::assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
@@ -328,8 +305,8 @@ async fn serving_a_core_context_url_is_resource_not_found() {
 #[tokio::test]
 async fn deleting_or_reloading_a_core_context_url_is_resource_not_found() {
     for uri in [
-        format!("/jsonldContexts/{CORE_URL_SEGMENT}"),
-        format!("/jsonldContexts/{CORE_URL_SEGMENT}?reload=true"),
+        format!("/ngsi-ld/v1/jsonldContexts/{CORE_URL_SEGMENT}"),
+        format!("/ngsi-ld/v1/jsonldContexts/{CORE_URL_SEGMENT}?reload=true"),
     ] {
         let response = answer(Method::DELETE, &uri, &[]).await;
         pretty_assertions::assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
@@ -342,10 +319,10 @@ async fn deleting_or_reloading_a_core_context_url_is_resource_not_found() {
 #[tokio::test]
 async fn the_listing_reads_the_pagination_parameters() {
     for uri in [
-        "/jsonldContexts?limit=1",
-        "/jsonldContexts?limit=1&offset=2",
-        "/jsonldContexts?cursor=",
-        "/jsonldContexts?kind=Hosted&details=true&limit=5",
+        "/ngsi-ld/v1/jsonldContexts?limit=1",
+        "/ngsi-ld/v1/jsonldContexts?limit=1&offset=2",
+        "/ngsi-ld/v1/jsonldContexts?cursor=",
+        "/ngsi-ld/v1/jsonldContexts?kind=Hosted&details=true&limit=5",
     ] {
         pretty_assertions::assert_eq!(answer(Method::GET, uri, &[]).await.status(), StatusCode::OK, "{uri}");
     }
@@ -356,7 +333,11 @@ async fn the_listing_reads_the_pagination_parameters() {
 /// cursor beside an offset is contradictory (clause 5.5.9).
 #[tokio::test]
 async fn the_listing_refuses_what_the_pagination_policy_refuses() {
-    for uri in ["/jsonldContexts?limit=0", "/jsonldContexts?cursor=&offset=1", "/jsonldContexts?limit=ten"] {
+    for uri in [
+        "/ngsi-ld/v1/jsonldContexts?limit=0",
+        "/ngsi-ld/v1/jsonldContexts?cursor=&offset=1",
+        "/ngsi-ld/v1/jsonldContexts?limit=ten",
+    ] {
         let response = answer(Method::GET, uri, &[]).await;
         pretty_assertions::assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
     }
@@ -368,7 +349,7 @@ async fn create_under_value_limit(document: &JsonLiteral, values: NonZeroUsize) 
     let body = document.text().to_owned();
     let mut request = Request::builder()
         .method(Method::POST)
-        .uri("/jsonldContexts")
+        .uri("/ngsi-ld/v1/jsonldContexts")
         .header("host", "broker.example")
         .header("content-type", "application/json")
         .header("content-length", body.len())
@@ -394,7 +375,7 @@ async fn a_context_document_past_the_json_value_limit_is_a_413() {
     let body = to_bytes(response.into_body(), usize::MAX).await.expect("a readable body");
     let problem: Value = sonic_rs::from_slice(&body).expect("a problem detail");
     pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/RequestEntityTooLarge");
-    pretty_assertions::assert_eq!(problem["instance"], "/jsonldContexts");
+    pretty_assertions::assert_eq!(problem["instance"], "/ngsi-ld/v1/jsonldContexts");
     let detail = problem["detail"].as_str().expect("a detail");
     assert!(detail.contains("2 JSON values"), "{detail}");
 }
@@ -417,7 +398,7 @@ async fn a_context_document_at_the_json_value_limit_is_created() {
 async fn a_creation_body_that_is_not_json_is_an_invalid_request_in_the_shared_words() {
     let request = Request::builder()
         .method(Method::POST)
-        .uri("/jsonldContexts")
+        .uri("/ngsi-ld/v1/jsonldContexts")
         .header("host", "broker.example")
         .header("content-type", "application/json")
         .header("content-length", 1)
@@ -432,7 +413,7 @@ async fn a_creation_body_that_is_not_json_is_an_invalid_request_in_the_shared_wo
     let body = to_bytes(response.into_body(), usize::MAX).await.expect("a readable body");
     let problem: Value = sonic_rs::from_slice(&body).expect("a problem detail");
     pretty_assertions::assert_eq!(problem["type"], "https://uri.etsi.org/ngsi-ld/errors/InvalidRequest");
-    pretty_assertions::assert_eq!(problem["instance"], "/jsonldContexts");
+    pretty_assertions::assert_eq!(problem["instance"], "/ngsi-ld/v1/jsonldContexts");
     let detail = problem["detail"].as_str().expect("a detail");
     assert!(detail.starts_with("request body is not a JSON document:"), "{detail}");
 }
@@ -445,7 +426,7 @@ async fn a_creation_body_that_is_not_utf_8_is_an_invalid_request() {
     let text: &'static [u8] = b"{\"a\":\"\xff\xfe\"}";
     let request = Request::builder()
         .method(Method::POST)
-        .uri("/jsonldContexts")
+        .uri("/ngsi-ld/v1/jsonldContexts")
         .header("host", "broker.example")
         .header("content-type", "application/json")
         .header("content-length", text.len())

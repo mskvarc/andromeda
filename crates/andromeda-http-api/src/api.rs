@@ -1,4 +1,4 @@
-//! Assembly of named state-complete fragments under the public API root.
+//! Assembly of named state-complete fragments under the public API roots.
 
 use crate::{management::ManagementRoutes, routes::ApiRoutes};
 use andromeda_http_extraction::{api_root::ConfiguredApiRoot, operation_hit_scope::OperationHitScopeLayer, request_links::RequestLinksGuard};
@@ -10,22 +10,17 @@ use axum::{Extension, Router};
 use tower::ServiceBuilder;
 use tower_http::normalize_path::NormalizePath;
 
-/// Path prefix every NGSI-LD route is served under.
-pub const API_ROOT_PATH: &str = "/ngsi-ld/v1";
-
-/// Path prefix of the routes no NGSI-LD clause defines: Andromeda's own
-/// namespace beside the NGSI-LD API root, versioned by its own segment, so
-/// the standard tree carries only the resources of Table 6.2-1.
-pub const ANDROMEDA_API_ROOT_PATH: &str = "/ngsi-ld/andromeda/v1";
-
 /// Fully assembled, state-complete public HTTP API.
 ///
-/// The NGSI-LD families live under `/ngsi-ld/v1`; the inbound notification
-/// receiver, tenant administration and the component report live under
-/// `/ngsi-ld/andromeda/v1`, behind the same request layers. Metrics are served
-/// on the management plane, not the data plane. In merged mode the management
-/// probes (`/livez`, `/readyz`) and the optional scrape (`/metrics`) sit at the
-/// root as siblings of both nests, behind the full process stack: the
+/// The NGSI-LD families serve their routes under `/ngsi-ld/v1`; the inbound
+/// notification receiver, tenant administration and the component report serve
+/// theirs under `/ngsi-ld/andromeda/v1`, behind the same request layers. Every
+/// route is registered under its absolute path, so no mount prefix is stripped
+/// from a request URI on its way to the handler. A path no route serves is
+/// answered by the root's fallback, behind the process stack alone. Metrics
+/// are served on the management plane, not the data plane. In merged mode the
+/// management probes (`/livez`, `/readyz`) and the optional scrape (`/metrics`)
+/// sit at the root beside the API routes, behind the full process stack: the
 /// documented cost of collapsing both planes onto one port.
 pub struct HttpApi {
     /// Process-stacked service with path normalization outside Axum routing.
@@ -33,44 +28,35 @@ pub struct HttpApi {
 }
 
 impl HttpApi {
-    /// Merge the standard route families under `/ngsi-ld/v1` and Andromeda's
-    /// own under `/ngsi-ld/andromeda/v1`, and apply the configured stack.
+    /// Merge the standard route families and Andromeda's own, apply the API
+    /// scope to their routes, and apply the configured process stack.
     ///
     /// When `merged_management` is `Some`, the management endpoints are mounted at
     /// the root of the assembled service, sharing the data-plane listener and its
     /// full middleware stack; when `None`, only the data plane is served.
     #[must_use]
     pub fn assemble(routes: ApiRoutes, merged_management: Option<ManagementRoutes>, stack: &HttpStack) -> HttpApi {
-        let ngsi = Router::new()
+        let families = Router::new()
             .merge(routes.entity.into_router())
-            .nest("/temporal", routes.temporal.into_router())
+            .merge(routes.temporal.into_router())
             .merge(routes.context_registry.into_router())
             .merge(routes.registration.into_router())
             .merge(routes.subscription.into_router())
             .merge(routes.entity_map.into_router())
             .merge(routes.snapshot.into_router())
-            .merge(routes.source_identity.into_router());
-        let andromeda = Router::new()
+            .merge(routes.source_identity.into_router())
             .merge(routes.notification_receiver.into_router())
             .merge(routes.tenancy.into_router())
             .merge(routes.component_report.into_router());
-        let mut api_root = Router::new()
-            .nest(
-                API_ROOT_PATH,
-                apply_api_scope(registered_on(ngsi), stack, routes.configured_api_root.clone(), routes.pagination),
-            )
-            .nest(
-                ANDROMEDA_API_ROOT_PATH,
-                apply_api_scope(registered_on(andromeda), stack, routes.configured_api_root, routes.pagination),
-            );
-        // Merged mode mounts the management endpoints as root siblings of the
-        // API nests, outside the operation-hit scope, so a metrics scrape is
-        // never counted as an NGSI-LD operation.
+        let mut root = apply_api_scope(registered_on(families), stack, routes.configured_api_root, routes.pagination);
+        // Merged mode mounts the management endpoints beside the API routes,
+        // outside the API scope and so outside the operation-hit scope, so a
+        // metrics scrape is never counted as an NGSI-LD operation.
         if let Some(management) = merged_management {
-            api_root = api_root.merge(management.into_root_router());
+            root = root.merge(management.into_root_router());
         }
         HttpApi {
-            service: stack.apply_process(api_root),
+            service: stack.apply_process(root),
         }
     }
 
@@ -97,30 +83,35 @@ impl HttpApi {
     }
 }
 
-/// Apply the layers every request to either API root passes before any route:
-/// the stack's API layers, then the NGSI-LD request layers inside them, as one
-/// stack.
+/// Apply the layers every request to either API root passes before any route
+/// to the routes of `router`: the stack's API layers, then the NGSI-LD request
+/// layers inside them, as one stack. The fallback stays outside them.
 fn apply_api_scope(router: Router, stack: &HttpStack, configured_api_root: Option<ConfiguredApiRoot>, pagination: PaginationPolicy) -> Router {
-    router.layer(
-        ServiceBuilder::new()
-            .layer(stack.api_layers())
-            // Clause 6.2: a configured `apiRoot`, prefix included, is the one
-            // every route builds on.
-            .option_layer(configured_api_root.map(Extension))
-            // Clauses 5.5.9.1 and 5.5.9.2: every paged collection pages by the
-            // one policy the operator configured.
-            .layer(Extension(pagination))
-            // Clauses 5.5.4 and 6.3.5: every NGSI-LD request's `Link` headers
-            // are read once, before any route, so a malformed `Link` or
-            // several context links are refused for every verb and no
-            // extractor parses the header again.
-            .layer(RequestGuardLayer::new(RequestLinksGuard))
-            // Clause 5.13.3.5: one NGSI-LD request resolves the same
-            // `@context` several times internally (write screening, then the
-            // write itself); an operation scope makes those internal
-            // resolutions count as one use.
-            .layer(OperationHitScopeLayer),
-    )
+    router
+        .layer(
+            ServiceBuilder::new()
+                .layer(stack.api_layers())
+                // Clause 6.2: a configured `apiRoot`, prefix included, is the one
+                // every route builds on.
+                .option_layer(configured_api_root.map(Extension))
+                // Clauses 5.5.9.1 and 5.5.9.2: every paged collection pages by the
+                // one policy the operator configured.
+                .layer(Extension(pagination))
+                // Clauses 5.5.4 and 6.3.5: every NGSI-LD request's `Link` headers
+                // are read once, before any route, so a malformed `Link` or
+                // several context links are refused for every verb and no
+                // extractor parses the header again.
+                .layer(RequestGuardLayer::new(RequestLinksGuard))
+                // Clause 5.13.3.5: one NGSI-LD request resolves the same
+                // `@context` several times internally (write screening, then the
+                // write itself); an operation scope makes those internal
+                // resolutions count as one use.
+                .layer(OperationHitScopeLayer),
+        )
+        // `Router::layer` wraps the fallback as well as the routes, so the
+        // fallback is reset: a path no route serves is answered by the plain
+        // not-found, behind the process stack alone.
+        .reset_fallback()
 }
 
 #[cfg(test)]
@@ -178,7 +169,7 @@ mod tests {
         tenant_database_name::TenantDatabaseName,
     };
     use andromeda_ngsi_ld_request::pagination::policy::PaginationPolicy;
-    use andromeda_telemetry::recorder::TelemetryRecorder;
+    use andromeda_telemetry::{names::HTTP_REQUESTS_TOTAL, recorder::TelemetryRecorder};
     use andromeda_tenancy::{
         administration::TenantAdministration,
         context_source_alias::ContextSourceAliases,
@@ -207,6 +198,7 @@ mod tests {
     use futures::future::BoxFuture;
     use sonic_rs::{JsonValueTrait, Value};
     use std::{error::Error, sync::Arc};
+    use tokio::runtime::Builder;
     use tower::ServiceExt;
     use url::Url;
 
@@ -473,7 +465,7 @@ mod tests {
     /// clause defines is absent from it and a standard resource is absent from
     /// Andromeda's own namespace.
     #[tokio::test]
-    async fn each_api_nest_serves_only_its_own_resources() -> Result<(), Box<dyn Error>> {
+    async fn each_api_root_serves_only_its_own_resources() -> Result<(), Box<dyn Error>> {
         let service = test_api()?.into_service();
         for (method, path) in [
             (Method::POST, "/ngsi-ld/v1/notifications"),
@@ -610,8 +602,8 @@ mod tests {
             let response = service.clone().oneshot(request(Method::GET, path)?).await?;
             assert_ne!(response.status(), StatusCode::NOT_FOUND, "{path} was not routed at the root");
         }
-        let nested = service.oneshot(request(Method::GET, "/ngsi-ld/v1/metrics")?).await?;
-        pretty_assertions::assert_eq!(nested.status(), StatusCode::NOT_FOUND);
+        let under_the_api_root = service.oneshot(request(Method::GET, "/ngsi-ld/v1/metrics")?).await?;
+        pretty_assertions::assert_eq!(under_the_api_root.status(), StatusCode::NOT_FOUND);
         Ok(())
     }
 
@@ -788,15 +780,15 @@ mod tests {
     #[tokio::test]
     async fn a_configured_api_root_is_the_one_an_ngsi_ld_route_reads() -> Result<(), Box<dyn Error>> {
         let configured = Url::parse("https://proxy.example/broker/")?;
-        let probe = Router::new().route("/probe", get(|api_root: ApiRoot| async move { api_root.url().map_or_default(Url::to_string) }));
-        let routed = Router::new().nest(
-            "/ngsi-ld/v1",
-            apply_api_scope(
-                probe,
-                &test_stack()?,
-                Some(ConfiguredApiRoot::new(configured.clone())),
-                PaginationPolicy::CursorDefault,
-            ),
+        let probe = Router::new().route(
+            "/ngsi-ld/v1/probe",
+            get(|api_root: ApiRoot| async move { api_root.url().map_or_default(Url::to_string) }),
+        );
+        let routed = apply_api_scope(
+            probe,
+            &test_stack()?,
+            Some(ConfiguredApiRoot::new(configured.clone())),
+            PaginationPolicy::CursorDefault,
         );
 
         let response = routed.oneshot(ngsi_request(&Method::GET, "/ngsi-ld/v1/probe", &[])?).await?;
@@ -819,8 +811,8 @@ mod tests {
             },
             RequestLimitsConfig::default(),
         )?;
-        let probe = Router::new().route("/probe", get(|| async { StatusCode::OK }));
-        let routed = Router::new().nest("/ngsi-ld/v1", apply_api_scope(probe, &stack, None, PaginationPolicy::CursorDefault));
+        let probe = Router::new().route("/ngsi-ld/v1/probe", get(|| async { StatusCode::OK }));
+        let routed = apply_api_scope(probe, &stack, None, PaginationPolicy::CursorDefault);
         let links = [
             ("link", "<https://contexts.example/a.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\""),
             ("link", "<https://contexts.example/b.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\""),
@@ -838,15 +830,193 @@ mod tests {
         Ok(())
     }
 
+    /// The API over a stack whose API layers add the security headers, so an
+    /// answer shows whether it passed them.
+    fn secured_api() -> Result<HttpApi, Box<dyn Error>> {
+        let stack = HttpStack::new(
+            HttpStackConfig {
+                security_headers: SecurityHeadersConfig::default(),
+                ..test_http_config()
+            },
+            RequestLimitsConfig::default(),
+        )?;
+        Ok(HttpApi::assemble(build_routes()?, None, &stack))
+    }
+
+    /// A response as the routing tests pin it: the status, every header but
+    /// `date` in name order, and the body. `x-request-id` carries a fresh UUID
+    /// per request, so its value is pinned as [`FRESH_REQUEST_ID`].
+    #[derive(Debug, PartialEq, Eq)]
+    struct PinnedAnswer {
+        /// The response status.
+        status: StatusCode,
+        /// Every header but `date`, by name and value, in name order.
+        headers: Vec<(String, String)>,
+        /// The response body.
+        body: String,
+    }
+
+    /// The pinned value of `x-request-id`.
+    const FRESH_REQUEST_ID: &str = "a fresh request id";
+
+    impl PinnedAnswer {
+        /// The answer `headers` and `body` give with `status`.
+        fn new(status: StatusCode, headers: &[(&str, &str)], body: &str) -> PinnedAnswer {
+            PinnedAnswer {
+                status,
+                headers: headers.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect(),
+                body: body.to_owned(),
+            }
+        }
+
+        /// The answer `response` gives.
+        async fn of(response: Response) -> Result<PinnedAnswer, Box<dyn Error>> {
+            let status = response.status();
+            let mut headers = Vec::new();
+            for (name, value) in response.headers() {
+                let value = match name.as_str() {
+                    "date" => continue,
+                    "x-request-id" => FRESH_REQUEST_ID,
+                    _other => value.to_str()?,
+                };
+                headers.push((name.as_str().to_owned(), value.to_owned()));
+            }
+            headers.sort();
+            let body = to_bytes(response.into_body(), usize::MAX).await?;
+            Ok(PinnedAnswer {
+                status,
+                headers,
+                body: String::from_utf8(body.to_vec())?,
+            })
+        }
+    }
+
+    /// A path no route serves is answered by the root's fallback, outside the
+    /// API layers and the NGSI-LD request layers: the answer carries none of
+    /// their headers, and a `Link` header on the request is never read.
+    #[tokio::test]
+    async fn every_path_no_route_serves_is_a_bare_not_found_outside_the_api_scope() -> Result<(), Box<dyn Error>> {
+        let service = secured_api()?.into_service();
+        let malformed_link = [("link", "garbage")];
+        for (path, headers) in [
+            ("/ngsi-ld/v1/noSuchResource", &[][..]),
+            ("/ngsi-ld/v1", &[]),
+            ("/ngsi-ld/v1/", &[]),
+            ("/ngsi-ld/andromeda/v1/noSuchResource", &[]),
+            ("/noSuchRoot", &[]),
+            ("/ngsi-ld/v1/noSuchResource", &malformed_link),
+        ] {
+            let response = service.clone().oneshot(ngsi_request(&Method::GET, path, headers)?).await?;
+            pretty_assertions::assert_eq!(
+                PinnedAnswer::of(response).await?,
+                PinnedAnswer::new(StatusCode::NOT_FOUND, &[("x-request-id", FRESH_REQUEST_ID)], ""),
+                "{path} {headers:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Clause 5.5.3 and RFC 9110 clause 15.5.6: a method the addressed
+    /// resource does not serve is answered inside the API scope, with the
+    /// `Allow` header and a document whose `instance` is the full target.
+    #[tokio::test]
+    async fn a_method_a_route_does_not_serve_is_answered_inside_the_api_scope_naming_the_full_target() -> Result<(), Box<dyn Error>> {
+        let response = secured_api()?
+            .into_service()
+            .oneshot(ngsi_request(&Method::PUT, "/ngsi-ld/v1/entities", &[])?)
+            .await?;
+        pretty_assertions::assert_eq!(
+            PinnedAnswer::of(response).await?,
+            PinnedAnswer::new(
+                StatusCode::METHOD_NOT_ALLOWED,
+                &[
+                    ("allow", "POST,GET,HEAD,DELETE"),
+                    ("content-length", "187"),
+                    (
+                        "content-security-policy",
+                        "default-src 'self'; base-uri 'self'; font-src 'self' https: data:; form-action 'self'; frame-ancestors 'self'; img-src 'self' data:; object-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' https: 'unsafe-inline'; upgrade-insecure-requests",
+                    ),
+                    ("content-type", "application/json"),
+                    ("cross-origin-opener-policy", "same-origin"),
+                    ("cross-origin-resource-policy", "same-origin"),
+                    ("origin-agent-cluster", "?1"),
+                    ("referrer-policy", "no-referrer"),
+                    ("vary", "accept-encoding"),
+                    ("x-content-type-options", "nosniff"),
+                    ("x-dns-prefetch-control", "off"),
+                    ("x-download-options", "noopen"),
+                    ("x-frame-options", "SAMEORIGIN"),
+                    ("x-permitted-cross-domain-policies", "none"),
+                    ("x-request-id", FRESH_REQUEST_ID),
+                    ("x-xss-protection", "0"),
+                ],
+                r#"{"type":"https://uri.etsi.org/ngsi-ld/errors/MethodNotAllowed","title":"Method not allowed","status":405,"detail":"PUT is not defined for this resource","instance":"/ngsi-ld/v1/entities"}"#,
+            )
+        );
+        Ok(())
+    }
+
+    /// Trailing-slash normalization runs before routing, so a request with a
+    /// trailing slash is answered exactly as the same request without one,
+    /// `instance` included.
+    #[tokio::test]
+    async fn a_trailing_slash_reaches_the_same_route() -> Result<(), Box<dyn Error>> {
+        let service = secured_api()?.into_service();
+        let with_slash = service
+            .clone()
+            .oneshot(ngsi_request(&Method::GET, "/ngsi-ld/v1/entities/urn:ngsi-ld:T:1/", &[])?)
+            .await?;
+        let without_slash = service
+            .oneshot(ngsi_request(&Method::GET, "/ngsi-ld/v1/entities/urn:ngsi-ld:T:1", &[])?)
+            .await?;
+        let with_slash = PinnedAnswer::of(with_slash).await?;
+        pretty_assertions::assert_eq!(with_slash.status, StatusCode::NOT_IMPLEMENTED);
+        pretty_assertions::assert_eq!(with_slash, PinnedAnswer::of(without_slash).await?);
+        Ok(())
+    }
+
+    /// The request metrics label a routed request with the full template of
+    /// the route it reached, API root included, and every request no route
+    /// serves with the one `unmatched` value.
+    #[test]
+    fn each_request_is_counted_under_the_full_template_of_the_route_it_reached() -> Result<(), Box<dyn Error>> {
+        let recorder = TelemetryRecorder::detached()?;
+        let runtime = Builder::new_current_thread().enable_all().build()?;
+        let service = test_api()?.into_service();
+        recorder.record_locally(|| {
+            runtime.block_on(async {
+                for (method, path) in [
+                    (Method::PATCH, "/ngsi-ld/v1/entities/urn:ngsi-ld:T:1/attrs"),
+                    (Method::GET, "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:T:1"),
+                    (Method::GET, "/ngsi-ld/andromeda/v1/tenants/acme"),
+                    (Method::GET, "/ngsi-ld/v1/noSuchResource"),
+                ] {
+                    service.clone().oneshot(ngsi_request(&method, path, &[])?).await?;
+                }
+                Ok::<_, Box<dyn Error>>(())
+            })
+        })?;
+        let rendered = recorder.render();
+        for series in [
+            r#"method="PATCH",endpoint="/ngsi-ld/v1/entities/{id}/attrs",status="501"} 1"#,
+            r#"method="GET",endpoint="/ngsi-ld/v1/temporal/entities/{id}",status="501"} 1"#,
+            r#"method="GET",endpoint="/ngsi-ld/andromeda/v1/tenants/{tenantName}",status="200"} 1"#,
+            r#"method="GET",endpoint="unmatched",status="404"} 1"#,
+        ] {
+            assert!(rendered.contains(&format!("{HTTP_REQUESTS_TOTAL}{{{series}")), "{series} in\n{rendered}");
+        }
+        Ok(())
+    }
+
     /// Clauses 5.5.9.1 and 5.5.9.2: the policy the assembly installs is the one
     /// every NGSI-LD route pages by.
     #[tokio::test]
     async fn the_installed_pagination_policy_is_the_one_a_route_reads() -> Result<(), Box<dyn Error>> {
         let probe = Router::new().route(
-            "/probe",
+            "/ngsi-ld/v1/probe",
             get(|RequestPagination { policy, .. }: RequestPagination| async move { format!("{policy:?}") }),
         );
-        let routed = Router::new().nest("/ngsi-ld/v1", apply_api_scope(probe, &test_stack()?, None, PaginationPolicy::OffsetOnly));
+        let routed = apply_api_scope(probe, &test_stack()?, None, PaginationPolicy::OffsetOnly);
 
         let response = routed.oneshot(ngsi_request(&Method::GET, "/ngsi-ld/v1/probe", &[])?).await?;
 

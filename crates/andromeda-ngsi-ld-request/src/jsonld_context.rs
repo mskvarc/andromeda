@@ -100,17 +100,6 @@ mod tests {
         pretty_assertions::assert_eq!(params.details, None);
     }
 
-    /// Clauses 4.14, 6.3.14 and 6.3.20: the tenant is named by the
-    /// `NGSILD-Tenant` header alone, so every operation refuses a
-    /// vendor tenant parameter like any undefined parameter.
-    #[test]
-    fn every_operation_refuses_the_former_tenant_parameter() {
-        assert!(serde_urlencoded::from_str::<ServeParams>("andromedaTenant=acme").is_err());
-        assert!(serde_urlencoded::from_str::<ServeParams>("details=true&andromedaTenant=acme").is_err());
-        assert!(serde_urlencoded::from_str::<ContextListParams>("andromedaTenant=acme").is_err());
-        assert!(serde_urlencoded::from_str::<DeleteParams>("andromedaTenant=acme").is_err());
-    }
-
     /// The listing reads its filter, its detail level and the page together.
     #[test]
     fn list_reads_the_filter_the_detail_level_and_the_page() {

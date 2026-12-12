@@ -2,7 +2,7 @@
 
 use crate::{handler, state::ComponentReportState};
 use andromeda_component_report::ComponentReport;
-use andromeda_http_extraction::snapshot_scope_guard::SnapshotScopeGuard;
+use andromeda_http_extraction::{andromeda_path, snapshot_scope_guard::SnapshotScopeGuard};
 use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use axum::{Router, routing::get};
 
@@ -17,7 +17,7 @@ impl ComponentReportRoutes {
     /// report describes the broker, not a Snapshot, so the route refuses one.
     pub fn new(components: Vec<ComponentReport>) -> ComponentReportRoutes {
         let router = Router::new()
-            .route("/version", get(handler::get))
+            .route(andromeda_path!("/version"), get(handler::get))
             .with_state(ComponentReportState::new(components))
             .layer(RequestGuardLayer::new(SnapshotScopeGuard));
         ComponentReportRoutes { router }
@@ -47,7 +47,7 @@ mod tests {
             connections: ConnectionCapacity::new(200, 3, 150),
         }])
         .into_router()
-        .oneshot(Request::get("/version").body(Body::empty())?)
+        .oneshot(Request::get("/ngsi-ld/andromeda/v1/version").body(Body::empty())?)
         .await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
         Ok(())

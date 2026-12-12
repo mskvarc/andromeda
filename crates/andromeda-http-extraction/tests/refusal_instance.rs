@@ -1,12 +1,11 @@
 //! Every extractor names the URI the client addressed as its `instance`.
 //!
-//! The broker mounts each API family under a nested router, and nesting strips
-//! the mount prefix from the URI a route sees. An extractor that reported that
-//! stripped URI answered `GET /ngsi-ld/v1/entities?q=bad((` with an `instance`
-//! of `/?q=bad((`, a relative reference that resolves to no resource at all
-//! (IETF RFC 7807 section 3.1, ETSI GS CIM 009 v1.9.1 clause 5.5.3). Each case
-//! below mounts one extractor under `/ngsi-ld/v1`, sends it a request it must
-//! refuse, and requires the refusal to name the request exactly as sent.
+//! A refusal's `instance` is a URI reference to the request it refuses (IETF
+//! RFC 7807 section 3.1, ETSI GS CIM 009 v1.9.1 clause 5.5.3), so it is the
+//! whole target: API root, path and query. Each case below serves one
+//! extractor on a route registered under its absolute path below
+//! `/ngsi-ld/v1`, as the broker registers its routes, sends it a request it
+//! must refuse, and requires the refusal to name the request exactly as sent.
 
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_failure_classification::classified_report::ClassifiedReport;
@@ -19,6 +18,7 @@ use andromeda_http_extraction::{
     entity_batch::BatchBody,
     entity_query::EntityQuery,
     jsonld::JsonLd,
+    ngsi_ld_path,
     path_segment::EntityId,
     protocol::NgsiLdProtocolHeaders,
     query::ValidatedQuery,
@@ -53,7 +53,7 @@ use sonic_rs::Value;
 use std::error::Error;
 use tower::ServiceExt;
 
-/// The prefix the broker mounts its NGSI-LD API under.
+/// The prefix the broker serves its NGSI-LD API under.
 const API_ROOT: &str = "/ngsi-ld/v1";
 
 /// A query parameter set that admits one parameter and refuses every other.
@@ -197,31 +197,30 @@ async fn envelope_uri(envelope: NgsiLdRequestEnvelope) -> String {
     envelope.uri.to_string()
 }
 
-/// The broker's shape: every extractor behind a router nested under the API
-/// root, as the composed API mounts them.
-fn nested_api() -> Router {
-    let api = Router::new()
-        .route("/entities", get(entity_query).post(entity_body))
-        .route("/entities/{id}", get(entity_path))
-        .route("/temporal/entityMaps", post(body_only_query))
-        .route("/temporal/entities", delete(temporal_delete))
-        .route("/types", get(validated_query))
-        .route("/snapshots", delete(snapshot_purge))
-        .route("/attributes", get(protocol_headers))
-        .route("/subscriptions", get(tenant))
-        .route("/csourceSubscriptions", get(snapshot))
-        .route("/csourceRegistrations", get(context))
-        .route("/entityOperations/merge", post(envelope_uri))
-        .route("/jsonldContexts", post(declared_length))
-        .route("/entityOperations/upsert", post(batch))
-        .route("/info/sourceIdentity", get(origin))
-        .route("/tenants/current", get(existing_tenant).with_state(RefusingTenants))
-        .route("/entities/{id}/attrs", get(targeted_tenant).with_state(AdmittingTenants))
+/// The broker's shape: every extractor on a route registered under its
+/// absolute path below the API root.
+fn api() -> Router {
+    Router::new()
+        .route(ngsi_ld_path!("/entities"), get(entity_query).post(entity_body))
+        .route(ngsi_ld_path!("/entities/{id}"), get(entity_path))
+        .route(ngsi_ld_path!("/temporal/entityMaps"), post(body_only_query))
+        .route(ngsi_ld_path!("/temporal/entities"), delete(temporal_delete))
+        .route(ngsi_ld_path!("/types"), get(validated_query))
+        .route(ngsi_ld_path!("/snapshots"), delete(snapshot_purge))
+        .route(ngsi_ld_path!("/attributes"), get(protocol_headers))
+        .route(ngsi_ld_path!("/subscriptions"), get(tenant))
+        .route(ngsi_ld_path!("/csourceSubscriptions"), get(snapshot))
+        .route(ngsi_ld_path!("/csourceRegistrations"), get(context))
+        .route(ngsi_ld_path!("/entityOperations/merge"), post(envelope_uri))
+        .route(ngsi_ld_path!("/jsonldContexts"), post(declared_length))
+        .route(ngsi_ld_path!("/entityOperations/upsert"), post(batch))
+        .route(ngsi_ld_path!("/info/sourceIdentity"), get(origin))
+        .route(ngsi_ld_path!("/tenants/current"), get(existing_tenant).with_state(RefusingTenants))
+        .route(ngsi_ld_path!("/entities/{id}/attrs"), get(targeted_tenant).with_state(AdmittingTenants))
         .route(
-            "/info/health",
+            ngsi_ld_path!("/info/health"),
             get(|| async { StatusCode::OK }).layer(RequestGuardLayer::new(SnapshotScopeGuard)),
-        );
-    Router::new().nest(API_ROOT, api)
+        )
 }
 
 /// A request to `path` under the API root, with `headers` and `body`.
@@ -277,9 +276,9 @@ fn refused_requests() -> Result<Vec<Request<Body>>, Box<dyn Error>> {
     ])
 }
 
-/// The status and problem details body a nested route answers `request` with.
+/// The status and problem details body a route answers `request` with.
 async fn answer(request: Request<Body>) -> Result<(StatusCode, Value), Box<dyn Error>> {
-    let response = nested_api().oneshot(request).await?;
+    let response = api().oneshot(request).await?;
     let status = response.status();
     let body = to_bytes(response.into_body(), usize::MAX).await?;
     Ok((status, sonic_rs::from_slice(&body)?))
@@ -311,7 +310,7 @@ async fn every_extractor_refusal_names_the_uri_the_client_addressed() -> Result<
 async fn the_request_envelope_carries_the_uri_the_client_addressed() -> Result<(), Box<dyn Error>> {
     let request = request(Method::POST, "/entityOperations/merge?options=noOverwrite", &[], "")?;
 
-    let response = nested_api().oneshot(request).await?;
+    let response = api().oneshot(request).await?;
 
     pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), usize::MAX).await?;
