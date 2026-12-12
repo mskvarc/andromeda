@@ -280,6 +280,29 @@ async fn head_answers_the_get_headers_without_a_body() {
     assert!(body.is_empty(), "a HEAD answer carries no content: {body:?}");
 }
 
+/// Clause 6.3.20: a parameter an operation does not define is
+/// `InvalidRequest` on every `/jsonldContexts` operation, Serve included
+/// whether or not the request names a tenant.
+#[tokio::test]
+async fn an_undefined_parameter_is_invalid_request_on_every_operation() {
+    let serve = format!("{}?bogus=1", serve_path(ACME_HOSTED));
+    for (method, uri, headers) in [
+        (Method::GET, serve.as_str(), vec![]),
+        (Method::GET, serve.as_str(), vec![("NGSILD-Tenant", "acme")]),
+        (
+            Method::POST,
+            "/ngsi-ld/v1/jsonldContexts?bogus=1",
+            vec![("content-type", "application/json"), ("content-length", "0")],
+        ),
+        (Method::GET, "/ngsi-ld/v1/jsonldContexts?bogus=1", vec![]),
+        (Method::DELETE, "/ngsi-ld/v1/jsonldContexts/urn:ngsi-ld:JsonLdContext:x?bogus=1", vec![]),
+    ] {
+        let response = answer(method.clone(), uri, &headers).await;
+        pretty_assertions::assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{method} {uri}");
+        pretty_assertions::assert_eq!(problem_type(response).await.as_deref(), Some("InvalidRequest"), "{method} {uri}");
+    }
+}
+
 /// A core @context URL as the one path segment a request writes it as: the
 /// client percent-encodes it, and the extractor decodes it back.
 const CORE_URL_SEGMENT: &str = "https%3A%2F%2Furi.etsi.org%2Fngsi-ld%2Fv1%2Fngsi-ld-core-context-v1.9.jsonld";
