@@ -13,6 +13,7 @@ use andromeda_jsonld::engine::expansion_context::ExpansionContext;
 use andromeda_ngsi_ld_number::json_value::value_census::ValueTally;
 use iri_rs::IriBuf;
 use jsonld::{
+    ContainerKind,
     Context,
     Environment,
     Id,
@@ -116,6 +117,14 @@ impl<'c> TermScope<'c> {
     /// The definition of `term` in this scope.
     pub(crate) fn definition(&self, term: &str) -> Option<TermDefinitionRef<'c, IriBuf, BlankIdBuf>> {
         self.active.get(term)
+    }
+
+    /// Whether `term` has a `@list` container in this scope, so an array
+    /// written under it expands to a list object (JSON-LD 1.1 expansion
+    /// algorithm step 5).
+    pub(crate) fn is_list_term(&self, term: &str) -> bool {
+        self.definition(term)
+            .is_some_and(|definition| definition.container().contains(ContainerKind::List))
     }
 
     /// The scope an object written under `term` is expanded in: this one, or

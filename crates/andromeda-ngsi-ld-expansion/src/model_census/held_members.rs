@@ -27,8 +27,8 @@
 use crate::{
     compact_walk::object::NodeBuilder,
     error::ExpansionError,
-    literal_values::count_literal,
-    model_census::{ModelCensus, refusal, written_census},
+    literal_values::{ListedValue, count_literal},
+    model_census::{ModelCensus, count_written, refusal, written_census},
     term_scope::TermScope,
     typed_walk::{instance::add_json, member_census},
     written_member::WrittenMember,
@@ -134,7 +134,11 @@ impl ModelCensus<'_> {
     /// form where there is no scope or the walk declines what the term makes
     /// of it.
     fn held_expansion(&self, scope: Option<&TermScope<'_>>, member: &RedefinedMember) -> Result<(), ExpansionError> {
-        let written = || written_census(count_literal(&self.tally, member.value().text()));
+        let listed = match scope {
+            Some(scope) if scope.is_list_term(member.key().as_str()) => ListedValue::UnderListTerm,
+            Some(_) | None => ListedValue::Plain,
+        };
+        let written = || written_census(count_written(&self.tally, scope, listed, member.value().text()));
         let Some(scope) = scope else {
             return written();
         };

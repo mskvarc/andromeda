@@ -1,15 +1,14 @@
-//! A create body holding millions of numbers under a term that redefines
-//! `hasValue` or `unitCode`, or in an attribute held under a term that
-//! redefines `location`, or a geometry of over a million positions held under
-//! a term that redefines `hasValue`, costs the broker a bounded amount of memory on its way to the
-//! refusal of the entity value or the position limit (clause 6.3.2).
+//! A create body that would have the JSON-LD processor expand millions of
+//! values costs the broker a bounded amount of memory on its way to the
+//! refusal of the entity value or the position limit (clause 6.3.2): numbers
+//! under a term that redefines `hasValue` or `unitCode`, numbers in a
+//! `location` held under a term that redefines it, a geometry of over a
+//! million positions held under a term that redefines `hasValue`, an inline
+//! entity, and lists a `@list` term makes in a value the typed walk declines.
 //!
 //! The body takes the route a create takes: the extractor admits its text, the
 //! user `@context` is admitted, the body is decoded under it, and the bounded
 //! expansion counts the entity before the JSON-LD processor would expand it.
-//! An entity holds a member under a redefining term as written, so nothing
-//! expands the numbers before the count refuses them; a held `location` is
-//! read as the attribute it stands for and counted with the rest.
 //!
 //! The measurement counts the allocations of the calling thread alone, so the
 //! other tests of the binary do not disturb it; the route runs on a
@@ -143,6 +142,22 @@ fn a_create_holding_a_geometry_past_the_position_limit_under_a_term_redefining_h
         limit: position_limit(),
     };
     assert_refused_within_budget("held geometry create", held_geometry_body(), &refusal);
+}
+
+/// A create body whose Property value the typed walk declines for an alias of
+/// `@nest`, beside [`NUMBERS`] empty arrays under a term with a `@list`
+/// container, each a list of its own.
+fn nested_lists_body() -> Bytes {
+    let mut body = String::with_capacity(NUMBERS * 3 + 256);
+    body.push_str(r#"{"@context":[{"nesting":"@nest","a":{"@id":"https://example.org/a","@container":"@list"}}],"id":"urn:ngsi-ld:Big:1","type":"Big","v":{"type":"Property","value":{"nesting":{"b":1},"a":["#);
+    body.push_str(&vec!["[]"; NUMBERS].join(","));
+    body.push_str("]}}}");
+    Bytes::from(body)
+}
+
+#[test]
+fn a_create_whose_declined_value_holds_millions_of_lists_is_refused_before_the_processor_builds_them() {
+    assert_refused_within_budget("nested lists create", nested_lists_body(), &values_refusal());
 }
 
 /// The entity value limit's refusal.

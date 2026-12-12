@@ -1,5 +1,5 @@
-//! Counting the values of a JSON literal a Property carries, without the
-//! request's context.
+//! Counting the values of a JSON literal a Property carries, under no
+//! context or under the `@list` containers of the request's context.
 //!
 //! A scalar is one value, an array is the values of its elements, and a
 //! non-empty object is one value plus the values of its members. A member
@@ -18,18 +18,25 @@
 //! object it wraps a member's values in, while a member the context drops
 //! counts nothing there, the value of a term typed `@json` counts once, and
 //! the object of a container map, a set or a nest is no value of its own.
+//! Read with the terms of the request's context that have a `@list`
+//! container, each list the value expands to is counted too.
 
 use andromeda_ngsi_ld_number::json_value::{
     json_tokens::{JsonToken, JsonTokens},
     value_census::{ValueCensusError, ValueLimitExceeded, ValueTally},
 };
 use jsonld::syntax::Keyword;
+use std::mem;
 
 /// The innermost container open around the count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OpenContainer {
-    /// An array, whose elements are counted.
-    Array,
+    /// An array, whose elements are counted; a list (`list`) makes every
+    /// array it holds a list of its own.
+    Array {
+        /// Whether the array is the items of a list object.
+        list: bool,
+    },
     /// An object, counted once with its first member; `counted` once it is.
     Object {
         /// Whether the object was counted.
@@ -37,13 +44,48 @@ enum OpenContainer {
     },
 }
 
-/// Count the values of the JSON `text` into `tally`.
+/// What expansion makes of the value written next.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Listing {
+    /// The value of a term with a `@list` container: one list object holding
+    /// the value, or the items of an array.
+    ListTerm,
+    /// The value of `@list`: the items of the list object holding it, which
+    /// that object counts.
+    ListKeyword,
+    /// Any other value.
+    Plain,
+}
+
+/// Count the values of the JSON `text` into `tally`, under no context.
 ///
 /// # Errors
 ///
 /// Returns [`ValueCensusError::OverLimit`] once the tally passes its limit,
 /// and [`ValueCensusError::Syntax`] for a text that is no JSON.
 pub(crate) fn count_literal(tally: &ValueTally, text: &str) -> Result<(), ValueCensusError> {
+    count_literal_under(tally, text, ListedValue::Plain, |_term| false)
+}
+
+/// Whether a value is written under a term with a `@list` container.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ListedValue {
+    /// Under such a term: the value is a list object.
+    UnderListTerm,
+    /// Under any other.
+    Plain,
+}
+
+/// Count the values of the JSON `text`, written as `listed` says, into
+/// `tally`, every member written under a term `list_term` names a term with a
+/// `@list` container (JSON-LD 1.1 expansion algorithm step 13.7.2 and Value
+/// Expansion of an array): its value is one list object, counted once, empty
+/// or not, and every array inside a list is a list of its own.
+///
+/// # Errors
+///
+/// As [`count_literal`].
+pub(crate) fn count_literal_under(tally: &ValueTally, text: &str, listed: ListedValue, list_term: impl Fn(&str) -> bool) -> Result<(), ValueCensusError> {
     let refused = |ValueLimitExceeded { limit }| ValueCensusError::OverLimit { limit };
     let mut tokens = JsonTokens::of_text(text);
     let mut open = Vec::new();
@@ -51,6 +93,10 @@ pub(crate) fn count_literal(tally: &ValueTally, text: &str) -> Result<(), ValueC
     // the next value is such a value.
     let mut passed_over = 0_usize;
     let mut uncounted_value = false;
+    let mut listing = match listed {
+        ListedValue::UnderListTerm => Listing::ListTerm,
+        ListedValue::Plain => Listing::Plain,
+    };
     while let Some(token) = tokens.next_token()? {
         if passed_over > 0 || uncounted_value {
             match token {
@@ -61,9 +107,23 @@ pub(crate) fn count_literal(tally: &ValueTally, text: &str) -> Result<(), ValueC
             uncounted_value = false;
             continue;
         }
+        let in_list = matches!(open.last(), Some(OpenContainer::Array { list: true }));
+        let value = mem::replace(&mut listing, Listing::Plain);
         match token {
-            JsonToken::ArrayStart => open.push(OpenContainer::Array),
-            JsonToken::ObjectStart => open.push(OpenContainer::Object { counted: false }),
+            JsonToken::ArrayStart => {
+                if in_list || value == Listing::ListTerm {
+                    tally.admit_one().map_err(refused)?;
+                }
+                open.push(OpenContainer::Array {
+                    list: in_list || value != Listing::Plain,
+                });
+            }
+            JsonToken::ObjectStart => {
+                if value == Listing::ListTerm {
+                    tally.admit_one().map_err(refused)?;
+                }
+                open.push(OpenContainer::Object { counted: false });
+            }
             JsonToken::ArrayEnd | JsonToken::ObjectEnd => {
                 open.pop();
             }
@@ -73,9 +133,21 @@ pub(crate) fn count_literal(tally: &ValueTally, text: &str) -> Result<(), ValueC
                     tally.admit_one().map_err(refused)?;
                 }
                 uncounted_value = MemberKind::of(name.as_str()) == MemberKind::Uncounted;
+                listing = if matches!(Keyword::try_from(name.as_str()), Ok(Keyword::List)) {
+                    Listing::ListKeyword
+                } else if list_term(name.as_str()) {
+                    Listing::ListTerm
+                } else {
+                    Listing::Plain
+                };
             }
             JsonToken::Null => {}
-            JsonToken::Boolean(_) | JsonToken::Number(_) | JsonToken::String(_) => tally.admit_one().map_err(refused)?,
+            JsonToken::Boolean(_) | JsonToken::Number(_) | JsonToken::String(_) => {
+                if value == Listing::ListTerm {
+                    tally.admit_one().map_err(refused)?;
+                }
+                tally.admit_one().map_err(refused)?;
+            }
         }
     }
     Ok(())
@@ -116,7 +188,7 @@ fn expands_values(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::literal_values::count_literal;
+    use crate::literal_values::{ListedValue, count_literal, count_literal_under};
     use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueCensusError, ValueTally};
     use std::num::NonZeroUsize;
 
@@ -124,6 +196,30 @@ mod tests {
         let tally = ValueTally::new(JsonValueLimit::new(NonZeroUsize::MAX));
         count_literal(&tally, text).expect("a countable literal");
         tally.counted().get()
+    }
+
+    /// The count of `text` written as `listed`, `a` a term with a `@list`
+    /// container.
+    fn counted_under_list_term_a(text: &str, listed: ListedValue) -> usize {
+        let tally = ValueTally::new(JsonValueLimit::new(NonZeroUsize::MAX));
+        count_literal_under(&tally, text, listed, |term| term == "a").expect("a countable literal");
+        tally.counted().get()
+    }
+
+    /// JSON-LD 1.1 expansion makes the value of a `@list` term one list
+    /// object and every array inside a list a list of its own, each counted
+    /// once, empty or not.
+    #[test]
+    fn every_list_a_list_term_makes_counts_once() {
+        pretty_assertions::assert_eq!(counted_under_list_term_a(r#"{"a":[[],[],[]]}"#, ListedValue::Plain), 5);
+        pretty_assertions::assert_eq!(counted(r#"{"a":[[],[],[]]}"#), 1);
+        pretty_assertions::assert_eq!(counted_under_list_term_a(r#"{"a":5}"#, ListedValue::Plain), 3);
+        pretty_assertions::assert_eq!(counted_under_list_term_a(r#"{"a":{"b":1}}"#, ListedValue::Plain), 4);
+        pretty_assertions::assert_eq!(counted_under_list_term_a(r#"{"b":[[],[]]}"#, ListedValue::Plain), 1);
+        pretty_assertions::assert_eq!(counted_under_list_term_a(r#"{"b":{"a":[[[]]]}}"#, ListedValue::Plain), 5);
+        pretty_assertions::assert_eq!(counted_under_list_term_a(r#"{"@list":[[],[]]}"#, ListedValue::Plain), 3);
+        pretty_assertions::assert_eq!(counted_under_list_term_a("[[1],[2]]", ListedValue::UnderListTerm), 5);
+        pretty_assertions::assert_eq!(counted_under_list_term_a("[[1],[2]]", ListedValue::Plain), 2);
     }
 
     #[test]

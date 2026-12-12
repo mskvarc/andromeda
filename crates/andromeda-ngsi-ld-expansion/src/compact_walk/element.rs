@@ -8,7 +8,6 @@ use crate::{
     term_scope::TermScope,
 };
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape};
-use jsonld::ContainerKind;
 
 /// What one element expands to.
 #[derive(Debug, PartialEq)]
@@ -91,10 +90,7 @@ pub(crate) fn expand_shaped<'n, N: CompactNode<'n>>(
 ///
 /// Declines a list object past the write's value limit.
 pub(crate) fn list_or_array(scope: &TermScope<'_>, active_property: Option<&str>, items: Vec<ExpandedItem>) -> Result<Expanded, Decline> {
-    let is_list = active_property
-        .and_then(|property| scope.definition(property))
-        .is_some_and(|definition| definition.container().contains(ContainerKind::List));
-    if is_list {
+    if active_property.is_some_and(|property| scope.is_list_term(property)) {
         scope.count_value()?;
         Ok(Expanded::One(ExpandedItem::List(items)))
     } else {

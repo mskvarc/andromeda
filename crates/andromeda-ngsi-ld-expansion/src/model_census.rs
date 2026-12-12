@@ -33,7 +33,7 @@
 use crate::{
     decline::Decline,
     error::ExpansionError,
-    literal_values::count_literal,
+    literal_values::{ListedValue, count_literal, count_literal_under},
     model_census::inline_entity::{refuse_inline_entity, typed_inline},
     term_scope::TermScope,
     typed_walk::{attribute_scope, instance::expanded, member_census},
@@ -169,9 +169,11 @@ impl<'c> ModelCensus<'c> {
         member.map_or(Ok(()), |member| self.admit(member_census::scope(member)))
     }
 
-    /// Count the JSON a Property carries as its value.
-    fn literal(&self, value: &NgsiLdValue) -> Result<(), ExpansionError> {
-        written_census(count_literal(&self.tally, value.literal().piece().text()))
+    /// Count the JSON a Property of an instance read in `scope` carries as
+    /// its value, each list its terms with a `@list` container make counted;
+    /// under no context where there is no scope.
+    fn literal(&self, scope: Option<&TermScope<'_>>, value: &NgsiLdValue) -> Result<(), ExpansionError> {
+        written_census(count_written(&self.tally, scope, ListedValue::Plain, value.literal().piece().text()))
     }
 
     /// Count one attribute member written under `name` in `parent`, of an
@@ -198,19 +200,19 @@ impl<'c> ModelCensus<'c> {
     /// family's value, decoded or held as written, then its sub-attributes.
     fn instance(&self, parent: Option<&TermScope<'_>>, name: &str, instance: &Attribute) -> Result<(), ExpansionError> {
         refuse_inline_entity(parent, name, typed_inline(instance), &instance.common().redefined)?;
+        let scope = instance_scope(parent, name);
         match instance {
-            Attribute::Property(property) => property.value.read().map_or(Ok(()), |value| self.literal(value)),
+            Attribute::Property(property) => property.value.read().map_or(Ok(()), |value| self.literal(scope.as_ref(), value)),
             Attribute::Relationship(relationship) => self.admit(relationship.object.read().map_or(0, member_census::listed)),
             Attribute::VocabProperty(vocab_property) => self.admit(vocab_property.vocab.read().map_or(0, member_census::listed)),
             Attribute::LanguageProperty(language_property) => self.admit(language_property.language_map.read().map_or(0, member_census::language_map)),
             Attribute::ListProperty(list_property) => list_property
                 .value_list
                 .read()
-                .map_or(Ok(()), |values| values.iter().try_for_each(|value| self.literal(value))),
+                .map_or(Ok(()), |values| values.iter().try_for_each(|value| self.literal(scope.as_ref(), value))),
             Attribute::ListRelationship(list_relationship) => self.admit(list_relationship.object_list.read().map_or(0, member_census::object_list)),
             Attribute::GeoProperty(_) | Attribute::JsonProperty(_) => Ok(()),
         }?;
-        let scope = instance_scope(parent, name);
         self.held(scope.as_ref(), name, instance.attribute_type(), &instance.common().redefined)?;
         self.sub_attributes(scope.as_ref(), instance.common())
     }
@@ -238,11 +240,11 @@ impl<'c> ModelCensus<'c> {
     /// instance that names no family is read as a Property.
     fn merge_instance(&self, parent: Option<&TermScope<'_>>, name: &str, instance: &MergeInstance) -> Result<(), ExpansionError> {
         refuse_inline_entity(parent, name, None, &instance.redefined)?;
+        let scope = instance_scope(parent, name);
         match &instance.value {
-            Some(Patched::Set(value)) => self.merge_value(value),
+            Some(Patched::Set(value)) => self.merge_value(scope.as_ref(), value),
             Some(Patched::Null) | None => Ok(()),
         }?;
-        let scope = instance_scope(parent, name);
         self.held(scope.as_ref(), name, instance.family.unwrap_or(AttributeType::Property), &instance.redefined)?;
         instance
             .sub_attributes
@@ -250,14 +252,14 @@ impl<'c> ModelCensus<'c> {
             .try_for_each(|(name, member)| self.merge_member(scope.as_ref(), name.as_str(), member))
     }
 
-    /// Count the value a merge instance sets.
-    fn merge_value(&self, value: &MergeValue) -> Result<(), ExpansionError> {
+    /// Count the value a merge instance read in `scope` sets.
+    fn merge_value(&self, scope: Option<&TermScope<'_>>, value: &MergeValue) -> Result<(), ExpansionError> {
         match value {
-            MergeValue::Property(value) => self.literal(value),
+            MergeValue::Property(value) => self.literal(scope, value),
             MergeValue::Relationship(object) => self.admit(member_census::listed(object)),
             MergeValue::VocabProperty(vocab) => self.admit(member_census::listed(vocab)),
             MergeValue::LanguageProperty(language_map) => self.admit(member_census::language_map_patch(language_map)),
-            MergeValue::ListProperty(values) => values.iter().try_for_each(|value| self.literal(value)),
+            MergeValue::ListProperty(values) => values.iter().try_for_each(|value| self.literal(scope, value)),
             MergeValue::ListRelationship(object_list) => self.admit(member_census::object_list(object_list)),
             MergeValue::GeoProperty(_) | MergeValue::JsonProperty(_) => Ok(()),
         }
@@ -269,6 +271,15 @@ impl<'c> ModelCensus<'c> {
 /// context `name` declares.
 fn instance_scope<'s>(parent: Option<&TermScope<'s>>, name: &str) -> Option<TermScope<'s>> {
     parent.and_then(|parent| parent.object_scope(Some(name)).ok())
+}
+
+/// Count the JSON `text`, written as `listed` says, into `tally`: under the
+/// `@list` containers of `scope`, or under no context where there is none.
+fn count_written(tally: &ValueTally, scope: Option<&TermScope<'_>>, listed: ListedValue, text: &str) -> Result<(), ValueCensusError> {
+    match scope {
+        Some(scope) => count_literal_under(tally, text, listed, |term| scope.is_list_term(term)),
+        None => count_literal(tally, text),
+    }
 }
 
 /// The outcome of a census rule counting a written member into the tally:
