@@ -246,7 +246,8 @@ impl EntityService {
         payload.admit_geometries(self.payload_budget.geometry_positions)?;
         let expansion = EntityExpansion::prepare(&self.engine, context)
             .await?
-            .bounded_by(self.payload_budget.json_values);
+            .bounded_by(self.payload_budget.json_values)
+            .holding_geometries_to(self.payload_budget.geometry_positions);
         let document = payload.expand(&expansion, W::WRITE.normalization()).await?;
         admit_written_entity(self.payload_budget, &document, W::WRITE.null_sentinel_admission(), families)?;
         Ok(AdmittedEntity::new(document))
@@ -283,7 +284,8 @@ impl EntityService {
         admit_compact_geometries(self.payload_budget.geometry_positions, [(attribute.as_str(), payload)])?;
         let expansion = EntityExpansion::prepare(&self.engine, context)
             .await?
-            .bounded_by(self.payload_budget.json_values);
+            .bounded_by(self.payload_budget.json_values)
+            .holding_geometries_to(self.payload_budget.geometry_positions);
         let fragment = expansion.attribute(attribute, payload).await?;
         admit_instance_document(self.payload_budget, fragment.name(), fragment.instance())?;
         admit_instance_nesting(self.payload_budget.attribute_nesting, fragment.name(), fragment.instance())?;

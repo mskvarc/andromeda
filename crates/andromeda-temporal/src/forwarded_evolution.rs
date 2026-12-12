@@ -62,7 +62,8 @@ impl TemporalService {
     pub async fn forwardable_document(&self, written: &WrittenTemporalEntity, context: &ContextSpec) -> Result<ForwardableEvolution, TemporalError> {
         let expansion = EntityExpansion::prepare(&self.engine, context)
             .await?
-            .bounded_by(self.limits.payload_budget.json_values);
+            .bounded_by(self.limits.payload_budget.json_values)
+            .holding_geometries_to(self.limits.payload_budget.geometry_positions);
         let (fragment, reified) = written.clone().into_fragment(); // clone: the local phase still needs the payload that into_fragment consumes
         let document = expand_fragment(&expansion, &fragment, self.limits.payload_budget.geometry_positions).await?;
         let scope_history = match reified {

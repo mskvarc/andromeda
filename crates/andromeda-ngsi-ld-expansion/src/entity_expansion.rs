@@ -22,6 +22,7 @@ use andromeda_jsonld::{
     engine::{expansion_context::ExpansionContext, processor::JsonLdEngine},
 };
 use andromeda_ngsi_ld_entity::{document::EntityDocument, refusal::EntityRefusal};
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
     entity::{Entity, EntityPatch},
@@ -43,6 +44,9 @@ pub struct EntityExpansion<'e> {
     /// The entity value limit the typed walk counts a written document's
     /// values against; `None` counts nothing.
     value_limit: Option<JsonValueLimit>,
+    /// The position limit a geometry held as written for the processor is
+    /// held to before the processor expands it; `None` holds it to nothing.
+    geometry_positions: Option<GeometryPositionLimit>,
 }
 
 impl<'e> EntityExpansion<'e> {
@@ -65,6 +69,7 @@ impl<'e> EntityExpansion<'e> {
             engine,
             context,
             value_limit: None,
+            geometry_positions: None,
         }
     }
 
@@ -80,6 +85,18 @@ impl<'e> EntityExpansion<'e> {
     pub fn bounded_by(self, limit: JsonValueLimit) -> EntityExpansion<'e> {
         EntityExpansion {
             value_limit: Some(limit),
+            ..self
+        }
+    }
+
+    /// The same expansion, refusing a request the typed walk declines whose
+    /// geometry held as written for the processor holds more than `limit`
+    /// positions, before the processor expands it (clause 6.3.2). A geometry
+    /// the typed model reads is held to the limit as the request is read.
+    #[must_use]
+    pub fn holding_geometries_to(self, limit: GeometryPositionLimit) -> EntityExpansion<'e> {
+        EntityExpansion {
+            geometry_positions: Some(limit),
             ..self
         }
     }
@@ -191,7 +208,7 @@ impl<'e> EntityExpansion<'e> {
     /// expansion is bounded, before the processor expands it.
     fn admit_declined(&self, count: impl FnOnce(&ModelCensus<'_>) -> Result<(), ExpansionError>) -> Result<(), ExpansionError> {
         self.value_limit
-            .map(|limit| ModelCensus::new(limit, &self.context))
+            .map(|limit| ModelCensus::new(limit, self.geometry_positions, &self.context))
             .map_or(Ok(()), |census| count(&census))
     }
 

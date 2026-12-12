@@ -301,7 +301,9 @@ impl EntityService {
         context: Arc<ExpansionContext>,
         screening: Screening,
     ) -> Vec<(usize, PreparationOutcome<M>)> {
-        let expansion = EntityExpansion::from_context(&self.engine, context).bounded_by(screening.budget.json_values);
+        let expansion = EntityExpansion::from_context(&self.engine, context)
+            .bounded_by(screening.budget.json_values)
+            .holding_geometries_to(screening.budget.geometry_positions);
         let mut prepared = Vec::with_capacity(declined.len());
         for PendingEntity { idx, entity } in declined {
             let result = match expansion.entity(&entity, screening.write.normalization()).await {

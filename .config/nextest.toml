@@ -64,6 +64,7 @@ package(andromeda-test-suite) & binary(~andromeda_) & (
   | test(/(^|::)(a_lim_pay_9017|a_lim_pay_9018|a_lim_pay_9019|a_lim_pay_9020|a_lim_pay_9021|a_lim_pay_9022|a_lim_pay_9023|a_lim_pay_9024)_/)
   | test(/(^|::)(a_lim_pay_9025|a_lim_pay_9026|a_lim_pay_9027|a_lim_pay_9028|a_lim_pay_9029|a_lim_pay_9030|a_lim_pay_9031|a_lim_pay_9032)_/)
   | test(/(^|::)(a_lim_pay_9033|a_lim_pay_9034|a_lim_pay_9035|a_lim_pay_9036|a_lim_pay_9037|a_lim_pay_9039|a_lim_pay_9040|a_lim_pay_9041|a_lim_pay_9042)_/)
+  | test(/(^|::)(a_lim_pay_9043|a_lim_pay_9044)_/)
   | test(/(^|::)(a_lim_pgp_9005|a_lnk_tmp_0016|a_lnk_tmp_0017|a_ntf_trg_0014|a_ntf_trg_0015|a_ntf_trg_0016|a_ntf_trg_0017|a_ntf_trg_0018)_/)
   | test(/(^|::)(a_ntf_trg_9017|a_ntf_trg_9018|a_obs_wbk_9001|a_obs_wbk_9002|a_obs_wbk_9003|a_qry_qlg_9070|a_snp_cln_9170|a_snp_cln_9171)_/)
 )'''
