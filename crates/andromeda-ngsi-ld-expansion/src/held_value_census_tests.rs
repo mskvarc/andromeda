@@ -8,6 +8,7 @@
 use crate::{
     declined_value_tests::{assert_refused, limit, numbers},
     entity_expansion::EntityExpansion,
+    error::ExpansionError,
     expansion_fixture::engine,
     model_census::ModelCensus,
     normalization::Normalization,
@@ -320,4 +321,37 @@ async fn a_geometry_or_a_json_literal_held_under_a_redefining_term_counts_nothin
     held.sort_unstable();
     pretty_assertions::assert_eq!(held, ["doc", "geo"]);
     assert_census_counts(&expansion, &entity, 2);
+}
+
+/// The IRI of the core term `location`.
+const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
+
+/// The fewest values, up to 100, at which `census` admits a write.
+fn admitted_at(census: impl Fn(&ModelCensus<'_>) -> Result<(), ExpansionError>, expansion: &EntityExpansion<'_>) -> Option<usize> {
+    (1..=100).find(|&values| census(&ModelCensus::new(limit(values), expansion.context())).is_ok())
+}
+
+/// A `location` held at the top of an entity under a term typed `@id` is read
+/// as the `GeoProperty` it stands for, so its sub-attribute of twenty numbers
+/// counts as it does written under `location`, in an entity and in a merge
+/// fragment, and its geometry counts nothing.
+#[tokio::test]
+async fn a_location_held_under_a_redefining_term_counts_as_the_attribute_it_stands_for() {
+    let engine = engine();
+    let attribute = json!({
+        "type": "GeoProperty",
+        "value": {"type": "Point", "coordinates": [0, 0]},
+        "note": {"type": "Property", "value": numbers(20)}
+    });
+    let core = prepared(&engine, &json!({"unrelated": "https://example.org/unrelated"})).await;
+    let written: Entity<AttributeValue> = read(&core, &json!({"id": "urn:ngsi-ld:Thing:held", "type": "Thing", "location": attribute}));
+    let counted = admitted_at(|census| census.entity(&written), &core).expect("the entity is admitted within 100 values");
+    pretty_assertions::assert_eq!(counted, 20, "the twenty numbers count, the geometry none");
+
+    let held = prepared(&engine, &json!({"loc": {"@id": LOCATION, "@type": "@id"}})).await;
+    let entity: Entity<AttributeValue> = read(&held, &json!({"id": "urn:ngsi-ld:Thing:held", "type": "Thing", "loc": attribute}));
+    let patch: EntityPatch<MergeMember> = read(&held, &json!({"loc": attribute}));
+    assert!(!entity.redefined.is_empty() && !patch.redefined.is_empty(), "the location is held as written");
+    pretty_assertions::assert_eq!(admitted_at(|census| census.entity(&entity), &held), Some(counted));
+    pretty_assertions::assert_eq!(admitted_at(|census| census.entity_patch(&patch), &held), Some(counted));
 }

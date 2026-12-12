@@ -169,6 +169,61 @@ impl HeldEntries {
     }
 }
 
+/// An entity-level `GeoProperty` written under a term of the body `@context` that defines its core term typed `@id`,
+/// whose sub-attribute `note` holds millions of numbers. The request reader holds the attribute as written at the top
+/// of the entity for the JSON-LD processor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, EnumIter)]
+pub enum HeldGeometryAttribute {
+    /// `location`, under the term `heldLocation`.
+    Location,
+    /// `observationSpace`, under the term `heldObservationSpace`.
+    ObservationSpace,
+    /// `operationSpace`, under the term `heldOperationSpace`.
+    OperationSpace,
+}
+
+impl HeldGeometryAttribute {
+    /// The term the attribute is written under and the IRI of the core term it redefines.
+    const fn term(self) -> (&'static str, &'static str) {
+        match self {
+            HeldGeometryAttribute::Location => ("heldLocation", "https://uri.etsi.org/ngsi-ld/location"),
+            HeldGeometryAttribute::ObservationSpace => ("heldObservationSpace", "https://uri.etsi.org/ngsi-ld/observationSpace"),
+            HeldGeometryAttribute::OperationSpace => ("heldOperationSpace", "https://uri.etsi.org/ngsi-ld/operationSpace"),
+        }
+    }
+
+    /// The body `@context` defining the term the attribute is written under.
+    fn context(self) -> String {
+        let (term, iri) = self.term();
+        format!(r#"[{{"{term}":{{"@id":"{iri}","@type":"@id"}}}}]"#)
+    }
+
+    /// The text of an object holding the attribute under the term: a Point whose sub-attribute `note` holds the
+    /// numbers `0..count`, one value each of the entity value budget, the geometry none.
+    fn member(self, count: usize) -> String {
+        let (term, _iri) = self.term();
+        let note = attribute_text("Property", "value", &numbers(count));
+        member_text(
+            term,
+            &format!(r#"{{"type":"GeoProperty","value":{{"type":"Point","coordinates":[0,0]}},"note":{note}}}"#),
+        )
+    }
+
+    /// The text of an entity of `id` and `entity_type` holding the attribute, whose sub-attribute holds `count`
+    /// numbers, under the body `@context` defining its term.
+    #[must_use]
+    pub fn entity(self, id: &str, entity_type: &str, count: usize) -> String {
+        with_context(&self.context(), &entity_text(id, entity_type, &self.member(count)))
+    }
+
+    /// The text of an entity fragment (the body of a merge) holding the attribute, whose sub-attribute holds `count`
+    /// numbers, under the body `@context` defining its term.
+    #[must_use]
+    pub fn fragment(self, count: usize) -> String {
+        with_context(&self.context(), &self.member(count))
+    }
+}
+
 /// A body `@context` that aliases `@nest` as `nesting`. It declares no JSON-LD Scoped Context, which a user `@context`
 /// shall not contain (ETSI GS CIM 009 v1.9.1 clause 5.5.7), and the typed expansion does not model `@nest`, so a
 /// request that writes the alias is expanded by the JSON-LD processor.
@@ -267,10 +322,39 @@ fn entries(count: usize, entry: impl Fn(usize) -> String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::many_entries::{DECLINING_CONTEXT, HeldEntries, LITERAL_DECLINING_CONTEXT, ManyEntries, declined_literal_entity, held_list_body};
+    use crate::many_entries::{
+        DECLINING_CONTEXT,
+        HeldEntries,
+        HeldGeometryAttribute,
+        LITERAL_DECLINING_CONTEXT,
+        ManyEntries,
+        declined_literal_entity,
+        held_list_body,
+    };
     use googletest::prelude::*;
     use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Object, Value};
     use strum::IntoEnumIterator;
+
+    #[gtest]
+    fn a_held_geometry_attribute_is_written_under_its_term_with_the_numbers_in_its_sub_attribute() -> Result<()> {
+        for attribute in HeldGeometryAttribute::iter() {
+            let entity: Value = sonic_rs::from_str(&attribute.entity("urn:ngsi-ld:Probe:1", "Probe", 3))?;
+            let (term, iri) = attribute.term();
+            let held = entity.get(term);
+            expect_that!(
+                held.and_then(|held| held.get("type")).and_then(Value::as_str),
+                some(eq("GeoProperty")),
+                "{attribute:?}"
+            );
+            let note = held.and_then(|held| held.get("note")).and_then(|note| note.get("value"));
+            expect_that!(note.and_then(Value::as_array).map(Array::len), some(eq(3)), "{attribute:?}");
+            let defined = entity.get("@context").and_then(|context| context.get(0)).and_then(|context| context.get(term));
+            expect_that!(defined.and_then(|term| term.get("@id")).and_then(Value::as_str), some(eq(iri)), "{attribute:?}");
+            let fragment: Value = sonic_rs::from_str(&attribute.fragment(3))?;
+            expect_that!(fragment.as_object().map(Object::len), some(eq(2)), "{attribute:?}");
+        }
+        Ok(())
+    }
 
     #[gtest]
     fn a_held_list_body_holds_the_numbers_under_a_list_term_for_the_core_term_beside_its_members() -> Result<()> {

@@ -36,7 +36,11 @@
 //! declines the term, it is counted from its written form. A held `object`,
 //! `vocab`, `objectList`, `languageMap` or entity `scope` is counted by the
 //! census rule for the member, applied to its written text. A held geometry
-//! or JSON literal counts nothing, as a decoded one does.
+//! or JSON literal counts nothing, as a decoded one does. A `location`,
+//! `observationSpace` or `operationSpace` held at the top of an entity is read
+//! as the attribute it stands for, under the request's aliases, and counted as
+//! the others are; one that reads as no attribute is counted from its written
+//! form.
 
 use crate::{
     compact_walk::object::NodeBuilder,
@@ -68,6 +72,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueCensusError, ValueTally};
 use andromeda_ngsi_ld_representation::{
+    compact_node::context_reading::ContextReading,
     payload_budget::PayloadBudgetExceeded,
     redefined_members::{RedefinedMember, RedefinedMembers},
 };
@@ -80,6 +85,9 @@ pub(crate) struct ModelCensus<'c> {
     /// The root scope the walk reads the write's attributes in; `None` for a
     /// context that does not propagate, which the walk does not model.
     root: Option<TermScope<'c>>,
+    /// The terms of the request context a member held as written is read
+    /// through.
+    reading: ContextReading<'c>,
 }
 
 impl<'c> ModelCensus<'c> {
@@ -89,6 +97,7 @@ impl<'c> ModelCensus<'c> {
         ModelCensus {
             tally: ValueTally::new(limit),
             root: TermScope::root(context).ok(),
+            reading: context.reading(),
         }
     }
 
@@ -102,6 +111,7 @@ impl<'c> ModelCensus<'c> {
         self.scope(entity.scope.as_ref())?;
         self.held_scope(&entity.redefined)?;
         let scope = self.root.and_then(|root| attribute_scope(root, Some(&entity.type_)));
+        self.held_attributes::<M>(scope.as_ref(), &entity.redefined)?;
         entity
             .attribute_members()
             .try_for_each(|(name, member)| self.named_member(scope.as_ref(), name, member))
@@ -116,6 +126,7 @@ impl<'c> ModelCensus<'c> {
         self.scope(patch.scope.as_ref())?;
         self.held_scope(&patch.redefined)?;
         let scope = self.root.and_then(|root| attribute_scope(root, patch.type_.as_ref()));
+        self.held_attributes::<M>(scope.as_ref(), &patch.redefined)?;
         patch
             .attribute_members()
             .try_for_each(|(name, member)| self.named_member(scope.as_ref(), name, member))
@@ -180,6 +191,26 @@ impl<'c> ModelCensus<'c> {
             .iter()
             .filter(|member| member.core() == compact_properties::SCOPE)
             .try_for_each(|member| written_census(member_census::listed_text(&self.tally, member.value().text())))
+    }
+
+    /// Count the `location`, `observationSpace` and `operationSpace` held as
+    /// written at the top of an entity read in `scope`, each read as the
+    /// attribute it stands for, from its written form where it reads as none.
+    fn held_attributes<M: WrittenMember>(&self, scope: Option<&TermScope<'_>>, redefined: &RedefinedMembers) -> Result<(), ExpansionError> {
+        redefined
+            .iter()
+            .filter(|member| {
+                [
+                    compact_properties::LOCATION,
+                    compact_properties::OBSERVATION_SPACE,
+                    compact_properties::OPERATION_SPACE,
+                ]
+                .contains(&member.core())
+            })
+            .try_for_each(|member| match M::from_node(member.core(), self.reading.read(member.value().piece())) {
+                Ok(attribute) => self.named_member(scope, member.core(), &attribute),
+                Err(_unread) => written_census(count_literal(&self.tally, member.value().text())),
+            })
     }
 
     /// Count the JSON a Property carries as its value.

@@ -1,6 +1,6 @@
 //! The attribute members of the typed compact model the typed walk expands.
 
-use andromeda_ngsi_ld_model::attribute::{instance::AttributeValue, merge_member::MergeMember};
+use andromeda_ngsi_ld_model::attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember};
 use serde::Serialize;
 
 /// One attribute member the typed walk expands.
@@ -28,8 +28,9 @@ impl WrittenMemberRef<'_> {
 /// member of a merge fragment.
 ///
 /// The member serializes to the compact JSON the processor expands when the
-/// walk declines it.
-pub trait WrittenMember: Serialize + Sync {
+/// walk declines it, and is read from a compact node as the transport reads
+/// it.
+pub trait WrittenMember: MemberReading + Serialize + Sync {
     /// The member, as the walk reads it.
     fn written(&self) -> WrittenMemberRef<'_>;
 }
