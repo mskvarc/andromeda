@@ -271,17 +271,17 @@ pub fn held_list_body(core: &str, members: &str, count: usize) -> String {
 }
 
 /// `text`, a JSON object, under the body `@context` `context`.
-fn with_context(context: &str, text: &str) -> String {
+pub(crate) fn with_context(context: &str, text: &str) -> String {
     format!(r#"{{"@context":{context},{}"#, text.trim_start_matches('{'))
 }
 
 /// The text of an entity of `id` and `entity_type` holding the members of `fragment`, a JSON object.
-fn entity_text(id: &str, entity_type: &str, fragment: &str) -> String {
+pub(crate) fn entity_text(id: &str, entity_type: &str, fragment: &str) -> String {
     format!(r#"{{"id":"{id}","type":"{entity_type}",{}"#, fragment.trim_start_matches('{'))
 }
 
 /// The text of an object holding `attribute` as its member `member`.
-fn member_text(member: &str, attribute: &str) -> String {
+pub(crate) fn member_text(member: &str, attribute: &str) -> String {
     format!(r#"{{"{member}":{attribute}}}"#)
 }
 
@@ -291,7 +291,7 @@ fn attribute_text(family: &str, key: &str, value: &str) -> String {
 }
 
 /// A JSON array of the numbers `0..count`.
-fn numbers(count: usize) -> String {
+pub(crate) fn numbers(count: usize) -> String {
     format!("[{}]", entries(count, |number| number.to_string()))
 }
 

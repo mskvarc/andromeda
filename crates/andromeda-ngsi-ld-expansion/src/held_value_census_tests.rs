@@ -297,11 +297,12 @@ async fn a_scope_held_under_a_redefining_term_counts_each_scope() {
     assert_census_counts(&expansion, &entity, 21);
 }
 
-/// A geometry is bounded by the position limit and a JSON literal is outside
-/// the value count, held as written or not: only the two numbers of `a`
-/// count.
+/// A geometry is bounded by the position limit, held as written or not, and
+/// counts nothing; a `json` held under a term typed `@json` with a `@list`
+/// container counts as the walk expands it, one literal: the two numbers of
+/// `a` and the literal count.
 #[tokio::test]
-async fn a_geometry_or_a_json_literal_held_under_a_redefining_term_counts_nothing() {
+async fn a_geometry_held_under_a_redefining_term_counts_nothing_and_a_json_literal_once() {
     let engine = engine();
     let context = json!({
         "g": {"@id": HAS_VALUE, "@context": {"x": "https://example.org/x"}},
@@ -320,7 +321,21 @@ async fn a_geometry_or_a_json_literal_held_under_a_redefining_term_counts_nothin
         .collect();
     held.sort_unstable();
     pretty_assertions::assert_eq!(held, ["doc", "geo"]);
-    assert_census_counts(&expansion, &entity, 2);
+    assert_census_counts(&expansion, &entity, 3);
+}
+
+/// The IRI of the core term `unitCode`.
+const UNIT_CODE: &str = "https://uri.etsi.org/ngsi-ld/unitCode";
+
+/// A `unitCode` has no census rule of its own, so one held under a `@list`
+/// term counts as a held `value` does: the list object and each of its twenty
+/// codes, beside the Property's one value.
+#[tokio::test]
+async fn a_unit_code_held_under_a_list_term_counts_its_list_and_each_code() {
+    let engine = engine();
+    let expansion = prepared(&engine, &json!({"uc": {"@id": UNIT_CODE, "@container": "@list"}})).await;
+    let entity = held_entity(&expansion, &json!({"type": "Property", "value": 1, "uc": vec!["C62"; 20]}));
+    assert_census_counts(&expansion, &entity, 22);
 }
 
 /// The IRI of the core term `location`.
