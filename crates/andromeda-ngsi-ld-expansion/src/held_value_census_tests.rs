@@ -462,3 +462,24 @@ async fn a_merge_fragment_holding_an_inline_linked_entity_is_refused_by_the_cens
     let counted = expansion.bounded_by(limit(1_000)).entity_patch(&patch, Normalization::Entity).await;
     pretty_assertions::assert_eq!(format!("{counted:?}"), format!("{processed:?}"));
 }
+
+/// A value the walk declines for an alias of `@nest` is counted from its
+/// written form under the request's `@list` containers: the twenty empty
+/// arrays under the `@list` term `l` are twenty lists in the list `l` makes,
+/// so the count passes twenty, where an array is the values of its elements
+/// under no context and they count nothing.
+#[tokio::test]
+async fn a_declined_value_counts_each_list_its_list_terms_make_at_any_depth() {
+    let engine = engine();
+    let expansion = prepared(
+        &engine,
+        &json!({"nesting": "@nest", "l": {"@id": "https://example.org/l", "@container": "@list"}}),
+    )
+    .await;
+    let lists = vec![json!([]); 20];
+    for value in [json!({"nesting": {"b": 1}, "l": lists}), json!({"nesting": {"b": 1}, "deep": {"l": lists}})] {
+        let entity: Entity<AttributeValue> = read(&expansion, &entity_body(&json!({"type": "Property", "value": value})));
+        let counted = admitted_at(|census| census.entity(&entity), &expansion).expect("admitted within 100 values");
+        assert!(counted > 21, "{value}: the twenty lists and the list holding them count, got {counted}");
+    }
+}

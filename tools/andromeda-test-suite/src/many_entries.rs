@@ -258,6 +258,62 @@ fn declined(context: &str, text: &str) -> String {
     with_context(context, &format!("{{{DECLINING_ATTRIBUTE},{}", text.trim_start_matches('{')))
 }
 
+/// [`DECLINING_CONTEXT`] with the term `lists` given a `@list` container: every array under it is a list of its own.
+const LIST_DECLINING_CONTEXT: &str = r#"[{"nesting":"@nest","lists":{"@id":"https://example.org/ngsi-ld/lists","@container":"@list"}}]"#;
+
+/// Where a Property value the typed expansion declines for the `@nest` alias holds its empty arrays under the `@list`
+/// term `lists`, each a list the entity value budget counts once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, EnumIter)]
+pub enum DeclinedLists {
+    /// Beside the nested member, at the top of the value.
+    Top,
+    /// In an object below the top of the value.
+    Nested,
+}
+
+impl DeclinedLists {
+    /// The values the Property counts beside its empty arrays: the value object, the nested object and its number,
+    /// the list holding the arrays, and below the top the object holding that list.
+    #[must_use]
+    pub const fn values_beside_lists(self) -> u64 {
+        match self {
+            DeclinedLists::Top => 4,
+            DeclinedLists::Nested => 5,
+        }
+    }
+
+    /// The text of the Property whose value holds `count` empty arrays.
+    fn attribute(self, count: usize) -> String {
+        let lists = format!(r#""lists":[{}]"#, entries(count, |_| "[]".to_owned()));
+        let value = match self {
+            DeclinedLists::Top => format!(r#"{{"nesting":{{"b":1}},{lists}}}"#),
+            DeclinedLists::Nested => format!(r#"{{"nesting":{{"b":1}},"deep":{{{lists}}}}}"#),
+        };
+        attribute_text("Property", "value", &value)
+    }
+
+    /// The text of an entity of `id` and `entity_type` whose Property `member` holds `count` empty arrays.
+    #[must_use]
+    pub fn entity(self, id: &str, entity_type: &str, member: &str, count: usize) -> String {
+        with_context(
+            LIST_DECLINING_CONTEXT,
+            &entity_text(id, entity_type, &member_text(member, &self.attribute(count))),
+        )
+    }
+
+    /// The text of an entity fragment (the body of a merge) whose Property `member` holds `count` empty arrays.
+    #[must_use]
+    pub fn fragment(self, member: &str, count: usize) -> String {
+        with_context(LIST_DECLINING_CONTEXT, &member_text(member, &self.attribute(count)))
+    }
+
+    /// The text of a bare attribute fragment (the body of a Partial Attribute Update) holding `count` empty arrays.
+    #[must_use]
+    pub fn attribute_fragment(self, count: usize) -> String {
+        with_context(LIST_DECLINING_CONTEXT, &self.attribute(count))
+    }
+}
+
 /// The text of a request body other than an entity: the members `members` writes, comma separated (possibly none),
 /// and the member `held`, written under a term the body `@context` defines for the core term `core` with a `@list`
 /// container, holding the numbers `0..count`. The request reader has the JSON-LD processor read a member under a term
@@ -324,6 +380,7 @@ fn entries(count: usize, entry: impl Fn(usize) -> String) -> String {
 mod tests {
     use crate::many_entries::{
         DECLINING_CONTEXT,
+        DeclinedLists,
         HeldEntries,
         HeldGeometryAttribute,
         LITERAL_DECLINING_CONTEXT,
@@ -352,6 +409,26 @@ mod tests {
             expect_that!(defined.and_then(|term| term.get("@id")).and_then(Value::as_str), some(eq(iri)), "{attribute:?}");
             let fragment: Value = sonic_rs::from_str(&attribute.fragment(3))?;
             expect_that!(fragment.as_object().map(Object::len), some(eq(2)), "{attribute:?}");
+        }
+        Ok(())
+    }
+
+    #[gtest]
+    fn declined_lists_are_written_under_the_list_term_at_their_depth() -> Result<()> {
+        for lists in DeclinedLists::iter() {
+            let entity: Value = sonic_rs::from_str(&lists.entity("urn:ngsi-ld:Probe:1", "Probe", "m", 3))?;
+            let value = entity.get("m").and_then(|attribute| attribute.get("value"));
+            let holder = match lists {
+                DeclinedLists::Top => value,
+                DeclinedLists::Nested => value.and_then(|value| value.get("deep")),
+            };
+            expect_that!(
+                holder.and_then(|holder| holder.get("lists")).and_then(Value::as_array).map(Array::len),
+                some(eq(3)),
+                "{lists:?}"
+            );
+            let fragment: Value = sonic_rs::from_str(&lists.attribute_fragment(3))?;
+            expect_that!(fragment.get("type").and_then(Value::as_str), some(eq("Property")), "{lists:?}");
         }
         Ok(())
     }
