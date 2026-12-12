@@ -100,6 +100,17 @@ mod tests {
         pretty_assertions::assert_eq!(params.details, None);
     }
 
+    /// Clause 6.3.20: every `@context` operation refuses a parameter it does
+    /// not define, alone or beside one it does.
+    #[test]
+    fn every_operation_refuses_an_undefined_parameter() {
+        assert!(serde_urlencoded::from_str::<ServeParams>("bogus=1").is_err());
+        assert!(serde_urlencoded::from_str::<ServeParams>("details=true&bogus=1").is_err());
+        assert!(serde_urlencoded::from_str::<ContextListParams>("bogus=1").is_err());
+        assert!(serde_urlencoded::from_str::<DeleteParams>("bogus=1").is_err());
+        assert!(serde_urlencoded::from_str::<DeleteParams>("reload=true&bogus=1").is_err());
+    }
+
     /// The listing reads its filter, its detail level and the page together.
     #[test]
     fn list_reads_the_filter_the_detail_level_and_the_page() {
