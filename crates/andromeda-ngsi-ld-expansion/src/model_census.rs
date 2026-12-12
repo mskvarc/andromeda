@@ -27,12 +27,14 @@
 //!
 //! A member written under a term that redefines its core term is held as
 //! written for the processor, with no decoded value, and is counted all the
-//! same, before anything is expanded.
+//! same, before anything is expanded. An instance carrying an inline Linked
+//! Entity, which no write keeps, is refused before it is expanded.
 
 use crate::{
     decline::Decline,
     error::ExpansionError,
     literal_values::count_literal,
+    model_census::inline_entity::{refuse_inline_entity, typed_inline},
     term_scope::TermScope,
     typed_walk::{attribute_scope, instance::expanded, member_census},
     written_member::{WrittenMember, WrittenMemberRef},
@@ -57,6 +59,7 @@ use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueCe
 use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, payload_budget::PayloadBudgetExceeded};
 
 mod held_members;
+mod inline_entity;
 
 /// The count of one write's values against the entity value limit.
 pub(crate) struct ModelCensus<'c> {
@@ -194,6 +197,7 @@ impl<'c> ModelCensus<'c> {
     /// Count one attribute instance written under `name` in `parent`: its own
     /// family's value, decoded or held as written, then its sub-attributes.
     fn instance(&self, parent: Option<&TermScope<'_>>, name: &str, instance: &Attribute) -> Result<(), ExpansionError> {
+        refuse_inline_entity(parent, name, typed_inline(instance), &instance.common().redefined)?;
         match instance {
             Attribute::Property(property) => property.value.read().map_or(Ok(()), |value| self.literal(value)),
             Attribute::Relationship(relationship) => self.admit(relationship.object.read().map_or(0, member_census::listed)),
@@ -233,6 +237,7 @@ impl<'c> ModelCensus<'c> {
     /// it sets, decoded or held as written, then its sub-attributes. An
     /// instance that names no family is read as a Property.
     fn merge_instance(&self, parent: Option<&TermScope<'_>>, name: &str, instance: &MergeInstance) -> Result<(), ExpansionError> {
+        refuse_inline_entity(parent, name, None, &instance.redefined)?;
         match &instance.value {
             Some(Patched::Set(value)) => self.merge_value(value),
             Some(Patched::Null) | None => Ok(()),

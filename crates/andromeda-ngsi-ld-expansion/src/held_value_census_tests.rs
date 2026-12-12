@@ -408,3 +408,57 @@ async fn a_geometry_held_under_a_redefining_term_is_held_to_the_position_limit_f
         );
     }
 }
+
+/// The IRI of the core term `entity`.
+const ENTITY: &str = "https://uri.etsi.org/ngsi-ld/entity";
+
+/// The answer to `entity` under `expansion` without the census and with it,
+/// which refuses an inline Linked Entity before the processor is handed it.
+async fn answers(expansion: &EntityExpansion<'_>, entity: &Entity<AttributeValue>) -> (String, String) {
+    let processed = expansion.clone().entity(entity, Normalization::Entity).await;
+    let counted = expansion.clone().bounded_by(limit(1_000)).entity(entity, Normalization::Entity).await;
+    (format!("{processed:?}"), format!("{counted:?}"))
+}
+
+/// Clauses 4.5.3.2 and 4.5.22.2: a write never carries an inline Linked
+/// Entity, typed or held under a term that redefines `entity`, and the census
+/// refuses it as the reading of the expanded write does.
+#[tokio::test]
+async fn an_inline_linked_entity_is_refused_by_the_census_as_the_expanded_write_is() {
+    let engine = engine();
+    let inline = json!({"id": "urn:ngsi-ld:T:1", "type": "T", "p": {"type": "Property", "value": numbers(20)}});
+    let core = prepared(&engine, &json!({"unrelated": "https://example.org/unrelated"})).await;
+    let typed: Entity<AttributeValue> = read(
+        &core,
+        &entity_body(&json!({"type": "Relationship", "object": "urn:ngsi-ld:T:1", "entity": inline})),
+    );
+    let listed: Entity<AttributeValue> = read(
+        &core,
+        &entity_body(&json!({"type": "ListRelationship", "objectList": [{"object": "urn:ngsi-ld:T:1"}], "entityList": [inline]})),
+    );
+    let redefining = prepared(&engine, &json!({"ent": {"@id": ENTITY, "@type": "@id"}})).await;
+    let held = held_entity(&redefining, &json!({"type": "Relationship", "object": "urn:ngsi-ld:T:1", "ent": inline}));
+    for (expansion, entity) in [(&core, &typed), (&core, &listed), (&redefining, &held)] {
+        let (processed, counted) = answers(expansion, entity).await;
+        assert!(counted.contains("OutputOnlyMember"), "{counted}");
+        pretty_assertions::assert_eq!(counted, processed);
+    }
+}
+
+/// A merge fragment whose instance holds an inline Linked Entity under a term
+/// that redefines `entity` is refused by the census as the reading of the
+/// expanded fragment refuses it.
+#[tokio::test]
+async fn a_merge_fragment_holding_an_inline_linked_entity_is_refused_by_the_census_as_the_expanded_fragment_is() {
+    let engine = engine();
+    let expansion = prepared(&engine, &json!({"ent": {"@id": ENTITY, "@type": "@id"}})).await;
+    let inline = json!({"id": "urn:ngsi-ld:T:1", "type": "T"});
+    let patch: EntityPatch<MergeMember> = read(&expansion, &json!({"a": {"type": "Relationship", "object": "urn:ngsi-ld:T:1", "ent": inline}}));
+    assert!(
+        patch.attribute_members().any(|(_name, member)| merge_holds(member)),
+        "the fragment holds the inline entity"
+    );
+    let processed = expansion.clone().entity_patch(&patch, Normalization::Entity).await;
+    let counted = expansion.bounded_by(limit(1_000)).entity_patch(&patch, Normalization::Entity).await;
+    pretty_assertions::assert_eq!(format!("{counted:?}"), format!("{processed:?}"));
+}
