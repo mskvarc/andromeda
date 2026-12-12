@@ -1,6 +1,7 @@
 //! Text of entities and attribute fragments whose one member holds millions of entries: the members the entity value
 //! limit counts by the entries they hold (`object`, `objectList`, `vocab`, `languageMap`, `scope`), and the value
-//! members written under a term of the body `@context` that redefines their core term.
+//! members written under a term of the body `@context` that redefines their core term; and text of the other request
+//! bodies whose one member holds millions of numbers under such a term.
 
 use strum::EnumIter;
 
@@ -202,6 +203,18 @@ fn declined(context: &str, text: &str) -> String {
     with_context(context, &format!("{{{DECLINING_ATTRIBUTE},{}", text.trim_start_matches('{')))
 }
 
+/// The text of a request body other than an entity: the members `members` writes, comma separated (possibly none),
+/// and the member `held`, written under a term the body `@context` defines for the core term `core` with a `@list`
+/// container, holding the numbers `0..count`. The request reader has the JSON-LD processor read a member under a term
+/// that redefines a core term before such a body is decoded, and counts the member's values against the entity value
+/// budget first: one per number.
+#[must_use]
+pub fn held_list_body(core: &str, members: &str, count: usize) -> String {
+    let context = format!(r#"[{{"held":{{"@id":"https://uri.etsi.org/ngsi-ld/{core}","@container":"@list"}}}}]"#);
+    let separator = if members.is_empty() { "" } else { "," };
+    with_context(&context, &format!(r#"{{{members}{separator}"held":{}}}"#, numbers(count)))
+}
+
 /// `text`, a JSON object, under the body `@context` `context`.
 fn with_context(context: &str, text: &str) -> String {
     format!(r#"{{"@context":{context},{}"#, text.trim_start_matches('{'))
@@ -254,10 +267,27 @@ fn entries(count: usize, entry: impl Fn(usize) -> String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::many_entries::{DECLINING_CONTEXT, HeldEntries, LITERAL_DECLINING_CONTEXT, ManyEntries, declined_literal_entity};
+    use crate::many_entries::{DECLINING_CONTEXT, HeldEntries, LITERAL_DECLINING_CONTEXT, ManyEntries, declined_literal_entity, held_list_body};
     use googletest::prelude::*;
     use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Object, Value};
     use strum::IntoEnumIterator;
+
+    #[gtest]
+    fn a_held_list_body_holds_the_numbers_under_a_list_term_for_the_core_term_beside_its_members() -> Result<()> {
+        let body: Value = sonic_rs::from_str(&held_list_body("attrs", r#""type":"Query""#, 3))?;
+        expect_that!(body.get("type").and_then(Value::as_str), some(eq("Query")));
+        expect_that!(body.get("held").and_then(Value::as_array).map(Array::len), some(eq(3)));
+        let term = body.get("@context").and_then(|context| context.get(0)).and_then(|context| context.get("held"));
+        expect_that!(
+            term.and_then(|term| term.get("@id")).and_then(Value::as_str),
+            some(eq("https://uri.etsi.org/ngsi-ld/attrs"))
+        );
+        expect_that!(term.and_then(|term| term.get("@container")).and_then(Value::as_str), some(eq("@list")));
+        let bare: Value = sonic_rs::from_str(&held_list_body("expiresAt", "", 0))?;
+        expect_that!(bare.as_object().map(Object::len), some(eq(2)));
+        expect_that!(bare.get("held").and_then(Value::as_array).map(Array::len), some(eq(0)));
+        Ok(())
+    }
 
     #[gtest]
     fn every_member_is_written_as_json() -> Result<()> {

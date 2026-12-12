@@ -19,12 +19,10 @@
 //! counts nothing there, the value of a term typed `@json` counts once, and
 //! the object of a container map, a set or a nest is no value of its own.
 
-use crate::error::ExpansionError;
 use andromeda_ngsi_ld_number::json_value::{
     json_tokens::{JsonToken, JsonTokens},
-    value_census::ValueTally,
+    value_census::{ValueCensusError, ValueLimitExceeded, ValueTally},
 };
-use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
 use jsonld::syntax::Keyword;
 
 /// The innermost container open around the count.
@@ -43,18 +41,17 @@ enum OpenContainer {
 ///
 /// # Errors
 ///
-/// Returns [`PayloadBudgetExceeded::EntityJsonValues`] once the tally passes
-/// its limit, and [`ExpansionError::CompactDocument`] for a text that is no
-/// JSON.
-pub(crate) fn count_literal(tally: &ValueTally, text: &str) -> Result<(), ExpansionError> {
-    let refused = |_exceeded| ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { limit: tally.limit() });
+/// Returns [`ValueCensusError::OverLimit`] once the tally passes its limit,
+/// and [`ValueCensusError::Syntax`] for a text that is no JSON.
+pub(crate) fn count_literal(tally: &ValueTally, text: &str) -> Result<(), ValueCensusError> {
+    let refused = |ValueLimitExceeded { limit }| ValueCensusError::OverLimit { limit };
     let mut tokens = JsonTokens::of_text(text);
     let mut open = Vec::new();
     // The containers open inside the value of an uncounted member, and whether
     // the next value is such a value.
     let mut passed_over = 0_usize;
     let mut uncounted_value = false;
-    while let Some(token) = tokens.next_token().map_err(ExpansionError::CompactDocument)? {
+    while let Some(token) = tokens.next_token()? {
         if passed_over > 0 || uncounted_value {
             match token {
                 JsonToken::ArrayStart | JsonToken::ObjectStart => passed_over += 1,
@@ -119,9 +116,8 @@ fn expands_values(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::{error::ExpansionError, literal_values::count_literal};
-    use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueTally};
-    use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
+    use crate::literal_values::count_literal;
+    use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueCensusError, ValueTally};
     use std::num::NonZeroUsize;
 
     fn counted(text: &str) -> usize {
@@ -181,10 +177,7 @@ mod tests {
     fn a_literal_over_the_limit_is_refused_at_the_first_value_past_it() {
         let tally = ValueTally::new(JsonValueLimit::new(NonZeroUsize::new(3).expect("a positive limit")));
         let refused = count_literal(&tally, "[1,2,3,4,5,6]").expect_err("six values exceed three");
-        assert!(
-            matches!(refused, ExpansionError::PayloadBudget(PayloadBudgetExceeded::EntityJsonValues { .. })),
-            "{refused:?}"
-        );
+        assert!(matches!(refused, ValueCensusError::OverLimit { .. }), "{refused:?}");
         pretty_assertions::assert_eq!(tally.counted().get(), 4);
     }
 
@@ -195,9 +188,9 @@ mod tests {
     }
 
     #[test]
-    fn a_text_that_is_no_json_is_a_compact_document_failure() {
+    fn a_text_that_is_no_json_is_a_syntax_failure() {
         let tally = ValueTally::new(JsonValueLimit::new(NonZeroUsize::MAX));
         let refused = count_literal(&tally, "[1,").expect_err("truncated");
-        assert!(matches!(refused, ExpansionError::CompactDocument(_)), "{refused:?}");
+        assert!(matches!(refused, ValueCensusError::Syntax(_)), "{refused:?}");
     }
 }

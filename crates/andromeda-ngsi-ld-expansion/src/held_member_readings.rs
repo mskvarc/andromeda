@@ -17,13 +17,22 @@
 //! times the body's length, each expanded under its term and under the core
 //! term. A member past the bound is not read.
 //!
+//! The processor's expansion costs hundreds of bytes for every value it
+//! expands, so the values read are held to the request's entity value limit
+//! too (clause 6.3.2), a value counted once for every such member it stands
+//! in. Each member's values are counted from its text as the entity census
+//! counts a JSON literal, before the processor is handed it, and the count
+//! stops at the first value past the limit. A member past the limit is not
+//! read, and takes up none of it.
+//!
 //! A member the processor reads as no value of its core member, or one past
-//! the bound, is kept with its refusal rather than refusing the body: the body
-//! is refused for it only when its decoding meets it, as a member inside a
-//! value the resource never reads is no member of the resource.
+//! either bound, is kept with its refusal rather than refusing the body: the
+//! body is refused for it only when its decoding meets it, as a member inside
+//! a value the resource never reads is no member of the resource.
 
-use crate::{held_member_reading::read_held_member, held_member_refusal::HeldMemberRefusal};
+use crate::{held_member_reading::read_held_member, held_member_refusal::HeldMemberRefusal, literal_values::count_literal};
 use andromeda_jsonld::redefined_member_expansion::RedefinedMemberExpansion;
+use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueCensusError, ValueLimitExceeded, ValueTally};
 use andromeda_ngsi_ld_representation::{
     core_term_aliases::CoreTermAliases,
     held_member::{HeldMember, HeldReading, MemberHolding},
@@ -48,25 +57,30 @@ pub struct HeldMemberReadings {
     /// The bytes of the values handed to the processor so far, each counted
     /// once though expanded under its term and under the core term.
     read_bytes: usize,
+    /// The JSON values handed to the processor so far, counted as the bytes
+    /// are.
+    read_values: usize,
 }
 
 impl HeldMemberReadings {
     /// Read `found`, the members the text of a body of `body_bytes` holds,
     /// through `expansion`, and in rounds every member the values they are
     /// delivered as hold, found through `aliases`, as long as the values read
-    /// stay within [`READ_BODY_LENGTHS`] times the body's length.
+    /// stay within [`READ_BODY_LENGTHS`] times the body's length and hold at
+    /// most `values` JSON values; `None` bounds them by their bytes alone.
     ///
     /// # Errors
     ///
-    /// Returns the reader's refusal of a delivered value that is no JSON
-    /// value, which no admitted literal is.
+    /// Returns the reader's refusal of a value that is no JSON value, which
+    /// no admitted literal is.
     pub async fn read(
         found: Vec<HeldMember>,
         body_bytes: usize,
+        values: Option<JsonValueLimit>,
         aliases: &CoreTermAliases,
         expansion: &RedefinedMemberExpansion,
     ) -> Result<HeldMemberReadings, sonic_rs::Error> {
-        let limit = body_bytes.saturating_mul(READ_BODY_LENGTHS);
+        let bytes = body_bytes.saturating_mul(READ_BODY_LENGTHS);
         let mut read = HeldMemberReadings::default();
         let mut round = found;
         while !round.is_empty() {
@@ -75,16 +89,10 @@ impl HeldMemberReadings {
                 if read.readings.contains_key(&member) || read.refusals.contains_key(&member) {
                     continue;
                 }
-                let read_bytes = read.read_bytes.saturating_add(member.value().text().len());
-                if read_bytes > limit {
-                    let refusal = HeldMemberRefusal::OverRead {
-                        member: member.term().clone(), // clone: the refusal names the term of the member it is kept for
-                        limit,
-                    };
+                if let Some(refusal) = read.admit(&member, bytes, values)? {
                     read.refusals.insert(member, refusal);
                     continue;
                 }
-                read.read_bytes = read_bytes;
                 match read_held_member(expansion, &member).await {
                     Ok(reading) => {
                         for delivered in reading.delivered(&member) {
@@ -100,6 +108,43 @@ impl HeldMemberReadings {
             round = inside;
         }
         Ok(read)
+    }
+
+    /// Count `member` among the values handed to the processor, unless it
+    /// would take them past `bytes` bytes or past `values` JSON values, which
+    /// it is refused with and leaves the counts as they were.
+    fn admit(&mut self, member: &HeldMember, bytes: usize, values: Option<JsonValueLimit>) -> Result<Option<HeldMemberRefusal>, sonic_rs::Error> {
+        let text = member.value().text();
+        let read_bytes = self.read_bytes.saturating_add(text.len());
+        if read_bytes > bytes {
+            return Ok(Some(HeldMemberRefusal::OverRead {
+                member: member.term().clone(), // clone: the refusal names the term of the member it is kept for
+                limit: bytes,
+            }));
+        }
+        let read_values = match values {
+            None => self.read_values,
+            Some(limit) => {
+                let tally = ValueTally::new(limit);
+                let counted = tally
+                    .admit(self.read_values)
+                    .map_err(|ValueLimitExceeded { limit }| ValueCensusError::OverLimit { limit })
+                    .and_then(|()| count_literal(&tally, text));
+                match counted {
+                    Ok(()) => tally.counted().get(),
+                    Err(ValueCensusError::OverLimit { limit }) => {
+                        return Ok(Some(HeldMemberRefusal::OverValues {
+                            member: member.term().clone(), // clone: the refusal names the term of the member it is kept for
+                            limit,
+                        }));
+                    }
+                    Err(ValueCensusError::Syntax(error)) => return Err(error),
+                }
+            }
+        };
+        self.read_bytes = read_bytes;
+        self.read_values = read_values;
+        Ok(None)
     }
 
     /// The holding a decoding of the body reads the members through, and the
@@ -122,12 +167,16 @@ mod tests {
         engine::processor::JsonLdEngine,
         user_context_admission::{AdmittedContext, SubmittedContext, admit_user_context},
     };
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_representation::{
         held_member::{HeldMember, HeldReading},
         held_member_scan::held_members,
         redefining_term::RedefiningTerm,
     };
-    use std::time::{Duration, Instant};
+    use std::{
+        num::NonZeroUsize,
+        time::{Duration, Instant},
+    };
 
     fn literal(text: &str) -> JsonLiteral {
         JsonLiteral::admit(text).expect("JSON")
@@ -151,13 +200,75 @@ mod tests {
     /// The members of `text` read under `context`, and the term `term` it
     /// defines.
     async fn read_under(context: &AdmittedContext, text: &str, term: &str) -> (HeldMemberReadings, RedefiningTerm) {
+        read_within(context, text, term, None).await
+    }
+
+    /// The members of `text` read under `context` within `values` JSON
+    /// values, and the term `term` it defines.
+    async fn read_within(context: &AdmittedContext, text: &str, term: &str, values: Option<JsonValueLimit>) -> (HeldMemberReadings, RedefiningTerm) {
         let aliases = context.terms().aliases();
         let expansion = context.redefined_member_expansion().expect("the context redefines core terms");
         let found = held_members(text.as_bytes(), aliases).expect("one JSON value");
-        let read = HeldMemberReadings::read(found, text.len(), aliases, expansion)
+        let read = HeldMemberReadings::read(found, text.len(), values, aliases, expansion)
             .await
             .expect("the values are JSON");
         (read, aliases.redefining_term(term).cloned().expect("a redefining term"))
+    }
+
+    /// A limit of `values` JSON values.
+    fn values(values: usize) -> JsonValueLimit {
+        JsonValueLimit::new(NonZeroUsize::new(values).expect("a positive limit"))
+    }
+
+    /// An object of the members `a{first}` to `a{last}`, each holding its
+    /// index: one value, and one for each member.
+    fn indexed(first: usize, last: usize) -> String {
+        let members = (first..=last).map(|index| format!(r#""a{index}":{index}"#)).collect::<Vec<_>>();
+        format!("{{{}}}", members.join(","))
+    }
+
+    /// The first `notif` holds 11 values, past the limit of 6, and is not
+    /// read; it takes up none of the limit, so the second, of 4, is read.
+    #[tokio::test]
+    async fn a_member_past_the_value_limit_is_not_read_and_takes_up_none_of_it() {
+        let (over, within) = (indexed(1, 10), indexed(11, 13));
+        let text = format!(r#"{{"type":"Subscription","first":{{"notif":{over}}},"second":{{"notif":{within}}}}}"#);
+        let (read, notif) = read_within(&admitted(NOTIF).await, &text, "notif", Some(values(6))).await;
+        pretty_assertions::assert_eq!(read.read_values, 4);
+        pretty_assertions::assert_eq!(
+            read.readings.get(&HeldMember::new(notif.clone(), literal(&within))),
+            Some(&HeldReading::AsWritten)
+        );
+        assert!(
+            matches!(
+                read.refusals.get(&HeldMember::new(notif.clone(), literal(&over))),
+                Some(HeldMemberRefusal::OverValues { member, limit }) if *member == notif && *limit == values(6)
+            ),
+            "{:?}",
+            read.refusals
+        );
+    }
+
+    /// The members read hold the limit together: the first `notif` takes 4
+    /// of the 6 values, so the second, of 4 more, is not read.
+    #[tokio::test]
+    async fn the_member_that_takes_the_values_read_past_the_limit_is_not_read() {
+        let (first, second) = (indexed(1, 3), indexed(4, 6));
+        let text = format!(r#"{{"type":"Subscription","first":{{"notif":{first}}},"second":{{"notif":{second}}}}}"#);
+        let (read, notif) = read_within(&admitted(NOTIF).await, &text, "notif", Some(values(6))).await;
+        pretty_assertions::assert_eq!((read.readings.len(), read.read_values), (1, 4));
+        pretty_assertions::assert_eq!(
+            read.readings.get(&HeldMember::new(notif.clone(), literal(&first))),
+            Some(&HeldReading::AsWritten)
+        );
+        assert!(
+            matches!(
+                read.refusals.get(&HeldMember::new(notif.clone(), literal(&second))),
+                Some(HeldMemberRefusal::OverValues { member, .. }) if *member == notif
+            ),
+            "{:?}",
+            read.refusals
+        );
     }
 
     /// Every member nested in the one before reads the rest of the body
@@ -258,7 +369,7 @@ mod tests {
         let notification = HeldMember::new(term("notif"), literal(r#"{"named": ["speed"], "receiverInfo": [{"key": "k", "v": "1"}]}"#));
         pretty_assertions::assert_eq!(found, vec![notification]);
 
-        let (holding, refusals) = HeldMemberReadings::read(found, text.len(), aliases, expansion)
+        let (holding, refusals) = HeldMemberReadings::read(found, text.len(), None, aliases, expansion)
             .await
             .expect("the values are JSON")
             .into_parts();
