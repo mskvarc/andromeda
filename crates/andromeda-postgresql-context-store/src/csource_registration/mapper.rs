@@ -57,14 +57,28 @@ fn read_json<T: DeserializeOwned>(
 }
 
 /// Read a nullable geometry column projected as EWKB, with `unreadable` naming
-/// the column when its bytes are not a geometry the broker writes. EWKB carries
-/// each ordinate as the double `PostGIS` holds, so the geometry reads back with
-/// the ordinates it was stored with (clause 4.7.2).
-fn read_geometry(row: &PgRow, column: &str, unreadable: fn(EwkbError) -> StoredRegistrationError) -> Result<Option<Geometry>, ContextStoreError> {
+/// the column when its bytes are not a geometry the broker writes, together
+/// with the `bbox` and the foreign members written beside its positions (IETF
+/// RFC 7946 sections 5 and 6.1) in `members_column`, which `unreadable_members`
+/// names when its text is no object of them, so the geometry reads back as it
+/// was written (clause 4.6.4). EWKB carries each ordinate as the double
+/// `PostGIS` holds, so the geometry reads back with the ordinates it was
+/// stored with (clause 4.7.2).
+fn read_geometry(
+    row: &PgRow,
+    (column, unreadable): (&str, fn(EwkbError) -> StoredRegistrationError),
+    (members_column, unreadable_members): (&str, fn(sonic_rs::Error) -> StoredRegistrationError),
+) -> Result<Option<Geometry>, ContextStoreError> {
     let bytes: Option<Vec<u8>> = row.try_get(column)?;
-    Ok(bytes
-        .map(|bytes| Ewkb::try_from(bytes.as_slice()).and_then(|ewkb| Geometry::try_from(&ewkb)).map_err(unreadable))
-        .transpose()?)
+    let Some(bytes) = bytes else {
+        return Ok(None);
+    };
+    let (form, _) = Ewkb::try_from(bytes.as_slice())
+        .and_then(|ewkb| Geometry::try_from(&ewkb))
+        .map_err(unreadable)?
+        .into_parts();
+    let members = read_json(row, members_column, unreadable_members)?;
+    Ok(Some(Geometry::with_members(form, members)))
 }
 
 /// Convert a `context_source_registrations` row and the `information` its
@@ -134,9 +148,21 @@ fn row_to_coverage(row: &PgRow, information: Vec<RegistrationInfo>) -> Result<Re
         .map_err(StoredRegistrationError::ObservationInterval)?;
     let management_interval =
         interval_of(row.try_get("management_interval_start")?, row.try_get("management_interval_end")?).map_err(StoredRegistrationError::ManagementInterval)?;
-    let location = read_geometry(row, "location", StoredRegistrationError::Location)?;
-    let observation_space = read_geometry(row, "observation_space", StoredRegistrationError::ObservationSpace)?;
-    let operation_space = read_geometry(row, "operation_space", StoredRegistrationError::OperationSpace)?;
+    let location = read_geometry(
+        row,
+        ("location", StoredRegistrationError::Location),
+        ("location_members", StoredRegistrationError::LocationMembers),
+    )?;
+    let observation_space = read_geometry(
+        row,
+        ("observation_space", StoredRegistrationError::ObservationSpace),
+        ("observation_space_members", StoredRegistrationError::ObservationSpaceMembers),
+    )?;
+    let operation_space = read_geometry(
+        row,
+        ("operation_space", StoredRegistrationError::OperationSpace),
+        ("operation_space_members", StoredRegistrationError::OperationSpaceMembers),
+    )?;
 
     Ok(RegistrationCoverage::builder()
         .information(information)

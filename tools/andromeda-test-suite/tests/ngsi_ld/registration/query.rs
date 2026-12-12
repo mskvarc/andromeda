@@ -46,6 +46,7 @@ mod n_csr_qry_9015;
 mod n_csr_qry_9016;
 mod n_csr_qry_9017;
 mod n_csr_qry_9018;
+mod n_csr_qry_9019;
 mod n_csr_qry_9090;
 mod n_csr_qry_9091;
 mod n_csr_qry_9092;

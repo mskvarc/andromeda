@@ -59,6 +59,7 @@ pub mod form;
 pub mod geo_rel;
 pub mod geojson;
 pub mod geojson_members;
+mod geojson_members_object;
 #[cfg(test)]
 mod geojson_oracle;
 pub mod geometry;

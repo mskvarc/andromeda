@@ -16,4 +16,6 @@ mod n_csr_upd_9003;
 mod n_csr_upd_9004;
 mod n_csr_upd_9005;
 mod n_csr_upd_9006;
+mod n_csr_upd_9007;
+mod n_csr_upd_9008;
 mod o_csr_upd_9001;

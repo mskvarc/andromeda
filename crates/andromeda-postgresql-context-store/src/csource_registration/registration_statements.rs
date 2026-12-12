@@ -22,10 +22,10 @@ use andromeda_registration::{error::RegistrationError, store::forwarding_outcome
 use chrono::{DateTime, Utc};
 use sea_query::{Expr as SeaExpr, ExprTrait, InsertStatement, Query, SimpleExpr, UpdateStatement};
 
-/// The three columns one registration geometry is written to.
+/// The four columns one registration geometry is written to.
 #[derive(Clone, Copy)]
 pub(super) struct GeometryColumns {
-    /// The geometry as given (clause 4.7.1).
+    /// The geometry's positions as given (clause 4.7.1).
     pub(super) written: Csr,
     /// Its `ST_MakeValid` form when it is invalid, which clause 4.7.2 admits
     /// because IETF RFC 7946 section 3.1.6 sets no simplicity rule on a ring.
@@ -33,19 +33,23 @@ pub(super) struct GeometryColumns {
     /// The rectangle its great-circle edges cover, where it bows past the
     /// planar bounding box.
     pub(super) reach: Csr,
+    /// The `bbox` and the foreign members written beside its positions (IETF
+    /// RFC 7946 sections 5 and 6.1).
+    pub(super) members: Csr,
 }
 
 /// The writes of one registration geometry to its [`GeometryColumns`]:
-/// `ST_GeomFromEWKB(ewkb)`, its repair, and `ST_GeomFromEWKB(reach)`. The EWKB
-/// carries its SRID, and an absent EWKB writes NULL because every function is
-/// strict.
-pub(super) fn geometry_writes(columns: GeometryColumns, ewkb: Option<Vec<u8>>, reach: Option<Vec<u8>>) -> [(Csr, SimpleExpr); 3] {
+/// `ST_GeomFromEWKB(ewkb)`, its repair, `ST_GeomFromEWKB(reach)` and the
+/// expression standing for its members. The EWKB carries its SRID, and an
+/// absent EWKB writes NULL because every function is strict.
+pub(super) fn geometry_writes(columns: GeometryColumns, ewkb: Option<Vec<u8>>, reach: Option<Vec<u8>>, members: SimpleExpr) -> [(Csr, SimpleExpr); 4] {
     let geometry = st_geom_from_ewkb(SeaExpr::val(ewkb));
     // clone: the written column and its repair both read the geometry.
     [
         (columns.written, geometry.clone()),
         (columns.repaired, repaired_when_invalid(geometry)),
         (columns.reach, st_geom_from_ewkb(SeaExpr::val(reach))),
+        (columns.members, members),
     ]
 }
 

@@ -12,10 +12,13 @@ SELECT
   "context_source_registrations"."management_interval_start",
   "context_source_registrations"."management_interval_end",
   ST_AsEWKB("context_source_registrations"."location") AS "location",
+  "context_source_registrations"."location_members",
   ST_AsEWKB(
     "context_source_registrations"."observation_space"
   ) AS "observation_space",
+  "context_source_registrations"."observation_space_members",
   ST_AsEWKB("context_source_registrations"."operation_space") AS "operation_space",
+  "context_source_registrations"."operation_space_members",
   "context_source_registrations"."expires_at",
   "context_source_registrations"."endpoint",
   "context_source_registrations"."accept",
