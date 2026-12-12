@@ -9,24 +9,8 @@ WITH
     "d"."attribute_name_keys_literal"::integer[] AS "attribute_name_keys",
     "d"."attribute_instance_name_keys_literal"::integer[] AS "attribute_instance_name_keys",
     "d"."attribute_instance_kinds_literal"::smallint[] AS "attribute_instance_kinds",
-    (
-      CASE
-        WHEN ("d"."scope_paths_json" IS NOT NULL) THEN ARRAY (
-          SELECT
-            jsonb_array_elements_text("d"."scope_paths_json")::ltree
-        )
-        ELSE NULL
-      END
-    ) AS "scope_paths",
-    (
-      CASE
-        WHEN ("d"."verbatim_scope_paths_json" IS NOT NULL) THEN ARRAY (
-          SELECT
-            jsonb_array_elements_text("d"."verbatim_scope_paths_json")::text
-        )
-        ELSE NULL
-      END
-    ) AS "verbatim_scope_paths",
+    "d"."scope_paths_literal"::ltree[] AS "scope_paths",
+    "d"."verbatim_scope_paths_literal"::text[] AS "verbatim_scope_paths",
     (
       CASE
         WHEN ("d"."loc" IS NOT NULL) THEN ST_MakeValid(ST_GeomFromEWKB("d"."loc"))
@@ -48,25 +32,25 @@ WITH
       $3::text[],
       $4::text[],
       $5::text[],
-      $67::jsonb[],
-      $68::jsonb[],
-      $6::bytea[],
-      $7::bytea[],
-      $8::timestamptz[],
-      $9::timestamptz[],
+      $6::text[],
+      $7::text[],
+      $8::bytea[],
+      $9::bytea[],
       $10::timestamptz[],
-      $11::boolean[],
-      $12::bigint[],
-      $13::bigint[],
-      $14::boolean[]
+      $11::timestamptz[],
+      $12::timestamptz[],
+      $13::boolean[],
+      $14::bigint[],
+      $15::bigint[],
+      $16::boolean[]
     ) AS d(
       id,
       entity_type_name_keys_literal,
       attribute_name_keys_literal,
       attribute_instance_name_keys_literal,
       attribute_instance_kinds_literal,
-      scope_paths_json,
-      verbatim_scope_paths_json,
+      scope_paths_literal,
+      verbatim_scope_paths_literal,
       loc,
       loc_reach,
       loc_expires_at,
@@ -96,7 +80,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $15
+          ) > $17
         ) THEN "entities"."write_count"
         ELSE "entities"."write_count" + 1
       END
@@ -108,9 +92,9 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $16
+          ) > $18
         ) THEN "entities"."modified_at"
-        ELSE $17
+        ELSE $19
       END
     ),
     "expires_at" = (
@@ -120,7 +104,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $18
+          ) > $20
         ) THEN "entities"."expires_at"
         ELSE "proj"."expires_at"
       END
@@ -132,7 +116,7 @@ WITH
             "entities"."modified_at",
             "entities"."evolution_modified_at",
             "entities"."deleted_or_queued_at"
-          ) > $19
+          ) > $21
         ) THEN "entities"."min_attribute_expires_at"
         ELSE "proj"."min_attribute_expires_at"
       END
@@ -146,9 +130,9 @@ WITH
               "entities"."modified_at",
               "entities"."evolution_modified_at",
               "entities"."deleted_or_queued_at"
-            ) > $20
+            ) > $22
           )
-        ) THEN COALESCE("entities"."evolution_created_at", $21)
+        ) THEN COALESCE("entities"."evolution_created_at", $23)
         ELSE "entities"."evolution_created_at"
       END
     ),
@@ -161,9 +145,9 @@ WITH
               "entities"."modified_at",
               "entities"."evolution_modified_at",
               "entities"."deleted_or_queued_at"
-            ) > $22
+            ) > $24
           )
-        ) THEN GREATEST("entities"."evolution_modified_at", $23)
+        ) THEN GREATEST("entities"."evolution_modified_at", $25)
         ELSE "entities"."evolution_modified_at"
       END
     ),
@@ -176,7 +160,7 @@ WITH
               "entities"."modified_at",
               "entities"."evolution_modified_at",
               "entities"."deleted_or_queued_at"
-            ) > $24
+            ) > $26
           )
         ) THEN (
           CASE
@@ -500,41 +484,41 @@ WITH
     "r"."rank" AS "rank"
   FROM
     UNNEST(
-      $25::text[],
-      $26::integer[],
       $27::text[],
-      $28::boolean[],
-      $29::integer[],
-      $30::smallint[],
-      $31::smallint[],
+      $28::integer[],
+      $29::text[],
+      $30::boolean[],
+      $31::integer[],
+      $32::smallint[],
+      $33::smallint[],
       $69::numeric[],
-      $32::text[],
-      $33::text[],
-      $34::boolean[],
-      $35::timestamptz[],
-      $36::bytea[],
-      $37::bytea[],
+      $34::text[],
+      $35::text[],
+      $36::boolean[],
+      $37::timestamptz[],
+      $38::bytea[],
+      $39::bytea[],
       $70::jsonb[],
       $71::jsonb[],
-      $38::text[],
-      $39::text[],
-      $40::integer[],
+      $40::text[],
       $41::text[],
       $42::integer[],
       $43::text[],
-      $44::smallint[],
-      $45::timestamptz[],
-      $46::timestamptz[],
+      $44::integer[],
+      $45::text[],
+      $46::smallint[],
       $47::timestamptz[],
       $48::timestamptz[],
+      $49::timestamptz[],
+      $50::timestamptz[],
       $72::sub_attribute_tree[],
-      $49::text[],
-      $50::bytea[],
-      $51::boolean[],
-      $52::integer[],
-      $53::integer[],
-      $54::text[],
-      $55::integer[]
+      $51::text[],
+      $52::bytea[],
+      $53::boolean[],
+      $54::integer[],
+      $55::integer[],
+      $56::text[],
+      $57::integer[]
     ) AS r(
       id,
       attribute_name_key,
@@ -582,11 +566,11 @@ WITH
     "g"."shift" AS "shift"
   FROM
     UNNEST(
-      $56::text[],
-      $57::integer[],
       $58::text[],
       $59::integer[],
-      $60::integer[]
+      $60::text[],
+      $61::integer[],
+      $62::integer[]
     ) AS g(
       id,
       attribute_name_key,
@@ -605,7 +589,7 @@ WITH
       FROM
         "ents"
       WHERE
-        "id" = ANY($61::text[])
+        "id" = ANY($63::text[])
     )
     AND (
       "current_attributes"."entity_key",
@@ -630,10 +614,10 @@ WITH
   FROM
     "ents"
     JOIN UNNEST(
-      $62::text[],
-      $63::integer[],
-      $64::integer[],
-      $65::integer[]
+      $64::text[],
+      $65::integer[],
+      $66::integer[],
+      $67::integer[]
     ) AS k(id, attribute_name_key, first_key, last_key) ON "k"."id" = "ents"."id" OFFSET 0
 ),
 "dropped" AS (
@@ -645,7 +629,7 @@ WITH
     "doomed"."entity_key" = "removed"."entity_key"
     AND "doomed"."attribute_name_key" = "removed"."attribute_name_key"
     AND "doomed"."dataset_key" = ANY(
-      ($66::text[])["removed"."first_key" :"removed"."last_key"]
+      ($68::text[])["removed"."first_key" :"removed"."last_key"]
     )
 ),
 "moved" AS (

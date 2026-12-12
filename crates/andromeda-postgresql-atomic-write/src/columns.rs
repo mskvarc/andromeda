@@ -463,8 +463,8 @@ mod tests {
         let indexed: Vec<_> = writes.iter().enumerate().collect();
         let columns = columns_for(&indexed, &resolved(), &HashSet::new(), Ordinals::Relative).expect("valid columns");
         let scopes = &columns.entities.scopes[0];
-        pretty_assertions::assert_eq!(scopes.label_paths().map(|paths| paths.0), Some(["a.b".to_owned(), "c".to_owned()].as_slice()));
-        pretty_assertions::assert_eq!(scopes.written().map(|written| written.0), Some(["/a/b".to_owned(), "c".to_owned()].as_slice()));
+        pretty_assertions::assert_eq!(scopes.label_paths(), Some(r#"{"a.b","c"}"#));
+        pretty_assertions::assert_eq!(scopes.written(), Some(r#"{"/a/b","c"}"#));
     }
 
     /// Each attribute instance of each state is one staged row, and a state

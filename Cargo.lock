@@ -2002,6 +2002,7 @@ dependencies = [
  "bytes",
  "chrono",
  "geozero",
+ "itoa",
  "pretty_assertions",
  "sonic-rs",
  "strum",
