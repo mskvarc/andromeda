@@ -33,4 +33,10 @@ impl GeoJsonMembers {
     pub const fn foreign(&self) -> &ForeignMembers {
         &self.foreign
     }
+
+    /// How many members a geometry object writes for these: the `bbox` and
+    /// each foreign member.
+    pub(crate) fn count(&self) -> usize {
+        usize::from(self.bbox.is_some()) + self.foreign.iter().count()
+    }
 }

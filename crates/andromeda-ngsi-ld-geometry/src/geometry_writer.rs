@@ -14,6 +14,7 @@
 use crate::{
     bounding_box::BoundingBox,
     form::{GeometryForm, PolygonRings},
+    geojson_members::GeoJsonMembers,
     geometry::Geometry,
     geometry_member::GeometryMember,
     line_string_coordinates::LineStringCoordinates,
@@ -33,20 +34,26 @@ impl Serialize for Geometry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let form = self.form();
         let members = self.members();
-        let entries = members.map_or(0, |members| usize::from(members.bbox().is_some()) + members.foreign().iter().count());
-        let mut object = serializer.serialize_map(Some(2 + entries))?;
+        let mut object = serializer.serialize_map(Some(2 + members.map_or(0, GeoJsonMembers::count)))?;
         object.serialize_entry(GeometryMember::Type.as_str(), &form.geometry_type())?;
         object.serialize_entry(GeometryMember::Coordinates.as_str(), &Coordinates(form))?;
         if let Some(members) = members {
-            if let Some(bbox) = members.bbox() {
-                object.serialize_entry(GeometryMember::Bbox.as_str(), &BoundingBoxBody(bbox))?;
-            }
-            for (name, value) in members.foreign().iter() {
-                object.serialize_entry(name.as_ref(), value)?;
-            }
+            write_members(&mut object, members)?;
         }
         object.end()
     }
+}
+
+/// Write the `bbox` and the foreign members of a geometry as entries of the
+/// object `object` is writing.
+pub(crate) fn write_members<M: SerializeMap>(object: &mut M, members: &GeoJsonMembers) -> Result<(), M::Error> {
+    if let Some(bbox) = members.bbox() {
+        object.serialize_entry(GeometryMember::Bbox.as_str(), &BoundingBoxBody(bbox))?;
+    }
+    for (name, value) in members.foreign().iter() {
+        object.serialize_entry(name.as_ref(), value)?;
+    }
+    Ok(())
 }
 
 // Hand-written for the same reason: a bare form is the geometry object of its

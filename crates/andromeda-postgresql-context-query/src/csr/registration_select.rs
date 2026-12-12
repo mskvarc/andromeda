@@ -4,7 +4,8 @@
 //! (clause 5.10.2) all decode the same row, so they select it through one
 //! statement: the registration's own columns joined to its delivery state.
 //! Geometries leave as EWKB, which carries each ordinate as the double it is
-//! stored as, and the `ltree[]` scopes as their text label paths, under the
+//! stored as, each beside the object of its `bbox` and foreign members, and
+//! the `ltree[]` scopes as their text label paths, under the
 //! column names the store's mapper reads them by; the
 //! mode and operations stay the registry codes they are stored as. The
 //! registration's `registration_information` rows travel on the same row as
@@ -60,8 +61,11 @@ pub fn registration_select() -> SelectStatement {
         .column((Csr::Table, Csr::ManagementIntervalStart))
         .column((Csr::Table, Csr::ManagementIntervalEnd))
         .expr_as(st_as_ewkb(SeaExpr::col((Csr::Table, Csr::Location))), Csr::Location)
+        .column((Csr::Table, Csr::LocationMembers))
         .expr_as(st_as_ewkb(SeaExpr::col((Csr::Table, Csr::ObservationSpace))), Csr::ObservationSpace)
+        .column((Csr::Table, Csr::ObservationSpaceMembers))
         .expr_as(st_as_ewkb(SeaExpr::col((Csr::Table, Csr::OperationSpace))), Csr::OperationSpace)
+        .column((Csr::Table, Csr::OperationSpaceMembers))
         .column((Csr::Table, Csr::ExpiresAt))
         .column((Csr::Table, Csr::Endpoint))
         .column((Csr::Table, Csr::Accept))

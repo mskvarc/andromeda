@@ -63,6 +63,18 @@ pub enum StoredRegistrationError {
     /// The `operation_space` column is not EWKB of a geometry the broker writes.
     #[error("a stored registration operationSpace is not a geometry: {0}")]
     OperationSpace(#[source] EwkbError),
+    /// The `location_members` column is no object of the `bbox` and the
+    /// foreign members of a geometry.
+    #[error("the stored bbox and foreign members of a registration location do not deserialize: {}", JsonErrorText::new(.0))]
+    LocationMembers(#[source] sonic_rs::Error),
+    /// The `observation_space_members` column is no object of the `bbox` and
+    /// the foreign members of a geometry.
+    #[error("the stored bbox and foreign members of a registration observationSpace do not deserialize: {}", JsonErrorText::new(.0))]
+    ObservationSpaceMembers(#[source] sonic_rs::Error),
+    /// The `operation_space_members` column is no object of the `bbox` and the
+    /// foreign members of a geometry.
+    #[error("the stored bbox and foreign members of a registration operationSpace do not deserialize: {}", JsonErrorText::new(.0))]
+    OperationSpaceMembers(#[source] sonic_rs::Error),
     /// The `additional_properties` column does not deserialize.
     #[error("a stored registration's Context Source Properties do not deserialize: {}", JsonErrorText::new(.0))]
     AdditionalProperties(#[source] sonic_rs::Error),

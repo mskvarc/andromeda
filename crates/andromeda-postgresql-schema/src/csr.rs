@@ -46,6 +46,9 @@ pub enum Csr {
     /// edges, NULL where it stays within the tolerance of the planar bounding
     /// box; the spatial index keys this box when present.
     LocationReach,
+    /// The `bbox` and the foreign members written beside the positions of
+    /// `location`, as one JSON object; NULL when it has neither.
+    LocationMembers,
     /// `PostGIS` geometry of the `observationSpace`, as written.
     ObservationSpace,
     /// The `ST_MakeValid` form of an invalid written `observationSpace`, NULL
@@ -55,6 +58,9 @@ pub enum Csr {
     /// edges, NULL where it stays within the tolerance of the planar bounding
     /// box; the spatial index keys this box when present.
     ObservationSpaceReach,
+    /// The `bbox` and the foreign members written beside the positions of
+    /// `observationSpace`, as one JSON object; NULL when it has neither.
+    ObservationSpaceMembers,
     /// `PostGIS` geometry of the `operationSpace`, as written.
     OperationSpace,
     /// The `ST_MakeValid` form of an invalid written `operationSpace`, NULL
@@ -64,6 +70,9 @@ pub enum Csr {
     /// edges, NULL where it stays within the tolerance of the planar bounding
     /// box; the spatial index keys this box when present.
     OperationSpaceReach,
+    /// The `bbox` and the foreign members written beside the positions of
+    /// `operationSpace`, as one JSON object; NULL when it has neither.
+    OperationSpaceMembers,
     /// Expiry instant, after which the registration is gone.
     ExpiresAt,
     /// The context source endpoint URI.
@@ -187,6 +196,9 @@ mod tests {
         assert_eq!(Csr::LocationReach.to_string(), "location_reach");
         assert_eq!(Csr::ObservationSpaceReach.to_string(), "observation_space_reach");
         assert_eq!(Csr::OperationSpaceReach.to_string(), "operation_space_reach");
+        assert_eq!(Csr::LocationMembers.to_string(), "location_members");
+        assert_eq!(Csr::ObservationSpaceMembers.to_string(), "observation_space_members");
+        assert_eq!(Csr::OperationSpaceMembers.to_string(), "operation_space_members");
         assert_eq!(Csr::AdditionalProperties.to_string(), "additional_properties");
         assert_eq!(Csr::ContextSourceProperties.to_string(), "context_source_properties");
     }

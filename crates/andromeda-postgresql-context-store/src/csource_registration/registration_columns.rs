@@ -128,9 +128,9 @@ fn owned_texts(texts: Option<Vec<&str>>) -> Option<Vec<String>> {
 /// Every column `fields` writes, each with the value it takes, in the order
 /// the registration statements list them.
 ///
-/// `additional_properties` and `context_source_properties` are `jsonb`
-/// sea-query has no value for, so they are supplied to `external` as
-/// external values.
+/// The members of each geometry, `additional_properties` and
+/// `context_source_properties` are JSON sea-query has no value for, so they
+/// are supplied to `external` as external values.
 ///
 /// # Errors
 ///
@@ -147,33 +147,42 @@ pub(super) fn registration_columns<'a>(
     let (management_start, management_end) = interval_columns(members.management_interval.map(DeclaredTimeInterval::interval).as_ref());
     let management = ManagementColumns::of(members.management);
     let (info_keys, info_values) = context_source_info_columns(members.context_source_info);
-    let geometry = |columns: GeometryColumns, geometry: Option<&Geometry>| {
+    let mut geometry = |columns: GeometryColumns, geometry: Option<&'a Geometry>| {
         let form = geometry.map(Geometry::form);
+        let geometry_members = external.external(geometry.and_then(Geometry::members).map(JsonColumn)).expr();
         geometry_bytes(form)
-            .map(|ewkb| geometry_writes(columns, ewkb, reach_bytes(form)))
+            .map(|ewkb| geometry_writes(columns, ewkb, reach_bytes(form), geometry_members))
             .map_err(|error| persistence_error::<RegistrationError>(error))
     };
-    let [location, location_repaired, location_reach] = geometry(
+    let [location, location_repaired, location_reach, location_members] = geometry(
         GeometryColumns {
             written: Csr::Location,
             repaired: Csr::LocationValid,
             reach: Csr::LocationReach,
+            members: Csr::LocationMembers,
         },
         members.location,
     )?;
-    let [observation_space, observation_space_repaired, observation_space_reach] = geometry(
+    let [
+        observation_space,
+        observation_space_repaired,
+        observation_space_reach,
+        observation_space_members,
+    ] = geometry(
         GeometryColumns {
             written: Csr::ObservationSpace,
             repaired: Csr::ObservationSpaceValid,
             reach: Csr::ObservationSpaceReach,
+            members: Csr::ObservationSpaceMembers,
         },
         members.observation_space,
     )?;
-    let [operation_space, operation_space_repaired, operation_space_reach] = geometry(
+    let [operation_space, operation_space_repaired, operation_space_reach, operation_space_members] = geometry(
         GeometryColumns {
             written: Csr::OperationSpace,
             repaired: Csr::OperationSpaceValid,
             reach: Csr::OperationSpaceReach,
+            members: Csr::OperationSpaceMembers,
         },
         members.operation_space,
     )?;
@@ -190,12 +199,15 @@ pub(super) fn registration_columns<'a>(
         location,
         location_repaired,
         location_reach,
+        location_members,
         observation_space,
         observation_space_repaired,
         observation_space_reach,
+        observation_space_members,
         operation_space,
         operation_space_repaired,
         operation_space_reach,
+        operation_space_members,
         (Csr::ExpiresAt, Expr::val(members.expires_at.map(DeclaredDateTime::instant))),
         (Csr::Endpoint, Expr::val(members.endpoint.as_str())),
         (Csr::Accept, Expr::val(fields.accept.map(ToString::to_string))),
@@ -288,6 +300,28 @@ mod tests {
             .operations(Vec::new())
             .build();
         assert!(binds_the_document(&RegistrationFields::from(&params)));
+    }
+
+    /// IETF RFC 7946 sections 5 and 6.1: a create and an update write the
+    /// `bbox` and the foreign members of every geometry to a column of its
+    /// own, beside its positions.
+    #[test]
+    fn create_and_update_write_the_members_of_every_geometry() {
+        let resolved = apply_fragment(stored(), &CsrUpdateFragment::default());
+        let params = CreateCsrParams::builder()
+            .information(Vec::new())
+            .endpoint("https://example.org/csource".parse().expect("a dereferenceable URI"))
+            .operations(Vec::new())
+            .build();
+        for fields in [RegistrationFields::from(&resolved), RegistrationFields::from(&params)] {
+            let mut external = StatementArguments::default();
+            let columns = registration_columns(&fields, None, &mut external).expect("the columns build");
+            let members = columns
+                .iter()
+                .filter(|(column, _)| matches!(column, Csr::LocationMembers | Csr::ObservationSpaceMembers | Csr::OperationSpaceMembers))
+                .count();
+            pretty_assertions::assert_eq!(members, 3);
+        }
     }
 
     /// A registration without Context Source Properties stores `NULL`, not an
