@@ -193,9 +193,11 @@ fn datasets_and_expiry() -> Value {
 }
 
 /// Every geometry type, in two and three dimensions, as the three entity
-/// geo-properties, an ordinary attribute, a sub-attribute and a string, and
+/// geo-properties, an ordinary attribute, a sub-attribute and a string,
 /// geometries carrying a `bbox` and foreign members (IETF RFC 7946 sections 5
-/// and 6.1) as a `GeoProperty` and as a Property value.
+/// and 6.1) as a `GeoProperty` and as a Property value, and geometries whose
+/// `id` the core context makes their node's `@id` (clause 4.4): an IRI, and a
+/// text that is no IRI beside a `bbox` and a foreign member.
 fn geometries() -> Value {
     json!({
         "id": "urn:ngsi-ld:Area:geometries",
@@ -212,7 +214,9 @@ fn geometries() -> Value {
             "origin": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [-8.5, 41.2]}}},
         "written": {"type": "GeoProperty", "value": "{\"type\": \"Point\", \"coordinates\": [1, 2]}"},
         "parcel": {"type": "GeoProperty", "value": {"type": "Polygon", "coordinates": [[[0, 0], [4, 0], [4, 4], [0, 0]]], "bbox": [0, 0, 4, 4], "plotName": "plot 7", "survey": {"year": 2024, "marks": [1, 2]}}},
-        "marker": {"type": "Property", "value": {"type": "Point", "coordinates": [1, 1, 3], "bbox": [1, 1, 3, 1, 1, 3], "plotName": "corner"}}
+        "marker": {"type": "Property", "value": {"type": "Point", "coordinates": [1, 1, 3], "bbox": [1, 1, 3, 1, 1, 3], "plotName": "corner"}},
+        "depot": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [3, 4], "id": "urn:ngsi-ld:Geometry:depot"}},
+        "yard": {"type": "GeoProperty", "value": {"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 2], [0, 0]]], "id": "yard 2", "bbox": [0, 0, 2, 2], "plotName": "yard"}}
     })
 }
 

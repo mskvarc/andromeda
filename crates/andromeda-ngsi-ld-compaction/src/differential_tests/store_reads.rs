@@ -167,3 +167,35 @@ async fn a_geometry_foreign_member_under_an_attribute_set_term_reads_as_compacte
         "{rendered}"
     );
 }
+
+/// Clause 4.4: a geometry's `id` is its node's `@id`, written back as `id`
+/// whether the walk compacts the entity or the processor does (a context the
+/// walk leaves to the processor).
+#[tokio::test]
+async fn a_geometry_identifier_reads_back_as_id_through_the_walk_and_the_processor() {
+    let engine = offline_engine();
+    let state = stored(
+        &engine,
+        json!({
+            "id": "urn:ngsi-ld:Vehicle:geometry-id",
+            "type": "Vehicle",
+            "speed": {"type": "Property", "value": 50},
+            "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.5, 2.5], "id": "urn:ngsi-ld:Geometry:1"}},
+            "area": {"type": "GeoProperty", "value": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]], "id": "area 1", "bbox": [0, 0, 1, 1]}}
+        }),
+    )
+    .await;
+    for name in ["none", "type-alias", "index-container"] {
+        let rendered = read_under(&engine, name, &state).await;
+        pretty_assertions::assert_eq!(
+            rendered["location"]["value"],
+            json!({"type": "Point", "coordinates": [1.5, 2.5], "id": "urn:ngsi-ld:Geometry:1"}),
+            "{name}: {rendered}"
+        );
+        pretty_assertions::assert_eq!(
+            rendered["area"]["value"],
+            json!({"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]], "id": "area 1", "bbox": [0, 0, 1, 1]}),
+            "{name}: {rendered}"
+        );
+    }
+}

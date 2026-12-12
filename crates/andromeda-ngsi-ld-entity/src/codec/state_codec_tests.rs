@@ -23,6 +23,7 @@ use crate::{
     geo_value::GeoValue,
     list_object::ListObject,
     member_shape::MemberShape,
+    node_id::NodeId,
     refusal::EntityRefusal,
 };
 use andromeda_json_literal::piece::JsonPiece;
@@ -544,6 +545,65 @@ fn two_box_members_are_refused() {
         value = ngsi("hasValue"),
     );
     let refused = EntityState::from_slice(text.as_bytes()).expect_err("two boxes");
+    assert!(
+        matches!(
+            refused,
+            EntityRefusal::Malformed {
+                member: MemberShape::Geometry,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+}
+
+/// Clause 4.4, Annex B: a geometry's `id` expands to the `@id` of its node,
+/// which the stored geometry node keeps and writes back unchanged.
+#[test]
+fn a_stored_geometry_node_with_an_identifier_round_trips() {
+    let document = located(&point_node(&json!({"@id": "urn:ngsi-ld:Geometry:1"})));
+    pretty_assertions::assert_eq!(round_trip(&document), document);
+
+    let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored entity");
+    let (_, instance) = state
+        .attributes()
+        .get(ngsi("location"))
+        .and_then(|member| member.default_instance())
+        .expect("the location");
+    let Some(GeoValue::Geometry(geometry)) = instance.value().geometry() else {
+        panic!("a geometry node");
+    };
+    let members = geometry.members().expect("the identifier is kept");
+    pretty_assertions::assert_eq!(members.id().map(NodeId::as_str), Some("urn:ngsi-ld:Geometry:1"));
+    assert!(members.bbox().is_none() && members.foreign().is_empty(), "{members:?}");
+}
+
+/// Clause 4.5.0: the NGSI-LD Null as a geometry's `@id` stands beside the
+/// positions of a geometry that is replaced whole, so it deletes nothing.
+#[test]
+fn a_null_identifier_of_a_geometry_node_is_refused() {
+    let refused = refusal(&located(&point_node(&json!({"@id": "urn:ngsi-ld:null"}))));
+    assert!(matches!(refused, EntityRefusal::NullBesideData { .. }), "{refused:?}");
+}
+
+/// JSON-LD 1.1 node objects: an `@id` is one string.
+#[test]
+fn a_geometry_identifier_that_is_no_string_is_refused() {
+    for id in [json!(7), json!(["urn:ngsi-ld:Geometry:1"]), json!({"@value": "urn:ngsi-ld:Geometry:1"})] {
+        let refused = refusal(&located(&point_node(&json!({"@id": id}))));
+        assert!(matches!(refused, EntityRefusal::Syntax { .. }), "{id}: {refused:?}");
+    }
+}
+
+/// A geometry node holds one identifier.
+#[test]
+fn two_geometry_identifiers_are_refused() {
+    let text = format!(
+        r#"[{{"@id": "urn:ngsi-ld:Building:1", "@type": ["https://ex.org/Building"], "{location}": [{{"@type": ["{GEO_PROPERTY}"], "{value}": [{{"@id": "urn:ngsi-ld:Geometry:1", "@type": ["{GEOJSON}Point"], "{COORDINATES}": [{{"@list": [{{"@value": 1}}, {{"@value": 2}}]}}], "@id": "urn:ngsi-ld:Geometry:2"}}]}}]}}]"#,
+        location = ngsi("location"),
+        value = ngsi("hasValue"),
+    );
+    let refused = EntityState::from_slice(text.as_bytes()).expect_err("two identifiers");
     assert!(
         matches!(
             refused,

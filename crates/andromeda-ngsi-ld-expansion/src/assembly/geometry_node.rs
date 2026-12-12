@@ -9,16 +9,18 @@
 //! geometry the transport already read stands for that node. The node's `bbox` (IETF RFC
 //! 7946 section 5, the core context's `geojson:bbox` `@list` term) is read into
 //! a bounding box, and every other member is a foreign member (section 6.1),
-//! kept as the expanded values it holds.
+//! kept as the expanded values it holds. The node's `@id`, which a geometry's
+//! `id` expands to under the core context (clause 4.4), is kept beside them.
 
 use crate::{
-    assembly::expanded_value::expanded_values,
+    assembly::{expanded_value::expanded_values, member_value::null_beside_data},
     expanded_tree::{ExpandedGeometry, ExpandedItem, ExpandedNode, Scalar},
 };
 use andromeda_ngsi_ld_entity::{
     expanded_geometry_type::expanded_geometry_type,
     expanded_value_name::ExpandedValueName,
     geometry_value::{ExpandedGeoJsonMembers, GeometryValue},
+    node_id::NodeId,
     refusal::EntityRefusal,
     value_mode::Stored,
 };
@@ -29,11 +31,11 @@ use andromeda_ngsi_ld_geometry::{
     geojson::GeometryError,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use andromeda_ngsi_ld_vocabulary::expanded::properties;
+use andromeda_ngsi_ld_vocabulary::{expanded::properties, ngsi_ld_null::is_ngsi_ld_null};
 use indexmap::IndexMap;
 
 /// Read an expanded `GeoJSON` node as the geometry it describes, with its
-/// `bbox` and its foreign members.
+/// `@id`, its `bbox` and its foreign members.
 ///
 /// # Errors
 ///
@@ -53,7 +55,12 @@ pub(crate) fn geometry_of(node: ExpandedNode) -> Result<ExpandedGeometry, Geomet
             foreign.push((name, items));
         }
     }
-    Ok(ExpandedGeometry { form, bbox, foreign })
+    Ok(ExpandedGeometry {
+        form,
+        id: node.id,
+        bbox,
+        foreign,
+    })
 }
 
 /// The bounding box an expanded `bbox` member holds: one list of numbers.
@@ -75,10 +82,16 @@ fn bounding_box(items: &[ExpandedItem]) -> Result<BoundingBox, GeometryError> {
 /// # Errors
 ///
 /// Returns [`EntityRefusal::ExpandedMemberName`] for a foreign member name
-/// that expansion never keeps, and the refusals of an expanded value for its values, the
-/// NGSI-LD Null among them.
+/// that expansion never keeps, the refusals of an expanded value for its values, the
+/// NGSI-LD Null among them, and [`EntityRefusal::NullBesideData`] for an `@id`
+/// that is the NGSI-LD Null: clause 4.5.0 reserves it for deletion, and a
+/// geometry is replaced whole, so beside the positions it is neither.
 pub(crate) fn geometry_value(attribute: &AttributeName, geometry: ExpandedGeometry) -> Result<GeometryValue, EntityRefusal> {
-    let ExpandedGeometry { form, bbox, foreign } = geometry;
+    let ExpandedGeometry { form, id, bbox, foreign } = geometry;
+    if id.as_deref().is_some_and(is_ngsi_ld_null) {
+        return Err(null_beside_data(attribute));
+    }
+    let id = id.as_deref().map(NodeId::from);
     let foreign = foreign
         .into_iter()
         .map(|(name, items)| {
@@ -86,7 +99,7 @@ pub(crate) fn geometry_value(attribute: &AttributeName, geometry: ExpandedGeomet
             Ok((name, expanded_values::<Stored>(attribute, items)?))
         })
         .collect::<Result<IndexMap<_, _>, EntityRefusal>>()?;
-    Ok(GeometryValue::with_members(form, ExpandedGeoJsonMembers::non_empty(bbox, foreign)))
+    Ok(GeometryValue::with_members(form, ExpandedGeoJsonMembers::non_empty(id, bbox, foreign)))
 }
 
 /// The positions an expanded `GeoJSON` node describes.

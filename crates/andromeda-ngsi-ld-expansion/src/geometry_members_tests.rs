@@ -1,10 +1,10 @@
-//! The `bbox` and the foreign members of a geometry (IETF RFC 7946 sections 5
-//! and 6.1), expanded by the typed walk and by the processor alike, kept for a
-//! `GeoProperty` and for a Property whose value is a geometry (clauses 4.6.4,
-//! 4.7).
+//! The `bbox`, the foreign members and the identifier of a geometry (IETF RFC
+//! 7946 sections 5 and 6.1, clause 4.4), expanded by the typed walk and by the
+//! processor alike, kept for a `GeoProperty` and for a Property whose value is
+//! a geometry (clauses 4.6.4, 4.7).
 
 use crate::{
-    expansion_fixture::{BothWays, decoded_both_ways, engine, entity},
+    expansion_fixture::{BothWays, FixtureFailure, decoded_both_ways, engine, entity},
     normalization::Normalization,
 };
 use andromeda_ngsi_ld_entity::{
@@ -17,8 +17,10 @@ use andromeda_ngsi_ld_entity::{
     expanded_value_name::ExpandedValueName,
     geo_value::GeoValue,
     literal::LiteralValue,
+    node_id::NodeId,
+    refusal::EntityRefusal,
 };
-use sonic_rs::{Value, json};
+use sonic_rs::{JsonValueMutTrait, Value, json};
 
 /// The core context's default vocabulary (clause 5.5.7).
 const DEFAULT: &str = "https://uri.etsi.org/ngsi-ld/default-context/";
@@ -197,4 +199,100 @@ async fn a_box_of_three_numbers_is_refused_on_both_paths() {
         Ok(refusal) => assert!(refusal.contains("RFC 7946 section 5"), "{refusal}"),
         Err(failure) => assert!(failure.reason().contains("RFC 7946 section 5"), "{}", failure.reason()),
     }
+}
+
+/// The core context, named where a body context defines terms before it.
+const CORE: &str = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld";
+
+/// A Parcel whose `area` is a Point at `(1, 2)` written with the member `key`
+/// holding `id`, under the body context `context` when there is one.
+fn parcel_with_identifier(key: &str, id: Value, context: Option<Value>) -> Value {
+    let mut point = json!({"type": "Point", "coordinates": [1, 2]});
+    point.as_object_mut().expect("an object").insert(&key, id);
+    let mut body = json!({"id": "urn:ngsi-ld:Parcel:6", "type": "Parcel", "area": {"type": "GeoProperty", "value": point}});
+    if let Some(context) = context {
+        body.as_object_mut().expect("an object").insert(&"@context", context);
+    }
+    body
+}
+
+/// Clause 4.4, Annex B: the core context maps `id` to `@id`, a request may
+/// write `@id` itself, and a body context may alias `@id`: each spelling of a
+/// geometry's `id` expands to the identifier of the geometry node, which both
+/// expansions keep beside the positions.
+#[tokio::test]
+async fn every_spelling_of_a_geometry_id_expands_to_its_node_identifier() {
+    for (key, context) in [("id", None), ("@id", None), ("gid", Some(json!([{"gid": "@id"}, CORE])))] {
+        let document = entity(
+            &engine(),
+            parcel_with_identifier(key, json!("urn:ngsi-ld:Geometry:1"), context),
+            Normalization::Entity,
+        )
+        .await
+        .expect("the fixture expands")
+        .agreed();
+        let ValueSlot::Set(WrittenValue::Geometry(GeoValue::Geometry(area))) = instance(&document, &format!("{DEFAULT}area")).value() else {
+            panic!("{key}: a geometry");
+        };
+        let members = area.members().expect("the identifier is kept");
+        pretty_assertions::assert_eq!(members.id().map(NodeId::as_str), Some("urn:ngsi-ld:Geometry:1"), "{key}");
+        assert!(members.bbox().is_none() && members.foreign().is_empty(), "{key}: {members:?}");
+    }
+}
+
+/// An NGSI-LD document has no base IRI, so a geometry `id` that is no IRI is
+/// kept as written beside the box and the foreign members (JSON-LD 1.1 IRI
+/// expansion, document-relative with no base).
+#[tokio::test]
+async fn a_geometry_id_that_is_no_iri_is_kept_as_written_beside_its_members() {
+    let mut point = point_with_members();
+    point.as_object_mut().expect("an object").insert(&"id", "plot 7");
+    let body = json!({"id": "urn:ngsi-ld:Parcel:7", "type": "Parcel", "area": {"type": "GeoProperty", "value": point}});
+    let document = entity(&engine(), body, Normalization::Entity).await.expect("the fixture expands").agreed();
+    let ValueSlot::Set(WrittenValue::Geometry(GeoValue::Geometry(area))) = instance(&document, &format!("{DEFAULT}area")).value() else {
+        panic!("a geometry");
+    };
+    let members = area.members().expect("the members are kept");
+    assert!(matches!(members.id(), Some(NodeId::Verbatim(text)) if text == "plot 7"), "{members:?}");
+    assert!(members.bbox().is_some(), "{members:?}");
+    pretty_assertions::assert_eq!(members.foreign().len(), 1, "{members:?}");
+}
+
+/// Clause 4.5.0: the NGSI-LD Null as a geometry's `id` stands beside the
+/// positions of a geometry that is replaced whole, so it deletes nothing and
+/// both expansions refuse it.
+#[tokio::test]
+async fn a_null_geometry_id_is_refused_on_both_paths() {
+    let refusal = entity(&engine(), parcel_with_identifier("id", json!("urn:ngsi-ld:null"), None), Normalization::Entity)
+        .await
+        .expect("the fixture expands")
+        .refusal();
+    assert!(matches!(refusal, EntityRefusal::NullBesideData { .. }), "{refusal:?}");
+}
+
+/// JSON-LD 1.1 expansion aborts on an `@id` that is no string ("invalid @id
+/// value"), so a geometry `id` of 7 is refused before either expansion reads
+/// it.
+#[tokio::test]
+async fn a_geometry_id_that_is_no_string_is_refused_by_json_ld_expansion() {
+    let failure = entity(&engine(), parcel_with_identifier("id", json!(7), None), Normalization::Entity)
+        .await
+        .map(|_| ());
+    assert!(
+        matches!(failure, Err(FixtureFailure::Processor(_))),
+        "{:?}",
+        failure.map_err(|failure| failure.reason())
+    );
+}
+
+/// What either expansion writes for a geometry with an identifier, the stored
+/// document decoder reads back as the processor decoding reads it.
+#[tokio::test]
+async fn the_stored_document_decoder_reads_a_geometry_identifier_as_written() {
+    let body = parcel_with_identifier("id", json!("urn:ngsi-ld:Geometry:1"), None);
+    let (decoded, canonical) = decoded_both_ways(&engine(), body, Normalization::Entity).await.expect("expands");
+    pretty_assertions::assert_eq!(
+        decoded.expect("the processor decoding reads it"),
+        canonical.expect("the canonical decoder reads it")
+    );
 }
