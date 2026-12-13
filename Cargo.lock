@@ -1435,6 +1435,7 @@ dependencies = [
  "proptest",
  "rstar 0.14.0",
  "serde",
+ "smallvec",
  "sonic-rs",
  "strum",
  "thiserror 2.0.21",

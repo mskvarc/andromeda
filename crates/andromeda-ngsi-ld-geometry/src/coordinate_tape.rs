@@ -17,13 +17,25 @@
 //! The tape is also what an expanded geometry's `coordinates` are recorded
 //! onto, whatever holds them, so one reader decides how every geometry's
 //! coordinates nest and refuses them with the same reasons.
+//!
+//! Each array whose first member is an array (a list of positions, rings or
+//! polygons) has its members counted as they are recorded, in a table beside
+//! the steps indexed by the order the lists open, so a reader sizes what it
+//! builds for a list without scanning ahead to the list's end, and a step
+//! stays one byte.
 
 use crate::{geometry_census::GeometryPositionLimit, tape_reader::TapeReader};
 use andromeda_ngsi_ld_number::json_value::json_tokens::{JsonToken, JsonTokens};
 use num_traits::ToPrimitive;
+use smallvec::SmallVec;
 
 /// The most ordinates one position holds: longitude, latitude and altitude.
 const MOST_ORDINATES_PER_POSITION: usize = 3;
+
+/// The lists a tape counts without a table on the heap: the outer list and
+/// the rings of a Polygon of up to three rings, or the lines of a
+/// `MultiLineString` of up to three lines.
+const INLINE_LISTS: usize = 4;
 
 /// One step of a recorded `coordinates` member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +50,31 @@ pub(crate) enum CoordinateStep {
     /// Any other member: a string, a boolean, null, an object, or a number no
     /// finite double stands for.
     Other,
+}
+
+/// The members of one list a tape recorded: an array whose first member is an
+/// array.
+///
+/// The fields are 32 bits wide so the tape keeps its first lists inline at a
+/// small size. A count past `u32::MAX` saturates; it only sizes what a reader
+/// builds. A depth or a place past `u32::MAX` would need a tape of more than
+/// four billion steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ListMembers {
+    /// How many members the list holds, as far as the tape recorded them.
+    members: u32,
+    /// The arrays open around the list's members, the list itself included.
+    depth: u32,
+    /// The list the list stands in, by its place in the table, when it
+    /// stands in one.
+    enclosing: Option<u32>,
+}
+
+impl ListMembers {
+    /// How many members the list holds, as far as the tape recorded them.
+    pub(crate) fn members(self) -> usize {
+        usize::try_from(self.members).unwrap_or(usize::MAX)
+    }
 }
 
 /// How far a recording from text reads once the tape overflowed.
@@ -63,6 +100,11 @@ pub struct CoordinateTape {
     steps: Vec<CoordinateStep>,
     /// The double of every [`CoordinateStep::Ordinate`], in the same order.
     ordinates: Vec<f64>,
+    /// The members of every list, in the order the lists open.
+    lists: SmallVec<[ListMembers; INLINE_LISTS]>,
+    /// The innermost list open at the current member, by its place in
+    /// `lists`.
+    open_list: Option<u32>,
     /// The positions the tape records at most, when it is bounded.
     limit: Option<GeometryPositionLimit>,
     /// The positions begun so far on a bounded tape.
@@ -121,9 +163,14 @@ impl CoordinateTape {
         if self.overflowed { self.limit } else { None }
     }
 
-    /// Record an array opening.
+    /// Record an array opening. An array opening as the first member of the
+    /// array opened before it makes that array a list.
     pub fn open(&mut self) {
         if !self.overflowed {
+            if self.steps.last() == Some(&CoordinateStep::Open) {
+                self.begin_list();
+            }
+            self.count_member();
             self.steps.push(CoordinateStep::Open);
             self.depth += 1;
         }
@@ -136,8 +183,53 @@ impl CoordinateTape {
             if self.position_depth == Some(self.depth) {
                 self.position_depth = None;
             }
+            self.end_list();
             self.depth = self.depth.saturating_sub(1);
         }
+    }
+
+    /// Count the innermost open array, whose first member is an array, as a
+    /// list standing in the innermost list open around it.
+    fn begin_list(&mut self) {
+        let place = u32::try_from(self.lists.len()).ok();
+        self.lists.push(ListMembers {
+            members: 0,
+            depth: self.list_depth(),
+            enclosing: self.open_list,
+        });
+        self.open_list = place;
+    }
+
+    /// Count a member recorded in the innermost open array toward that array,
+    /// when it is the innermost open list.
+    fn count_member(&mut self) {
+        let depth = self.list_depth();
+        if let Some(list) = self.innermost_list_place().and_then(|place| self.lists.get_mut(place))
+            && list.depth == depth
+        {
+            list.members = list.members.saturating_add(1);
+        }
+    }
+
+    /// End the innermost open list when the innermost open array, which is
+    /// closing, is that list.
+    fn end_list(&mut self) {
+        let depth = self.list_depth();
+        if let Some(list) = self.innermost_list_place().and_then(|place| self.lists.get(place))
+            && list.depth == depth
+        {
+            self.open_list = list.enclosing;
+        }
+    }
+
+    /// The arrays open at the current member, as a list counts them.
+    fn list_depth(&self) -> u32 {
+        u32::try_from(self.depth).unwrap_or(u32::MAX)
+    }
+
+    /// The place of the innermost open list in `lists`.
+    fn innermost_list_place(&self) -> Option<usize> {
+        self.open_list.and_then(|place| usize::try_from(place).ok())
     }
 
     /// Record a number by the double that stands for it, if a finite one
@@ -147,6 +239,7 @@ impl CoordinateTape {
             return self.other();
         };
         if self.admits(CoordinateStep::Ordinate) {
+            self.count_member();
             self.steps.push(CoordinateStep::Ordinate);
             self.ordinates.push(ordinate);
         }
@@ -161,6 +254,7 @@ impl CoordinateTape {
     /// Record a member that is neither an array nor a number.
     pub fn other(&mut self) {
         if self.admits(CoordinateStep::Other) {
+            self.count_member();
             self.steps.push(CoordinateStep::Other);
         }
     }
@@ -192,7 +286,7 @@ impl CoordinateTape {
 
     /// Read the tape back from its first step.
     pub(crate) fn reader(&self) -> TapeReader<'_> {
-        TapeReader::new(self.steps.iter(), self.ordinates.iter())
+        TapeReader::new(self.steps.iter(), self.ordinates.iter(), self.lists.iter())
     }
 
     /// Record the one JSON value `text` holds, its text one value the reader
@@ -238,7 +332,7 @@ impl CoordinateTape {
 #[cfg(test)]
 mod tests {
     use crate::{
-        coordinate_tape::CoordinateTape,
+        coordinate_tape::{CoordinateStep, CoordinateTape},
         coordinate_tape_seed::CoordinateTapeSeed,
         geometry_census::{GeometryCensusLimits, GeometryPositionLimit, text_coordinates_census},
         tape_reader::TapeItem,
@@ -323,34 +417,83 @@ mod tests {
         }
     }
 
+    /// The members of the array a reader just opened over `steps`, found by
+    /// scanning ahead to its close, or to the end of the steps.
+    fn scanned_members(steps: &[CoordinateStep]) -> usize {
+        let mut depth = 0_usize;
+        let mut members = 0_usize;
+        for step in steps {
+            match step {
+                CoordinateStep::Open => {
+                    members += usize::from(depth == 0);
+                    depth += 1;
+                }
+                CoordinateStep::Close => match depth.checked_sub(1) {
+                    Some(outer) => depth = outer,
+                    None => break,
+                },
+                CoordinateStep::Ordinate | CoordinateStep::Other => members += usize::from(depth == 0),
+            }
+        }
+        members
+    }
+
+    /// At every array a reader opens, the count of a list is the count a scan
+    /// to the list's close finds, and an array whose first member is no array
+    /// counts none, on tapes of every shape, an unclosed and an overflowed one
+    /// among them.
     #[test]
-    fn members_counts_the_innermost_open_array_to_its_close_without_consuming() {
-        let tape = streamed(r#"[[[1, 2], [3, [4]], "x", 5], [6]]"#);
+    fn members_reads_each_list_count_as_a_scan_to_its_close_finds_it() {
+        let mut tapes: Vec<CoordinateTape> = [
+            r#"[[[1, 2], [3, [4]], "x", 5], [6]]"#,
+            "[[[[0, 0], [1, 0], [1, 1], [0, 0]]], [[[5, 5], [6, 5], [6, 6], [5, 5]], [[5.2, 5.2], [5.4, 5.2], [5.2, 5.4], [5.2, 5.2]]]]",
+            r#"[[[7]], [5, [[8]]], [[], [[]]], {"a": [1]}, []]"#,
+            "[[1, 2], [3, 4], [5, 6]]",
+            "[]",
+            "7",
+        ]
+        .into_iter()
+        .map(streamed)
+        .collect();
+        tapes.push(bounded(2, "[[1, 2], [3, 4], [5, 6], [7, 8]]"));
+        let mut unclosed = CoordinateTape::default();
+        unclosed.open();
+        unclosed.open();
+        unclosed.number(Some(1.0));
+        unclosed.close();
+        unclosed.open();
+        tapes.push(unclosed);
+        let mut lists = 0_usize;
+        for tape in &tapes {
+            let mut reader = tape.reader();
+            let mut at = 0_usize;
+            while let Some(item) = reader.next_item() {
+                at += 1;
+                if item == TapeItem::Open {
+                    let rest = tape.steps.get(at..).unwrap_or_default();
+                    let expected = if rest.first() == Some(&CoordinateStep::Open) {
+                        scanned_members(rest)
+                    } else {
+                        0
+                    };
+                    lists += usize::from(rest.first() == Some(&CoordinateStep::Open));
+                    pretty_assertions::assert_eq!(reader.members(), expected, "{:?} at step {at}", tape.steps);
+                }
+            }
+        }
+        assert!(lists >= 15, "{lists}");
+    }
+
+    #[test]
+    fn members_of_the_lists_of_a_polygon_are_its_rings_and_their_positions() {
+        let tape = streamed("[[[0, 0], [4, 0], [4, 4], [0, 0]], [[1, 1], [2, 1], [1, 2], [1, 1], [1, 1]]]");
         let mut reader = tape.reader();
-        assert_eq!(reader.members(), 1);
         assert_eq!(reader.next_item(), Some(TapeItem::Open));
         assert_eq!(reader.members(), 2);
         assert_eq!(reader.next_item(), Some(TapeItem::Open));
         assert_eq!(reader.members(), 4);
         assert_eq!(reader.next_item(), Some(TapeItem::Open));
-        assert_eq!(reader.members(), 2);
-        assert_eq!(reader.next_item(), Some(TapeItem::Ordinate(1.0)));
-    }
-
-    #[test]
-    fn members_of_an_empty_or_unclosed_array_count_to_the_end_of_the_tape() {
-        let empty = streamed("[]");
-        let mut reader = empty.reader();
-        assert_eq!(reader.next_item(), Some(TapeItem::Open));
         assert_eq!(reader.members(), 0);
-
-        let mut unclosed = CoordinateTape::default();
-        unclosed.open();
-        unclosed.number(Some(1.0));
-        unclosed.other();
-        let mut reader = unclosed.reader();
-        assert_eq!(reader.next_item(), Some(TapeItem::Open));
-        assert_eq!(reader.members(), 2);
     }
 
     #[test]
