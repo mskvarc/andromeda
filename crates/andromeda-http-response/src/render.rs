@@ -17,7 +17,6 @@
 use andromeda_http_headers::{geo_json_body::GeoJsonBodyPreference, media_type::ResponseMediaType};
 use andromeda_jsonld::{
     compound_context_host::{CompoundContextHost, ContextHostingError, WrapperUse},
-    error::JsonLdError,
     presented_context::{ContextLinkTarget, PresentedContext},
 };
 use andromeda_ngsi_ld_lexicon::spec_version::SpecVersion;
@@ -100,19 +99,15 @@ pub async fn start_rendering_normalized<'a>(
 ///
 /// The core context is one URL, so its `Link` names it as is and nothing is
 /// ever hosted.
-///
-/// # Errors
-///
-/// Returns [`JsonLdError::ContextText`] when the core context URL cannot be
-/// written as a JSON string, which no URL fails to be.
-pub fn start_rendering_core<'a>(media_type: ResponseMediaType, preferences: RenderingPreferences) -> Result<ResponseRenderer<'a>, JsonLdError> {
+#[must_use]
+pub fn start_rendering_core<'a>(media_type: ResponseMediaType, preferences: RenderingPreferences) -> ResponseRenderer<'a> {
     let context = match ContextCarrier::of(media_type, preferences.geo_json_body) {
-        ContextCarrier::Body => ResponseContext::Body(PresentedContext::core()?.into_literal()),
+        ContextCarrier::Body => ResponseContext::Body(PresentedContext::core().into_literal()),
         ContextCarrier::Link => ResponseContext::Link(IriBuf::from(NGSI_LD_CORE_CONTEXT_URL)),
     };
-    Ok(ResponseRenderer::new(media_type, context)
+    ResponseRenderer::new(media_type, context)
         .with_requested_version(preferences.requested_version)
-        .with_format(ResponseFormat::Normalized))
+        .with_format(ResponseFormat::Normalized)
 }
 
 /// Configure a response renderer for the body of a partial success.
@@ -260,7 +255,7 @@ mod tests {
     async fn a_link_naming_one_string_hosts_nothing() {
         let host = RecordingHost::default();
 
-        let context = response_context(PresentedContext::core().expect("the core context"), &host, ContextCarrier::Link)
+        let context = response_context(PresentedContext::core(), &host, ContextCarrier::Link)
             .await
             .expect("a context");
 
@@ -368,8 +363,8 @@ mod tests {
 
     #[test]
     fn a_core_resource_embeds_or_advertises_the_core_context_without_a_host() {
-        let (embedded, embedded_head) = written(start_rendering_core(ResponseMediaType::JsonLd, RenderingPreferences::default()).expect("a renderer"));
-        let (linked, linked_head) = written(start_rendering_core(ResponseMediaType::Json, RenderingPreferences::default()).expect("a renderer"));
+        let (embedded, embedded_head) = written(start_rendering_core(ResponseMediaType::JsonLd, RenderingPreferences::default()));
+        let (linked, linked_head) = written(start_rendering_core(ResponseMediaType::Json, RenderingPreferences::default()));
 
         pretty_assertions::assert_eq!(embedded["@context"], json!(NGSI_LD_CORE_CONTEXT_URL.as_str()));
         pretty_assertions::assert_eq!(embedded_head.context_link, None);

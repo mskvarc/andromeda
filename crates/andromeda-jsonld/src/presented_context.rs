@@ -109,13 +109,9 @@ impl PresentedContext {
 
     /// The `@context` of a resource that always answers under the core context
     /// alone.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`JsonLdError::ContextText`] when the core context URL is not
-    /// written as a JSON string, which a URL never fails to be.
-    pub fn core() -> Result<PresentedContext, JsonLdError> {
-        Ok(PresentedContext { value: core_context_value()? })
+    #[must_use]
+    pub fn core() -> PresentedContext {
+        PresentedContext { value: core_context_value() }
     }
 
     /// The value an `application/ld+json` body carries as its `@context`.
@@ -174,9 +170,9 @@ impl PresentedContext {
 /// with.
 pub async fn notification_body_context(jsonld_context: Option<&IriBuf>, documents: &impl ContextTailLookup) -> Result<JsonLiteral, JsonLdError> {
     match jsonld_context {
-        Some(context) if is_core_context_json_string(context.as_str()) => Ok(JsonLiteral::string(context.as_str())?),
+        Some(context) if is_core_context_json_string(context.as_str()) => Ok(JsonLiteral::string(context.as_str())),
         Some(context) => presented_value(without_core(vec![ContextEntry::reference(context.as_str())]), documents).await,
-        None => core_context_value(),
+        None => Ok(core_context_value()),
     }
 }
 
@@ -230,8 +226,8 @@ async fn core_in_force_after(context: &ContextEntry<'_>, documents: &impl Contex
 }
 
 /// The v1.9 core context, as a `@context` value names it.
-fn core_context_value() -> Result<JsonLiteral, JsonLdError> {
-    Ok(JsonLiteral::string(NGSI_LD_CORE_CONTEXT_URL.as_str())?)
+fn core_context_value() -> JsonLiteral {
+    JsonLiteral::string(NGSI_LD_CORE_CONTEXT_URL.as_str())
 }
 
 #[cfg(test)]
@@ -683,11 +679,8 @@ mod tests {
 
     #[test]
     fn a_core_resource_names_the_core_context_alone() {
-        pretty_assertions::assert_eq!(PresentedContext::core().expect("the core context").body(), &literal(&core()));
-        pretty_assertions::assert_eq!(
-            PresentedContext::core().expect("the core context").link_target(),
-            reference(NGSI_LD_CORE_CONTEXT_URL.as_str())
-        );
+        pretty_assertions::assert_eq!(PresentedContext::core().body(), &literal(&core()));
+        pretty_assertions::assert_eq!(PresentedContext::core().link_target(), reference(NGSI_LD_CORE_CONTEXT_URL.as_str()));
     }
 
     /// Clauses 5.8.1.4 and 5.2.3: the notification context is the

@@ -21,6 +21,7 @@ use crate::{
     null_sentinel::is_null_string,
     piece::{JsonKind, JsonPiece},
 };
+use std::borrow::Cow;
 
 impl JsonLiteral {
     /// The literal `patch` makes of this one, per IETF RFC 7396 with the
@@ -33,8 +34,7 @@ impl JsonLiteral {
     /// # Errors
     ///
     /// Returns [`JsonLiteralError::Unwritable`] when a member name cannot be
-    /// written and [`JsonLiteralError::Syntax`] when the merged text fails its
-    /// well-formedness check; an admitted literal causes neither.
+    /// written, which appending to a text never causes.
     pub fn merged(&self, patch: &JsonLiteral) -> Result<JsonLiteral, JsonLiteralError> {
         merged_text(Some(self.piece()), patch.piece())
     }
@@ -54,7 +54,7 @@ impl JsonLiteral {
 fn merged_text(target: Option<JsonPiece<'_>>, patch: JsonPiece<'_>) -> Result<JsonLiteral, JsonLiteralError> {
     let mut written = String::with_capacity(patch.text().len() + target.map_or(0, |target| target.text().len()));
     write_merged(target, patch, &mut written)?;
-    JsonLiteral::from_admitted_text(written)
+    Ok(JsonLiteral::from_canonical_text(Cow::Owned(written)))
 }
 
 /// Write the value `patch` makes of `target`.

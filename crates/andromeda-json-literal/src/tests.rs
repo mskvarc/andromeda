@@ -1,6 +1,7 @@
 use crate::{
     JsonLiteral,
     admission::JsonLiteralError,
+    json_text::quoted,
     literal_fixture::{Flattened, JsonMember},
     piece::{JsonKind, JsonPiece},
 };
@@ -240,6 +241,37 @@ fn a_settled_literal_leaves_its_deletions_out() {
         literal(r#"["urn:ngsi-ld:null"]"#).settled().expect("a settled literal").text(),
         r#"["urn:ngsi-ld:null"]"#
     );
+}
+
+/// A merged literal is held without a check of its own, so its text is the
+/// text admitting it gives: names written with escapes, nested objects,
+/// numbers and strings carried from both sides.
+#[test]
+fn a_merged_literal_is_the_literal_its_text_admits() {
+    let cases = [
+        (
+            r#"{"a\"b":1,"c":{"d":[1.5,"x\ny"],"e":"urn:ngsi-ld:null"}}"#,
+            r#"{"c":{"e":{"f":2},"d":null},"g\u0007":"z"}"#,
+        ),
+        (r#"{"kept":1}"#, r#"{"added":{"a":2,"b":"urn:ngsi-ld:null"}}"#),
+        ("[1,2]", r#"{"a":{"b":"é"}}"#),
+        (r#"{"a":1}"#, r#""text""#),
+    ];
+    for (target, patch) in cases {
+        let merged = literal(target).merged(&literal(patch)).expect("a merged literal");
+        pretty_assertions::assert_eq!(merged, JsonLiteral::admit(merged.text()).expect("the merged text admits"), "{target} {patch}");
+    }
+}
+
+/// A string literal is held without a check of its own, so its text is the
+/// text admitting the quoted string gives.
+#[test]
+fn a_string_literal_is_the_literal_its_quoted_text_admits() {
+    for text in ["", "plain", "a\"b\\c\n\u{1}\u{1F}é😀\u{2028}", "urn:ngsi-ld:null"] {
+        let string = JsonLiteral::string(text);
+        pretty_assertions::assert_eq!(string, JsonLiteral::admit(string.text()).expect("the quoted text admits"), "{text:?}");
+        pretty_assertions::assert_eq!(string.text(), quoted(text));
+    }
 }
 
 /// Clause 5.5.4: the Null under some member is found at any depth and

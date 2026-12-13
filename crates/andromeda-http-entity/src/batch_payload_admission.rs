@@ -316,9 +316,7 @@ mod tests {
             .map(|(id, context)| BatchItem {
                 identifier: ItemIdentifier::Written(id.parse().expect("a valid URI")),
                 text: Bytes::from(json!({ "id": id, "type": "Building" }).to_string()),
-                context: contexts.context_of(Some(
-                    JsonLiteral::admit(context).unwrap_or_else(|_| JsonLiteral::string(context).expect("a JSON string")),
-                )),
+                context: contexts.context_of(Some(JsonLiteral::admit(context).unwrap_or_else(|_| JsonLiteral::string(context)))),
                 embedded: None,
                 decode_bounds: None,
             })
@@ -600,7 +598,7 @@ mod tests {
     /// The admission the fake decides for `context`: the two failures named
     /// by URL, and otherwise the admission an offline engine gives.
     async fn admission_of(context: &BatchContext) -> Result<EntityContextAdmission, EntityError> {
-        let named = |url: &str| *context.spec() == ContextSpec::from_body(JsonLiteral::string(url).expect("a JSON string"));
+        let named = |url: &str| *context.spec() == ContextSpec::from_body(JsonLiteral::string(url));
         if named(UNRETRIEVABLE) {
             return Err(EntityError::JsonLd(JsonLdError::ContextFetchDisabled {
                 url: IriBuf::new(UNRETRIEVABLE.to_owned()).expect("a valid IRI"),
@@ -737,9 +735,7 @@ mod tests {
         BatchItem {
             identifier: ItemIdentifier::Aliased { index, held: None },
             text: Bytes::from(json!({ "eid": id, "type": "Building" }).to_string()),
-            context: contexts.context_of(Some(
-                JsonLiteral::admit(context).unwrap_or_else(|_| JsonLiteral::string(context).expect("a JSON string")),
-            )),
+            context: contexts.context_of(Some(JsonLiteral::admit(context).unwrap_or_else(|_| JsonLiteral::string(context)))),
             embedded: None,
             decode_bounds: None,
         }

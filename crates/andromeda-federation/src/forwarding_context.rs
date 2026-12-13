@@ -143,16 +143,14 @@ impl ForwardingContext {
     ///
     /// # Errors
     ///
-    /// Returns [`FederationError::JsonLd`] when the core context URL cannot be
-    /// written as a JSON string, which no IRI fails to be, and
-    /// [`FederationInvariant::InlineContextNotDecided`] for the per-item
+    /// Returns [`FederationInvariant::InlineContextNotDecided`] for the per-item
     /// contexts of a batch, which only [`ForwardingContext::inline_for_item`]
     /// reads.
     pub(crate) fn inline(&self) -> Result<Option<JsonLiteral>, FederationError> {
         match self {
             ForwardingContext::InlineInbound(context) => Ok(Some(context.clone())),
             ForwardingContext::InlinePerItem(_) => Err(FederationInvariant::InlineContextNotDecided.into()),
-            ForwardingContext::InlineCore => written_reference(NGSI_LD_CORE_CONTEXT_URL.as_str()).map(Some),
+            ForwardingContext::InlineCore => Ok(Some(JsonLiteral::string(NGSI_LD_CORE_CONTEXT_URL.as_str()))),
             ForwardingContext::Configured(_) | ForwardingContext::InboundLink(_) | ForwardingContext::InboundDefault | ForwardingContext::CoreForCompound => {
                 Ok(None)
             }
@@ -351,15 +349,10 @@ fn single_url(context: JsonPiece<'_>) -> Option<IriBuf> {
 /// admitted context fails to be.
 pub(crate) fn inline_context(inbound: &ContextSpec) -> Result<JsonLiteral, FederationError> {
     match inbound.request_context() {
-        RequestContext::Default => written_reference(NGSI_LD_CORE_CONTEXT_URL.as_str()),
-        RequestContext::Link(url) => written_reference(url.as_str()),
+        RequestContext::Default => Ok(JsonLiteral::string(NGSI_LD_CORE_CONTEXT_URL.as_str())),
+        RequestContext::Link(url) => Ok(JsonLiteral::string(url.as_str())),
         RequestContext::Body(context) => without_base(context).map_err(|error| FederationError::from(JsonLdError::ContextText(error))),
     }
-}
-
-/// A context reference written as the JSON string a `@context` member holds.
-fn written_reference(url: &str) -> Result<JsonLiteral, FederationError> {
-    JsonLiteral::string(url).map_err(|error| FederationError::from(JsonLdError::ContextText(error)))
 }
 
 #[cfg(test)]

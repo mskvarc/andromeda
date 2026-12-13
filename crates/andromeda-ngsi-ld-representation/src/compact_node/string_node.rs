@@ -30,7 +30,7 @@ impl<'n> CompactNode<'n> for StringNode<'n> {
     }
 
     fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {
-        JsonLiteral::string(self.0)
+        Ok(JsonLiteral::string(self.0))
     }
 
     fn decoded_by<T, S: for<'de> DeserializeSeed<'de, Value = T>>(self, seed: S) -> Result<T, sonic_rs::Error> {

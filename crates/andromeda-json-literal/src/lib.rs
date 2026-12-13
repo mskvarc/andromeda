@@ -90,8 +90,9 @@ impl JsonLiteral {
         writer.finish(written)
     }
 
-    /// Hold the canonical text a pass over a whole JSON value wrote, which
-    /// read every token of it and so needs no second check.
+    /// Hold canonical text this crate wrote with no second check: by a pass
+    /// over a whole JSON value, which read every token of it, or from the
+    /// pieces of admitted literals and strings it quoted itself.
     fn from_canonical_text(text: Cow<'_, str>) -> JsonLiteral {
         JsonLiteral(RawJson::trusted(text))
     }
@@ -108,13 +109,9 @@ impl JsonLiteral {
     }
 
     /// The JSON string `text`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`JsonLiteralError::Syntax`] when the JSON reader refuses the
-    /// quoted text, which a string written by [`quoted`] never makes it do.
-    pub fn string(text: &str) -> Result<JsonLiteral, JsonLiteralError> {
-        JsonLiteral::from_admitted_text(quoted(text))
+    #[must_use]
+    pub fn string(text: &str) -> JsonLiteral {
+        JsonLiteral::from_canonical_text(Cow::Owned(quoted(text)))
     }
 
     /// The admitted JSON text.
