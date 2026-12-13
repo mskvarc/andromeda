@@ -10,6 +10,7 @@ use andromeda_ngsi_ld_number::{
     JsonNumber,
     json_value::{
         json_text::json_text,
+        json_tokens::JsonTokens,
         reader_tokens::{deserialize_raw_value, serialize_raw_value},
     },
 };
@@ -210,14 +211,20 @@ impl<'a> JsonPiece<'a> {
 
     /// How many containers deep the piece nests: none for a scalar, and one
     /// more than its deepest element or member for an array or an object.
+    ///
+    /// The containers are counted in one pass over the piece's tokens. Text
+    /// that is no JSON counts the containers open where it stops being JSON,
+    /// and a piece nesting past
+    /// [`JSON_NESTING_LIMIT`](andromeda_ngsi_ld_number::json_value::JSON_NESTING_LIMIT),
+    /// which no literal does, counts as that limit.
     #[must_use]
     pub fn levels(self) -> usize {
-        let deepest = |levels: Option<usize>| levels.unwrap_or(0).saturating_add(1);
-        match self.kind() {
-            JsonKind::Array => deepest(self.elements().into_iter().flatten().map(JsonPiece::levels).max()),
-            JsonKind::Object => deepest(self.members().into_iter().flatten().map(|(_, value)| value.levels()).max()),
-            JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::String => 0,
+        let mut tokens = JsonTokens::of_text(self.text());
+        let mut deepest = 0;
+        while let Ok(Some(_)) = tokens.next_token() {
+            deepest = deepest.max(tokens.depth());
         }
+        deepest
     }
 
     /// The piece as a literal of its own, admitted as every literal is.
