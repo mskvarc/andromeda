@@ -429,15 +429,17 @@ mod tests {
     /// The batch body a request of `content_type` carries, as the extractor
     /// admits it.
     async fn batch_of(content_type: &str, body: &str) -> BatchBody {
-        admitted_batch(
-            Request::builder()
-                .uri(batch_uri())
-                .header(CONTENT_TYPE, content_type)
-                .header(CONTENT_LENGTH, body.len())
-                .body(Body::from(body.to_owned()))
-                .expect("request builds"),
-        )
-        .await
+        admitted_batch(batch_request(content_type, body)).await
+    }
+
+    /// A batch create request of `content_type` carrying `body`.
+    fn batch_request(content_type: &str, body: &str) -> Request<Body> {
+        Request::builder()
+            .uri(batch_uri())
+            .header(CONTENT_TYPE, content_type)
+            .header(CONTENT_LENGTH, body.len())
+            .body(Body::from(body.to_owned()))
+            .expect("request builds")
     }
 
     /// The batch body `request` carries, as the extractor admits it.
@@ -532,8 +534,12 @@ mod tests {
 
     /// The whole-request refusal a batch body draws.
     async fn request_refusal(body: &str) -> ProblemResponse {
-        let batch = json_batch(body).await;
-        match parse_batch_entities(&batch, &batch_uri()).await {
+        refusal_of(&json_batch(body).await).await
+    }
+
+    /// The whole-request refusal an admitted `batch` draws.
+    async fn refusal_of(batch: &BatchBody) -> ProblemResponse {
+        match parse_batch_entities(batch, &batch_uri()).await {
             Ok(parsed) => panic!(
                 "the request was to fail as a whole, parsed {} entities and {:?}",
                 parsed.items.len(),
@@ -1049,26 +1055,11 @@ mod tests {
     /// the 413 rather than entity by entity.
     #[tokio::test]
     async fn a_batch_body_past_the_json_value_limit_is_refused_whole() {
-        let body =
-            r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"},{"id":"urn:ngsi-ld:Vehicle:2","type":"Vehicle","n":{"type":"Property","value":[1,2,3]}}]"#;
-        let mut request = Request::builder()
-            .uri(batch_uri())
-            .header(CONTENT_TYPE, "application/json")
-            .header(CONTENT_LENGTH, body.len())
-            .body(Body::from(body))
-            .expect("request builds");
-        let ten = NonZeroUsize::new(10).expect("ten is not zero");
-        request.extensions_mut().insert(RequestJsonValueLimit::new(JsonValueLimit::new(ten)));
-        let batch = admitted_batch(request).await;
-
-        let refusal = match parse_batch_entities(&batch, &batch_uri()).await {
-            Ok(parsed) => panic!(
-                "the request was to fail as a whole, parsed {} entities and {:?}",
-                parsed.items.len(),
-                parsed.errors
-            ),
-            Err(refusal) => refusal,
-        };
+        let refusal = refusal_under_limit(
+            r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"},{"id":"urn:ngsi-ld:Vehicle:2","type":"Vehicle","n":{"type":"Property","value":[1,2,3]}}]"#,
+            10,
+        )
+        .await;
 
         pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::RequestEntityTooLarge);
         pretty_assertions::assert_eq!(refusal.problem().status_code(), StatusCode::PAYLOAD_TOO_LARGE);
@@ -1076,6 +1067,63 @@ mod tests {
         pretty_assertions::assert_eq!(
             refusal.problem().instance().map(ToString::to_string).as_deref(),
             Some("/ngsi-ld/v1/entityOperations/create")
+        );
+    }
+
+    /// The refusal of the whole request a batch `body` draws under a
+    /// published limit of `values` JSON values.
+    async fn refusal_under_limit(body: &str, values: usize) -> ProblemResponse {
+        let mut request = batch_request("application/json", body);
+        let limit = NonZeroUsize::new(values).expect("a positive limit");
+        request.extensions_mut().insert(RequestJsonValueLimit::new(JsonValueLimit::new(limit)));
+        refusal_of(&admitted_batch(request).await).await
+    }
+
+    /// The status and the detail a batch `body` is refused with under a
+    /// published limit of `values` JSON values.
+    async fn refused_whole(body: &str, values: usize) -> (StatusCode, String) {
+        let refusal = refusal_under_limit(body, values).await;
+        (refusal.problem().status_code(), refusal.problem().detail().to_owned())
+    }
+
+    /// The broker counts the values of a body before it reads anything else
+    /// of it, so a body past the limit draws the 413 of clause 6.3.2 whatever
+    /// else it would be refused for: not an array, a null item, an item
+    /// writing an `id` that is no URI, text that is no JSON past the limit.
+    #[tokio::test]
+    async fn golden_the_json_value_limit_is_judged_before_every_other_refusal_of_a_batch() {
+        let bodies = [
+            r#"{"a":[1,2,3,4,5,6,7,8,9,10,11]}"#,
+            r#"[null,{"id":"urn:ngsi-ld:V:1","type":"V","n":[1,2,3,4,5,6,7,8,9]}]"#,
+            r#"[{"id":"not a uri","type":"V"},{"id":"urn:ngsi-ld:V:2","type":"V","n":[1,2,3,4,5,6,7,8,9]}]"#,
+            r#"[{"id":"urn:ngsi-ld:V:1","type":"V","n":[1,2,3,4,5,6,7,8,9,10]}, x"#,
+        ];
+        let mut outcomes = Vec::new();
+        for body in bodies {
+            outcomes.push((refused_whole(body, 10).await, refused_whole(body, 1_000).await));
+        }
+        let too_large = (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "the request payload holds more than the 10 JSON values this broker accepts in one request; send the content in smaller requests, a batch operation as several smaller batches".to_owned(),
+        );
+        let expected = [
+            (StatusCode::BAD_REQUEST, "the request body must be a JSON array of entities"),
+            (StatusCode::BAD_REQUEST, "batch item 0 is null"),
+            (
+                StatusCode::BAD_REQUEST,
+                "the 'id' of batch item 0 is not a URI: invalid URI: not a valid URN, URL or IRI",
+            ),
+            (
+                StatusCode::BAD_REQUEST,
+                "request body is not a JSON document: invalid JSON value at line 1 column 66",
+            ),
+        ];
+        pretty_assertions::assert_eq!(
+            outcomes,
+            expected
+                .into_iter()
+                .map(|(status, detail)| (too_large.clone(), (status, detail.to_owned())))
+                .collect::<Vec<_>>()
         );
     }
 
