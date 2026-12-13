@@ -1,5 +1,6 @@
 //! A JSON literal of a chosen number of values, for the tests that count what
-//! admitting, transcribing and reading one costs.
+//! admitting, transcribing and reading one costs, and the documents a test
+//! reads a value from through serde's buffer.
 //!
 //! The text nests four levels deep (an object of arrays of objects of arrays)
 //! and holds numbers, integral and fractional, and strings in turn; every
@@ -53,4 +54,21 @@ pub fn nested_json(values: usize) -> Result<String, FormatError> {
     }
     text.push('}');
     Ok(text)
+}
+
+/// A value under the member `json` of an object.
+#[derive(serde::Deserialize)]
+pub struct JsonMember<T> {
+    /// The value.
+    pub json: T,
+}
+
+/// A value under the member `json` of an object whose members a flattened
+/// struct reads, so serde's buffer, not the JSON reader, hands the value over
+/// value by value.
+#[derive(serde::Deserialize)]
+pub struct Flattened<T> {
+    /// The flattened members.
+    #[serde(flatten)]
+    pub inner: JsonMember<T>,
 }

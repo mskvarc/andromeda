@@ -1,12 +1,19 @@
 //! Pins the canonical text a literal holds, by each way a literal is made.
 
-use crate::JsonLiteral;
+use crate::{
+    JsonLiteral,
+    literal_fixture::{Flattened, JsonMember},
+};
 use pretty_assertions::assert_eq;
+
+/// The text of the literal `made`, or `refused` with the refusal.
+fn shown(made: Result<JsonLiteral, String>) -> String {
+    made.map_or_else(|refusal| format!("refused: {refusal}"), |literal| literal.text().to_owned())
+}
 
 /// The text of the literal admitted from `text`, read through serde, and
 /// written through `admit_value`, each or `refused`.
 fn observed(text: &str) -> [String; 4] {
-    let shown = |made: Result<JsonLiteral, String>| made.map_or_else(|refusal| format!("refused: {refusal}"), |literal| literal.text().to_owned());
     let admitted = JsonLiteral::admit(text);
     [
         shown(admitted.as_ref().map(Clone::clone).map_err(ToString::to_string)),
@@ -129,6 +136,84 @@ fn golden_json_literal_member_order_nesting_and_empties() {
             ["{}"; 4],
             ["[]"; 4],
             [r#"{"a":{},"b":[],"c":[{}],"d":[[]]}"#; 4],
+        ]
+    );
+}
+
+/// The text of the literal `text` stands for, read through serde's buffer for
+/// a flattened struct and from a parsed tree, both of which deliver it value
+/// by value, each or `refused`.
+fn delivered(text: &str) -> [String; 2] {
+    let document = format!(r#"{{"json":{text}}}"#);
+    let tree: sonic_rs::Value = sonic_rs::from_str(&document).expect("a tree");
+    [
+        shown(
+            sonic_rs::from_str::<Flattened<JsonLiteral>>(&document)
+                .map(|outer| outer.inner.json)
+                .map_err(|error| error.to_string()),
+        ),
+        shown(
+            sonic_rs::from_value::<JsonMember<JsonLiteral>>(&tree)
+                .map(|member| member.json)
+                .map_err(|error| error.to_string()),
+        ),
+    ]
+}
+
+#[test]
+fn golden_json_literal_scalars_delivered_value_by_value() {
+    assert_eq!(
+        [
+            "0",
+            "-1",
+            "18446744073709551615",
+            "-9223372036854775808",
+            "0.1",
+            "-0.0",
+            "1.5",
+            "1e-7",
+            "123.456",
+            "1.5e300",
+            "5e-324",
+            "1.7976931348623157e308",
+            "2.5E-10",
+            "true",
+            "null",
+        ]
+        .map(delivered),
+        [
+            ["0"; 2],
+            ["-1"; 2],
+            ["18446744073709551615"; 2],
+            ["-9223372036854775808"; 2],
+            ["0.1"; 2],
+            ["0"; 2],
+            ["1.5"; 2],
+            ["1E-7"; 2],
+            ["123.456"; 2],
+            ["15e+299"; 2],
+            ["5E-324"; 2],
+            ["17976931348623157e+292"; 2],
+            ["2.5E-10"; 2],
+            ["true"; 2],
+            ["null"; 2],
+        ]
+    );
+}
+
+#[test]
+fn golden_json_literal_strings_and_names_delivered_value_by_value() {
+    assert_eq!(
+        [
+            r#""a\"b\\c\/d\n\t\r\b\fé\u0001\u001f é😀 😀 ""#,
+            r#"{"b\n\"k":1,"é":[2,{"\u0000":"x"}],"plain":{}}"#,
+            r#"[{"a":1,"a\/b":2},[],"",{"z":[0.25,-3]}]"#,
+        ]
+        .map(delivered),
+        [
+            ["\"a\\\"b\\\\c/d\\n\\t\\r\\b\\fé\\u0001\\u001f é😀 😀\u{2028}\""; 2],
+            [r#"{"b\n\"k":1,"é":[2,{"\u0000":"x"}],"plain":{}}"#; 2],
+            [r#"[{"a":1,"a/b":2},[],"",{"z":[0.25,-3]}]"#; 2],
         ]
     );
 }

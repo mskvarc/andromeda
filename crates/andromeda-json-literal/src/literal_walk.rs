@@ -24,7 +24,7 @@ use andromeda_ngsi_ld_number::{
         json_tokens::{JsonToken, JsonTokens},
     },
 };
-use std::{borrow::Cow, collections::HashSet};
+use std::{borrow::Cow, collections::HashSet, fmt};
 
 /// How many member names an object is checked for repeats against by
 /// comparing each with the next; past it the names are hashed.
@@ -92,8 +92,9 @@ enum Step<'a> {
     Number(&'a str),
     /// A string to be written as the text writes it.
     StringAsWritten,
-    /// A string written again from its characters, or the writer's failure.
-    StringRewritten(Result<String, sonic_rs::Error>),
+    /// A string written again from its characters, and the formatter's
+    /// failure if the writing failed.
+    StringRewritten(fmt::Result),
     /// A container opens.
     Open(Container),
     /// The innermost container closes.
@@ -113,8 +114,10 @@ enum Container {
 
 impl<'a> Step<'a> {
     /// What `token` asks the walk to write when strings are spelled as
-    /// `strings` says.
-    fn of(token: JsonToken<'a, '_>, strings: StringSpelling) -> Step<'a> {
+    /// `strings` says. A string written again from its characters is written
+    /// into `written` at once, since its characters last only until the next
+    /// token is read.
+    fn of<S: CanonicalSink>(token: JsonToken<'a, '_>, strings: StringSpelling, written: &mut S) -> Step<'a> {
         match token {
             JsonToken::Null => Step::Literal("null"),
             JsonToken::Boolean(true) => Step::Literal("true"),
@@ -122,21 +125,13 @@ impl<'a> Step<'a> {
             JsonToken::Number(spelling) => Step::Number(spelling),
             JsonToken::String(text) => match strings {
                 StringSpelling::AsWritten => Step::StringAsWritten,
-                StringSpelling::Rewritten => Step::StringRewritten(sonic_rs::to_string(text.as_str())),
+                StringSpelling::Rewritten => Step::StringRewritten(written.push_display(quoting(text.as_str()))),
             },
             JsonToken::MemberName(name) => Step::Name(name.to_cow()),
             JsonToken::ArrayStart => Step::Open(Container::Array),
             JsonToken::ObjectStart => Step::Open(Container::Object),
             JsonToken::ArrayEnd => Step::Close(Container::Array),
             JsonToken::ObjectEnd => Step::Close(Container::Object),
-        }
-    }
-
-    /// Whether the step begins a value.
-    const fn begins_value(&self) -> bool {
-        match self {
-            Step::Literal(_) | Step::Number(_) | Step::StringAsWritten | Step::StringRewritten(_) | Step::Open(_) => true,
-            Step::Close(_) | Step::Name(_) => false,
         }
     }
 }
@@ -146,7 +141,16 @@ impl<'a> LiteralWalk<'a> {
     fn write<S: CanonicalSink>(&mut self, written: &mut S) -> Result<(), Located> {
         loop {
             let strings = self.strings;
-            let step = match self.tokens.next_token().map(|token| token.map(|token| Step::of(token, strings))) {
+            let open = &mut self.open;
+            let read = self.tokens.next_token().map(|token| {
+                token.map(|token| {
+                    if token.begins_value() {
+                        separate(open, written);
+                    }
+                    Step::of(token, strings, written)
+                })
+            });
+            let step = match read {
                 Ok(Some(step)) => step,
                 Ok(None) => return Ok(()),
                 Err(_) if self.tokens.refused_nesting() => {
@@ -155,9 +159,6 @@ impl<'a> LiteralWalk<'a> {
                 }
                 Err(source) => return Err(self.refusal(Refusal::Syntax(source))),
             };
-            if step.begins_value() {
-                self.separate(written);
-            }
             self.take(step, written)?;
         }
     }
@@ -175,7 +176,7 @@ impl<'a> LiteralWalk<'a> {
                 let spelled = self.tokens.written_since(self.tokens.value_start());
                 written.push_str(spelled.map_err(|source| self.refusal(Refusal::Syntax(source)))?);
             }
-            Step::StringRewritten(quoted) => written.push_str(&quoted.map_err(|source| self.refusal(Refusal::Syntax(source)))?),
+            Step::StringRewritten(quoted) => quoted.map_err(|source| self.refusal(Refusal::Text(source)))?,
             Step::Open(container) => {
                 if self.enclosing.saturating_add(self.open.len()) >= JSON_NESTING_LIMIT {
                     return Err(self.refusal(Refusal::TooDeep));
@@ -223,17 +224,6 @@ impl<'a> LiteralWalk<'a> {
     /// reader refused before handing it over.
     fn count_element(&mut self) {
         if let Some(Open::Array(elements)) = self.open.last_mut() {
-            *elements += 1;
-        }
-    }
-
-    /// Write the comma before a value that is not the first element of its
-    /// array, and count the element.
-    fn separate<S: CanonicalSink>(&mut self, written: &mut S) {
-        if let Some(Open::Array(elements)) = self.open.last_mut() {
-            if *elements > 0 {
-                written.push_str(",");
-            }
             *elements += 1;
         }
     }
@@ -291,5 +281,17 @@ impl<'a> LiteralWalk<'a> {
             })
             .collect();
         Located::at(refusal, path)
+    }
+}
+
+/// Write the comma before a value that is not the first element of the
+/// innermost of the `open` containers, when that is an array, and count the
+/// element.
+fn separate<S: CanonicalSink>(open: &mut [Open<'_>], written: &mut S) {
+    if let Some(Open::Array(elements)) = open.last_mut() {
+        if *elements > 0 {
+            written.push_str(",");
+        }
+        *elements += 1;
     }
 }

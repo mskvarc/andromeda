@@ -191,7 +191,7 @@ impl<'de> Visitor<'de> for RawJsonVisitor {
 
 #[cfg(test)]
 mod tests {
-    use crate::{piece::JsonPiece, raw_json::RawJson};
+    use crate::{literal_fixture::Flattened, piece::JsonPiece, raw_json::RawJson};
     use std::{collections::HashMap, ptr};
 
     #[test]
@@ -245,21 +245,8 @@ mod tests {
 
     #[test]
     fn a_raw_text_is_refused_through_a_buffering_deserializer() {
-        /// Raw text among flattened members.
-        #[derive(serde::Deserialize)]
-        struct Inner {
-            /// The raw text.
-            body: RawJson,
-        }
-        /// Members flattened into an outer object.
-        #[derive(serde::Deserialize)]
-        struct Outer {
-            /// The flattened members.
-            #[serde(flatten)]
-            inner: Inner,
-        }
-        if let Ok(read) = sonic_rs::from_str::<Outer>(r#"{"body":[1]}"#) {
-            panic!("read {} through a buffer", read.inner.body);
+        if let Ok(read) = sonic_rs::from_str::<Flattened<RawJson>>(r#"{"json":[1]}"#) {
+            panic!("read {} through a buffer", read.inner.json);
         }
     }
 

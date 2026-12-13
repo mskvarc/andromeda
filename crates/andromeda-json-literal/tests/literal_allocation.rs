@@ -14,7 +14,11 @@
     clippy::expect_used,
     reason = "clippy reaches only `#[test]` functions in a member crate's integration test, and these helpers fail the test by panicking"
 )]
-use andromeda_json_literal::{JsonLiteral, literal_fixture::nested_json, piece::JsonPiece};
+use andromeda_json_literal::{
+    JsonLiteral,
+    literal_fixture::{Flattened, nested_json},
+    piece::JsonPiece,
+};
 
 /// The values of the smaller literal.
 const VALUES: usize = 1_000;
@@ -25,7 +29,7 @@ const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [92, 193];
 
 /// Allocations reading the literal of 1,000 and of 2,000 values through
 /// the JSON reader and admission together.
-const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [818, 1_669];
+const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [93, 194];
 
 /// The allocations of a second run of `read` over the literal of `values`
 /// values, the literal it gives checked against the text's own admission.
@@ -52,6 +56,26 @@ fn transcribing_a_nested_json_literal_makes_the_pinned_allocations() {
         [counted(VALUES, transcribe), counted(2 * VALUES, transcribe)],
         LITERAL_TRANSCRIPTION_ALLOCATIONS
     );
+}
+
+/// Allocations reading the literal of 1,000 and of 2,000 values through
+/// serde's buffer for a flattened struct, which delivers it value by value,
+/// buffer, transcription and admission together.
+const LITERAL_DELIVERED_ALLOCATIONS: [u64; 2] = [791, 1_574];
+
+#[test]
+fn reading_a_nested_json_literal_value_by_value_makes_the_pinned_allocations() {
+    let counted = |values: usize| {
+        let text = nested_json(values).expect("the literal is written");
+        let document = format!(r#"{{"json":{text}}}"#);
+        let deliver = || sonic_rs::from_str::<Flattened<JsonLiteral>>(&document).expect("the literal is read").inner.json;
+        drop(deliver());
+        let mut literal = None;
+        let measured = allocation_counter::measure(|| literal = Some(deliver()));
+        assert_eq!(literal.expect("the read ran"), JsonLiteral::admit(&text).expect("the literal is admitted"));
+        measured.count_total
+    };
+    assert_eq!([counted(VALUES), counted(2 * VALUES)], LITERAL_DELIVERED_ALLOCATIONS);
 }
 
 /// Allocations admitting a literal of 1,000 and of 2,000 numbers nesting four
