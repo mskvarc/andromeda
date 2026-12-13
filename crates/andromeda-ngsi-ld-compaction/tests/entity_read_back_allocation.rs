@@ -31,7 +31,8 @@
 //! counts hold no answer of the processor for them. The Entity's object and
 //! each instance's object are created for their members, so each is one
 //! allocation; the Entity's object, holding more than a few members, takes one
-//! more for the index of its names.
+//! more for the index of its names. An Attribute of one instance and a member
+//! of one value are handed to the walk without a vector of their own.
 //!
 //! The measurement counts the allocations of the calling thread alone, so the
 //! other tests of the binary do not disturb it; the compaction runs on a
@@ -57,11 +58,11 @@ const ATTRIBUTES: usize = 50;
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the Core @context.
-const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [1_017, 2_019];
+const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [917, 1_819];
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the user @context that gives `a0` a container.
-const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [1_018, 2_020];
+const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [918, 1_820];
 
 /// The stored document of an Entity holding `attributes` Properties
 /// `https://example.org/a0`, `https://example.org/a1`, and so on, each with
@@ -94,7 +95,7 @@ const JSON_MEMBERS: usize = 100;
 
 /// Allocations reading back the stored Entity whose one `JsonProperty` holds
 /// a literal of 100 and of 200 members, under the Core @context.
-const JSON_PROPERTY_READ_BACK_ALLOCATIONS: [u64; 2] = [749, 1_453];
+const JSON_PROPERTY_READ_BACK_ALLOCATIONS: [u64; 2] = [748, 1_452];
 
 /// The stored document of an Entity whose one `JsonProperty` holds an object
 /// of `members` members, each an object of a number, a string and an array.
