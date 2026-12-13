@@ -16,7 +16,7 @@ use crate::{
     context_graph::check_context_graph,
     context_spec::ContextSpec,
     context_terms::context_terms,
-    document_context::{ReferenceReading, resolved_context},
+    document_context::processed_context,
     engine::{context_syntax::context_syntax, core_iri_terms::without_core_iri_terms, document_base::without_base_iri, processing_warning::LoggedWarnings},
     error::JsonLdError,
     loader::{error::LoaderError, http::HttpContextLoader},
@@ -79,7 +79,7 @@ impl CompactionContext {
     /// [`CompactionContextError::Processing`] with the failure typed as the
     /// processor types it when a context does not resolve or does not process.
     pub(crate) async fn prepare(spec: &ContextSpec, loader: &HttpContextLoader) -> Result<CompactionContext, CompactionContextError> {
-        let resolved = resolved_context(spec, ReferenceReading::Hosted(loader.hosted_contexts()));
+        let resolved = processed_context(spec, loader.hosted_contexts());
         check_context_graph(loader, &resolved).await.map_err(CompactionContextError::Invalid)?;
         let unprocessed = context_syntax(&resolved).map_err(CompactionContextError::Invalid)?;
         let processed = without_core_iri_terms(without_base_iri(

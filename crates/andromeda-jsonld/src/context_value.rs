@@ -77,12 +77,14 @@ enum ReducedDefinition<'a> {
     /// Nothing was left out.
     Unchanged(ContextDefinition<'a>),
     /// A member was left out, a core `@import` among them when `named_core`
-    /// says so.
+    /// says so and a `@base` when `left_out_base` does.
     Reduced {
         /// The definition without the members left out.
         definition: ContextDefinition<'a>,
         /// Whether the member left out was an `@import` of a core context.
         named_core: NamedCore,
+        /// Whether a `@base` was left out.
+        left_out_base: LeftOutBase,
     },
 }
 
@@ -178,6 +180,7 @@ impl<'a> ContextDefinition<'a> {
                 kept: Some(kept),
             },
             named_core: if leaves_out_core_import { NamedCore::Yes } else { NamedCore::No },
+            left_out_base: if leaves_out_base { LeftOutBase::Yes } else { LeftOutBase::No },
         }
     }
 
@@ -218,6 +221,20 @@ pub struct WithoutCore<'a> {
     pub kept: Vec<ContextEntry<'a>>,
     /// Whether a core reference was taken out.
     pub named_core: NamedCore,
+    /// Whether a `@base` a definition carried was taken out, which leaves the
+    /// contexts another text than the one the client wrote, the core
+    /// references aside.
+    pub left_out_base: LeftOutBase,
+}
+
+/// Whether the broker took a `@base` out of a definition the request wrote in
+/// place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOutBase {
+    /// It took one out.
+    Yes,
+    /// It took none out.
+    No,
 }
 
 /// Whether the contexts a request named included a core context.
@@ -257,6 +274,7 @@ pub fn without_core_or_base(entries: Vec<ContextEntry<'_>>) -> WithoutCore<'_> {
 /// definitions `left_out` names.
 fn reduced_entries(entries: Vec<ContextEntry<'_>>, left_out: LeftOut) -> WithoutCore<'_> {
     let mut named_core = NamedCore::No;
+    let mut left_out_base = LeftOutBase::No;
     let mut kept = Vec::with_capacity(entries.len() + 1);
     for entry in entries {
         match entry {
@@ -266,9 +284,13 @@ fn reduced_entries(entries: Vec<ContextEntry<'_>>, left_out: LeftOut) -> Without
                 ReducedDefinition::Reduced {
                     definition,
                     named_core: left_out_core,
+                    left_out_base: left_out,
                 } => {
                     if left_out_core == NamedCore::Yes {
                         named_core = NamedCore::Yes;
+                    }
+                    if left_out == LeftOutBase::Yes {
+                        left_out_base = LeftOutBase::Yes;
                     }
                     if !definition.defines_nothing_once_reduced() {
                         kept.push(ContextEntry::Definition(definition));
@@ -278,7 +300,11 @@ fn reduced_entries(entries: Vec<ContextEntry<'_>>, left_out: LeftOut) -> Without
             other @ (ContextEntry::Null | ContextEntry::Reference(_) | ContextEntry::Malformed(_)) => kept.push(other),
         }
     }
-    WithoutCore { kept, named_core }
+    WithoutCore {
+        kept,
+        named_core,
+        left_out_base,
+    }
 }
 
 /// `context`, a `@context` value, without the `@base` of every definition
