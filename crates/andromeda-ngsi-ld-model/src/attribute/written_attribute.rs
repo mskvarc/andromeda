@@ -68,23 +68,23 @@ impl RequestBody for WrittenAttribute {
     /// Hold the fragment as written, its top-level `@context` left out: which
     /// members it has depends on the attribute it is read for, so the reading
     /// of its context is applied once, by [`WrittenAttribute::read`].
-    fn from_request_text(text: &[u8], _reading: ContextReading<'_>) -> Result<WrittenAttribute, sonic_rs::Error> {
-        let members = JsonPiece::read(text)?.members().ok_or_else(|| sonic_rs::Error::custom(FragmentNotAnObject))?;
+    fn from_request_piece(piece: JsonPiece<'_>, _reading: ContextReading<'_>) -> Result<WrittenAttribute, sonic_rs::Error> {
+        let members = piece.members().ok_or_else(|| sonic_rs::Error::custom(FragmentNotAnObject))?;
         let literal = JsonLiteral::admit_value(&WithoutContext(&members)).map_err(sonic_rs::Error::custom)?;
         Ok(WrittenAttribute { literal, bounds: None })
     }
 }
 
 impl WrittenAttribute {
-    /// The fragment held as written, as [`RequestBody::from_request_text`]
+    /// The fragment held as written, as [`RequestBody::from_request_piece`]
     /// holds it, together with `bounds`: the fragment is read within them once
     /// the attribute it stands for is named.
     ///
     /// # Errors
     ///
     /// Returns the reader's failure, positioned in the text.
-    fn held_within(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenAttribute, sonic_rs::Error> {
-        let mut written = WrittenAttribute::from_request_text(text, reading)?;
+    fn held_within(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenAttribute, sonic_rs::Error> {
+        let mut written = WrittenAttribute::from_request_piece(piece, reading)?;
         written.bounds = Some(bounds);
         Ok(written)
     }

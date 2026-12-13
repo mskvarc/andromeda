@@ -33,7 +33,7 @@ use crate::{
     scope_member::ScopeMember,
     temporal::simplified_unfold::{Listing, instances_of, instances_of_shape, listed_items},
 };
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     identifier::Identifier,
@@ -279,10 +279,10 @@ impl RequestBody for WrittenTemporalEntity {
     /// an entity's is.
     const HELD_MEMBERS: HeldMembers = HeldMembers::AsWritten;
 
-    /// Decode a Temporal Evolution from the JSON text of a request body, read
-    /// in place as a Context Producer wrote it.
-    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<WrittenTemporalEntity, sonic_rs::Error> {
-        read_request_node(text, reading)
+    /// Decode a Temporal Evolution from the one JSON value of a request body,
+    /// read in place as a Context Producer wrote it.
+    fn from_request_piece(piece: JsonPiece<'_>, reading: ContextReading<'_>) -> Result<WrittenTemporalEntity, sonic_rs::Error> {
+        read_request_node(piece, reading)
     }
 }
 

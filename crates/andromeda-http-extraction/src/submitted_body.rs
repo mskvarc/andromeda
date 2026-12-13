@@ -39,6 +39,7 @@
 //! A body read under any other context is read with no reading.
 
 use crate::{
+    admitted_payload::AdmittedPayload,
     blocking_decode::{BlockingDecodePolicy, DecodeSite, decode_payload, decode_site, read_payload},
     request_decode_bounds::RequestDecodeBounds,
     undecodable_body::{DecodeReason, UndecodableBody},
@@ -64,7 +65,7 @@ use andromeda_ngsi_ld_representation::{
     held_member_scan::held_members,
     redefining_term::RedefiningTerm,
 };
-use axum::{body::Bytes, http::Uri};
+use axum::http::Uri;
 use derive_where::derive_where;
 use std::sync::Arc;
 use thiserror::Error;
@@ -79,7 +80,7 @@ pub(crate) const HELD_MEMBER_WORK_LENGTHS: usize = 1 + 2 * READ_BODY_LENGTHS;
 
 /// How a body is read from its admitted text under the terms of its context,
 /// for the request it names.
-type BodyReading<T> = Arc<dyn Fn(&[u8], ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + Sync>;
+type BodyReading<T> = Arc<dyn Fn(&AdmittedPayload, ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + Sync>;
 
 /// A member under a term redefining a core term that a decoding met with no
 /// reading and no refusal, though every member it can meet is read before it.
@@ -98,7 +99,7 @@ struct UnfoundHeldMember {
 #[derive_where(Clone)]
 pub struct SubmittedBody<T> {
     /// The admitted text of the body.
-    text: Bytes,
+    text: AdmittedPayload,
     /// The request URI, the `instance` of every refusal of the body.
     uri: Uri,
     /// How the body is decoded beside the executor, when the stack published
@@ -119,12 +120,12 @@ impl<T: Send + 'static> SubmittedBody<T> {
     /// is admitted, taking a member under a term redefining a core term as
     /// `held_members` says, within the request's `decode_bounds`.
     pub(crate) fn new(
-        text: Bytes,
+        text: AdmittedPayload,
         uri: Uri,
         blocking_decode: Option<BlockingDecodePolicy>,
         decode_bounds: Option<RequestDecodeBounds>,
         held_members: HeldMembers,
-        read: impl Fn(&[u8], ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + Sync + 'static,
+        read: impl Fn(&AdmittedPayload, ContextReading<'_>, &Uri) -> Result<T, ProblemResponse> + Send + Sync + 'static,
     ) -> SubmittedBody<T> {
         SubmittedBody {
             text,
@@ -213,7 +214,7 @@ impl<T: Send + 'static> SubmittedBody<T> {
 /// owning what the reading needs wherever it runs.
 struct HeldMemberBody<T> {
     /// The admitted text of the body.
-    text: Bytes,
+    text: AdmittedPayload,
     /// The request URI, the `instance` of every refusal of the body.
     uri: Uri,
     /// The terms of the context the body is read under.
@@ -239,7 +240,7 @@ impl<T> HeldMemberBody<T> {
     /// The members of the text written under terms redefining core terms,
     /// outside the values of such members.
     fn found(&self) -> Result<Vec<HeldMember>, ProblemResponse> {
-        held_members(&self.text, self.terms.reading().aliases()).map_err(|error| self.undecodable(error))
+        held_members(self.text.bytes(), self.terms.reading().aliases()).map_err(|error| self.undecodable(error))
     }
 
     /// The length of a payload whose decode costs what reading `found` and
@@ -321,9 +322,10 @@ impl SubmittedBody<WrittenAttribute> {
 
 #[cfg(test)]
 mod tests {
-    use crate::submitted_body::SubmittedBody;
+    use crate::{admitted_payload::AdmittedPayload, submitted_body::SubmittedBody};
     use andromeda_failure_classification::classified_report::ClassifiedReport;
     use andromeda_http_response::problem_response::ProblemResponse;
+    use andromeda_json_literal::piece::JsonPiece;
     use andromeda_jsonld::user_context_admission::AdmittedContext;
     use andromeda_ngsi_ld_model::request_body::HeldMembers;
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
@@ -334,49 +336,34 @@ mod tests {
         Uri::from_static("/ngsi-ld/v1/entityMaps/urn:ngsi-ld:EntityMap:1")
     }
 
+    /// The body `text`, admitted.
+    fn admitted(text: &'static str) -> AdmittedPayload {
+        AdmittedPayload::admit(Bytes::from_static(text.as_bytes())).expect("an admitted body")
+    }
+
     /// A body read as the number it holds.
     fn decodable() -> SubmittedBody<u8> {
-        SubmittedBody::new(
-            Bytes::from_static(b"7"),
-            uri(),
-            None,
-            None,
-            HeldMembers::ReadByProcessor,
-            |text, _reading, _uri| Ok(str::from_utf8(text).ok().and_then(|digits| digits.parse().ok()).unwrap_or_default()),
-        )
+        SubmittedBody::new(admitted("7"), uri(), None, None, HeldMembers::ReadByProcessor, |text, _reading, _uri| {
+            Ok(str::from_utf8(text.bytes()).ok().and_then(|digits| digits.parse().ok()).unwrap_or_default())
+        })
     }
 
     fn refused() -> SubmittedBody<u8> {
-        SubmittedBody::new(
-            Bytes::from_static(b"x"),
-            uri(),
-            None,
-            None,
-            HeldMembers::ReadByProcessor,
-            |_text, _reading, uri| {
-                Err(ProblemResponse::classified(
-                    ClassifiedReport::public(NgsiLdErrorType::BadRequestData, "undecodable"),
-                    uri.clone(),
-                ))
-            },
-        )
+        SubmittedBody::new(admitted("null"), uri(), None, None, HeldMembers::ReadByProcessor, |_text, _reading, uri| {
+            Err(ProblemResponse::classified(
+                ClassifiedReport::public(NgsiLdErrorType::BadRequestData, "undecodable"),
+                uri.clone(),
+            ))
+        })
     }
 
-    /// A body read as the core term the name it holds stands for.
+    /// A body read as the core term the name it holds, a JSON string, stands
+    /// for.
     fn spelled(name: &'static str) -> SubmittedBody<String> {
-        SubmittedBody::new(
-            Bytes::from_static(name.as_bytes()),
-            uri(),
-            None,
-            None,
-            HeldMembers::ReadByProcessor,
-            |text, reading, _uri| {
-                Ok(reading
-                    .aliases()
-                    .core_name(Cow::Borrowed(str::from_utf8(text).unwrap_or_default()))
-                    .into_owned())
-            },
-        )
+        SubmittedBody::new(admitted(name), uri(), None, None, HeldMembers::ReadByProcessor, |text, reading, _uri| {
+            let name = text.piece().ok().and_then(JsonPiece::as_str).unwrap_or(Cow::Borrowed(""));
+            Ok(reading.aliases().core_name(name).into_owned())
+        })
     }
 
     /// The type and detail of a refusal.
@@ -400,8 +387,8 @@ mod tests {
     #[tokio::test]
     async fn a_body_is_read_through_the_aliases_of_its_context() {
         let context = AdmittedContext::core_only();
-        pretty_assertions::assert_eq!(spelled("@type").admitted(&context).await.ok().as_deref(), Some("type"));
-        pretty_assertions::assert_eq!(spelled("@id").admitted(&context).await.ok().as_deref(), Some("id"));
-        pretty_assertions::assert_eq!(spelled("speed").admitted(&context).await.ok().as_deref(), Some("speed"));
+        pretty_assertions::assert_eq!(spelled(r#""@type""#).admitted(&context).await.ok().as_deref(), Some("type"));
+        pretty_assertions::assert_eq!(spelled(r#""@id""#).admitted(&context).await.ok().as_deref(), Some("id"));
+        pretty_assertions::assert_eq!(spelled(r#""speed""#).admitted(&context).await.ok().as_deref(), Some("speed"));
     }
 }

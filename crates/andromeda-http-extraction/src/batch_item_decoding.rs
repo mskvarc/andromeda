@@ -19,6 +19,7 @@
 //! request.
 
 use crate::{
+    admitted_payload::AdmittedPayload,
     batch_body_refusal::BatchBodyRefusal,
     batch_item_refusal::BatchItemRefusal,
     body_envelope::BodyEnvelope,
@@ -46,10 +47,34 @@ pub enum ItemIdentifier {
         /// The item's zero-based position in the array, which the refusal of
         /// an item naming no `id` names.
         index: usize,
-        /// The refusal the item drew before its `id` was known, reported
-        /// against that `id`.
-        held: Option<BatchItemRefusal>,
     },
+}
+
+/// The text of a batch item, as far as it may be read.
+#[derive(Debug)]
+pub enum ItemText {
+    /// A text the admission accepted, decoded once the item's context was
+    /// admitted.
+    Admitted(AdmittedPayload),
+    /// The text of an item refused before its `id` was known: read for that
+    /// `id` alone, which the refusal is reported against.
+    Held {
+        /// The text of the item.
+        text: Bytes,
+        /// The refusal the item drew.
+        refusal: BatchItemRefusal,
+    },
+}
+
+impl ItemText {
+    /// The text as received.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            ItemText::Admitted(text) => text.bytes(),
+            ItemText::Held { text, .. } => text,
+        }
+    }
 }
 
 /// One batch item that passed the batch rules, with the context it is read
@@ -64,7 +89,7 @@ pub struct BatchItem {
     pub identifier: ItemIdentifier,
     /// The text of the item, its `@context` member included, which the decode
     /// skips.
-    pub text: Bytes,
+    pub text: ItemText,
     /// The context the item is read against.
     pub context: BatchContext,
     /// The first `@context` the item embedded below its own top level (clause
@@ -111,20 +136,23 @@ impl BatchItem {
     /// for one whose `id` read under `context` is too long to be stored, or
     /// that drew a refusal before its `id` was known.
     pub fn admitted(self, context: AdmittedBatchContext) -> Result<AdmittedItem, UnreadItem> {
-        let entity_id = match self.identifier {
-            ItemIdentifier::Written(entity_id) => entity_id,
-            ItemIdentifier::Aliased { index, held } => {
-                let entity_id = aliased_id(&self.text, index, context.terms().reading()).map_err(UnreadItem::Unidentified)?;
-                let refused = IdentifierTooLong::check(entity_id.as_str()).map_err(BatchItemRefusal::from).err().or(held);
-                if let Some(refusal) = refused {
-                    return Err(UnreadItem::Refused(Box::new(refusal.against(entity_id))));
+        let refused = |refusal: BatchItemRefusal, entity_id| Err(UnreadItem::Refused(Box::new(refusal.against(entity_id))));
+        let (entity_id, text) = match (self.identifier, self.text) {
+            (ItemIdentifier::Written(entity_id), ItemText::Admitted(text)) => (entity_id, text),
+            (ItemIdentifier::Written(entity_id), ItemText::Held { refusal, .. }) => return refused(refusal, entity_id),
+            (ItemIdentifier::Aliased { index }, text) => {
+                let entity_id = aliased_id(text.bytes(), index, context.terms().reading()).map_err(UnreadItem::Unidentified)?;
+                match (IdentifierTooLong::check(entity_id.as_str()).map_err(BatchItemRefusal::from), text) {
+                    (Err(refusal), ItemText::Admitted(_) | ItemText::Held { .. }) | (Ok(()), ItemText::Held { refusal, .. }) => {
+                        return refused(refusal, entity_id);
+                    }
+                    (Ok(()), ItemText::Admitted(text)) => (entity_id, text),
                 }
-                entity_id
             }
         };
         Ok(AdmittedItem {
             entity_id,
-            text: self.text,
+            text,
             context,
             decode_bounds: self.decode_bounds,
         })
@@ -171,8 +199,8 @@ fn aliased_id(text: &[u8], index: usize, reading: ContextReading<'_>) -> Result<
 pub struct AdmittedItem {
     /// The `id` the item carried.
     entity_id: Uri,
-    /// The text of the item.
-    text: Bytes,
+    /// The text of the item, which the admission accepted.
+    text: AdmittedPayload,
     /// The context the item is read under.
     context: AdmittedBatchContext,
     /// The most positions a geometry of the item may hold, when the stack
@@ -222,12 +250,12 @@ impl AdmittedItem {
 /// Returns the refusal of an item that is no entity, naming the member it
 /// failed at.
 pub(crate) fn entity_of<M: MemberReading>(
-    text: &[u8],
+    text: &AdmittedPayload,
     reading: ContextReading<'_>,
     decode_bounds: Option<RequestDecodeBounds>,
 ) -> Result<Entity<M>, BatchItemRefusal> {
     read_within::<Entity<M>>(decode_bounds, text, reading)
-        .map_err(|source| BatchItemRefusal::from(UndecodableBody::of_text::<Entity<M>>(text, reading, decode_bounds, source)))
+        .map_err(|source| BatchItemRefusal::from(UndecodableBody::of_text::<Entity<M>>(text.bytes(), reading, decode_bounds, source)))
 }
 
 /// One batch item decoded under the context it names.
@@ -245,8 +273,9 @@ pub struct DecodedItem<M> {
 #[cfg(test)]
 mod tests {
     use crate::{
+        admitted_payload::AdmittedPayload,
         batch_body_refusal::BatchBodyRefusal,
-        batch_item_decoding::{AdmittedItem, BatchItem, ItemIdentifier, UnreadItem},
+        batch_item_decoding::{AdmittedItem, BatchItem, ItemIdentifier, ItemText, UnreadItem},
         batch_item_refusal::BatchItemRefusal,
     };
     use andromeda_json_literal::JsonLiteral;
@@ -255,15 +284,20 @@ mod tests {
     use andromeda_ngsi_ld_model::attribute::instance::AttributeValue;
     use axum::body::Bytes;
 
+    /// The item text `text`, admitted.
+    fn admitted_text(text: String) -> ItemText {
+        ItemText::Admitted(AdmittedPayload::admit(Bytes::from(text)).expect("an admitted item"))
+    }
+
     /// The item `text` of an `application/ld+json` batch, identified as
     /// `identifier`, read under the inline `context` it names.
-    async fn admitted(identifier: ItemIdentifier, text: String, context: &str) -> Result<AdmittedItem, UnreadItem> {
+    async fn admitted(identifier: ItemIdentifier, text: ItemText, context: &str) -> Result<AdmittedItem, UnreadItem> {
         let own = BatchContexts::per_entity().context_of(Some(JsonLiteral::admit(context).expect("an admissible context")));
         let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
         let admitted = own.admit_for_request(&engine).await.expect("the context is admitted");
         let item = BatchItem {
             identifier,
-            text: Bytes::from(text),
+            text,
             context: own,
             embedded: None,
             decode_bounds: None,
@@ -275,17 +309,16 @@ mod tests {
     /// under the inline `context` it names, or the refusal of it.
     async fn entity_id(text: &'static str, context: &str) -> Result<String, String> {
         let written = ItemIdentifier::Written("urn:ngsi-ld:Vehicle:0".parse().expect("a valid URI"));
-        let decoded = admitted(written, text.to_owned(), context)
+        let decoded = admitted(written, admitted_text(text.to_owned()), context)
             .await
             .expect("the item is read")
             .decoded::<AttributeValue>();
         decoded.entity.map(|entity| entity.id.to_string()).map_err(|refusal| refusal.to_string())
     }
 
-    /// An item at position 1 that wrote its `id` under neither spelling,
-    /// holding `held`.
-    const fn aliased(held: Option<BatchItemRefusal>) -> ItemIdentifier {
-        ItemIdentifier::Aliased { index: 1, held }
+    /// An item at position 1 that wrote its `id` under neither spelling.
+    const fn aliased() -> ItemIdentifier {
+        ItemIdentifier::Aliased { index: 1 }
     }
 
     /// Clause 4.4 and JSON-LD 1.1 section 4.1.3: a term the item's own context
@@ -294,7 +327,9 @@ mod tests {
     #[tokio::test]
     async fn an_id_written_under_an_alias_of_its_own_context_is_the_items_id() {
         let text = r#"{"eid": "urn:ngsi-ld:Vehicle:2", "type": "Vehicle", "@context": {"eid": "@id"}}"#;
-        let item = admitted(aliased(None), text.to_owned(), r#"{"eid": "@id"}"#).await.expect("the item is read");
+        let item = admitted(aliased(), admitted_text(text.to_owned()), r#"{"eid": "@id"}"#)
+            .await
+            .expect("the item is read");
         let decoded = item.decoded::<AttributeValue>();
         pretty_assertions::assert_eq!(decoded.entity_id.as_str(), "urn:ngsi-ld:Vehicle:2");
         pretty_assertions::assert_eq!(decoded.entity.expect("the item is an entity").id.to_string(), "urn:ngsi-ld:Vehicle:2");
@@ -305,7 +340,11 @@ mod tests {
     #[tokio::test]
     async fn a_held_refusal_is_reported_against_the_aliased_id() {
         let text = r#"{"eid": "urn:ngsi-ld:Vehicle:2", "type": "Vehicle", "@context": {"eid": "@id"}}"#;
-        let refusal = admitted(aliased(Some(BatchItemRefusal::NoContextInLdJson)), text.to_owned(), r#"{"eid": "@id"}"#).await;
+        let held = ItemText::Held {
+            text: Bytes::from(text.to_owned()),
+            refusal: BatchItemRefusal::NoContextInLdJson,
+        };
+        let refusal = admitted(aliased(), held, r#"{"eid": "@id"}"#).await;
         let Err(UnreadItem::Refused(error)) = refusal else {
             panic!("the item is refused against its id: {refusal:?}");
         };
@@ -319,7 +358,7 @@ mod tests {
     async fn an_aliased_id_too_long_to_be_stored_is_refused_against_itself() {
         let long_id = format!("urn:ngsi-ld:Vehicle:{}", "x".repeat(IDENTIFIER_BYTE_LIMIT));
         let text = format!(r#"{{"eid": "{long_id}", "type": "Vehicle", "@context": {{"eid": "@id"}}}}"#);
-        let refusal = admitted(aliased(None), text, r#"{"eid": "@id"}"#).await;
+        let refusal = admitted(aliased(), admitted_text(text), r#"{"eid": "@id"}"#).await;
         let Err(UnreadItem::Refused(error)) = refusal else {
             panic!("the item is refused against its id: {refusal:?}");
         };
@@ -334,14 +373,14 @@ mod tests {
             (r#"{"eid": "urn:ngsi-ld:Vehicle:2", "type": "Vehicle", "@context": {}}"#, "{}"),
             (r#"{"eid": 7, "type": "Vehicle", "@context": {"eid": "@id"}}"#, r#"{"eid": "@id"}"#),
         ] {
-            let refusal = admitted(aliased(None), text.to_owned(), context).await;
+            let refusal = admitted(aliased(), admitted_text(text.to_owned()), context).await;
             assert!(
                 matches!(refusal, Err(UnreadItem::Unidentified(BatchBodyRefusal::MissingId { index: 1 }))),
                 "{text}: {refusal:?}"
             );
         }
         let malformed = r#"{"eid": "not a uri", "type": "Vehicle", "@context": {"eid": "@id"}}"#;
-        let refusal = admitted(aliased(None), malformed.to_owned(), r#"{"eid": "@id"}"#).await;
+        let refusal = admitted(aliased(), admitted_text(malformed.to_owned()), r#"{"eid": "@id"}"#).await;
         assert!(
             matches!(refusal, Err(UnreadItem::Unidentified(BatchBodyRefusal::MalformedId { index: 1, .. }))),
             "{refusal:?}"
@@ -354,14 +393,14 @@ mod tests {
     fn only_a_written_id_survives_a_refused_context() {
         let item = |identifier| BatchItem {
             identifier,
-            text: Bytes::from_static(b"{}"),
+            text: admitted_text(String::from("{}")),
             context: BatchContexts::per_entity().context_of(None),
             embedded: None,
             decode_bounds: None,
         };
         let written = item(ItemIdentifier::Written("urn:ngsi-ld:Vehicle:1".parse().expect("a valid URI")));
         pretty_assertions::assert_eq!(written.written_id().expect("a written id").as_str(), "urn:ngsi-ld:Vehicle:1");
-        assert!(matches!(item(aliased(None)).written_id(), Err(BatchBodyRefusal::MissingId { index: 1 })));
+        assert!(matches!(item(aliased()).written_id(), Err(BatchBodyRefusal::MissingId { index: 1 })));
     }
 
     /// Clauses 4.4 and 5.5.7: an item is read under its own context, its

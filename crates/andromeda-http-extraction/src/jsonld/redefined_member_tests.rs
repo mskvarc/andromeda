@@ -5,6 +5,7 @@
 //! core member (clause 5.5.7).
 
 use crate::{
+    admitted_payload::AdmittedPayload,
     blocking_decode::BlockingDecodePolicy,
     jsonld::{JsonLd, read_request_body, tests::with_content_length},
     request_decode_bounds::RequestDecodeBounds,
@@ -90,7 +91,7 @@ async fn read_text_within<T: RequestBody + Send + 'static>(text: Vec<u8>, decode
     let decodings = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&decodings);
     let body = SubmittedBody::new(
-        Bytes::from(text),
+        AdmittedPayload::admit(Bytes::from(text)).expect("an admitted body"),
         Uri::from_static("/ngsi-ld/v1/subscriptions"),
         None,
         decode_bounds,
@@ -513,13 +514,13 @@ async fn a_member_nested_past_the_values_the_body_lets_be_read_is_refused_naming
     let admitted = admitted_context::<SubscriptionRequest>(&text).await;
     let limit = READ_BODY_LENGTHS * text.len();
     let body = SubmittedBody::new(
-        Bytes::from(text),
+        AdmittedPayload::admit(Bytes::from(text)).expect("an admitted body"),
         Uri::from_static("/ngsi-ld/v1/subscriptions"),
         None,
         None,
         HeldMembers::ReadByProcessor,
         |text, reading, uri| {
-            let mut reader = Deserializer::from_slice(text);
+            let mut reader = Deserializer::from_slice(text.bytes());
             NestedNotification::deserialize(AliasedDeserializer::new(&mut reader, reading))
                 .map(|nested| nested.values())
                 .map_err(|error| ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, error.to_string()), uri.clone()))
@@ -624,7 +625,7 @@ async fn snapshot_decoding(context: &Value, body: &Value, threshold: impl FnOnce
     let decoding = Arc::clone(&decoded_on);
     let policy = BlockingDecodePolicy::new(threshold(text.len()), NonZeroUsize::MIN);
     let body = SubmittedBody::new(
-        Bytes::from(text),
+        AdmittedPayload::admit(Bytes::from(text)).expect("an admitted body"),
         Uri::from_static("/ngsi-ld/v1/snapshots"),
         Some(policy),
         None,
