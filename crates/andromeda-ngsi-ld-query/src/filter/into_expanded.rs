@@ -19,7 +19,13 @@ use crate::{
     query_error::QueryError,
     term_expander::TermExpansionError,
 };
-use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName, entity_type_iri::EntityTypeIri, entity_type_name::EntityTypeName};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_iri::AttributeIri,
+    attribute_name::AttributeName,
+    entity_type_iri::EntityTypeIri,
+    entity_type_name::EntityTypeName,
+    parsed_text::ParsedText,
+};
 
 /// A written attribute name as the absolute IRI it has to be.
 ///
@@ -74,13 +80,13 @@ impl Filter<Written> {
     }
 }
 
-impl TryFrom<String> for Filter<Expanded> {
+impl TryFrom<ParsedText<Filter<Written>>> for Filter<Expanded> {
     type Error = QueryError;
 
     // Hand-written: the text of an expanded filter is parsed as the written
     // stage and then checked, which no derive expresses.
-    fn try_from(raw: String) -> Result<Filter<Expanded>, QueryError> {
-        Ok(Filter::<Written>::try_from(raw)?.into_expanded()?)
+    fn try_from(parsed: ParsedText<Filter<Written>>) -> Result<Filter<Expanded>, QueryError> {
+        Ok(parsed.into_result()?.into_expanded()?)
     }
 }
 
@@ -244,7 +250,10 @@ mod tests {
 
     #[test]
     fn a_stored_filter_naming_a_bare_term_is_refused_as_an_expanded_filter() {
-        let refused = Filter::<Expanded>::try_from("speed>1".to_owned());
+        let refused: Result<Filter<Expanded>, QueryError> = "speed>1"
+            .parse::<Filter<Written>>()
+            .map_err(QueryError::from)
+            .and_then(|filter| Ok(filter.into_expanded()?));
         assert!(matches!(refused, Err(QueryError::TermExpansion(TermExpansionError::NotAnIri))), "{refused:?}");
     }
 }

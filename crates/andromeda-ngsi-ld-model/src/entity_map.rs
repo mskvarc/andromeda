@@ -4,13 +4,14 @@ use crate::entity_map_fingerprint::RequestFingerprint;
 use andromeda_ngsi_ld_lexicon::{
     constant_string,
     identifier::{Identifier, IdentifierParseError},
+    parsed_text::ParsedText,
     time::instant_serde,
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
 use chrono::{DateTime, Utc};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::{fmt, str::FromStr};
 use typed_builder::TypedBuilder;
 
 constant_string!(pub EntityMapType, "EntityMap");
@@ -18,7 +19,7 @@ constant_string!(pub EntityMapType, "EntityMap");
 /// Where one entity of a map is held: locally, or in a registered context source
 /// (Table 5.2.39-2 `entityMap` values).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 pub enum EntityMapSource {
     /// The entity is held by this broker; the wire token is `@none`.
     Local,
@@ -31,16 +32,19 @@ pub enum EntityMapSource {
 #[error("entity map source must be @none or a registration URI: {0}")]
 pub struct EntityMapSourceError(#[source] IdentifierParseError);
 
-impl TryFrom<String> for EntityMapSource {
-    type Error = EntityMapSourceError;
+// Validating parser: the `@none` keyword or a URI, which no derive tells apart.
+impl FromStr for EntityMapSource {
+    type Err = EntityMapSourceError;
 
-    fn try_from(raw: String) -> Result<EntityMapSource, EntityMapSourceError> {
+    fn from_str(raw: &str) -> Result<EntityMapSource, EntityMapSourceError> {
         if raw == keyword::NONE {
             return Ok(EntityMapSource::Local);
         }
         raw.parse::<Identifier>().map(EntityMapSource::Registration).map_err(EntityMapSourceError)
     }
 }
+
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(EntityMapSource);
 
 // `@none` is a keyword, not a URI, so `derive_more::Display` would need a
 // per-variant format and a constant it cannot name.

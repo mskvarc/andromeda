@@ -2,6 +2,7 @@
 
 use crate::{
     attribute_name::AttributeName,
+    parsed_text::ParsedText,
     reference::{NgsiLdReference, NgsiLdReferenceError, validate_ngsi_ld_name},
 };
 use compact_str::CompactString;

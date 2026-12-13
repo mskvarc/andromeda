@@ -14,10 +14,13 @@
 //! chronological, which is what lets clause 4.9's `<`, `>`, `<=` and `>=` be
 //! answered by a plain string comparison and by the B-tree index over it.
 
-use crate::time::{
-    lexical::{self, LexicalError},
-    rendering::fixed_width_time_of_day_text,
-    resolution::to_microsecond,
+use crate::{
+    parsed_text::ParsedText,
+    time::{
+        lexical::{self, LexicalError},
+        rendering::fixed_width_time_of_day_text,
+        resolution::to_microsecond,
+    },
 };
 use chrono::NaiveTime;
 use derive_more::{AsRef, Deref, Display};
@@ -42,7 +45,7 @@ pub enum NgsiLdTimeError {
 /// values compare through [`Ord`] in chronological order, and their stored
 /// spellings compare byte-wise in the same order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, AsRef, Deref, Display, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 #[display("{}", fixed_width_time_of_day_text(*_0))]
 pub struct NgsiLdTime(NaiveTime);
 
@@ -75,15 +78,7 @@ impl FromStr for NgsiLdTime {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not allocate; this
-// adapter is what `#[serde(try_from = "String")]` requires.
-impl TryFrom<String> for NgsiLdTime {
-    type Error = NgsiLdTimeError;
-
-    fn try_from(text: String) -> Result<NgsiLdTime, NgsiLdTimeError> {
-        text.parse()
-    }
-}
+crate::impl_try_from_parsed_text!(NgsiLdTime);
 
 // `derive_more::Into` would yield `Into<NaiveTime>`, the inner type. What
 // `#[serde(into = "String")]` needs is the stored spelling, which no derive
@@ -101,6 +96,10 @@ mod tests {
         time_of_day::{NgsiLdTime, NgsiLdTimeError},
     };
     use chrono::{NaiveTime, Timelike};
+    use serde::{
+        Deserialize,
+        de::value::{Error as ValueError, StringDeserializer},
+    };
 
     #[test]
     fn a_whole_second_is_stored_with_six_fractional_digits() {
@@ -186,8 +185,8 @@ mod tests {
     }
 
     #[test]
-    fn an_owned_string_parses_through_the_try_from_adapter() {
-        let parsed = NgsiLdTime::try_from("12:00:00Z".to_owned()).expect("an owned Time");
+    fn an_owned_string_deserializes_under_the_same_rules() {
+        let parsed = NgsiLdTime::deserialize(StringDeserializer::<ValueError>::new("12:00:00Z".to_owned())).expect("an owned Time");
         pretty_assertions::assert_eq!(String::from(parsed), "12:00:00.000000Z");
     }
 }

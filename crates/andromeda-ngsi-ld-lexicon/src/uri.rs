@@ -1,5 +1,6 @@
 //! The URI every NGSI-LD resource is named and referenced by (ETSI GS CIM 009 clause 4.6.2).
 
+use crate::parsed_text::ParsedText;
 use derive_more::Display;
 use iri_rs::{Iri, IriBuf};
 use serde::{Deserialize, Serialize};
@@ -32,7 +33,7 @@ pub const NGSI_LD_URN_NID: &str = "ngsi-ld";
 ///
 /// [`Identifier`]: crate::identifier::Identifier
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Display)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 #[display("{_0}")]
 pub struct Uri(UriForm);
 
@@ -185,15 +186,7 @@ impl From<IriBuf> for Uri {
     }
 }
 
-// Parsing lives in `FromStr`; this adapter exists only because
-// `#[serde(try_from = "String")]` requires an owned-string conversion.
-impl TryFrom<String> for Uri {
-    type Error = UriParseError;
-
-    fn try_from(raw: String) -> Result<Uri, UriParseError> {
-        raw.parse()
-    }
-}
+crate::impl_try_from_parsed_text!(Uri);
 
 // The wire form is the identifier's own spelling, produced by `Display`; this
 // exists only because `#[serde(into = "String")]` demands an `Into<String>`.

@@ -40,7 +40,7 @@ impl TryFrom<EntityStateRecord> for StoredState {
         let paths = record
             .scope_paths
             .into_iter()
-            .map(ScopePath::try_from)
+            .map(|path| path.parse::<ScopePath>())
             .collect::<Result<Vec<_>, _>>()
             .map_err(StoredEntityError::Scope)?;
         Ok(StoredState {

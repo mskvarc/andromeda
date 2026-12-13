@@ -1,6 +1,6 @@
 //! The NGSI-LD compacted-name grammar and the reference type built on it.
 
-use crate::{entity_type_name::EntityTypeName, identifier_length::IdentifierTooLong, name::grammar::Name, uri::Uri};
+use crate::{entity_type_name::EntityTypeName, identifier_length::IdentifierTooLong, name::grammar::Name, parsed_text::ParsedText, uri::Uri};
 use compact_str::CompactString;
 use derive_more::{AsRef, Deref, Display, Into};
 use iri_rs::{Iri, IriBuf};
@@ -123,19 +123,19 @@ mod tests {
 
     #[test]
     fn ngsi_ld_reference_accepts_short_name() {
-        let value = NgsiLdReference::try_from("Temperature".to_string()).expect("short name");
+        let value = "Temperature".parse::<NgsiLdReference>().expect("short name");
         pretty_assertions::assert_eq!(value.to_string(), "Temperature");
     }
 
     #[test]
     fn ngsi_ld_reference_accepts_compact_iri() {
-        let value = NgsiLdReference::try_from("schema:Vehicle".to_string()).expect("compact IRI");
+        let value = "schema:Vehicle".parse::<NgsiLdReference>().expect("compact IRI");
         pretty_assertions::assert_eq!(value.to_string(), "schema:Vehicle");
     }
 
     #[test]
     fn ngsi_ld_reference_rejects_whitespace() {
-        let result = NgsiLdReference::try_from("bad ref".to_string());
+        let result = "bad ref".parse::<NgsiLdReference>();
         assert!(result.is_err());
     }
 

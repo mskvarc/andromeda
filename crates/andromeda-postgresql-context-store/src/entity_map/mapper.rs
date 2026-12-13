@@ -50,7 +50,7 @@ pub(crate) fn rows_to_entity_map(
     let mut entity_map: IndexMap<Identifier, IndexSet<EntityMapSource>> = IndexMap::new();
     for (entity_id, source) in entries {
         let entity_id = entity_id.parse::<Identifier>().map_err(StoredEntityMapError::EntryId)?;
-        let source = EntityMapSource::try_from(source).map_err(StoredEntityMapError::EntrySource)?;
+        let source = source.parse::<EntityMapSource>().map_err(StoredEntityMapError::EntrySource)?;
         entity_map.entry(entity_id).or_default().insert(source);
     }
     let mut linked_maps = IndexMap::new();

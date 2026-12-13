@@ -38,6 +38,7 @@ pub mod instance_identity;
 pub mod name;
 pub mod ngsi_ld_urn;
 pub mod non_empty_text;
+pub mod parsed_text;
 pub mod positive_milliseconds;
 pub mod reference;
 pub mod scope;
@@ -54,6 +55,9 @@ pub mod uri;
 
 #[cfg(test)]
 mod composed_grammar_tests;
+
+#[cfg(test)]
+mod text_value_golden_tests;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {

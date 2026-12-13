@@ -26,7 +26,7 @@
 //! and context source identifiers, is built by [`ngsi_ld_urn`], and every one
 //! it reads is taken apart by its namespace and namespace-specific string.
 
-use crate::{identifier::Identifier, identifier_length::IdentifierTooLong, uri::NGSI_LD_URN_NID};
+use crate::{identifier::Identifier, identifier_length::IdentifierTooLong, parsed_text::ParsedText, uri::NGSI_LD_URN_NID};
 use derive_more::{AsRef, Deref, Display};
 use iri_rs::{InvalidIri, IriBuf};
 use serde::{Deserialize, Serialize, Serializer};
@@ -82,7 +82,7 @@ macro_rules! ngsi_ld_urn_id {
         #[doc = concat!("A `urn:ngsi-ld:", $constant, ":<id>` identifier.")]
         #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Display, AsRef, Deref)]
         #[display("{_0}")]
-        #[serde(try_from = "String", into = "String")]
+        #[serde(try_from = "ParsedText<Self>", into = "String")]
         pub struct $name(Urn);
 
         #[doc = concat!("Why a value could not be read as a `urn:ngsi-ld:", $constant, ":<id>` identifier.")]
@@ -162,21 +162,15 @@ macro_rules! ngsi_ld_urn_id {
             }
         }
 
-        impl TryFrom<String> for $name {
-            type Error = $error;
-
-            fn try_from(value: String) -> Result<Self, Self::Error> {
-                value.parse::<Urn>().map_err($error::InvalidUrn)?.try_into()
-            }
-        }
-
         impl TryFrom<&str> for $name {
             type Error = $error;
 
             fn try_from(value: &str) -> Result<Self, Self::Error> {
-                value.to_string().try_into()
+                value.parse::<Urn>().map_err($error::InvalidUrn)?.try_into()
             }
         }
+
+        $crate::impl_try_from_parsed_text!($name);
 
         impl FromStr for $name {
             type Err = $error;

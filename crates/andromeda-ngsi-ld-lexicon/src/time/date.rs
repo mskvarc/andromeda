@@ -8,9 +8,12 @@
 //! but is not the clause's form and sorts nowhere near its neighbours, so it is
 //! refused.
 
-use crate::time::{
-    lexical::{self, LexicalError},
-    rendering::date_text,
+use crate::{
+    parsed_text::ParsedText,
+    time::{
+        lexical::{self, LexicalError},
+        rendering::date_text,
+    },
 };
 use chrono::NaiveDate;
 use derive_more::{AsRef, Deref, Display, From};
@@ -36,7 +39,7 @@ pub enum NgsiLdDateError {
 /// every calendar date a four-digit year reaches has a spelling, so only text
 /// can fail to be one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, AsRef, Deref, Display, From, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 #[display("{}", date_text(*_0))]
 pub struct NgsiLdDate(NaiveDate);
 
@@ -62,15 +65,7 @@ impl FromStr for NgsiLdDate {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not allocate; this
-// adapter is what `#[serde(try_from = "String")]` requires.
-impl TryFrom<String> for NgsiLdDate {
-    type Error = NgsiLdDateError;
-
-    fn try_from(text: String) -> Result<NgsiLdDate, NgsiLdDateError> {
-        text.parse()
-    }
-}
+crate::impl_try_from_parsed_text!(NgsiLdDate);
 
 // `derive_more::Into` would yield `Into<NaiveDate>`, the inner type. What
 // `#[serde(into = "String")]` needs is the spelling, which no derive produces
@@ -86,6 +81,10 @@ mod tests {
     use crate::time::{
         date::{NgsiLdDate, NgsiLdDateError},
         lexical::LexicalError,
+    };
+    use serde::{
+        Deserialize,
+        de::value::{Error as ValueError, StringDeserializer},
     };
 
     #[test]
@@ -120,8 +119,8 @@ mod tests {
     }
 
     #[test]
-    fn an_owned_string_parses_through_the_try_from_adapter() {
-        let parsed = NgsiLdDate::try_from("2026-08-04".to_owned()).expect("an owned Date");
+    fn an_owned_string_deserializes_under_the_same_rules() {
+        let parsed = NgsiLdDate::deserialize(StringDeserializer::<ValueError>::new("2026-08-04".to_owned())).expect("an owned Date");
         pretty_assertions::assert_eq!(String::from(parsed), "2026-08-04");
     }
 }

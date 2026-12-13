@@ -6,12 +6,13 @@ use crate::{
     ordering::{ordering_direction::OrderingDirection, ordering_error::OrderingError},
     query_text::unquoted_delimiter::split_once_unquoted,
 };
+use andromeda_ngsi_ld_lexicon::parsed_text::ParsedText;
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
 /// A parsed `orderBy` term. `path` is the path as the client wrote it, before it is classified and expanded into a [`CompiledOrderingTerm`](crate::ordering::compiled_ordering_term::CompiledOrderingTerm).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 pub struct WrittenOrderingTerm {
     /// The value path or clause 4.23 keyword to sort by, as written. Clause 4.23.3 delegates `AttrName` to clause 4.9, and its examples (`address[city]`, `name.observedAt`) are both the clause 4.9 `ValuePath` production, which is why this is a whole path rather than one name.
     pub path: ValuePath<Written>,
@@ -42,13 +43,7 @@ impl FromStr for WrittenOrderingTerm {
     }
 }
 
-impl TryFrom<String> for WrittenOrderingTerm {
-    type Error = OrderingError;
-
-    fn try_from(value: String) -> Result<WrittenOrderingTerm, OrderingError> {
-        value.parse()
-    }
-}
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(WrittenOrderingTerm);
 
 // A derive cannot conditionally omit the default direction while appending
 // non-default directions with the clause-4.23 separator.

@@ -6,19 +6,20 @@
 /// The three named-member types (an entity type name, an attribute name, and a
 /// reference) are the same shape: a `CompactString` behind a newtype, a
 /// grammar check in [`validate_ngsi_ld_name`](crate::reference::validate_ngsi_ld_name)
-/// that no derive can express, and the `FromStr`/`TryFrom<String>` pair that
-/// routes every construction through it. This macro is that shape once.
+/// that no derive can express, and the `FromStr` impl that routes every
+/// construction through it. This macro is that shape once.
 ///
 /// It expands to the struct (with the caller's `derive` list and `AsRef`
 /// targets, plus the shared `serde`, `Display` and `Into<String>` attributes),
-/// an `as_str` accessor, and the validating `FromStr` and `TryFrom<String>`
-/// impls. Append `borrow_str` to also emit `Borrow<str>`, which lets a set or
-/// map keyed by the name be probed with a `&str` without allocating.
+/// an `as_str` accessor, and the validating `FromStr` impl with the
+/// `TryFrom<ParsedText<_>>` a deserializer reads through. Append `borrow_str`
+/// to also emit `Borrow<str>`, which lets a set or map keyed by the name be
+/// probed with a `&str` without allocating.
 ///
 /// The expansion refers to `CompactString`, the `derive_more`/`serde` derives,
-/// `FromStr`, `Borrow`, `validate_ngsi_ld_name` and `NgsiLdReferenceError` by
-/// their short names, so each invoking module imports them exactly as a
-/// hand-written newtype would.
+/// `FromStr`, `Borrow`, `ParsedText`, `validate_ngsi_ld_name` and
+/// `NgsiLdReferenceError` by their short names, so each invoking module
+/// imports them exactly as a hand-written newtype would.
 macro_rules! validated_ngsi_name {
     (
         $(#[$attr:meta])*
@@ -47,7 +48,7 @@ macro_rules! validated_ngsi_name {
     ) => {
         $(#[$attr])*
         #[derive($($derive),+)]
-        #[serde(try_from = "String", into = "String")]
+        #[serde(try_from = "ParsedText<Self>", into = "String")]
         #[as_ref($($as_ref),+)]
         #[display("{_0}")]
         #[into(String)]
@@ -72,16 +73,7 @@ macro_rules! validated_ngsi_name {
             }
         }
 
-        // Parsing lives in `FromStr` so borrowed call sites do not allocate; this
-        // adapter exists only because `#[serde(try_from = "String")]` requires
-        // it.
-        impl TryFrom<String> for $name {
-            type Error = NgsiLdReferenceError;
-
-            fn try_from(value: String) -> Result<$name, NgsiLdReferenceError> {
-                value.parse()
-            }
-        }
+        $crate::impl_try_from_parsed_text!($name);
     };
 }
 

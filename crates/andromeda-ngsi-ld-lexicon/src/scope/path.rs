@@ -1,8 +1,11 @@
 //! The hierarchical form of an NGSI-LD scope (ETSI GS CIM 009 clause 4.18).
 
-use crate::scope::{
-    grammar::Scope,
-    level::{LEVEL_CHARACTER_LIMIT, ScopeLevelError, checked_level},
+use crate::{
+    parsed_text::ParsedText,
+    scope::{
+        grammar::Scope,
+        level::{LEVEL_CHARACTER_LIMIT, ScopeLevelError, checked_level},
+    },
 };
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::{NULL_URI, is_ngsi_ld_null};
 use compact_str::CompactString;
@@ -70,7 +73,7 @@ pub enum ScopePathError {
 /// levels. [`FromStr`] is the only way to build one, so no path escapes the
 /// clause 4.18 grammar ([`Scope`]) or the storage bounds.
 #[derive(AsRef, Clone, Debug, Deserialize, Display, Eq, Hash, Into, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 #[as_ref(str)]
 #[display("{_0}")]
 #[into(String)]
@@ -134,15 +137,7 @@ impl FromStr for ScopePath {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not allocate; this
-// adapter exists only because `#[serde(try_from = "String")]` requires it.
-impl TryFrom<String> for ScopePath {
-    type Error = ScopePathError;
-
-    fn try_from(value: String) -> Result<ScopePath, ScopePathError> {
-        value.parse()
-    }
-}
+crate::impl_try_from_parsed_text!(ScopePath);
 
 #[cfg(test)]
 mod tests {

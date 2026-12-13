@@ -1,7 +1,10 @@
 //! The `datasetId` that names one instance of a multi-instance attribute
 //! (clause 4.5.5).
 
-use andromeda_ngsi_ld_lexicon::identifier::{Identifier, IdentifierParseError};
+use andromeda_ngsi_ld_lexicon::{
+    identifier::{Identifier, IdentifierParseError},
+    parsed_text::ParsedText,
+};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
@@ -19,7 +22,7 @@ pub enum DatasetSelectorError {
 ///
 /// Used both as a filter entry on a temporal query and as a member of an `EntityMap` (clause 5.2.39); both are the same clause 4.5.5 value.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 pub enum DatasetSelector {
     /// The default instance, which carries no `datasetId` (clause 4.5.5).
     Default,
@@ -75,16 +78,7 @@ impl FromStr for DatasetSelector {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not
-// allocate; this adapter exists only because `#[serde(try_from = "String")]`
-// requires it.
-impl TryFrom<String> for DatasetSelector {
-    type Error = DatasetSelectorError;
-
-    fn try_from(raw: String) -> Result<DatasetSelector, DatasetSelectorError> {
-        raw.parse()
-    }
-}
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(DatasetSelector);
 
 // `derive_more::Display` would need a format string per variant and the
 // `Default` arm renders a constant that is defined above rather than a field.
