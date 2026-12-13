@@ -13,6 +13,7 @@
 use crate::{
     admission::{Located, Refusal, StringSpelling},
     canonical_sink::CanonicalSink,
+    json_text::quoting,
     piece::JsonPiece,
 };
 use andromeda_ngsi_ld_number::{
@@ -97,8 +98,8 @@ enum Step<'a> {
     Open(Container),
     /// The innermost container closes.
     Close(Container),
-    /// The next member of the innermost object is named so, and quoted so.
-    Name(Cow<'a, str>, Result<String, sonic_rs::Error>),
+    /// The next member of the innermost object is named so.
+    Name(Cow<'a, str>),
 }
 
 /// A kind of container.
@@ -123,7 +124,7 @@ impl<'a> Step<'a> {
                 StringSpelling::AsWritten => Step::StringAsWritten,
                 StringSpelling::Rewritten => Step::StringRewritten(sonic_rs::to_string(text.as_str())),
             },
-            JsonToken::MemberName(name) => Step::Name(name.to_cow(), sonic_rs::to_string(name.as_str())),
+            JsonToken::MemberName(name) => Step::Name(name.to_cow()),
             JsonToken::ArrayStart => Step::Open(Container::Array),
             JsonToken::ObjectStart => Step::Open(Container::Object),
             JsonToken::ArrayEnd => Step::Close(Container::Array),
@@ -135,7 +136,7 @@ impl<'a> Step<'a> {
     const fn begins_value(&self) -> bool {
         match self {
             Step::Literal(_) | Step::Number(_) | Step::StringAsWritten | Step::StringRewritten(_) | Step::Open(_) => true,
-            Step::Close(_) | Step::Name(..) => false,
+            Step::Close(_) | Step::Name(_) => false,
         }
     }
 }
@@ -200,17 +201,18 @@ impl<'a> LiteralWalk<'a> {
                     self.names.truncate(first);
                 }
             }
-            Step::Name(name, quoted) => {
+            Step::Name(name) => {
                 // clone: the walk keeps the name after moving it into its location
                 let repeated = !self.remember(name.clone());
-                let first = self.name_member(name);
+                if !self.is_first_member() {
+                    written.push_str(",");
+                }
+                let quoted = written.push_display(quoting(&name));
+                self.name_member(name);
                 if repeated {
                     return Err(self.refusal(Refusal::DuplicateMember));
                 }
-                if !first {
-                    written.push_str(",");
-                }
-                written.push_str(&quoted.map_err(|source| self.refusal(Refusal::Syntax(source)))?);
+                quoted.map_err(|source| self.refusal(Refusal::Text(source)))?;
                 written.push_str(":");
             }
         }
@@ -236,12 +238,18 @@ impl<'a> LiteralWalk<'a> {
         }
     }
 
-    /// Make `name` the member being written in the innermost object; whether
-    /// it is the object's first member.
-    fn name_member(&mut self, name: Cow<'a, str>) -> bool {
-        match self.open.last_mut() {
-            Some(Open::Object(_, current)) => current.replace(name).is_none(),
+    /// Whether the member named next is the first of the innermost object.
+    fn is_first_member(&self) -> bool {
+        match self.open.last() {
+            Some(Open::Object(_, current)) => current.is_none(),
             Some(Open::Array(_)) | None => true,
+        }
+    }
+
+    /// Make `name` the member being written in the innermost object.
+    fn name_member(&mut self, name: Cow<'a, str>) {
+        if let Some(Open::Object(_, current)) = self.open.last_mut() {
+            *current = Some(name);
         }
     }
 

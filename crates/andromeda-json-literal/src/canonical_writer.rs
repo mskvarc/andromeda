@@ -17,7 +17,8 @@
 use crate::{
     JsonLiteral,
     admission::{JsonLiteralError, StringSpelling, UnwritableValue},
-    json_text::push_quoted,
+    canonical_sink::CanonicalSink,
+    json_text::quoting,
     literal_walk::write_canonical,
     piece::JsonPiece,
 };
@@ -159,7 +160,7 @@ impl CanonicalWriter {
 
     /// Write `text` as a JSON string.
     pub(crate) fn string(&mut self, text: &str) -> Result<(), WriteError> {
-        Ok(push_quoted(&mut self.text, text)?)
+        Ok(self.text.push_display(quoting(text))?)
     }
 
     /// Write the number `spell` writes in any JSON spelling, in its canonical
@@ -257,7 +258,7 @@ impl CanonicalWriter {
         if self.names.len() > first {
             self.text.push(',');
         }
-        push_quoted(&mut self.text, spelling)?;
+        self.text.push_display(quoting(spelling))?;
         self.text.push(':');
         self.names.push(name);
         if repeated {

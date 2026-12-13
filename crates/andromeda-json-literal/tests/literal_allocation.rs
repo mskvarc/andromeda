@@ -21,11 +21,11 @@ const VALUES: usize = 1_000;
 
 /// Allocations admitting the literal of 1,000 and of 2,000 values from its
 /// text.
-const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [202, 413];
+const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [92, 193];
 
 /// Allocations reading the literal of 1,000 and of 2,000 values through
 /// the JSON reader and admission together.
-const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [928, 1_889];
+const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [818, 1_669];
 
 /// The allocations of a second run of `read` over the literal of `values`
 /// values, the literal it gives checked against the text's own admission.
@@ -57,12 +57,12 @@ fn transcribing_a_nested_json_literal_makes_the_pinned_allocations() {
 /// Allocations admitting a literal of 1,000 and of 2,000 numbers nesting four
 /// levels deep, every number in its canonical spelling: the literal's fixed
 /// cost alone, the same for either count.
-const CANONICAL_NUMBER_ALLOCATIONS: [u64; 2] = [6, 6];
+const CANONICAL_NUMBER_ALLOCATIONS: [u64; 2] = [4, 4];
 
 /// Allocations admitting the same literals with every number in another
 /// spelling than its canonical one: two a number, which is written again from
 /// its value.
-const REWRITTEN_NUMBER_ALLOCATIONS: [u64; 2] = [1_773, 3_773];
+const REWRITTEN_NUMBER_ALLOCATIONS: [u64; 2] = [1_771, 3_771];
 
 /// The text of a literal nesting four levels deep (an object of an array of an
 /// object of an array) that holds `count` numbers, each spelled by `spell`
@@ -95,6 +95,29 @@ fn a_number_already_in_its_canonical_spelling_costs_no_allocation() {
     assert_eq!(
         [VALUES, 2 * VALUES].map(|count| admission_allocations(&numbers(count, rewritten))),
         REWRITTEN_NUMBER_ALLOCATIONS
+    );
+}
+
+/// Allocations admitting a literal of 1,000 and of 2,000 member names, four
+/// to an object, each naming a number in its canonical spelling: the
+/// literal's fixed cost alone, the same for either count.
+const MEMBER_NAME_ALLOCATIONS: [u64; 2] = [4, 4];
+
+/// The text of an array of objects holding `count` member names, four to an
+/// object, every value a number in its canonical spelling.
+fn named_members(count: usize) -> String {
+    let objects = (0..count / 4)
+        .map(|index| format!(r#"{{"speed":{},"heading":1.5,"level":-2,"count":0}}"#, index * 10 + 1))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{objects}]")
+}
+
+#[test]
+fn a_member_name_costs_no_allocation() {
+    assert_eq!(
+        [VALUES, 2 * VALUES].map(|count| admission_allocations(&named_members(count))),
+        MEMBER_NAME_ALLOCATIONS
     );
 }
 

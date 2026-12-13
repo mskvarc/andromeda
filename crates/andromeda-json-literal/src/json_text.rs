@@ -6,7 +6,7 @@
 //! text, and only the strings the broker supplies itself have to be quoted.
 
 use jstrict::print::string_literal;
-use std::fmt::{self, Write};
+use std::fmt::{self, Display};
 
 /// `text` as a JSON string, quoted and escaped as IETF RFC 8259 section 7
 /// requires: the quotation mark, the reverse solidus and every control
@@ -15,16 +15,13 @@ use std::fmt::{self, Write};
 /// them.
 #[must_use]
 pub fn quoted(text: &str) -> String {
-    fmt::from_fn(|formatter| string_literal(text, formatter)).to_string()
+    quoting(text).to_string()
 }
 
-/// Append `text` to `written` as the JSON string [`quoted`] spells.
-///
-/// # Errors
-///
-/// Returns the formatter's failure, which appending to a `String` never gives.
-pub(crate) fn push_quoted(written: &mut String, text: &str) -> fmt::Result {
-    written.write_fmt(format_args!("{}", fmt::from_fn(|formatter| string_literal(text, formatter))))
+/// `text` as the JSON string [`quoted`] spells, formatted straight into
+/// whatever text it is written to, with no string of its own.
+pub(crate) fn quoting(text: &str) -> impl Display + '_ {
+    fmt::from_fn(move |formatter| string_literal(text, formatter))
 }
 
 #[cfg(test)]
@@ -67,6 +64,30 @@ mod tests {
         let long = piece.repeat(16);
         assert!(long.len() >= 64);
         pretty_assertions::assert_eq!(quoted(&long), format!("\"{}\"", inner.repeat(16)));
+    }
+
+    /// Every text a literal's member names and rewritten strings carry is
+    /// spelled as the JSON writer spells it, so admitted bytes do not depend
+    /// on which of the two quoted them.
+    #[test]
+    fn every_text_is_quoted_as_the_json_writer_quotes_it() {
+        let mut texts: Vec<String> = (0x00_u8..=0x7F).map(|byte| char::from(byte).to_string()).collect();
+        texts.extend(["\u{2028}", "\u{2029}", "é", "\u{1F600}", "\u{FFFD}", "a/b", "\u{7F}\u{80}\u{9F}"].map(String::from));
+        let every_ascii: String = (0x00_u8..=0x7F).map(char::from).collect();
+        texts.push(format!("{every_ascii}é\u{1F600}\u{2028}\u{2029}").repeat(3));
+        let reserved = (0x00_u8..0x20).map(char::from).chain(['"', '\\']);
+        for length in [63, 64, 80] {
+            for offset in 0..length {
+                for character in reserved.clone() {
+                    let mut text = "a".repeat(length);
+                    text.replace_range(offset..=offset, character.encode_utf8(&mut [0; 4]));
+                    texts.push(text);
+                }
+            }
+        }
+        for text in texts {
+            pretty_assertions::assert_eq!(quoted(&text), sonic_rs::to_string(&text).expect("a JSON string"), "{text:?}");
+        }
     }
 
     #[test]

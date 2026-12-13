@@ -15,11 +15,12 @@
 
 use crate::{
     JsonLiteral,
-    admission::JsonLiteralError,
+    admission::{JsonLiteralError, UnwritableValue},
+    canonical_sink::CanonicalSink,
+    json_text::quoting,
     null_sentinel::is_null_string,
     piece::{JsonKind, JsonPiece},
 };
-use std::iter::once;
 
 impl JsonLiteral {
     /// The literal `patch` makes of this one, per IETF RFC 7396 with the
@@ -31,8 +32,9 @@ impl JsonLiteral {
     ///
     /// # Errors
     ///
-    /// Returns [`JsonLiteralError::Syntax`] when a member name cannot be
-    /// written, which no admitted literal causes.
+    /// Returns [`JsonLiteralError::Unwritable`] when a member name cannot be
+    /// written and [`JsonLiteralError::Syntax`] when the merged text fails its
+    /// well-formedness check; an admitted literal causes neither.
     pub fn merged(&self, patch: &JsonLiteral) -> Result<JsonLiteral, JsonLiteralError> {
         merged_text(Some(self.piece()), patch.piece())
     }
@@ -113,7 +115,9 @@ where
         written.push(',');
     }
     *first = false;
-    let quoted = sonic_rs::to_string(name).map_err(|source| JsonLiteralError::Syntax { source })?;
-    written.extend(once(quoted.as_str()).chain(once(":")));
+    written.push_display(quoting(name)).map_err(|source| JsonLiteralError::Unwritable {
+        source: UnwritableValue::Text { source },
+    })?;
+    written.push(':');
     value(written)
 }
