@@ -50,18 +50,20 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Compact the instance nodes of one attribute into `result` under the
-    /// key every instance node of the attribute selects.
-    pub(crate) fn compact_attribute<'a, M: CompactedMode>(
+    /// Compact the instance nodes of one attribute, as `instances` hands them
+    /// over, into `result` under the key every instance node of the attribute
+    /// selects.
+    pub(crate) fn compact_attribute<'a, M: CompactedMode + 'a>(
         &mut self,
         result: &mut CompactedObjectBuilder<'a>,
         key: &SelectedTerm,
-        instances: &[ExpandedItem<'a, M>],
+        instances: impl IntoIterator<Item = ExpandedItem<'a, M>>,
     ) -> Result<(), Undecidable> {
-        if instances.is_empty() {
+        let mut instances = instances.into_iter().peekable();
+        if instances.peek().is_none() {
             add_value(result, key.key(), Compacted::Array(Vec::new()), ArrayForm::Kept);
         }
-        instances.iter().try_for_each(|instance| self.place(result, key, instance))
+        instances.try_for_each(|instance| self.place(result, key, &instance))
     }
 
     /// The key `property` is written under for `item`.

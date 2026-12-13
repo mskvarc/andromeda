@@ -93,7 +93,7 @@ impl Walk<'_> {
                 Slot::Set(unit_code) => unit_code.as_str(),
                 Slot::Remove => NULL_URI.as_str(),
             };
-            let item: WrittenItems<'a> = vec![ExpandedItem::text(text)];
+            let item: [ExpandedItem<'a, Fragment>; 1] = [ExpandedItem::text(text)];
             self.compact_property(&mut result, Property::Reserved(ReservedMember::UnitCode), &item)?;
         }
         let value_type = instance.value_type().map(|value_type| {
@@ -125,15 +125,14 @@ impl Walk<'_> {
         for (name, member) in members {
             match member {
                 AttributeMember::Remove => {
-                    let null: WrittenItems<'a> = vec![ExpandedItem::text(NULL_URI.as_str())];
+                    let null: [ExpandedItem<'a, Fragment>; 1] = [ExpandedItem::text(NULL_URI.as_str())];
                     self.compact_property(result, Property::Attribute(name.as_str()), &null)?;
                 }
                 AttributeMember::Instances(instances) => {
                     let Some(key) = self.terms.attribute_key(name.as_str())? else {
                         continue;
                     };
-                    let items: WrittenItems<'a> = instances.iter().map(ExpandedItem::WrittenInstance).collect();
-                    self.compact_attribute(result, &key, &items)?;
+                    self.compact_attribute(result, &key, instances.iter().map(ExpandedItem::<Fragment>::WrittenInstance))?;
                 }
             }
         }

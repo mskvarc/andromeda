@@ -43,17 +43,14 @@ impl Walk<'_> {
             let Some(key) = self.terms.attribute_key(name.as_str())? else {
                 continue;
             };
-            let items: StoredItems<'a> = instances
-                .iter()
-                .map(|(dataset_id, instance)| {
-                    ExpandedItem::StoredInstance(StoredInstance {
-                        instance,
-                        dataset_id,
-                        system_times,
-                    })
+            let items = instances.iter().map(|(dataset_id, instance)| {
+                ExpandedItem::<Stored>::StoredInstance(StoredInstance {
+                    instance,
+                    dataset_id,
+                    system_times,
                 })
-                .collect();
-            self.compact_attribute(result, &key, &items)?;
+            });
+            self.compact_attribute(result, &key, items)?;
         }
         Ok(())
     }
@@ -92,7 +89,7 @@ impl Walk<'_> {
         entity_types: Option<&EntityTypes>,
     ) -> Result<(), Undecidable> {
         if let Some(entity_id) = entity_id {
-            let item: StoredItems<'a> = vec![ExpandedItem::text(entity_id.as_str())];
+            let item: [ExpandedItem<'a, Stored>; 1] = [ExpandedItem::text(entity_id.as_str())];
             self.compact_property(result, Property::Reserved(ReservedMember::EntityIdSealed), &item)?;
         }
         if let Some(entity_types) = entity_types {
@@ -144,7 +141,7 @@ impl Walk<'_> {
             self.compact_seals(result, Some(proof.seals().entity_id()), Some(proof.seals().entity_types()))?;
         }
         if let Some(unit_code) = value.unit_code() {
-            let item: StoredItems<'a> = vec![ExpandedItem::text(unit_code.as_str())];
+            let item: [ExpandedItem<'a, Stored>; 1] = [ExpandedItem::text(unit_code.as_str())];
             self.compact_property(result, Property::Reserved(ReservedMember::UnitCode), &item)?;
         }
         let value_type = value
