@@ -1,6 +1,7 @@
 //! The `scopeQ` query parameter value (clause 4.19).
 
 use crate::scope::{parser, scope_pattern::ScopePattern, scope_query_error::ScopeQueryError};
+use andromeda_ngsi_ld_lexicon::parsed_text::ParsedText;
 use serde::{Deserialize, Serialize};
 use std::{
     fmt::{self, Write},
@@ -27,7 +28,7 @@ const REQUIREMENT_SEPARATOR: char = ';';
 /// The wire form is the clause 4.19 expression, so a Subscription or Snapshot
 /// query that stores one gives back an equivalent expression.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 pub struct ScopeQuery {
     /// The alternatives in disjunctive normal form; at least one, each a
     /// non-empty conjunction of patterns. A pattern of the one segment `#`
@@ -64,15 +65,7 @@ impl FromStr for ScopeQuery {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not allocate;
-// this adapter exists only because `#[serde(try_from = "String")]` requires it.
-impl TryFrom<String> for ScopeQuery {
-    type Error = ScopeQueryError;
-
-    fn try_from(raw: String) -> Result<ScopeQuery, ScopeQueryError> {
-        raw.parse()
-    }
-}
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(ScopeQuery);
 
 // The rendering walks two levels of variable-length list and re-inserts both
 // separators, which `derive_more::Display`'s format string cannot express.

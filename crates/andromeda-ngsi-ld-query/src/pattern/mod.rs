@@ -25,6 +25,7 @@ use crate::pattern::{
     posix_dialect::check_posix_dialect,
     subject_start::SubjectStart,
 };
+use andromeda_ngsi_ld_lexicon::parsed_text::ParsedText;
 use derive_more::Display;
 use derive_where::derive_where;
 use regex::{Regex, RegexBuilder};
@@ -37,7 +38,7 @@ use std::str::FromStr;
 /// Equality and order are over the source text, not the compiled automaton: two patterns are the same exactly when the client wrote the same thing. The wire form is the pattern as written, so a resource that stores one (an `EntitySelector.idPattern`, clause 5.2.33, or a Snapshot entity selector, clause 5.2.23) gives back exactly what the client sent.
 #[derive(Debug, Clone, Display, Serialize, Deserialize)]
 #[derive_where(PartialEq, Eq, PartialOrd, Ord)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 #[display("{source}")]
 pub struct Pattern {
     /// The pattern as the client wrote it.
@@ -113,14 +114,7 @@ impl FromStr for Pattern {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not allocate; `#[serde(try_from = "String")]` requires this.
-impl TryFrom<String> for Pattern {
-    type Error = PatternError;
-
-    fn try_from(raw: String) -> Result<Pattern, PatternError> {
-        raw.parse::<Pattern>()
-    }
-}
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(Pattern);
 
 // `#[serde(into = "String")]` demands an `Into<String>`.
 impl From<Pattern> for String {

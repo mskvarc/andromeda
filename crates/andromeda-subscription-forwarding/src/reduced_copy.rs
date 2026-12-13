@@ -306,7 +306,7 @@ mod tests {
     use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription::Subscription, subscription_request::SubscriptionRequest};
     use andromeda_ngsi_ld_query::{
         filter::{Filter, expansion::expand_filter, json_key_attributes::JsonKeyAttributes},
-        name_stage::{Expanded, Written},
+        name_stage::Written,
     };
     use andromeda_subscription::{deleted_members::DeletedMembers, error::SubscriptionError};
     use futures::executor::block_on;
@@ -436,7 +436,7 @@ mod tests {
     /// The stored subscription of [`subscription`] whose `q` is `text`, read as the expanded filter it stores.
     fn subscription_with_q(text: &str) -> Subscription {
         let mut stored = subscription();
-        stored.filters.q = Some(Filter::<Expanded>::try_from(text.to_owned()).expect("an expanded filter"));
+        stored.filters.q = Some(text.parse::<Filter<Written>>().expect("a filter").into_expanded().expect("an expanded filter"));
         stored
     }
 
@@ -494,7 +494,8 @@ mod tests {
     #[test]
     fn the_forwarded_csf_is_spelled_in_the_forwarding_context() {
         let mut stored = subscription();
-        stored.filters.csf = Some(Filter::<Expanded>::try_from(r#""https://schema.example/tier"=="gold""#.to_owned()).expect("an expanded filter"));
+        stored.filters.csf =
+            Some(r#""https://schema.example/tier"=="gold""#.parse::<Filter<Written>>().expect("a filter").into_expanded().expect("an expanded filter"));
         let registration = registration(&json!([{"entities": [{"type": VEHICLE}]}]));
 
         let copy = reduced_in(

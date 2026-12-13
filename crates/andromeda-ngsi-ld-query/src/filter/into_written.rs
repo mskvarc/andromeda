@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn an_expanded_filter_reads_as_the_written_filter_of_the_same_text() {
         let text = "\"https://example.com/speed\">10;\"https://example.com/r\"{\"https://example.com/Lot\":\"https://example.com/name\"}==\"x\"";
-        let expanded = Filter::<Expanded>::try_from(text.to_owned()).expect("an expanded filter");
+        let expanded = sonic_rs::from_str::<Filter<Expanded>>(&sonic_rs::to_string(text).expect("a string is written")).expect("an expanded filter");
         let written = expanded.clone().into_written().expect("every name is within the bound");
         pretty_assertions::assert_eq!(written.to_string(), expanded.to_string());
         pretty_assertions::assert_eq!(written, text.parse::<Filter<Written>>().expect("parses as written"));

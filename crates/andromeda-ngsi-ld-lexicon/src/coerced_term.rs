@@ -1,6 +1,6 @@
 //! A string the supplied `@context` coerces to a URI.
 
-use crate::identifier_length::IdentifierTooLong;
+use crate::{identifier_length::IdentifierTooLong, parsed_text::ParsedText};
 use compact_str::CompactString;
 use derive_more::{AsRef, Deref, Display, Into};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,7 @@ pub enum CoercedTermError {
 /// never be a JSON-LD term or an IRI: an empty value, one holding whitespace,
 /// and one past the identifier length bound.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Display, AsRef, Deref, Into)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 #[as_ref(str, CompactString)]
 #[display("{_0}")]
 #[into(String)]
@@ -67,15 +67,7 @@ impl FromStr for CoercedTerm {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not allocate; this
-// adapter exists only because `#[serde(try_from = "String")]` requires it.
-impl TryFrom<String> for CoercedTerm {
-    type Error = CoercedTermError;
-
-    fn try_from(value: String) -> Result<CoercedTerm, CoercedTermError> {
-        value.parse()
-    }
-}
+crate::impl_try_from_parsed_text!(CoercedTerm);
 
 #[cfg(test)]
 mod tests {

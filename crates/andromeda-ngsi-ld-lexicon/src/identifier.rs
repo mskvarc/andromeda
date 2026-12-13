@@ -2,6 +2,7 @@
 
 use crate::{
     identifier_length::IdentifierTooLong,
+    parsed_text::ParsedText,
     uri::{Uri, UriParseError},
 };
 use andromeda_configuration::schema::source_identifier::SourceIdentifier;
@@ -34,7 +35,7 @@ use urn_rs::Urn;
 #[derive(AsRef, Clone, Debug, Deref, Deserialize, Display, Eq, Hash, Into, PartialEq, Serialize)]
 #[as_ref(forward)]
 #[into(String, Uri)]
-#[serde(try_from = "String", into = "Uri")]
+#[serde(try_from = "ParsedText<Self>", into = "Uri")]
 #[display("{_0}")]
 pub struct Identifier(Uri);
 
@@ -143,15 +144,7 @@ impl TryFrom<&SourceIdentifier> for Identifier {
     }
 }
 
-// Parsing lives in `FromStr`; this adapter exists only because
-// `#[serde(try_from = "String")]` requires an owned-string conversion.
-impl TryFrom<String> for Identifier {
-    type Error = IdentifierParseError;
-
-    fn try_from(raw: String) -> Result<Identifier, IdentifierParseError> {
-        raw.parse()
-    }
-}
+crate::impl_try_from_parsed_text!(Identifier);
 
 #[cfg(test)]
 mod tests {

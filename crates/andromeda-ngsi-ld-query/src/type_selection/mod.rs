@@ -23,7 +23,7 @@ use crate::{
     term_expander::TermExpansionError,
     type_selection::{type_alternatives::TypeAlternatives, type_selection_error::TypeSelectionError},
 };
-use andromeda_ngsi_ld_lexicon::{entity_type_iri::EntityTypeIri, entity_type_name::EntityTypeName};
+use andromeda_ngsi_ld_lexicon::{entity_type_iri::EntityTypeIri, entity_type_name::EntityTypeName, parsed_text::ParsedText};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt::{self, Display, Formatter},
@@ -46,11 +46,11 @@ use std::{
 /// IRIs.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(
-    try_from = "String",
+    try_from = "ParsedText<TypeSelection<Written>>",
     into = "String",
     bound(
         serialize = "S: NameStage",
-        deserialize = "S: NameStage, TypeSelection<S>: TryFrom<String>, <TypeSelection<S> as TryFrom<String>>::Error: Display"
+        deserialize = "S: NameStage, TypeSelection<S>: TryFrom<ParsedText<TypeSelection<Written>>>, <TypeSelection<S> as TryFrom<ParsedText<TypeSelection<Written>>>>::Error: Display"
     )
 )]
 pub enum TypeSelection<S: NameStage> {
@@ -217,15 +217,7 @@ impl FromStr for TypeSelection<Written> {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not allocate; this
-// adapter exists only because `#[serde(try_from = "String")]` requires it.
-impl TryFrom<String> for TypeSelection<Written> {
-    type Error = TypeSelectionError;
-
-    fn try_from(raw: String) -> Result<TypeSelection<Written>, TypeSelectionError> {
-        raw.parse()
-    }
-}
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(TypeSelection<Written>);
 
 // Hand-written: the text of an expanded selection is parsed as the written
 // stage and then checked, which no derive expresses.
@@ -239,11 +231,11 @@ impl FromStr for TypeSelection<Expanded> {
 
 // Hand-written: the text of an expanded selection is parsed as the written
 // stage and then checked, which no derive expresses.
-impl TryFrom<String> for TypeSelection<Expanded> {
+impl TryFrom<ParsedText<TypeSelection<Written>>> for TypeSelection<Expanded> {
     type Error = QueryError;
 
-    fn try_from(raw: String) -> Result<TypeSelection<Expanded>, QueryError> {
-        Ok(TypeSelection::<Written>::try_from(raw)?.into_expanded()?)
+    fn try_from(parsed: ParsedText<TypeSelection<Written>>) -> Result<TypeSelection<Expanded>, QueryError> {
+        Ok(parsed.into_result()?.into_expanded()?)
     }
 }
 

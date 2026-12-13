@@ -11,14 +11,15 @@
 //! scheme: the rule binds what a request writes, and every stored registration
 //! loads whatever its endpoint.
 
-use andromeda_ngsi_ld_lexicon::dereferenceable_uri::DereferenceableUri;
+use andromeda_ngsi_ld_lexicon::{dereferenceable_uri::DereferenceableUri, parsed_text::ParsedText};
 use derive_more::Into;
 use serde::Deserialize;
+use std::str::FromStr;
 use thiserror::Error;
 
 /// A registration `endpoint` that is an absolute `http` or `https` URI.
 #[derive(Debug, Deserialize, Into)]
-#[serde(try_from = "String")]
+#[serde(try_from = "ParsedText<Self>")]
 pub(crate) struct ContextSourceEndpoint(DereferenceableUri);
 
 /// An `endpoint` that is no NGSI-LD API root.
@@ -35,12 +36,12 @@ pub(crate) enum NotAnApiRoot {
     OtherScheme(DereferenceableUri),
 }
 
-// Validating conversion: the URI grammar and the scheme decide, which no
-// derive checks.
-impl TryFrom<String> for ContextSourceEndpoint {
-    type Error = NotAnApiRoot;
+// Validating parser: the URI grammar and the scheme decide, which no derive
+// checks.
+impl FromStr for ContextSourceEndpoint {
+    type Err = NotAnApiRoot;
 
-    fn try_from(written: String) -> Result<ContextSourceEndpoint, NotAnApiRoot> {
+    fn from_str(written: &str) -> Result<ContextSourceEndpoint, NotAnApiRoot> {
         let endpoint = written.parse::<DereferenceableUri>().map_err(|_not_a_uri| NotAnApiRoot::NotAnAbsoluteUri)?;
         match endpoint.url().scheme() {
             "http" | "https" => Ok(ContextSourceEndpoint(endpoint)),
@@ -49,6 +50,8 @@ impl TryFrom<String> for ContextSourceEndpoint {
     }
 }
 
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(ContextSourceEndpoint);
+
 #[cfg(test)]
 mod tests {
     use crate::context_source_endpoint::{ContextSourceEndpoint, NotAnApiRoot};
@@ -56,7 +59,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     fn endpoint(written: &str) -> Result<ContextSourceEndpoint, NotAnApiRoot> {
-        ContextSourceEndpoint::try_from(written.to_owned())
+        written.parse()
     }
 
     /// The written spelling survives, as Table 5.2.9-1 has the broker serve

@@ -23,12 +23,13 @@ use std::num::NonZeroUsize;
 const TYPES: usize = 2;
 
 /// Allocations reading the request body whose `type` is an array of 2 and of
-/// 4 names.
-const REQUEST_BODY_TYPE_ARRAY_ALLOCATIONS: [u64; 2] = [15, 17];
+/// 4 names: the same for either, each name read where the reader lends it and
+/// short enough to be held inline.
+const REQUEST_BODY_TYPE_ARRAY_ALLOCATIONS: [u64; 2] = [12, 12];
 
 /// Allocations reading the Context Source's Entity whose `type` is an array of
-/// 2 and of 4 names.
-const CONTEXT_SOURCE_TYPE_ARRAY_ALLOCATIONS: [u64; 2] = [13, 15];
+/// 2 and of 4 names: the same for either, as for the request body.
+const CONTEXT_SOURCE_TYPE_ARRAY_ALLOCATIONS: [u64; 2] = [10, 10];
 
 /// An Entity of one Property whose `type` is an array of `types` names.
 fn entity_text(types: usize) -> String {

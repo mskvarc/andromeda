@@ -1,7 +1,9 @@
 //! Whether a query reports the total number of its matches (clause 6.3.13).
 
 use crate::query_flag::{NotAFlag, parse_flag};
+use andromeda_ngsi_ld_lexicon::parsed_text::ParsedText;
 use serde::Deserialize;
+use std::str::FromStr;
 
 /// Whether a query reports the total number of matches (clause 6.3.13).
 ///
@@ -12,7 +14,7 @@ use serde::Deserialize;
 /// It is read from the Boolean `count` URL parameter of Table 6.3.13-1, and an
 /// absent parameter asks for no count.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
-#[serde(try_from = "String")]
+#[serde(try_from = "ParsedText<Self>")]
 pub enum CountPolicy {
     /// Build and run the count statement, and emit `NGSILD-Results-Count`.
     Emit,
@@ -29,14 +31,16 @@ impl From<bool> for CountPolicy {
     }
 }
 
-// Validating conversion: the query-string word decides, which no derive reads.
-impl TryFrom<String> for CountPolicy {
-    type Error = NotAFlag;
+// Validating parser: the query-string word decides, which no derive reads.
+impl FromStr for CountPolicy {
+    type Err = NotAFlag;
 
-    fn try_from(written: String) -> Result<CountPolicy, NotAFlag> {
-        parse_flag(&written).map(CountPolicy::from)
+    fn from_str(written: &str) -> Result<CountPolicy, NotAFlag> {
+        parse_flag(written).map(CountPolicy::from)
     }
 }
+
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(CountPolicy);
 
 #[cfg(test)]
 mod tests {

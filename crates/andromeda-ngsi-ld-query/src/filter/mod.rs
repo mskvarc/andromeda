@@ -65,9 +65,10 @@ pub mod value_path;
 pub mod written_members;
 
 use crate::{
-    filter::{filter_error::FilterError, query_term::QueryTerm, target_language::LanguageSelector, value_path::ValuePath},
+    filter::{query_term::QueryTerm, target_language::LanguageSelector, value_path::ValuePath},
     name_stage::{NameStage, Written},
 };
+use andromeda_ngsi_ld_lexicon::parsed_text::ParsedText;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 
@@ -85,11 +86,11 @@ use std::fmt::Display;
 /// the request `@context` makes and what an execution reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
-    try_from = "String",
+    try_from = "ParsedText<Filter<Written>>",
     into = "String",
     bound(
         serialize = "S: NameStage",
-        deserialize = "S: NameStage, Filter<S>: TryFrom<String>, <Filter<S> as TryFrom<String>>::Error: Display"
+        deserialize = "S: NameStage, Filter<S>: TryFrom<ParsedText<Filter<Written>>>, <Filter<S> as TryFrom<ParsedText<Filter<Written>>>>::Error: Display"
     )
 )]
 pub enum Filter<S: NameStage> {
@@ -166,15 +167,7 @@ impl<S: NameStage> Filter<S> {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not allocate; this
-// adapter exists only because `#[serde(try_from = "String")]` requires it.
-impl TryFrom<String> for Filter<Written> {
-    type Error = FilterError;
-
-    fn try_from(raw: String) -> Result<Filter<Written>, FilterError> {
-        raw.parse()
-    }
-}
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(Filter<Written>);
 
 // The wire form is produced by `Display`; this exists only because
 // `#[serde(into = "String")]` demands an `Into<String>` and cannot use it.

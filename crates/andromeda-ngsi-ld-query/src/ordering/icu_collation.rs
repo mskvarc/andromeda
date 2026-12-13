@@ -1,6 +1,7 @@
 //! ICU collation identifiers for `orderBy` string sorting (clause 4.23).
 
 use crate::ordering::unicode_collation_keyword::{CollationKeyword, UnregisteredKeyword, unregistered_collation_keyword};
+use andromeda_ngsi_ld_lexicon::parsed_text::ParsedText;
 use derive_more::Display;
 use langtag::{InvalidLangTag, LangTagBuf};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,7 @@ use thiserror::Error;
 /// Holds the parsed BCP 47 tag, optionally carrying Unicode collation settings in a `-u-` extension (RFC 6067), so the tag is not re-derived wherever the identifier is used.
 #[derive(Debug, Clone, Display, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[display("{}", _0.as_str())]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "ParsedText<Self>", into = "String")]
 pub struct IcuCollation(LangTagBuf);
 
 impl IcuCollation {
@@ -56,13 +57,7 @@ impl FromStr for IcuCollation {
     }
 }
 
-impl TryFrom<String> for IcuCollation {
-    type Error = IcuCollationError;
-
-    fn try_from(value: String) -> Result<IcuCollation, IcuCollationError> {
-        value.parse()
-    }
-}
+andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(IcuCollation);
 
 impl From<IcuCollation> for String {
     fn from(value: IcuCollation) -> String {

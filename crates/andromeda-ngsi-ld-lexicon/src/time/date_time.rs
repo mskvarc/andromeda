@@ -19,10 +19,13 @@
 //! broker computes can, and is refused with [`NgsiLdDateTimeError::OutOfRange`]
 //! rather than clamped.
 
-use crate::time::{
-    lexical::{self, DateComponents, LexicalError, TimeComponents},
-    rendering::instant_text,
-    resolution::to_microsecond,
+use crate::{
+    parsed_text::ParsedText,
+    time::{
+        lexical::{self, DateComponents, LexicalError, TimeComponents},
+        rendering::instant_text,
+        resolution::to_microsecond,
+    },
 };
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use derive_more::{AsRef, Deref, Display};
@@ -57,7 +60,7 @@ pub enum NgsiLdDateTimeError {
 /// ([`instant_text`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, AsRef, Deref, Display, Deserialize)]
 #[display("{}", instant_text(*_0))]
-#[serde(try_from = "String")]
+#[serde(try_from = "ParsedText<Self>")]
 pub struct NgsiLdDateTime(DateTime<Utc>);
 
 impl NgsiLdDateTime {
@@ -111,15 +114,7 @@ impl FromStr for NgsiLdDateTime {
     }
 }
 
-// Parsing lives in `FromStr` so borrowed call sites do not allocate; this
-// adapter is what `#[serde(try_from = "String")]` requires.
-impl TryFrom<String> for NgsiLdDateTime {
-    type Error = NgsiLdDateTimeError;
-
-    fn try_from(text: String) -> Result<NgsiLdDateTime, NgsiLdDateTimeError> {
-        text.parse()
-    }
-}
+crate::impl_try_from_parsed_text!(NgsiLdDateTime);
 
 /// The earliest instant PostgreSQL `TIMESTAMPTZ` stores.
 fn storable_floor() -> Option<DateTime<Utc>> {
@@ -134,6 +129,10 @@ mod tests {
         lexical::LexicalError,
     };
     use chrono::{DateTime, NaiveDate, NaiveTime, TimeDelta, Timelike, Utc};
+    use serde::{
+        Deserialize,
+        de::value::{Error as ValueError, StringDeserializer},
+    };
 
     /// Midnight UTC on a calendar date the clause 4.6.3 form cannot spell.
     fn utc_at(year: i32, month: u32, day: u32) -> DateTime<Utc> {
@@ -235,8 +234,8 @@ mod tests {
     }
 
     #[test]
-    fn an_owned_string_parses_through_the_try_from_adapter() {
-        let parsed = NgsiLdDateTime::try_from("2026-07-25T10:00:00Z".to_owned()).expect("an owned timestamp");
+    fn an_owned_string_deserializes_under_the_same_rules() {
+        let parsed = NgsiLdDateTime::deserialize(StringDeserializer::<ValueError>::new("2026-07-25T10:00:00Z".to_owned())).expect("an owned timestamp");
         pretty_assertions::assert_eq!(parsed.to_string(), "2026-07-25T10:00:00Z");
     }
 

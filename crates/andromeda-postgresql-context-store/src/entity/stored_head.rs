@@ -113,7 +113,7 @@ impl HeadColumns {
             .verbatim_scope_paths()?
             .into_iter()
             .flatten()
-            .map(ScopePath::try_from)
+            .map(|path| path.parse::<ScopePath>())
             .collect::<Result<Vec<_>, _>>()
             .map_err(StoredEntityError::Scope)?;
         Ok(HeadColumns {
