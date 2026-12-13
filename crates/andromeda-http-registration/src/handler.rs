@@ -209,6 +209,7 @@ pub(crate) async fn delete(
 #[cfg(test)]
 mod tests {
     use andromeda_http_extraction::{
+        admitted_payload::AdmittedPayload,
         jsonld::JsonLd,
         request_decode_bounds::{RequestDecodeBounds, read_within},
         undecodable_body::UndecodableBody,
@@ -225,7 +226,7 @@ mod tests {
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use andromeda_registration::registration_body::RegistrationBody;
     use axum::{
-        body::Body,
+        body::{Body, Bytes},
         extract::FromRequest,
         http::{
             Request,
@@ -269,7 +270,8 @@ mod tests {
         let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
         let admitted = admit_user_context(&engine, context).await.expect("the context is admitted");
         let reading = admitted.terms().reading();
-        let Err(source) = read_within::<RegistrationBody>(None, body.as_bytes(), reading) else {
+        let payload = AdmittedPayload::admit(Bytes::from(body.clone())).expect("an admitted body");
+        let Err(source) = read_within::<RegistrationBody>(None, &payload, reading) else {
             panic!("the registration was decoded");
         };
         let refusal = UndecodableBody::of_text::<RegistrationBody>(body.as_bytes(), reading, None, source);
@@ -293,7 +295,8 @@ mod tests {
         );
         for decode_bounds in [None, Some(bounds)] {
             let reading = ContextReading::keyword_spellings();
-            let Err(source) = read_within::<RegistrationBody>(decode_bounds, body.as_bytes(), reading) else {
+            let payload = AdmittedPayload::admit(Bytes::from(body.to_owned())).expect("an admitted body");
+            let Err(source) = read_within::<RegistrationBody>(decode_bounds, &payload, reading) else {
                 panic!("the registration was decoded");
             };
             let refusal = UndecodableBody::of_text::<RegistrationBody>(body.as_bytes(), reading, decode_bounds, source);

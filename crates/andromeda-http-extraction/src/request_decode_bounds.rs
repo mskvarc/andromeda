@@ -1,7 +1,8 @@
 //! How much of a request payload is recorded before the rest is skipped.
 
+use crate::admitted_payload::AdmittedPayload;
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
-use andromeda_ngsi_ld_model::request_body::{DecodeBounds, RequestBody, read_within_bounds};
+use andromeda_ngsi_ld_model::request_body::{DecodeBounds, RequestBody, read_piece_within_bounds};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 
@@ -38,16 +39,18 @@ impl RequestDecodeBounds {
     }
 }
 
-/// Read the body `text` as a `T` through `reading`, within `bounds` as `T`
-/// declares when the stack published them, whole otherwise.
+/// Read the admitted body `text` as a `T` through `reading`, within `bounds`
+/// as `T` declares when the stack published them, whole otherwise. The text
+/// is read as the one JSON value its admission found it to be.
 ///
 /// # Errors
 ///
 /// Returns the reader's failure, positioned in the text.
-pub fn read_within<T: RequestBody>(bounds: Option<RequestDecodeBounds>, text: &[u8], reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
+pub fn read_within<T: RequestBody>(bounds: Option<RequestDecodeBounds>, text: &AdmittedPayload, reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
+    let piece = text.piece()?;
     match bounds {
-        Some(bounds) => read_within_bounds(text, reading, bounds.bounds()),
-        None => T::from_request_text(text, reading),
+        Some(bounds) => read_piece_within_bounds(piece, reading, bounds.bounds()),
+        None => T::from_request_piece(piece, reading),
     }
 }
 

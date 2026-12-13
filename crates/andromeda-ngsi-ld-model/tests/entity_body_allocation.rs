@@ -12,11 +12,12 @@
     clippy::expect_used,
     reason = "clippy reaches only `#[test]` functions in a member crate's integration test, and these helpers fail the test by panicking"
 )]
+use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_model::{
     attribute::instance::AttributeValue,
     entity::Entity,
-    request_body::{DecodeBounds, read_within_bounds},
+    request_body::{DecodeBounds, read_piece_within_bounds, read_within_bounds},
     request_body_fixture::{BodyContext, OrdinateSpelling, entity_body, json_property_body, polygon_body, user_context_terms},
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
@@ -54,6 +55,12 @@ const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [23, 24];
 /// Allocations reading the Entity body of 50 and of 100 multi-attributes of
 /// two instances each.
 const MULTI_ATTRIBUTE_BODY_ALLOCATIONS: [u64; 2] = [775, 1_529];
+
+/// Allocations reading the Entity body of 50 and of 100 attributes under the
+/// Core @context from the one JSON value its admission found: one fewer than
+/// reading it from text nothing checked, whose check keeps the containers it
+/// is inside on the heap.
+const ADMITTED_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [424, 828];
 
 /// The decode bounds of the default request limits: 1,000,000 geometry
 /// positions and 1,000,000 entity values.
@@ -134,17 +141,34 @@ fn reading_a_json_property_body_makes_the_pinned_allocations() {
 #[test]
 fn reading_an_entity_body_of_multi_attributes_makes_the_pinned_allocations() {
     let counts = [ATTRIBUTES, 2 * ATTRIBUTES].map(|attributes| {
-        let members: String = (0..attributes)
+        let members = (0..attributes)
             .map(|attribute| {
                 format!(
                     r#","speed{attribute}":[{{"type":"Property","value":{attribute},"datasetId":"urn:ngsi-ld:Dataset:a"}},{{"type":"Property","value":1.5,"datasetId":"urn:ngsi-ld:Dataset:b"}}]"#
                 )
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .concat();
         let text = format!(r#"{{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"{members}}}"#);
         let (entity, allocations) = counted_read(&text, ContextTerms::keyword_spellings());
         assert_eq!(entity.attrs.len(), attributes);
         allocations
     });
     assert_eq!(counts, MULTI_ATTRIBUTE_BODY_ALLOCATIONS);
+}
+
+#[test]
+fn reading_an_admitted_entity_body_from_its_piece_makes_the_pinned_allocations() {
+    let counts = [ATTRIBUTES, 2 * ATTRIBUTES].map(|attributes| {
+        let text = entity_body(attributes, BodyContext::Core).expect("the body is written");
+        let terms = ContextTerms::keyword_spellings();
+        let read = || read_piece_within_bounds::<Entity<AttributeValue>>(JsonPiece::new(&text), terms.reading(), default_bounds()).expect("the body reads");
+        let checked = read_within_bounds::<Entity<AttributeValue>>(text.as_bytes(), terms.reading(), default_bounds()).expect("the body reads");
+        assert_eq!(format!("{:?}", read()), format!("{checked:?}"));
+        let mut entity = None;
+        let measured = allocation_counter::measure(|| entity = Some(read()));
+        assert_eq!(entity.map(|entity| entity.attrs.len()), Some(attributes));
+        measured.count_total
+    });
+    assert_eq!(counts, ADMITTED_ENTITY_BODY_ALLOCATIONS);
 }

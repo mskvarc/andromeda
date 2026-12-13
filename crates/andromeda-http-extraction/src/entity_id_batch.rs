@@ -77,7 +77,7 @@ where
                 // An array of strings names no term a context could alias, so the
                 // items are read as written.
                 let batch = SubmittedBody::new(text, uri, blocking_decode, decode_bounds, HeldMembers::AsWritten, |text, _aliases, uri| {
-                    entity_id_batch(text).map_err(|refusal| refusal.into_problem(uri.clone()))
+                    entity_id_batch(text.bytes()).map_err(|refusal| refusal.into_problem(uri.clone()))
                 });
                 Ok(JsonLdEntityIds { batch, context })
             },

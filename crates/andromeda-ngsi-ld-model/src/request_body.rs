@@ -26,9 +26,9 @@ use crate::{
     snapshot_input::SnapshotInput,
     snapshot_patch::SnapshotPatch,
 };
-use andromeda_json_literal::piece::JsonString;
+use andromeda_json_literal::piece::{JsonPiece, JsonString};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
-use andromeda_ngsi_ld_number::json_value::{json_text::json_text, value_census::JsonValueLimit};
+use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::{
     aliased_deserializer::AliasedDeserializer,
     compact_node::{CompactNode, context_reading::ContextReading, produced_node::ProducedNode},
@@ -102,7 +102,7 @@ pub enum Bounding<T> {
     /// entity, each member that grows without bound no further than the
     /// bounds' entity values (clause 6.3.2), so refusing an oversized body
     /// costs what the bounds cost whatever its size.
-    Within(fn(&[u8], ContextReading<'_>, DecodeBounds) -> Result<T, sonic_rs::Error>),
+    Within(fn(JsonPiece<'_>, ContextReading<'_>, DecodeBounds) -> Result<T, sonic_rs::Error>),
 }
 
 /// How the decoding of a request body type takes a member written under a
@@ -128,37 +128,63 @@ pub trait RequestBody: DeserializeOwned {
     /// redefines a core term.
     const HELD_MEMBERS: HeldMembers;
 
-    /// Decode the resource from the JSON text of a request body, skipping its
-    /// top-level `@context` member, each member read under the core term
-    /// `reading` says it stands for and without the container of its term.
+    /// Decode the resource from `piece`, the one JSON value of a request body
+    /// already read as one, skipping its top-level `@context` member, each
+    /// member read under the core term `reading` says it stands for and
+    /// without the container of its term.
     ///
     /// The result is the one the type's own decoding gives for the body with
     /// that member removed, its core terms spelled as such and its containers
-    /// undone, read as the JSON reader reads it in one pass.
+    /// undone, read as the JSON reader reads it in one pass. A type decodes a
+    /// body here alone: [`RequestBody::from_request_text`] reads the text into
+    /// a piece and hands it over.
     ///
     /// # Errors
     ///
     /// Returns the reader's failure, positioned in the text.
+    fn from_request_piece(piece: JsonPiece<'_>, reading: ContextReading<'_>) -> Result<Self, sonic_rs::Error> {
+        read_context_free(piece.text(), reading, None, DeserializedFromMembers::<Self>(PhantomData))
+    }
+
+    /// Decode the resource from the JSON text of a request body that nothing
+    /// has read yet, as [`RequestBody::from_request_piece`] decodes the one
+    /// JSON value the text holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reader's failure for bytes that are no UTF-8 or no single
+    /// JSON value, and the failure of [`RequestBody::from_request_piece`].
     fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<Self, sonic_rs::Error> {
-        read_context_free(text, reading, None, DeserializedFromMembers::<Self>(PhantomData))
+        Self::from_request_piece(JsonPiece::read(text)?, reading)
     }
 }
 
-/// Decode a `T` from the JSON text of a request body as
-/// [`RequestBody::from_request_text`] does, within `bounds` as
+/// Decode a `T` from the JSON text of a request body that nothing has read
+/// yet, as [`read_piece_within_bounds`] decodes the one JSON value it holds.
+///
+/// # Errors
+///
+/// Returns the reader's failure for bytes that are no UTF-8 or no single JSON
+/// value, and the failure of [`read_piece_within_bounds`].
+pub fn read_within_bounds<T: RequestBody>(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
+    read_piece_within_bounds(JsonPiece::read(text)?, reading, bounds)
+}
+
+/// Decode a `T` from `piece`, the one JSON value of a request body, as
+/// [`RequestBody::from_request_piece`] does, within `bounds` as
 /// [`RequestBody::BOUNDING`] declares for `T`.
 ///
 /// # Errors
 ///
 /// Returns the reader's failure, positioned in the text.
-pub fn read_within_bounds<T: RequestBody>(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
+pub fn read_piece_within_bounds<T: RequestBody>(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
     match T::BOUNDING {
-        Bounding::Within(read) => read(text, reading, bounds),
-        Bounding::NothingToBound => T::from_request_text(text, reading),
+        Bounding::Within(read) => read(piece, reading, bounds),
+        Bounding::NothingToBound => T::from_request_piece(piece, reading),
     }
 }
 
-/// Decode a `T` as [`RequestBody::from_request_text`] decodes it by default,
+/// Decode a `T` as [`RequestBody::from_request_piece`] decodes it by default,
 /// through the type's own decoding, each geometry whose reader asks the body's
 /// reading for its position limit recorded no further than a geometry of the
 /// bounds' positions can hold (clause 6.3.2).
@@ -166,8 +192,13 @@ pub fn read_within_bounds<T: RequestBody>(text: &[u8], reading: ContextReading<'
 /// # Errors
 ///
 /// Returns the reader's failure, positioned in the text.
-pub fn read_members_within<T: DeserializeOwned>(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
-    read_context_free(text, reading, Some(bounds.geometry_positions()), DeserializedFromMembers::<T>(PhantomData))
+pub fn read_members_within<T: DeserializeOwned>(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
+    read_context_free(
+        piece.text(),
+        reading,
+        Some(bounds.geometry_positions()),
+        DeserializedFromMembers::<T>(PhantomData),
+    )
 }
 
 impl RequestBody for Query {
@@ -201,16 +232,16 @@ impl<M: MemberReading> RequestBody for Entity<M> {
     /// the entity holding it is expanded by the processor whole.
     const HELD_MEMBERS: HeldMembers = HeldMembers::AsWritten;
 
-    /// Decode an Entity from the JSON text of a request body, read in place
-    /// as a Context Producer wrote it.
+    /// Decode an Entity from the one JSON value of a request body, read in
+    /// place as a Context Producer wrote it.
     ///
     /// Each member is read from the slice of text it is, a `GeoProperty`'s
     /// geometry without any JSON tree, and every value the entity holds as
     /// JSON is admitted with its numbers in their canonical spelling. The
     /// members a producer may not supply are left out once their names are
     /// read as core terms, so no alias reaches a system member.
-    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<Entity<M>, sonic_rs::Error> {
-        read_request_node(text, reading)
+    fn from_request_piece(piece: JsonPiece<'_>, reading: ContextReading<'_>) -> Result<Entity<M>, sonic_rs::Error> {
+        read_request_node(piece, reading)
     }
 }
 
@@ -228,10 +259,10 @@ impl<M: MemberReading> RequestBody for EntityPatch<M> {
     /// an [`Entity`]'s is.
     const HELD_MEMBERS: HeldMembers = HeldMembers::AsWritten;
 
-    /// Decode a partial Entity from the JSON text of a request body, as
+    /// Decode a partial Entity from the one JSON value of a request body, as
     /// [`Entity`] is decoded.
-    fn from_request_text(text: &[u8], reading: ContextReading<'_>) -> Result<EntityPatch<M>, sonic_rs::Error> {
-        read_request_node(text, reading)
+    fn from_request_piece(piece: JsonPiece<'_>, reading: ContextReading<'_>) -> Result<EntityPatch<M>, sonic_rs::Error> {
+        read_request_node(piece, reading)
     }
 }
 
@@ -256,7 +287,7 @@ fn refused(error: NodeReadError) -> sonic_rs::Error {
 ///
 /// Returns the reader's failure, trailing content included.
 fn read_context_free<'de, V: Visitor<'de>>(
-    text: &'de [u8],
+    text: &'de str,
     reading: ContextReading<'_>,
     positions: Option<GeometryPositionLimit>,
     visitor: V,
@@ -271,10 +302,9 @@ fn read_context_free<'de, V: Visitor<'de>>(
 ///
 /// # Errors
 ///
-/// Returns the reader's failure for bytes that are no UTF-8, the failure of
-/// `read`, and the reader's for trailing content.
-fn read_whole<'de, T>(text: &'de [u8], read: impl FnOnce(&mut JsonReader<JsonText<'de>>) -> Result<T, sonic_rs::Error>) -> Result<T, sonic_rs::Error> {
-    let mut reader = JsonReader::from_str(json_text(text)?);
+/// Returns the failure of `read`, and the reader's for trailing content.
+fn read_whole<'de, T>(text: &'de str, read: impl FnOnce(&mut JsonReader<JsonText<'de>>) -> Result<T, sonic_rs::Error>) -> Result<T, sonic_rs::Error> {
+    let mut reader = JsonReader::from_str(text);
     let value = read(&mut reader)?;
     reader.end()?;
     Ok(value)

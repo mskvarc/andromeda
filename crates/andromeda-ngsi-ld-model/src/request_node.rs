@@ -23,15 +23,13 @@ pub(crate) trait NodeRead: Sized {
     fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<Self, sonic_rs::Error>;
 }
 
-/// Read a `T` from the JSON text of a request body, in place, through
-/// `reading`.
+/// Read a `T` from `piece`, the one JSON value of a request body, in place,
+/// through `reading`.
 ///
 /// # Errors
 ///
-/// Returns the reader's failure for text that is no JSON value, and the
-/// failure of [`NodeRead::read_node`] otherwise.
-pub(crate) fn read_request_node<T: NodeRead>(text: &[u8], reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
-    let piece = JsonPiece::read(text)?;
+/// Returns the failure of [`NodeRead::read_node`].
+pub(crate) fn read_request_node<T: NodeRead>(piece: JsonPiece<'_>, reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
     T::read_node(reading.read(piece))
 }
 
@@ -41,8 +39,7 @@ pub(crate) fn read_request_node<T: NodeRead>(text: &[u8], reading: ContextReadin
 /// # Errors
 ///
 /// As [`read_request_node`].
-pub(crate) fn read_bounded_request_node<T: NodeRead>(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
-    let piece = JsonPiece::read(text)?;
+pub(crate) fn read_bounded_request_node<T: NodeRead>(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
     let values = ValueBudget::new(bounds.entity_values());
     T::read_node(reading.read(BoundedPiece::new(piece, bounds.geometry_positions(), &values)))
 }

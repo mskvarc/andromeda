@@ -82,6 +82,14 @@ impl WrittenTopLevel<'_> {
     }
 }
 
+/// The walk over a text accepted it: handed out only by the walks of
+/// [`BodyText`], and taken by the payload that holds the text.
+#[derive(Debug)]
+pub(crate) struct TextAdmitted {
+    /// Keeps the proof from being made anywhere but here.
+    _accepted: (),
+}
+
 /// What one walk over a body's text learned of it.
 #[derive(Debug, Default)]
 pub(crate) struct BodyText<'t> {
@@ -95,21 +103,21 @@ impl<'t> BodyText<'t> {
     /// Admit the body `text`, its values counted against `limit` when the
     /// stack published one, and read what the body rules ask of it in the same
     /// pass.
-    pub(crate) fn admit(text: &'t [u8], limit: Option<RequestJsonValueLimit>) -> (BodyText<'t>, Result<(), LimitedTextRefusal>) {
+    pub(crate) fn admit(text: &'t [u8], limit: Option<RequestJsonValueLimit>) -> (BodyText<'t>, Result<TextAdmitted, LimitedTextRefusal>) {
         let mut read = BodyText::default();
         let admitted = match limit {
             Some(limit) => admit_json_text_within(text, limit.limit(), &mut read),
             None => admit_observed_json_text(text, &mut read).map_err(LimitedTextRefusal::Refused),
         };
-        (read, admitted)
+        (read, admitted.map(|()| TextAdmitted { _accepted: () }))
     }
 
     /// Admit the text of one batch item, read as [`BodyText::admit`] reads a
     /// body; the batch as a whole was counted against the limit.
-    pub(crate) fn admit_item(text: &'t [u8]) -> (BodyText<'t>, Result<(), JsonTextRefusal>) {
+    pub(crate) fn admit_item(text: &'t [u8]) -> (BodyText<'t>, Result<TextAdmitted, JsonTextRefusal>) {
         let mut read = BodyText::default();
         let admitted = admit_observed_json_text(text, &mut read);
-        (read, admitted)
+        (read, admitted.map(|()| TextAdmitted { _accepted: () }))
     }
 
     /// The body's top level and the first `@context` embedded below it.

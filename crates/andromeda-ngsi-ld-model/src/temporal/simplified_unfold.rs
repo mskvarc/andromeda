@@ -99,7 +99,7 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
         structure_budget::spend(pair);
         let within = |error: NodeReadError| error.within_member(plural).within_element(index);
         let text = pair_text(attribute, family, pair).map_err(within)?;
-        let written = JsonPiece::read(text.as_bytes()).map_err(|source| {
+        let written = JsonPiece::read_str(&text).map_err(|source| {
             within(
                 NodeRefusal::Member {
                     member: RefusedMember::Value(family),

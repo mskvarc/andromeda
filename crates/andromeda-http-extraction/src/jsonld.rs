@@ -9,6 +9,7 @@
 //! its body is.
 
 use crate::{
+    admitted_payload::AdmittedPayload,
     body_admission::{AdmittedBody, TopLevel, admit_request_body},
     request_decode_bounds::{RequestDecodeBounds, read_within},
     submitted_body::SubmittedBody,
@@ -76,7 +77,7 @@ where
     }
 }
 
-/// Read the request body `text` as a `T` through `reading`, within
+/// Read the admitted request body `text` as a `T` through `reading`, within
 /// `decode_bounds` as `T` declares, a body that does not decode refused as
 /// `BadRequestData` naming the member it failed at.
 ///
@@ -84,13 +85,13 @@ where
 ///
 /// Returns the `BadRequestData` of a body that does not decode.
 fn read_request_body<T: RequestBody>(
-    text: &[u8],
+    text: &AdmittedPayload,
     reading: ContextReading<'_>,
     uri: &Uri,
     decode_bounds: Option<RequestDecodeBounds>,
 ) -> Result<T, ProblemResponse> {
     read_within::<T>(decode_bounds, text, reading).map_err(|source| {
-        let refusal = UndecodableBody::of_text::<T>(text, reading, decode_bounds, source);
+        let refusal = UndecodableBody::of_text::<T>(text.bytes(), reading, decode_bounds, source);
         ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, refusal.to_string()), uri.clone())
     })
 }

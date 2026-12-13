@@ -11,6 +11,7 @@
 
 use crate::{
     addressed_uri::addressed_request_uri,
+    admitted_payload::AdmittedPayload,
     blocking_decode::{BlockingDecodePolicy, decode_payload},
     body_admission_refusal::BodyAdmissionRefusal,
     body_text::BodyText,
@@ -34,8 +35,8 @@ use iri_rs::IriBuf;
 /// A request body that passed the NGSI-LD body preconditions, with its
 /// `@context` read.
 pub(crate) struct AdmittedBody {
-    /// The payload as received.
-    pub(crate) text: Bytes,
+    /// The payload as received, its text admitted.
+    pub(crate) text: AdmittedPayload,
     /// The extracted context specification from the body and/or Link header.
     pub(crate) context: ContextSpec,
     /// The first `@context` the body embedded below a document's top level
@@ -141,7 +142,7 @@ impl ReadBody {
         // Counted before anything is built, so a payload of too many values
         // costs its bytes and nothing more.
         let (read, admitted) = BodyText::admit(&bytes, value_limit);
-        admitted.map_err(|refusal| match refusal {
+        let admitted = admitted.map_err(|refusal| match refusal {
             LimitedTextRefusal::OverLimit(exceeded) => {
                 let refusal = RequestJsonValueBudgetExceeded::from(exceeded.limit);
                 ExtractorRejection::Classified(ProblemResponse::classified(refusal.report(), uri.clone()))
@@ -182,7 +183,7 @@ impl ReadBody {
         };
 
         Ok(AdmittedBody {
-            text: bytes,
+            text: AdmittedPayload::new(bytes, admitted),
             context,
             embedded,
             uri,

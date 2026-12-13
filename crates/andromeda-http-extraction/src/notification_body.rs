@@ -34,7 +34,10 @@ where
         // Clause 6.3.4 admits `application/merge-patch+json` for PATCH alone, so
         // the admission refuses it on a Notification's POST.
         admit_request_body(req, state, TopLevel::Document, |AdmittedBody { text, context, .. }| {
-            Ok(NotificationBody { text, context })
+            Ok(NotificationBody {
+                text: text.into_bytes(),
+                context,
+            })
         })
         .await
     }

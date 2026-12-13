@@ -266,7 +266,10 @@ mod tests {
         written_payload_admission::WrittenPayloadRefusal,
     };
     use andromeda_entity::error::EntityError;
-    use andromeda_http_extraction::batch_item_decoding::{BatchItem, ItemIdentifier};
+    use andromeda_http_extraction::{
+        admitted_payload::AdmittedPayload,
+        batch_item_decoding::{BatchItem, ItemIdentifier, ItemText},
+    };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{
         batch_contexts::{BatchContext, BatchContexts, EntityContextAdmission},
@@ -294,6 +297,11 @@ mod tests {
     /// An inline context the offline engine admits.
     const ADMITTED: &str = r#"{"speed": "https://example.org/speed"}"#;
 
+    /// The item text `text`, admitted.
+    fn admitted_text(text: String) -> ItemText {
+        ItemText::Admitted(AdmittedPayload::admit(Bytes::from(text)).expect("an admitted item"))
+    }
+
     /// The `id` `item` wrote as `id` or `@id`.
     fn written(item: &BatchItem) -> &str {
         match &item.identifier {
@@ -315,7 +323,7 @@ mod tests {
             .iter()
             .map(|(id, context)| BatchItem {
                 identifier: ItemIdentifier::Written(id.parse().expect("a valid URI")),
-                text: Bytes::from(json!({ "id": id, "type": "Building" }).to_string()),
+                text: admitted_text(json!({ "id": id, "type": "Building" }).to_string()),
                 context: contexts.context_of(Some(JsonLiteral::admit(context).unwrap_or_else(|_| JsonLiteral::string(context)))),
                 embedded: None,
                 decode_bounds: None,
@@ -416,7 +424,7 @@ mod tests {
             .into_iter()
             .map(|item| BatchItem {
                 text: if undecodable.contains(&written(&item)) {
-                    Bytes::from_static(br#"{"id": "urn:ngsi-ld:Building:x", "type": 5}"#)
+                    admitted_text(String::from(r#"{"id": "urn:ngsi-ld:Building:x", "type": 5}"#))
                 } else {
                     item.text
                 },
@@ -478,7 +486,7 @@ mod tests {
         .into_iter()
         .map(|item| BatchItem {
             text: if written(&item) == "urn:ngsi-ld:Building:b" {
-                Bytes::from(observed.to_string())
+                admitted_text(observed.to_string())
             } else {
                 item.text
             },
@@ -509,7 +517,7 @@ mod tests {
         let batch = items(&[("urn:ngsi-ld:Building:a", ADMITTED), ("urn:ngsi-ld:Building:b", aliasing)])
             .into_iter()
             .map(|item| BatchItem {
-                text: Bytes::from(json!({"id": written(&item), "type": "Building", "p": {"type": "Property", "value": {"nada": 1, "b": 2}}}).to_string()),
+                text: admitted_text(json!({"id": written(&item), "type": "Building", "p": {"type": "Property", "value": {"nada": 1, "b": 2}}}).to_string()),
                 ..item
             })
             .collect();
@@ -541,7 +549,7 @@ mod tests {
                     entry(json!({"object": "urn:ngsi-ld:City:1"}))
                 };
                 BatchItem {
-                    text: Bytes::from(json!({"id": written(&item), "type": "Building", "route": route}).to_string()),
+                    text: admitted_text(json!({"id": written(&item), "type": "Building", "route": route}).to_string()),
                     ..item
                 }
             })
@@ -684,7 +692,7 @@ mod tests {
             .iter()
             .map(|id| BatchItem {
                 identifier: ItemIdentifier::Written(id.parse().expect("a valid URI")),
-                text: Bytes::from(json!({ "id": id, "type": "Building" }).to_string()),
+                text: admitted_text(json!({ "id": id, "type": "Building" }).to_string()),
                 context: contexts.context_of(None),
                 embedded: None,
                 decode_bounds: None,
@@ -733,8 +741,8 @@ mod tests {
     /// `context`.
     fn aliased_item(contexts: &mut BatchContexts, index: usize, id: &str, context: &str) -> BatchItem {
         BatchItem {
-            identifier: ItemIdentifier::Aliased { index, held: None },
-            text: Bytes::from(json!({ "eid": id, "type": "Building" }).to_string()),
+            identifier: ItemIdentifier::Aliased { index },
+            text: admitted_text(json!({ "eid": id, "type": "Building" }).to_string()),
             context: contexts.context_of(Some(JsonLiteral::admit(context).unwrap_or_else(|_| JsonLiteral::string(context)))),
             embedded: None,
             decode_bounds: None,

@@ -9,13 +9,14 @@
 
 use crate::{
     addressed_uri::addressed_request_uri,
+    admitted_payload::AdmittedPayload,
     batch_array::batch_pieces,
     batch_body_refusal::{BatchBodyRefusal, BatchMembers},
-    batch_item_decoding::{BatchItem, ItemIdentifier, written_identifier},
+    batch_item_decoding::{BatchItem, ItemIdentifier, ItemText, written_identifier},
     batch_item_refusal::BatchItemRefusal,
     blocking_decode::{BlockingDecodePolicy, decode_payload},
     body_envelope::BodyEnvelope,
-    body_text::BodyText,
+    body_text::{BodyText, TextAdmitted},
     classification::classify_context_link_error,
     content_kind::{ContentKind, admit_content_kind},
     content_length_precondition::{ContentLengthPreconditionError, declared_body_length},
@@ -150,9 +151,9 @@ where
 struct ItemAdmission {
     /// The item's own top-level `@context`, as written.
     own_context: Option<JsonLiteral>,
-    /// The first `@context` the item embedded below its own top level, or the
-    /// refusal the item drew.
-    outcome: Result<Option<EmbeddedContext>, BatchItemRefusal>,
+    /// The admission of the item's text and the first `@context` the item
+    /// embedded below its own top level, or the refusal the item drew.
+    outcome: Result<(TextAdmitted, Option<EmbeddedContext>), BatchItemRefusal>,
 }
 
 /// A parsed batch request, its items not yet decoded.
@@ -181,9 +182,9 @@ struct BatchArrayItem<'b> {
     text: JsonPiece<'b>,
     /// The item at its top level.
     envelope: BodyEnvelope,
-    /// The first `@context` the item embedded below its own top level, or the
-    /// refusal of its text.
-    admitted: Result<Option<EmbeddedContext>, JsonTextRefusal>,
+    /// The admission of the item's text and the first `@context` the item
+    /// embedded below its own top level, or the refusal of its text.
+    admitted: Result<(TextAdmitted, Option<EmbeddedContext>), JsonTextRefusal>,
 }
 
 impl<'b> BatchArrayItem<'b> {
@@ -200,9 +201,13 @@ impl<'b> BatchArrayItem<'b> {
             // The walk stopped inside the item, at a container nested past the
             // broker's limit, so the top level is read whole on its own.
             Err(refused @ JsonTextRefusal::Syntax(_)) => (BodyEnvelope::read(text.text()).map_err(not_json)?, Err(refused)),
-            Ok(()) | Err(JsonTextRefusal::OutOfRange(_) | JsonTextRefusal::Unholdable { .. } | JsonTextRefusal::DuplicateMember { .. }) => {
+            Ok(admitted) => {
                 let (envelope, embedded) = read.into_parts().map_err(not_json)?;
-                (envelope, admitted.map(|()| embedded))
+                (envelope, Ok((admitted, embedded)))
+            }
+            Err(refused @ (JsonTextRefusal::OutOfRange(_) | JsonTextRefusal::Unholdable { .. } | JsonTextRefusal::DuplicateMember { .. })) => {
+                let (envelope, _) = read.into_parts().map_err(not_json)?;
+                (envelope, Err(refused))
             }
         };
         Ok(BatchArrayItem { text, envelope, admitted })
@@ -225,10 +230,10 @@ impl<'b> BatchArrayItem<'b> {
         let outcome = self
             .admitted
             .map_err(BatchItemRefusal::from)
-            .and_then(|embedded| match (content_kind, &own_context) {
+            .and_then(|admitted| match (content_kind, &own_context) {
                 (ContentKind::Json | ContentKind::MergePatchJson, Some(_)) => Err(BatchItemRefusal::ContextInJson),
                 (ContentKind::LdJson, None) => Err(BatchItemRefusal::NoContextInLdJson),
-                (ContentKind::Json | ContentKind::MergePatchJson, None) | (ContentKind::LdJson, Some(_)) => Ok(embedded),
+                (ContentKind::Json | ContentKind::MergePatchJson, None) | (ContentKind::LdJson, Some(_)) => Ok(admitted),
             });
         ItemAdmission { own_context, outcome }
     }
@@ -296,9 +301,13 @@ fn decode_batch(
         let written = written_identifier(&item.envelope, index)?;
         let text = body.slice_ref(item.text.text().as_bytes());
         let ItemAdmission { own_context, outcome } = item.admit(content_kind);
-        let (identifier, embedded) = match written {
+        let (identifier, text, embedded) = match written {
             Some(entity_id) => match IdentifierTooLong::check(entity_id.as_str()).map_err(BatchItemRefusal::from).and(outcome) {
-                Ok(embedded) => (ItemIdentifier::Written(entity_id), embedded),
+                Ok((admission, embedded)) => (
+                    ItemIdentifier::Written(entity_id),
+                    ItemText::Admitted(AdmittedPayload::new(text, admission)),
+                    embedded,
+                ),
                 Err(refusal) => {
                     errors.push(refusal.against(entity_id));
                     continue;
@@ -309,8 +318,12 @@ fn decode_batch(
             // until that context was admitted, and any refusal is held for the
             // `id` it reads as.
             None => match outcome {
-                Ok(embedded) => (ItemIdentifier::Aliased { index, held: None }, embedded),
-                Err(refusal) => (ItemIdentifier::Aliased { index, held: Some(refusal) }, None),
+                Ok((admission, embedded)) => (
+                    ItemIdentifier::Aliased { index },
+                    ItemText::Admitted(AdmittedPayload::new(text, admission)),
+                    embedded,
+                ),
+                Err(refusal) => (ItemIdentifier::Aliased { index }, ItemText::Held { text, refusal }, None),
             },
         };
         admitted.push(BatchItem {
@@ -333,8 +346,9 @@ fn decode_batch(
 #[cfg(test)]
 mod tests {
     use crate::{
+        admitted_payload::AdmittedPayload,
         batch_body_refusal::BatchBodyRefusal,
-        batch_item_decoding::{BatchItem, ItemIdentifier, entity_of},
+        batch_item_decoding::{BatchItem, ItemIdentifier, ItemText, entity_of},
         batch_item_refusal::BatchItemRefusal,
         blocking_decode::BlockingDecodePolicy,
         entity_batch::{BatchBody, ParsedBatch, parse_batch_entities},
@@ -369,6 +383,14 @@ mod tests {
     use sonic_rs::json;
     use std::num::NonZeroUsize;
 
+    /// The admitted text `text` holds; a held item is no text a test decodes.
+    fn admitted_text(text: &ItemText) -> &AdmittedPayload {
+        match text {
+            ItemText::Admitted(text) => text,
+            ItemText::Held { refusal, .. } => panic!("the item is held: {refusal}"),
+        }
+    }
+
     /// The URI every fixture request addresses.
     fn batch_uri() -> Uri {
         Uri::from_static("/ngsi-ld/v1/entityOperations/create")
@@ -389,7 +411,7 @@ mod tests {
         let ParsedBatch { items, mut errors, .. } = parse_batch_entities(batch, &batch_uri()).await.expect("batch parses");
         let mut entities = Vec::new();
         for BatchItem { identifier, text, .. } in items {
-            match entity_of(&text, ContextReading::keyword_spellings(), None) {
+            match entity_of(admitted_text(&text), ContextReading::keyword_spellings(), None) {
                 Ok(entity) => entities.push(entity),
                 Err(refusal) => errors.push(refusal.against(written(&identifier).clone())),
             }
@@ -616,9 +638,12 @@ mod tests {
             assert!(errors.is_empty(), "{body}: {errors:?}");
             pretty_assertions::assert_eq!(written(&items[0].identifier).as_str(), "urn:ngsi-ld:Vehicle:A", "{body}");
             assert!(
-                matches!(items[1].identifier, ItemIdentifier::Aliased { index: 1, held: None }),
+                matches!(
+                    (&items[1].identifier, &items[1].text),
+                    (ItemIdentifier::Aliased { index: 1 }, ItemText::Admitted(_))
+                ),
                 "{body}: {:?}",
-                items[1].identifier
+                items[1]
             );
         }
     }
@@ -632,14 +657,17 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(
             matches!(
-                items[1].identifier,
-                ItemIdentifier::Aliased {
-                    index: 1,
-                    held: Some(BatchItemRefusal::ContextInJson)
-                }
+                (&items[1].identifier, &items[1].text),
+                (
+                    ItemIdentifier::Aliased { index: 1 },
+                    ItemText::Held {
+                        refusal: BatchItemRefusal::ContextInJson,
+                        ..
+                    }
+                )
             ),
             "{:?}",
-            items[1].identifier
+            items[1]
         );
     }
 
@@ -658,9 +686,12 @@ mod tests {
         let ParsedBatch { items, errors, .. } = parse_batch_entities(&json_batch(body).await, &batch_uri()).await.expect("batch parses");
         assert!(errors.is_empty(), "{errors:?}");
         assert!(
-            matches!(items[1].identifier, ItemIdentifier::Aliased { index: 1, held: None }),
+            matches!(
+                (&items[1].identifier, &items[1].text),
+                (ItemIdentifier::Aliased { index: 1 }, ItemText::Admitted(_))
+            ),
             "{:?}",
-            items[1].identifier
+            items[1]
         );
     }
 
@@ -1073,7 +1104,7 @@ mod tests {
                         items
                             .iter()
                             .map(
-                                |item| match entity_of::<AttributeValue>(&item.text, ContextReading::keyword_spellings(), None) {
+                                |item| match entity_of::<AttributeValue>(admitted_text(&item.text), ContextReading::keyword_spellings(), None) {
                                     Ok(entity) => sonic_rs::to_string(&entity)
                                         .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
                                         .expect("an entity serializes"),

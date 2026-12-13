@@ -5,6 +5,7 @@
 //! nor its detail.
 
 use crate::{
+    admitted_payload::AdmittedPayload,
     jsonld::{
         JsonLd,
         tests::{request_of, with_content_length},
@@ -26,7 +27,11 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelectorError;
-use axum::{body::Body, extract::FromRequest, http::Request};
+use axum::{
+    body::{Body, Bytes},
+    extract::FromRequest,
+    http::Request,
+};
 use serde::de::Error as DecodeError;
 use sonic_rs::{Value, json};
 
@@ -91,7 +96,8 @@ async fn member_refusal<T: RequestBody + Send + 'static>(context: Option<&Value>
     let admitted = admit_user_context(&offline_engine(), submitted).await.expect("the context is admitted");
     let text = sonic_rs::to_vec(&written_body(context, body)).expect("the body renders");
     let reading = admitted.terms().reading();
-    let Err(source) = read_within::<T>(None, &text, reading) else {
+    let payload = AdmittedPayload::admit(Bytes::from(text.clone())).expect("an admitted body");
+    let Err(source) = read_within::<T>(None, &payload, reading) else {
         panic!("{body} was decoded");
     };
     let refusal = UndecodableBody::of_text::<T>(&text, reading, None, source);
