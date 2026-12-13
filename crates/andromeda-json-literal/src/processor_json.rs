@@ -1,13 +1,22 @@
 //! Handing a literal to the JSON-LD processor and reading one back.
 //!
 //! The processor holds an `@json` value in its own JSON type; that type is
-//! built here from the literal's text and printed back into one, and never
-//! held anywhere else. A value the processor wrote (the compaction of one
-//! value object) is handed on through [`ProcessorJsonReader`], which builds
-//! the reader's own form of it without naming the processor's type.
+//! built here from the literal's text, and a literal is written straight from
+//! it, and never held anywhere else. A value the processor wrote (the
+//! compaction of one value object) is handed on through
+//! [`ProcessorJsonReader`], which builds the reader's own form of it without
+//! naming the processor's type.
 
-use crate::{JsonLiteral, admission::JsonLiteralError};
+use crate::{JsonLiteral, admission::JsonLiteralError, canonical_sink::CanonicalSink, json_text::quoting};
+use andromeda_ngsi_ld_number::{
+    canonical_spelling::CanonicalSpelling,
+    json_value::{
+        JSON_NESTING_LIMIT,
+        open_member_names::{OpenMemberNames, Remembered},
+    },
+};
 use jstrict::{NumberBuf, Print, Value, parse::parse_str_value};
+use std::borrow::Cow;
 
 impl JsonLiteral {
     /// The literal as the JSON-LD processor holds an `@json` value.
@@ -22,12 +31,75 @@ impl JsonLiteral {
 
     /// Admit the `@json` value the JSON-LD processor holds.
     ///
+    /// The canonical text is written straight from the processor's value, as
+    /// admission writes the text the processor prints for it: each number in
+    /// its canonical spelling, each string and member name quoted by the
+    /// processor's own writer, the members in their order. A value admission
+    /// refuses is printed and admitted, so it is refused with the location
+    /// admission gives.
+    ///
     /// # Errors
     ///
     /// As [`JsonLiteral::admit`].
     pub fn from_processor_json(value: &Value) -> Result<JsonLiteral, JsonLiteralError> {
-        JsonLiteral::admit(&value.compact_print().to_string())
+        let mut written = String::new();
+        match write_processor_value(value, 0, &mut OpenMemberNames::default(), &mut written) {
+            Some(()) => Ok(JsonLiteral::from_canonical_text(Cow::Owned(written))),
+            None => JsonLiteral::admit(&value.compact_print().to_string()),
+        }
     }
+}
+
+/// Write the canonical text of `value`, which stands `depth` containers deep,
+/// onto `written`, the member names of the objects open around it kept in
+/// `names`. `None` where admission refuses the value: a member named twice in
+/// one object, a container past [`JSON_NESTING_LIMIT`], or a number outside
+/// the supported range.
+fn write_processor_value<'a>(value: &'a Value, depth: usize, names: &mut OpenMemberNames<'a>, written: &mut String) -> Option<()> {
+    match value {
+        Value::Null => written.push_str("null"),
+        Value::Boolean(true) => written.push_str("true"),
+        Value::Boolean(false) => written.push_str("false"),
+        Value::Number(number) => match CanonicalSpelling::of(number.as_str()).ok()? {
+            CanonicalSpelling::AsWritten(canonical) => written.push_str(canonical),
+            CanonicalSpelling::Rewritten(number) => written.push_display(number).ok()?,
+        },
+        Value::String(text) => written.push_display(quoting(text)).ok()?,
+        Value::Array(items) => {
+            if depth >= JSON_NESTING_LIMIT {
+                return None;
+            }
+            written.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    written.push(',');
+                }
+                write_processor_value(item, depth + 1, names, written)?;
+            }
+            written.push(']');
+        }
+        Value::Object(object) => {
+            if depth >= JSON_NESTING_LIMIT {
+                return None;
+            }
+            written.push('{');
+            let mut held = names.open();
+            for (index, entry) in object.entries().iter().enumerate() {
+                if names.remember(&mut held, Cow::Borrowed(entry.key.as_str())) == Remembered::Repeated {
+                    return None;
+                }
+                if index > 0 {
+                    written.push(',');
+                }
+                written.push_display(quoting(&entry.key)).ok()?;
+                written.push(':');
+                write_processor_value(&entry.value, depth + 1, names, written)?;
+            }
+            names.close(held);
+            written.push('}');
+        }
+    }
+    Some(())
 }
 
 /// The JSON string `text` as the JSON-LD processor holds it.
@@ -149,10 +221,12 @@ pub fn read_processor_json<R: ProcessorJsonReader>(value: Value, reader: &mut R)
 mod tests {
     use crate::{
         JsonLiteral,
+        admission::JsonLiteralError,
         json_text::quoted,
         processor_json::{ProcessorJsonReader, processor_string, read_processor_json},
     };
-    use jstrict::{NumberBuf, Print, parse::parse_str_value};
+    use andromeda_ngsi_ld_number::json_value::JSON_NESTING_LIMIT;
+    use jstrict::{NumberBuf, Print, Value, parse::parse_str_value};
     use std::thread;
 
     /// Writes what it reads back as compact JSON text.
@@ -206,6 +280,58 @@ mod tests {
             .join()
             .expect("the read does not overflow its stack");
         assert_eq!(read, text);
+    }
+
+    /// The literal admitting the printed text of `value` gives.
+    fn printed(value: &Value) -> Result<JsonLiteral, JsonLiteralError> {
+        JsonLiteral::admit(&value.compact_print().to_string())
+    }
+
+    /// Every number takes its canonical spelling, every string and member
+    /// name the quoting of the JSON writer, and the members keep their
+    /// order, as admission of the printed text gives them.
+    #[test]
+    fn a_processor_value_is_admitted_as_its_printed_text_is() {
+        let cases = [
+            ("null", "null"),
+            (
+                "[true,false,-0,1.50,1E3,1e-7,15E+299,0.000001,10000000000000000]",
+                "[true,false,0,1.5,1000,1E-7,15e+299,0.000001,1e+16]",
+            ),
+            (
+                r#""tab\there \"q\" \u0007 \u00e9 \/ \ud83d\ude00""#,
+                "\"tab\\there \\\"q\\\" \\u0007 \u{e9} / \u{1f600}\"",
+            ),
+            (r#"{"z":{"y":[],"x":{}},"a":"x\\y","é":1}"#, r#"{"z":{"y":[],"x":{}},"a":"x\\y","é":1}"#),
+        ];
+        for (text, admitted) in cases {
+            let value = parse_str_value(text).expect("JSON");
+            let direct = JsonLiteral::from_processor_json(&value).expect("admitted");
+            pretty_assertions::assert_eq!(direct.text(), admitted, "{text}");
+            pretty_assertions::assert_eq!(direct.text(), printed(&value).expect("admitted").text(), "{text}");
+        }
+    }
+
+    /// A member named twice, a container past the nesting limit and a number
+    /// outside the supported range are refused where they stand, as the
+    /// admission of the printed text refuses them.
+    #[test]
+    fn a_processor_value_admission_refuses_is_refused_as_its_printed_text_is() {
+        let deep = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        let mut refused = vec![
+            String::from(r#"{"a":1,"b":{"c":2,"c":3}}"#),
+            String::from(r#"[1,{"a":[2,1e999999]}]"#),
+            deep(JSON_NESTING_LIMIT + 1),
+            format!(r#"{{"a":{}}}"#, deep(JSON_NESTING_LIMIT)),
+        ];
+        refused.push(String::from(r#"{"a":1,"a":2}"#));
+        for text in &refused {
+            let value = parse_str_value(text).expect("JSON");
+            let direct = JsonLiteral::from_processor_json(&value).expect_err("refused");
+            pretty_assertions::assert_eq!(format!("{direct:?}"), format!("{:?}", printed(&value).expect_err("refused")), "{text}");
+        }
+        let deepest = parse_str_value(&deep(JSON_NESTING_LIMIT)).expect("JSON");
+        pretty_assertions::assert_eq!(JsonLiteral::from_processor_json(&deepest).expect("admitted").text(), deep(JSON_NESTING_LIMIT));
     }
 
     #[test]

@@ -58,6 +58,25 @@ fn transcribing_a_nested_json_literal_makes_the_pinned_allocations() {
     );
 }
 
+/// Allocations admitting the JSON-LD processor's value of the literal of
+/// 1,000 and of 2,000 values.
+const PROCESSOR_VALUE_ADMISSION_ALLOCATIONS: [u64; 2] = [17, 19];
+
+#[test]
+fn admitting_the_processor_value_of_a_nested_json_literal_makes_the_pinned_allocations() {
+    let counted = |values: usize| {
+        let admitted = JsonLiteral::admit(&nested_json(values).expect("the literal is written")).expect("the literal is admitted");
+        let value = admitted.to_processor_json().expect("the processor reads the literal");
+        let admit = || JsonLiteral::from_processor_json(&value).expect("the value is admitted");
+        drop(admit());
+        let mut literal = None;
+        let measured = allocation_counter::measure(|| literal = Some(admit()));
+        assert_eq!(literal.expect("the admission ran"), admitted);
+        measured.count_total
+    };
+    assert_eq!([counted(VALUES), counted(2 * VALUES)], PROCESSOR_VALUE_ADMISSION_ALLOCATIONS);
+}
+
 /// Allocations reading the literal of 1,000 and of 2,000 values through
 /// serde's buffer for a flattened struct, which delivers it value by value,
 /// buffer, transcription and admission together.
