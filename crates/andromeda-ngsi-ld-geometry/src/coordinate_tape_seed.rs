@@ -6,12 +6,8 @@
 //! each value is recorded as it comes.
 
 use crate::coordinate_tape::CoordinateTape;
-use andromeda_ngsi_ld_number::{
-    JsonNumber,
-    json_value::{json_error_text::JsonErrorText, reader_tokens::deserialize_raw_value},
-};
+use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, reader_tokens::deserialize_raw_value};
 use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use sonic_rs::{JsonNumberTrait, Number};
 use std::fmt;
 
 /// Records one value read from a deserializer, and everything below it, onto
@@ -98,22 +94,22 @@ impl<'de> Visitor<'de> for ValueRecording<'_> {
     }
 
     fn visit_i64<E: DeserializeError>(self, value: i64) -> Result<(), E> {
-        self.tape.number(Number::from(value).as_f64());
+        self.tape.integer(value);
         Ok(())
     }
 
     fn visit_u64<E: DeserializeError>(self, value: u64) -> Result<(), E> {
-        self.tape.number(Number::from(value).as_f64());
+        self.tape.integer(value);
         Ok(())
     }
 
     fn visit_i128<E: DeserializeError>(self, value: i128) -> Result<(), E> {
-        self.tape.number(JsonNumber::from(value).nearest_f64());
+        self.tape.integer(value);
         Ok(())
     }
 
     fn visit_u128<E: DeserializeError>(self, value: u128) -> Result<(), E> {
-        self.tape.number(JsonNumber::from(value).nearest_f64());
+        self.tape.integer(value);
         Ok(())
     }
 
