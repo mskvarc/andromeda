@@ -29,6 +29,8 @@ pub mod aggregated_entity;
 pub mod evolution_instance;
 /// The members an observed instance carries beside its value.
 pub mod observation_metadata;
+/// The instance a simplified temporal pair stands for, read as a compact node.
+mod pair_node;
 /// Why a simplified temporal attribute is refused.
 pub mod plural_member_refusal;
 /// Unfolding the simplified temporal representation while a body is read.

@@ -37,7 +37,7 @@ use crate::{
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, uri::Uri};
 use andromeda_ngsi_ld_representation::{
-    compact_node::{CompactNode, NodeMembers, NodeShape, redefined_scan::holds_redefined_member},
+    compact_node::{CompactNode, NodeShape, compact_member_name::CompactMemberName, redefined_scan::holds_redefined_member},
     redefined_members::RedefinedMembers,
     value_budget::ValueBudget,
 };
@@ -45,14 +45,19 @@ use serde::de::{DeserializeOwned, DeserializeSeed};
 use std::mem;
 
 impl Attribute {
-    /// The instance of `family` the members of a compact object written
-    /// under the attribute name `name` are.
+    /// The instance of `family` the members `members` of a compact object
+    /// written under the attribute name `name` are, handed over in written
+    /// order.
     ///
     /// # Errors
     ///
     /// Returns [`NodeReadError::Refused`] when the members are no instance of
     /// `family`, located at the member at fault.
-    pub(crate) fn from_members<'n, N: CompactNode<'n>>(name: &str, family: AttributeType, members: NodeMembers<'n, N>) -> Result<Attribute, NodeReadError> {
+    pub(crate) fn from_members<'n, N: CompactNode<'n>>(
+        name: &str,
+        family: AttributeType,
+        members: impl IntoIterator<Item = (CompactMemberName<'n>, N)>,
+    ) -> Result<Attribute, NodeReadError> {
         let mut members = InstanceMembers::sorted(name, family, members)?;
         let value_member = RefusedMember::Value(family);
         let previous_member = RefusedMember::Previous(family);

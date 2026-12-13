@@ -25,9 +25,11 @@ const TEMPORAL_BODY_ALLOCATIONS: [u64; 2] = [15_043, 30_046];
 
 /// Allocations decoding the body of 1,000 and of 2,000 `[value, instant]`
 /// pairs an attribute, written in the simplified temporal representation: a
-/// fixed number for each pair, its instance's typed members, and none for any
-/// text of the instance it stands for.
-const SIMPLIFIED_BODY_ALLOCATIONS: [u64; 2] = [18_077, 36_083];
+/// fixed number for each pair (the elements of the pair, the vector they are
+/// collected into, the value's literal), and none for any text of the
+/// instance it stands for, a second literal of its value, a literal of its
+/// instant or a vector of its members.
+const SIMPLIFIED_BODY_ALLOCATIONS: [u64; 2] = [9_077, 18_083];
 
 /// The allocations of decoding a second time the body `text`, which holds
 /// `ATTRIBUTES` attributes of `instances` instances each.
