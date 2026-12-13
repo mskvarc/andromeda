@@ -160,10 +160,11 @@ impl ModelCensus<'_> {
 /// `coordinates`, or of every geometry of its `geometries`, each counted
 /// within `limits`; none for a value that holds neither.
 fn geometry_positions(geometry: JsonPiece<'_>, limits: GeometryCensusLimits) -> Result<usize, GeometryCensusError> {
-    if let Some(coordinates) = geometry.member("coordinates") {
+    let [coordinates, geometries] = geometry.members_named(["coordinates", "geometries"]).unwrap_or_default();
+    if let Some(coordinates) = coordinates {
         return text_coordinates_census(coordinates.text(), limits).map(PositionCount::get);
     }
-    geometry.member("geometries").and_then(JsonPiece::elements).map_or(Ok(0), |geometries| {
+    geometries.and_then(JsonPiece::elements).map_or(Ok(0), |geometries| {
         geometries
             .into_iter()
             .try_fold(0_usize, |counted, part| Ok(counted.saturating_add(geometry_positions(part, limits)?)))

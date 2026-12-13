@@ -126,6 +126,10 @@ impl<'n> CompactNode<'n> for BoundedPiece<'n> {
         self.piece.is_null()
     }
 
+    fn member(self, name: &str) -> Option<BoundedPiece<'n>> {
+        self.piece.member(name).map(|piece| self.nested(piece))
+    }
+
     fn node_kind(self) -> NodeKind {
         self.piece.node_kind()
     }
