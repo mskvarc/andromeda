@@ -4,6 +4,7 @@
 
 mod architecture;
 mod batch;
+mod connection;
 mod discovery;
 mod error;
 mod forwarding_mode;

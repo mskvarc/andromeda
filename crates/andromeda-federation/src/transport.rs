@@ -76,7 +76,14 @@ impl FederationService {
         let info = context_source_info(registration)?;
 
         let mut typed_headers = HeaderMap::new();
-        typed_headers.typed_insert(headers::Connection::close());
+        // A read leaves its connection open for the next request to the source
+        // (IETF RFC 9112 section 9.3). A write asks the source to close it after
+        // the answer (section 9.6), so no request after a write meets the
+        // connection it used: a request written onto a connection the source has
+        // abandoned gets no answer, and only a read is ever sent again.
+        if !method.is_safe() {
+            typed_headers.typed_insert(headers::Connection::close());
+        }
         // JSON-LD 1.1 section 6.1 admits one context link, and a source that
         // follows the JSON-LD 1.1 API refuses a request naming several.
         if let Some(context) = &payload.link_context {
@@ -420,9 +427,45 @@ mod tests {
         pretty_assertions::assert_eq!(encoded[0].to_str().expect("valid str"), "ngsi-ld=1.9");
     }
 
+    /// The `Connection` options of a request forwarded with `method` to a
+    /// registration whose `contextSourceInfo` sets `Connection` to `listed`.
+    fn forwarded_connection_options(method: reqwest::Method, listed: &str) -> Vec<String> {
+        let registration = registration_with_info(None, &[("Connection", listed)]);
+        let payload = ForwardedPayload {
+            media_type: ResponseMediaType::Json,
+            link_context: None,
+            body: (!method.is_safe()).then(|| b"{}".to_vec()),
+        };
+        forwarded_headers(&registration, method, &payload, &HeaderMap::new())
+            .get_all("connection")
+            .iter()
+            .map(|value| value.to_str().expect("a valid header value").to_owned())
+            .collect()
+    }
+
+    /// IETF RFC 9112 section 9.3: a read keeps its connection for the next
+    /// request, so it names no `Connection` option, whatever the registration
+    /// lists.
+    #[test]
+    fn a_forwarded_read_keeps_its_connection_whatever_the_registration_lists() {
+        for method in [reqwest::Method::GET, reqwest::Method::HEAD] {
+            pretty_assertions::assert_eq!(forwarded_connection_options(method.clone(), "close"), Vec::<String>::new(), "{method}");
+        }
+    }
+
+    /// IETF RFC 9112 section 9.6: a write asks the source to close the
+    /// connection after its answer, and a registration listing `keep-alive`
+    /// changes nothing.
+    #[test]
+    fn a_forwarded_write_closes_its_connection_whatever_the_registration_lists() {
+        for method in [reqwest::Method::POST, reqwest::Method::PATCH, reqwest::Method::PUT, reqwest::Method::DELETE] {
+            pretty_assertions::assert_eq!(forwarded_connection_options(method.clone(), "keep-alive"), ["close"], "{method}");
+        }
+    }
+
     #[test]
     fn protected_headers_cannot_be_overridden_by_context_source_info() {
-        for name in ["via", "ngsild-tenant", "content-length", "link", "content-type", "host"] {
+        for name in ["connection", "via", "ngsild-tenant", "content-length", "link", "content-type", "host"] {
             assert!(protected_header(&HeaderName::from_static(name)), "{name}");
         }
         assert!(!protected_header(&HeaderName::from_static("authorization")));
