@@ -34,6 +34,7 @@ use crate::{
         carrier_decode::{is_removal, language_entries, values},
         decode_context::DecodeContext,
         element::{Decoded, ElementSeed, ElementsSeed, list_object_items},
+        parsed_strings::ParsedStrings,
         stored_value_seed::{StoredElementSeed, StoredValuesSeed},
     },
     expanded_value::ExpandedValue,
@@ -246,10 +247,7 @@ fn write_language_map<S: Serializer>(entries: &LanguageEntries<Fragment>, serial
 /// Returns [`StoredValueError::Json`] for a text that is no array of strings
 /// and [`StoredValueError::Target`] for a string that is no URI.
 fn read_targets(json: &str) -> Result<Vec<Uri>, StoredValueError> {
-    sonic_rs::from_str::<Vec<String>>(json)?
-        .into_iter()
-        .map(|target| target.parse::<Uri>().map_err(StoredValueError::from))
-        .collect()
+    Ok(decode(json, ParsedStrings::<Uri>::new())??)
 }
 
 /// Write targets as [`read_targets`] reads them.
@@ -268,10 +266,7 @@ fn write_targets<S: Serializer>(targets: &[Uri], serializer: S) -> Result<S::Ok,
 /// Returns [`StoredValueError::Json`] for a text that is no array of strings
 /// and [`StoredValueError::Term`] for a string that is no name.
 fn read_terms(json: &str) -> Result<Vec<NgsiLdReference>, StoredValueError> {
-    sonic_rs::from_str::<Vec<String>>(json)?
-        .into_iter()
-        .map(|term| term.parse::<NgsiLdReference>().map_err(StoredValueError::from))
-        .collect()
+    Ok(decode(json, ParsedStrings::<NgsiLdReference>::new())??)
 }
 
 /// Write terms as [`read_terms`] reads them.
@@ -459,5 +454,58 @@ mod tests {
             stored_values(r#"{"@value": 1} x"#),
             Err(StoredValueError::Refused(EntityRefusal::Syntax { .. }))
         ));
+    }
+
+    /// What the stored text `json` of a value of `family` reads as: the text
+    /// the value writes back, or the text of its refusal. A `~u` in `json`
+    /// stands for the start of a `\u` escape.
+    fn stored_outcome(family: AttributeType, json: &str) -> String {
+        match StructuredForm::from_stored(family, &attribute(), &json.replace("~u", "\\u")) {
+            Ok(form) => sonic_rs::to_string(&form).expect("the form writes"),
+            Err(refusal) => refusal.to_string(),
+        }
+    }
+
+    #[test]
+    fn golden_stored_targets_and_terms_read_as_their_values_or_their_first_refusal() {
+        let cases = [
+            (AttributeType::Relationship, r#"["urn:ngsi-ld:A:~u0031", "urn:ngsi-ld:A:2" ]"#),
+            (AttributeType::Relationship, "[]"),
+            (AttributeType::Relationship, r#""urn:ngsi-ld:A:1""#),
+            (AttributeType::Relationship, "{}"),
+            (AttributeType::Relationship, "[5]"),
+            (AttributeType::Relationship, r#"["not a uri"]"#),
+            (AttributeType::Relationship, r#"["urn:ngsi-ld:A:1","not a uri","also not"]"#),
+            (AttributeType::Relationship, r#"["not a uri",5]"#),
+            (AttributeType::Relationship, r#"["not a uri"] x"#),
+            (AttributeType::Relationship, r#"["urn:ngsi-ld:A:1","#),
+            (AttributeType::ListRelationship, r#"["urn:ngsi-ld:A:1","urn:ngsi-ld:A:1"]"#),
+            (AttributeType::ListRelationship, r#"["urn:ngsi-ld:A:1",null]"#),
+            (AttributeType::ListRelationship, r#"["", "urn:ngsi-ld:A:1"]"#),
+            (AttributeType::VocabProperty, r#"["https://example.org/a","https://example.org/~u0062"]"#),
+            (AttributeType::VocabProperty, r#"["https://example.org/a","not a name ?"]"#),
+            (AttributeType::VocabProperty, r#"["not a name ?",true]"#),
+            (AttributeType::VocabProperty, "[]"),
+        ];
+        let expected = [
+            r#"["urn:ngsi-ld:A:1","urn:ngsi-ld:A:2"]"#,
+            "the stored structured value holds no element",
+            r#"the stored structured value is not shaped as its family stores it: invalid type: string "urn:ngsi-ld:A:1", expected a sequence at line 1 column 17"#,
+            "the stored structured value is not shaped as its family stores it: invalid type: map, expected a sequence at line 1 column 2",
+            "the stored structured value is not shaped as its family stores it: invalid type: integer `5`, expected a string at line 1 column 2",
+            "a stored target is not a URI: invalid URI: not a valid URN, URL or IRI",
+            "a stored target is not a URI: invalid URI: not a valid URN, URL or IRI",
+            "the stored structured value is not shaped as its family stores it: invalid type: integer `5`, expected a string at line 1 column 14",
+            "the stored structured value is not shaped as its family stores it: JSON has non-whitespace trailing characters after the value at line 1 column 15",
+            "the stored structured value is not shaped as its family stores it: EOF while parsing at line 1 column 19",
+            r#"["urn:ngsi-ld:A:1","urn:ngsi-ld:A:1"]"#,
+            "the stored structured value is not shaped as its family stores it: invalid type: null, expected a string at line 1 column 23",
+            "a stored target is not a URI: invalid URI: not a valid URN, URL or IRI",
+            r#"["https://example.org/a","https://example.org/b"]"#,
+            "a stored vocabulary term is not a name: a name must be a term, a compact IRI or an absolute IRI",
+            "the stored structured value is not shaped as its family stores it: invalid type: boolean `true`, expected a string at line 1 column 20",
+            "the stored structured value holds no element",
+        ];
+        pretty_assertions::assert_eq!(cases.map(|(family, json)| stored_outcome(family, json)), expected.map(str::to_owned));
     }
 }
