@@ -466,6 +466,17 @@ mod tests {
         }
     }
 
+    /// PostgreSQL prints a `jsonb` value with a space after each `:` and
+    /// `,`, its keys ordered by length, and a number at the scale it was
+    /// written with, so the stored text of a JSON literal is not the
+    /// literal's own text, which only its admission writes.
+    #[test]
+    fn a_stored_json_literal_in_the_column_print_form_reads_as_its_own_text() {
+        let printed = r#"{"a": [1, 2.0, "x y"], "bb": {"c": null}}"#;
+        let form = StructuredForm::from_stored(AttributeType::JsonProperty, &attribute(), printed).expect("a stored literal");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&form).expect("the form writes"), r#"{"a":[1,2,"x y"],"bb":{"c":null}}"#);
+    }
+
     #[test]
     fn golden_stored_targets_and_terms_read_as_their_values_or_their_first_refusal() {
         let cases = [
