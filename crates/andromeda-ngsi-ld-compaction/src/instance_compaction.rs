@@ -135,7 +135,7 @@ impl Walk<'_> {
             FamilyValue::Relationship { objects, .. } => carrier_items::stored_references(objects.iter()),
             FamilyValue::LanguageProperty { entries, .. } => carrier_items::language_entries(entries),
             FamilyValue::VocabProperty { vocab, .. } => carrier_items::named_references(self.terms, vocab.iter().map(NgsiLdReference::as_str)),
-            FamilyValue::JsonProperty { json, .. } => carrier_items::json_literals(json.as_slice())?,
+            FamilyValue::JsonProperty { json, .. } => carrier_items::json_literals(json.as_slice()),
             FamilyValue::ListProperty { items, .. } => carrier_items::value_list(items, self.terms)?,
             FamilyValue::ListRelationship { objects, .. } => carrier_items::object_list(objects),
         };

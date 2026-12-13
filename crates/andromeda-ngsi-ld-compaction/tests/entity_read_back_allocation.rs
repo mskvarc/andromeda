@@ -7,6 +7,9 @@
 //! `observedAt`, `datasetId`, `createdAt` and `modifiedAt`, read back under the
 //! Core @context and under a user @context that gives a term an `@set`
 //! container, so the cost per Attribute is pinned along with the fixed cost.
+//! An Entity whose one `JsonProperty` holds a literal of N and 2N members is
+//! read back as well, the literal's JSON read from its text into the
+//! compacted tree, so the cost per member is pinned.
 //!
 //! Each count is that of the second read by one compactor. The first read
 //! processes the context and fills the compactor's per-operation caches of
@@ -86,10 +89,36 @@ fn stored_document(attributes: usize) -> Result<String, FormatError> {
     Ok(text)
 }
 
-/// The allocations of reading the stored Entity of `attributes` Attributes
-/// back under `context` a second time by one compactor.
-fn counted_read_back(runtime: &Runtime, engine: &JsonLdEngine, context: &ContextSpec, attributes: usize) -> u64 {
-    let state = EntityState::from_slice(stored_document(attributes).expect("the document is written").as_bytes()).expect("the stored Entity decodes");
+/// The members of the smaller stored JSON literal.
+const JSON_MEMBERS: usize = 100;
+
+/// Allocations reading back the stored Entity whose one `JsonProperty` holds
+/// a literal of 100 and of 200 members, under the Core @context.
+const JSON_PROPERTY_READ_BACK_ALLOCATIONS: [u64; 2] = [749, 1_453];
+
+/// The stored document of an Entity whose one `JsonProperty` holds an object
+/// of `members` members, each an object of a number, a string and an array.
+fn stored_json_property(members: usize) -> Result<String, FormatError> {
+    let mut text = String::with_capacity(members * 64 + 256);
+    text.push_str(concat!(
+        r#"[{"@id":"urn:ngsi-ld:Thing:1","@type":["https://example.org/Thing"],"https://example.org/tickets":[{"#,
+        r#""@type":["https://uri.etsi.org/ngsi-ld/JsonProperty"],"https://uri.etsi.org/ngsi-ld/hasJSON":[{"@type":"@json","@value":{"#
+    ));
+    for member in 0..members {
+        if member > 0 {
+            text.push(',');
+        }
+        write!(text, r#""m{member}":{{"n":{member}.5,"s":"text {member}","l":[{member},true,null]}}"#)?;
+    }
+    text.push_str("}}]}]}]");
+    Ok(text)
+}
+
+/// The allocations of reading the stored document `document`, an Entity of
+/// `attributes` Attributes, back under `context` a second time by one
+/// compactor.
+fn counted_read_back(runtime: &Runtime, engine: &JsonLdEngine, context: &ContextSpec, document: &str, attributes: usize) -> u64 {
+    let state = EntityState::from_slice(document.as_bytes()).expect("the stored Entity decodes");
     let read = EntityRead {
         id_override: None,
         sys_attrs: SysAttrsInclusion::Include,
@@ -111,7 +140,10 @@ fn counted_read_back(runtime: &Runtime, engine: &JsonLdEngine, context: &Context
 fn read_back_counts(context: &ContextSpec) -> [u64; 2] {
     let runtime = Builder::new_current_thread().enable_all().build().expect("the runtime builds");
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
-    [ATTRIBUTES, 2 * ATTRIBUTES].map(|attributes| counted_read_back(&runtime, &engine, context, attributes))
+    [ATTRIBUTES, 2 * ATTRIBUTES].map(|attributes| {
+        let document = stored_document(attributes).expect("the document is written");
+        counted_read_back(&runtime, &engine, context, &document, attributes)
+    })
 }
 
 #[test]
@@ -123,4 +155,15 @@ fn reading_back_a_stored_entity_under_the_core_context_makes_the_pinned_allocati
 fn reading_back_a_stored_entity_under_a_user_context_with_a_container_makes_the_pinned_allocations() {
     let context = ContextSpec::from_body(JsonLiteral::admit(USER_CONTEXT).expect("an admissible context"));
     assert_eq!(read_back_counts(&context), USER_CONTEXT_READ_BACK_ALLOCATIONS);
+}
+
+#[test]
+fn reading_back_a_stored_json_property_makes_the_pinned_allocations() {
+    let runtime = Builder::new_current_thread().enable_all().build().expect("the runtime builds");
+    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
+    let counts = [JSON_MEMBERS, 2 * JSON_MEMBERS].map(|members| {
+        let document = stored_json_property(members).expect("the document is written");
+        counted_read_back(&runtime, &engine, &ContextSpec::core_only(), &document, 1)
+    });
+    assert_eq!(counts, JSON_PROPERTY_READ_BACK_ALLOCATIONS);
 }

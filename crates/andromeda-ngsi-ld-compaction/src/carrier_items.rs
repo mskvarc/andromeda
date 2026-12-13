@@ -48,12 +48,8 @@ pub(crate) fn language_entries<'a, M: CompactedMode>(entries: &LanguageEntries<M
 }
 
 /// One `@json` value object per literal.
-///
-/// # Errors
-///
-/// As [`ExpandedItem::json`].
-pub(crate) fn json_literals<'a, M: CompactedMode>(literals: &[JsonLiteral]) -> Result<Vec<ExpandedItem<'a, M>>, Undecidable> {
-    literals.iter().map(ExpandedItem::json).collect()
+pub(crate) fn json_literals<M: CompactedMode>(literals: &[JsonLiteral]) -> Vec<ExpandedItem<'_, M>> {
+    literals.iter().map(ExpandedItem::Json).collect()
 }
 
 /// The one list object of a `ListRelationship`, each item in its stored

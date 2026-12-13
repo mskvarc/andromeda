@@ -49,9 +49,10 @@ impl<'t> Walk<'t> {
     pub(crate) fn compact_item<'a, M: CompactedMode>(&mut self, item: &ExpandedItem<'a, M>, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
         match item {
             ExpandedItem::Value(value) => self.terms.value(value, key),
+            ExpandedItem::Json(literal) => self.terms.json_value(literal, key),
             ExpandedItem::DateTime(text) => match key.values() {
                 ValueRule::DateTime => Ok(Compacted::String(Arc::clone(text))),
-                ValueRule::Bare | ValueRule::BareUnlessString | ValueRule::Identifier | ValueRule::Processor => {
+                ValueRule::Bare | ValueRule::BareUnlessString | ValueRule::Identifier | ValueRule::Json | ValueRule::Processor => {
                     self.terms.processor_value(&date_time_value(text), key.key())
                 }
             },

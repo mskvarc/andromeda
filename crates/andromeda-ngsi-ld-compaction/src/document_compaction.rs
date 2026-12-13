@@ -163,7 +163,7 @@ fn written_items<'a>(value: &'a WrittenValue, terms: &TermContext) -> Result<Wri
         WrittenValue::Object(objects) => carrier_items::stored_references(objects.iter()),
         WrittenValue::LanguageMap(entries) => carrier_items::language_entries(entries),
         WrittenValue::Vocab(vocab) => carrier_items::named_references(terms, vocab.iter().map(NgsiLdReference::as_str)),
-        WrittenValue::Json(json) => carrier_items::json_literals(json.as_slice())?,
+        WrittenValue::Json(json) => carrier_items::json_literals(json.as_slice()),
         WrittenValue::ValueList(items) => carrier_items::value_list(items, terms)?,
         WrittenValue::ObjectList(objects) => carrier_items::object_list(objects),
     })

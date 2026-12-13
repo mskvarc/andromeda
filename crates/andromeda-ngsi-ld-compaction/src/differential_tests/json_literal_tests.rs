@@ -32,6 +32,9 @@ use crate::{
     term_context::TermContext,
 };
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_ngsi_ld_entity::entity_state::EntityState;
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+use andromeda_ngsi_ld_model::attribute::instance::{Attribute, AttributeValue};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use sonic_rs::{Value, json};
 
@@ -231,5 +234,52 @@ async fn a_json_term_with_its_own_index_container_or_nest_writes_the_literal_as_
                 .expect("the compact entity renders");
             pretty_assertions::assert_eq!(compacted["p"]["value"], expected, "{name}, {literal}");
         }
+    }
+}
+
+/// The stored document of an Entity whose `JsonProperty` `tickets` holds the
+/// literal `literal`, written as the store writes it.
+fn stored_json_property(literal: &str) -> String {
+    format!(
+        r#"[{{"@id":"urn:ngsi-ld:Thing:1","@type":["https://example.org/Thing"],"https://example.org/tickets":[{{"@type":["https://uri.etsi.org/ngsi-ld/JsonProperty"],"https://uri.etsi.org/ngsi-ld/hasJSON":[{{"@type":"@json","@value":{literal}}}]}}]}}]"#
+    )
+}
+
+/// The text of the literal the `JsonProperty` `tickets` of the stored
+/// document `stored` reads back as under `context`.
+async fn read_back_literal(engine: &JsonLdEngine, stored: &str, context: &ContextSpec) -> String {
+    let state = EntityState::from_slice(stored.as_bytes()).expect("the stored document decodes");
+    let read = EntityRead {
+        id_override: None,
+        sys_attrs: SysAttrsInclusion::Strip,
+        now: now(),
+    };
+    let compactor = engine.compactor(context);
+    let entity = EntityCompactor::new(&compactor).entity(&state, &read).await.expect("the entity compacts");
+    let name: AttributeName = "https://example.org/tickets".parse().expect("an attribute name");
+    let Some(AttributeValue::Single(attribute)) = entity.attrs.get(&name) else {
+        panic!("tickets is one instance: {:?}", entity.attrs);
+    };
+    let Attribute::JsonProperty(property) = attribute.as_ref() else {
+        panic!("tickets is a JsonProperty: {attribute:?}");
+    };
+    property.json.read().map(|literal| literal.text().to_owned()).expect("the literal is read")
+}
+
+/// JSON-LD 1.1 API, Value Compaction: a `@json` value under a term typed
+/// `@json` compacts to its JSON, so the literal reads back as the JSON value
+/// it holds, its members in the order of their names and each string quoted
+/// as the JSON writer quotes it, under the Core @context and under a context
+/// giving `hasJSON` a term of its own.
+#[tokio::test]
+async fn a_json_property_reads_back_with_its_members_in_name_order_and_its_strings_quoted_again() {
+    let engine = offline_engine();
+    let stored = stored_json_property(r#"{"b":[1.5,"x\u00e9\"y\/z",{"z":1,"y":2}],"a":{"d":null,"c":true},"\u00e9":"\ud83d\ude00"}"#);
+    let own_term = body_context(&json!({"payload": {"@id": "https://uri.etsi.org/ngsi-ld/hasJSON", "@type": "@json"}}));
+    for context in [ContextSpec::core_only(), own_term] {
+        pretty_assertions::assert_eq!(
+            read_back_literal(&engine, &stored, &context).await,
+            r#"{"a":{"c":true,"d":null},"b":[1.5,"xé\"y/z",{"y":2,"z":1}],"é":"😀"}"#
+        );
     }
 }

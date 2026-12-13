@@ -9,7 +9,9 @@
 //! is its `@id` compacted as an IRI with `vocab` false. Those answers depend on
 //! the term's type, language and direction mappings and the context's default
 //! language and base direction alone, so a key carries them and the walk
-//! writes such a value itself; every other value is left to the processor.
+//! writes such a value itself. Under a term whose type mapping is `@json`, a
+//! `@json` value object compacts to the JSON it holds, which the walk reads
+//! from the literal's text. Every other value is left to the processor.
 
 use crate::{compacted::Compacted, expanded_item::scalar_of, reserved_terms::reserved};
 use jsonld::{BlankIdBuf, Context, IriBuf, Type, Value, object::Literal};
@@ -29,6 +31,9 @@ pub(crate) enum ValueRule {
     /// The type mapping is `@id`: a node reference compacts to its `@id`'s
     /// IRI compaction.
     Identifier,
+    /// The type mapping is `@json`: a `@json` value compacts to its JSON, and
+    /// the processor compacts every other value.
+    Json,
     /// Any other type mapping: the processor compacts every value.
     Processor,
 }
@@ -50,7 +55,8 @@ impl ValueRule {
             None => ValueRule::BareUnlessString,
             Some(Type::Id) => ValueRule::Identifier,
             Some(Type::Iri(datatype)) if *datatype == reserved().date_time => ValueRule::DateTime,
-            Some(Type::Iri(_) | Type::Json | Type::None | Type::Vocab) => ValueRule::Processor,
+            Some(Type::Json) => ValueRule::Json,
+            Some(Type::Iri(_) | Type::None | Type::Vocab) => ValueRule::Processor,
         }
     }
 
@@ -64,8 +70,8 @@ impl ValueRule {
             (None, ValueRule::Bare) => true,
             (None, ValueRule::BareUnlessString) => !matches!(literal, Literal::String(_)),
             (Some(datatype), ValueRule::DateTime) => *datatype == reserved().date_time,
-            (None, ValueRule::DateTime | ValueRule::Identifier | ValueRule::Processor)
-            | (Some(_), ValueRule::Bare | ValueRule::BareUnlessString | ValueRule::Identifier | ValueRule::Processor) => false,
+            (None, ValueRule::DateTime | ValueRule::Identifier | ValueRule::Json | ValueRule::Processor)
+            | (Some(_), ValueRule::Bare | ValueRule::BareUnlessString | ValueRule::Identifier | ValueRule::Json | ValueRule::Processor) => false,
         };
         bare.then(|| scalar_of(value))
     }

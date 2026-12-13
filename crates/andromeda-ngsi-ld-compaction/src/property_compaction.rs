@@ -15,6 +15,7 @@ use crate::{
     compacted_mode::CompactedMode,
     compacted_object_builder::CompactedObjectBuilder,
     expanded_item::{ExpandedItem, scalar_of},
+    literal_compaction::literal_tree,
     member_insertion::{add_json_literal, add_value},
     selected_for::Property,
     selection::{SelectedTerm, Selection},
@@ -71,6 +72,7 @@ impl Walk<'_> {
                 self.terms.select(property, ValueShape::List(&kinds))
             }
             ExpandedItem::Value(value) => self.terms.select(property, ValueShape::Value(value)),
+            ExpandedItem::Json(_) => self.terms.select(property, ValueShape::Json),
             ExpandedItem::DateTime(_) => self.terms.select(property, ValueShape::DateTime),
             ExpandedItem::Reference(target) | ExpandedItem::StoredReference(_, target) => self.terms.select(property, ValueShape::Node(Some(target))),
             ExpandedItem::Node(_, target) => self.terms.select(property, ValueShape::Node(target.as_ref())),
@@ -112,6 +114,7 @@ impl Walk<'_> {
                 }
                 (scalar_of(value), value.language().map(|language| Arc::from(language.as_str())))
             }
+            ExpandedItem::Json(literal) => (literal_tree(literal)?, None),
             ExpandedItem::DateTime(text) => {
                 self.compact_item(item, key)?;
                 (Compacted::String(Arc::clone(text)), None)
@@ -205,7 +208,7 @@ impl Walk<'_> {
 /// Whether `item` is a `@json` literal, whose compacted JSON is added as one
 /// value.
 const fn is_json_literal<M: CompactedMode>(item: &ExpandedItem<'_, M>) -> bool {
-    matches!(item, ExpandedItem::Value(Value::Json(_)))
+    matches!(item, ExpandedItem::Json(_) | ExpandedItem::Value(Value::Json(_)))
 }
 
 /// Whether value compaction cannot refuse `value`: it compacts no IRI, which

@@ -6,7 +6,8 @@
 //! it, so the walk first states what each piece of the model is in those
 //! terms: a scalar becomes the library's own value object, an identifier its
 //! own `@id`, and the larger nodes (attribute instances, geometries,
-//! structured values) stay borrowed from the model and are walked in place.
+//! structured values) and JSON literals stay borrowed from the model and are
+//! read in place.
 
 use crate::{
     compacted::{Compacted, ProcessorCompacted},
@@ -54,6 +55,8 @@ pub(crate) struct StoredInstance<'a> {
 pub(crate) enum ExpandedItem<'a, M: ValueMode> {
     /// A value object.
     Value(Value<IriBuf>),
+    /// A `@json` value object, its JSON the literal the model holds.
+    Json(&'a JsonLiteral),
     /// A value object of the NGSI-LD `DateTime` datatype (clause 4.6.3), held
     /// as its text: a clause 4.8 time, `observedAt`, `expiresAt`.
     DateTime(Arc<str>),
@@ -88,7 +91,7 @@ impl<'a, M: CompactedMode> ExpandedItem<'a, M> {
     pub(crate) fn of_value(value: &'a ExpandedValue<M>, terms: &TermContext) -> Result<ExpandedItem<'a, M>, Undecidable> {
         match value {
             ExpandedValue::Literal(literal) => literal_value(literal, terms).map(ExpandedItem::Value),
-            ExpandedValue::Json(json) => json_value(json).map(ExpandedItem::Value),
+            ExpandedValue::Json(json) => Ok(ExpandedItem::Json(json)),
             ExpandedValue::Node(node) => Ok(match node.id() {
                 Some(id) if node.is_reference() => ExpandedItem::Reference(NodeTarget::of_node_id(id)),
                 Some(id) => ExpandedItem::Node(node, Some(NodeTarget::of_node_id(id))),
@@ -121,22 +124,13 @@ impl<M: ValueMode> ExpandedItem<'_, M> {
         ExpandedItem::Value(Value::LangString(tagged))
     }
 
-    /// A `@json` value object.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Undecidable::UnrepresentableValue`] for a literal the
-    /// processor's JSON reader refuses.
-    pub(crate) fn json(json: &JsonLiteral) -> Result<Self, Undecidable> {
-        json_value(json).map(ExpandedItem::Value)
-    }
-
     /// What term selection reads off the item as the item of a list (JSON-LD
     /// 1.1 API section 6.2.2): only whether it is a value object and, if so,
     /// its type, language and direction.
     pub(crate) fn kind(&self) -> ValueKind<'_, IriBuf, BlankIdBuf> {
         match self {
             ExpandedItem::Value(value) => value_kind(value),
+            ExpandedItem::Json(_) => ValueKind::Json,
             ExpandedItem::DateTime(_) => date_time_kind(),
             ExpandedItem::Reference(target) | ExpandedItem::StoredReference(_, target) => ValueKind::Node { id: target.id() },
             ExpandedItem::Node(_, target) => ValueKind::Node {
@@ -210,11 +204,6 @@ fn literal_value(literal: &ModelLiteral, terms: &TermContext) -> Result<Value<Ir
         }
     };
     Ok(Value::Literal(scalar, datatype))
-}
-
-/// The library's `@json` value object for a JSON literal.
-fn json_value(json: &JsonLiteral) -> Result<Value<IriBuf>, Undecidable> {
-    json.to_processor_json().map(Value::Json).map_err(|_| Undecidable::UnrepresentableValue)
 }
 
 /// A number in the exact spelling the canonical codec writes it with.

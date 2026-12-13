@@ -145,7 +145,7 @@ async fn a_key_rule_reads_the_type_language_and_direction_in_force() {
         (&plain, "ref", ValueRule::Identifier),
         (&plain, "int", ValueRule::Processor),
         (&plain, "voc", ValueRule::Processor),
-        (&plain, "js", ValueRule::Processor),
+        (&plain, "js", ValueRule::Json),
         (&plain, "none", ValueRule::Processor),
         (&plain, "https://example.org/other", ValueRule::Bare),
         (&french, "txt", ValueRule::BareUnlessString),
@@ -155,6 +155,49 @@ async fn a_key_rule_reads_the_type_language_and_direction_in_force() {
     for (terms, key, rule) in cases {
         pretty_assertions::assert_eq!(ValueRule::of(terms.context(), key), rule, "{key}");
     }
+}
+
+/// JSON-LD 1.1 API, Value Compaction: a `@json` value under a term typed
+/// `@json` compacts to its JSON, which the walk reads from the literal's text,
+/// and under any other key to the value object the processor writes; either
+/// way the walk writes what the processor writes, under every key, with no
+/// default language or direction and with each.
+#[tokio::test]
+async fn every_json_literal_compacts_under_every_key_as_the_processor_compacts_it() {
+    let keys = [
+        "txt",
+        "dt",
+        "int",
+        "ref",
+        "voc",
+        "js",
+        "none",
+        "en",
+        "nolang",
+        "rtl",
+        "nodir",
+        "https://example.org/other",
+    ];
+    let literals = ["null", "[]", "[1,[2.50]]", r#"{"b":1,"a":{"d":"x\"y\u00e9","c":[true]}}"#, r#""x""#, "-0"]
+        .map(|text| JsonLiteral::admit(text).expect("an admitted literal"));
+    let mut by_rule = 0_usize;
+    for defaults in [json!({}), json!({"@language": "fr"}), json!({"@direction": "ltr"})] {
+        let terms = terms_under(&value_terms(&defaults)).await;
+        for key in keys {
+            let key = selected(&terms, key);
+            for literal in &literals {
+                by_rule += usize::from(key.values() == ValueRule::Json);
+                let processor = Value::Json(literal.to_processor_json().expect("the processor reads the literal"));
+                pretty_assertions::assert_eq!(
+                    rendered(terms.json_value(literal, &key)),
+                    rendered(terms.processor_value(&processor, key.key())),
+                    "{literal} under {} with {defaults}",
+                    key.key()
+                );
+            }
+        }
+    }
+    assert_eq!(by_rule, 3 * literals.len(), "only the key typed `@json` reads its literals itself");
 }
 
 /// The core context's `coordinates` and `bbox` terms have no type mapping and
