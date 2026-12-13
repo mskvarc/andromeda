@@ -301,6 +301,39 @@ mod tests {
         pretty_assertions::assert_eq!(repeated_member(&inner).as_deref(), Some("/o/m5"));
     }
 
+    /// Objects of more than eight members, nested and side by side, each keep
+    /// their own names: a name of a closed object is no repeat in the object
+    /// around it or in the next one.
+    #[test]
+    fn golden_repeats_across_nested_and_neighbouring_objects_of_many_members() {
+        let names = |prefix: &str| (0..10).map(|index| format!(r#""{prefix}{index}":{index}"#)).collect::<Vec<_>>().join(",");
+        let (a, b) = (names("a"), names("b"));
+        let found = [
+            format!(r#"{{{a},"in":{{{b}}},"b0":1}}"#),
+            format!(r#"{{{a},"in":{{{b}}},"a3":1}}"#),
+            format!(r#"{{{a},"in":{{{b},"b9":0}}}}"#),
+            format!("[{{{a}}},{{{a}}}]"),
+            format!(r#"[{{{a}}},{{{a},"a1":0}}]"#),
+            format!(r#"{{{a},"in":[{{{b}}},{{{b}}}],"in2":{{{b}}},"b1":0}}"#),
+            format!(r#"{{{a},"a\t":1,"in":{{{b}}},"a\u0009":2}}"#),
+            format!(r#"{{"x":{{{a}}},"y":{{{a},"y":{{{b},"a0":{{{a},"a2":5}}}}}}}}"#),
+        ]
+        .map(|text| repeated_member(&text));
+        pretty_assertions::assert_eq!(
+            found,
+            [
+                None,
+                Some("/a3".to_owned()),
+                Some("/in/b9".to_owned()),
+                None,
+                Some("/1/a1".to_owned()),
+                None,
+                Some("/a\t".to_owned()),
+                Some("/y/y/a0/a2".to_owned()),
+            ]
+        );
+    }
+
     /// A name spelled with an escape is the same name as its plain spelling.
     #[test]
     fn a_member_repeated_under_an_escaped_spelling_is_refused() {
