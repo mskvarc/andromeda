@@ -15,8 +15,8 @@
 //! stores it to order by: always six digits, so byte-wise order over the
 //! stored text is chronological order.
 
-use crate::time::{lexical::MAX_FRACTIONAL_DIGITS, resolution::to_microsecond};
-use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat, Utc};
+use crate::time::{instant_spelling::InstantSpelling, lexical::MAX_FRACTIONAL_DIGITS, resolution::to_microsecond};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 
 /// The spelling of an instant, at the microsecond: `2024-06-15T12:30:00Z`,
 /// `...:00.750Z` or `...:00.123456Z`.
@@ -26,7 +26,7 @@ use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat, Utc};
 /// read back after agree.
 #[must_use]
 pub fn instant_text(instant: DateTime<Utc>) -> String {
-    to_microsecond(instant).to_rfc3339_opts(SecondsFormat::AutoSi, true)
+    InstantSpelling::of(instant).to_string()
 }
 
 /// The spelling of an instant written with `fractional_digits` digits after

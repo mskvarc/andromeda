@@ -22,8 +22,8 @@
 use crate::{
     parsed_text::ParsedText,
     time::{
+        instant_spelling::InstantSpelling,
         lexical::{self, DateComponents, LexicalError, TimeComponents},
-        rendering::instant_text,
         resolution::to_microsecond,
     },
 };
@@ -57,9 +57,9 @@ pub enum NgsiLdDateTimeError {
 /// storable range.
 ///
 /// [`Display`] spells it as every instant the broker emits is spelled
-/// ([`instant_text`]).
+/// ([`InstantSpelling`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, AsRef, Deref, Display, Deserialize)]
-#[display("{}", instant_text(*_0))]
+#[display("{}", InstantSpelling::of(*_0))]
 #[serde(try_from = "ParsedText<Self>")]
 pub struct NgsiLdDateTime(DateTime<Utc>);
 

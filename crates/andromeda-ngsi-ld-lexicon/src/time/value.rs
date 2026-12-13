@@ -23,8 +23,9 @@
 use crate::time::{
     date::{NgsiLdDate, NgsiLdDateError},
     date_time::{NgsiLdDateTime, NgsiLdDateTimeError},
+    instant_spelling::InstantSpelling,
     lexical_pattern::{DATE_PATTERN, DATE_TIME_PATTERN, TIME_PATTERN},
-    rendering::{date_text, instant_text, time_of_day_text},
+    rendering::{date_text, time_of_day_text},
     time_of_day::{NgsiLdTime, NgsiLdTimeError},
 };
 use andromeda_ngsi_ld_vocabulary::{compact::classes as compact_classes, expanded::classes as expanded_classes};
@@ -162,7 +163,7 @@ impl TimeValueForm {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display)]
 pub enum TimeValue {
     /// A `DateTime`: an instant.
-    #[display("{}", instant_text(_0.get()))]
+    #[display("{}", InstantSpelling::of(_0.get()))]
     DateTime(NgsiLdDateTime),
     /// A `Date`: a calendar date.
     #[display("{}", date_text(_0.get()))]

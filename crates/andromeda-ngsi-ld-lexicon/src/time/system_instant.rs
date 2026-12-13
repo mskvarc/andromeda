@@ -6,7 +6,7 @@
 
 use crate::time::{
     date_time::{NgsiLdDateTime, NgsiLdDateTimeError},
-    rendering::instant_text,
+    instant_spelling::InstantSpelling,
     resolution::to_microsecond,
 };
 use chrono::{DateTime, Utc};
@@ -15,7 +15,7 @@ use std::str::FromStr;
 
 /// A broker-stamped instant, held at microsecond resolution.
 #[derive(Clone, Copy, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[display("{}", instant_text(*_0))]
+#[display("{}", InstantSpelling::of(*_0))]
 pub struct SystemInstant(DateTime<Utc>);
 
 impl SystemInstant {
