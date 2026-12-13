@@ -38,17 +38,25 @@ pub enum ForeignMemberNameError {
     Keyword,
 }
 
+impl ForeignMemberName {
+    /// Why `name` names no foreign member, told without copying it; `None`
+    /// when it names one.
+    pub(crate) fn refusal(name: &str) -> Option<ForeignMemberNameError> {
+        if GeometryMember::from_str(name).is_ok() {
+            return Some(ForeignMemberNameError::GeoJsonMember);
+        }
+        name.starts_with('@').then_some(ForeignMemberNameError::Keyword)
+    }
+}
+
 impl TryFrom<&str> for ForeignMemberName {
     type Error = ForeignMemberNameError;
 
     fn try_from(name: &str) -> Result<ForeignMemberName, ForeignMemberNameError> {
-        if GeometryMember::from_str(name).is_ok() {
-            return Err(ForeignMemberNameError::GeoJsonMember);
+        match ForeignMemberName::refusal(name) {
+            Some(refusal) => Err(refusal),
+            None => Ok(ForeignMemberName(Box::from(name))),
         }
-        if name.starts_with('@') {
-            return Err(ForeignMemberNameError::Keyword);
-        }
-        Ok(ForeignMemberName(Box::from(name)))
     }
 }
 

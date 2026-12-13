@@ -5,7 +5,9 @@
 //! (IETF RFC 7946 section 6.1) into the JSON value it holds, `type` and
 //! `geometries` into the shape of their value, read to its end. A name none of
 //! the members RFC 7946 describes is named as [`MemberNaming`] says, which a
-//! listed name never reaches.
+//! listed name never reaches, and is told apart as it is read: a foreign
+//! member's name is kept only by a reading that keeps foreign members, and a
+//! `type` string is matched against the geometry types where it is read.
 
 use crate::{
     coordinate_tape::CoordinateTape,
@@ -24,19 +26,17 @@ use andromeda_ngsi_ld_number::json_value::reader_tokens::deserialize_raw_value;
 use serde::de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::{fmt, str::FromStr};
 
-/// Read the value of the member `key` into `members`, keeping a foreign member
-/// only when `foreign` says so.
+/// Read the value of the member `key` into `members`.
 pub(crate) fn read_member<'de, A: MapAccess<'de>>(
     map: &mut A,
     key: GeometryKey,
-    foreign: ForeignMemberReading,
     positions: Option<GeometryPositionLimit>,
     members: &mut GeometryMembers,
 ) -> Result<(), A::Error> {
     match key {
         GeometryKey::Type => {
             members.geometry_type = match map.next_value_seed(MemberShapeSeed)? {
-                MemberShape::Text(token) => TypeMember::of(&token),
+                MemberShape::String(type_member) => type_member,
                 MemberShape::Number | MemberShape::Array | MemberShape::Other => TypeMember::Missing,
             };
         }
@@ -45,24 +45,19 @@ pub(crate) fn read_member<'de, A: MapAccess<'de>>(
         GeometryKey::Geometries => {
             members.geometries = match map.next_value_seed(MemberShapeSeed)? {
                 MemberShape::Array => GeometriesMember::Array,
-                MemberShape::Text(_) | MemberShape::Number | MemberShape::Other => GeometriesMember::Absent,
+                MemberShape::String(_) | MemberShape::Number | MemberShape::Other => GeometriesMember::Absent,
             };
         }
-        GeometryKey::Other(name) => match (ForeignMemberName::try_from(&*name), foreign) {
-            (Ok(foreign_name), ForeignMemberReading::Kept) => {
-                members.foreign.insert(foreign_name, map.next_value::<JsonLiteral>()?);
+        GeometryKey::Foreign(name) => members.foreign.insert(name, map.next_value::<JsonLiteral>()?),
+        GeometryKey::Passed => {
+            map.next_value::<IgnoredAny>()?;
+        }
+        GeometryKey::Keyword(keyword) => {
+            if members.json_ld_keyword.is_none() {
+                members.json_ld_keyword = Some(keyword);
             }
-            (Ok(_), ForeignMemberReading::Skipped)
-            | (Err(ForeignMemberNameError::GeoJsonMember), ForeignMemberReading::Kept | ForeignMemberReading::Skipped) => {
-                map.next_value::<IgnoredAny>()?;
-            }
-            (Err(ForeignMemberNameError::Keyword), ForeignMemberReading::Kept | ForeignMemberReading::Skipped) => {
-                if members.json_ld_keyword.is_none() {
-                    members.json_ld_keyword = Some(JsonLdKeywordMember::new(name));
-                }
-                map.next_value::<IgnoredAny>()?;
-            }
-        },
+            map.next_value::<IgnoredAny>()?;
+        }
     }
     Ok(())
 }
@@ -85,8 +80,33 @@ pub(crate) enum GeometryKey {
     Bbox,
     /// `geometries`.
     Geometries,
-    /// Any other member, by the name it is read under.
-    Other(Box<str>),
+    /// A foreign member, by the name it is read under, for a reading that
+    /// keeps foreign members.
+    Foreign(ForeignMemberName),
+    /// A member passed over: a foreign member of a reading that keeps none.
+    Passed,
+    /// A member named by a JSON-LD keyword, by the name it is read under.
+    Keyword(JsonLdKeywordMember),
+}
+
+impl GeometryKey {
+    /// The key of the member named `name`, none of the members RFC 7946
+    /// describes for a geometry object, in a reading that treats foreign
+    /// members as `foreign` says. A name is copied only to be kept: as a
+    /// foreign member the reading keeps, or as a keyword member.
+    pub(crate) fn unlisted(name: &str, foreign: ForeignMemberReading) -> GeometryKey {
+        let refusal = match foreign {
+            ForeignMemberReading::Kept => match ForeignMemberName::try_from(name) {
+                Ok(name) => return GeometryKey::Foreign(name),
+                Err(refusal) => Some(refusal),
+            },
+            ForeignMemberReading::Skipped => ForeignMemberName::refusal(name),
+        };
+        match refusal {
+            Some(ForeignMemberNameError::Keyword) => GeometryKey::Keyword(JsonLdKeywordMember::new(Box::from(name))),
+            Some(ForeignMemberNameError::GeoJsonMember) | None => GeometryKey::Passed,
+        }
+    }
 }
 
 /// Reads one member name of a geometry object, named as `naming` says.
@@ -94,12 +114,15 @@ pub(crate) enum GeometryKey {
 pub(crate) struct GeometryKeySeed {
     /// How a name none of the members RFC 7946 describes is named.
     naming: MemberNaming,
+    /// Whether the reading keeps the foreign members.
+    foreign: ForeignMemberReading,
 }
 
 impl GeometryKeySeed {
-    /// The seed reading a member name as `naming` names it.
-    pub(crate) const fn new(naming: MemberNaming) -> GeometryKeySeed {
-        GeometryKeySeed { naming }
+    /// The seed reading a member name as `naming` names it, in a reading that
+    /// treats foreign members as `foreign` says.
+    pub(crate) const fn new(naming: MemberNaming, foreign: ForeignMemberReading) -> GeometryKeySeed {
+        GeometryKeySeed { naming, foreign }
     }
 }
 
@@ -124,7 +147,7 @@ impl Visitor<'_> for GeometryKeySeed {
             Ok(GeometryMember::Coordinates) => GeometryKey::Coordinates,
             Ok(GeometryMember::Bbox) => GeometryKey::Bbox,
             Ok(GeometryMember::Geometries) => GeometryKey::Geometries,
-            Err(_) => self.naming.unlisted_member(name),
+            Err(_) => self.naming.unlisted_member(name, self.foreign),
         })
     }
 }
@@ -133,8 +156,8 @@ impl Visitor<'_> for GeometryKeySeed {
 /// `geometries` ask.
 #[derive(Debug)]
 enum MemberShape {
-    /// A string, and its text.
-    Text(String),
+    /// A string, and what it says as a `type` member.
+    String(TypeMember),
     /// A number.
     Number,
     /// An array.
@@ -147,7 +170,7 @@ impl MemberShape {
     /// The shape of `written`, a value as written.
     fn of_written(written: JsonPiece<'_>) -> MemberShape {
         match written.kind() {
-            JsonKind::String => written.as_str().map_or(MemberShape::Other, |text| MemberShape::Text(text.into_owned())),
+            JsonKind::String => written.as_str().map_or(MemberShape::Other, |text| MemberShape::String(TypeMember::of(&text))),
             JsonKind::Number => MemberShape::Number,
             JsonKind::Array => MemberShape::Array,
             JsonKind::Null | JsonKind::Boolean | JsonKind::Object => MemberShape::Other,
@@ -226,7 +249,7 @@ impl<'de> Visitor<'de> for ValueShape {
     }
 
     fn visit_str<E: DeserializeError>(self, value: &str) -> Result<MemberShape, E> {
-        Ok(MemberShape::Text(value.to_owned()))
+        Ok(MemberShape::String(TypeMember::of(value)))
     }
 
     fn visit_unit<E: DeserializeError>(self) -> Result<MemberShape, E> {

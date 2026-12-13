@@ -43,11 +43,11 @@ const USER_CONTEXT_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [426, 830];
 
 /// Allocations reading the Polygon of 10,000 and of 20,000 fractional
 /// ordinates.
-const FRACTIONAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [45, 47];
+const FRACTIONAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [44, 46];
 
 /// Allocations reading the Polygon of 10,000 and of 20,000 integral
 /// ordinates.
-const INTEGRAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [45, 47];
+const INTEGRAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [44, 46];
 
 /// Allocations reading the `JsonProperty` of 1,000 and of 2,000 values.
 const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [23, 24];
