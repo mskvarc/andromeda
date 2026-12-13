@@ -39,32 +39,32 @@ const JSON_VALUES: usize = 1_000;
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// Core @context.
-const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_168, 2_320];
+const CORE_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [918, 1_820];
 
 /// Allocations expanding the Entity of 50 and of 100 attributes under the
 /// user @context that gives `a0` a container.
-const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [1_167, 2_319];
+const USER_CONTEXT_ENTITY_EXPANSION_ALLOCATIONS: [u64; 2] = [917, 1_819];
 
 /// Allocations expanding the Polygon of 10,000 and of 20,000 fractional
 /// ordinates.
-const FRACTIONAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [27, 27];
+const FRACTIONAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [25, 25];
 
 /// Allocations expanding the Polygon of 10,000 and of 20,000 integral
 /// ordinates.
-const INTEGRAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [27, 27];
+const INTEGRAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [25, 25];
 
 /// Allocations expanding the `JsonProperty` of 1,000 and of 2,000 values.
-const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [35, 36];
+const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [33, 34];
 
 /// The foreign members of the smaller geometry.
 const FOREIGN_MEMBERS: usize = 4;
 
 /// Allocations expanding the Point of 4 and of 8 foreign members.
-const FOREIGN_MEMBER_EXPANSION_ALLOCATIONS: [u64; 2] = [50, 69];
+const FOREIGN_MEMBER_EXPANSION_ALLOCATIONS: [u64; 2] = [44, 59];
 
 /// Allocations expanding the Entity whose one Property value is a string
 /// written without an escape, and the one whose value is written with two.
-const STRING_VALUE_EXPANSION_ALLOCATIONS: [u64; 2] = [26, 29];
+const STRING_VALUE_EXPANSION_ALLOCATIONS: [u64; 2] = [24, 27];
 
 /// The processed context of `spec`, from an engine that loads nothing
 /// remote.

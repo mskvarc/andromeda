@@ -9,13 +9,12 @@ use crate::{
     },
     decline::Decline,
     expanded_tree::{ExpandedItem, ExpandedNode},
-    term_scope::{ExpandedTerm, TermScope, id_text, identifier_text},
+    member_name::MemberName,
+    term_scope::{ExpandedTerm, TermScope, identifier_text},
 };
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape};
-use iri_rs::IriBuf;
-use jsonld::{Id, Term, syntax::Keyword};
-use rdfx::BlankIdBuf;
-use std::{borrow::Cow, slice::from_ref};
+use jsonld::{Term, syntax::Keyword};
+use std::{borrow::Cow, slice::from_ref, sync::Arc};
 
 /// One member of an object with its key expanded.
 pub(crate) struct KeyedEntry<'k, 'n, N> {
@@ -199,8 +198,8 @@ impl NodeBuilder {
             }
             Term::Keyword(Keyword::Type) => entry.types.as_ref().map_or(Err(Decline::MalformedJsonLd), |types| self.add_types(scope, types)),
             Term::Keyword(_) => Err(Decline::UnsupportedKeyword),
-            Term::Id(property) => {
-                if let Some(name) = property_name(property)
+            Term::Id(_) => {
+                if let Some(name) = MemberName::of(Arc::clone(&entry.term))
                     && let Some(values) = expand_member(scope, &entry.key, entry.value)?
                 {
                     self.node.add_member(name, values);
@@ -228,7 +227,7 @@ impl NodeBuilder {
     }
 
     /// Add a member whose values were expanded already.
-    pub(crate) fn add_expanded(&mut self, name: String, values: Vec<ExpandedItem>) {
+    pub(crate) fn add_expanded(&mut self, name: MemberName, values: Vec<ExpandedItem>) {
         self.node.add_member(name, values);
     }
 
@@ -244,11 +243,4 @@ impl NodeBuilder {
         self.node.merge_repeated_names();
         Expanded::One(ExpandedItem::Node(self.node))
     }
-}
-
-/// The member name a key that expanded to `property` names, or `None` for a
-/// key expansion drops: one that expanded to text with no `:` (step 13.3).
-pub(crate) fn property_name(property: &Id<IriBuf, BlankIdBuf>) -> Option<String> {
-    let text = id_text(property);
-    text.contains(':').then_some(text)
 }

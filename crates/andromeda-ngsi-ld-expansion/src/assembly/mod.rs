@@ -70,7 +70,7 @@ pub(crate) fn entity_document(node: Option<ExpandedNode>) -> Result<EntityDocume
             // Clause 4.8: the entity's own system times are the broker's, and
             // a write that carries them carries nothing the entity keeps.
         } else {
-            let name = name.parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)?;
+            let name = iri.parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)?;
             if MemberRole::is_reserved(name.as_str()) {
                 return Err(EntityRefusal::ReservedAttributeName { attribute: name });
             }

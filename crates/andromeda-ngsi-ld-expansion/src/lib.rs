@@ -36,6 +36,7 @@ pub mod held_member_reading;
 pub mod held_member_readings;
 pub mod held_member_refusal;
 mod literal_values;
+mod member_name;
 mod model_census;
 pub mod normalization;
 mod output_member_lifting;
@@ -62,6 +63,8 @@ mod differential_tests;
 mod dropped_keyword_parity_tests;
 #[cfg(test)]
 mod empty_value_tests;
+#[cfg(test)]
+mod expanded_member_name_tests;
 #[cfg(test)]
 mod expansion_fixture;
 #[cfg(test)]

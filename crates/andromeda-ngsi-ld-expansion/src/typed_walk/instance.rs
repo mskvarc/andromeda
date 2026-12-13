@@ -12,10 +12,11 @@ use crate::{
         element::{Expanded, expand_element, expand_shaped},
         literal::expand_instant,
         member::{Written, expand_member, expanded_member},
-        object::{KeyedEntry, NodeBuilder, property_name},
+        object::{KeyedEntry, NodeBuilder},
     },
     decline::Decline,
     expanded_tree::{ExpandedGeometry, ExpandedItem},
+    member_name::MemberName,
     term_scope::TermScope,
     typed_walk::{
         member_census,
@@ -48,7 +49,7 @@ const NULL_PROPERTY: &str = r#"{"type":"Property","value":"urn:ngsi-ld:null"}"#;
 
 /// The expanded name and items of the entity member written under `key` in
 /// `scope`; `None` for a key expansion drops.
-fn attribute_expanded(member: &AttributeValue, scope: &TermScope<'_>, key: &str) -> Result<Option<(String, Vec<ExpandedItem>)>, Decline> {
+fn attribute_expanded(member: &AttributeValue, scope: &TermScope<'_>, key: &str) -> Result<Option<(MemberName, Vec<ExpandedItem>)>, Decline> {
     let (instances, written) = match member {
         AttributeValue::Single(instance) => (from_ref(instance.as_ref()), Written::Single),
         AttributeValue::Multiple(instances) => (instances.as_slice(), Written::Array),
@@ -70,7 +71,7 @@ fn attribute_expanded(member: &AttributeValue, scope: &TermScope<'_>, key: &str)
 /// The expanded name and items of the member written under `key` in `scope`,
 /// below the top of the document or as the top-level member a write does not
 /// delete; `None` for a key expansion drops.
-pub(crate) fn expanded<M: WrittenMember>(member: &M, scope: &TermScope<'_>, key: &str) -> Result<Option<(String, Vec<ExpandedItem>)>, Decline> {
+pub(crate) fn expanded<M: WrittenMember>(member: &M, scope: &TermScope<'_>, key: &str) -> Result<Option<(MemberName, Vec<ExpandedItem>)>, Decline> {
     match member.written() {
         WrittenMemberRef::Attribute(member) => attribute_expanded(member, scope, key),
         WrittenMemberRef::Merge(member) => merge_expanded(member, scope, key),
@@ -79,7 +80,7 @@ pub(crate) fn expanded<M: WrittenMember>(member: &M, scope: &TermScope<'_>, key:
 
 /// The concise Property clause 4.5.2.3 reads the NGSI-LD Null written in place
 /// of the member `key` as.
-pub(crate) fn null_property(scope: &TermScope<'_>, key: &str) -> Result<Option<(String, Vec<ExpandedItem>)>, Decline> {
+pub(crate) fn null_property(scope: &TermScope<'_>, key: &str) -> Result<Option<(MemberName, Vec<ExpandedItem>)>, Decline> {
     let Some(name) = member_name(scope, key)? else {
         return Ok(None);
     };
@@ -288,11 +289,11 @@ fn geometry_item(scope: &TermScope<'_>, key: &str, geometry: &Geometry) -> Resul
 }
 
 /// The member name `key` expands to, `None` for a key expansion drops.
-pub(crate) fn member_name(scope: &TermScope<'_>, key: &str) -> Result<Option<String>, Decline> {
-    match scope.expand_key(key)?.as_ref() {
-        Term::Id(property) => Ok(property_name(property)),
-        Term::Null => Ok(None),
+pub(crate) fn member_name(scope: &TermScope<'_>, key: &str) -> Result<Option<MemberName>, Decline> {
+    let term = scope.expand_key(key)?;
+    match term.as_ref() {
         Term::Keyword(_) => Err(Decline::MalformedJsonLd),
+        Term::Id(_) | Term::Null => Ok(MemberName::of(term)),
     }
 }
 

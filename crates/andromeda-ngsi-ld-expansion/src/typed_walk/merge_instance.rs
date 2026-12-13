@@ -20,6 +20,7 @@ use crate::{
     },
     decline::Decline,
     expanded_tree::{ExpandedItem, Scalar, ValueObject},
+    member_name::MemberName,
     term_scope::TermScope,
     typed_walk::{
         instance::{add_counted, add_field, add_geo_value, add_json, add_member, add_optional, add_value, add_value_list, member_name, null_property},
@@ -40,7 +41,7 @@ use std::slice::from_ref;
 
 /// The expanded name and items of the merge member written under `key` in
 /// `scope`; `None` for a key expansion drops.
-pub(crate) fn merge_expanded(member: &MergeMember, scope: &TermScope<'_>, key: &str) -> Result<Option<(String, Vec<ExpandedItem>)>, Decline> {
+pub(crate) fn merge_expanded(member: &MergeMember, scope: &TermScope<'_>, key: &str) -> Result<Option<(MemberName, Vec<ExpandedItem>)>, Decline> {
     let (instances, written) = match member {
         MergeMember::Single(instance) => (from_ref(instance.as_ref()), Written::Single),
         MergeMember::Multiple(instances) => (instances.as_slice(), Written::Array),

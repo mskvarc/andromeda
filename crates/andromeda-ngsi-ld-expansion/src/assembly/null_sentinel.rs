@@ -84,6 +84,7 @@ mod tests {
     use crate::{
         assembly::null_sentinel::{is_deletion, is_null},
         expanded_tree::{ExpandedItem, ExpandedNode, Scalar, ValueObject},
+        member_name::MemberName,
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_entity::document::value_carrier::ValueCarrier;
@@ -135,7 +136,10 @@ mod tests {
     #[test]
     fn a_list_holding_the_null_alone_deletes_a_list_family() {
         let wrapped = ExpandedItem::Node(ExpandedNode {
-            members: vec![("https://uri.etsi.org/ngsi-ld/hasObject".to_owned(), vec![reference("urn:ngsi-ld:null")])],
+            members: vec![(
+                MemberName::Spelled("https://uri.etsi.org/ngsi-ld/hasObject"),
+                vec![reference("urn:ngsi-ld:null")],
+            )],
             ..ExpandedNode::default()
         });
         assert!(is_deletion(ValueCarrier::ValueList, &[ExpandedItem::List(vec![text("urn:ngsi-ld:null")])]));

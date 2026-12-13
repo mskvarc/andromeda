@@ -9,7 +9,7 @@
 //! a term that redefines it, and the processor is never handed an inline
 //! entity to expand.
 
-use crate::{error::ExpansionError, term_scope::TermScope, typed_walk::instance::member_name};
+use crate::{error::ExpansionError, member_name::MemberName, term_scope::TermScope, typed_walk::instance::member_name};
 use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::attribute::instance::Attribute;
@@ -65,9 +65,8 @@ fn held_inline(core: &str) -> Option<&'static str> {
 /// of the expanded IRI `member`, the attribute named by its expanded IRI where
 /// the walk expands `name` in `parent`.
 fn output_only(parent: Option<&TermScope<'_>>, name: &str, member: &str) -> ExpansionError {
-    let attribute = parent
-        .and_then(|scope| member_name(scope, name).ok().flatten())
-        .unwrap_or_else(|| name.to_owned());
+    let expanded = parent.and_then(|scope| member_name(scope, name).ok().flatten());
+    let attribute = expanded.as_ref().map_or(name, MemberName::as_str);
     match (attribute.parse::<AttributeName>(), member.parse::<AttributeName>()) {
         (Ok(attribute), Ok(member)) => ExpansionError::Refused(EntityRefusal::OutputOnlyMember { attribute, member }),
         (Err(source), _) | (_, Err(source)) => ExpansionError::Refused(EntityRefusal::ExpandedAttributeName(source)),

@@ -16,6 +16,7 @@
 //! members of any node. An instant member of the typed model stays the instant
 //! it is, so it is not spelled only for assembly to read the spelling back.
 
+use crate::member_name::MemberName;
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_entity::literal::Direction;
 use andromeda_ngsi_ld_geometry::{bounding_box::BoundingBox, form::GeometryForm};
@@ -55,7 +56,7 @@ pub(crate) struct ExpandedGeometry {
     /// The `bbox`, when one was written.
     pub bbox: Option<BoundingBox>,
     /// The foreign members by expanded name, each with its values in order.
-    pub foreign: Vec<(String, Vec<ExpandedItem>)>,
+    pub foreign: Vec<(MemberName, Vec<ExpandedItem>)>,
 }
 
 impl ExpandedGeometry {
@@ -143,13 +144,13 @@ pub(crate) struct ExpandedNode {
     /// The members by expanded name, each with its values in order. A name
     /// two keys expanded to holds the values of both, in key order, once the
     /// node is built ([`ExpandedNode::merge_repeated_names`]).
-    pub members: Vec<(String, Vec<ExpandedItem>)>,
+    pub members: Vec<(MemberName, Vec<ExpandedItem>)>,
 }
 
 impl ExpandedNode {
     /// Add `values` as the member `name`, after the members added before it;
     /// a name added twice is merged once the node is built.
-    pub(crate) fn add_member(&mut self, name: String, values: Vec<ExpandedItem>) {
+    pub(crate) fn add_member(&mut self, name: MemberName, values: Vec<ExpandedItem>) {
         self.members.push((name, values));
     }
 
@@ -161,7 +162,7 @@ impl ExpandedNode {
         if !self.repeats_a_name() {
             return;
         }
-        let mut merged: IndexMap<String, Vec<ExpandedItem>> = IndexMap::with_capacity(self.members.len());
+        let mut merged: IndexMap<MemberName, Vec<ExpandedItem>> = IndexMap::with_capacity(self.members.len());
         for (name, values) in self.members.drain(..) {
             merged.entry(name).or_default().extend(values);
         }
@@ -190,23 +191,30 @@ impl ExpandedNode {
     /// The values of the member `name`, when the node carries it.
     #[must_use]
     pub(crate) fn member(&self, name: &str) -> Option<&[ExpandedItem]> {
-        self.members.iter().find(|(existing, _)| existing == name).map(|(_, values)| values.as_slice())
+        self.members.iter().find(|(existing, _)| *existing == name).map(|(_, values)| values.as_slice())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::expanded_tree::{ExpandedItem, ExpandedNode, Scalar, ValueObject};
-    use std::time::{Duration, Instant};
+    use crate::{
+        expanded_tree::{ExpandedItem, ExpandedNode, Scalar, ValueObject},
+        member_name::MemberName,
+    };
+    use jsonld::{Id, Term};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
 
     #[test]
     fn two_keys_expanding_to_one_name_share_one_member_in_key_order() {
         let mut node = ExpandedNode::default();
         let first = ExpandedItem::Value(ValueObject::plain(Scalar::Boolean(true)));
         let second = ExpandedItem::Value(ValueObject::plain(Scalar::Boolean(false)));
-        node.add_member("https://ex.org/a".to_owned(), vec![first.clone()]);
-        node.add_member("https://ex.org/b".to_owned(), vec![first.clone()]);
-        node.add_member("https://ex.org/a".to_owned(), vec![second.clone()]);
+        node.add_member(MemberName::Spelled("https://ex.org/a"), vec![first.clone()]);
+        node.add_member(MemberName::Spelled("https://ex.org/b"), vec![first.clone()]);
+        node.add_member(MemberName::Spelled("https://ex.org/a"), vec![second.clone()]);
         node.merge_repeated_names();
 
         pretty_assertions::assert_eq!(node.member("https://ex.org/a"), Some([first.clone(), second].as_slice()));
@@ -224,7 +232,8 @@ mod tests {
     fn a_node_of_many_members_keeps_each_name_once_in_the_order_it_came() {
         const MEMBERS: usize = 200_000;
         const BOUND: Duration = Duration::from_secs(6);
-        let name = |index: usize| format!("https://ex.org/m{index}");
+        let text = |index: usize| format!("https://ex.org/m{index}");
+        let name = |index: usize| MemberName::Expanded(Arc::new(Term::Id(Id::from_string(text(index)))));
         let value = || vec![ExpandedItem::Value(ValueObject::plain(Scalar::Boolean(true)))];
         let started = Instant::now();
         let mut distinct = ExpandedNode::default();
@@ -242,7 +251,7 @@ mod tests {
                 .members
                 .iter()
                 .enumerate()
-                .all(|(index, (key, values))| *key == name(index) && values.len() == 2)
+                .all(|(index, (key, values))| *key == *text(index) && values.len() == 2)
         );
     }
 

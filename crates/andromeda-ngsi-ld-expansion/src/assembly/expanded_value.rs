@@ -136,7 +136,7 @@ fn value_node<M: MemberMode>(attribute: &AttributeName, node: ExpandedNode) -> R
     let mut members = ValueNodeMembers::<M>::default();
     members.reserve(node.members.len());
     for (name, items) in node.members {
-        let name = name.parse::<ExpandedValueName>().map_err(EntityRefusal::ExpandedMemberName)?;
+        let name = name.as_str().parse::<ExpandedValueName>().map_err(EntityRefusal::ExpandedMemberName)?;
         members.insert(name, node_member::<M>(attribute, items)?);
     }
     Ok(ValueNode::new(id, types, members))
@@ -169,6 +169,7 @@ mod tests {
     use crate::{
         assembly::expanded_value::expanded_value,
         expanded_tree::{ExpandedItem, ExpandedNode, Scalar, ValueObject},
+        member_name::MemberName,
     };
     use andromeda_ngsi_ld_entity::{
         expanded_value::ExpandedValue,
@@ -189,7 +190,7 @@ mod tests {
     /// A structured value whose member `street` holds `items`.
     fn structured(items: Vec<ExpandedItem>) -> ExpandedItem {
         ExpandedItem::Node(ExpandedNode {
-            members: vec![("https://example.org/street".to_owned(), items)],
+            members: vec![(MemberName::Spelled("https://example.org/street"), items)],
             ..ExpandedNode::default()
         })
     }
@@ -227,7 +228,7 @@ mod tests {
     fn a_node_naming_the_null_beside_members_is_refused() {
         let node = ExpandedItem::Node(ExpandedNode {
             id: Some("urn:ngsi-ld:null".to_owned()),
-            members: vec![("https://example.org/level".to_owned(), vec![text("1")])],
+            members: vec![(MemberName::Spelled("https://example.org/level"), vec![text("1")])],
             ..ExpandedNode::default()
         });
         let refusal = expanded_value::<Fragment>(&attribute(), node).expect_err("the Null is no node identifier");

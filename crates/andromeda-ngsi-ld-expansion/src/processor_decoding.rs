@@ -14,6 +14,7 @@ use crate::{
     attribute_fragment::AttributeFragment,
     compact_walk::literal::direction_of,
     expanded_tree::{ExpandedItem, ExpandedNode, Scalar, ValueObject},
+    member_name::MemberName,
     term_scope::id_text,
 };
 use andromeda_json_literal::JsonLiteral;
@@ -23,8 +24,9 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, temporal::temporal_document::TemporalDocument};
 use compact_str::CompactString;
 use iri_rs::IriBuf;
-use jsonld::{ExpandedDocument, IndexedObject, Node, NodeParts, Object, Value as ObjectValue, object::Literal};
+use jsonld::{ExpandedDocument, IndexedObject, Node, NodeParts, Object, Term, Value as ObjectValue, object::Literal};
 use rdfx::BlankIdBuf;
+use std::sync::Arc;
 
 /// Read the processor's expansion of an entity document.
 ///
@@ -60,7 +62,7 @@ pub fn decode_attribute_fragment(attribute: &AttributeName, document: ExpandedDo
     let (Some((name, items)), None) = (members.next(), members.next()) else {
         return Err(malformed(attribute, MemberShape::Attribute));
     };
-    attribute_fragment(&name, items)
+    attribute_fragment(name.as_str(), items)
 }
 
 /// Read the values of the one member of the node `{"<key>": <value>}` the
@@ -168,7 +170,7 @@ fn node_item(node: Node<IriBuf, BlankIdBuf>) -> Result<ExpandedNode, EntityRefus
     };
     for (property, objects) in properties {
         let values = objects.into_iter().map(item).collect::<Result<Vec<_>, EntityRefusal>>()?;
-        expanded.add_member(id_text(&property), values);
+        expanded.add_member(MemberName::Expanded(Arc::new(Term::Id(property))), values);
     }
     expanded.merge_repeated_names();
     Ok(expanded)

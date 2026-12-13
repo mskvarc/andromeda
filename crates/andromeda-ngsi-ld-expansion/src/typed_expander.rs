@@ -120,7 +120,7 @@ impl<'c> TypedExpander<'c> {
         prefixed_names::attribute(self.context, attribute, member)?;
         self.walk(
             |scope| expanded(member, scope, attribute.as_str())?.ok_or(Decline::MalformedJsonLd),
-            |(name, items)| attribute_fragment(&name, items),
+            |(name, items)| attribute_fragment(name.as_str(), items),
         )
     }
 
