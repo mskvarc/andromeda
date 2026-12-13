@@ -13,8 +13,10 @@ use std::fmt::Debug;
 
 /// The spelling of one kind of node the engine joins.
 pub trait LinkedRepresentation {
-    /// The node: one entity as this representation holds it.
-    type Node: Debug;
+    /// The node: one entity as this representation holds it. A traversal
+    /// fetches the remote nodes of a level concurrently while it holds the
+    /// local ones, so a node is moved and shared between tasks.
+    type Node: Debug + Send + Sync;
 
     /// The node's identifier, or `None` when it carries none an entity could
     /// be keyed by.

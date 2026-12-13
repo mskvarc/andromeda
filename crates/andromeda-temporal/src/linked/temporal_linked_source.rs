@@ -26,6 +26,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{
     candidate::LinkedCandidate,
+    held::HeldIdentifiers,
     representation::LinkedRepresentation,
     source::{LevelRead, LinkedSource, RemoteReach, RemoteRead, RemoteResolution},
 };
@@ -36,7 +37,10 @@ use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_ngsi_ld_render::temporal::temporal_evolutions::TemporalEvolutions;
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use indexmap::IndexMap;
-use std::{future::Future, num::NonZeroU32};
+use std::{
+    future::Future,
+    num::{NonZeroU32, NonZeroUsize},
+};
 
 /// The Linked Entities of one temporal read: the branch they are read from,
 /// as the reader found it when the read began, the window they are rendered
@@ -129,7 +133,7 @@ impl<'s> TemporalLinkedSource<'s> {
     /// A source that cannot be consulted degrades the join rather than the
     /// request (clause 4.5.23): the candidate stays unresolved, and the read
     /// says what is missing.
-    async fn fetch(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: &[Identifier]) -> RemoteRead<TemporalBody> {
+    async fn fetch(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: HeldIdentifiers<'_>) -> RemoteRead<TemporalBody> {
         let Some(remote) = self.service.remote_temporal_linked.as_ref() else {
             return RemoteRead::nothing();
         };
@@ -188,12 +192,16 @@ impl LinkedSource for TemporalLinkedSource<'_> {
         self.read_locally(candidates)
     }
 
-    fn fetch_remote(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: &[Identifier]) -> impl Future<Output = RemoteRead<TemporalBody>> + Send {
+    fn fetch_remote(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: HeldIdentifiers<'_>) -> impl Future<Output = RemoteRead<TemporalBody>> + Send {
         self.fetch(candidate, depth, held)
     }
 
-    fn federates(&self) -> bool {
-        self.target.permits_federation() && self.service.remote_temporal_linked.is_some()
+    fn remote_fetch_limit(&self) -> Option<NonZeroUsize> {
+        self.service
+            .remote_temporal_linked
+            .as_ref()
+            .filter(|_| self.target.permits_federation())
+            .map(|remote| remote.concurrency())
     }
 
     fn remote_reach(&self, candidate: &LinkedCandidate) -> impl Future<Output = RemoteReach> + Send {

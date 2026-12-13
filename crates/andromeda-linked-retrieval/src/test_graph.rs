@@ -5,6 +5,7 @@ use crate::{
     candidate::LinkedCandidate,
     edge::{LinkedEdge, RemoteEligibility},
     graph::LinkedGraph,
+    held::HeldIdentifiers,
     keyword::Keyword,
     representation::LinkedRepresentation,
     source::{LevelRead, LinkedSource, RemoteReach, RemoteRead},
@@ -19,9 +20,15 @@ use std::{
     collections::HashMap,
     future::{Future, ready},
     mem::take,
-    num::NonZeroU32,
-    sync::{Mutex, MutexGuard},
+    num::{NonZeroU32, NonZeroUsize},
+    sync::{
+        Mutex,
+        MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
+use tokio::time::sleep;
 
 /// The identifier `urn:ngsi-ld:T:<raw>`.
 pub(crate) fn id(raw: &str) -> Identifier {
@@ -143,15 +150,6 @@ pub(crate) enum RemoteAnswer {
     Unreachable,
 }
 
-/// Whether the test source consults the remainder of the system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Federation {
-    /// It does.
-    Federated,
-    /// It does not.
-    LocalOnly,
-}
-
 /// One call the traversal made into the test source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Call {
@@ -175,13 +173,25 @@ pub(crate) struct FakeSource {
     local: HashMap<Identifier, Node>,
     /// What the remainder of the system answers.
     remote: HashMap<Identifier, RemoteAnswer>,
-    /// Whether the remainder is consulted.
-    federation: Federation,
+    /// How long the holder of an identifier takes to answer; one not listed
+    /// answers at once.
+    delays: HashMap<Identifier, Duration>,
+    /// How many fetches the source carries at once, `None` when the remainder
+    /// is not consulted.
+    limit: Option<NonZeroUsize>,
     /// How far a remote holder resolves.
     reach: RemoteReach,
     /// Every call made.
     calls: Mutex<Vec<Call>>,
+    /// How many fetches are running.
+    running: AtomicUsize,
+    /// The most fetches that ran at once.
+    peak: AtomicUsize,
 }
+
+/// How many fetches a federated test source carries at once unless a test
+/// limits it, the default of `federation.forwarding.max_concurrent`.
+const UNLIMITED_FETCHES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(15);
 
 impl FakeSource {
     /// A source holding `local` and consulting nothing else.
@@ -189,22 +199,38 @@ impl FakeSource {
         FakeSource {
             local: local.into_iter().map(|node| (node.id.clone(), node)).collect(),
             remote: HashMap::new(),
-            federation: Federation::LocalOnly,
+            delays: HashMap::new(),
+            limit: None,
             reach: RemoteReach::Subgraph,
             calls: Mutex::new(Vec::new()),
+            running: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
         }
     }
 
     /// The source, consulting a remainder that answers `remote`.
     pub(crate) fn federated(mut self, remote: impl IntoIterator<Item = (&'static str, RemoteAnswer)>) -> FakeSource {
         self.remote = remote.into_iter().map(|(raw, answer)| (id(raw), answer)).collect();
-        self.federation = Federation::Federated;
+        self.limit = Some(UNLIMITED_FETCHES);
         self
     }
 
     /// The source, holding a remainder it never consults.
     pub(crate) const fn without_federation(mut self) -> FakeSource {
-        self.federation = Federation::LocalOnly;
+        self.limit = None;
+        self
+    }
+
+    /// The source, carrying at most `limit` fetches at once.
+    pub(crate) fn limited_to(mut self, limit: usize) -> FakeSource {
+        self.limit = Some(NonZeroUsize::new(limit).expect("a positive limit"));
+        self
+    }
+
+    /// The source, the holders of the listed identifiers answering after the
+    /// listed number of milliseconds.
+    pub(crate) fn answering_after(mut self, delays: impl IntoIterator<Item = (&'static str, u64)>) -> FakeSource {
+        self.delays = delays.into_iter().map(|(raw, millis)| (id(raw), Duration::from_millis(millis))).collect();
         self
     }
 
@@ -222,6 +248,11 @@ impl FakeSource {
     /// The remote fetches made so far.
     pub(crate) fn fetches(&self) -> Vec<Call> {
         self.calls().iter().filter(|call| matches!(call, Call::Fetch { .. })).cloned().collect()
+    }
+
+    /// The most fetches that ran at once.
+    pub(crate) fn peak_fetches(&self) -> usize {
+        self.peak.load(Ordering::SeqCst)
     }
 }
 
@@ -244,11 +275,11 @@ impl LinkedSource for FakeSource {
         ready(Ok(read))
     }
 
-    fn fetch_remote(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: &[Identifier]) -> impl Future<Output = RemoteRead<Node>> + Send {
+    fn fetch_remote(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: HeldIdentifiers<'_>) -> impl Future<Output = RemoteRead<Node>> + Send {
         self.calls().push(Call::Fetch {
             id: candidate.id.clone(),
             depth: depth.get(),
-            held: held.to_vec(),
+            held: held.identifiers().cloned().collect(),
         });
         let read = match self.remote.get(&candidate.id) {
             Some(RemoteAnswer::Nodes(nodes)) => {
@@ -265,11 +296,20 @@ impl LinkedSource for FakeSource {
             Some(RemoteAnswer::Unreachable) => RemoteRead::unreachable(&candidate.id, &"the holder cannot be reached"),
             None => RemoteRead::nothing(),
         };
-        ready(read)
+        let delay = self.delays.get(&candidate.id).copied();
+        let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak.fetch_max(running, Ordering::SeqCst);
+        async move {
+            if let Some(delay) = delay {
+                sleep(delay).await;
+            }
+            self.running.fetch_sub(1, Ordering::SeqCst);
+            read
+        }
     }
 
-    fn federates(&self) -> bool {
-        self.federation == Federation::Federated
+    fn remote_fetch_limit(&self) -> Option<NonZeroUsize> {
+        self.limit
     }
 
     fn remote_reach(&self, _candidate: &LinkedCandidate) -> impl Future<Output = RemoteReach> + Send {

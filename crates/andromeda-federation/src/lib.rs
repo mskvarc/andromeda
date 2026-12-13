@@ -240,7 +240,11 @@ use andromeda_outbound_http::{
     endpoint_guard::PrivateIpGuard,
 };
 use andromeda_registration::{registration_census::RegistrationCensus, store::RegistrationStore};
-use std::{num::NonZeroU32, sync::Arc, time::Duration};
+use std::{
+    num::{NonZeroU32, NonZeroUsize},
+    sync::Arc,
+    time::Duration,
+};
 
 /// Service for forwarding NGSI-LD operations to registered context sources.
 pub struct FederationService {
@@ -267,7 +271,7 @@ pub struct FederationService {
     /// Protocol token appended with the local alias to every forwarded request.
     received_protocol: ReceivedProtocol,
     /// Maximum number of parallel CSR fan-out HTTP requests per operation.
-    csr_concurrency: usize,
+    csr_concurrency: NonZeroUsize,
     /// The deadline a forwarded request gets when its registration sets none.
     default_timeout: Duration,
     /// The open cooldown windows that decline forwarded requests (clause 6.3.17).
@@ -334,7 +338,7 @@ impl FederationService {
             engine,
             local,
             received_protocol,
-            csr_concurrency: config.forwarding.max_concurrent.get(),
+            csr_concurrency: config.forwarding.max_concurrent,
             default_timeout: config.forwarding.request_timeout(),
             cooldowns: CooldownRegistry::new(
                 CooldownPolicy::try_from(&config.cooldown).map_err(|error| FederationError::from(FederationInvariant::CooldownPolicy(error)))?,
@@ -349,6 +353,13 @@ impl FederationService {
             max_query_instances: config.query.max_instances,
             aggregation_gathering: AggregationGathering::configured(config.query.aggregation),
         })
+    }
+
+    /// The most forwarded requests one operation has in flight at once
+    /// (`federation.forwarding.max_concurrent`).
+    #[must_use]
+    pub const fn forwarding_concurrency(&self) -> NonZeroUsize {
+        self.csr_concurrency
     }
 
     /// The limits one federated query is held to before it is refused with

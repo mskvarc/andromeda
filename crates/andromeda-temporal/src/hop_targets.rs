@@ -31,6 +31,7 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_linked_retrieval::held::HeldIdentifiers;
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_entity::document::{attribute_member::AttributeMember, instance_document::InstanceDocument};
 use andromeda_ngsi_ld_lexicon::{
@@ -52,10 +53,8 @@ use andromeda_ngsi_ld_query::{
 use andromeda_ngsi_ld_query_evaluation::queried_entity::linked_entities::LinkedEntities;
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
-use std::{
-    collections::{HashMap, HashSet},
-    num::NonZeroU32,
-};
+use indexmap::IndexSet;
+use std::{collections::HashMap, num::NonZeroU32};
 
 /// The entities a hop reaches, by identifier.
 #[derive(Debug, Default)]
@@ -132,7 +131,7 @@ impl TemporalService {
     ) -> Result<HopReading, TemporalError> {
         let scope = self.reader.read_scope(target, ScopeReach::Every).await?;
         let mut reading = HopReading::default();
-        let mut seen: HashSet<Identifier> = HashSet::new();
+        let mut seen: IndexSet<Identifier> = IndexSet::new();
         let mut frontier = objects_of(parts.iter().copied(), hops.first());
         for depth in 1..=hops.len() {
             frontier.retain(|object| seen.insert(object.clone()));
@@ -189,12 +188,11 @@ impl TemporalService {
     /// # Errors
     ///
     /// Returns [`TemporalError`] when the temporal catalogue cannot be read.
-    async fn read_target_level(&self, read: &TargetRead<'_>, ids: &[Identifier], visited: &HashSet<Identifier>) -> Result<HopReading, TemporalError> {
+    async fn read_target_level(&self, read: &TargetRead<'_>, ids: &[Identifier], visited: &IndexSet<Identifier>) -> Result<HopReading, TemporalError> {
         let catalogued = self.reader.entity_types(read.scope, ids).await?;
         let compactor = self.engine.compactor(read.context);
         let compactor = EntityCompactor::new(&compactor);
         let remote = self.remote_temporal_linked.as_ref().filter(|_| read.target.permits_federation());
-        let held: Vec<Identifier> = visited.iter().cloned().collect();
         let mut level = HopReading::default();
         for id in ids {
             let mut parts: Vec<TemporalHistory> = Vec::new();
@@ -206,7 +204,10 @@ impl TemporalService {
                 }
             }
             if let Some(remote) = remote {
-                match remote.fetch_linked_temporal(id, NonZeroU32::MIN, &held, read.window, read.context).await {
+                match remote
+                    .fetch_linked_temporal(id, NonZeroU32::MIN, HeldIdentifiers::new(visited, id), read.window, read.context)
+                    .await
+                {
                     Ok(resolution) => {
                         for failure in &resolution.failures {
                             tracing::warn!("Hop target {} was not fully resolved: {} ({})", failure.id, failure.detail, failure.kind);

@@ -103,7 +103,7 @@ impl FederationService {
             cacheability,
             entity_map,
         } = conditions;
-        fan_out_unordered(targets, self.csr_concurrency, |(registration, forwarded)| async move {
+        fan_out_unordered(targets, self.csr_concurrency.get(), |(registration, forwarded)| async move {
             let source = SourceRead::builder()
                 .registration(&registration)
                 .inbound(context)

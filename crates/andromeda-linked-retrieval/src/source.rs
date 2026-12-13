@@ -2,19 +2,24 @@
 //!
 //! A source answers "read these identifiers" from where its consumer's data
 //! lives, and "fetch this one from the remainder of the system" (clause
-//! 4.5.23.1). Which identifiers are asked for, in which order, to which depth
-//! and with which already-held identifiers is the traversal's decision, never
-//! the source's.
+//! 4.5.23.1). Which identifiers are asked for, in which order, how many at
+//! once, to which depth and with which already-held identifiers is the
+//! traversal's decision, never the source's; a source states only how many
+//! fetches it can carry at once.
 //!
 //! The methods return `impl Future` rather than a boxed future, the same
 //! desugared shape the query crate's term expander uses: the traversal is
 //! generic over its source, so nothing needs a trait object.
 
-use crate::{candidate::LinkedCandidate, edge::LinkedEdge, representation::LinkedRepresentation};
+use crate::{candidate::LinkedCandidate, edge::LinkedEdge, held::HeldIdentifiers, representation::LinkedRepresentation};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use indexmap::IndexMap;
-use std::{fmt, future::Future, num::NonZeroU32};
+use std::{
+    fmt,
+    future::Future,
+    num::{NonZeroU32, NonZeroUsize},
+};
 
 /// The node type a source reads.
 pub type NodeOf<S> = <<S as LinkedSource>::Representation as LinkedRepresentation>::Node;
@@ -121,10 +126,12 @@ pub trait LinkedSource: Sync {
     /// Fetch one candidate from the remainder of the system, resolving `depth`
     /// levels counting the candidate's own, and passing on `held` as the
     /// identifiers the requester already holds.
-    fn fetch_remote(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: &[Identifier]) -> impl Future<Output = RemoteRead<NodeOf<Self>>> + Send;
+    fn fetch_remote(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: HeldIdentifiers<'_>) -> impl Future<Output = RemoteRead<NodeOf<Self>>> + Send;
 
-    /// Whether this source consults the remainder of the system at all.
-    fn federates(&self) -> bool;
+    /// How many candidates of one level may be fetched from the remainder of
+    /// the system at once, or `None` when this source does not consult the
+    /// remainder of the system at all.
+    fn remote_fetch_limit(&self) -> Option<NonZeroUsize>;
 
     /// How far the holder of `candidate` resolves on its own.
     fn remote_reach(&self, candidate: &LinkedCandidate) -> impl Future<Output = RemoteReach> + Send;

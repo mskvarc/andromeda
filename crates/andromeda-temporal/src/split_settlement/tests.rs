@@ -8,7 +8,10 @@ use crate::{
     stub_broker::{StubBroker, admitted, live_target, service, service_over, uri},
 };
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_linked_retrieval::source::{RemoteReach, RemoteResolution};
+use andromeda_linked_retrieval::{
+    held::HeldIdentifiers,
+    source::{RemoteReach, RemoteResolution},
+};
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::AttributeType,
@@ -42,7 +45,7 @@ use chrono::{DateTime, Utc};
 use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::{
     collections::HashMap,
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroUsize},
     sync::{Arc, Mutex},
 };
 
@@ -391,7 +394,7 @@ impl RemoteTemporalLinkedSource for OtherHolders {
         &self,
         id: &Identifier,
         _remaining_depth: NonZeroU32,
-        _visited: &[Identifier],
+        _held: HeldIdentifiers<'_>,
         window: &TemporalLinkedWindow,
         _context: &ContextSpec,
     ) -> Result<RemoteResolution<TemporalHistory>, TemporalError> {
@@ -403,6 +406,10 @@ impl RemoteTemporalLinkedSource for OtherHolders {
             entities: self.held.get(id).cloned().unwrap_or_default(),
             failures: Vec::new(),
         })
+    }
+
+    fn concurrency(&self) -> NonZeroUsize {
+        NonZeroUsize::MIN
     }
 }
 

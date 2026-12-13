@@ -14,11 +14,14 @@
 
 use crate::error::EntityError;
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_linked_retrieval::source::RemoteResolution;
+use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteResolution};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use futures::future::BoxFuture;
-use std::{fmt, num::NonZeroU32};
+use std::{
+    fmt,
+    num::{NonZeroU32, NonZeroUsize},
+};
 
 /// Fetches an `objectType`-annotated Linked Entity that is not stored locally
 /// (clause 4.5.23.1: a Relationship annotated with an `objectType` declares its
@@ -40,8 +43,8 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
     /// *including* the level `id` itself sits on, so a value of one means the
     /// entity alone is wanted and nothing it links to.
     ///
-    /// `visited` lists, in traversal order, the identifiers the caller has
-    /// already resolved or deliberately excluded, and never contains `id`. An
+    /// `held` yields, in traversal order, the identifiers the caller has
+    /// already resolved or deliberately excluded, and never `id`. An
     /// implementation passes them on as the entities the requester already
     /// holds (clause 4.5.23 `containedBy`), which keeps a link back into the
     /// already-walked part of the graph from being fetched twice.
@@ -57,7 +60,7 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
         &'life0 self,
         id: &'life1 Identifier,
         remaining_depth: NonZeroU32,
-        visited: &'life2 [Identifier],
+        held: HeldIdentifiers<'life2>,
         context: &'life3 ContextSpec,
     ) -> BoxFuture<'async_trait, Result<RemoteResolution<ReceivedState>, EntityError>>
     where
@@ -66,4 +69,8 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
         'life2: 'async_trait,
         'life3: 'async_trait,
         Self: 'async_trait;
+
+    /// How many Linked Entities one level of a traversal may fetch through
+    /// this source at once.
+    fn concurrency(&self) -> NonZeroUsize;
 }

@@ -13,6 +13,7 @@ use crate::{
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_linked_retrieval::{
+    held::HeldIdentifiers,
     keyword::Keyword,
     plan::JoinPlan,
     representation::LinkedRepresentation,
@@ -36,7 +37,7 @@ use async_trait::async_trait;
 use sonic_rs::{Value, json};
 use std::{
     collections::HashMap,
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroUsize},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -149,14 +150,14 @@ impl RemoteTemporalLinkedSource for RecordingSource {
         &self,
         id: &Identifier,
         remaining_depth: NonZeroU32,
-        visited: &[Identifier],
+        held: HeldIdentifiers<'_>,
         _window: &TemporalLinkedWindow,
         _context: &ContextSpec,
     ) -> Result<RemoteResolution<TemporalHistory>, TemporalError> {
         self.calls().push(RemoteCall {
             id: id.clone(),
             remaining_depth,
-            visited: visited.to_vec(),
+            visited: held.identifiers().cloned().collect(),
         });
         match &self.outcome {
             RemoteOutcome::Returns(entities) => Ok(RemoteResolution {
@@ -165,6 +166,10 @@ impl RemoteTemporalLinkedSource for RecordingSource {
             }),
             RemoteOutcome::Fails => Err(TemporalError::from(PersistenceFailure::Unavailable)),
         }
+    }
+
+    fn concurrency(&self) -> NonZeroUsize {
+        NonZeroUsize::MIN
     }
 }
 

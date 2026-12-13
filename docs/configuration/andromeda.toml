@@ -1522,7 +1522,10 @@ max_poll_interval = "30s"
 # source may resolve into.
 [federation.forwarding]
 
-# The most forwarded requests one operation has in flight at once.
+# The most forwarded requests one operation has in flight at once. A Linked
+# Entity retrieval also fetches at most this many Linked Entities of one level
+# from context sources at once, each through a forwarded retrieval held to the
+# same bound.
 #
 # Must be above zero.
 max_concurrent = 16

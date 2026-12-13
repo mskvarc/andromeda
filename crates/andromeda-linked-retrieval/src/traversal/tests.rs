@@ -6,10 +6,11 @@ use crate::{
     test_graph::{Call, FakeSource, Node, Nodes, RemoteAnswer, id, node},
     traversal::traverse,
 };
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailureKind;
 use pretty_assertions::assert_eq;
-use std::{num::NonZeroU32, slice::from_ref};
+use std::{num::NonZeroU32, slice::from_ref, time::Duration};
+use tokio::time::Instant;
 
 fn level(depth: u32) -> Option<NonZeroU32> {
     NonZeroU32::new(depth)
@@ -217,4 +218,148 @@ async fn the_level_read_edges_are_used_not_the_rendered_nodes() {
     let source = FakeSource::local([node("B", &[("next", "C")]).hiding_its_links(), node("C", &[])]);
     let graph = walk(&source, &node("A", &[("next", "B")]), &TraversalBounds::of(level(2), None)).await;
     assert_eq!(resolved(&graph), vec!["urn:ngsi-ld:T:B", "urn:ngsi-ld:T:C"]);
+}
+
+/// The root `A` naming the five annotated targets `T1` to `T5`, in order.
+fn five_targets() -> Node {
+    node("A", &[("l1", "T1"), ("l2", "T2"), ("l3", "T3"), ("l4", "T4"), ("l5", "T5")]).annotated()
+}
+
+/// A remainder holding each of `T1` to `T5` alone.
+fn five_holders() -> FakeSource {
+    FakeSource::local([]).federated(["T1", "T2", "T3", "T4", "T5"].map(|raw| (raw, RemoteAnswer::Nodes(vec![node(raw, &[])]))))
+}
+
+const FIVE_RESOLVED: [&str; 5] = [
+    "urn:ngsi-ld:T:T1",
+    "urn:ngsi-ld:T:T2",
+    "urn:ngsi-ld:T:T3",
+    "urn:ngsi-ld:T:T4",
+    "urn:ngsi-ld:T:T5",
+];
+
+/// Five holders answering after 100 ms each are asked at once, so the level
+/// takes one delay rather than five.
+#[tokio::test(start_paused = true)]
+async fn the_remote_targets_of_a_level_are_fetched_at_once() {
+    let source = five_holders().answering_after(["T1", "T2", "T3", "T4", "T5"].map(|raw| (raw, 100)));
+    let started = Instant::now();
+    let graph = walk(&source, &five_targets(), &TraversalBounds::of(level(1), None)).await;
+    assert_eq!(started.elapsed(), Duration::from_millis(100));
+    assert_eq!(source.peak_fetches(), 5);
+    assert_eq!(resolved(&graph), FIVE_RESOLVED);
+}
+
+/// The holders answer last-listed first, and the level still reads in
+/// candidate order. `T1` and `T2` both answer with an `X`: the one `T1`
+/// answered is kept, as a walk asking `T1` first would keep it, though `T2`
+/// answered sooner.
+#[tokio::test(start_paused = true)]
+async fn the_answers_of_a_level_are_folded_in_candidate_order_whichever_arrives_first() {
+    let source = FakeSource::local([])
+        .federated([
+            ("T1", RemoteAnswer::Nodes(vec![node("T1", &[]), node("X", &[]).with_properties(&["fromT1"])])),
+            ("T2", RemoteAnswer::Nodes(vec![node("T2", &[]), node("X", &[]).with_properties(&["fromT2"])])),
+            ("T3", RemoteAnswer::Nodes(vec![node("T3", &[])])),
+        ])
+        .answering_after([("T1", 300), ("T2", 200), ("T3", 100)]);
+    let root = node("A", &[("l1", "T1"), ("l2", "T2"), ("l3", "T3")]).annotated();
+    let graph = walk(&source, &root, &TraversalBounds::of(level(2), None)).await;
+    assert_eq!(
+        resolved(&graph),
+        vec!["urn:ngsi-ld:T:T1", "urn:ngsi-ld:T:X", "urn:ngsi-ld:T:T2", "urn:ngsi-ld:T:T3"]
+    );
+    let kept = graph
+        .nodes
+        .get(&id("X"))
+        .map(|x| x.properties.iter().map(AttributeName::as_str).collect::<Vec<_>>());
+    assert_eq!(kept, Some(vec!["fromT1"]));
+}
+
+/// A source carrying two fetches at once runs five 100 ms fetches in three
+/// rounds, never more than two at a time.
+#[tokio::test(start_paused = true)]
+async fn no_more_fetches_of_a_level_run_at_once_than_the_source_carries() {
+    let source = five_holders()
+        .limited_to(2)
+        .answering_after(["T1", "T2", "T3", "T4", "T5"].map(|raw| (raw, 100)));
+    let started = Instant::now();
+    let graph = walk(&source, &five_targets(), &TraversalBounds::of(level(1), None)).await;
+    assert_eq!(source.peak_fetches(), 2);
+    assert_eq!(started.elapsed(), Duration::from_millis(300));
+    assert_eq!(resolved(&graph), FIVE_RESOLVED);
+}
+
+/// Of five targets fetched two at a time, `T1`'s holder fails at once and
+/// `T2`'s answers after 500 ms. `T3` to `T5` take the other place in turn and
+/// are all in by 300 ms, so the level takes as long as `T2` alone, and only
+/// `T1` is reported.
+#[tokio::test(start_paused = true)]
+async fn a_failing_or_slow_holder_holds_back_no_other_target() {
+    let source = FakeSource::local([])
+        .federated([
+            ("T1", RemoteAnswer::Unreachable),
+            ("T2", RemoteAnswer::Nodes(vec![node("T2", &[])])),
+            ("T3", RemoteAnswer::Nodes(vec![node("T3", &[])])),
+            ("T4", RemoteAnswer::Nodes(vec![node("T4", &[])])),
+            ("T5", RemoteAnswer::Nodes(vec![node("T5", &[])])),
+        ])
+        .limited_to(2)
+        .answering_after([("T2", 500), ("T3", 100), ("T4", 100), ("T5", 100)]);
+    let started = Instant::now();
+    let graph = walk(&source, &five_targets(), &TraversalBounds::of(level(1), None)).await;
+    assert_eq!(started.elapsed(), Duration::from_millis(500));
+    assert_eq!(
+        resolved(&graph),
+        vec!["urn:ngsi-ld:T:T2", "urn:ngsi-ld:T:T3", "urn:ngsi-ld:T:T4", "urn:ngsi-ld:T:T5"]
+    );
+    let failures: Vec<(&str, LinkedResolutionFailureKind)> = graph.failures.iter().map(|failure| (failure.id.as_str(), failure.kind)).collect();
+    assert_eq!(failures, vec![("urn:ngsi-ld:T:T1", LinkedResolutionFailureKind::Unreachable)]);
+}
+
+/// Every fetch of a level is told the level's whole guard, the root and the
+/// other candidates of the level included, but never its own candidate.
+#[tokio::test]
+async fn every_fetch_of_a_level_is_told_the_guard_but_its_own_candidate() {
+    let source = FakeSource::local([]).federated(["B", "C", "D"].map(|raw| (raw, RemoteAnswer::Nodes(vec![node(raw, &[])]))));
+    let root = node("A", &[("first", "B"), ("second", "C"), ("third", "D")]).annotated();
+    walk(&source, &root, &TraversalBounds::of(level(2), None)).await;
+    let mut held: Vec<(Identifier, Vec<Identifier>)> = source
+        .fetches()
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::Fetch { id, held, .. } => Some((id, held)),
+            Call::Read(_) => None,
+        })
+        .collect();
+    held.sort_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
+    assert_eq!(
+        held,
+        vec![
+            (id("B"), ids(&["A", "C", "D"])),
+            (id("C"), ids(&["A", "B", "D"])),
+            (id("D"), ids(&["A", "B", "C"])),
+        ]
+    );
+}
+
+/// A holder that sends back another candidate of the level, though it was told
+/// the requester holds it, is not believed for it: the candidate is the one its
+/// own holder answers, whichever of the two answered first.
+#[tokio::test(start_paused = true)]
+async fn a_holder_answering_another_candidate_of_the_level_leaves_it_to_its_own_holder() {
+    let source = FakeSource::local([])
+        .federated([
+            ("T1", RemoteAnswer::Nodes(vec![node("T1", &[]), node("T2", &[]).with_properties(&["fromT1"])])),
+            ("T2", RemoteAnswer::Nodes(vec![node("T2", &[]).with_properties(&["fromT2"])])),
+        ])
+        .answering_after([("T2", 100)]);
+    let root = node("A", &[("l1", "T1"), ("l2", "T2")]).annotated();
+    let graph = walk(&source, &root, &TraversalBounds::of(level(1), None)).await;
+    assert_eq!(resolved(&graph), vec!["urn:ngsi-ld:T:T1", "urn:ngsi-ld:T:T2"]);
+    let kept = graph
+        .nodes
+        .get(&id("T2"))
+        .map(|t2| t2.properties.iter().map(AttributeName::as_str).collect::<Vec<_>>());
+    assert_eq!(kept, Some(vec!["fromT2"]));
 }

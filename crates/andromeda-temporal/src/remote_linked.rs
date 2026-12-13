@@ -21,7 +21,10 @@
 
 use crate::{error::TemporalError, temporal_invariant::TemporalInvariant};
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_linked_retrieval::source::{RemoteReach, RemoteResolution};
+use andromeda_linked_retrieval::{
+    held::HeldIdentifiers,
+    source::{RemoteReach, RemoteResolution},
+};
 use andromeda_ngsi_ld_lexicon::{
     aggr_method::AggrMethod,
     attribute_name::AttributeName,
@@ -38,7 +41,10 @@ use andromeda_ngsi_ld_request::{
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use std::{fmt, num::NonZeroU32};
+use std::{
+    fmt,
+    num::{NonZeroU32, NonZeroUsize},
+};
 
 /// The slice of history a forwarded Linked Entity retrieval must reproduce.
 ///
@@ -152,8 +158,8 @@ pub trait RemoteTemporalLinkedSource: fmt::Debug + Send + Sync + 'static {
     /// one unless [`Self::remote_reach`] answered
     /// [`RemoteReach::Subgraph`] for `id`.
     ///
-    /// `visited` lists, in traversal order, the identifiers the caller has
-    /// already resolved or deliberately excluded, and never contains `id`. An
+    /// `held` yields, in traversal order, the identifiers the caller has
+    /// already resolved or deliberately excluded, and never `id`. An
     /// implementation passes them on as the entities the requester already
     /// holds (clause 4.5.23 `containedBy`), which keeps a link back into the
     /// already-walked part of the graph from being fetched twice.
@@ -170,8 +176,12 @@ pub trait RemoteTemporalLinkedSource: fmt::Debug + Send + Sync + 'static {
         &self,
         id: &Identifier,
         remaining_depth: NonZeroU32,
-        visited: &[Identifier],
+        held: HeldIdentifiers<'_>,
         window: &TemporalLinkedWindow,
         context: &ContextSpec,
     ) -> Result<RemoteResolution<TemporalHistory>, TemporalError>;
+
+    /// How many Linked Entities one level of a traversal may fetch through
+    /// this source at once.
+    fn concurrency(&self) -> NonZeroUsize;
 }

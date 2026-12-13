@@ -85,7 +85,7 @@ impl FederationService {
 
         let resolver = TermResolver::new(&self.engine, context);
         let resolver = &resolver;
-        fan_out_unordered(csrs, self.csr_concurrency, |csr| async move {
+        fan_out_unordered(csrs, self.csr_concurrency.get(), |csr| async move {
             let url = match self.spelled_discovery(&csr, context, resolver, discovered, query_string).await {
                 Ok((segments, query_string)) => {
                     let segments = segments.iter().map(String::as_str).collect::<Vec<_>>();
