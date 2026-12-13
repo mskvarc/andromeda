@@ -9,7 +9,7 @@
 
 use crate::{
     compact_walk::{
-        element::{Expanded, expand_element},
+        element::{Expanded, expand_element, expand_shaped},
         literal::expand_instant,
         member::{Written, expand_member, expanded_member},
         object::{KeyedEntry, NodeBuilder, property_name},
@@ -20,12 +20,12 @@ use crate::{
     typed_walk::{
         member_census,
         merge_instance::merge_expanded,
-        written_field::{FieldNode, WrittenField, written_text},
+        written_field::{FieldNode, WrittenField},
     },
     written_member::{WrittenMember, WrittenMemberRef},
 };
 use andromeda_json_literal::piece::JsonPiece;
-use andromeda_ngsi_ld_geometry::{foreign_members::ForeignMembers, geometry::Geometry};
+use andromeda_ngsi_ld_geometry::geometry::Geometry;
 use andromeda_ngsi_ld_model::{
     attribute::{
         common_fields::CommonAttributeFields,
@@ -36,11 +36,10 @@ use andromeda_ngsi_ld_model::{
     },
     formed_string::FormedString,
 };
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, string_node::StringNode};
+use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape, compact_member_name::CompactMemberName, string_node::StringNode};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword, ngsi_ld_null::NULL_URI};
 use chrono::{DateTime, Utc};
 use jsonld::Term;
-use serde::{Serialize, Serializer};
 use std::{borrow::Cow, slice::from_ref};
 
 /// The concise Property clause 4.5.2.3 reads the NGSI-LD Null written in place
@@ -264,14 +263,20 @@ fn add_geometry(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, geomet
 /// The item a geometry the transport already read stands for: its positions,
 /// its `bbox`, and its foreign members (IETF RFC 7946 sections 5 and 6.1)
 /// expanded as the members of the object written under `key`, as the processor
-/// expands every member of a geometry object it reads.
+/// expands every member of a geometry object it reads. The object is the
+/// foreign members in name order, each value read in place from the literal
+/// it is held as.
 fn geometry_item(scope: &TermScope<'_>, key: &str, geometry: &Geometry) -> Result<ExpandedItem, Decline> {
     let mut expanded = ExpandedGeometry::bare(geometry.form().clone()); // clone: the returned geometry outlives the borrowed request, so it owns the form
     if let Some(members) = geometry.members() {
         expanded.bbox = members.bbox().copied();
         if !members.foreign().is_empty() {
-            let text = written_text(&ForeignObject(members.foreign()))?;
-            match expand_element(scope, Some(key), text.piece())? {
+            let foreign = members
+                .foreign()
+                .iter()
+                .map(|(name, value)| (CompactMemberName::of_parts(Cow::Borrowed(name.as_ref()), None), value.piece()))
+                .collect();
+            match expand_shaped(scope, Some(key), NodeShape::Object(NodeMembers::new(foreign)))? {
                 Expanded::One(ExpandedItem::Node(node)) if node.id.is_none() && node.types.is_empty() => expanded.foreign = node.members,
                 Expanded::Null => {}
                 Expanded::One(ExpandedItem::Node(_) | ExpandedItem::Value(_) | ExpandedItem::Json(_) | ExpandedItem::List(_) | ExpandedItem::Geometry(_))
@@ -280,15 +285,6 @@ fn geometry_item(scope: &TermScope<'_>, key: &str, geometry: &Geometry) -> Resul
         }
     }
     Ok(ExpandedItem::Geometry(Box::new(expanded)))
-}
-
-/// The foreign members of a geometry, written as the members of one object.
-struct ForeignObject<'a>(&'a ForeignMembers);
-
-impl Serialize for ForeignObject<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_map(self.0.iter().map(|(name, value)| (name.as_ref(), value)))
-    }
 }
 
 /// The member name `key` expands to, `None` for a key expansion drops.

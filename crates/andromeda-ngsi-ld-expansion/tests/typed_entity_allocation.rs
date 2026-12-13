@@ -56,6 +56,12 @@ const INTEGRAL_POLYGON_EXPANSION_ALLOCATIONS: [u64; 2] = [27, 27];
 /// Allocations expanding the `JsonProperty` of 1,000 and of 2,000 values.
 const JSON_PROPERTY_EXPANSION_ALLOCATIONS: [u64; 2] = [35, 36];
 
+/// The foreign members of the smaller geometry.
+const FOREIGN_MEMBERS: usize = 4;
+
+/// Allocations expanding the Point of 4 and of 8 foreign members.
+const FOREIGN_MEMBER_EXPANSION_ALLOCATIONS: [u64; 2] = [50, 69];
+
 /// Allocations expanding the Entity whose one Property value is a string
 /// written without an escape, and the one whose value is written with two.
 const STRING_VALUE_EXPANSION_ALLOCATIONS: [u64; 2] = [26, 29];
@@ -155,4 +161,18 @@ async fn expanding_a_json_property_makes_the_pinned_allocations() {
     let processed = expansion_context(&ContextSpec::core_only()).await;
     let counts = [JSON_VALUES, 2 * JSON_VALUES].map(|values| counted_expansion(&processed, &json_property_body(values).expect("the body is written")));
     assert_eq!(counts, JSON_PROPERTY_EXPANSION_ALLOCATIONS);
+}
+
+/// The body of an Entity whose `GeoProperty` is a Point carrying `members`
+/// foreign members, each holding a number.
+fn foreign_member_body(members: usize) -> String {
+    let foreign = (0..members).map(|index| format!(r#","m{index}":{index}"#)).collect::<Vec<_>>().concat();
+    format!(r#"{{"id":"urn:ngsi-ld:Parcel:1","type":"Parcel","area":{{"type":"GeoProperty","value":{{"type":"Point","coordinates":[1,2]{foreign}}}}}}}"#)
+}
+
+#[tokio::test]
+async fn expanding_a_geometry_with_foreign_members_makes_the_pinned_allocations() {
+    let processed = expansion_context(&ContextSpec::core_only()).await;
+    let counts = [FOREIGN_MEMBERS, 2 * FOREIGN_MEMBERS].map(|members| counted_expansion(&processed, &foreign_member_body(members)));
+    assert_eq!(counts, FOREIGN_MEMBER_EXPANSION_ALLOCATIONS);
 }

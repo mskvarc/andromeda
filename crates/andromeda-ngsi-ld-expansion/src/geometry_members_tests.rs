@@ -97,6 +97,42 @@ async fn a_foreign_member_named_by_a_user_term_expands_to_that_term() {
     );
 }
 
+/// Clause 5.5.7: foreign members holding objects, arrays and an escaped name
+/// expand member by member as the processor expands the object they make,
+/// each nested member under the terms of the context.
+#[tokio::test]
+async fn foreign_members_of_every_shape_expand_as_the_processor_expands_them() {
+    let document = entity(
+        &engine(),
+        json!({
+            "id": "urn:ngsi-ld:Parcel:5", "type": "Parcel",
+            "area": {"type": "GeoProperty", "value": {
+                "type": "Point", "coordinates": [1, 2],
+                "plot\"Name": "x", "survey": {"year": 2024, "by": ["a", "b"]}, "levels": [1, 2.5, null], "flag": true
+            }},
+            "@context": [{"survey": "https://ex.org/survey", "year": "https://ex.org/year"}, "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"]
+        }),
+        Normalization::Entity,
+    )
+    .await
+    .expect("the fixture expands")
+    .agreed();
+
+    let ValueSlot::Set(WrittenValue::Geometry(GeoValue::Geometry(area))) = instance(&document, &format!("{DEFAULT}area")).value() else {
+        panic!("a geometry");
+    };
+    let mut names: Vec<&str> = area
+        .members()
+        .expect("the members are kept")
+        .foreign()
+        .keys()
+        .map(ExpandedValueName::as_str)
+        .collect();
+    names.sort_unstable();
+    let (flag, levels, plot) = (format!("{DEFAULT}flag"), format!("{DEFAULT}levels"), format!("{DEFAULT}plot\"Name"));
+    pretty_assertions::assert_eq!(names, vec!["https://ex.org/survey", flag.as_str(), levels.as_str(), plot.as_str()]);
+}
+
 /// Clause 4.6.4: a Property whose value is a geometry keeps the box and the
 /// foreign member in the node it stores, as the processor stores them.
 #[tokio::test]
