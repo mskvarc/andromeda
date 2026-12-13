@@ -181,7 +181,7 @@ pub async fn notification_body_context(jsonld_context: Option<&IriBuf>, document
 /// leaves it in force last already, and a single context written as the one
 /// value it is.
 async fn presented_value(retained: WithoutCore<'_>, documents: &impl ContextTailLookup) -> Result<JsonLiteral, JsonLdError> {
-    let WithoutCore { mut kept, named_core } = retained;
+    let WithoutCore { mut kept, named_core, .. } = retained;
     let ends_with_core = match (named_core, kept.last()) {
         (NamedCore::Yes, _) | (NamedCore::No, None) => CoreInForce::NotLast,
         (NamedCore::No, Some(last)) => core_in_force_after(last, documents).await?,

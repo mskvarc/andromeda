@@ -13,11 +13,16 @@
 //! no effect: two requests whose contexts differ only in their `@base` process
 //! the same value. [`written_context_key`] keeps them, for what is told apart
 //! by the context as the client wrote it.
+//!
+//! The value is assembled once per spec, its references as written, and kept
+//! with the spec. The context as written and the value read with the tenant's
+//! stored contexts recognised are assembled again only where they differ from
+//! it: where a `@base` was left out, and where a reference is relative.
 
 use crate::{
     context_graph::reference_iri,
     context_spec::{ContextSpec, CoreContextPolicy},
-    context_value::{ContextEntry, EntriesShape, without_core, without_core_or_base, written_entries},
+    context_value::{ContextEntry, EntriesShape, LeftOutBase, NamedCore, WithoutCore, without_core, without_core_or_base, written_entries},
     engine::context_url::is_absolute_iri,
     hosted_context_recognizer::{HostedContextRecognizer, HostedReference},
 };
@@ -45,6 +50,20 @@ pub struct ResolvedContext {
     /// definition imports, in order: where the walk of its reference graph
     /// starts.
     references: Vec<IriBuf>,
+    /// Whether a `@base` the client wrote was left out of the value.
+    left_out_base: LeftOutBase,
+    /// Whether an entry of the value is a relative reference, which a reading
+    /// recognising the tenant's stored contexts may read otherwise.
+    relative: RelativeReference,
+}
+
+/// Whether one of the contexts a value names is a relative reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RelativeReference {
+    /// At least one is.
+    Present,
+    /// Every reference is absolute.
+    Absent,
 }
 
 impl ResolvedContext {
@@ -79,7 +98,17 @@ impl ResolvedContext {
 #[must_use]
 pub fn resolved_context(spec: &ContextSpec, reading: ReferenceReading<'_>) -> ResolvedContext {
     let core = spec.effective_core_url();
-    let entries = named_entries(spec, core.as_str(), reading, BaseMembers::LeftOut);
+    let WithoutCore {
+        kept: entries, left_out_base, ..
+    } = named_entries(spec, core.as_str(), reading, BaseMembers::LeftOut);
+    let relative = if entries
+        .iter()
+        .any(|entry| matches!(entry, ContextEntry::Reference(reference) if !is_absolute_iri(reference)))
+    {
+        RelativeReference::Present
+    } else {
+        RelativeReference::Absent
+    };
     let references = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -91,18 +120,42 @@ pub fn resolved_context(spec: &ContextSpec, reading: ReferenceReading<'_>) -> Re
     ResolvedContext {
         text: Arc::from(written_entries(&entries, EntriesShape::Array)),
         references,
+        left_out_base,
+        relative,
+    }
+}
+
+/// The `@context` a document written under `spec` is processed under, every
+/// root-relative reference to one of the tenant's own stored `@context`s
+/// read by `hosted` as its identifier ([`ReferenceReading::Hosted`]): the one
+/// the spec keeps, its references as written, when none of them is relative,
+/// since that reading leaves an absolute reference as it is.
+#[must_use]
+pub fn processed_context<'s>(spec: &'s ContextSpec, hosted: &dyn HostedContextRecognizer) -> Cow<'s, ResolvedContext> {
+    let as_written = spec.resolved_context();
+    match as_written.relative {
+        RelativeReference::Absent => Cow::Borrowed(as_written),
+        RelativeReference::Present => Cow::Owned(resolved_context(spec, ReferenceReading::Hosted(hosted))),
     }
 }
 
 /// The contexts `spec` names as the client wrote them, every `@base`
 /// included, assembled as [`resolved_context`] assembles them, as JSON text:
 /// two specs share it only when they name the same contexts, `@base` members
-/// alike, the core context aside.
+/// alike, the core context aside. A spec whose contexts carry no `@base` the
+/// broker leaves out is written as the text it is processed under, which it
+/// shares.
 #[must_use]
 pub fn written_context_key(spec: &ContextSpec) -> Arc<str> {
-    let core = spec.effective_core_url();
-    let entries = named_entries(spec, core.as_str(), ReferenceReading::AsWritten, BaseMembers::Kept);
-    Arc::from(written_entries(&entries, EntriesShape::Array))
+    let resolved = spec.resolved_context();
+    match resolved.left_out_base {
+        LeftOutBase::No => resolved.key(),
+        LeftOutBase::Yes => {
+            let core = spec.effective_core_url();
+            let written = named_entries(spec, core.as_str(), ReferenceReading::AsWritten, BaseMembers::Kept);
+            Arc::from(written_entries(&written.kept, EntriesShape::Array))
+        }
+    }
 }
 
 /// Whether the contexts assembled keep the `@base` members the client wrote.
@@ -116,20 +169,27 @@ enum BaseMembers {
 
 /// The contexts `spec` names, read as `reading` asks, without their core
 /// references and with the `@base` members `base` keeps, and `core` last.
-fn named_entries<'s>(spec: &'s ContextSpec, core: &'s str, reading: ReferenceReading<'_>, base: BaseMembers) -> Vec<ContextEntry<'s>> {
-    let mut entries = match spec.core_policy() {
-        CoreContextPolicy::Only => Vec::with_capacity(1),
+fn named_entries<'s>(spec: &'s ContextSpec, core: &'s str, reading: ReferenceReading<'_>, base: BaseMembers) -> WithoutCore<'s> {
+    let mut named = match spec.core_policy() {
+        CoreContextPolicy::Only => WithoutCore {
+            kept: Vec::with_capacity(1),
+            named_core: NamedCore::No,
+            left_out_base: LeftOutBase::No,
+        },
         CoreContextPolicy::Append => {
             let named = spec.request_context().entries();
             let retained = match base {
                 BaseMembers::LeftOut => without_core_or_base(named),
                 BaseMembers::Kept => without_core(named),
             };
-            retained.kept.into_iter().map(|entry| read_reference(entry, reading)).collect()
+            WithoutCore {
+                kept: retained.kept.into_iter().map(|entry| read_reference(entry, reading)).collect(),
+                ..retained
+            }
         }
     };
-    entries.push(ContextEntry::reference(core));
-    entries
+    named.kept.push(ContextEntry::reference(core));
+    named
 }
 
 /// `entry`, a root-relative reference to one of the tenant's own stored
@@ -163,7 +223,7 @@ fn read_reference<'a>(entry: ContextEntry<'a>, reading: ReferenceReading<'_>) ->
 mod tests {
     use crate::{
         context_spec::ContextSpec,
-        document_context::{ReferenceReading, resolved_context, written_context_key},
+        document_context::{ReferenceReading, processed_context, resolved_context, written_context_key},
         hosted_context_recognizer::{HostedContextRecognizer, HostedReference},
     };
     use andromeda_json_literal::JsonLiteral;
@@ -174,6 +234,7 @@ mod tests {
     };
     use iri_rs::{IriBuf, IriRefBuf};
     use sonic_rs::json;
+    use std::borrow::Cow;
 
     fn body(value: &sonic_rs::Value) -> ContextSpec {
         ContextSpec::from_body(JsonLiteral::admit(&value.to_string()).expect("an admissible context"))
@@ -345,6 +406,117 @@ mod tests {
                 HostedReference::Unrelated
             }
         }
+    }
+
+    /// The specs the golden test reads, each named by what it holds.
+    fn golden_specs() -> Vec<ContextSpec> {
+        vec![
+            ContextSpec::none(),
+            ContextSpec::core_only(),
+            ContextSpec::from_link(IriBuf::new("https://example.com/a".to_owned()).expect("a valid IRI")),
+            body(&json!(["https://example.com/a", {"@base": BASE, "t": "https://example.com/t"}, "relative.jsonld"])),
+            body(&json!({"@base": BASE})),
+            body(&json!(["/ngsi-ld/v1/jsonldContexts/stored", "other.jsonld"])),
+            body(&json!({"@import": NGSI_LD_CORE_CONTEXT_V18_URL.as_str(), "speed": "https://example.com/speed"})),
+            body(&json!([{"speed": "https://example.com/speed"}, "https://example.com/b"])),
+        ]
+    }
+
+    /// The text a spec processes under as written, the text it is written as,
+    /// and the text it processes under with stored contexts read as their
+    /// identifiers.
+    #[test]
+    fn golden_a_spec_is_processed_without_its_base_keyed_as_written_and_hosted_by_identifier() {
+        let texts: Vec<[String; 3]> = golden_specs()
+            .iter()
+            .map(|spec| {
+                [
+                    spec.resolved_context().text().to_owned(),
+                    written_context_key(spec).to_string(),
+                    resolved_context(spec, ReferenceReading::Hosted(&StoredPath)).text().to_owned(),
+                ]
+            })
+            .collect();
+        let expected = [
+            [r#"["CORE"]"#, r#"["CORE"]"#, r#"["CORE"]"#],
+            [r#"["CORE"]"#, r#"["CORE"]"#, r#"["CORE"]"#],
+            [
+                r#"["https://example.com/a","CORE"]"#,
+                r#"["https://example.com/a","CORE"]"#,
+                r#"["https://example.com/a","CORE"]"#,
+            ],
+            [
+                r#"["https://example.com/a",{"t":"https://example.com/t"},"relative.jsonld","CORE"]"#,
+                r#"["https://example.com/a",{"@base":"http://example.org/things/","t":"https://example.com/t"},"relative.jsonld","CORE"]"#,
+                r#"["https://example.com/a",{"t":"https://example.com/t"},"relative.jsonld","CORE"]"#,
+            ],
+            [r#"["CORE"]"#, r#"[{"@base":"http://example.org/things/"},"CORE"]"#, r#"["CORE"]"#],
+            [
+                r#"["/ngsi-ld/v1/jsonldContexts/stored","other.jsonld","CORE"]"#,
+                r#"["/ngsi-ld/v1/jsonldContexts/stored","other.jsonld","CORE"]"#,
+                r#"["STORED","other.jsonld","CORE"]"#,
+            ],
+            [
+                r#"[{"speed":"https://example.com/speed"},"CORE"]"#,
+                r#"[{"speed":"https://example.com/speed"},"CORE"]"#,
+                r#"[{"speed":"https://example.com/speed"},"CORE"]"#,
+            ],
+            [
+                r#"[{"speed":"https://example.com/speed"},"https://example.com/b","CORE"]"#,
+                r#"[{"speed":"https://example.com/speed"},"https://example.com/b","CORE"]"#,
+                r#"[{"speed":"https://example.com/speed"},"https://example.com/b","CORE"]"#,
+            ],
+        ];
+        let spelled = |text: &str| text.replace("CORE", NGSI_LD_CORE_CONTEXT_URL.as_str()).replace("STORED", STORED);
+        pretty_assertions::assert_eq!(texts, expected.iter().map(|row| row.map(spelled)).collect::<Vec<_>>());
+    }
+
+    /// A body naming `references` absolute contexts and no `@base`.
+    fn referencing(references: usize) -> ContextSpec {
+        let named = (0..references)
+            .map(|index| format!(r#""https://example.com/{index}.jsonld""#))
+            .collect::<Vec<_>>();
+        ContextSpec::from_body(JsonLiteral::admit(&format!("[{}]", named.join(","))).expect("an admissible context"))
+    }
+
+    /// The allocations of writing the context key of `spec`, whose processed
+    /// context is resolved already, a second time.
+    fn written_key_allocations(spec: &ContextSpec) -> u64 {
+        drop(spec.context_key());
+        drop(written_context_key(spec));
+        let mut written = None;
+        let counted = allocation_counter::measure(|| written = Some(written_context_key(spec)));
+        assert!(written.is_some());
+        counted.count_total
+    }
+
+    /// Allocations writing the context key of a body naming 10 and 20
+    /// contexts and no `@base`: none, the key being the processed text the
+    /// spec keeps.
+    const WRITTEN_KEY_ALLOCATIONS: [u64; 2] = [0, 0];
+
+    /// The context a document is processed under, the tenant's stored
+    /// contexts recognised, is the one that reading resolves to for every
+    /// spec, and the one the spec keeps when it names no relative reference.
+    #[test]
+    fn the_processed_context_is_the_hosted_reading_and_borrowed_without_a_relative_reference() {
+        for spec in golden_specs() {
+            pretty_assertions::assert_eq!(
+                *processed_context(&spec, &StoredPath),
+                resolved_context(&spec, ReferenceReading::Hosted(&StoredPath))
+            );
+        }
+        assert!(matches!(
+            processed_context(&body(&json!(["https://example.com/a"])), &StoredPath),
+            Cow::Borrowed(_)
+        ));
+        assert!(matches!(processed_context(&body(&json!(["other.jsonld"])), &StoredPath), Cow::Owned(_)));
+    }
+
+    #[test]
+    fn writing_the_context_key_of_a_spec_without_a_base_makes_the_pinned_allocations() {
+        let specs = [referencing(10), referencing(20)];
+        pretty_assertions::assert_eq!(specs.each_ref().map(written_key_allocations), WRITTEN_KEY_ALLOCATIONS);
     }
 
     /// A request body has no base URL, so a root-relative reference to a

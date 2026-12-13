@@ -24,7 +24,7 @@ use crate::{
     context_graph::check_context_graph,
     context_spec::ContextSpec,
     context_terms::context_terms,
-    document_context::{ReferenceReading, resolved_context},
+    document_context::processed_context,
     engine::{
         context_syntax::context_syntax,
         document_base::without_base_iri,
@@ -176,7 +176,7 @@ impl ExpansionContext {
     /// user `@context` holding a scoped context at admission and the core
     /// context sets no `@base`.
     async fn prepare(spec: &ContextSpec, loader: &HttpContextLoader) -> Result<ExpansionContext, JsonLdError> {
-        let resolved = resolved_context(spec, ReferenceReading::Hosted(loader.hosted_contexts()));
+        let resolved = processed_context(spec, loader.hosted_contexts());
         check_context_graph(loader, &resolved).await?;
         let unprocessed = context_syntax(&resolved)?;
         let active = without_base_iri(
