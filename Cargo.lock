@@ -1756,6 +1756,7 @@ dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
  "headers",
+ "hyper",
  "ip_network",
  "moka",
  "pretty_assertions",
