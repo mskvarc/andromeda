@@ -1001,3 +1001,20 @@ fn a_merge_reads_an_object_list_entry_through_the_term_for_has_object() {
         );
     }
 }
+
+/// Clause 5.2.1: a JSON `null` is no value of any member, so each of the
+/// clause 5.2.4 geo-property members written as `null` is refused where it
+/// stands, in a whole Entity and in a patch.
+#[test]
+fn a_json_null_written_as_a_geo_property_member_is_refused_at_the_member() {
+    for member in ["location", "observationSpace", "operationSpace"] {
+        let text = RawJson::validated(format!(r#"{{"id":"urn:ngsi-ld:T:1","type":"T","{member}":null}}"#)).expect("the entity is JSON");
+        for read in [<Entity>::from_node(text.piece()).map(drop), <EntityPatch>::from_node(text.piece()).map(drop)] {
+            let Err(NodeReadError::Refused(RefusedNode { path, refusal })) = read else {
+                panic!("{member}: refused: {read:?}");
+            };
+            assert!(matches!(refusal, NodeRefusal::Null), "{member}: {refusal:?}");
+            assert_eq!(path.to_string(), format!("/{member}"));
+        }
+    }
+}

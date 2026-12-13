@@ -89,7 +89,7 @@ impl TemporalAttribute {
     /// Returns the refusal of the first element that is neither an instance of
     /// any family nor a simplified attribute object, located at the element.
     pub fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Option<TemporalAttribute>, NodeReadError> {
-        Ok(TemporalAttribute::observed(instances_of(name, node)?))
+        Ok(TemporalAttribute::observed(instances_of(name, node)?.0))
     }
 
     /// The reified Scope history (clause 4.5.6) a compact object holds as its

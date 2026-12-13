@@ -341,12 +341,5 @@ fn add_instant(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, instant
 
 /// A member held as JSON, expanded in place.
 pub(crate) fn add_json<'n, N: CompactNode<'n>>(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, value: N) -> Result<(), Decline> {
-    node.add_json(
-        scope,
-        &KeyedEntry {
-            key: Cow::Borrowed(key),
-            term: scope.expand_key(key)?,
-            value,
-        },
-    )
+    node.add_json(scope, &KeyedEntry::new(scope, Cow::Borrowed(key), scope.expand_key(key)?, value)?)
 }

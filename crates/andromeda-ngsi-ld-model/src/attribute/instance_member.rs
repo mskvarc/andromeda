@@ -35,7 +35,7 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
-    compact_node::{CompactNode, NodeMembers, NodeShape, compact_member_name::CompactMemberName},
+    compact_node::{CompactNode, NodeKind, NodeMembers, compact_member_name::CompactMemberName},
     family_member_admission::{MemberAdmission, prohibited_member},
     proof_seal_admission::{ProofSealMember, proof_seal_admission},
     redefined_members::RedefinedMembers,
@@ -270,7 +270,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
         }
         if attribute == compact_properties::NGSILDPROOF
             && let Some(SortedValue::Node(value)) = sorted.value
-            && !matches!(value.shape(), NodeShape::Object(_))
+            && value.node_kind() != NodeKind::Object
         {
             return Err(NodeRefusal::Shape(AttributeNodeFault::ProofValueNotAnObject).into());
         }

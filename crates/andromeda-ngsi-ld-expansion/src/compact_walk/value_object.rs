@@ -21,7 +21,7 @@ use jsonld::{Direction as JsonLdDirection, Id, Term, ValidId, syntax::Keyword};
 /// # Errors
 ///
 /// Declines every combination the algorithm refuses, and `@index`.
-pub(crate) fn expand_value_object<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, entries: &[KeyedEntry<'_, N>]) -> Result<Expanded, Decline> {
+pub(crate) fn expand_value_object<'n, N: CompactNode<'n>>(scope: &TermScope<'_>, entries: &[KeyedEntry<'_, 'n, N>]) -> Result<Expanded, Decline> {
     let mut value = None;
     let mut datatype = None;
     let mut json = false;
@@ -31,8 +31,8 @@ pub(crate) fn expand_value_object<'n, N: CompactNode<'n>>(scope: &TermScope<'_>,
         match entry.term.as_ref() {
             Term::Keyword(Keyword::Value) => value = Some(entry.value),
             Term::Keyword(Keyword::Type) => {
-                let type_name = entry.value.text().ok_or(Decline::MalformedJsonLd)?;
-                match scope.expand_vocab(&type_name)?.as_ref() {
+                let type_name = entry.single_type_name().ok_or(Decline::MalformedJsonLd)?;
+                match scope.expand_vocab(type_name)?.as_ref() {
                     Term::Keyword(Keyword::Json) => json = true,
                     Term::Id(Id::Valid(ValidId::Iri(iri))) => datatype = Some(iri.as_str().to_owned()),
                     Term::Null | Term::Id(Id::Valid(ValidId::Blank(_)) | Id::Invalid(_)) | Term::Keyword(_) => return Err(Decline::MalformedJsonLd),

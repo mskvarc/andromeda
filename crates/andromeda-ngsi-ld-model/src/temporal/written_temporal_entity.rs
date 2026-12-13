@@ -31,7 +31,7 @@ use crate::{
     request_body::{Bounding, HeldMembers, RequestBody},
     request_node::{NodeRead, read_bounded_request_node, read_request_node},
     scope_member::ScopeMember,
-    temporal::simplified_unfold::instances_of,
+    temporal::simplified_unfold::{Listing, instances_of, instances_of_shape, listed_items},
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{
@@ -41,12 +41,11 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_representation::{
     compact_key_admission::{NameStanding, compact_key_error::CompactKeyError, screen_member_name},
-    compact_node::{CompactNode, NodeShape, compact_member_name::CompactMemberName, context_reading::ContextReading, produced_node::ProducedNode},
+    compact_node::{CompactNode, NodeKind, NodeMembers, NodeShape, context_reading::ContextReading, produced_node::ProducedNode},
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
     redefined_members::{RedefinedMember, RedefinedMembers},
     redefining_term::DefinedTerm,
-    string_literal::value_object_text,
     value_budget::Spent,
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
@@ -135,8 +134,8 @@ impl WrittenTemporalEntity {
                     let attribute_name = AttributeName::from_str(attribute).map_err(|source| at(NodeRefusal::AttributeName(source).into()))?;
                     let before = structure_budget::mark(member);
                     structure_budget::spend(member);
-                    let instances = instances_of(attribute, member).map_err(at)?;
-                    if !matches!(member.shape(), NodeShape::Array(_)) && !written.unarrayed.contains(&attribute_name) {
+                    let (instances, listing) = instances_of(attribute, member).map_err(at)?;
+                    if listing == Listing::Single && !written.unarrayed.contains(&attribute_name) {
                         written.unarrayed.push(attribute_name.clone()); // clone: the list takes its own copy of the name, since the attribute map takes the original.
                     }
                     // The member a later one of the same name replaces gives
@@ -318,23 +317,43 @@ fn optional<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedM
 /// The Scope a node writes: a history of instances when it is one instance
 /// object or a non-empty array of them (clause 4.5.6), the paths of clause
 /// 4.18 otherwise.
+///
+/// An array of instances opens with an object, so its elements are shaped
+/// once, to tell instances from paths and to read the instances; an array
+/// opening with anything else is read as paths without being shaped.
 fn written_scope<'n, N: CompactNode<'n>>(node: N) -> Result<Option<WrittenScope>, NodeReadError> {
-    let reified = match node.walk() {
-        NodeShape::Object(members) => holds_no_value(members),
-        NodeShape::Array(mut items) => items.next().is_some_and(is_instance_object) && items.all(is_instance_object),
-        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Geometry(_) => false,
-    };
-    if reified {
-        let instances = instances_of(compact_properties::SCOPE, node)?;
-        return Ok(Some(WrittenScope::Reified(instances)));
+    match node.shape() {
+        NodeShape::Object(members) if holds_no_value(&members) => {
+            let (instances, _) = instances_of_shape(compact_properties::SCOPE, node, NodeShape::Object(members))?;
+            Ok(Some(WrittenScope::Reified(instances)))
+        }
+        NodeShape::Array(items) if items.first().is_some_and(|item| item.node_kind() == NodeKind::Object) => {
+            let shaped: Vec<_> = items.into_iter().map(|item| (item, item.shape())).collect();
+            if shaped.iter().all(|(_, shape)| is_instance_object(shape)) {
+                return Ok(Some(WrittenScope::Reified(listed_items(compact_properties::SCOPE, shaped)?)));
+            }
+            scope_paths(node)
+        }
+        NodeShape::Null
+        | NodeShape::Boolean(_)
+        | NodeShape::Number(_)
+        | NodeShape::String(_)
+        | NodeShape::Array(_)
+        | NodeShape::Object(_)
+        | NodeShape::Geometry(_) => scope_paths(node),
     }
+}
+
+/// The Scope paths of clause 4.18 a node writes.
+fn scope_paths<'n, N: CompactNode<'n>>(node: N) -> Result<Option<WrittenScope>, NodeReadError> {
     let paths = present_member_by(node, RefusedMember::Scope, ScopeMember::from_node)?;
     Ok(Some(WrittenScope::Paths(paths)))
 }
 
-/// Whether `node` is an object standing for a Scope instance.
-fn is_instance_object<'n, N: CompactNode<'n>>(node: N) -> bool {
-    match node.walk() {
+/// Whether a node shaped as `shape` is an object standing for a Scope
+/// instance.
+fn is_instance_object<'n, N: CompactNode<'n>>(shape: &NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> bool {
+    match shape {
         NodeShape::Object(members) => holds_no_value(members),
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_) => false,
     }
@@ -344,8 +363,8 @@ fn is_instance_object<'n, N: CompactNode<'n>>(node: N) -> bool {
 /// value object (JSON-LD 1.1 section 9.5), the form compaction writes a Scope
 /// string in under a default language (JSON-LD 1.1 API section 6.3.2), so it
 /// is one Scope item, whatever it holds beside, and never an instance.
-fn holds_no_value<'n, N: CompactNode<'n>>(members: impl IntoIterator<Item = (CompactMemberName<'n>, N)>) -> bool {
-    matches!(value_object_text(members), Ok(None))
+fn holds_no_value<N: Copy>(members: &NodeMembers<'_, N>) -> bool {
+    !members.contains(keyword::VALUE)
 }
 
 #[cfg(test)]

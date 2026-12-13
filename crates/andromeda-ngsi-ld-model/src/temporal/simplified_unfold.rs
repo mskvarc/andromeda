@@ -113,37 +113,94 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
     Ok(())
 }
 
+/// How a member listing the instances of an attribute was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Listing {
+    /// As an array of instances.
+    Array,
+    /// As one node, standing for one instance or one simplified attribute
+    /// object.
+    Single,
+}
+
 /// The instances the member written under the attribute name `name` stands
-/// for: its array, or its one object, each simplified attribute object
-/// unfolded and each other object read as the instance it is.
+/// for, and how it listed them: its array, or its one object, each simplified
+/// attribute object unfolded and each other object read as the instance it
+/// is. Every node is shaped once.
 ///
 /// # Errors
 ///
 /// Returns the refusal of the first element that is neither an instance nor a
 /// simplified attribute object, located at the element.
-pub(crate) fn instances_of<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Vec<Attribute>, NodeReadError> {
-    let items = match node.shape() {
-        NodeShape::Array(items) => items,
-        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => vec![node],
-    };
-    let mut instances = Vec::new();
-    for (index, item) in items.into_iter().enumerate() {
+pub(crate) fn instances_of<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<(Vec<Attribute>, Listing), NodeReadError> {
+    instances_of_shape(name, node, node.shape())
+}
+
+/// The instances the member `node` written under the attribute name `name`
+/// stands for, shaped as `shape` already, and how it listed them.
+///
+/// # Errors
+///
+/// As [`instances_of`].
+pub(crate) fn instances_of_shape<'n, N: CompactNode<'n>>(
+    name: &str,
+    node: N,
+    shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>,
+) -> Result<(Vec<Attribute>, Listing), NodeReadError> {
+    match shape {
+        NodeShape::Array(items) => listed_items(name, items.into_iter().map(|item| (item, item.shape()))).map(|instances| (instances, Listing::Array)),
+        shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
+            let mut instances = Vec::new();
+            if !structure_budget::is_spent(node) {
+                structure_budget::spend(node);
+                listed_item(name, node, shape, &mut instances).map_err(|error| error.within_element(0))?;
+            }
+            Ok((instances, Listing::Single))
+        }
+    }
+}
+
+/// The instances the elements of an array written under the attribute name
+/// `name` stand for, each element handed over with its shape, read up to the
+/// structure budget.
+///
+/// # Errors
+///
+/// As [`instances_of`].
+pub(crate) fn listed_items<'n, N: CompactNode<'n>>(
+    name: &str,
+    shaped: impl IntoIterator<Item = (N, NodeShape<'n, Vec<N>, NodeMembers<'n, N>>)>,
+) -> Result<Vec<Attribute>, NodeReadError> {
+    let shaped = shaped.into_iter();
+    let mut instances = Vec::with_capacity(shaped.size_hint().0);
+    for (index, (item, shape)) in shaped.enumerate() {
         if structure_budget::is_spent(item) {
             break;
         }
         structure_budget::spend(item);
-        let within = |error: NodeReadError| error.within_element(index);
-        match item.shape() {
-            NodeShape::Object(members) => match plural_family(&members) {
-                Some(family) => unfold(name, family, members, &mut instances).map_err(within)?,
-                None => instances.push(Attribute::from_node(name, item).map_err(within)?),
-            },
-            NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_) => {
-                instances.push(Attribute::from_node(name, item).map_err(within)?);
-            }
-        }
+        listed_item(name, item, shape, &mut instances).map_err(|error| error.within_element(index))?;
     }
     Ok(instances)
+}
+
+/// Add to `instances` what the item `item` of a listing, shaped as `shape`,
+/// stands for: the instances of a simplified attribute object, or the one
+/// instance any other node is.
+fn listed_item<'n, N: CompactNode<'n>>(
+    name: &str,
+    item: N,
+    shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>,
+    instances: &mut Vec<Attribute>,
+) -> Result<(), NodeReadError> {
+    let instance = match shape {
+        NodeShape::Object(members) => match plural_family(&members) {
+            Some(family) => return unfold(name, family, members, instances),
+            None => NodeShape::Object(members),
+        },
+        shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_)) => shape,
+    };
+    instances.push(Attribute::from_shape(name, item, instance)?);
+    Ok(())
 }
 
 /// The JSON text of the instance one `[value, instant]` pair of a `family`

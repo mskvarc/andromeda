@@ -19,9 +19,9 @@
 
 use crate::{
     attribute::{
+        array_member::{ArrayMember, read_member_array},
         instance::{Attribute, AttributeValue},
         member_reading::MemberReading,
-        structure_budget,
     },
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
 };
@@ -29,8 +29,8 @@ use andromeda_native_stack::on_sufficient_stack;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
-    compact_node::{CompactNode, NodeShape, null_spelling::is_member_ngsi_ld_null},
-    concise_reading::{ArrayReading, ArrayRefusal, ObjectReading, read_array, read_object},
+    compact_node::{CompactNode, NodeMembers, NodeShape, null_spelling::is_member_ngsi_ld_null},
+    concise_reading::{ObjectReading, read_object},
 };
 
 impl MemberReading for AttributeValue {
@@ -40,8 +40,16 @@ impl MemberReading for AttributeValue {
 
     fn from_fragment_node<'n, N: CompactNode<'n>>(name: &str, fragment: N) -> Result<AttributeValue, NodeReadError> {
         on_sufficient_stack(|| {
-            let NodeShape::Object(members) = fragment.shape() else {
-                return member_value(name, fragment);
+            let members = match fragment.shape() {
+                NodeShape::Object(members) => members,
+                shape @ (NodeShape::Null
+                | NodeShape::Boolean(_)
+                | NodeShape::Number(_)
+                | NodeShape::String(_)
+                | NodeShape::Array(_)
+                | NodeShape::Geometry(_)) => {
+                    return shaped_member_value(name, fragment, shape);
+                }
             };
             match read_object(&members).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
                 ObjectReading::Instance(family) => Attribute::from_members(name, family, members).map(single),
@@ -67,36 +75,55 @@ impl Attribute {
     pub fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Attribute, NodeReadError> {
         on_sufficient_stack(|| instance(name, node))
     }
+
+    /// The attribute instance a compact node is, written where one instance
+    /// stands under the attribute name `name` and shaped as `shape` already.
+    ///
+    /// # Errors
+    ///
+    /// As [`MemberReading::from_node`].
+    pub(crate) fn from_shape<'n, N: CompactNode<'n>>(
+        name: &str,
+        node: N,
+        shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>,
+    ) -> Result<Attribute, NodeReadError> {
+        on_sufficient_stack(|| shaped_instance(name, node, shape))
+    }
 }
 
 /// Read one attribute member on the stack the caller left.
 fn member_value<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<AttributeValue, NodeReadError> {
-    if is_member_ngsi_ld_null(member, name) {
+    shaped_member_value(name, member, member.shape())
+}
+
+/// Read one attribute member shaped as `shape` on the stack the caller left.
+fn shaped_member_value<'n, N: CompactNode<'n>>(
+    name: &str,
+    member: N,
+    shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>,
+) -> Result<AttributeValue, NodeReadError> {
+    if is_member_ngsi_ld_null(member, &shape, name) {
         return Ok(AttributeValue::NgsiLdNull);
     }
-    match member.shape() {
-        NodeShape::Array(items) => match read_array(&items).map_err(array_refusal)? {
-            ArrayReading::Instances => items
-                .into_iter()
-                .enumerate()
-                .take_while(|(_, item)| !structure_budget::is_spent(*item))
-                .map(|(index, item)| {
-                    structure_budget::spend(item);
-                    instance(name, item).map_err(|error| error.within_element(index))
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map(AttributeValue::Multiple),
-            ArrayReading::PropertyValue => Attribute::concise_property(member).map(single),
+    match shape {
+        NodeShape::Array(items) => match read_member_array(items, |item, shape| shaped_instance(name, item, shape))? {
+            ArrayMember::Instances(instances) => Ok(AttributeValue::Multiple(instances)),
+            ArrayMember::PropertyValue => Attribute::concise_property(member).map(single),
         },
-        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => {
-            instance(name, member).map(single)
+        shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
+            shaped_instance(name, member, shape).map(single)
         }
     }
 }
 
 /// Read one node written where one attribute instance stands.
 fn instance<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Attribute, NodeReadError> {
-    match node.shape() {
+    shaped_instance(name, node, node.shape())
+}
+
+/// Read one node written where one attribute instance stands, shaped as `shape`.
+fn shaped_instance<'n, N: CompactNode<'n>>(name: &str, node: N, shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> Result<Attribute, NodeReadError> {
+    match shape {
         NodeShape::Null => Err(NodeRefusal::Null.into()),
         NodeShape::Geometry(_) => Attribute::concise_geo_property(node),
         NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) => Attribute::concise_property(node),
@@ -113,13 +140,4 @@ fn instance<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Attribute, No
 /// One instance as the member it is alone.
 fn single(instance: Attribute) -> AttributeValue {
     AttributeValue::Single(Box::new(instance))
-}
-
-/// The refusal of an array no clause admits where an attribute stands,
-/// located at the element at fault when one is.
-pub(crate) fn array_refusal(refusal: ArrayRefusal) -> NodeReadError {
-    match refusal {
-        ArrayRefusal::Element { index, refusal } => NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))).within_element(index),
-        ArrayRefusal::MixedInstancesAndValues => NodeRefusal::Shape(AttributeNodeFault::MixedInstancesAndValues).into(),
-    }
 }

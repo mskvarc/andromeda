@@ -11,20 +11,23 @@
 //! itself alone is the Null and every other spelling is JSON data.
 
 use crate::{
-    compact_node::{CompactNode, NodeShape, compact_member_name::CompactMemberName, only},
+    compact_node::{CompactNode, NodeMembers, NodeShape, compact_member_name::CompactMemberName, only},
     expansion_key_terms::TermReading,
     string_literal::{ValueObjectReading, value_object_text},
 };
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
+use std::borrow::{Borrow, Cow};
 
 /// Whether `member`, written under the term `term` in place of a whole
-/// attribute member, is the NGSI-LD Null.
+/// attribute member and shaped as `shape`, is the NGSI-LD Null. The shape is
+/// the one the reader of the member collected, so telling the Null apart
+/// costs no reading of the member of its own.
 #[must_use]
-pub fn is_member_ngsi_ld_null<'n, N: CompactNode<'n>>(member: N, term: &str) -> bool {
-    match member.walk() {
-        NodeShape::String(text) => is_ngsi_ld_null(&text),
-        NodeShape::Array(items) => only(items).is_some_and(|item| item.is_ngsi_ld_null() || is_null_object(item)) && is_expanded(member, term),
-        NodeShape::Object(members) => names_the_null(members) && is_expanded(member, term),
+pub fn is_member_ngsi_ld_null<'n, N: CompactNode<'n>>(member: N, shape: &NodeShape<'n, Vec<N>, NodeMembers<'n, N>>, term: &str) -> bool {
+    match shape {
+        NodeShape::String(text) => is_ngsi_ld_null(text),
+        NodeShape::Array(items) => only(items.iter().copied()).is_some_and(|item| item.is_ngsi_ld_null() || is_null_object(item)) && is_expanded(member, term),
+        NodeShape::Object(members) => names_the_null(members.named().map(|(name, node)| (name, *node))) && is_expanded(member, term),
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Geometry(_) => false,
     }
 }
@@ -48,15 +51,19 @@ fn is_null_object<'n, N: CompactNode<'n>>(node: N) -> bool {
 /// The reading stops at the member that rules both out: the second member of
 /// an object opening with an `@id`, or the first member a value object does
 /// not hold.
-fn names_the_null<'n, N: CompactNode<'n>>(members: impl Iterator<Item = (CompactMemberName<'n>, N)>) -> bool {
+fn names_the_null<'n, N: CompactNode<'n>, B: Borrow<CompactMemberName<'n>>>(members: impl Iterator<Item = (B, N)>) -> bool {
     let mut members = members.peekable();
-    if members.peek().is_some_and(|(name, _)| *name == keyword::ID || *name == keyword::ID_ALIAS) {
+    if members
+        .peek()
+        .is_some_and(|(name, _)| *name.borrow() == keyword::ID || *name.borrow() == keyword::ID_ALIAS)
+    {
         return members.next().is_some_and(|(_, node)| node.is_ngsi_ld_null()) && members.next().is_none();
     }
     let mut foreign = false;
     let text = value_object_text(members.map_while(|(name, node)| {
-        foreign = !ValueObjectReading::reads_text_of(&name);
-        (!foreign).then_some((name, node))
+        let keyword = ValueObjectReading::text_keyword(name.borrow());
+        foreign = keyword.is_none();
+        keyword.map(|keyword| (CompactMemberName::Written(Cow::Borrowed(keyword)), node))
     }));
     !foreign && matches!(text, Ok(Some(text)) if is_ngsi_ld_null(&text))
 }

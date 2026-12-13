@@ -158,10 +158,8 @@ fn identity<'n, T, N: CompactNode<'n>>(
 /// Read one of the clause 5.2.4 geo-property members, which the node writes:
 /// a JSON `null` is no value of any member (clause 5.2.1).
 fn optional_attribute<'n, M: MemberReading, N: CompactNode<'n>>(name: &str, node: N, reading: AttributeReading) -> Result<Option<M>, NodeReadError> {
-    match node.shape() {
-        NodeShape::Null => Err(NodeRefusal::Null.into()),
-        NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => {
-            reading.read(name, node).map(Some)
-        }
+    if node.is_null() {
+        return Err(NodeRefusal::Null.into());
     }
+    reading.read(name, node).map(Some)
 }
