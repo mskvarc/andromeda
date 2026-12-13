@@ -15,12 +15,7 @@ use std::borrow::Borrow;
 /// `GeoProperty`. The reference geometry is the projection the query keeps,
 /// so no entity projects it again.
 pub fn geo_query_matches<'a, E: LocatedEntity<'a>>(query: &CompiledGeoQuery, entity: E) -> bool {
-    geo_query_matches_projected(
-        query,
-        entity
-            .geo_property_geometries(&query.geoproperty)
-            .map(|subject| PlanarGeometry::project(&subject)),
-    )
+    geo_query_matches_projected(query, entity.geo_property_geometries(&query.geoproperty).map(PlanarGeometry::project))
 }
 
 /// Whether one of `subjects`, the projected instances of the entity's
@@ -45,7 +40,6 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::attribute_iri::AttributeIri;
     use andromeda_ngsi_ld_query::geo::compiled_geo_query::CompiledGeoQuery;
     use sonic_rs::json;
-    use std::borrow::Cow;
 
     const CUSTOM_GEOPROPERTY: &str = "https://example.com/observationPoint";
 
@@ -54,8 +48,8 @@ mod tests {
     struct PlacedEntity(Vec<(AttributeIri, GeometryForm)>);
 
     impl<'a> LocatedEntity<'a> for &'a PlacedEntity {
-        fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = Cow<'a, GeometryForm>> {
-            self.0.iter().filter(move |(name, _)| name == attribute).map(|(_, form)| Cow::Borrowed(form))
+        fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = &'a GeometryForm> {
+            self.0.iter().filter(move |(name, _)| name == attribute).map(|(_, form)| form)
         }
     }
 
@@ -123,7 +117,7 @@ mod tests {
     /// The projections of the instances of `geoproperty` the entity holds.
     fn projected(entity: &PlacedEntity, geoproperty: &str) -> Vec<PlanarGeometry> {
         let name: AttributeIri = geoproperty.parse().expect("an absolute IRI");
-        entity.geo_property_geometries(&name).map(|form| PlanarGeometry::project(&form)).collect()
+        entity.geo_property_geometries(&name).map(PlanarGeometry::project).collect()
     }
 
     /// The three fixtures above, read over projections the caller made.

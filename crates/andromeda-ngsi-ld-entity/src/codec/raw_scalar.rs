@@ -59,14 +59,6 @@ impl ScalarText<'_> {
             ScalarText::Unescaped(text) => text,
         }
     }
-
-    /// The text as an owned string.
-    pub(crate) fn into_string(self) -> String {
-        match self {
-            ScalarText::InPlace(text) => text.to_owned(),
-            ScalarText::Unescaped(text) => text.into_string(),
-        }
-    }
 }
 
 impl<'de> Deserialize<'de> for ScalarText<'de> {

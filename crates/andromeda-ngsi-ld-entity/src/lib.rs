@@ -34,7 +34,6 @@ pub mod expanded_geometry_type;
 pub mod expanded_value;
 pub mod expanded_value_name;
 pub mod family_value;
-pub mod geo_value;
 pub mod geometry_value;
 pub mod history;
 pub mod instance;

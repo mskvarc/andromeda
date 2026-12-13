@@ -204,19 +204,44 @@ fn an_observed_at_with_a_comma_fraction_is_read_as_the_instant_it_names() {
     pretty_assertions::assert_eq!(property.common.expires_at.map(instant_text).as_deref(), Some("2099-01-01T00:00:00.500Z"));
 }
 
-/// A geometry written as a JSON string is kept as its text (clause
-/// 4.7.2); a string that is no geometry is refused.
+/// Clause 4.7.2: a geometry written as a JSON string reads as the geometry
+/// it encodes, as the object does; a string that is no geometry is refused at
+/// the value.
 #[test]
-fn a_string_encoded_geometry_reads_as_a_geo_property() {
-    let text = json!({"type": "Point", "coordinates": [1, 2]}).to_string();
-    let Attribute::GeoProperty(geo) = single(&json!({"type": "GeoProperty", "value": text})) else {
+fn a_string_encoded_geometry_reads_as_the_geo_property_the_object_reads_as() {
+    let object = json!({"type": "Point", "coordinates": [1, 2], "bbox": [1, 2, 1, 2], "id": "urn:ngsi-ld:Geometry:1"});
+    let Attribute::GeoProperty(from_string) = single(&json!({"type": "GeoProperty", "value": object.to_string()})) else {
         panic!("a GeoProperty");
     };
-    let ValueMember::Read(GeoPropertyValue::Encoded(encoded)) = &geo.value else {
-        panic!("the string form: {:?}", geo.value);
+    let Attribute::GeoProperty(from_object) = single(&json!({"type": "GeoProperty", "value": object})) else {
+        panic!("a GeoProperty");
     };
-    assert_eq!(encoded.value().as_str(), text);
+    assert!(
+        matches!(&from_string.value, ValueMember::Read(GeoPropertyValue::Geometry(_))),
+        "{:?}",
+        from_string.value
+    );
+    assert_eq!(from_string.value, from_object.value);
     assert_eq!(refused(&json!({"type": "GeoProperty", "value": "not json"})).path.to_string(), "/value");
+}
+
+/// Clause 4.7.2 with clauses 4.5.5 and 4.5.6: a geometry written as a JSON
+/// string is the geometry it encodes wherever a `GeoProperty` value stands, an
+/// instance with a `datasetId`, an instance of a multi-attribute and a
+/// sub-attribute included, and the member renders back as the object.
+#[test]
+fn a_string_encoded_geometry_reads_as_its_geometry_in_every_instance_and_sub_attribute() {
+    let object = json!({"type": "Point", "coordinates": [1, 2], "bbox": [1, 2, 1, 2], "id": "urn:ngsi-ld:Geometry:1"});
+    let written = |value: Value| {
+        json!([
+            {"type": "GeoProperty", "value": value},
+            {"type": "GeoProperty", "datasetId": "urn:ngsi-ld:Dataset:gps", "value": value},
+            {"type": "Property", "value": 1, "outline": {"type": "GeoProperty", "value": value}}
+        ])
+    };
+    let from_string = rendered(&read("site", &written(json!(object.to_string()))).expect("the member reads"));
+    assert_eq!(from_string, rendered(&read("site", &written(object.clone())).expect("the member reads")));
+    assert_eq!(from_string, written(object));
 }
 
 /// The NGSI-LD Null in place of the whole member.

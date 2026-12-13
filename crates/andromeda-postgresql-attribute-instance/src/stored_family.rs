@@ -15,7 +15,6 @@ use crate::{
 use andromeda_ngsi_ld_entity::{
     expanded_value::ExpandedValue,
     family_value::FamilyValue,
-    geo_value::{EncodedGeometry, GeoValue},
     geometry_value::{ExpandedGeoJsonMembers, GeometryValue},
     list_object::ListObject,
     literal::{Literal, LiteralValue},
@@ -203,21 +202,16 @@ impl StoredFamily<'_> {
         }
     }
 
-    /// The geometry of a `GeoProperty`: positions with their members, or the
-    /// clause 4.7.2 string.
-    fn geometry(self, value: StoredValue) -> Result<GeoValue, AssemblyError> {
+    /// The geometry of a `GeoProperty`: positions with their members.
+    fn geometry(self, value: StoredValue) -> Result<GeometryValue, AssemblyError> {
         match value {
             StoredValue::Geometry { form, members } => {
                 let members = members
                     .map(|members| ExpandedGeoJsonMembers::from_stored(self.name, members.get()))
                     .transpose()?
                     .flatten();
-                Ok(GeoValue::Geometry(GeometryValue::with_members(form, members)))
+                Ok(GeometryValue::with_members(form, members))
             }
-            StoredValue::String {
-                text,
-                annotation: LiteralAnnotation::Plain,
-            } => Ok(GeoValue::Encoded(EncodedGeometry::parse(text)?)),
             other @ (StoredValue::Number { .. }
             | StoredValue::String { .. }
             | StoredValue::Boolean { .. }

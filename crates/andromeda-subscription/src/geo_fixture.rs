@@ -19,7 +19,7 @@ use andromeda_ngsi_ld_entity::{
         attribute_instance_key::AttributeInstanceKey,
     },
 };
-use andromeda_ngsi_ld_geometry::geometry::Geometry;
+use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     entity_change::{EntityChange, EntityLifecycle},
@@ -61,7 +61,10 @@ pub(crate) fn square(at: [f64; 2], half: f64) -> Value {
 pub(crate) fn geo_q(georel: &str, geometry: &Value, geoproperty: &str) -> SubscriptionGeoFilter {
     SubscriptionGeoFilter::Restricts(CompiledGeoQuery::new(
         georel.parse().expect("a clause 4.10 relation"),
-        Geometry::from_geojson_text(&geometry.to_string()).expect("a GeoJSON geometry"),
+        WrittenGeometry::from_encoded(&geometry.to_string(), None)
+            .expect("JSON text")
+            .into_typed()
+            .expect("a GeoJSON geometry"),
         geoproperty.parse().expect("an attribute IRI"),
     ))
 }

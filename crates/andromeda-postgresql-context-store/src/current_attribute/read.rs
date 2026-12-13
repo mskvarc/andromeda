@@ -361,7 +361,6 @@ fn member_columns(cells: &ContractCells<'_, RowColumn>) -> Result<MemberColumns,
 mod tests {
     use crate::{
         current_attribute::{
-            assemble::assemble,
             flatten::flatten,
             read::{
                 CurrentAttributeRecord,
@@ -369,7 +368,7 @@ mod tests {
                 row_columns::{RowColumn, RowKey},
                 rows_of,
             },
-            round_trip_tests::{committed, dictionary, document, every_family, family, nested_every_family, ngsi, read_with_times},
+            round_trip_tests::{committed, dictionary, document, every_family, nested_every_family, read_with_times},
             row::{CurrentAttributeRow, RowSystemTimes},
         },
         result_columns::{
@@ -378,25 +377,19 @@ mod tests {
         },
     };
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
-    use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
-    use andromeda_postgresql_attribute_instance::{
-        stored_members::{MemberColumns, StoredInstanceError},
-        sub_attribute::{EwkbGeometry, SubAttributeRecord},
-    };
+    use andromeda_postgresql_attribute_instance::{stored_members::StoredInstanceError, sub_attribute::SubAttributeRecord};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{
         attribute_name_key::AttributeNameKey,
         dataset_key::DatasetKey,
         entity_key::EntityKey,
         resolved_names::ResolvedNames,
-        value_kind::ValueKind,
     };
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
     use sea_query::PostgresQueryBuilder;
-    use sonic_rs::json;
 
     /// The statement selects the columns the reader reads, in the order it
     /// reads them, each of a type the reader decodes it as, whether it reads
@@ -502,59 +495,6 @@ mod tests {
         assert!(matches!(
             CurrentAttributeRow::<Option<RowSystemTimes>>::try_from(record),
             Err(StoredInstanceError::DatasetId(_))
-        ));
-    }
-
-    /// An Entity whose default `location` is written as a JSON string (clause
-    /// 4.7.2), so its hoisted row is of the String kind.
-    fn located_by_text() -> EntityState {
-        let text = r#"{"type": "Point", "coordinates": [1.5, 2.5]}"#;
-        committed(&document(&json!({
-            ngsi("location"): [{"@type": family("GeoProperty"), ngsi("hasValue"): [{"@value": text}]}]
-        })))
-    }
-
-    /// The hoisted row of a `location` written as a string reads back from
-    /// the cells the statement selects for it, its text and no geometry, and
-    /// assembles into the state written.
-    #[test]
-    fn a_hoisted_location_written_as_a_string_reads_back_from_its_text() {
-        let state = located_by_text();
-        let (keys, names) = dictionary(&state);
-        let read: Vec<_> = flatten(state.attributes(), &keys)
-            .expect("the state flattens")
-            .into_iter()
-            .map(|row| {
-                let times = Some(row.system_times);
-                let mut dataset_key = String::new();
-                CurrentAttributeRow::<Option<RowSystemTimes>>::try_from(record_of(row, times, &mut dataset_key)).expect("the record converts")
-            })
-            .collect();
-        assert_eq!(&assemble(read, &names).expect("the rows assemble"), state.attributes());
-    }
-
-    /// The geometry the string parses into, read beside the string, is
-    /// refused: the hoisted row of the String kind holds no geometry, the
-    /// parsed one being its location row's alone.
-    #[test]
-    fn a_hoisted_location_string_read_beside_its_parsed_geometry_is_refused() {
-        let state = located_by_text();
-        let (keys, _) = dictionary(&state);
-        let row = flatten(state.attributes(), &keys).expect("the state flattens").remove(0);
-        let parsed = EwkbGeometry::of(state.location_geometry().expect("the string parses into a geometry")).expect("the geometry encodes");
-        let times = Some(row.system_times);
-        let mut dataset_key = String::new();
-        let record = record_of(row, times, &mut dataset_key);
-        let record = CurrentAttributeRecord {
-            members: MemberColumns {
-                value_geometry: Some(parsed),
-                ..record.members
-            },
-            ..record
-        };
-        assert!(matches!(
-            CurrentAttributeRow::<Option<RowSystemTimes>>::try_from(record),
-            Err(StoredInstanceError::ValueFields { kind: ValueKind::String })
         ));
     }
 

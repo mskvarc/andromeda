@@ -51,7 +51,7 @@ use andromeda_ngsi_ld_representation::{
     concise_reading::ShapedMembers,
     reading_members::ReadingMembers,
     redefined_members::RedefinedMembers,
-    string_literal::is_null_string,
+    string_literal::{is_null_string, string_literal},
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use cefact_units::UnitCode;
@@ -63,15 +63,18 @@ use std::{borrow::Cow, mem};
 /// How a merge fragment wrote an instance.
 ///
 /// Table 6.5.3.4-1's `format=simplified` reads every member that names no
-/// family as the bare value of the attribute the target holds, so a concise
-/// instance keeps the JSON it was written as for that reading.
+/// family as the bare value of the attribute the target holds, so an instance
+/// naming none keeps the JSON it was written as for that reading.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Declaration {
     /// As an object naming its family in `type`.
     Typed,
-    /// Concisely, as written: an object whose value member implies its family,
-    /// or the bare value of a concise Property or `GeoProperty` (clauses
-    /// 4.5.2.3 and 4.7.3).
+    /// As an object naming no `type`, as written: its value member implies
+    /// its family (clause 4.5.2.3 and its siblings), and clauses 5.5.8 and
+    /// 5.5.12 keep the type of the attribute it updates.
+    Untyped(JsonLiteral),
+    /// As the bare value of a concise Property or `GeoProperty`, as written
+    /// (clauses 4.5.2.3 and 4.7.3).
     Concise(JsonLiteral),
 }
 
@@ -131,7 +134,7 @@ impl MergeInstance {
         let declaration = if members.shaped().contains(keyword::TYPE_ALIAS) {
             Declaration::Typed
         } else {
-            concise(node)?
+            written(node, Declaration::Untyped)?
         };
         // An instance that names no family is read as the Property clause
         // 4.5.2.3 infers for it; it carries no value member to read as one.
@@ -194,7 +197,7 @@ impl MergeInstance {
     pub(crate) fn concise_property<'n, N: CompactNode<'n>>(node: N) -> Result<MergeInstance, NodeReadError> {
         let member = RefusedMember::Value(AttributeType::Property);
         let value = NgsiLdValue::from_node(node).map_err(|refusal| NodeReadError::from(value_refusal(member, refusal)))?;
-        Ok(MergeInstance::of_value(concise(node)?, MergeValue::Property(value)))
+        Ok(MergeInstance::of_value(written(node, Declaration::Concise)?, MergeValue::Property(value)))
     }
 
     /// The concise `GeoProperty` a bare geometry written where an attribute
@@ -216,7 +219,7 @@ impl MergeInstance {
         Ok(MergeInstance {
             value,
             redefined,
-            ..MergeInstance::of_family(concise(node)?, family)
+            ..MergeInstance::of_family(written(node, Declaration::Concise)?, family)
         })
     }
 
@@ -234,6 +237,46 @@ impl MergeInstance {
             Ok(value) => Ok(MergeInstance::of_value(Declaration::Concise(written.clone()), value)),
             Err(NodeReadError::Refused(refused)) => Err(refused),
         }
+    }
+
+    /// The `value` the instance writes as a String, when it is an object naming
+    /// no `type` (clause 4.5.2.3 infers the Property it then is), as the JSON
+    /// it is written as: bare or as a value object.
+    #[must_use]
+    pub fn untyped_text(&self) -> Option<&JsonLiteral> {
+        if let Declaration::Untyped(_) = self.declaration
+            && self.family == Some(AttributeType::Property)
+            && let Some(Patched::Set(MergeValue::Property(value))) = &self.value
+            && matches!(string_literal(value.literal().piece()), Ok(Some(_)))
+        {
+            Some(value.literal())
+        } else {
+            None
+        }
+    }
+
+    /// Read the [`MergeInstance::untyped_text`] of the instance as the value
+    /// of a `GeoProperty`: written onto an attribute the target holds as one,
+    /// a fragment naming no `type` keeps it a `GeoProperty` (clauses 5.5.8 and
+    /// 5.5.12), and its string is the geometry it encodes (clause 4.7.2). An
+    /// instance writing no such text is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`RefusedNode`] of a string that encodes no geometry clause
+    /// 4.7.1 admits, located at the `value`.
+    pub fn read_text_as_geometry(&mut self) -> Result<(), RefusedNode> {
+        let Some(text) = self.untyped_text() else {
+            return Ok(());
+        };
+        let family = AttributeType::GeoProperty;
+        let value = match MergeValue::from_node(family, text.piece()) {
+            Ok(value) => value,
+            Err(NodeReadError::Refused(refused)) => return Err(refused),
+        };
+        self.family = Some(family);
+        self.value = Some(Patched::Set(value));
+        Ok(())
     }
 
     /// The instance writing `value` alone, of the family the value is one of.
@@ -319,9 +362,10 @@ fn is_null_value<'n, N: CompactNode<'n>>(family: AttributeType, node: N) -> bool
     }
 }
 
-/// The declaration of a concise instance: the JSON it was written as.
-fn concise<'n, N: CompactNode<'n>>(node: N) -> Result<Declaration, NodeReadError> {
-    node.literal().map(Declaration::Concise).map_err(|source| {
+/// The declaration `declaration` makes of the JSON an instance naming no
+/// `type` was written as.
+fn written<'n, N: CompactNode<'n>>(node: N, declaration: fn(JsonLiteral) -> Declaration) -> Result<Declaration, NodeReadError> {
+    node.literal().map(declaration).map_err(|source| {
         NodeRefusal::Literal {
             member: RefusedMember::Value(AttributeType::Property),
             source,

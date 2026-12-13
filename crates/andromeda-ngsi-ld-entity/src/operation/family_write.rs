@@ -12,7 +12,7 @@ use crate::{
     codec::geometry_decode::{GeoDecoded, geo_value_of},
     document::{instance_document::InstanceDocument, slot::Slot, value_carrier::ValueCarrier, written_value::WrittenValue},
     family_value::FamilyValue,
-    geo_value::GeoValue,
+    geometry_value::GeometryValue,
     non_empty::{EmptyCollection, NonEmpty},
     operation::{
         mutation_error::MutationError,
@@ -354,7 +354,7 @@ pub(crate) fn apply_written_seals(attribute: &AttributeName, value: &mut FamilyV
 ///
 /// A fragment that declares no family carries its value as plain expanded
 /// values; written onto a `GeoProperty` they are read as its geometry.
-fn written_geometry(attribute: &AttributeName, written: &WrittenValue) -> Result<GeoValue, MutationError> {
+fn written_geometry(attribute: &AttributeName, written: &WrittenValue) -> Result<GeometryValue, MutationError> {
     match written {
         WrittenValue::Geometry(geometry) => Ok(geometry.clone()), // clone: the stored instance owns its copy of the borrowed fragment.
         WrittenValue::Value(values) => match geo_value_of(attribute, values.as_slice())? {
@@ -382,7 +382,7 @@ mod tests {
             written_value::{ValueSlot, WrittenValue},
         },
         family_value::FamilyValue,
-        geo_value::{EncodedGeometry, GeoValue},
+        geometry_value::GeometryValue,
         non_empty::NonEmpty,
         operation::{
             family_write::{ValueDepth, apply_companion_members, fresh_family_value, write_family_value},
@@ -391,6 +391,7 @@ mod tests {
         },
         refusal::EntityRefusal,
     };
+    use andromeda_ngsi_ld_geometry::{form::GeometryForm, position::Position};
     use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
     use cefact_units::UnitCode;
 
@@ -491,9 +492,7 @@ mod tests {
         let point = fresh_family_value(
             &name("https://example.org/location"),
             AttributeType::GeoProperty,
-            &WrittenValue::Geometry(GeoValue::Encoded(
-                EncodedGeometry::parse(r#"{"type":"Point","coordinates":[1,2]}"#.to_owned()).expect("a Point"),
-            )),
+            &WrittenValue::Geometry(GeometryValue::new(GeometryForm::Point(Position::try_new(1.0, 2.0, None).expect("a position")))),
         )
         .expect("a GeoProperty");
         let mut value = point.clone();

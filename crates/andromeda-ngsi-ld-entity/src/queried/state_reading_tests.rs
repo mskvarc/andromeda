@@ -129,7 +129,10 @@ fn instance_members() -> Value {
         }],
         "https://uri.etsi.org/ngsi-ld/location": [{
             "@type": [GEO_PROPERTY],
-            "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "{\"type\":\"Point\",\"coordinates\":[13.4,52.5]}"}]
+            "https://uri.etsi.org/ngsi-ld/hasValue": [{
+                "@type": ["https://purl.org/geojson/vocab#Point"],
+                "https://purl.org/geojson/vocab#coordinates": [{"@list": [{"@value": 13.4}, {"@value": 52.5}]}]
+            }]
         }],
         "https://example.com/reading": [{
             "@type": [PROPERTY],
@@ -296,10 +299,14 @@ fn instance_members_cases() -> Vec<(&'static str, bool)> {
             "\"https://example.com/address\"[\"https://example.com/wing\".\"https://example.com/level\"]==1",
             true,
         ),
+        // Clause 4.7.2: a geometry written as a string is held as the
+        // geometry it encodes, so its text is no value `q` compares with, and
+        // a trailing path reads the geometry object.
         (
             "\"https://uri.etsi.org/ngsi-ld/location\"==\"{\\\"type\\\":\\\"Point\\\",\\\"coordinates\\\":[13.4,52.5]}\"",
-            true,
+            false,
         ),
+        ("\"https://uri.etsi.org/ngsi-ld/location\"[type]==\"Point\"", true),
         ("\"https://example.com/temperature\".\"https://uri.etsi.org/ngsi-ld/instanceId\"", false),
         ("\"https://example.com/address\".\"https://uri.etsi.org/ngsi-ld/datasetId\"", false),
         (
@@ -420,8 +427,8 @@ fn point(longitude: f64, latitude: f64) -> Geometry {
     Geometry::new(GeometryForm::Point(Position::try_new(longitude, latitude, None).expect("a CRS84 position")))
 }
 
-/// Clause 4.10: the geometry of the clause 4.7.2 string form is matched like
-/// any other geometry.
+/// Clause 4.10: a geo-query matches the geometry the state holds, and a
+/// Property holds none.
 #[test]
 fn a_geo_query_reads_every_geometry_the_state_holds() {
     let entity = state(&instance_members());

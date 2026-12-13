@@ -13,7 +13,7 @@ use crate::{
     geojson_members::GeoJsonMembers,
     geometry_member::GeometryMember,
     geometry_member_reading::{GeometryKey, GeometryKeySeed, read_member},
-    geometry_members::{ForeignMemberReading, GeometryMembers},
+    geometry_members::GeometryMembers,
     geometry_writer::write_members,
     member_naming::MemberNaming,
 };
@@ -79,7 +79,7 @@ impl<'de> Visitor<'de> for GeoJsonMembersVisitor {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<GeoJsonMembers, A::Error> {
         let mut members = GeometryMembers::default();
-        while let Some(key) = map.next_key_seed(GeometryKeySeed::new(MemberNaming::GeoJson, ForeignMemberReading::Kept))? {
+        while let Some(key) = map.next_key_seed(GeometryKeySeed::new(MemberNaming::GeoJson))? {
             let member = match key {
                 GeometryKey::Type => Some(GeometryMember::Type),
                 GeometryKey::Coordinates => Some(GeometryMember::Coordinates),
@@ -110,13 +110,14 @@ mod tests {
         bounding_box::BoundingBoxError,
         geojson_members::GeoJsonMembers,
         geojson_members_object::GeoJsonMembersError,
-        geometry::Geometry,
         geometry_member::GeometryMember,
+        written_geometry::WrittenGeometry,
     };
 
     /// The members of the geometry `written`.
     fn members_of(written: &str) -> GeoJsonMembers {
-        Geometry::from_geojson_text(written)
+        WrittenGeometry::from_encoded(written, None)
+            .and_then(WrittenGeometry::into_geometry)
             .expect("a valid geometry")
             .members()
             .cloned()

@@ -72,15 +72,6 @@ impl JsonLdKeywordMember {
     }
 }
 
-/// Whether reading a geometry object keeps its foreign members.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ForeignMemberReading {
-    /// They are kept, for a reader that builds the whole geometry.
-    Kept,
-    /// They are passed over, for a reader that wants the form alone.
-    Skipped,
-}
-
 /// The members of one geometry object.
 ///
 /// A member written twice counts as written last.

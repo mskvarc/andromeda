@@ -18,7 +18,7 @@ use crate::{
         written_value::{ValueSlot, WrittenValue},
     },
     expanded_value::ExpandedValue,
-    geo_value::GeoValue,
+    geometry_value::GeometryValue,
     list_object::ListObject,
     value_mode::ValueMode,
 };
@@ -88,20 +88,14 @@ fn value_levels<M: ValueMode>(value: &ExpandedValue<M>) -> usize {
 }
 
 /// The levels of a geometry: its node, and below it the deepest of its
-/// coordinate lists, its `bbox` list and its foreign members. A geometry
-/// written as a JSON string (clause 4.7.2) is stored as that string.
-fn geometry_levels(geometry: &GeoValue) -> usize {
-    match geometry {
-        GeoValue::Encoded(_) => 0,
-        GeoValue::Geometry(value) => {
-            let coordinates = value.form().geometry_type().coordinate_nesting();
-            let members = value.members().map_or(0, |members| {
-                let bbox = usize::from(members.bbox().is_some());
-                members.foreign().values().map(|values| deepest(values)).max().unwrap_or(0).max(bbox)
-            });
-            coordinates.max(members).saturating_add(1)
-        }
-    }
+/// coordinate lists, its `bbox` list and its foreign members.
+fn geometry_levels(geometry: &GeometryValue) -> usize {
+    let coordinates = geometry.form().geometry_type().coordinate_nesting();
+    let members = geometry.members().map_or(0, |members| {
+        let bbox = usize::from(members.bbox().is_some());
+        members.foreign().values().map(|values| deepest(values)).max().unwrap_or(0).max(bbox)
+    });
+    coordinates.max(members).saturating_add(1)
 }
 
 #[cfg(test)]

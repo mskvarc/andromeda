@@ -9,7 +9,6 @@ use crate::{
     document::written_value::WrittenValue,
     expanded_value::{ExpandedValue, ValueNode},
     family_value::FamilyValue,
-    geo_value::GeoValue,
     language_entries::LanguageEntry,
     list_object::ListObject,
     queried::{queried_mode::QueriedMode, value_node_reading::item_of},
@@ -41,7 +40,9 @@ pub enum FamilyValues<'a, M: QueriedMode> {
     Json(Iter<'a, JsonLiteral>),
     /// A `ListRelationship`'s objects, whichever spelling each was stored in.
     ListObjects(Iter<'a, ListObject>),
-    /// A `GeoProperty`'s one geometry, or nothing at all.
+    /// A `GeoProperty`'s one geometry, which carries no literal (a trailing
+    /// path reads the members of the `GeoJSON` object it is), or nothing at
+    /// all.
     Single(Option<ValueItem<'a, &'a ValueNode<M>>>),
 }
 
@@ -52,7 +53,7 @@ impl<'a> FamilyValues<'a, Stored> {
         match value {
             FamilyValue::Property { values, value_type, .. } => FamilyValues::Expanded(values.iter(), value_type.as_ref()),
             FamilyValue::Proof(proof) => FamilyValues::Expanded(proof.values().iter(), proof.value_type()),
-            FamilyValue::GeoProperty { geometry, .. } => FamilyValues::Single(Some(geometry_item(geometry))),
+            FamilyValue::GeoProperty { .. } => FamilyValues::Single(Some(ValueItem::Geometry)),
             FamilyValue::Relationship { objects, .. } => FamilyValues::Objects(objects.iter()),
             FamilyValue::LanguageProperty { entries, .. } => FamilyValues::Entries(entries.entries().iter()),
             FamilyValue::VocabProperty { vocab, .. } => FamilyValues::Terms(vocab.iter()),
@@ -70,7 +71,7 @@ impl<'a> FamilyValues<'a, Fragment> {
     pub fn of_written(value: &'a WrittenValue, value_type: Option<&'a NgsiLdReference>) -> FamilyValues<'a, Fragment> {
         match value {
             WrittenValue::Value(values) => FamilyValues::Expanded(values.iter(), value_type),
-            WrittenValue::Geometry(geometry) => FamilyValues::Single(Some(geometry_item(geometry))),
+            WrittenValue::Geometry(_) => FamilyValues::Single(Some(ValueItem::Geometry)),
             WrittenValue::Object(objects) => FamilyValues::Objects(objects.iter()),
             WrittenValue::LanguageMap(entries) => FamilyValues::Entries(entries.entries().iter()),
             WrittenValue::Vocab(vocab) => FamilyValues::Terms(vocab.iter()),
@@ -103,16 +104,6 @@ pub fn language_strings<'a, 'l, M: QueriedMode>(
         .filter(move |entry| entry.language().is_some_and(|tag| wanted.admits(tag, matching)))
         .filter_map(|entry| M::entry_text(entry.text()))
         .map(|text| ValueItem::Literal(LiteralValue::Text(Cow::Borrowed(text))))
-}
-
-/// A `GeoProperty`'s value: a geometry carries no literal, and a trailing path
-/// reads the members of the `GeoJSON` object it is, while the clause 4.7.2
-/// string form is a String like any other.
-fn geometry_item<M: QueriedMode>(geometry: &GeoValue) -> ValueItem<'_, &ValueNode<M>> {
-    match geometry {
-        GeoValue::Geometry(_) => ValueItem::Geometry,
-        GeoValue::Encoded(encoded) => ValueItem::Literal(LiteralValue::Text(Cow::Borrowed(encoded.as_str()))),
-    }
 }
 
 impl<'a, M: QueriedMode> Iterator for FamilyValues<'a, M> {

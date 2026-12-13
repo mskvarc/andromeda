@@ -276,6 +276,27 @@ mod tests {
         pretty_assertions::assert_eq!(written["colour"], json!({"type": "Property", "value": "red"}));
     }
 
+    /// Clause 4.7.2 with IETF RFC 7946 sections 5 and 6.1: a geometry a source
+    /// notifies as the JSON string encoding it is relayed as the geometry
+    /// object, its box, foreign member and `id` included, in every
+    /// representation, as the object it encodes is.
+    #[tokio::test]
+    async fn a_geometry_notified_as_a_string_is_relayed_as_the_geometry_object() {
+        let object = json!({"type": "Point", "coordinates": [1, 2], "bbox": [1, 2, 1, 2], "id": "urn:ngsi-ld:Geometry:1", "plotName": "x"});
+        let notified = |value: sonic_rs::Value| json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "plot": {"type": "GeoProperty", "value": value}});
+        for format in [ResponseFormat::Normalized, ResponseFormat::Concise, ResponseFormat::Simplified] {
+            let from_string = relayed(&notified(json!(object.to_string())), format).await;
+            pretty_assertions::assert_eq!(from_string, relayed(&notified(object.clone()), format).await, "{format:?}");
+            // Clause 4.7.3: the concise representation writes a GeoProperty
+            // holding a value alone as its bare geometry.
+            let geometry = match format {
+                ResponseFormat::Normalized => &from_string["plot"]["value"],
+                ResponseFormat::Concise | ResponseFormat::Simplified | ResponseFormat::KeyValues => &from_string["plot"],
+            };
+            pretty_assertions::assert_eq!(geometry, &object, "{format:?}: {from_string}");
+        }
+    }
+
     /// JSON-LD 1.1 with clause 5.8.6: an entity that carries its own `@context`
     /// is read under it, and the local subscription writes the entity under its
     /// own context, so a name the sender aliased differently is the local name.

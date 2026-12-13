@@ -28,7 +28,9 @@ fn instance_of(family: AttributeType) -> Value {
 fn value_of(family: AttributeType) -> Value {
     match family {
         AttributeType::Property => json!([{"@value": "somewhere"}]),
-        AttributeType::GeoProperty => json!([{"@value": "{\"type\":\"Point\",\"coordinates\":[1,2]}"}]),
+        AttributeType::GeoProperty => {
+            json!([{"@type": ["https://purl.org/geojson/vocab#Point"], "https://purl.org/geojson/vocab#coordinates": [{"@list": [{"@value": 1}, {"@value": 2}]}]}])
+        }
         AttributeType::Relationship | AttributeType::VocabProperty => json!([{"@id": "urn:ngsi-ld:Place:1"}]),
         AttributeType::LanguageProperty => json!([{"@value": "somewhere", "@language": "en"}]),
         AttributeType::JsonProperty => json!([{"@type": "@json", "@value": {"place": "somewhere"}}]),

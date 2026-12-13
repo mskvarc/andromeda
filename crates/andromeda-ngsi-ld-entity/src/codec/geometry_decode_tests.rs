@@ -1,7 +1,7 @@
 //! The strict geometry reading of a `GeoProperty` value (clause 4.7, IETF RFC
 //! 7946 section 3.1).
 
-use crate::{entity_state::EntityState, geo_value::GeoValue, refusal::EntityRefusal};
+use crate::{entity_state::EntityState, refusal::EntityRefusal};
 use andromeda_ngsi_ld_geometry::{
     coordinate_path::CoordinatePath,
     dimension::GeometryDimension,
@@ -10,6 +10,7 @@ use andromeda_ngsi_ld_geometry::{
     line_string_coordinates::LineStringError,
     linear_ring::LinearRingError,
     position::PositionError,
+    written_geometry::WrittenGeometry,
 };
 use sonic_rs::{Value, json};
 
@@ -43,9 +44,14 @@ fn expanded_node(geometry_type: &str, coordinates: &Value) -> Value {
     json!({"@type": [format!("https://purl.org/geojson/vocab#{geometry_type}")], "https://purl.org/geojson/vocab#coordinates": [coordinates]})
 }
 
-/// The geometry a compact `GeoJSON` object reads as.
+/// The positions of the geometry a compact `GeoJSON` object reads as.
 fn compact(value: &Value) -> GeometryForm {
-    GeometryForm::from_compact_text(&value.to_string()).expect("compact GeoJSON")
+    WrittenGeometry::from_encoded(&value.to_string(), None)
+        .expect("JSON text")
+        .into_typed()
+        .expect("compact GeoJSON")
+        .into_parts()
+        .0
 }
 
 #[test]
@@ -276,8 +282,11 @@ fn a_typed_node_without_coordinates_is_refused() {
     assert!(matches!(error, GeometryError::MissingCoordinates), "got {error:?}");
 }
 
+/// Clause 4.7.2: a string is read into the geometry it encodes before
+/// expansion, so a string literal is no geometry wherever an expanded or stored
+/// value is read; the NGSI-LD Null stays a deletion, which state never holds.
 #[test]
-fn a_string_geometry_reads_as_its_geometry_and_the_null_as_a_deletion() {
+fn a_string_literal_is_refused_as_no_geometry_and_the_null_as_a_deletion() {
     let document = |value: &str| {
         json!([{
             "@id": "urn:ngsi-ld:Building:1",
@@ -285,13 +294,18 @@ fn a_string_geometry_reads_as_its_geometry_and_the_null_as_a_deletion() {
             "https://uri.etsi.org/ngsi-ld/location": [{"@type": ["https://uri.etsi.org/ngsi-ld/GeoProperty"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": value}]}]
         }])
     };
-    let state = EntityState::from_slice(&sonic_rs::to_vec(&document("{\"type\":\"Point\",\"coordinates\":[13.4,52.5]}")).expect("JSON")).expect("a state");
-    let encoded = state
-        .attributes()
-        .get("https://uri.etsi.org/ngsi-ld/location")
-        .and_then(|instances| instances.get(None))
-        .and_then(|instance| instance.value().geometry());
-    assert!(matches!(encoded, Some(GeoValue::Encoded(_))));
+    let refusal =
+        EntityState::from_slice(&sonic_rs::to_vec(&document("{\"type\":\"Point\",\"coordinates\":[13.4,52.5]}")).expect("JSON")).expect_err("no geometry");
+    assert!(
+        matches!(
+            refusal,
+            EntityRefusal::GeoProperty {
+                source: GeometryError::NotAnObject,
+                ..
+            }
+        ),
+        "{refusal:?}"
+    );
     let refusal = EntityState::from_slice(&sonic_rs::to_vec(&document("urn:ngsi-ld:null")).expect("JSON")).expect_err("state holds no deletion");
     assert!(matches!(refusal, EntityRefusal::ReservedNullValue { .. }), "{refusal:?}");
 }

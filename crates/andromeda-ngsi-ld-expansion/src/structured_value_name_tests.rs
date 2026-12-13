@@ -16,7 +16,6 @@ use andromeda_ngsi_ld_entity::{
     },
     expanded_value::{ExpandedValue, ValueNode},
     expanded_value_name::ExpandedValueName,
-    geo_value::GeoValue,
     node_id::NodeId,
     value_mode::{Fragment, FragmentMember},
 };
@@ -144,7 +143,7 @@ async fn a_type_that_is_no_name_is_kept_as_its_expansion() {
 #[tokio::test]
 async fn a_geometry_foreign_member_that_is_no_attribute_name_is_kept() {
     let document = agreed(json!({"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2], "plot name": "7"}})).await;
-    let ValueSlot::Set(WrittenValue::Geometry(GeoValue::Geometry(geometry))) = instance(&document).value() else {
+    let ValueSlot::Set(WrittenValue::Geometry(geometry)) = instance(&document).value() else {
         panic!("a geometry");
     };
     let foreign = geometry.members().expect("the members are kept").foreign();

@@ -17,8 +17,13 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::A
 use andromeda_ngsi_ld_number::json_value::{
     json_error_text::JsonErrorText,
     json_pointer::{JsonPointer, JsonPointerSegment},
+    text_admission::JsonTextRefusal,
 };
-use andromeda_ngsi_ld_representation::{attribute_type_validation::AttributeNodeFault, string_literal::ValueObjectFault};
+use andromeda_ngsi_ld_representation::{
+    attribute_type_validation::AttributeNodeFault,
+    embedded_context_admission::EmbeddedContext,
+    string_literal::ValueObjectFault,
+};
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use derive_more::Display;
 use thiserror::Error;
@@ -142,6 +147,26 @@ pub enum NodeRefusal {
         /// Why the JSON value is not admitted.
         #[source]
         source: JsonLiteralError,
+    },
+    /// The text of a `GeoProperty` geometry written as a JSON string is
+    /// refused as the text of a request is.
+    #[error("invalid '{member}' member: the string-encoded geometry is refused: {source}")]
+    EncodedText {
+        /// The member.
+        member: RefusedMember,
+        /// What the text holds that a request text may not.
+        #[source]
+        source: JsonTextRefusal,
+    },
+    /// The text of a `GeoProperty` geometry written as a JSON string carries
+    /// a user `@context` (clause 5.5.7).
+    #[error("invalid '{member}' member: {source}")]
+    EmbeddedContext {
+        /// The member.
+        member: RefusedMember,
+        /// Where in the text the `@context` stands.
+        #[source]
+        source: EmbeddedContext,
     },
     /// A member holding a string is a value object holding none (JSON-LD 1.1
     /// section 9.5).

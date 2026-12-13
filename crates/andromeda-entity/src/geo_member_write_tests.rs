@@ -1,7 +1,9 @@
 //! The geospatial members a write holds only as a `GeoProperty` (Table
 //! 5.2.4-1), as a request reaches the rule through the entity service:
 //! however the member is spelled, and in a simplified merge only once the
-//! fragment takes the types the target holds.
+//! fragment takes the types the target holds. A fragment naming no `type`
+//! keeps a `GeoProperty` the target holds one, its String the geometry it
+//! encodes (clauses 5.6.4, 5.6.17 and 4.7.2).
 
 use crate::{
     EntityService,
@@ -11,21 +13,29 @@ use crate::{
     error::EntityError,
     in_memory_service::in_memory_service,
     in_memory_store::InMemoryStore,
+    merge_fragment::MergeFragmentError,
     merge_options::MergeOptions,
-    write_kind::{CreateEntity, MergeEntity},
+    write_kind::{CreateEntity, MergeEntity, PartialUpdateAttribute},
     write_target::WriteTarget,
 };
 use andromeda_context_commit::committer::ContextCommitter;
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_json_literal::JsonLiteral;
+use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_entity::{admission::written_families::WrittenFamilies, refusal::EntityRefusal};
-use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier};
-use andromeda_ngsi_ld_model::{
-    attribute::{instance::AttributeValue, merge_member::MergeMember},
-    entity::{Entity, EntityPatch},
+use andromeda_ngsi_ld_entity::{
+    admission::written_families::WrittenFamilies,
+    expanded_value_name::ExpandedValueName,
+    family_value::FamilyValue,
+    node_id::NodeId,
+    refusal::EntityRefusal,
 };
-use andromeda_ngsi_ld_representation::merge_representation::MergeRepresentation;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier::Identifier};
+use andromeda_ngsi_ld_model::{
+    attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember},
+    entity::{Entity, EntityPatch},
+    request_body::RequestBody,
+};
+use andromeda_ngsi_ld_representation::{compact_key_admission::compact_key_error::CompactKeyError, merge_representation::MergeRepresentation};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use sonic_rs::{JsonValueTrait, Value, json};
 use std::sync::Arc;
@@ -217,4 +227,231 @@ async fn the_refusal_is_the_models_typed_refusal_naming_the_family_written() {
     };
     pretty_assertions::assert_eq!(attribute.as_str(), properties::OBSERVATION_SPACE.as_str());
     pretty_assertions::assert_eq!(family, AttributeType::Relationship);
+}
+
+/// How a fragment is written onto the stored Vehicle.
+#[derive(Clone, Copy, Debug)]
+enum FragmentWrite {
+    /// Partial Attribute Update (clause 5.6.4).
+    PartialUpdate,
+    /// Merge Entity with a normalized fragment (clause 5.6.17).
+    Merge,
+}
+
+/// The body `@context` naming the foreign member `plotName`.
+fn naming_context() -> ContextSpec {
+    ContextSpec::from_body(JsonLiteral::admit(r#"{"plotName": "https://ex.org/plotName"}"#).expect("the naming context is JSON"))
+}
+
+/// The expanded name of the attribute `attribute` under [`naming_context`].
+fn expanded(attribute: &str) -> String {
+    match attribute {
+        "location" => properties::LOCATION.as_str().to_owned(),
+        other => format!("https://uri.etsi.org/ngsi-ld/default-context/{other}"),
+    }
+}
+
+/// Write `fragment` onto the attribute `key` names of a Vehicle holding
+/// `location` and `footprint` as `GeoProperty` and `note` as a Property, under
+/// `context`, as the transport reads and writes it; the value the Vehicle then
+/// holds under the expanded name `name`, or the refusal.
+async fn written_onto_vehicle(write: FragmentWrite, context: &ContextSpec, key: &str, name: &str, fragment: &Value) -> Result<FamilyValue, EntityError> {
+    let (service, store) = service_and_store();
+    let point = json!({"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.4, 52.5]}});
+    let vehicle = json!({"id": VEHICLE_ID, "type": "Vehicle", "location": point, "footprint": point, "note": {"type": "Property", "value": "kept"}});
+    let created = admitted_written::<CreateEntity>(&service, vehicle, &ContextSpec::core_only()).await;
+    service.create(&ContextTarget::Live, &vehicle_id(), created).await.expect("the create lands");
+    let context = admitted_context(&service, context).await;
+    let id = vehicle_id();
+    let target = WriteTarget::new(&id, None);
+    match write {
+        FragmentWrite::PartialUpdate => {
+            let attribute: AttributeName = key.parse().expect("a valid attribute name");
+            let text = fragment.to_string();
+            let mut member = MergeMember::from_fragment_node(key, context.terms().reading().read(JsonPiece::new(&text))).expect("the fragment decodes");
+            service
+                .read_untyped_geometries(&ContextTarget::Live, &id, [(key, &mut member)], &context)
+                .await?;
+            let admitted = service
+                .write_admission()
+                .admit_attribute_write::<PartialUpdateAttribute>(&attribute, &member, &context)
+                .await?;
+            service.partial_update_attr(&ContextTarget::Live, target, admitted).await?;
+        }
+        FragmentWrite::Merge => {
+            let text = format!(r#"{{"{key}": {fragment}}}"#);
+            let mut patch = EntityPatch::<MergeMember>::from_request_text(text.as_bytes(), context.terms().reading()).expect("a merge fragment");
+            service
+                .read_untyped_patch_geometries(&ContextTarget::Live, &id, &mut patch, MergeRepresentation::Normalized, &context)
+                .await?;
+            let admitted = service
+                .write_admission()
+                .admit_entity_write::<MergeEntity>(&patch, &context, WrittenFamilies::Final)
+                .await?;
+            service
+                .merge(&ContextTarget::Live, target, &patch, admitted, &context, MergeOptions::default())
+                .await?;
+        }
+    }
+    let (state, _version) = store.stored(&id).expect("the Vehicle is stored");
+    let (_, instance) = state
+        .attributes()
+        .get(name)
+        .and_then(|instances| instances.default_instance())
+        .expect("the attribute is held");
+    Ok(instance.value().clone())
+}
+
+/// A Polygon with a `bbox`, an `id` and a foreign member the request
+/// `@context` names.
+fn plot() -> Value {
+    json!({
+        "type": "Polygon",
+        "coordinates": [[[2.3, 48.8], [2.4, 48.8], [2.4, 48.9], [2.3, 48.8]]],
+        "bbox": [2.3, 48.8, 2.4, 48.9],
+        "id": "urn:ngsi-ld:Geometry:plot",
+        "plotName": "north"
+    })
+}
+
+/// Assert that the `GeoProperty` `value` holds the `bbox`, the `id` and the
+/// foreign member of [`plot`], the member expanded to `plot_name`.
+fn assert_plot_members(value: &FamilyValue, plot_name: &str) {
+    let members = value.geometry().and_then(|geometry| geometry.members()).expect("the members are kept");
+    pretty_assertions::assert_eq!(members.id().map(NodeId::as_str), Some("urn:ngsi-ld:Geometry:plot"));
+    assert!(members.bbox().is_some(), "{members:?}");
+    pretty_assertions::assert_eq!(members.foreign().keys().map(ExpandedValueName::as_str).collect::<Vec<_>>(), vec![plot_name]);
+}
+
+/// Clauses 5.6.4.4 and 5.5.12 keep the type of the attribute a fragment
+/// naming none updates, and clause 4.7.2 makes its String, bare or as a value
+/// object, the geometry it encodes: a Partial Attribute Update and a
+/// normalized Merge Entity store it as the object written with the type, its
+/// `bbox`, `id` and foreign member named by the request `@context`.
+#[tokio::test]
+async fn a_fragment_naming_no_type_writes_a_geometry_string_onto_a_held_geo_property_as_its_object() {
+    let object = plot();
+    let context = naming_context();
+    for write in [FragmentWrite::PartialUpdate, FragmentWrite::Merge] {
+        for attribute in ["footprint", "location"] {
+            let name = expanded(attribute);
+            let as_object = written_onto_vehicle(write, &context, attribute, &name, &json!({"type": "GeoProperty", "value": object}))
+                .await
+                .expect("the object lands");
+            assert_plot_members(&as_object, "https://ex.org/plotName");
+            for value in [json!(object.to_string()), json!({"@value": object.to_string()})] {
+                let as_string = written_onto_vehicle(write, &context, attribute, &name, &json!({"value": value}))
+                    .await
+                    .expect("the string lands");
+                pretty_assertions::assert_eq!(as_string, as_object, "{write:?} {attribute} {value}");
+            }
+        }
+    }
+}
+
+/// Clause 5.5.7: an attribute a merge fragment writes under a term redefining
+/// `location` is held for the JSON-LD processor, and its instance naming no
+/// `type` keeps the `GeoProperty` the target holds, its String the geometry it
+/// encodes, named by the request `@context`.
+#[tokio::test]
+async fn a_held_location_naming_no_type_merges_its_geometry_string_as_its_object() {
+    let context = ContextSpec::from_body(
+        JsonLiteral::admit(r#"{"plotName": "https://ex.org/plotName", "loc": {"@id": "https://uri.etsi.org/ngsi-ld/location", "@type": "@id"}}"#)
+            .expect("the redefining context is JSON"),
+    );
+    let object = plot();
+    let name = properties::LOCATION.as_str();
+    let as_object = written_onto_vehicle(FragmentWrite::Merge, &context, "loc", name, &json!({"type": "GeoProperty", "value": object}))
+        .await
+        .expect("the object lands");
+    assert_plot_members(&as_object, "https://ex.org/plotName");
+    for fragment in [
+        json!({"value": object.to_string()}),
+        json!({"type": "GeoProperty", "value": object.to_string()}),
+    ] {
+        let as_string = written_onto_vehicle(FragmentWrite::Merge, &context, "loc", name, &fragment)
+            .await
+            .expect("the string lands");
+        pretty_assertions::assert_eq!(as_string, as_object, "{fragment}");
+    }
+}
+
+/// Clause 4.5.2.3: a Property's String is a String whatever its text, so a
+/// fragment naming no `type` writes a geometry-shaped String onto a Property
+/// as that String.
+#[tokio::test]
+async fn a_geometry_shaped_string_naming_no_type_stays_the_string_of_a_held_property() {
+    let text = plot().to_string();
+    let context = naming_context();
+    let name = expanded("note");
+    for write in [FragmentWrite::PartialUpdate, FragmentWrite::Merge] {
+        let as_string = written_onto_vehicle(write, &context, "note", &name, &json!({"value": text}))
+            .await
+            .expect("the String lands");
+        let typed = written_onto_vehicle(write, &context, "note", &name, &json!({"type": "Property", "value": text}))
+            .await
+            .expect("the String lands");
+        pretty_assertions::assert_eq!(as_string, typed, "{write:?}");
+        assert!(matches!(as_string, FamilyValue::Property { .. }), "{write:?}: {as_string:?}");
+    }
+}
+
+/// Clause 4.7.2 accepts the String "if and only if" it encodes a geometry, so
+/// a String encoding none, written naming no `type` onto a `GeoProperty`, is
+/// refused as `BadRequestData`.
+#[tokio::test]
+async fn a_string_naming_no_type_that_encodes_no_geometry_is_refused_onto_a_held_geo_property() {
+    let context = naming_context();
+    let name = expanded("footprint");
+    for write in [FragmentWrite::PartialUpdate, FragmentWrite::Merge] {
+        let refused = written_onto_vehicle(write, &context, "footprint", &name, &json!({"value": "POINT(1 2)"})).await;
+        assert!(
+            matches!(
+                refused,
+                Err(EntityError::Validation(EntityValidationReason::MemberAdaptation(
+                    MergeFragmentError::ValueOfAnotherType {
+                        existing: AttributeType::GeoProperty,
+                        ..
+                    }
+                )))
+            ),
+            "{write:?}: {refused:?}"
+        );
+    }
+}
+
+/// Clause 4.6.4 refuses the empty key wherever expansion would drop it, so a
+/// String carrying a member named by the empty string, written naming no
+/// `type` onto a `GeoProperty`, is refused once it is read as the geometry.
+#[tokio::test]
+async fn a_string_naming_no_type_whose_geometry_holds_an_empty_key_is_refused_onto_a_held_geo_property() {
+    let context = naming_context();
+    let name = expanded("footprint");
+    let text = json!({"type": "Point", "coordinates": [1, 2], "": 1}).to_string();
+    for write in [FragmentWrite::PartialUpdate, FragmentWrite::Merge] {
+        let refused = written_onto_vehicle(write, &context, "footprint", &name, &json!({"value": text})).await;
+        assert!(
+            matches!(
+                refused,
+                Err(EntityError::Validation(EntityValidationReason::MemberKey(CompactKeyError::EmptyKey { .. })))
+            ),
+            "{write:?}: {refused:?}"
+        );
+    }
+}
+
+/// Table 6.5.3.4-1 reads a simplified String onto a `GeoProperty` as the
+/// geometry it encodes, and clause 4.6.4 then refuses the empty key its
+/// geometry holds, as it does where the geometry is written as an object.
+#[tokio::test]
+async fn a_simplified_merge_of_a_string_geometry_holding_an_empty_key_is_refused() {
+    let encoded = json!({"type": "Point", "coordinates": [2.35, 48.85], "": 1}).to_string();
+    let refused = simplified_merge_into_located_vehicle(&json!({"location": encoded}), true).await;
+    assert!(
+        matches!(
+            refused,
+            Err(EntityError::Validation(EntityValidationReason::MemberKey(CompactKeyError::EmptyKey { .. })))
+        ),
+        "{refused:?}"
+    );
 }

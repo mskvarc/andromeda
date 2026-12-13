@@ -25,8 +25,8 @@ pub(crate) struct FixtureGeometry {
 
 /// Decode one expanded `GeoJSON` Point node into its geometry, with the
 /// `bbox` and the foreign members beside its positions, any other geometry
-/// node into a value no path addresses, and the clause 4.7.2 string form as
-/// the literal it is.
+/// node into a value no path addresses, and a value object as the literal
+/// it is.
 pub(crate) fn geometry_of(node: &Value) -> FixtureItem {
     if node.get("@value").is_some() {
         return item_of(node);

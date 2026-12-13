@@ -7,8 +7,8 @@
 //! with node identifiers, typed and language-tagged literals, language maps,
 //! vocabulary terms, JSON literals and JSON literal arrays, lists of lists,
 //! both `ListRelationship` spellings, every geometry type in two and three
-//! dimensions, the clause 4.7.2 string geometry, scope, entity and instance
-//! expiry.
+//! dimensions, the geometry a clause 4.7.2 string encodes, scope, entity and
+//! instance expiry.
 
 use crate::differential_tests::{json_literal_corpus::json_literal_entities, oracle::expanded};
 use andromeda_json_literal::JsonLiteral;
@@ -193,7 +193,8 @@ fn datasets_and_expiry() -> Value {
 }
 
 /// Every geometry type, in two and three dimensions, as the three entity
-/// geo-properties, an ordinary attribute, a sub-attribute and a string,
+/// geo-properties, an ordinary attribute, a sub-attribute and the geometry a
+/// clause 4.7.2 string encodes, which the broker stores as that geometry,
 /// geometries carrying a `bbox` and foreign members (IETF RFC 7946 sections 5
 /// and 6.1) as a `GeoProperty` and as a Property value, and geometries whose
 /// `id` the core context makes their node's `@id` (clause 4.4): an IRI, and a
@@ -212,7 +213,7 @@ fn geometries() -> Value {
         "stops": {"type": "GeoProperty", "value": {"type": "MultiPoint", "coordinates": [[0.25, 0.5], [1.75, -2.125]]}, "valueType": "geojson:MultiPoint"},
         "path": {"type": "GeoProperty", "value": {"type": "LineString", "coordinates": [[-8.5, 41.2], [-8.6, 41.3]]},
             "origin": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [-8.5, 41.2]}}},
-        "written": {"type": "GeoProperty", "value": "{\"type\": \"Point\", \"coordinates\": [1, 2]}"},
+        "written": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}},
         "parcel": {"type": "GeoProperty", "value": {"type": "Polygon", "coordinates": [[[0, 0], [4, 0], [4, 4], [0, 0]]], "bbox": [0, 0, 4, 4], "plotName": "plot 7", "survey": {"year": 2024, "marks": [1, 2]}}},
         "marker": {"type": "Property", "value": {"type": "Point", "coordinates": [1, 1, 3], "bbox": [1, 1, 3, 1, 1, 3], "plotName": "corner"}},
         "depot": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [3, 4], "id": "urn:ngsi-ld:Geometry:depot"}},

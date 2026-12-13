@@ -6,7 +6,7 @@
 //! `GeoJSON` representation read one instance, the default one of clause
 //! 4.5.16.1: the instance without a `datasetId`, else the first.
 
-use crate::{attribute_instances::AttributeInstances, entity_state::EntityState, geo_value::GeoValue};
+use crate::{attribute_instances::AttributeInstances, entity_state::EntityState, geometry_value::GeometryValue};
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
@@ -29,7 +29,7 @@ impl EntityState {
             .get(name)
             .into_iter()
             .flat_map(AttributeInstances::iter)
-            .filter_map(|(_, instance)| instance.value().geometry().map(GeoValue::form))
+            .filter_map(|(_, instance)| instance.value().geometry().map(GeometryValue::form))
     }
 
     /// The geometry of the default instance of the `GeoProperty` `name`
@@ -37,7 +37,7 @@ impl EntityState {
     #[must_use]
     pub fn geo_property_geometry(&self, name: &str) -> Option<&GeometryForm> {
         let (_, instance) = self.attributes().get(name)?.default_instance()?;
-        instance.value().geometry().map(GeoValue::form)
+        instance.value().geometry().map(GeometryValue::form)
     }
 
     /// The default `location` geometry.
@@ -47,13 +47,12 @@ impl EntityState {
     }
 
     /// The geometry of the `location` instance carrying no `datasetId`, the
-    /// default Attribute instance of clause 4.5.5, as written: a `GeoJSON`
-    /// geometry object (clause 4.7.1) or a JSON string (clause 4.7.2). `None`
+    /// default Attribute instance of clause 4.5.5, with its members. `None`
     /// when the state holds no such instance; unlike
     /// [`EntityState::location_geometry`], no instance carrying a `datasetId`
     /// stands in for it.
     #[must_use]
-    pub fn location_without_dataset_id(&self) -> Option<&GeoValue> {
+    pub fn location_without_dataset_id(&self) -> Option<&GeometryValue> {
         self.attributes().get(properties::LOCATION.as_str())?.get(None)?.value().geometry()
     }
 
@@ -68,7 +67,7 @@ impl EntityState {
 
 #[cfg(test)]
 mod tests {
-    use crate::{entity_state::EntityState, geo_value::GeoValue};
+    use crate::{entity_state::EntityState, geometry_value::GeometryValue};
     use andromeda_ngsi_ld_geometry::form::GeometryForm;
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::date_time::NgsiLdDateTime};
     use chrono::{DateTime, Utc};
@@ -175,27 +174,12 @@ mod tests {
         pretty_assertions::assert_eq!(longitude(entity.location_geometry()), Some(13.4));
     }
 
-    #[test]
-    fn a_geoproperty_written_as_a_json_string_is_read_as_a_geometry() {
-        let entity = state(
-            LOCATION,
-            &json!([instance(&json!({"@value": "{\"type\":\"Point\",\"coordinates\":[13.4,52.5]}"}), None, None)]),
-        );
-        pretty_assertions::assert_eq!(longitude(entity.location_geometry()), Some(13.4));
-    }
-
     /// Clause 4.5.5: the default Attribute instance is the one carrying no
-    /// `datasetId`, read as written (clauses 4.7.1 and 4.7.2), and a tagged
-    /// instance never stands in for it.
+    /// `datasetId`, and a tagged instance never stands in for it.
     #[test]
-    fn the_location_without_a_dataset_id_is_read_as_written_and_never_stood_in_for() {
+    fn the_location_without_a_dataset_id_is_read_and_never_stood_in_for() {
         let object = state(LOCATION, &json!([instance(&point(13.4, 52.5), None, None)]));
-        assert!(matches!(object.location_without_dataset_id(), Some(GeoValue::Geometry(_))));
-        let text = state(
-            LOCATION,
-            &json!([instance(&json!({"@value": "{\"type\":\"Point\",\"coordinates\":[13.4,52.5]}"}), None, None)]),
-        );
-        assert!(matches!(text.location_without_dataset_id(), Some(GeoValue::Encoded(_))));
+        pretty_assertions::assert_eq!(longitude(object.location_without_dataset_id().map(GeometryValue::form)), Some(13.4));
         let tagged = state(LOCATION, &json!([instance(&point(13.4, 52.5), Some("urn:ngsi-ld:Dataset:A"), None)]));
         assert!(tagged.location_geometry().is_some());
         assert!(tagged.location_without_dataset_id().is_none());

@@ -66,7 +66,6 @@ mod tests {
         document::{EntityDocument, attribute_member::AttributeMember, slot::Slot},
         entity_state::EntityState,
         family_value::FamilyValue,
-        geo_value::GeoValue,
         geometry_value::GeometryValue,
         instance::Instance,
         operation::speed_entity::{SPEED, dataset_ids, entity, fragment, instances, name, number, property, property_deletion, property_document, values},
@@ -219,7 +218,7 @@ mod tests {
             .expect("valid positions");
         let location = Instance::builder()
             .value(FamilyValue::GeoProperty {
-                geometry: GeoValue::Geometry(GeometryValue::new(GeometryForm::MultiPoint(positions))),
+                geometry: GeometryValue::new(GeometryForm::MultiPoint(positions)),
                 unit_code: None,
                 value_type: None,
             })

@@ -29,7 +29,7 @@ use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_ngsi_ld_query_evaluation::queried_entity::{attribute_reading::QueriedEntity, located_entity::LocatedEntity, scoped_entity::ScopedEntity};
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use chrono::{DateTime, Utc};
-use std::{borrow::Cow, iter};
+use std::iter;
 
 /// The Scope in force when a window opens, as the filters of a split query
 /// read the entity.
@@ -124,7 +124,7 @@ impl<'a> QueriedEntity<'a> for &'a InEffectScope<'a> {
 }
 
 impl<'a> LocatedEntity<'a> for &'a InEffectScope<'a> {
-    fn geo_property_geometries(self, _attribute: &AttributeIri) -> impl Iterator<Item = Cow<'a, GeometryForm>> {
+    fn geo_property_geometries(self, _attribute: &AttributeIri) -> impl Iterator<Item = &'a GeometryForm> {
         iter::empty()
     }
 }

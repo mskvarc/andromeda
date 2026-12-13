@@ -131,8 +131,15 @@ impl Serialize for PositionBody<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::geometry::Geometry;
+    use crate::{geometry::Geometry, written_geometry::WrittenGeometry};
     use andromeda_ngsi_ld_number::float_spelling::canonical_float_text;
+
+    /// The geometry the compact `GeoJSON` text `written` spells.
+    fn read(written: &str) -> Geometry {
+        WrittenGeometry::from_encoded(written, None)
+            .and_then(WrittenGeometry::into_geometry)
+            .expect("a valid geometry")
+    }
 
     /// IETF RFC 7946 sections 5 and 6.1, clause 4.5.16.2: the `bbox` and the
     /// foreign members render beside the coordinates, so a Feature's geometry
@@ -148,7 +155,7 @@ mod tests {
     /// A bare form writes its type and positions.
     #[test]
     fn a_form_writes_its_type_and_positions() {
-        let geometry = Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [1.5, 2], "bbox": [1.5, 2, 1.5, 2]}"#).expect("a valid geometry");
+        let geometry = read(r#"{"type": "Point", "coordinates": [1.5, 2], "bbox": [1.5, 2, 1.5, 2]}"#);
         pretty_assertions::assert_eq!(
             sonic_rs::to_string(geometry.form()).expect("renders"),
             r#"{"type":"Point","coordinates":[1.5,2]}"#
@@ -194,7 +201,7 @@ mod tests {
 
     /// The text `geometry` is written back as after it is read from `written`.
     fn written_back(written: &str) -> String {
-        sonic_rs::to_string(&Geometry::from_geojson_text(written).expect("a valid geometry")).expect("renders")
+        sonic_rs::to_string(&read(written)).expect("renders")
     }
 
     /// ETSI GS CIM 009 v1.9.1 clause 4.7.2 leaves the precision of a position to

@@ -12,6 +12,7 @@ use andromeda_ngsi_ld_entity::{operation::mutation_error::MutationError, refusal
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::ordering::icu_collation::IcuCollation;
+use andromeda_ngsi_ld_representation::compact_key_admission::compact_key_error::CompactKeyError;
 use thiserror::Error;
 
 /// Why an entity payload or operation is invalid.
@@ -61,6 +62,11 @@ pub enum EntityValidationReason {
     /// A merge fragment could not be adapted to the stored attribute's shape.
     #[error(transparent)]
     MemberAdaptation(#[from] MergeFragmentError),
+    /// A fragment member read against the attribute the target holds carries
+    /// a key or a null clause 4.6.4 refuses: the foreign members of a geometry
+    /// a String becomes there are read only then.
+    #[error(transparent)]
+    MemberKey(#[from] CompactKeyError),
     /// A decoded request could not be written back as the compact JSON the
     /// expansion reads.
     #[error("the request could not be serialized as JSON: {}", JsonErrorText::new(.0))]

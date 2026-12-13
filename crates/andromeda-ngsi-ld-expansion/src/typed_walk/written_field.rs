@@ -7,7 +7,6 @@
 
 use crate::decline::Decline;
 use andromeda_json_literal::raw_json::RawJson;
-use andromeda_ngsi_ld_entity::geo_value::EncodedGeometry;
 use andromeda_ngsi_ld_lexicon::{coerced_term::CoercedTerm, entity_type_name::EntityTypeName, identifier::Identifier, uri::Uri};
 use andromeda_ngsi_ld_model::{
     attribute::{language_property::LanguageMap, merge_value::LanguageMapPatch, object_list::RelationshipObjectList, one_or_many::OneOrMany, patched::Patched},
@@ -89,7 +88,7 @@ macro_rules! written_as_str {
     };
 }
 
-written_as_str!(CoercedTerm, EncodedGeometry, EntityTypeName, Identifier, UnitCode, Uri);
+written_as_str!(CoercedTerm, EntityTypeName, Identifier, UnitCode, Uri);
 
 impl WrittenField for DateTime<Utc> {
     fn node(&self) -> Result<FieldNode<'_>, Decline> {
@@ -151,7 +150,6 @@ written_serialized!(LanguageMap, LanguageMapPatch, RelationshipObjectList, Scope
 #[cfg(test)]
 mod tests {
     use crate::typed_walk::written_field::{FieldNode, WrittenField};
-    use andromeda_ngsi_ld_entity::geo_value::EncodedGeometry;
     use andromeda_ngsi_ld_lexicon::{
         coerced_term::CoercedTerm,
         entity_type_name::EntityTypeName,
@@ -223,15 +221,13 @@ mod tests {
         let term: CoercedTerm = "Celsius".parse().expect("a term");
         let type_name: EntityTypeName = "Vehicle".parse().expect("a type name");
         let unit = UnitCode::from_code("CEL").expect("a unit code");
-        let encoded = EncodedGeometry::parse(r#"{"type":"Point","coordinates":[1,2]}"#.to_owned()).expect("a geometry");
         assert_node_is_serialization(&identifier);
         assert_node_is_serialization(&term);
         assert_node_is_serialization(&type_name);
         assert_node_is_serialization(&unit);
-        assert_node_is_serialization(&encoded);
         assert_node_is_serialization(&uri("https://example.org/caf\u{e9}"));
         assert_node_is_serialization("Property");
-        assert!(writes_no_text(&identifier) && writes_no_text(&encoded) && writes_no_text("Property"));
+        assert!(writes_no_text(&identifier) && writes_no_text("Property"));
     }
 
     /// A field written bare is the string it holds; one written as a value

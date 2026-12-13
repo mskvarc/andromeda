@@ -20,7 +20,7 @@ use crate::{
             write_reference,
             write_text,
         },
-        geometry_encode::GeoValueOut,
+        geometry_encode::GeometryOut,
         value_encode::{ListOut, ValuesOut},
     },
     entity_types::EntityTypes,
@@ -125,7 +125,7 @@ fn write_family_value<M: SerializeMap>(map: &mut M, value: &FamilyValue) -> Resu
             map.serialize_entry(key, &ValuesOut::<Stored>(proof.values()))?;
             write_seals(map, Some(proof.seals().entity_id()), Some(proof.seals().entity_types()))?;
         }
-        FamilyValue::GeoProperty { geometry, .. } => map.serialize_entry(key, &One(GeoValueOut(geometry)))?,
+        FamilyValue::GeoProperty { geometry, .. } => map.serialize_entry(key, &One(GeometryOut(geometry)))?,
         FamilyValue::Relationship { objects, .. } => map.serialize_entry(key, &UrisOut(objects.as_slice()))?,
         FamilyValue::LanguageProperty { entries, .. } => map.serialize_entry(key, &LanguageEntriesOut(entries))?,
         FamilyValue::VocabProperty { vocab, .. } => map.serialize_entry(key, &NamesOut(vocab.as_slice()))?,

@@ -16,9 +16,8 @@ use std::borrow::Cow;
 #[derive(Debug, Clone)]
 pub enum ValueItem<'a, N> {
     /// A JSON-LD value object holding a literal: a Property value, a
-    /// `ListProperty` item, the string of one `LanguageProperty` map entry, a
-    /// `GeoProperty` geometry written as a string (clause 4.7.2) or a time
-    /// value. A language tag is not part of what clause 4.9 compares, and a
+    /// `ListProperty` item, the string of one `LanguageProperty` map entry or
+    /// a time value. A language tag is not part of what clause 4.9 compares, and a
     /// datatype only where it declares a time value, a number or a Boolean.
     Literal(LiteralValue<'a>),
     /// Raw JSON, whose keys are addressed verbatim: a JSON literal (`@type:

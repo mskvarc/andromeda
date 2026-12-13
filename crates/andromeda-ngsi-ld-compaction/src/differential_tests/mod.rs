@@ -171,7 +171,7 @@ async fn every_document_is_read_from_the_walk_with_its_geometries_kept_typed_und
         assert!(read.is_ok(), "{}: {read:?}", document.name);
         kept += typed_geometries(&tree);
     }
-    pretty_assertions::assert_eq!(kept, 10);
+    pretty_assertions::assert_eq!(kept, 11);
 }
 
 #[tokio::test]

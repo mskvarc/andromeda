@@ -9,7 +9,7 @@
 //! `@id`, and clause 4.4 lets a request write either keyword in place of its
 //! term. Only such a geometry reads the two keyword spellings.
 
-use crate::{geometry_member_reading::GeometryKey, geometry_members::ForeignMemberReading};
+use crate::geometry_member_reading::GeometryKey;
 use andromeda_ngsi_ld_vocabulary::keyword;
 
 /// How the members of a geometry object are named.
@@ -24,25 +24,19 @@ pub enum MemberNaming {
 
 impl MemberNaming {
     /// The member a name none of the members RFC 7946 describes for a geometry
-    /// object names, in a reading that treats foreign members as `foreign`
-    /// says.
-    pub(crate) fn unlisted_member(self, name: &str, foreign: ForeignMemberReading) -> GeometryKey {
+    /// object names.
+    pub(crate) fn unlisted_member(self, name: &str) -> GeometryKey {
         match (self, name) {
             (MemberNaming::NgsiLdDocument, keyword::TYPE) => GeometryKey::Type,
-            (MemberNaming::NgsiLdDocument, keyword::ID) => GeometryKey::unlisted(keyword::ID_ALIAS, foreign),
-            (MemberNaming::GeoJson | MemberNaming::NgsiLdDocument, other) => GeometryKey::unlisted(other, foreign),
+            (MemberNaming::NgsiLdDocument, keyword::ID) => GeometryKey::unlisted(keyword::ID_ALIAS),
+            (MemberNaming::GeoJson | MemberNaming::NgsiLdDocument, other) => GeometryKey::unlisted(other),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        foreign_members::ForeignMemberName,
-        geometry_member_reading::GeometryKey,
-        geometry_members::{ForeignMemberReading, JsonLdKeywordMember},
-        member_naming::MemberNaming,
-    };
+    use crate::{foreign_members::ForeignMemberName, geometry_member_reading::GeometryKey, geometry_members::JsonLdKeywordMember, member_naming::MemberNaming};
 
     /// The key of the foreign member `name`.
     fn foreign(name: &str) -> GeometryKey {
@@ -56,23 +50,13 @@ mod tests {
 
     #[test]
     fn a_document_names_the_keyword_spellings_as_their_members() {
-        let kept = ForeignMemberReading::Kept;
-        pretty_assertions::assert_eq!(MemberNaming::NgsiLdDocument.unlisted_member("@type", kept), GeometryKey::Type);
-        pretty_assertions::assert_eq!(MemberNaming::NgsiLdDocument.unlisted_member("@id", kept), foreign("id"));
-        pretty_assertions::assert_eq!(MemberNaming::GeoJson.unlisted_member("@type", kept), keyword("@type"));
-        pretty_assertions::assert_eq!(MemberNaming::GeoJson.unlisted_member("@id", kept), keyword("@id"));
+        pretty_assertions::assert_eq!(MemberNaming::NgsiLdDocument.unlisted_member("@type"), GeometryKey::Type);
+        pretty_assertions::assert_eq!(MemberNaming::NgsiLdDocument.unlisted_member("@id"), foreign("id"));
+        pretty_assertions::assert_eq!(MemberNaming::GeoJson.unlisted_member("@type"), keyword("@type"));
+        pretty_assertions::assert_eq!(MemberNaming::GeoJson.unlisted_member("@id"), keyword("@id"));
         for naming in [MemberNaming::GeoJson, MemberNaming::NgsiLdDocument] {
-            pretty_assertions::assert_eq!(naming.unlisted_member("title", kept), foreign("title"), "{naming:?}");
+            pretty_assertions::assert_eq!(naming.unlisted_member("title"), foreign("title"), "{naming:?}");
+            pretty_assertions::assert_eq!(naming.unlisted_member("@context"), keyword("@context"), "{naming:?}");
         }
-    }
-
-    #[test]
-    fn a_reading_that_keeps_no_foreign_member_passes_one_over_and_still_names_a_keyword() {
-        let skipped = ForeignMemberReading::Skipped;
-        for naming in [MemberNaming::GeoJson, MemberNaming::NgsiLdDocument] {
-            pretty_assertions::assert_eq!(naming.unlisted_member("title", skipped), GeometryKey::Passed, "{naming:?}");
-            pretty_assertions::assert_eq!(naming.unlisted_member("@context", skipped), keyword("@context"), "{naming:?}");
-        }
-        pretty_assertions::assert_eq!(MemberNaming::NgsiLdDocument.unlisted_member("@id", skipped), GeometryKey::Passed);
     }
 }

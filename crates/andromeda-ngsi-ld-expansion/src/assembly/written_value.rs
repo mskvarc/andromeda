@@ -7,7 +7,7 @@
 
 use crate::{
     assembly::{
-        expanded_value::{expanded_values, literal},
+        expanded_value::expanded_values,
         geometry_node::{geometry_of, geometry_value},
         member_value::{malformed, null_beside_data, reference, reference_id},
         null_sentinel::{is_deletion, is_list_object_null, is_null},
@@ -20,10 +20,9 @@ use andromeda_ngsi_ld_entity::{
         value_carrier::ValueCarrier,
         written_value::{ValueSlot, WrittenValue},
     },
-    geo_value::{EncodedGeometry, GeoValue},
+    geometry_value::GeometryValue,
     language_entries::{LanguageEntries, LanguageEntry},
     list_object::ListObject,
-    literal::LiteralValue,
     member_shape::MemberShape,
     non_empty::NonEmpty,
     refusal::EntityRefusal,
@@ -110,10 +109,11 @@ fn single_list(attribute: &AttributeName, shape: MemberShape, items: Vec<Expande
     }
 }
 
-/// The geometry of a `GeoProperty` (clause 4.7): the `GeoJSON` node, or the JSON
-/// string of clause 4.7.2, whose text alone is the geometry: the tag a default
-/// `@language` or `@direction` gives the bare string on expansion is dropped.
-fn geo_value(attribute: &AttributeName, items: Vec<ExpandedItem>) -> Result<GeoValue, EntityRefusal> {
+/// The geometry of a `GeoProperty` (clause 4.7): the `GeoJSON` node. A clause
+/// 4.7.2 string is read into the geometry it encodes before expansion, a held
+/// one included, so a literal of any kind, a string among them, is no
+/// geometry here.
+fn geo_value(attribute: &AttributeName, items: Vec<ExpandedItem>) -> Result<GeometryValue, EntityRefusal> {
     let refused = |source| EntityRefusal::GeoProperty {
         attribute: attribute.clone(), // clone: the refusal outlives the borrowed attribute, so it owns a copy
         source,
@@ -123,13 +123,9 @@ fn geo_value(attribute: &AttributeName, items: Vec<ExpandedItem>) -> Result<GeoV
         return Err(malformed(attribute, MemberShape::Geometry));
     };
     match item {
-        ExpandedItem::Geometry(geometry) => geometry_value(attribute, *geometry).map(GeoValue::Geometry),
-        ExpandedItem::Node(node) => geometry_value(attribute, geometry_of(node).map_err(refused)?).map(GeoValue::Geometry),
-        ExpandedItem::Value(value) => match literal(attribute, value)?.value() {
-            LiteralValue::String(text) => Ok(EncodedGeometry::parse(text.to_string()).map(GeoValue::Encoded).map_err(refused)?),
-            LiteralValue::Number(_) | LiteralValue::Boolean(_) => Err(refused(GeometryError::NotAnObject)),
-        },
-        ExpandedItem::Json(_) | ExpandedItem::List(_) => Err(refused(GeometryError::NotAnObject)),
+        ExpandedItem::Geometry(geometry) => geometry_value(attribute, *geometry),
+        ExpandedItem::Node(node) => geometry_value(attribute, geometry_of(node).map_err(refused)?),
+        ExpandedItem::Value(_) | ExpandedItem::Json(_) | ExpandedItem::List(_) => Err(refused(GeometryError::NotAnObject)),
     }
 }
 

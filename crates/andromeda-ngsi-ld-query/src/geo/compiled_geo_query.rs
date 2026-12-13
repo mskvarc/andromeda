@@ -75,11 +75,14 @@ impl CompiledGeoQuery {
 #[cfg(test)]
 mod tests {
     use crate::geo::compiled_geo_query::CompiledGeoQuery;
-    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry};
+    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, written_geometry::WrittenGeometry};
 
     #[test]
     fn the_reference_is_the_projection_of_the_geometry_held() {
-        let geometry = Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [13.4, 52.5, 34.5]}"#).expect("a valid geometry");
+        let geometry = WrittenGeometry::from_encoded(r#"{"type": "Point", "coordinates": [13.4, 52.5, 34.5]}"#, None)
+            .expect("JSON text")
+            .into_typed()
+            .expect("a valid geometry");
         let query = CompiledGeoQuery::new(GeoRel::Intersects, geometry, "https://example.com/location".parse().expect("an attribute name"));
         pretty_assertions::assert_eq!(query.reference().as_ref(), &query.geometry().planar());
     }

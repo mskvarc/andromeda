@@ -51,11 +51,15 @@ pub(crate) async fn merge(
     // Clause 5.5.4 judges the payload "according to the @context", so the
     // context is admitted before anything is read under it (clause 5.5.7).
     let context = admit_user_context(state.entity_query.engine(), context).await.with_entity_instance(&uri)?;
-    let patch = body.admitted(&context).await?;
+    let mut patch = body.admitted(&context).await?;
     admit_fragment_entity_id(patch.id.as_ref(), &id).with_entity_instance(&uri)?;
     let service = &state.entities;
     let is_local = params.local.unwrap_or(false);
     let representation = params.representation().with_entity_instance(&uri)?;
+    service
+        .read_untyped_patch_geometries(&target, &id, &mut patch, representation, &context)
+        .await
+        .with_entity_instance(&uri)?;
     let options = MergeOptions {
         representation,
         lang: params.lang.as_ref(),

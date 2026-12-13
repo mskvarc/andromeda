@@ -20,7 +20,6 @@ use crate::{
     entity_state::EntityState,
     expanded_value_name::ExpandedValueName,
     family_value::FamilyValue,
-    geo_value::GeoValue,
     list_object::ListObject,
     member_shape::MemberShape,
     node_id::NodeId,
@@ -225,20 +224,23 @@ fn every_geometry_type_round_trips_including_altitude() {
     }
 }
 
+/// Clause 4.7.2: a geometry written as a JSON string is admitted as the
+/// geometry it encodes, so a stored state holds its node and never the string.
 #[test]
-fn a_string_encoded_geometry_is_kept_as_its_string() {
+fn a_stored_geometry_string_is_refused_and_the_node_it_encodes_round_trips() {
     let text = "{\"type\":\"Point\",\"coordinates\":[1,2]}";
-    let document = entity(&json!({
-        ngsi("location"): [stamped(json!({"@type": [GEO_PROPERTY], ngsi("hasValue"): [{"@value": text}]}))]
-    }));
-    let bytes = sonic_rs::to_vec(&document).expect("JSON");
-    let state = EntityState::from_slice(&bytes).expect("a stored entity");
-    let geometry = state
-        .attributes()
-        .get(ngsi("location"))
-        .and_then(|instances| instances.get(None))
-        .and_then(|instance| instance.value().geometry().cloned());
-    assert!(matches!(&geometry, Some(GeoValue::Encoded(encoded)) if encoded.as_str() == text && matches!(encoded.form(), GeometryForm::Point(_))));
+    let refused = refusal(&located(&json!({"@value": text})));
+    assert!(
+        matches!(
+            refused,
+            EntityRefusal::GeoProperty {
+                source: GeometryError::NotAnObject,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    let document = located(&point_node(&json!({})));
     pretty_assertions::assert_eq!(round_trip(&document), document);
 }
 
@@ -255,7 +257,7 @@ fn a_geometry_coming_before_its_type_is_still_read_as_a_geometry() {
         .attributes()
         .get(ngsi("location"))
         .and_then(|instances| instances.get(None))
-        .and_then(|instance| instance.value().geometry().map(GeoValue::form).cloned());
+        .and_then(|instance| instance.value().geometry().map(|geometry| geometry.form().clone()));
     assert!(matches!(geometry, Some(GeometryForm::Point(_))));
 }
 
@@ -489,7 +491,7 @@ fn a_stored_geometry_node_with_a_box_and_foreign_members_round_trips() {
         .get(ngsi("location"))
         .and_then(|member| member.default_instance())
         .expect("the location");
-    let Some(GeoValue::Geometry(geometry)) = instance.value().geometry() else {
+    let Some(geometry) = instance.value().geometry() else {
         panic!("a geometry node");
     };
     let members = geometry.members().expect("the members are kept");
@@ -570,7 +572,7 @@ fn a_stored_geometry_node_with_an_identifier_round_trips() {
         .get(ngsi("location"))
         .and_then(|member| member.default_instance())
         .expect("the location");
-    let Some(GeoValue::Geometry(geometry)) = instance.value().geometry() else {
+    let Some(geometry) = instance.value().geometry() else {
         panic!("a geometry node");
     };
     let members = geometry.members().expect("the identifier is kept");

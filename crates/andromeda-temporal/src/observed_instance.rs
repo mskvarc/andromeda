@@ -21,8 +21,6 @@ use andromeda_ngsi_ld_entity::{
         written_value::{ValueSlot, WrittenValue},
     },
     expanded_value::ExpandedValue,
-    geo_value::GeoValue,
-    geometry_value::GeometryValue,
     list_object::ListObject,
     literal::{Literal, LiteralValue},
     non_empty::NonEmpty,
@@ -160,13 +158,7 @@ const fn missing_value(family: AttributeType) -> SubmissionRefusal {
 fn family_value(family: AttributeType, written: WrittenValue, value_type: Option<&NgsiLdReference>) -> Result<TemporalValue, TemporalError> {
     match (family, written) {
         (AttributeType::Property, WrittenValue::Value(values)) => property_value(values, value_type),
-        (AttributeType::GeoProperty, WrittenValue::Geometry(geometry)) => Ok(TemporalValue::Geometry(match geometry {
-            GeoValue::Geometry(value) => value,
-            // The clause 4.7.2 text is not kept, only the positions it parses
-            // into: its members are compact JSON no expansion has named.
-            // clone: `form()` borrows `encoded`, which is dropped at the end of the arm.
-            GeoValue::Encoded(encoded) => GeometryValue::new(encoded.form().clone()),
-        })),
+        (AttributeType::GeoProperty, WrittenValue::Geometry(geometry)) => Ok(TemporalValue::Geometry(geometry)),
         (AttributeType::Relationship, WrittenValue::Object(targets)) => Ok(relationship_value(targets)),
         (AttributeType::VocabProperty, WrittenValue::Vocab(terms)) => Ok(vocab_value(terms)),
         (AttributeType::LanguageProperty, WrittenValue::LanguageMap(entries)) => Ok(TemporalValue::Structured(StructuredValue::LanguageMap(entries))),

@@ -6,8 +6,8 @@
 //! own `geo_types` conversion drops every ordinate past the second, because
 //! `geo_types` is two-dimensional by construction, so routing through it would
 //! throw altitude away. Decoding reads a compact geometry object straight from
-//! a deserializer (see [`crate::written_geometry`]) or from its text (see
-//! [`crate::compact_geojson`]), the two sharing one reading of its members.
+//! a deserializer or from its text, the two sharing one reading of its members
+//! (see [`crate::written_geometry`]).
 
 use crate::{
     bounding_box::BoundingBoxError,
@@ -184,11 +184,15 @@ mod tests {
         line_string_coordinates::LineStringError,
         linear_ring::LinearRingError,
         position::PositionError,
+        written_geometry::WrittenGeometry,
     };
 
-    /// Read `value` as the compact `GeoJSON` geometry every write path reads.
+    /// The positions of `value` read as the compact `GeoJSON` geometry every
+    /// write path reads.
     fn decode(value: &sonic_rs::Value) -> Result<GeometryForm, GeometryError> {
-        GeometryForm::from_compact_text(&value.to_string())
+        WrittenGeometry::from_encoded(&value.to_string(), None)
+            .and_then(WrittenGeometry::into_geometry)
+            .map(|geometry| geometry.into_parts().0)
     }
 
     #[test]

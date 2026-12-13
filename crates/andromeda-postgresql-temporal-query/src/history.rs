@@ -238,7 +238,7 @@ fn whole_history(branch: &HistoryBranch, of: &HistoryOf, condition: Condition) -
 #[cfg(test)]
 mod tests {
     use crate::{history::build_temporal_history_query, stream_bound::StreamBound};
-    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
+    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, positive_distance::PositiveDistance, written_geometry::WrittenGeometry};
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, identifier::Identifier, temporal_format::TemporalFormat, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
         dataset_selector::DatasetSelector,
@@ -814,7 +814,10 @@ mod tests {
                 max_distance: Some(PositiveDistance::from_str("2000").expect("a positive distance")),
                 min_distance: None,
             },
-            Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [4.5, 52.5]}"#).expect("a point"),
+            WrittenGeometry::from_encoded(r#"{"type": "Point", "coordinates": [4.5, 52.5]}"#, None)
+                .expect("JSON text")
+                .into_typed()
+                .expect("a point"),
             location.parse().expect("valid attribute name"),
         ));
         let names = QueryNames {

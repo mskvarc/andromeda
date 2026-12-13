@@ -6,8 +6,8 @@
 //! `geometries` into the shape of their value, read to its end. A name none of
 //! the members RFC 7946 describes is named as [`MemberNaming`] says, which a
 //! listed name never reaches, and is told apart as it is read: a foreign
-//! member's name is kept only by a reading that keeps foreign members, and a
-//! `type` string is matched against the geometry types where it is read.
+//! member's name is kept with its value, and a `type` string is matched
+//! against the geometry types where it is read.
 
 use crate::{
     coordinate_tape::CoordinateTape,
@@ -15,7 +15,7 @@ use crate::{
     foreign_members::{ForeignMemberName, ForeignMemberNameError},
     geometry_census::GeometryPositionLimit,
     geometry_member::GeometryMember,
-    geometry_members::{ForeignMemberReading, GeometriesMember, GeometryMembers, JsonLdKeywordMember, TypeMember},
+    geometry_members::{GeometriesMember, GeometryMembers, JsonLdKeywordMember, TypeMember},
     member_naming::MemberNaming,
 };
 use andromeda_json_literal::{
@@ -80,10 +80,10 @@ pub(crate) enum GeometryKey {
     Bbox,
     /// `geometries`.
     Geometries,
-    /// A foreign member, by the name it is read under, for a reading that
-    /// keeps foreign members.
+    /// A foreign member, by the name it is read under.
     Foreign(ForeignMemberName),
-    /// A member passed over: a foreign member of a reading that keeps none.
+    /// A member passed over, named as a member RFC 7946 describes for a
+    /// geometry object.
     Passed,
     /// A member named by a JSON-LD keyword, by the name it is read under.
     Keyword(JsonLdKeywordMember),
@@ -91,20 +91,13 @@ pub(crate) enum GeometryKey {
 
 impl GeometryKey {
     /// The key of the member named `name`, none of the members RFC 7946
-    /// describes for a geometry object, in a reading that treats foreign
-    /// members as `foreign` says. A name is copied only to be kept: as a
-    /// foreign member the reading keeps, or as a keyword member.
-    pub(crate) fn unlisted(name: &str, foreign: ForeignMemberReading) -> GeometryKey {
-        let refusal = match foreign {
-            ForeignMemberReading::Kept => match ForeignMemberName::try_from(name) {
-                Ok(name) => return GeometryKey::Foreign(name),
-                Err(refusal) => Some(refusal),
-            },
-            ForeignMemberReading::Skipped => ForeignMemberName::refusal(name),
-        };
-        match refusal {
-            Some(ForeignMemberNameError::Keyword) => GeometryKey::Keyword(JsonLdKeywordMember::new(Box::from(name))),
-            Some(ForeignMemberNameError::GeoJsonMember) | None => GeometryKey::Passed,
+    /// describes for a geometry object: a foreign member or a keyword member,
+    /// each keeping its name.
+    pub(crate) fn unlisted(name: &str) -> GeometryKey {
+        match ForeignMemberName::try_from(name) {
+            Ok(name) => GeometryKey::Foreign(name),
+            Err(ForeignMemberNameError::Keyword) => GeometryKey::Keyword(JsonLdKeywordMember::new(Box::from(name))),
+            Err(ForeignMemberNameError::GeoJsonMember) => GeometryKey::Passed,
         }
     }
 }
@@ -114,15 +107,12 @@ impl GeometryKey {
 pub(crate) struct GeometryKeySeed {
     /// How a name none of the members RFC 7946 describes is named.
     naming: MemberNaming,
-    /// Whether the reading keeps the foreign members.
-    foreign: ForeignMemberReading,
 }
 
 impl GeometryKeySeed {
-    /// The seed reading a member name as `naming` names it, in a reading that
-    /// treats foreign members as `foreign` says.
-    pub(crate) const fn new(naming: MemberNaming, foreign: ForeignMemberReading) -> GeometryKeySeed {
-        GeometryKeySeed { naming, foreign }
+    /// The seed reading a member name as `naming` names it.
+    pub(crate) const fn new(naming: MemberNaming) -> GeometryKeySeed {
+        GeometryKeySeed { naming }
     }
 }
 
@@ -147,7 +137,7 @@ impl Visitor<'_> for GeometryKeySeed {
             Ok(GeometryMember::Coordinates) => GeometryKey::Coordinates,
             Ok(GeometryMember::Bbox) => GeometryKey::Bbox,
             Ok(GeometryMember::Geometries) => GeometryKey::Geometries,
-            Err(_) => self.naming.unlisted_member(name, self.foreign),
+            Err(_) => self.naming.unlisted_member(name),
         })
     }
 }

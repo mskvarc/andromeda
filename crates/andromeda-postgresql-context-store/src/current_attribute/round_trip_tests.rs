@@ -733,14 +733,20 @@ fn a_geo_sub_attribute_keeps_its_bbox_and_foreign_members() {
     ));
 }
 
+/// Clause 4.7.2: a geometry written as a JSON string is held as the geometry
+/// it encodes, so a `GeoProperty` row holding a String is no stored geometry
+/// and refused, the text it holds read as no geometry.
 #[test]
-fn an_encoded_geometry_stays_a_string() {
-    let encoded = r#"{"type":"Point","coordinates":[1,2]}"#;
-    let state = committed(&document(
-        &json!({ex("location"): [{"@type": family("GeoProperty"), ngsi("hasValue"): [{"@value": encoded}]}]}),
-    ));
-    let rows = round_trip(&state);
-    assert!(matches!(only_value(&rows), StoredValue::String { text, .. } if text == encoded));
+fn a_geo_property_row_holding_a_string_is_an_assembly_error() {
+    let geo = point(&json!([{"@value": 1}, {"@value": 2}]), &json!({}));
+    let state = committed(&document(&json!({ex("location"): [{"@type": family("GeoProperty"), ngsi("hasValue"): [geo]}]})));
+    let (keys, names) = dictionary(&state);
+    let mut rows = rows(&state, &keys);
+    rows[0].members.value = StoredValue::String {
+        text: r#"{"type":"Point","coordinates":[1,2]}"#.to_owned(),
+        annotation: LiteralAnnotation::Plain,
+    };
+    assert!(matches!(assemble(rows, &names), Err(AssemblyError::ValueOfAnotherFamily { .. })));
 }
 
 #[test]

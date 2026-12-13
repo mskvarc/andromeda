@@ -1,14 +1,16 @@
 //! The NGSI-LD Strings the Core terms with no type mapping hold (`unitCode`,
-//! `scope`, the clause 4.7.2 geometry string and the Null of a deleted
-//! geometry) read back under a context with a default `@language` or
-//! `@direction`.
+//! `scope` and the Null of a deleted geometry) read back under a context with
+//! a default `@language` or `@direction`, beside the geometry a clause 4.7.2
+//! string encodes.
 //!
 //! The broker stores such a String untagged: a language or a direction is no
 //! part of it (Table 5.2.5-1). JSON-LD 1.1 API section 6.3.2 compacts an
 //! untagged string under a term with no type mapping to the bare string only
 //! where neither a default language nor a default direction is in force, so
 //! under one it writes `{"@value": ...}`. Every route of the read path reads
-//! that answer, and the answer expands to the stored entity again.
+//! that answer, and the answer expands to the stored entity again. A geometry
+//! written as a JSON string is held as the geometry it encodes, so it reads
+//! back as that geometry object under any context, never as a value object.
 
 use crate::{
     differential_tests::{
@@ -39,8 +41,10 @@ use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use indexmap::IndexMap;
 use sonic_rs::{Value, json};
 
-/// The clause 4.7.2 string of a Point.
-const POINT: &str = r#"{"type":"Point","coordinates":[1,2]}"#;
+/// The Point a clause 4.7.2 string encodes, as the broker stores it.
+fn point() -> Value {
+    json!({"type": "Point", "coordinates": [1, 2]})
+}
 
 /// The contexts that set a default language, a default direction, or both.
 fn defaulting_contexts() -> Vec<(&'static str, ContextSpec)> {
@@ -61,7 +65,7 @@ fn core_strings() -> Value {
         "temperature": {"type": "Property", "value": 21, "unitCode": "CEL"},
         "area": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}, "unitCode": "MTR"},
         "readings": {"type": "ListProperty", "valueList": [1, 2], "unitCode": "CEL"},
-        "footprint": {"type": "GeoProperty", "value": POINT}
+        "footprint": {"type": "GeoProperty", "value": point()}
     })
 }
 
@@ -114,8 +118,8 @@ async fn answers(engine: &JsonLdEngine, stored: &StoredDocument, spec: &ContextS
     ]
 }
 
-/// The Core Strings of an answer: the scope, the three unit codes and the
-/// geometry string.
+/// The Core Strings of an answer, the scope and the three unit codes, and
+/// the geometry a string encodes.
 fn strings_of(answer: &Value) -> Value {
     json!([
         answer["scope"],
@@ -156,7 +160,8 @@ async fn every_stored_document_reads_under_a_default_language_or_direction() {
 }
 
 /// JSON-LD 1.1 API section 6.3.2: under a default language or direction an
-/// untagged String compacts to a value object, on every route alike.
+/// untagged String compacts to a value object, on every route alike, and the
+/// geometry a string encodes to the geometry object.
 #[tokio::test]
 async fn core_strings_read_back_as_value_objects_under_a_default_language_or_direction() {
     let engine = offline_engine();
@@ -166,7 +171,7 @@ async fn core_strings_read_back_as_value_objects_under_a_default_language_or_dir
         {"@value": "CEL"},
         {"@value": "MTR"},
         {"@value": "CEL"},
-        {"@value": POINT}
+        point()
     ]);
     for (name, spec) in defaulting_contexts() {
         for (route, answer) in answers(&engine, &stored, &spec).await {
@@ -182,7 +187,7 @@ async fn core_strings_read_back_as_value_objects_under_a_default_language_or_dir
 async fn core_strings_read_back_bare_under_the_core_context() {
     let engine = offline_engine();
     let stored = stored(&engine, "core-strings", core_strings(), ContextSpec::none()).await;
-    let expected = json!([["/Madrid", "/Fleet"], "CEL", "MTR", "CEL", POINT]);
+    let expected = json!([["/Madrid", "/Fleet"], "CEL", "MTR", "CEL", point()]);
     for spec in [ContextSpec::none(), ContextSpec::core_only()] {
         for (route, answer) in answers(&engine, &stored, &spec).await {
             pretty_assertions::assert_eq!(strings_of(&answer.expect("the entity reads")), expected, "{route}");
@@ -218,7 +223,7 @@ async fn core_strings_written_as_value_objects_store_and_read_back_as_the_bare_s
         "temperature": {"type": "Property", "value": 21, "unitCode": {"@value": "CEL"}},
         "area": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1, 2]}, "unitCode": {"@value": "MTR"}},
         "readings": {"type": "ListProperty", "valueList": [1, 2], "unitCode": {"@value": "CEL"}},
-        "footprint": {"type": "GeoProperty", "value": {"@value": POINT}}
+        "footprint": {"type": "GeoProperty", "value": point()}
     });
     pretty_assertions::assert_eq!(
         document_of(&expanded(&engine, &as_value_objects, &ContextSpec::none()).await),
@@ -228,7 +233,7 @@ async fn core_strings_written_as_value_objects_store_and_read_back_as_the_bare_s
     for (route, answer) in answers(&engine, &stored, &ContextSpec::none()).await {
         pretty_assertions::assert_eq!(
             strings_of(&answer.expect("the entity reads")),
-            json!([["/Madrid", "/Fleet"], "CEL", "MTR", "CEL", POINT]),
+            json!([["/Madrid", "/Fleet"], "CEL", "MTR", "CEL", point()]),
             "{route}"
         );
     }

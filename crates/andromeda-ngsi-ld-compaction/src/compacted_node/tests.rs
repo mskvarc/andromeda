@@ -226,15 +226,19 @@ fn a_written_geometry_is_read_from_the_tree_as_from_its_text() {
     ];
     for written in geometries {
         let node = parsed(written);
-        let from_tree = (&node).read_geometry().ok();
-        let from_text: Option<WrittenGeometry> = sonic_rs::from_str(&sonic_rs::to_string(&node).expect("written")).ok();
+        let from_tree = (&node).read_geometry().ok().map(WrittenGeometry::into_geometry);
+        let from_text = sonic_rs::from_str::<WrittenGeometry>(&sonic_rs::to_string(&node).expect("written"))
+            .ok()
+            .map(WrittenGeometry::into_geometry);
         assert!(from_tree.is_some(), "{written}");
         pretty_assertions::assert_eq!(format!("{from_tree:?}"), format!("{from_text:?}"));
     }
     let geometry = point(13.5, 52.0);
     let typed = Compacted::Geometry(&geometry);
-    let from_tree = (&typed).read_geometry().ok();
-    let from_text: Option<WrittenGeometry> = sonic_rs::from_str(&sonic_rs::to_string(&typed).expect("written")).ok();
+    let from_tree = (&typed).read_geometry().ok().map(WrittenGeometry::into_geometry);
+    let from_text = sonic_rs::from_str::<WrittenGeometry>(&sonic_rs::to_string(&typed).expect("written"))
+        .ok()
+        .map(WrittenGeometry::into_geometry);
     assert!(from_tree.is_some());
     pretty_assertions::assert_eq!(format!("{from_tree:?}"), format!("{from_text:?}"));
 }

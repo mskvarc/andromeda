@@ -6,7 +6,6 @@ use crate::{entity_state::EntityState, queried::held_instance::HeldInstance, sco
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, scope::path::ScopePath};
 use andromeda_ngsi_ld_query_evaluation::queried_entity::{attribute_reading::QueriedEntity, located_entity::LocatedEntity, scoped_entity::ScopedEntity};
-use std::borrow::Cow;
 
 impl<'a> QueriedEntity<'a> for &'a EntityState {
     type Instance = HeldInstance<'a>;
@@ -21,8 +20,8 @@ impl<'a> QueriedEntity<'a> for &'a EntityState {
 }
 
 impl<'a> LocatedEntity<'a> for &'a EntityState {
-    fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = Cow<'a, GeometryForm>> {
-        EntityState::geo_property_geometries(self, attribute.as_str()).map(Cow::Borrowed)
+    fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = &'a GeometryForm> {
+        EntityState::geo_property_geometries(self, attribute.as_str())
     }
 }
 

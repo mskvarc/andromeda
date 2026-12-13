@@ -170,6 +170,12 @@ macro_rules! workspace_architecture {
                 $crate::geometry_box_test::assert_geometry_box_tests_read_the_indexed_box(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// A geometry written as a JSON string is read by the compact reader only.
+            #[test]
+            fn encoded_geometry_has_one_reader() {
+                $crate::encoded_geometry_reading::assert_encoded_geometry_has_one_reader(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// The NGSI-LD Scope grammar is read by its one owner only.
             #[test]
             fn scope_grammar_has_one_owner() {

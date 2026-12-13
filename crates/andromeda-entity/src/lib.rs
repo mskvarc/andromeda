@@ -149,6 +149,9 @@ mod spatial_write_visibility;
 mod stored_budget_recording;
 /// Counting what a stored entity holds against the entity value limit.
 pub mod stored_census;
+/// A String a fragment naming no `type` writes onto an attribute the target
+/// holds as a `GeoProperty`, read as the geometry it encodes.
+mod untyped_geometry;
 /// The clause 5.5.4 screening a write payload passes before anything else.
 pub mod write_admission;
 /// Tests that each write settles its system times at the instant its commit

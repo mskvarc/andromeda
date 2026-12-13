@@ -12,7 +12,7 @@ use andromeda_context_commit::{
     precondition::Precondition,
     projected_attributes::ProjectedAttributes,
 };
-use andromeda_ngsi_ld_entity::{entity_state::EntityState, geo_value::GeoValue};
+use andromeda_ngsi_ld_entity::{entity_state::EntityState, geometry_value::GeometryValue};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_attribute_instance::{flatten::FlattenError, name_keys::NameKeys};
@@ -180,15 +180,14 @@ impl StoredRow {
     /// stages, the replaced state having held its `location` instance without
     /// a `datasetId` as `replaced`: kept when the stored row is the one the
     /// write read, the write leaves the geometry unchanged, and the replaced
-    /// instance held a `GeoJSON` geometry object (clause 4.7.1), which the
-    /// stored row holds as written. One written as a JSON string (clause
-    /// 4.7.2) left the row no geometry to keep.
-    const fn hoisted(self, change: GeometryChange, replaced: Option<&GeoValue>) -> HoistedGeometry {
+    /// state held that instance, whose geometry the stored row holds as
+    /// written.
+    const fn hoisted(self, change: GeometryChange, replaced: Option<&GeometryValue>) -> HoistedGeometry {
         match (self, change, replaced) {
-            (StoredRow::AsRead, GeometryChange::Unchanged, Some(GeoValue::Geometry(_))) => HoistedGeometry::Kept,
-            (StoredRow::AsRead, GeometryChange::Unchanged, Some(GeoValue::Encoded(_)) | None)
-            | (StoredRow::AsRead | StoredRow::Unknown, GeometryChange::Changed, Some(GeoValue::Geometry(_) | GeoValue::Encoded(_)) | None)
-            | (StoredRow::Unknown, GeometryChange::Unchanged, Some(GeoValue::Geometry(_) | GeoValue::Encoded(_)) | None) => HoistedGeometry::Written,
+            (StoredRow::AsRead, GeometryChange::Unchanged, Some(_)) => HoistedGeometry::Kept,
+            (StoredRow::AsRead, GeometryChange::Unchanged, None)
+            | (StoredRow::AsRead | StoredRow::Unknown, GeometryChange::Changed, Some(_) | None)
+            | (StoredRow::Unknown, GeometryChange::Unchanged, Some(_) | None) => HoistedGeometry::Written,
         }
     }
 }
@@ -595,11 +594,6 @@ mod tests {
         })
     }
 
-    /// The same Point written as a JSON string (clause 4.7.2).
-    fn point_text() -> Value {
-        json!({"@value": r#"{"type":"Point","coordinates":[13.4,52.5]}"#})
-    }
-
     /// A Vehicle whose default `location` holds `value`, observed at
     /// `observed_at` where one is given, its instances stamped as a write
     /// settles them.
@@ -652,19 +646,17 @@ mod tests {
         );
     }
 
-    /// Clause 4.7.2: the hoisted row of a `location` written as a JSON string
-    /// holds no geometry, so the same geometry written as an object next is
-    /// encoded onto the row, though the location row keeps its own.
+    /// A `location` the replaced state did not hold leaves its hoisted row no
+    /// geometry to keep, so the geometry is encoded onto the row.
     #[test]
-    fn a_location_turned_from_a_string_into_a_geometry_is_written_on_its_hoisted_row() {
-        let previous = located_vehicle(&point_text(), None);
+    fn a_location_the_replaced_state_did_not_hold_is_written_on_its_hoisted_row() {
+        let previous = Arc::new(vehicle_state("urn:ngsi-ld:A", None));
         let current = located_vehicle(&point_node(), None);
-        let (staged, location_kept) = staged_hoisted_geometries(&previous, current, Precondition::UnchangedSince(EntityVersion::new(1, 1)));
+        let (staged, _) = staged_hoisted_geometries(&previous, current, Precondition::UnchangedSince(EntityVersion::new(1, 1)));
         assert!(
             matches!(staged.as_slice(), [StagedGeometry::Written(Some(ewkb))] if !ewkb.is_empty()),
             "{staged:?}"
         );
-        pretty_assertions::assert_eq!(location_kept, vec![true]);
     }
 
     /// An overwrite cannot know the stored row holds the geometry it read,
