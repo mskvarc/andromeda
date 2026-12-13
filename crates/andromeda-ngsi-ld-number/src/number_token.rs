@@ -24,6 +24,17 @@ enum Exponent {
     Present,
 }
 
+/// The most trailing zeros of an integer `BigDecimal` writes in full; past
+/// them it writes an exponent. The workspace build configuration fixes the
+/// threshold at this value.
+const PLAIN_TRAILING_ZEROS: usize = 15;
+
+/// The most zeros between the decimal point and the first significant digit
+/// of a value below one that `BigDecimal` writes in full; past them it writes
+/// an exponent. The workspace build configuration fixes the threshold at this
+/// value.
+const PLAIN_LEADING_ZEROS: usize = 5;
+
 /// The most digits a token's integer and fraction parts may hold together for
 /// their digit run to fit a `u64`, whatever the digits are.
 const SMALL_DIGITS: usize = 19;
@@ -96,19 +107,22 @@ impl<'a> NumberToken<'a> {
     /// with exactly this spelling.
     ///
     /// `BigDecimal` switches to exponent notation past two zero-run
-    /// thresholds that are build-time configurable. Only the spellings every
-    /// configuration renders in plain notation are recognised: no exponent,
-    /// no trailing zero, and at most one zero between the decimal point and
-    /// the first significant digit of a value below one. A token this answers
-    /// `false` for may still be canonical and merely gets re-rendered.
+    /// thresholds, [`PLAIN_TRAILING_ZEROS`] and [`PLAIN_LEADING_ZEROS`]. The
+    /// plain spellings are recognised: no exponent, no trailing zero in a
+    /// fraction, at most [`PLAIN_TRAILING_ZEROS`] trailing zeros of an
+    /// integer, and at most [`PLAIN_LEADING_ZEROS`] zeros between the decimal
+    /// point and the first significant digit of a value below one. A token
+    /// with an exponent may still be canonical and merely gets re-rendered.
     pub(crate) fn is_canonical(&self) -> bool {
         if self.exponent == Exponent::Present {
             return false;
         }
         match self.fraction {
             None if self.integer == "0" => self.sign == Sign::NonNegative,
-            None => !self.integer.ends_with('0'),
-            Some(fraction) => !fraction.ends_with('0') && (self.integer != "0" || fraction.bytes().take_while(|digit| *digit == b'0').count() <= 1),
+            None => self.integer.bytes().rev().take_while(|digit| *digit == b'0').count() <= PLAIN_TRAILING_ZEROS,
+            Some(fraction) => {
+                !fraction.ends_with('0') && (self.integer != "0" || fraction.bytes().take_while(|digit| *digit == b'0').count() <= PLAIN_LEADING_ZEROS)
+            }
         }
     }
 
@@ -174,6 +188,30 @@ mod tests {
         number_token::{NumberToken, SmallDecimal},
     };
     use std::str::FromStr;
+
+    /// The recogniser claims a token canonical exactly where rendering its
+    /// number gives the token back, over integers with a growing run of
+    /// trailing zeros and fractions with a growing run of zeros after the
+    /// point, the shapes where the renderer moves to an exponent.
+    #[test]
+    fn a_token_is_recognised_canonical_exactly_where_rendering_gives_it_back() {
+        let tokens = (0..=20).flat_map(|zeros| {
+            let run = "0".repeat(zeros);
+            [
+                format!("1{run}"),
+                format!("-12{run}"),
+                format!("0.{run}1"),
+                format!("-0.{run}25"),
+                format!("3.{run}5"),
+                format!("40{run}.5"),
+            ]
+        });
+        for token in tokens {
+            let rendered = JsonNumber::from_str(&token).expect("a number").to_string();
+            let recognised = NumberToken::parse(&token).is_some_and(|parsed| parsed.is_canonical());
+            pretty_assertions::assert_eq!(recognised, rendered == token, "{token} renders as {rendered}");
+        }
+    }
 
     /// The small decimal of `token`, failing the test for a token without one.
     fn small(token: &str) -> SmallDecimal {
@@ -270,20 +308,34 @@ mod tests {
 
     #[test]
     fn plain_normalized_spellings_are_canonical_and_everything_else_is_re_rendered() {
-        let canonical = ["0", "5", "-5", "18446744073709551616", "0.1", "-0.5", "0.05", "21.5", "0.100000000000000005"];
-        let re_rendered = [
-            "-0",
+        let canonical = [
+            "0",
+            "5",
+            "-5",
             "10",
             "100",
+            "18446744073709551616",
+            "123456789012345678900",
+            "1000000000000000",
+            "0.1",
+            "-0.5",
+            "0.05",
             "0.005",
             "0.00001",
+            "0.000001",
+            "21.5",
+            "0.100000000000000005",
+        ];
+        let re_rendered = [
+            "-0",
             "0.0",
             "1.50",
             "1e2",
             "1E-7",
             "-2.5E-400",
             "-0.0",
-            "123456789012345678900",
+            "10000000000000000",
+            "0.0000001",
         ];
         assert!(
             canonical

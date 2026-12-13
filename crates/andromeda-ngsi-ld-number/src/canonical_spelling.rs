@@ -64,9 +64,25 @@ mod tests {
     #[test]
     fn a_canonical_token_within_range_is_its_own_spelling() {
         let edges = range_edges();
-        let tokens = ["0", "13", "21.5", "0.5", "-3", "0.05", "-21.25", "18446744073709551616", "0.100000000000000005"]
-            .into_iter()
-            .chain(edges.iter().map(String::as_str));
+        let tokens = [
+            "0",
+            "13",
+            "21.5",
+            "0.5",
+            "-3",
+            "0.05",
+            "-21.25",
+            "18446744073709551616",
+            "0.100000000000000005",
+            "100",
+            "-120",
+            "1000000000000000",
+            "0.001",
+            "0.00001",
+            "0.000001",
+        ]
+        .into_iter()
+        .chain(edges.iter().map(String::as_str));
         for token in tokens {
             pretty_assertions::assert_eq!(CanonicalSpelling::of(token).expect("a number"), CanonicalSpelling::AsWritten(token), "{token}");
         }
@@ -94,15 +110,14 @@ mod tests {
         }
     }
 
-    /// A token the characters cannot show canonical (a trailing zero of an
-    /// integer, more than one zero after the point of a value below one) is
-    /// rewritten even where its rendering is the same text.
+    /// Past fifteen trailing zeros of an integer, or five zeros after the
+    /// point of a value below one, the canonical spelling carries an exponent.
     #[test]
-    fn a_token_the_characters_leave_open_is_rewritten_to_the_same_text() {
-        for token in ["100", "-120", "0.001", "0.00001"] {
+    fn a_token_past_the_plain_zero_runs_is_rewritten_with_an_exponent() {
+        for (token, canonical) in [("10000000000000000", "1e+16"), ("-1200000000000000000", "-12e+17"), ("0.0000001", "1E-7")] {
             let spelling = CanonicalSpelling::of(token).expect("a number");
             assert!(matches!(&spelling, CanonicalSpelling::Rewritten(_)), "{token}");
-            pretty_assertions::assert_eq!(written(token), token, "{token}");
+            pretty_assertions::assert_eq!(written(token), canonical, "{token}");
         }
     }
 
