@@ -2,6 +2,7 @@
 
 use andromeda_test_suite::{
     attribute_matcher::any_attribute,
+    body_json::json_equals,
     broker,
     entity_matcher::{has_attribute, lacks_attribute},
     namespace::Namespace,
@@ -11,10 +12,15 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{UncheckedDocument, headers::Accept, operation::MergeSimplifiedEntity},
+    http::{
+        UncheckedDocument,
+        headers::Accept,
+        operation::{MergeSimplifiedEntity, RetrieveEntity},
+    },
     model::{
         Entity,
         ErrorType,
+        Lossless,
         NgsiLdMediaType,
         SimplifiedFragment,
         Value,
@@ -23,7 +29,8 @@ use ngsi_ld::{
 };
 
 /// Pins: Merge Entity with `format=simplified` writing `location` as a geometry encoded in a JSON string onto an
-/// Entity holding it as a `GeoProperty` answers 204 and moves it, the `GeoProperty` type the Entity holds kept, while
+/// Entity holding it as a `GeoProperty` answers 204 and moves it, answered as the Point object, the `GeoProperty` type
+/// the Entity holds kept, while
 /// writing `location` as a bare text onto an Entity holding none answers 400 `BadRequestData` naming `location` and
 /// adds none
 /// Clause: 5.2.4, 4.7.2, 4.5.2.3, 5.6.17.4, 6.5.3.4
@@ -58,6 +65,15 @@ async fn n_ent_mrg_9030_a_simplified_merge_gives_a_bare_value_the_geo_property_t
     expect_that!(
         retrieved.body(),
         has_attribute("location", any_attribute().value_member(["coordinates", "0"], Value::Number("2.35".parse()?)))
+    );
+    // The typed model reads a string answer as the geometry it encodes, so the answer is read as received too.
+    let received = broker
+        .send_unchecked(broker.unchecked(&RetrieveEntity::builder().id(&located_id).format(Lossless::Normalized).build())?)
+        .await?
+        .into_body();
+    expect_that!(
+        received,
+        json_equals("$.location.value", sonic_rs::json!({"type": "Point", "coordinates": [2.35, 48.85]}))
     );
     // The model admits only a geometry object as a simplified `location`, so the bare text is written as text.
     let request_2 = broker

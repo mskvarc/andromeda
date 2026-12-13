@@ -3,10 +3,12 @@
 //! The Core `@context` defines `unitCode`, `scope` and `value` with no type mapping and sets no default language, so
 //! under a `@context` with a default `@language` or `@direction`, JSON-LD 1.1 API section 6.3.2 compacts each such
 //! String as a value object. The probe holds them all: a `unitCode` on a Property, a `GeoProperty` and a
-//! `ListProperty`, a `scope` of two Scopes and a `GeoProperty` whose value is the clause 4.7.2 string, beside the
-//! Attributes the `@index`, `@nest` and coordinates routes of [`json_literal_contexts`](crate::json_literal_contexts)
-//! name. A String is written bare or as a value object, and each answer is read as received, because the typed model
-//! reads a `unitCode` as a code and keeps no place for the form a String is written in.
+//! `ListProperty` and a `scope` of two Scopes, beside the Attributes the `@index`, `@nest` and coordinates routes of
+//! [`json_literal_contexts`](crate::json_literal_contexts) name. It also holds a `GeoProperty` whose value is written
+//! as the clause 4.7.2 string, which is no String but one spelling of the geometry, so every read answers it as the
+//! geometry object, never as a value object. A String is written bare or as a value object, and each answer is read
+//! as received, because the typed model reads a `unitCode` as a code, keeps no place for the form a String is written
+//! in, and reads a geometry string as the geometry it encodes.
 
 use crate::{
     body_json::json_equals,
@@ -34,6 +36,12 @@ use ngsi_ld::{
 /// The clause 4.7.2 string of the probe's geometry string.
 pub const POINT_TEXT: &str = r#"{"type":"Point","coordinates":[13.4,52.5]}"#;
 
+/// The geometry object [`POINT_TEXT`] encodes, which every read answers for it.
+#[must_use]
+pub fn point_object() -> sonic_rs::Value {
+    sonic_rs::json!({"type": "Point", "coordinates": [13.4, 52.5]})
+}
+
 /// The two Scopes of the probe.
 pub const SCOPES: [&str; 2] = ["/Madrid", "/Fleet"];
 
@@ -44,16 +52,16 @@ pub enum CoreString<'a> {
     UnitCode(&'a str),
     /// The Entity's `scope`.
     Scope,
-    /// The `value` of the `GeoProperty` `attribute`.
+    /// The `value` of the `GeoProperty` `attribute`, written as the clause 4.7.2 string.
     GeoValue(&'a str),
 }
 
 impl CoreString<'_> {
     /// The `JSONPath` at which an answer to `reading` holds the String, `None` for a read that answers no such member
     /// or that the probe does not read it in: `keyValues` and `temporalValues` keep no `unitCode` (clauses 4.5.4 and
-    /// 4.5.9), a temporal evolution holds the Scope as a history of its own (clause 4.5.6), and the clause 4.7.2 string
-    /// is read in the representations of the Entity alone. Every Attribute of the probe carries `observedAt`, so the
-    /// concise form keeps its `value` (clause 4.5.2.3).
+    /// 4.5.9), and a temporal evolution holds the Scope as a history of its own (clause 4.5.6). The geometry the clause
+    /// 4.7.2 string encodes is read in every representation, the temporal evolution included. Every Attribute of the
+    /// probe carries `observedAt`, so the concise form keeps its `value` (clause 4.5.2.3).
     #[must_use]
     pub fn path(self, reading: Reading) -> Option<String> {
         let root = match reading.call {
@@ -66,8 +74,9 @@ impl CoreString<'_> {
             (CoreString::Scope, Form::Normalized | Form::Concise | Form::KeyValues) => Some(format!("{root}.scope")),
             (CoreString::GeoValue(attribute), Form::Normalized | Form::Concise) => Some(format!("{root}.{attribute}.value")),
             (CoreString::GeoValue(attribute), Form::KeyValues) => Some(format!("{root}.{attribute}")),
-            (CoreString::UnitCode(_), Form::KeyValues | Form::EvolutionValues)
-            | (CoreString::Scope | CoreString::GeoValue(_), Form::EvolutionNormalized | Form::EvolutionValues) => None,
+            (CoreString::GeoValue(attribute), Form::EvolutionNormalized) => Some(format!("{root}.{attribute}[0].value")),
+            (CoreString::GeoValue(attribute), Form::EvolutionValues) => Some(format!("{root}.{attribute}.values[0][0]")),
+            (CoreString::UnitCode(_), Form::KeyValues | Form::EvolutionValues) | (CoreString::Scope, Form::EvolutionNormalized | Form::EvolutionValues) => None,
         }
     }
 }
@@ -229,14 +238,21 @@ mod tests {
     }
 
     #[gtest]
-    fn a_geometry_string_is_read_in_the_representations_of_the_entity_alone() {
+    fn a_geometry_string_is_read_in_every_representation_the_temporal_evolution_included() {
         let concise = Reading {
             call: Call::Retrieve,
             form: Form::Concise,
         };
         expect_that!(CoreString::GeoValue("a").path(concise), some(eq("$.a.value")));
-        for form in [Form::EvolutionNormalized, Form::EvolutionValues] {
-            expect_that!(CoreString::GeoValue("a").path(Reading { call: Call::Query, form }), none());
-        }
+        let evolution = Reading {
+            call: Call::Query,
+            form: Form::EvolutionNormalized,
+        };
+        expect_that!(CoreString::GeoValue("a").path(evolution), some(eq("$[0].a[0].value")));
+        let values = Reading {
+            call: Call::Retrieve,
+            form: Form::EvolutionValues,
+        };
+        expect_that!(CoreString::GeoValue("a").path(values), some(eq("$.a.values[0][0]")));
     }
 }

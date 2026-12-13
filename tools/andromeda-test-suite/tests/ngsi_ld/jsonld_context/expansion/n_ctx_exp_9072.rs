@@ -2,6 +2,7 @@
 
 use andromeda_test_suite::{
     attribute_matcher::geo_property,
+    body_json::json_equals,
     broker::{self, BrokerClient},
     core_context::under_inline_context,
     entity_matcher::has_attribute,
@@ -11,7 +12,12 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::{UncheckedDocument, UncheckedRequest, headers::Accept, operation::CreateEntity},
+    http::{
+        UncheckedDocument,
+        UncheckedRequest,
+        headers::Accept,
+        operation::{CreateEntity, RetrieveEntity},
+    },
     model::{
         Entity,
         EntityId,
@@ -47,7 +53,7 @@ fn create_request(writer: &BrokerClient, id: &EntityId, vehicle_type: &EntityTyp
 }
 
 /// Pins: Create Entity with a `location` whose value is the clause 4.7.2 string `{"type": "Point", ...}` answers 201
-/// and reads back as that Point, while the string `{"@type": "Point", ...}`, and the string `{"tps": "Point", ...}`
+/// and reads back as that Point object, never as the string, while the string `{"@type": "Point", ...}`, and the string `{"tps": "Point", ...}`
 /// under a body @context aliasing `@type` as `tps`, each answer 400 `BadRequestData` with a detail saying the geometry
 /// carries no string `type`, and create nothing
 /// Clause: 4.7.2, 5.5.4, 5.6.1
@@ -69,6 +75,15 @@ async fn n_ctx_exp_9072_a_geometry_given_as_a_json_string_is_read_as_geojson_and
         .await?;
     let expected = Geometry::from(Shape::Point(Position::try_new(1.5, 2.5)?));
     expect_that!(retrieved.body(), has_attribute("location", geo_property().geometry(expected)));
+    // The typed model reads a string answer as the geometry it encodes, so the answer is read as received too.
+    let received = broker
+        .send_unchecked(broker.unchecked(&RetrieveEntity::builder().id(&read_id).format(Lossless::Normalized).build())?)
+        .await?
+        .into_body();
+    expect_that!(
+        received,
+        json_equals("$.location.value", sonic_rs::json!({"type": "Point", "coordinates": [1.5, 2.5]}))
+    );
     for (suffix, writer, string) in [("at-type", &broker, STRING_AT_TYPE), ("alias", &aliasing, STRING_TPS)] {
         let id = namespace.urn("Vehicle", suffix)?;
         let request = create_request(writer, &id, &vehicle_type, string)?;

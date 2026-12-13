@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    core_string_reads::{CoreString, POINT_TEXT, SCOPES, Spelling, create_core_strings, expect_core_string},
+    core_string_reads::{CoreString, SCOPES, Spelling, create_core_strings, expect_core_string, point_object},
     json_literal_contexts::{Route, Terms, reader},
     json_literal_probes::Probe,
     namespace::Namespace,
@@ -12,11 +12,11 @@ use sonic_rs::json;
 
 /// Pins: an Entity created with the `unitCode` `CEL` on a Property, `MTR` on a `GeoProperty` and `CEL` on a
 /// `ListProperty`, the `scope` `["/Madrid", "/Fleet"]` and a `GeoProperty` whose value is the clause 4.7.2 string of a
-/// Point, read in every representation that holds each (the clause 4.7.2 string in the representations of the Entity
-/// alone), answers 200 with each String as the value object
-/// `{"@value": <string>}` under a stored @context setting `"@language": "fr"` and aliasing `@value` as `val`, that the
-/// walk decides alone, that adds an `@index` term and that adds an `@nest` term
-/// Clause: 5.5.7, JSON-LD 1.1 section 4.1.6, JSON-LD 1.1 API section 6.3.2
+/// Point, read in every representation that holds each, answers 200 with each String as the value object
+/// `{"@value": <string>}` and the geometry as the object the string encodes, under a stored @context setting
+/// `"@language": "fr"` and aliasing `@value` as `val`, that the walk decides alone, that adds an `@index` term and that
+/// adds an `@nest` term
+/// Clause: 4.7.2, 5.5.7, JSON-LD 1.1 section 4.1.6, JSON-LD 1.1 API section 6.3.2
 ///
 /// An alias of a keyword is that keyword wherever it is used (JSON-LD 1.1 section 4.1.6), so a value object written
 /// under the keyword itself expands under the @context exactly as one written under its alias does.
@@ -37,7 +37,7 @@ async fn n_ctx_cmp_9605_the_core_strings_are_answered_under_the_value_keyword_wh
         let scopes = json!([{"@value": first}, {"@value": second}]);
         expect_core_string(&client, &probe, CoreString::Scope, &scopes, &label).await?;
         let footprint = CoreString::GeoValue(&names.footprint);
-        expect_core_string(&client, &probe, footprint, &json!({"@value": POINT_TEXT}), &label).await?;
+        expect_core_string(&client, &probe, footprint, &point_object(), &label).await?;
     }
     Ok(())
 }
