@@ -239,6 +239,12 @@ mod tests {
         StoredValue::Object(StoredJson::new(RawJson::validated(text.to_owned()).expect("JSON")))
     }
 
+    /// `text` with each `~u` replaced by the backslash-u that opens a JSON
+    /// unicode escape.
+    fn escaped(text: &str) -> String {
+        text.replace("~u", "\\u")
+    }
+
     fn midnight() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).single().expect("a valid instant")
     }
@@ -524,6 +530,89 @@ mod tests {
         let node = r#"{"@id":"urn:ngsi-ld:N:1","@type":["https://example.org/T"],"https://example.org/a":[{"@value":"x"}]}"#;
         assert_eq!(keys(&[element(0, 5, object(node))]), None);
         assert_eq!(keys(&[declared(5, object(&format!("[{node}]")), INTEGER)]), None);
+    }
+
+    /// The keys of a tree holding every structured family, written as
+    /// PostgreSQL prints the stored `jsonb` (a space after each `:` and `,`,
+    /// keys ordered by length) and with escaped strings.
+    #[test]
+    fn the_keys_of_every_structured_family_are_pinned() {
+        let tree = [
+            element(
+                0,
+                5,
+                object(&escaped(
+                    r#"[1, "a", "q\"uote", "caf~u00e9", {"@value": "x", "@language": "en"}, true, {"@value": 2.5}]"#,
+                )),
+            ),
+            element(
+                0,
+                6,
+                object(r#"[{"@value": "Hallo", "@language": "de"}, {"@value": "line\nbreak", "@language": "en"}]"#),
+            ),
+            of_kind(AttributeKind::ListProperty, declared(7, object(r#"[{"@value": "4"}, "8"]"#), INTEGER)),
+            of_kind(
+                AttributeKind::VocabProperty,
+                element(0, 8, object(r#"["https://example.org/v1", "https://example.org/v2"]"#)),
+            ),
+            of_kind(
+                AttributeKind::ListRelationship,
+                element(0, 9, object(r#"["urn:ngsi-ld:A:1", "urn:ngsi-ld:A:2"]"#)),
+            ),
+            element(1, 10, object(r#"{"@type": "@json", "@value": ["a", " ", 1, true, null]}"#)),
+            element(
+                0,
+                11,
+                object(r#"[{"@type": "https://uri.etsi.org/ngsi-ld/Date", "@value": "2024-01-01"}, "tab\tbed"]"#),
+            ),
+            declared(12, object(r#"["2024-01-01T00:00:00Z", {"@value": "2024-01-01T00:00:00Z"}]"#), DATE_TIME),
+        ];
+        // The last two keys are one: both read as the declared instant. The
+        // first element holds an escaped quote and an escaped character, and
+        // keys as the characters they name.
+        assert_eq!(
+            keys(&tree),
+            Some(vec![
+                8_957_010_725_744_374_232,
+                -4_372_680_632_310_412_795,
+                6_754_865_174_806_853_518,
+                -6_604_328_503_461_504_582,
+                -6_175_804_486_847_394_145,
+                2_545_754_936_756_788_258,
+                -2_598_419_683_882_780_401,
+                -9_190_964_149_064_343_374,
+                8_168_357_767_828_192_508,
+                8_831_385_314_930_087_254,
+                3_745_628_651_205_553_497,
+                -6_520_538_605_160_557_821,
+                -8_724_134_601_488_251_899,
+                -5_850_796_654_694_629_266,
+                -5_435_960_479_841_092_493,
+                2_193_274_994_565_641_107,
+                -3_194_796_795_577_353_953,
+                -8_108_963_995_040_516_134,
+                -6_316_645_780_726_734_505,
+                3_720_505_535_387_038_332,
+                3_454_180_714_188_634_549,
+                6_439_292_193_932_226_635,
+                6_439_292_193_932_226_635,
+            ])
+        );
+    }
+
+    /// A unicode escape of the basic plane, one spelled as a surrogate pair and
+    /// an escaped quote key as the character each names.
+    #[test]
+    fn an_escape_keys_as_the_character_it_names() {
+        for (escape, character) in [
+            (r#"["caf~u00e9"]"#, r#"["café"]"#),
+            (r#"["~ud834~udd1e"]"#, r#"["𝄞"]"#),
+            (r#"["a~u0022b"]"#, r#"["a\"b"]"#),
+        ] {
+            let escaped_key = keys(&[element(0, 5, object(&escaped(escape)))]);
+            assert!(escaped_key.is_some(), "{escape}");
+            assert_eq!(escaped_key, keys(&[element(0, 5, object(character))]), "{escape}");
+        }
     }
 
     #[test]

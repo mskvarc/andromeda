@@ -153,12 +153,14 @@ impl<'a> JsonPiece<'a> {
         }
     }
 
-    /// The elements of the array the piece is.
+    /// The elements of the array the piece is, in order, each checked to be
+    /// JSON as it is read.
     ///
     /// # Errors
     ///
-    /// Returns the reader's error when the piece is not an array.
-    pub(crate) fn array_elements(self) -> Result<Vec<JsonPiece<'a>>, sonic_rs::Error> {
+    /// Returns the reader's error when the piece is not an array or its text
+    /// stops being JSON.
+    pub fn array_elements(self) -> Result<Vec<JsonPiece<'a>>, sonic_rs::Error> {
         let mut reader = JsonReader::from_str(self.text());
         let elements = Deserializer::deserialize_seq(&mut reader, ElementsVisitor { text: self.text() })?;
         reader.end()?;
