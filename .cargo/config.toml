@@ -2,3 +2,10 @@
 # reqwest compiles its http3 feature, which the test suite's HTTP/3 client uses, only under the reqwest_unstable cfg. It
 # is set for the whole workspace: feature unification gives every build that includes the suite the same reqwest.
 rustflags = ["--cfg", "reqwest_unstable"]
+
+[env]
+# The canonical-number recogniser reads a number's spelling as the decimal crate renders it: in full up to fifteen
+# trailing zeros of an integer and five zeros after the point of a value below one, with an exponent past them. Both
+# thresholds are fixed here for every build, whatever the environment sets.
+RUST_BIGDECIMAL_FMT_EXPONENTIAL_UPPER_THRESHOLD = { value = "15", force = true }
+RUST_BIGDECIMAL_FMT_EXPONENTIAL_LOWER_THRESHOLD = { value = "5", force = true }

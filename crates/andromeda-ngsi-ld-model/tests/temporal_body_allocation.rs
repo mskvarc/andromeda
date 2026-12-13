@@ -21,7 +21,7 @@ const INSTANCES: usize = 1_000;
 /// Allocations decoding the body of 1,000 and of 2,000 instances an
 /// attribute: a fixed number for each instance, its own typed members, and
 /// none for any JSON node of the text it was read from.
-const TEMPORAL_BODY_ALLOCATIONS: [u64; 2] = [21_534, 43_137];
+const TEMPORAL_BODY_ALLOCATIONS: [u64; 2] = [21_045, 42_048];
 
 #[test]
 fn a_temporal_body_is_decoded_without_a_tree() {

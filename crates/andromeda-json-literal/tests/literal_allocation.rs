@@ -25,11 +25,11 @@ const VALUES: usize = 1_000;
 
 /// Allocations admitting the literal of 1,000 and of 2,000 values from its
 /// text.
-const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [92, 193];
+const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [10, 11];
 
 /// Allocations reading the literal of 1,000 and of 2,000 values through
 /// the JSON reader and admission together.
-const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [93, 194];
+const LITERAL_TRANSCRIPTION_ALLOCATIONS: [u64; 2] = [11, 12];
 
 /// The allocations of a second run of `read` over the literal of `values`
 /// values, the literal it gives checked against the text's own admission.
@@ -61,7 +61,7 @@ fn transcribing_a_nested_json_literal_makes_the_pinned_allocations() {
 /// Allocations reading the literal of 1,000 and of 2,000 values through
 /// serde's buffer for a flattened struct, which delivers it value by value,
 /// buffer, transcription and admission together.
-const LITERAL_DELIVERED_ALLOCATIONS: [u64; 2] = [791, 1_574];
+const LITERAL_DELIVERED_ALLOCATIONS: [u64; 2] = [709, 1_392];
 
 #[test]
 fn reading_a_nested_json_literal_value_by_value_makes_the_pinned_allocations() {
