@@ -41,6 +41,54 @@ fn golden_json_literal_number_spellings() {
 }
 
 #[test]
+fn golden_json_literal_numbers_in_another_spelling_than_their_canonical_one() {
+    assert_eq!(
+        ["1.0", "1e0", "-0.0", "0.50", "100", "0.001", "0.00001", "1E-7", "-2.5e-400", "15E+299"].map(observed),
+        [
+            ["1"; 4],
+            ["1"; 4],
+            ["0"; 4],
+            ["0.5"; 4],
+            ["100"; 4],
+            ["0.001"; 4],
+            ["0.00001"; 4],
+            ["1E-7"; 4],
+            ["-2.5E-400"; 4],
+            ["15e+299"; 4],
+        ]
+    );
+}
+
+/// The supported range keeps at most 131,072 digits before the decimal point
+/// and 16,383 after it, so the last token on each side of a bound is kept as
+/// written and the next one is refused.
+#[test]
+fn golden_json_literal_numbers_at_the_edges_of_the_range() {
+    let integral = "9".repeat(131_072);
+    let fractional = format!("0.{}", "1".repeat(16_383));
+    let negative_fractional = format!("-1.{}", "1".repeat(16_383));
+    let with_trailing_zeros = format!("{fractional}000");
+    assert_eq!(
+        [integral.as_str(), fractional.as_str(), negative_fractional.as_str(), "1e-16383"].map(observed),
+        [
+            [integral.as_str(); 4].map(str::to_owned),
+            [fractional.as_str(); 4].map(str::to_owned),
+            [negative_fractional.as_str(); 4].map(str::to_owned),
+            ["1E-16383"; 4].map(str::to_owned),
+        ]
+    );
+    assert_eq!(observed(&with_trailing_zeros), [fractional.as_str(); 4].map(str::to_owned));
+    for past in [
+        format!("{integral}9"),
+        format!("{fractional}1"),
+        String::from("1e131072"),
+        String::from("1e-16384"),
+    ] {
+        assert!(observed(&past).iter().all(|text| text.starts_with("refused")), "{past}");
+    }
+}
+
+#[test]
 fn golden_json_literal_strings_and_escapes() {
     assert_eq!(
         [

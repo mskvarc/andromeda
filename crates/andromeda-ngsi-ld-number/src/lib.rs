@@ -18,6 +18,7 @@ use std::{
 };
 use thiserror::Error;
 
+pub mod canonical_spelling;
 pub mod declared_number;
 pub mod float_spelling;
 pub mod held_text;
@@ -122,17 +123,6 @@ impl JsonNumber {
     /// the rounded value leaves the range `NUMERIC` stores.
     pub fn rounded_to_significant_digits(&self, digits: NonZeroU8) -> Result<JsonNumber, JsonNumberError> {
         JsonNumber::from_decimal(&self.0.with_precision_round(NonZeroU64::from(digits), RoundingMode::HalfEven))
-    }
-
-    /// Whether `text` is a JSON number token in the very spelling this type
-    /// renders its value with, and within the range it keeps, decided from
-    /// the characters alone without materializing the decimal.
-    ///
-    /// A token this answers `false` for may still be canonical; it is left to
-    /// the exact parse.
-    #[must_use]
-    pub fn is_canonical_spelling(text: &str) -> bool {
-        NumberToken::parse(text).is_some_and(|token| token.is_canonical() && token.is_plainly_within_range())
     }
 
     /// The binary64 value nearest this number; `None` when its magnitude
@@ -442,21 +432,6 @@ mod tests {
         }
         assert!(matches!(JsonNumber::try_from(f64::NAN), Err(JsonNumberError::NotFinite { .. })));
         assert!(matches!(JsonNumber::try_from(f64::INFINITY), Err(JsonNumberError::NotFinite { .. })));
-    }
-
-    /// A spelling recognised as canonical is the very text the exact parse
-    /// renders; any other spelling is left to the parse.
-    #[test]
-    fn a_canonical_spelling_is_the_text_the_exact_parse_renders() {
-        for text in ["0", "5", "-5", "21.5", "0.05", "18446744073709551616", "0.100000000000000005"] {
-            assert!(JsonNumber::is_canonical_spelling(text), "{text}");
-            pretty_assertions::assert_eq!(JsonNumber::from_str(text).expect("a number").to_string(), text);
-        }
-        for text in ["-0", "10", "1.50", "1e2", "0.005", "01", "", "x", "1e999999"] {
-            assert!(!JsonNumber::is_canonical_spelling(text), "{text}");
-        }
-        let past_the_range = format!("0.{}1", "1".repeat(16_383));
-        assert!(!JsonNumber::is_canonical_spelling(&past_the_range));
     }
 
     #[test]

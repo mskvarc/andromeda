@@ -54,6 +54,50 @@ fn transcribing_a_nested_json_literal_makes_the_pinned_allocations() {
     );
 }
 
+/// Allocations admitting a literal of 1,000 and of 2,000 numbers nesting four
+/// levels deep, every number in its canonical spelling: the literal's fixed
+/// cost alone, the same for either count.
+const CANONICAL_NUMBER_ALLOCATIONS: [u64; 2] = [6, 6];
+
+/// Allocations admitting the same literals with every number in another
+/// spelling than its canonical one: two a number, which is written again from
+/// its value.
+const REWRITTEN_NUMBER_ALLOCATIONS: [u64; 2] = [1_773, 3_773];
+
+/// The text of a literal nesting four levels deep (an object of an array of an
+/// object of an array) that holds `count` numbers, each spelled by `spell`
+/// from its index.
+fn numbers(count: usize, spell: impl Fn(usize) -> String) -> String {
+    let spelled = (0..count).map(spell).collect::<Vec<_>>().join(",");
+    format!(r#"{{"readings":[{{"values":[{spelled}]}}]}}"#)
+}
+
+/// The allocations of a second admission of the literal `text`.
+fn admission_allocations(text: &str) -> u64 {
+    drop(JsonLiteral::admit(text).expect("the literal is admitted"));
+    allocation_counter::measure(|| drop(JsonLiteral::admit(text).expect("the literal is admitted"))).count_total
+}
+
+#[test]
+fn a_number_already_in_its_canonical_spelling_costs_no_allocation() {
+    let canonical = |index: usize| {
+        if index.is_multiple_of(2) {
+            (index * 10 + 1).to_string()
+        } else {
+            format!("-{index}.75")
+        }
+    };
+    let rewritten = |index: usize| format!("{index}.50");
+    assert_eq!(
+        [VALUES, 2 * VALUES].map(|count| admission_allocations(&numbers(count, canonical))),
+        CANONICAL_NUMBER_ALLOCATIONS
+    );
+    assert_eq!(
+        [VALUES, 2 * VALUES].map(|count| admission_allocations(&numbers(count, rewritten))),
+        REWRITTEN_NUMBER_ALLOCATIONS
+    );
+}
+
 /// Allocations of the literal of one value read in place, for a whole
 /// number, a number with a fraction, a number in another spelling than its
 /// canonical one and a string: the shared text the literal holds, and for the
