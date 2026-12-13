@@ -9,25 +9,27 @@
 //! carries only its `type`, which names the family. Anything else, a
 //! `datasetId` included, is refused.
 //!
-//! Each pair becomes one instance: the object's `type`, the
-//! family's value member holding the pair's value (taken out of the
+//! Each pair becomes one instance of the family the object's `type` names:
+//! the family's value member holding the pair's value (taken out of the
 //! one-member object clause 4.5.9 wraps the value of a `LanguageProperty`, a
 //! `JsonProperty` and a `VocabProperty` in), and the pair's instant as
 //! `observedAt`. A system time is the broker's to set, so only the
-//! `observedAt` axis of a pair is an instant a write carries. An instance is
-//! read from the text of its own, never from a tree of the pairs.
+//! `observedAt` axis of a pair is an instant a write carries. The instance is
+//! read from those two members alone, each from the text of its own literal:
+//! no text of the instance is written, and no tree of the pairs is built.
 
 use crate::{
     attribute::{instance::Attribute, structure_budget},
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     temporal::plural_member_refusal::PluralMemberRefusal,
 };
-use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_json_literal::JsonLiteral;
+use andromeda_native_stack::on_sufficient_stack;
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::{AttributeType, SimplifiedValueEncoding},
 };
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape};
+use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape, compact_member_name::CompactMemberName};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use std::{borrow::Cow, str::FromStr};
 
@@ -98,17 +100,7 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
         }
         structure_budget::spend(pair);
         let within = |error: NodeReadError| error.within_member(plural).within_element(index);
-        let text = pair_text(attribute, family, pair).map_err(within)?;
-        let written = JsonPiece::read_str(&text).map_err(|source| {
-            within(
-                NodeRefusal::Member {
-                    member: RefusedMember::Value(family),
-                    source,
-                }
-                .into(),
-            )
-        })?;
-        out.push(Attribute::from_node(attribute, written).map_err(within)?);
+        out.push(pair_instance(attribute, family, pair).map_err(within)?);
     }
     Ok(())
 }
@@ -203,9 +195,11 @@ fn listed_item<'n, N: CompactNode<'n>>(
     Ok(())
 }
 
-/// The JSON text of the instance one `[value, instant]` pair of a `family`
-/// object stands for.
-fn pair_text<'n, N: CompactNode<'n>>(attribute: &str, family: AttributeType, pair: N) -> Result<String, NodeReadError> {
+/// The instance one `[value, instant]` pair of a `family` object stands for:
+/// the family's value member and `observedAt`, each read from the literal of
+/// the pair's element. The object's `type` is the family, which the reading
+/// takes as given.
+fn pair_instance<'n, N: CompactNode<'n>>(attribute: &str, family: AttributeType, pair: N) -> Result<Attribute, NodeReadError> {
     let refused = |fault| refusal(attribute, family, fault);
     let NodeShape::Array(elements) = pair.shape() else {
         return Err(refused(PairFault::NotAPair));
@@ -226,26 +220,25 @@ fn pair_text<'n, N: CompactNode<'n>>(attribute: &str, family: AttributeType, pai
                 | NodeShape::Object(_)
                 | NodeShape::Geometry(_) => None,
             };
-            literal_text(wrapped.ok_or_else(|| refused(PairFault::UnwrappedValue))?, RefusedMember::Value(family))?
+            literal(wrapped.ok_or_else(|| refused(PairFault::UnwrappedValue))?, RefusedMember::Value(family))?
         }
-        SimplifiedValueEncoding::Bare => literal_text(*value, RefusedMember::Value(family))?,
+        SimplifiedValueEncoding::Bare => literal(*value, RefusedMember::Value(family))?,
     };
     let NodeShape::String(_) = instant.shape() else {
         return Err(refused(PairFault::InstantNotAString));
     };
-    let observed_at = literal_text(*instant, RefusedMember::ObservedAt)?;
-    Ok(format!(
-        r#"{{"{}":"{}","{value_member}":{value},"{}":{observed_at}}}"#,
-        keyword::TYPE_ALIAS,
-        family.short_name(),
-        compact_properties::OBSERVED_AT
-    ))
+    let observed_at = literal(*instant, RefusedMember::ObservedAt)?;
+    let members = NodeMembers::new(vec![
+        (CompactMemberName::Written(Cow::Borrowed(value_member)), value.piece()),
+        (CompactMemberName::Written(Cow::Borrowed(compact_properties::OBSERVED_AT)), observed_at.piece()),
+    ]);
+    on_sufficient_stack(|| Attribute::from_members(attribute, family, members))
 }
 
-/// The JSON text of a node.
-fn literal_text<'n, N: CompactNode<'n>>(node: N, member: RefusedMember) -> Result<String, NodeReadError> {
-    let literal: JsonLiteral = node.literal().map_err(|source| NodeReadError::from(NodeRefusal::Literal { member, source }))?;
-    Ok(literal.to_string())
+/// The node as a JSON literal of its own, its refusal that of the member
+/// `member`.
+fn literal<'n, N: CompactNode<'n>>(node: N, member: RefusedMember) -> Result<JsonLiteral, NodeReadError> {
+    node.literal().map_err(|source| NodeReadError::from(NodeRefusal::Literal { member, source }))
 }
 
 /// The refusal of the attribute `name` of `family` for `fault`.
