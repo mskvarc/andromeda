@@ -4,7 +4,10 @@ use crate::{
     JsonLiteral,
     literal_fixture::{Flattened, JsonMember},
 };
+use andromeda_ngsi_ld_number::{json_value::JSON_NESTING_LIMIT, spelled_number::SpelledNumber};
+use jstrict::{Value, parse::parse_str_value};
 use pretty_assertions::assert_eq;
+use serde::{Serialize, Serializer};
 
 /// The text of the literal `made`, or `refused` with the refusal.
 fn shown(made: Result<JsonLiteral, String>) -> String {
@@ -315,6 +318,148 @@ fn golden_json_literal_refusals() {
             syntax("invalid JSON value at line 1 column 1"),
             syntax("expected this character to be a ':' while parsing at line 1 column 6"),
             syntax("EOF while parsing at line 1 column 25"),
+        ]
+    );
+}
+
+/// A JSON-LD processor value handed over to a serializer as it holds it: the
+/// members of each object in their order, each number by its spelling.
+struct InHeldOrder<'a>(&'a Value);
+
+impl Serialize for InHeldOrder<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Null => serializer.serialize_unit(),
+            Value::Boolean(flag) => serializer.serialize_bool(*flag),
+            Value::Number(number) => SpelledNumber(number.as_str()).serialize(serializer),
+            Value::String(text) => serializer.serialize_str(text),
+            Value::Array(items) => serializer.collect_seq(items.iter().map(InHeldOrder)),
+            Value::Object(object) => serializer.collect_map(object.entries().iter().map(|entry| (entry.key.as_str(), InHeldOrder(&entry.value)))),
+        }
+    }
+}
+
+/// The text of the literal admitted from `text`, admitted from the JSON-LD
+/// processor's value of `text`, and written through `admit_value` from that
+/// value member by member in its order, each or `refused`.
+fn made_from_the_processor_value(text: &str) -> [String; 3] {
+    let value = parse_str_value(text).expect("JSON");
+    [
+        shown(JsonLiteral::admit(text).map_err(|refusal| refusal.to_string())),
+        shown(JsonLiteral::from_processor_json(&value).map_err(|refusal| refusal.to_string())),
+        shown(JsonLiteral::admit_value(&InHeldOrder(&value)).map_err(|refusal| refusal.to_string())),
+    ]
+}
+
+/// The members `n00` to `n11` in an order that is not that of their names,
+/// each naming the number of its place, written with the fraction
+/// `fraction`.
+fn scrambled(fraction: &str) -> String {
+    (0..12)
+        .map(|step| format!(r#""n{:02}":{}{fraction}"#, step * 7 % 12, step))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// An object of more than eight members written out of name order keeps them
+/// in that order, at the root and nested in arrays and objects, and a name an
+/// inner object shares with its outer one is no repeat.
+#[test]
+fn golden_json_literal_objects_of_many_members_out_of_name_order() {
+    let (written, admitted) = (scrambled(".50"), scrambled(".5"));
+    let cases = [
+        format!("{{{written}}}"),
+        format!(r#"[{{"a":{{{written}}},"b":[{{{written}}}]}}]"#),
+        format!(r#"{{"z":1,"n07":[0,{{"x":{{"y":{{{written}}}}}}}],"n00":{{{written}}},"n02":2}}"#),
+        format!(r#"{{{written},"in":{{{written}}},"m":[{{{written}}},{{{written}}}]}}"#),
+    ];
+    let expected = [
+        format!("{{{admitted}}}"),
+        format!(r#"[{{"a":{{{admitted}}},"b":[{{{admitted}}}]}}]"#),
+        format!(r#"{{"z":1,"n07":[0,{{"x":{{"y":{{{admitted}}}}}}}],"n00":{{{admitted}}},"n02":2}}"#),
+        format!(r#"{{{admitted},"in":{{{admitted}}},"m":[{{{admitted}}},{{{admitted}}}]}}"#),
+    ];
+    assert_eq!(
+        cases.map(|text| made_from_the_processor_value(&text)),
+        expected.map(|text| [text.clone(), text.clone(), text])
+    );
+}
+
+/// IETF RFC 8259 section 4 gives a repeated member name no meaning: a name
+/// repeated in an object of more than eight members written out of name
+/// order is refused where it stands, whether it repeats one of the first
+/// eight names or a later one, and however deep the object stands.
+#[test]
+fn golden_json_literal_repeats_in_objects_of_many_members_out_of_name_order() {
+    let written = scrambled("");
+    let cases = [
+        format!(r#"{{{written},"n00":0}}"#),
+        format!(r#"{{{written},"n10":0}}"#),
+        format!(r#"[0,{{"a":[{{"x":{{{written},"n05":0}}}}]}}]"#),
+        format!(r#"{{"n01":1,"n03":3,"in":{{{written}}},"n03":0}}"#),
+        format!(r#"{{"a":{{{written}}},"b":[[{{"c":{{{written},"n11":1}}}}]]}}"#),
+        format!(r#"{{{written},"in":{{{written}}},"n04":0}}"#),
+    ];
+    let named_twice = |path: &str| {
+        let refusal = format!("refused: the member at {path} is named twice in its object, and IETF RFC 8259 gives a repeated member name no meaning");
+        [refusal.clone(), refusal.clone(), refusal]
+    };
+    assert_eq!(
+        cases.map(|text| made_from_the_processor_value(&text)),
+        [
+            named_twice("/n00"),
+            named_twice("/n10"),
+            named_twice("/1/a/0/x/n05"),
+            named_twice("/n03"),
+            named_twice("/b/0/0/c/n11"),
+            named_twice("/n04")
+        ]
+    );
+}
+
+/// Clause 4.6.3 keeps a number's mathematical value, not its spelling.
+#[test]
+fn golden_json_literal_numbers_respelled_from_the_processor_value() {
+    let text = r#"[1.0,1e0,-0.0,0.50,1E3,1E+2,1e-7,-2.5e-400,15E+299,10000000000000000,0.000001,{"a":[120.00,1e400]}]"#;
+    let admitted = r#"[1,1,0,0.5,1000,100,1E-7,-2.5E-400,15e+299,1e+16,0.000001,{"a":[120,1e+400]}]"#;
+    assert_eq!(made_from_the_processor_value(text), [admitted; 3].map(str::to_owned));
+}
+
+/// A refusal deep inside arrays and objects names the path to the refused
+/// value, the same however the literal is made.
+#[test]
+fn golden_json_literal_refusals_deep_inside_arrays_and_objects() {
+    let deep = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    let cases = [
+        String::from(r#"[0,{"a":[1,2,{"b":[3,{"c":1e-16384}]}]}]"#),
+        String::from(r#"[[{"k":1}],[{"x":[{"k":1,"j":2,"k":3}]}]]"#),
+        format!(r#"{{"a":[{{"b":{}}}]}}"#, deep(JSON_NESTING_LIMIT - 3)),
+        format!(r#"{{"a":[{{"b":{}}}]}}"#, deep(JSON_NESTING_LIMIT - 2)),
+        format!(r#"[{{"a":1,"b":[0,0,{}]}}]"#, deep(JSON_NESTING_LIMIT - 2)),
+    ];
+    let refused = |refusal: &str| {
+        let refusal = format!("refused: {refusal}");
+        [refusal.clone(), refusal.clone(), refusal]
+    };
+    assert_eq!(
+        cases.map(|text| made_from_the_processor_value(&text)),
+        [
+            refused(
+                "the JSON number at /1/a/2/b/1/c is refused: the number needs more than 16383 digits after the decimal point; Andromeda stores numbers of at most 131072 digits before and 16383 digits after it"
+            ),
+            refused("the member at /1/0/x/0/k is named twice in its object, and IETF RFC 8259 gives a repeated member name no meaning"),
+            {
+                let admitted = format!(r#"{{"a":[{{"b":{}}}]}}"#, deep(JSON_NESTING_LIMIT - 3));
+                [admitted.clone(), admitted.clone(), admitted]
+            },
+            refused(&format!(
+                "the value at /a/0/b{} nests deeper than the 127 levels a JSON text may have",
+                "/0".repeat(JSON_NESTING_LIMIT - 3)
+            )),
+            refused(&format!(
+                "the value at /0/b/2{} nests deeper than the 127 levels a JSON text may have",
+                "/0".repeat(JSON_NESTING_LIMIT - 3)
+            )),
         ]
     );
 }

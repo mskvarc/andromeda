@@ -7,14 +7,12 @@
 //! [`ProcessorJsonReader`], which builds the reader's own form of it without
 //! naming the processor's type.
 
-use crate::{JsonLiteral, admission::JsonLiteralError, canonical_sink::CanonicalSink, json_text::quoting};
-use andromeda_ngsi_ld_number::{
-    canonical_spelling::CanonicalSpelling,
-    json_value::{
-        JSON_NESTING_LIMIT,
-        open_member_names::{OpenMemberNames, Remembered},
-    },
+use crate::{
+    JsonLiteral,
+    admission::JsonLiteralError,
+    canonical_writer::{CanonicalWriter, WriteError},
 };
+use andromeda_ngsi_ld_number::json_value::open_member_names::OpenMemberNames;
 use jstrict::{NumberBuf, Print, Value, parse::parse_str_value};
 use std::borrow::Cow;
 
@@ -34,72 +32,49 @@ impl JsonLiteral {
     /// The canonical text is written straight from the processor's value, as
     /// admission writes the text the processor prints for it: each number in
     /// its canonical spelling, each string and member name quoted by the
-    /// processor's own writer, the members in their order. A value admission
-    /// refuses is printed and admitted, so it is refused with the location
-    /// admission gives.
+    /// processor's own writer, the members in their order, every member name
+    /// borrowed from the value. A value admission refuses is printed and
+    /// admitted, so it is refused as admitting that text refuses it.
     ///
     /// # Errors
     ///
     /// As [`JsonLiteral::admit`].
     pub fn from_processor_json(value: &Value) -> Result<JsonLiteral, JsonLiteralError> {
-        let mut written = String::new();
-        match write_processor_value(value, 0, &mut OpenMemberNames::default(), &mut written) {
-            Some(()) => Ok(JsonLiteral::from_canonical_text(Cow::Owned(written))),
-            None => JsonLiteral::admit(&value.compact_print().to_string()),
-        }
+        let mut writer = CanonicalWriter::new(OpenMemberNames::default());
+        let written = write_processor_value(&mut writer, value);
+        writer
+            .finish(written)
+            .map(|text| JsonLiteral::from_canonical_text(Cow::Owned(text)))
+            .or_else(|_refused| JsonLiteral::admit(&value.compact_print().to_string()))
     }
 }
 
-/// Write the canonical text of `value`, which stands `depth` containers deep,
-/// onto `written`, the member names of the objects open around it kept in
-/// `names`. `None` where admission refuses the value: a member named twice in
-/// one object, a container past [`JSON_NESTING_LIMIT`], or a number outside
-/// the supported range.
-fn write_processor_value<'a>(value: &'a Value, depth: usize, names: &mut OpenMemberNames<'a>, written: &mut String) -> Option<()> {
+/// Hand `value` to `writer`, the members of each object in the order the
+/// value holds them.
+fn write_processor_value<'a>(writer: &mut CanonicalWriter<OpenMemberNames<'a>>, value: &'a Value) -> Result<(), WriteError> {
     match value {
-        Value::Null => written.push_str("null"),
-        Value::Boolean(true) => written.push_str("true"),
-        Value::Boolean(false) => written.push_str("false"),
-        Value::Number(number) => match CanonicalSpelling::of(number.as_str()).ok()? {
-            CanonicalSpelling::AsWritten(canonical) => written.push_str(canonical),
-            CanonicalSpelling::Rewritten(number) => written.push_display(number).ok()?,
-        },
-        Value::String(text) => written.push_display(quoting(text)).ok()?,
+        Value::Null => writer.null(),
+        Value::Boolean(flag) => writer.boolean(*flag),
+        Value::Number(number) => writer.number(|text| {
+            text.push_str(number.as_str());
+            Ok(())
+        })?,
+        Value::String(text) => writer.string(text)?,
         Value::Array(items) => {
-            if depth >= JSON_NESTING_LIMIT {
-                return None;
-            }
-            written.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    written.push(',');
-                }
-                write_processor_value(item, depth + 1, names, written)?;
-            }
-            written.push(']');
+            writer.open_array()?;
+            items.iter().try_for_each(|item| writer.element(|writer| write_processor_value(writer, item)))?;
+            writer.close_array();
         }
         Value::Object(object) => {
-            if depth >= JSON_NESTING_LIMIT {
-                return None;
-            }
-            written.push('{');
-            let mut held = names.open();
-            for (index, entry) in object.entries().iter().enumerate() {
-                if names.remember(&mut held, Cow::Borrowed(entry.key.as_str())) == Remembered::Repeated {
-                    return None;
-                }
-                if index > 0 {
-                    written.push(',');
-                }
-                written.push_display(quoting(&entry.key)).ok()?;
-                written.push(':');
-                write_processor_value(&entry.value, depth + 1, names, written)?;
-            }
-            names.close(held);
-            written.push('}');
+            writer.open_object()?;
+            object.entries().iter().try_for_each(|entry| {
+                writer.name(entry.key.as_str())?;
+                write_processor_value(writer, &entry.value)
+            })?;
+            writer.close_object();
         }
     }
-    Some(())
+    Ok(())
 }
 
 /// The JSON string `text` as the JSON-LD processor holds it.

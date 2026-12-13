@@ -24,6 +24,7 @@ andromeda-ngsi-ld-vocabulary.workspace = true
 derive_more = { version = "2.1.1", features = ["debug", "display"] }
 jstrict = "0.16.2"
 serde = "1.0.230"
+smallvec = "1.16.6"
 sonic-rs = "0.5.12"
 thiserror = "2.0.21"
 zmij = "1.0.23"

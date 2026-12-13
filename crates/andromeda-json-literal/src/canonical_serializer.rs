@@ -10,7 +10,7 @@
 //! over its JSON text, which is written in its canonical spelling.
 
 use crate::{
-    canonical_writer::{CanonicalWriter, WriteError},
+    canonical_writer::{CanonicalWriter, WriteError, copied_names::CopiedNames},
     captured_text::CapturedText,
 };
 use andromeda_ngsi_ld_number::json_value::reader_tokens::{RAW_NUMBER_TOKEN, RAW_VALUE_TOKEN};
@@ -42,14 +42,14 @@ enum Closing {
 /// A compound value being written.
 pub(crate) struct Compound<'w> {
     /// The writer it is written by.
-    writer: &'w mut CanonicalWriter,
+    writer: &'w mut CanonicalWriter<CopiedNames>,
     /// What closes it.
     closing: Closing,
 }
 
 impl<'w> Compound<'w> {
     /// The compound `closing` closes, opened by `writer`.
-    const fn new(writer: &'w mut CanonicalWriter, closing: Closing) -> Compound<'w> {
+    const fn new(writer: &'w mut CanonicalWriter<CopiedNames>, closing: Closing) -> Compound<'w> {
         Compound { writer, closing }
     }
 
@@ -60,7 +60,7 @@ impl<'w> Compound<'w> {
 
     /// Write the member `name` and its value `value`.
     fn member<T: Serialize + ?Sized>(&mut self, name: &str, value: &T) -> Result<(), WriteError> {
-        self.writer.name(|spelled| {
+        self.writer.spelled_name(|spelled| {
             spelled.push_str(name);
             Ok(())
         })?;
@@ -85,7 +85,7 @@ impl<'w> Compound<'w> {
     }
 }
 
-impl<'w> Serializer for &'w mut CanonicalWriter {
+impl<'w> Serializer for &'w mut CanonicalWriter<CopiedNames> {
     type Error = WriteError;
     type Ok = ();
     type SerializeMap = Compound<'w>;
@@ -303,7 +303,7 @@ impl SerializeMap for Compound<'_> {
     type Ok = ();
 
     fn serialize_key<T: Serialize + ?Sized>(&mut self, name: &T) -> Result<(), WriteError> {
-        self.writer.name(|spelled| name.serialize(CapturedText(spelled)))
+        self.writer.spelled_name(|spelled| name.serialize(CapturedText(spelled)))
     }
 
     fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), WriteError> {

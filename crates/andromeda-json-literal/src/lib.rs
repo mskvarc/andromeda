@@ -29,7 +29,7 @@ mod transcription;
 
 use crate::{
     admission::{JsonLiteralError, StringSpelling, canonical_text},
-    canonical_writer::CanonicalWriter,
+    canonical_writer::{CanonicalWriter, copied_names::CopiedNames},
     equality::same_value,
     json_text::quoted,
     piece::JsonPiece,
@@ -94,9 +94,9 @@ impl JsonLiteral {
     /// [`JsonLiteralError::Unwritable`] when the value's own serialization
     /// fails or it names a member with no string.
     pub fn admit_value<V: Serialize + ?Sized>(value: &V) -> Result<JsonLiteral, JsonLiteralError> {
-        let mut writer = CanonicalWriter::new();
+        let mut writer = CanonicalWriter::new(CopiedNames::new());
         let written = value.serialize(&mut writer);
-        writer.finish(written)
+        writer.finish(written).and_then(JsonLiteral::from_admitted_text)
     }
 
     /// Hold canonical text this crate wrote with no second check: by a pass
