@@ -6,17 +6,17 @@ use crate::linked_forwarding::{LinkedForwarding, linked_request, resolution, tra
 use andromeda_entity::{error::EntityError, query::remote_linked::RemoteLinkedEntitySource};
 use andromeda_federation::forwarded_query::client_query::ClientQuery;
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_linked_retrieval::source::RemoteResolution;
+use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteResolution};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_request::entity::GetEntityParams;
 use async_trait::async_trait;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 
 /// The parameters of the forwarded retrieval, which are the traversal
 /// continuation and nothing else.
-fn linked_retrieval_parameters(depth: NonZeroU32, visited: &[Identifier]) -> GetEntityParams {
-    let (join, join_level, contained_by) = traversal_continuation(depth, visited);
+fn linked_retrieval_parameters(depth: NonZeroU32, held: HeldIdentifiers<'_>) -> GetEntityParams {
+    let (join, join_level, contained_by) = traversal_continuation(depth, held);
     GetEntityParams {
         join,
         join_level,
@@ -31,10 +31,10 @@ impl RemoteLinkedEntitySource for LinkedForwarding {
         &self,
         id: &Identifier,
         remaining_depth: NonZeroU32,
-        visited: &[Identifier],
+        held: HeldIdentifiers<'_>,
         context: &ContextSpec,
     ) -> Result<RemoteResolution<ReceivedState>, EntityError> {
-        let parameters = linked_retrieval_parameters(remaining_depth, visited);
+        let parameters = linked_retrieval_parameters(remaining_depth, held);
         let client_query = ClientQuery::EntityRetrieve { id, params: &parameters };
         let request = linked_request(id, client_query, context);
         let forwarded = match self.federation.match_retrieve(&self.live_target, &request).await {
@@ -43,13 +43,19 @@ impl RemoteLinkedEntitySource for LinkedForwarding {
         };
         Ok(resolution(id, forwarded, Vec::push))
     }
+
+    fn concurrency(&self) -> NonZeroUsize {
+        self.federation.forwarding_concurrency()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::linked_forwarding::entity::linked_retrieval_parameters;
+    use andromeda_linked_retrieval::held::HeldIdentifiers;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_representation::join_mode::JoinMode;
+    use indexmap::IndexSet;
     use std::num::NonZeroU32;
 
     fn uri(value: &str) -> Identifier {
@@ -65,13 +71,19 @@ mod tests {
     /// roots.
     #[test]
     fn the_forwarded_retrieval_carries_the_continuation_alone() {
-        let visited = [uri("urn:ngsi-ld:Building:1"), uri("urn:ngsi-ld:Building:2")];
+        let asked = uri("urn:ngsi-ld:Building:3");
+        let visited: IndexSet<Identifier> = [uri("urn:ngsi-ld:Building:1"), uri("urn:ngsi-ld:Building:2"), asked.clone()]
+            .into_iter()
+            .collect();
 
-        let parameters = linked_retrieval_parameters(depth(3), &visited);
+        let parameters = linked_retrieval_parameters(depth(3), HeldIdentifiers::new(&visited, &asked));
 
         pretty_assertions::assert_eq!(parameters.join, Some(JoinMode::Flat));
         pretty_assertions::assert_eq!(parameters.join_level.map(NonZeroU32::get), Some(2));
-        pretty_assertions::assert_eq!(parameters.contained_by.as_deref(), Some(visited.as_slice()));
+        pretty_assertions::assert_eq!(
+            parameters.contained_by,
+            Some(vec![uri("urn:ngsi-ld:Building:1"), uri("urn:ngsi-ld:Building:2")])
+        );
         assert!(parameters.attrs.is_none() && parameters.local.is_none());
     }
 }

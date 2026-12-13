@@ -8,6 +8,10 @@
 //! (IETF RFC 9110 section 7.6.1) and the `Host` and `Content-Length` each hop derives from its own target and body. A
 //! request it cannot hand on is answered 502 Bad Gateway (IETF RFC 9110 section 15.6.3).
 //!
+//! A relay can hold every request before it hands it on, counting it in an [`InFlight`] the test's relays share: until
+//! the gate of that count opens, then for a set time, so a test reads how many requests its brokers sent together and
+//! orders the answers they get.
+//!
 //! As with a context source, a dropped relay releases its port, so a relay lives as long as every registration that
 //! names it.
 
@@ -18,6 +22,7 @@ use crate::{
     config_error::ConfigError,
     context_source::SourceError,
     end_to_end_fields::end_to_end,
+    in_flight::InFlight,
     source_request::SourceRequest,
 };
 use bytes::Bytes;
@@ -29,11 +34,12 @@ use hyper_util::{
     server::conn::auto::Builder,
 };
 use reqwest::{Client, redirect::Policy};
-use std::{convert::Infallible, mem, sync::Arc};
+use std::{convert::Infallible, mem, sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
     sync::Mutex,
     task::{JoinHandle, JoinSet},
+    time::sleep,
 };
 use url::Url;
 use wiremock::Request;
@@ -52,6 +58,16 @@ pub enum RelayError {
     Client(#[source] reqwest::Error),
 }
 
+/// How a relay holds every request before it hands it on: once it has read the request whole, until the gate of
+/// `in_flight` opens and then for `delay`, counted in `in_flight` until the broker behind has answered.
+#[derive(Debug, Clone)]
+pub struct RelayHold {
+    /// How long a request is held once the gate has opened.
+    pub delay: Duration,
+    /// The count the relays of one test share.
+    pub in_flight: Arc<InFlight>,
+}
+
 /// What every connection of a relay shares.
 #[derive(Debug)]
 struct Relaying {
@@ -63,6 +79,8 @@ struct Relaying {
     client: Client,
     /// Every request the relay received, in arrival order.
     journal: Mutex<Vec<Request>>,
+    /// How each request is held before it is handed on; `None` hands it on at once.
+    hold: Option<RelayHold>,
 }
 
 impl Relaying {
@@ -85,6 +103,15 @@ impl Relaying {
             headers: parts.headers.clone(),
             body: body.to_vec(),
         });
+        let _held = match &self.hold {
+            Some(hold) => {
+                let entry = hold.in_flight.enter();
+                hold.in_flight.until_open().await;
+                sleep(hold.delay).await;
+                Some(entry)
+            }
+            None => None,
+        };
         let handed_on = self
             .client
             .request(parts.method, onward)
@@ -121,6 +148,21 @@ impl RecordingRelay {
     /// Returns [`RelayError`] when no port can be opened, the configuration names no host the brokers reach the test
     /// process by or no URL of the broker, or the client cannot be built.
     pub fn start(role: BrokerRole) -> Result<RecordingRelay, RelayError> {
+        RecordingRelay::start_holding(role, None)
+    }
+
+    /// A relay that hands every request on to the broker of `role` once `hold` has held it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RelayError`] when no port can be opened, the configuration names no host the brokers reach the test
+    /// process by or no URL of the broker, or the client cannot be built.
+    pub fn holding(role: BrokerRole, hold: RelayHold) -> Result<RecordingRelay, RelayError> {
+        RecordingRelay::start_holding(role, Some(hold))
+    }
+
+    /// A relay before the broker of `role` holding each request as `hold` says.
+    fn start_holding(role: BrokerRole, hold: Option<RelayHold>) -> Result<RecordingRelay, RelayError> {
         let config = SuiteConfig::get().map_err(|error| RelayError::Config(error.clone()))?;
         let behind = config.broker(role)?;
         let (listener, endpoint) = listen()?;
@@ -132,6 +174,7 @@ impl RecordingRelay {
             behind,
             client,
             journal: Mutex::new(Vec::new()),
+            hold,
         });
         let accepting = tokio::spawn(accept(listener, Arc::clone(&relaying)));
         Ok(RecordingRelay { relaying, accepting })

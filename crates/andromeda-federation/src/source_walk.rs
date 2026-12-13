@@ -206,7 +206,7 @@ impl FederationService {
         conditions: ForwardedGetConditions<'_>,
         budget: &ResultBudget,
     ) -> Result<Vec<SourceAnswer<A>>, ResultBudgetExceeded> {
-        let mut walks = fan_out_unordered(targets, self.csr_concurrency, |(registration, first)| async move {
+        let mut walks = fan_out_unordered(targets, self.csr_concurrency.get(), |(registration, first)| async move {
             self.walk_source::<A>(&registration, first, conditions, budget).await
         });
         let mut answers = Vec::new();

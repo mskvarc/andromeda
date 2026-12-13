@@ -56,6 +56,9 @@ uuid = { version = "1.29.3", features = ["v4"] }
 wiremock = "0.6.5"
 x509-parser = "0.18.1"
 
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["test-util"] }
+
 [[test]]
 name = "etsi"
 path = "tests/etsi/main.rs"

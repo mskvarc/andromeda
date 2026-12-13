@@ -17,6 +17,7 @@ pub mod candidate;
 pub mod edge;
 pub mod filter_hops;
 pub mod graph;
+pub mod held;
 pub mod join;
 pub mod keyword;
 pub mod narrowing;
@@ -31,6 +32,7 @@ pub mod typed;
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dependencies: [
+        "andromeda-fan-out",
         "andromeda-ngsi-ld-lexicon",
         "andromeda-ngsi-ld-model",
         "andromeda-ngsi-ld-query",

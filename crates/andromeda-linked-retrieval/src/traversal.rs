@@ -15,17 +15,24 @@
 //! The order is fixed so the same request against the same data always renders
 //! the same body: levels in order, and within one level the local store's
 //! answers in candidate order before the remote answers in candidate order.
+//! Clause 4.5.23 fixes what the result holds, not the order its I/O runs in,
+//! so the holders of one level are asked at once, as many as the source can
+//! carry, and their answers are folded in candidate order whichever arrives
+//! first.
 
 use crate::{
     candidate::{LinkedCandidate, candidates_of},
     edge::{LinkedEdge, RemoteEligibility},
     graph::{LinkedGraph, RootEdges},
+    held::HeldIdentifiers,
     join::TraversalBounds,
     representation::LinkedRepresentation,
     source::{LevelRead, LinkedSource, NodeOf, RemoteReach, RemoteRead},
 };
+use andromeda_fan_out::bounded::fan_out_unordered;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
+use futures::StreamExt;
 use indexmap::{IndexMap, IndexSet};
 use std::{collections::HashSet, num::NonZeroU32};
 
@@ -52,7 +59,7 @@ struct Level<N> {
 pub async fn traverse<S: LinkedSource>(source: &S, roots: RootEdges, bounds: &TraversalBounds) -> Result<LinkedGraph<NodeOf<S>>, S::Error> {
     let RootEdges { ids, edges } = roots;
     // The guard keeps insertion order because it doubles as the list of
-    // already-held identifiers a remote fetch hands on.
+    // already-held identifiers every remote fetch of a level hands on.
     let mut visited: IndexSet<Identifier> = bounds.contained_by.iter().cloned().collect(); // clone: the guard owns the ids it excludes
     visited.extend(ids.iter().cloned()); // clone: the graph keeps the roots it starts from
     let mut candidates = candidates_of(&edges, &visited);
@@ -107,27 +114,44 @@ async fn resolve_level<S: LinkedSource>(
         edges,
         failures: Vec::new(),
     };
-    if !source.federates() {
+    let Some(limit) = source.remote_fetch_limit() else {
         return Ok(level);
-    }
-    for candidate in candidates {
-        if candidate.eligibility == RemoteEligibility::LocalOnly || level.nodes.contains_key(&candidate.id) {
-            continue;
-        }
-        // A holder that resolves its own sub-graph is asked for the whole
-        // remaining depth in one round trip; one that answers for the entity
-        // alone is asked for it alone, and its edges join the next level here.
-        let asked = match source.remote_reach(candidate).await {
-            RemoteReach::Subgraph => depth,
-            RemoteReach::SingleEntity => NonZeroU32::MIN,
-        };
-        // The candidate is already in the guard; the holder is told about
-        // everything except the entity it is asked for.
-        let held: Vec<Identifier> = visited.iter().filter(|id| **id != candidate.id).cloned().collect(); // clone: the port takes the ids as an owned slice
-        let read = source.fetch_remote(candidate, asked, &held).await;
+    };
+    // No remote answer brings in another candidate of the level: the guard
+    // names every candidate, and a fold drops what the guard names. Which
+    // candidates go out is settled by the local read alone.
+    let remote = candidates
+        .iter()
+        .filter(|candidate| candidate.eligibility != RemoteEligibility::LocalOnly && !level.nodes.contains_key(&candidate.id))
+        .enumerate();
+    // A holder answering slowly holds one place and no more, so the answers
+    // are gathered as they arrive and put back in candidate order after.
+    let mut reads: Vec<(usize, &LinkedCandidate, RemoteRead<NodeOf<S>>)> = fan_out_unordered(remote, limit.get(), |(position, candidate)| async move {
+        (position, candidate, fetch_candidate(source, candidate, depth, visited).await)
+    })
+    .collect()
+    .await;
+    reads.sort_unstable_by_key(|(position, _, _)| *position);
+    for (_, candidate, read) in reads {
         fold_remote::<S::Representation>(read, candidate, visited, &mut level);
     }
     Ok(level)
+}
+
+/// Ask the remainder of the system for one candidate of a level whose guard
+/// is `visited`: how far its holder resolves, then the candidate itself to
+/// that depth.
+async fn fetch_candidate<S: LinkedSource>(source: &S, candidate: &LinkedCandidate, depth: NonZeroU32, visited: &IndexSet<Identifier>) -> RemoteRead<NodeOf<S>> {
+    // A holder that resolves its own sub-graph is asked for the whole
+    // remaining depth in one round trip; one that answers for the entity
+    // alone is asked for it alone, and its edges join the next level here.
+    let asked = match source.remote_reach(candidate).await {
+        RemoteReach::Subgraph => depth,
+        RemoteReach::SingleEntity => NonZeroU32::MIN,
+    };
+    // The candidate is already in the guard; the holder is told about
+    // everything except the entity it is asked for.
+    source.fetch_remote(candidate, asked, HeldIdentifiers::new(visited, &candidate.id)).await
 }
 
 /// Fold what a remote holder answered into the level it belongs to.

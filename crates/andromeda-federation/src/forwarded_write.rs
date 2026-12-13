@@ -159,7 +159,7 @@ pub(crate) struct ForwardWrite<'a> {
 impl FederationService {
     /// Send every planned write, at most `csr_concurrency` at a time.
     pub(crate) async fn execute_writes(&self, planned: Vec<PlannedWrite<'_>>) -> Vec<ForwardedWriteResult> {
-        fan_out_unordered(planned, self.csr_concurrency, |write| self.execute_write(write))
+        fan_out_unordered(planned, self.csr_concurrency.get(), |write| self.execute_write(write))
             .collect()
             .await
     }

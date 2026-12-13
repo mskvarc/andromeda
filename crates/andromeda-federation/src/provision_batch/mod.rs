@@ -198,7 +198,7 @@ impl FederationService {
             .collect::<Vec<_>>();
         let candidates = &candidates;
         let request = &request;
-        let results = fan_out_unordered(candidates, self.csr_concurrency, |csr| async move {
+        let results = fan_out_unordered(candidates, self.csr_concurrency.get(), |csr| async move {
             let narrowed = narrow_input(csr, candidates, request.entities);
             if narrowed.is_empty() {
                 return Vec::new();
@@ -282,7 +282,7 @@ impl FederationService {
                     .collect()
             }
             FallbackPlan::PerEntity(write) => {
-                fan_out_unordered(narrowed, self.csr_concurrency, |entity| async move {
+                fan_out_unordered(narrowed, self.csr_concurrency.get(), |entity| async move {
                     let outcome = self.single_write(write, csr, &entity, request).await;
                     result(&entity, outcome)
                 })

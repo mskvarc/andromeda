@@ -15,6 +15,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{
     candidate::LinkedCandidate,
+    held::HeldIdentifiers,
     representation::LinkedRepresentation,
     source::{LevelRead, LinkedSource, RemoteReach, RemoteRead, RemoteResolution},
     typed::TypedEntities,
@@ -28,7 +29,7 @@ use chrono::Utc;
 use indexmap::IndexMap;
 use std::{
     future::{Future, ready},
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroUsize},
 };
 
 /// The Linked Entities of one Core read or notification: the branch they are
@@ -135,7 +136,7 @@ impl<'s> CoreLinkedSource<'s> {
     /// A source that cannot be consulted degrades the join rather than the
     /// request (clause 4.5.23): the candidate stays unresolved, and the read
     /// says what is missing.
-    async fn fetch(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: &[Identifier]) -> RemoteRead<Entity> {
+    async fn fetch(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: HeldIdentifiers<'_>) -> RemoteRead<Entity> {
         let Some(remote) = self.service.remote_linked.as_ref() else {
             return RemoteRead::nothing();
         };
@@ -203,12 +204,16 @@ impl LinkedSource for CoreLinkedSource<'_> {
         self.read_locally(candidates)
     }
 
-    fn fetch_remote(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: &[Identifier]) -> impl Future<Output = RemoteRead<Entity>> + Send {
+    fn fetch_remote(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: HeldIdentifiers<'_>) -> impl Future<Output = RemoteRead<Entity>> + Send {
         self.fetch(candidate, depth, held)
     }
 
-    fn federates(&self) -> bool {
-        self.target.permits_federation() && self.service.remote_linked.is_some()
+    fn remote_fetch_limit(&self) -> Option<NonZeroUsize> {
+        self.service
+            .remote_linked
+            .as_ref()
+            .filter(|_| self.target.permits_federation())
+            .map(|remote| remote.concurrency())
     }
 
     fn remote_reach(&self, _candidate: &LinkedCandidate) -> impl Future<Output = RemoteReach> + Send {
@@ -470,13 +475,13 @@ mod tests {
             &self,
             id: &Identifier,
             remaining_depth: NonZeroU32,
-            visited: &[Identifier],
+            held: HeldIdentifiers<'_>,
             context: &ContextSpec,
         ) -> Result<RemoteResolution<ReceivedState>, EntityError> {
             self.calls().push(RemoteCall {
                 id: id.clone(),
                 remaining_depth,
-                visited: visited.to_vec(),
+                visited: held.identifiers().cloned().collect(),
             });
             match &self.outcome {
                 RemoteOutcome::Returns(entities) => {
@@ -503,6 +508,10 @@ mod tests {
                 }),
                 RemoteOutcome::Fails => Err(EntityError::from(PersistenceFailure::Unavailable)),
             }
+        }
+
+        fn concurrency(&self) -> NonZeroUsize {
+            NonZeroUsize::MIN
         }
     }
 

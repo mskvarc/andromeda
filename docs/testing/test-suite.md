@@ -31,7 +31,7 @@ Every broker in every stack runs over a PostgreSQL server of its own. Replicas a
 
 `stacks/upgrade` is a PostgreSQL server for the rehearsals, a hub broker for each upgrade test of the suite, each over a server of its own, a signaller and the runner. The upgrade rehearsals create a database of their own for each test on the rehearsals' server, through the administrative login `stacks/upgrade/runner.env` names, and run no broker. The suite's `upgrade_<area>` tests run against the hubs, which the stack describes below.
 
-`stacks/multi` has six broker identities, `broker-a` to `broker-f`. A test registers brokers with one another, so each identity a topology names is a broker of its own, and a setting goes on an identity whose tests it doesn't affect. `broker-e` runs temporal Linked Entity retrieval and the language-ranges level of `q_target_languages`. `broker-f` runs the same level with forwarding bounds of 5 distinct entities, 15 source rows and 3 attribute instances, and captures Snapshots two entities per page.
+`stacks/multi` has six broker identities, `broker-a` to `broker-f`. A test registers brokers with one another, so each identity a topology names is a broker of its own, and a setting goes on an identity whose tests it doesn't affect. `broker-e` runs temporal Linked Entity retrieval and the language-ranges level of `q_target_languages`. `broker-f` runs the same level with forwarding bounds of 5 distinct entities, 15 source rows and 3 attribute instances, keeps at most two forwarded requests of one operation in flight, and captures Snapshots two entities per page.
 
 ### The andromeda stack
 

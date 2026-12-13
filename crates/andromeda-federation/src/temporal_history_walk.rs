@@ -52,7 +52,7 @@ impl FederationService {
         conditions: ForwardedGetConditions<'_>,
         budget: HistoryBudget<'_>,
     ) -> Result<Vec<SourceAnswer<ReceivedTemporalAnswer<ReadTemporalEntity>>>, QueryForwardingError> {
-        fan_out_unordered(targets, self.csr_concurrency, |(registration, first)| async move {
+        fan_out_unordered(targets, self.csr_concurrency.get(), |(registration, first)| async move {
             self.walk_history(&registration, first, conditions, budget).await
         })
         .collect::<Vec<_>>()

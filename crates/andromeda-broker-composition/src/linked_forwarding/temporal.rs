@@ -22,7 +22,10 @@ use andromeda_federation::{
     source_identity::SourceConfiguration,
 };
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_linked_retrieval::source::{RemoteReach, RemoteResolution};
+use andromeda_linked_retrieval::{
+    held::HeldIdentifiers,
+    source::{RemoteReach, RemoteResolution},
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::MergeMode, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
@@ -31,15 +34,15 @@ use andromeda_temporal::{
     remote_linked::{RemoteTemporalLinkedSource, TemporalLinkedWindow},
 };
 use async_trait::async_trait;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use tracing::warn;
 
 /// The parameters of the forwarded temporal retrieval: the window the answer
 /// must reproduce, so the roots and their Linked Entities describe one
 /// consistent slice of history, plus the traversal continuation.
-fn linked_temporal_retrieval_parameters(depth: NonZeroU32, visited: &[Identifier], window: &TemporalLinkedWindow) -> TemporalQueryParameters {
+fn linked_temporal_retrieval_parameters(depth: NonZeroU32, held: HeldIdentifiers<'_>, window: &TemporalLinkedWindow) -> TemporalQueryParameters {
     let mut parameters = window.to_parameters();
-    (parameters.join, parameters.join_level, parameters.contained_by) = traversal_continuation(depth, visited);
+    (parameters.join, parameters.join_level, parameters.contained_by) = traversal_continuation(depth, held);
     parameters
 }
 
@@ -74,11 +77,11 @@ impl RemoteTemporalLinkedSource for LinkedForwarding {
         &self,
         id: &Identifier,
         remaining_depth: NonZeroU32,
-        visited: &[Identifier],
+        held: HeldIdentifiers<'_>,
         window: &TemporalLinkedWindow,
         context: &ContextSpec,
     ) -> Result<RemoteResolution<TemporalHistory>, TemporalError> {
-        let parameters = linked_temporal_retrieval_parameters(remaining_depth, visited, window);
+        let parameters = linked_temporal_retrieval_parameters(remaining_depth, held, window);
         let client_query = ClientQuery::TemporalRetrieve {
             id,
             params: &parameters,
@@ -95,6 +98,10 @@ impl RemoteTemporalLinkedSource for LinkedForwarding {
             }
         }))
     }
+
+    fn concurrency(&self) -> NonZeroUsize {
+        self.federation.forwarding_concurrency()
+    }
 }
 
 #[cfg(test)]
@@ -103,12 +110,13 @@ mod tests {
     use andromeda_extensions::advertisement::TEMPORAL_LINKED_RETRIEVAL_TOKEN;
     use andromeda_federation::source_identity::SourceConfiguration;
     use andromeda_json_literal::JsonLiteral;
-    use andromeda_linked_retrieval::source::RemoteReach;
+    use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteReach};
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, identifier::Identifier, temporal_format::TemporalFormat, time_prop::TimeProp, time_rel::TimeRel};
     use andromeda_ngsi_ld_query::temporal::aggregation_period::AggregationPeriod;
     use andromeda_ngsi_ld_representation::join_mode::JoinMode;
     use andromeda_ngsi_ld_request::representation_parameter::WrittenValue;
     use andromeda_temporal::remote_linked::TemporalLinkedWindow;
+    use indexmap::IndexSet;
     use std::{num::NonZeroU32, slice};
 
     fn uri(value: &str) -> Identifier {
@@ -151,9 +159,10 @@ mod tests {
             aggr_period_duration: AggregationPeriod::of_parameter("PT1H").expect("valid duration"),
             attrs: None,
         };
-        let visited = [uri("urn:ngsi-ld:Building:1")];
+        let asked = uri("urn:ngsi-ld:Building:2");
+        let visited: IndexSet<Identifier> = [uri("urn:ngsi-ld:Building:1"), asked.clone()].into_iter().collect();
 
-        let parameters = linked_temporal_retrieval_parameters(depth(3), &visited, &window);
+        let parameters = linked_temporal_retrieval_parameters(depth(3), HeldIdentifiers::new(&visited, &asked), &window);
 
         pretty_assertions::assert_eq!(parameters.timerel, Some(TimeRel::Between));
         pretty_assertions::assert_eq!(parameters.time_at, window.time_at);
@@ -165,7 +174,7 @@ mod tests {
         pretty_assertions::assert_eq!(parameters.aggr_period_duration.map(|period| period.as_iso8601()), Some("PT1H".to_owned()));
         pretty_assertions::assert_eq!(parameters.join, Some(JoinMode::Flat));
         pretty_assertions::assert_eq!(parameters.join_level.map(NonZeroU32::get), Some(2));
-        pretty_assertions::assert_eq!(parameters.contained_by.as_deref(), Some(visited.as_slice()));
+        pretty_assertions::assert_eq!(parameters.contained_by, Some(vec![uri("urn:ngsi-ld:Building:1")]));
     }
 
     /// The last level asks for the entity alone over the requester's window,
@@ -173,7 +182,9 @@ mod tests {
     /// narrowed the roots) leaks into the traversal.
     #[test]
     fn the_last_level_forwards_the_window_alone() {
-        let parameters = linked_temporal_retrieval_parameters(depth(1), &[], &window());
+        let asked = uri("urn:ngsi-ld:Building:2");
+        let visited: IndexSet<Identifier> = [asked.clone()].into_iter().collect();
+        let parameters = linked_temporal_retrieval_parameters(depth(1), HeldIdentifiers::new(&visited, &asked), &window());
 
         pretty_assertions::assert_eq!(parameters.timerel, Some(TimeRel::After));
         assert!(parameters.join.is_none());

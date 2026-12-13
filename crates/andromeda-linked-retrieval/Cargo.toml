@@ -13,12 +13,14 @@ description = "The one owner of clause 4.5.23 Linked Entity retrieval"
 workspace = true
 
 [dependencies]
+andromeda-fan-out.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-model.workspace = true
 andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-representation.workspace = true
 derive_more = { version = "2.1.1", features = ["display", "from", "is_variant"] }
 enumset = "1.1.15"
+futures = "0.3.34"
 indexmap = "2.14.2"
 iri-rs = "4.1.1"
 thiserror = "2.0.21"
@@ -28,4 +30,4 @@ typed-builder = "0.23.2"
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.54.1", features = ["macros", "rt", "test-util", "time"] }

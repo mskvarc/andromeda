@@ -23,8 +23,9 @@ pub enum BrokerRole {
     /// Broker E of the multi-broker stacks; on the multi stack it runs temporal Linked Entity retrieval and reads `q`
     /// target languages as extended ranges.
     E,
-    /// Broker F of the multi stack, reading `q` target languages as extended ranges and gathering at most 5 distinct
-    /// entities and 15 source rows for one forwarded query.
+    /// Broker F of the multi stack, reading `q` target languages as extended ranges, gathering at most 5 distinct
+    /// entities and 15 source rows for one forwarded query, and keeping at most two forwarded requests of one operation
+    /// in flight.
     F,
     /// The andromeda stack broker in conformance mode.
     Conformance,

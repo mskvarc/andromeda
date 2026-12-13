@@ -1,5 +1,9 @@
 //! The tests of `distributed/retrieve`.
 
+mod a_fed_ret_7416;
+mod a_fed_ret_7417;
+mod a_fed_ret_7418;
+mod a_fed_ret_7419;
 mod n_fed_ret_6000;
 mod n_fed_ret_7400;
 mod n_fed_ret_7401;
