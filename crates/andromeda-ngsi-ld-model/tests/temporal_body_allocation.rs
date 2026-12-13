@@ -23,6 +23,49 @@ const INSTANCES: usize = 1_000;
 /// none for any JSON node of the text it was read from.
 const TEMPORAL_BODY_ALLOCATIONS: [u64; 2] = [21_045, 42_048];
 
+/// Allocations decoding the body of 1,000 and of 2,000 `[value, instant]`
+/// pairs an attribute, written in the simplified temporal representation: a
+/// fixed number for each pair, its instance's typed members, and none for any
+/// text of the instance it stands for.
+const SIMPLIFIED_BODY_ALLOCATIONS: [u64; 2] = [21_079, 42_085];
+
+/// The allocations of decoding a second time the body `text`, which holds
+/// `ATTRIBUTES` attributes of `instances` instances each.
+///
+/// # Errors
+///
+/// Returns the refusal of a body that does not decode.
+fn decoding_count(text: &str, instances: usize) -> Result<u64, sonic_rs::Error> {
+    let decode = || WrittenTemporalEntity::from_request_text(text.as_bytes(), ContextReading::keyword_spellings());
+    drop(decode()?);
+    let mut decoded = None;
+    let measured = allocation_counter::measure(|| decoded = Some(decode()));
+    let read = decoded.transpose()?.map_or(0, |entity| entity.attrs.values().map(Vec::len).sum::<usize>());
+    assert_eq!(read, ATTRIBUTES * instances);
+    Ok(measured.count_total)
+}
+
+#[test]
+fn a_simplified_temporal_body_is_decoded_without_instance_text() {
+    let body = |instances: usize| {
+        let mut text = String::from(r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle""#);
+        for attribute in 0..ATTRIBUTES {
+            write!(text, r#","attribute{attribute}":{{"type":"Property","values":["#).expect("a string is written");
+            for instance in 0..instances {
+                if instance > 0 {
+                    text.push(',');
+                }
+                write!(text, r#"[{instance},"2024-01-01T00:00:00Z"]"#).expect("a string is written");
+            }
+            text.push_str("]}");
+        }
+        text.push('}');
+        text
+    };
+    let counted = |instances: usize| decoding_count(&body(instances), instances).expect("the body decodes");
+    assert_eq!([INSTANCES, 2 * INSTANCES].map(counted), SIMPLIFIED_BODY_ALLOCATIONS);
+}
+
 #[test]
 fn a_temporal_body_is_decoded_without_a_tree() {
     // The text of a creation with `ATTRIBUTES` attributes of `instances`
@@ -46,15 +89,6 @@ fn a_temporal_body_is_decoded_without_a_tree() {
         text.push('}');
         text
     };
-    let counted = |instances: usize| {
-        let text = body(instances);
-        let decode = || WrittenTemporalEntity::from_request_text(text.as_bytes(), ContextReading::keyword_spellings()).expect("the body decodes");
-        drop(decode());
-        let mut decoded = None;
-        let measured = allocation_counter::measure(|| decoded = Some(decode()));
-        let read = decoded.expect("the decode ran").attrs.values().map(Vec::len).sum::<usize>();
-        assert_eq!(read, ATTRIBUTES * instances);
-        measured.count_total
-    };
+    let counted = |instances: usize| decoding_count(&body(instances), instances).expect("the body decodes");
     assert_eq!([INSTANCES, 2 * INSTANCES].map(counted), TEMPORAL_BODY_ALLOCATIONS);
 }
