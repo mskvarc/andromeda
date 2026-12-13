@@ -1,20 +1,22 @@
-//! The JSON spelling a [`JsonNumber`] is written with.
+//! The JSON spelling a [`JsonNumber`] is written with, and the rendering it
+//! displays as.
 //!
-//! A number is written as its canonical rendering, an exponent marker
-//! lowercase and its sign always spelled (`1E-7` is `1e-7`, `1E+400` and
-//! `1E400` are `1e+400`), so every written exponent reads alike. The
-//! arbitrary-precision decimal renders through text of its own: its digits as
-//! a string, then the rendering as another. A number whose digits fit a
-//! machine word and whose rendering carries no exponent, which covers the
-//! numbers of real-world Property values, is spelled the same way in a buffer
-//! on the stack instead, so writing it allocates nothing.
+//! A number displays as the arbitrary-precision decimal's formatter renders
+//! it, and is written as that rendering with an exponent marker lowercase and
+//! its sign always spelled (`1E-7` is `1e-7`, `1E+400` and `1E400` are
+//! `1e+400`), so every written exponent reads alike. The decimal renders
+//! through text of its own: its digits as a string, then the rendering as
+//! another. A number whose digits fit a machine word and whose rendering
+//! carries no exponent, which covers the numbers of real-world Property
+//! values, is rendered the same way in a buffer on the stack instead, so
+//! displaying or writing it allocates nothing.
 
 use crate::{
     JsonNumber,
     number_token::{PLAIN_LEADING_ZEROS, PLAIN_TRAILING_ZEROS},
 };
 use bigdecimal::{BigDecimal, ToPrimitive, Zero, num_bigint::Sign};
-use std::{borrow::Cow, str};
+use std::{borrow::Cow, fmt, str};
 
 /// The most decimal digits a `u64` has.
 const WORD_DIGITS: usize = 20;
@@ -43,6 +45,23 @@ impl JsonNumber {
         match plain.as_ref().and_then(PlainSpelling::text) {
             Some(text) => write(text),
             None => write(&written_exponent(&self.to_string())),
+        }
+    }
+}
+
+// Hand-written: a plain rendering is written from the stack and any other
+// is left to the decimal's formatter, which no derive expresses. Both go
+// through the formatter's integral padding, as the decimal's own rendering
+// does, and a precision is left to the decimal, which rounds to it.
+impl fmt::Display for JsonNumber {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let plain = formatter.precision().is_none().then(|| PlainSpelling::of(self.decimal())).flatten();
+        match plain.as_ref().and_then(PlainSpelling::text) {
+            Some(text) => match text.strip_prefix('-') {
+                Some(digits) => formatter.pad_integral(false, "", digits),
+                None => formatter.pad_integral(true, "", text),
+            },
+            None => fmt::Display::fmt(self.decimal(), formatter),
         }
     }
 }
@@ -179,7 +198,7 @@ mod tests {
     /// The spelling the decimal's own formatter gives `number`, with its
     /// exponent written as JSON writes it.
     fn rendered(number: &JsonNumber) -> String {
-        written_exponent(&number.to_string()).into_owned()
+        written_exponent(&number.decimal().to_string()).into_owned()
     }
 
     /// Every decimal of a word's digits, at every scale around the plain
@@ -243,6 +262,49 @@ mod tests {
             pretty_assertions::assert_eq!(number.with_written_spelling(str::to_owned), written, "{token}");
         }
         assert!(PlainSpelling::of(JsonNumber::from_str("18446744073709551616").expect("a number").decimal()).is_none());
+    }
+
+    /// A number displays as its decimal does under every formatter flag:
+    /// width, fill and alignment, a forced sign, zero padding and a precision.
+    #[test]
+    fn a_number_displays_as_its_decimal_under_every_flag() {
+        for token in [
+            "0",
+            "7",
+            "-7",
+            "21.5",
+            "-0.05",
+            "100",
+            "1200.25",
+            "18446744073709551615",
+            "1e-7",
+            "-15E+299",
+            "0.000001",
+        ] {
+            let number = JsonNumber::from_str(token).expect("a number");
+            let decimal = number.decimal();
+            let shown = [
+                format!("{number}"),
+                format!("{number:>12}"),
+                format!("{number:*<12}"),
+                format!("{number:^11}"),
+                format!("{number:+}"),
+                format!("{number:08}"),
+                format!("{number:.2}"),
+                format!("{number:+010.1}"),
+            ];
+            let expected = [
+                format!("{decimal}"),
+                format!("{decimal:>12}"),
+                format!("{decimal:*<12}"),
+                format!("{decimal:^11}"),
+                format!("{decimal:+}"),
+                format!("{decimal:08}"),
+                format!("{decimal:.2}"),
+                format!("{decimal:+010.1}"),
+            ];
+            pretty_assertions::assert_eq!(shown, expected, "{token}");
+        }
     }
 
     #[test]

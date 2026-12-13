@@ -103,9 +103,10 @@ fn reading_a_nested_json_literal_value_by_value_makes_the_pinned_allocations() {
 const CANONICAL_NUMBER_ALLOCATIONS: [u64; 2] = [3, 3];
 
 /// Allocations admitting the same literals with every number in another
-/// spelling than its canonical one: two a number, which is written again from
-/// its value.
-const REWRITTEN_NUMBER_ALLOCATIONS: [u64; 2] = [1_770, 3_770];
+/// spelling than its canonical one: the literal's fixed cost and the text it
+/// is written into once it differs from the text read, the same for either
+/// count, each number written again from its value on the stack.
+const REWRITTEN_NUMBER_ALLOCATIONS: [u64; 2] = [4, 4];
 
 /// The text of a literal nesting four levels deep (an object of an array of an
 /// object of an array) that holds `count` numbers, each spelled by `spell`
@@ -244,9 +245,9 @@ fn counting_the_levels_of_a_nested_json_literal_makes_the_pinned_allocations() {
 
 /// Allocations of the literal of one value read in place, for a whole
 /// number, a number with a fraction, a number in another spelling than its
-/// canonical one and a string: the shared text the literal holds, and for the
-/// number written again its canonical text and the decimal's rendering.
-const SCALAR_LITERAL_ALLOCATIONS: [u64; 4] = [1, 1, 3, 1];
+/// canonical one and a string: the text the literal holds alone, a number
+/// written again from its value spelled on the stack first.
+const SCALAR_LITERAL_ALLOCATIONS: [u64; 4] = [1, 1, 1, 1];
 
 #[test]
 fn a_scalar_literal_makes_the_pinned_allocations() {
