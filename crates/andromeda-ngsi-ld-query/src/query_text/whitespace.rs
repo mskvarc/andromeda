@@ -1,6 +1,7 @@
 //! The sets of characters a query language reads as whitespace.
 
 use crate::query_text::grammar_fault::GrammarFault;
+use andromeda_ngsi_ld_number::json_value::json_whitespace::is_json_whitespace;
 use winnow::{Parser, stream::LocatingSlice, token::take_while};
 
 /// A set of characters a query language reads as whitespace, named after its members.
@@ -19,7 +20,7 @@ impl Whitespace {
     pub(crate) const fn contains(self, character: char) -> bool {
         match self {
             Whitespace::Unicode => character.is_whitespace(),
-            Whitespace::Json => matches!(character, ' ' | '\t' | '\n' | '\r'),
+            Whitespace::Json => is_json_whitespace(character),
             Whitespace::Ascii => character.is_ascii_whitespace(),
         }
     }

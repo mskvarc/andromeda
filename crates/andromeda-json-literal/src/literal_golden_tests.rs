@@ -255,3 +255,66 @@ fn golden_json_literal_repeats_across_nested_and_neighbouring_objects_of_many_me
         ]
     );
 }
+
+/// Every way a text fails admission, with the refusal it gets: a text that is
+/// no JSON is refused for its syntax wherever a repeated name, a number out of
+/// range or a nesting too deep stands before the fault.
+#[test]
+fn golden_json_literal_refusals() {
+    let deep = |tail: &str| format!("{}1{}{tail}", "[".repeat(200), "]".repeat(200));
+    let cases = [
+        String::new(),
+        String::from("  "),
+        String::from("1 2"),
+        String::from(r#"{"a":1,}"#),
+        String::from("[1,]"),
+        String::from(r#"{"a":[1,2}"#),
+        String::from(r#"{"a":1,"a":2}"#),
+        String::from(r#"{"a":1,"a":2,"#),
+        String::from(r#"{"a":1,"a":2} x"#),
+        String::from("[1e-16384]"),
+        String::from("[1e-16384,x]"),
+        deep(""),
+        deep(" x"),
+        String::from(r#"  "\ud800"  "#),
+        String::from("\"a\tb\""),
+        String::from("\u{a0}1"),
+        String::from(r#"{"a" 1}"#),
+        String::from(r#"[{"b":[1,{"c":1,"c":2}]},"#),
+    ];
+    let refused = cases.map(|text| JsonLiteral::admit(&text).err().map(|refusal| refusal.to_string()));
+    let syntax = |fault: &str| Some(format!("the text is not one well-formed JSON value: {fault}"));
+    let named_twice = |path: &str| {
+        Some(format!(
+            "the member at {path} is named twice in its object, and IETF RFC 8259 gives a repeated member name no meaning"
+        ))
+    };
+    assert_eq!(
+        refused,
+        [
+            syntax("EOF while parsing at line 1 column 1"),
+            syntax("EOF while parsing at line 1 column 2"),
+            syntax("JSON has non-whitespace trailing characters after the value at line 1 column 3"),
+            syntax("expected this character to be '\"' or '}' at line 1 column 8"),
+            syntax("invalid JSON value at line 1 column 4"),
+            syntax("expected this character to be either a ',' or a ']' while parsing at line 1 column 9"),
+            named_twice("/a"),
+            syntax("EOF while parsing at line 1 column 13"),
+            syntax("JSON has non-whitespace trailing characters after the value at line 1 column 15"),
+            Some(String::from(
+                "the JSON number at /0 is refused: the number needs more than 16383 digits after the decimal point; Andromeda stores numbers of at most 131072 digits before and 16383 digits after it"
+            )),
+            syntax("invalid JSON value at line 1 column 11"),
+            Some(format!(
+                "the value at {} nests deeper than the 127 levels a JSON text may have",
+                "/0".repeat(127)
+            )),
+            syntax("JSON has non-whitespace trailing characters after the value at line 1 column 403"),
+            syntax("invalid surrogate Unicode code point at line 1 column 7"),
+            syntax("control character found while parsing a string at line 1 column 3"),
+            syntax("invalid JSON value at line 1 column 1"),
+            syntax("expected this character to be a ':' while parsing at line 1 column 6"),
+            syntax("EOF while parsing at line 1 column 25"),
+        ]
+    );
+}

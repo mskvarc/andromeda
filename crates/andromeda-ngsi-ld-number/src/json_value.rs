@@ -5,6 +5,7 @@ pub mod json_error_text;
 pub mod json_pointer;
 pub mod json_text;
 pub mod json_tokens;
+pub mod json_whitespace;
 pub mod open_member_names;
 pub mod reader_tokens;
 pub mod text_admission;

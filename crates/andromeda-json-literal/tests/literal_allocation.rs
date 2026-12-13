@@ -25,7 +25,7 @@ const VALUES: usize = 1_000;
 
 /// Allocations admitting the literal of 1,000 and of 2,000 values from its
 /// text.
-const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [10, 11];
+const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [9, 10];
 
 /// Allocations reading the literal of 1,000 and of 2,000 values through
 /// the JSON reader and admission together.
@@ -61,7 +61,7 @@ fn transcribing_a_nested_json_literal_makes_the_pinned_allocations() {
 /// Allocations reading the literal of 1,000 and of 2,000 values through
 /// serde's buffer for a flattened struct, which delivers it value by value,
 /// buffer, transcription and admission together.
-const LITERAL_DELIVERED_ALLOCATIONS: [u64; 2] = [709, 1_392];
+const LITERAL_DELIVERED_ALLOCATIONS: [u64; 2] = [708, 1_391];
 
 #[test]
 fn reading_a_nested_json_literal_value_by_value_makes_the_pinned_allocations() {
@@ -81,12 +81,12 @@ fn reading_a_nested_json_literal_value_by_value_makes_the_pinned_allocations() {
 /// Allocations admitting a literal of 1,000 and of 2,000 numbers nesting four
 /// levels deep, every number in its canonical spelling: the literal's fixed
 /// cost alone, the same for either count.
-const CANONICAL_NUMBER_ALLOCATIONS: [u64; 2] = [4, 4];
+const CANONICAL_NUMBER_ALLOCATIONS: [u64; 2] = [3, 3];
 
 /// Allocations admitting the same literals with every number in another
 /// spelling than its canonical one: two a number, which is written again from
 /// its value.
-const REWRITTEN_NUMBER_ALLOCATIONS: [u64; 2] = [1_771, 3_771];
+const REWRITTEN_NUMBER_ALLOCATIONS: [u64; 2] = [1_770, 3_770];
 
 /// The text of a literal nesting four levels deep (an object of an array of an
 /// object of an array) that holds `count` numbers, each spelled by `spell`
@@ -125,7 +125,7 @@ fn a_number_already_in_its_canonical_spelling_costs_no_allocation() {
 /// Allocations admitting a literal of 1,000 and of 2,000 member names, four
 /// to an object, each naming a number in its canonical spelling: the
 /// literal's fixed cost alone, the same for either count.
-const MEMBER_NAME_ALLOCATIONS: [u64; 2] = [4, 4];
+const MEMBER_NAME_ALLOCATIONS: [u64; 2] = [3, 3];
 
 /// The text of an array of objects holding `count` member names, four to an
 /// object, every value a number in its canonical spelling.
@@ -150,7 +150,7 @@ fn a_member_name_costs_no_allocation() {
 /// object of more than eight members is checked for a repeated name through
 /// a hashed set its neighbours reuse once it is cleared, so the count is the
 /// same for either size.
-const MANY_MEMBER_NAME_ALLOCATIONS: [u64; 2] = [6, 6];
+const MANY_MEMBER_NAME_ALLOCATIONS: [u64; 2] = [5, 5];
 
 /// The text of an array of objects holding `count` member names, twelve to
 /// an object, every value a number in its canonical spelling.
