@@ -18,6 +18,9 @@
 use crate::{
     LITERAL_CAPTURE,
     admission::{StringSpelling, canonical_text},
+    canonical_sink::CanonicalSink,
+    canonical_writer::push_shortest,
+    json_text::quoting,
     piece::JsonPiece,
     raw_json::RawJson,
 };
@@ -25,8 +28,8 @@ use andromeda_ngsi_ld_number::{
     JsonNumberError,
     json_value::{JSON_NESTING_LIMIT, reader_tokens::deserialize_raw_value},
 };
-use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
-use std::fmt;
+use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Unexpected, Visitor};
+use std::{fmt, str};
 use thiserror::Error;
 
 /// A value nesting deeper than any JSON text the broker admits.
@@ -88,12 +91,18 @@ struct AsWritten<'w> {
     transcriber: Transcriber<'w>,
 }
 
+/// Writes the member name a deserializer delivers as a JSON string, read as
+/// a `String` would be.
+struct MemberName<'w> {
+    /// The text written so far.
+    written: &'w mut String,
+}
+
 impl Transcriber<'_> {
-    /// Write `text` as a JSON string.
-    fn string<E: Error>(&mut self, text: &str) -> Result<(), E> {
-        let quoted = sonic_rs::to_string(text).map_err(E::custom)?;
-        self.written.push_str(&quoted);
-        Ok(())
+    /// Write the number `number` displays as.
+    fn number<E: Error>(self, number: impl fmt::Display) -> Result<Reached, E> {
+        self.written.push_display(number).map_err(E::custom)?;
+        Ok(Reached::Delivered)
     }
 
     /// The transcriber for a value one level deeper.
@@ -155,36 +164,31 @@ impl<'de> Visitor<'de> for Transcriber<'_> {
     }
 
     fn visit_i64<E: Error>(self, number: i64) -> Result<Reached, E> {
-        self.written.push_str(&number.to_string());
-        Ok(Reached::Delivered)
+        self.number(number)
     }
 
     fn visit_u64<E: Error>(self, number: u64) -> Result<Reached, E> {
-        self.written.push_str(&number.to_string());
-        Ok(Reached::Delivered)
+        self.number(number)
     }
 
     fn visit_i128<E: Error>(self, number: i128) -> Result<Reached, E> {
-        self.written.push_str(&number.to_string());
-        Ok(Reached::Delivered)
+        self.number(number)
     }
 
     fn visit_u128<E: Error>(self, number: u128) -> Result<Reached, E> {
-        self.written.push_str(&number.to_string());
-        Ok(Reached::Delivered)
+        self.number(number)
     }
 
     fn visit_f64<E: Error>(self, number: f64) -> Result<Reached, E> {
         if !number.is_finite() {
             return Err(E::custom(JsonNumberError::NotFinite { value: number }));
         }
-        let written = sonic_rs::to_string(&number).map_err(E::custom)?;
-        self.written.push_str(&written);
+        push_shortest(self.written, number);
         Ok(Reached::Delivered)
     }
 
-    fn visit_str<E: Error>(mut self, text: &str) -> Result<Reached, E> {
-        self.string(text)?;
+    fn visit_str<E: Error>(self, text: &str) -> Result<Reached, E> {
+        self.written.push_display(quoting(text)).map_err(E::custom)?;
         Ok(Reached::Delivered)
     }
 
@@ -231,26 +235,53 @@ impl<'de> Visitor<'de> for Transcriber<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<Reached, A::Error> {
-        let Some(first_name) = map.next_key::<String>()? else {
-            self.written.push_str("{}");
+        self.written.push('{');
+        if map.next_key_seed(MemberName { written: self.written })?.is_none() {
+            self.written.push('}');
             return Ok(Reached::Delivered);
-        };
-        let mut nested = self.nested()?;
-        nested.written.push('{');
-        let mut name = Some(first_name);
-        while let Some(current) = name {
-            nested.string(&current)?;
+        }
+        let nested = self.nested()?;
+        loop {
             nested.written.push(':');
             map.next_value_seed(Transcriber {
                 written: nested.written,
                 depth: nested.depth,
             })?;
-            name = map.next_key::<String>()?;
-            if name.is_some() {
-                nested.written.push(',');
+            // The separator is written before the next member is known to
+            // exist, and taken back when the object turns out to have ended.
+            let mark = nested.written.len();
+            nested.written.push(',');
+            if map.next_key_seed(MemberName { written: nested.written })?.is_none() {
+                nested.written.truncate(mark);
+                break;
             }
         }
         nested.written.push('}');
         Ok(Reached::Delivered)
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for MemberName<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_string(self)
+    }
+}
+
+impl Visitor<'_> for MemberName<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string")
+    }
+
+    fn visit_str<E: Error>(self, name: &str) -> Result<(), E> {
+        self.written.push_display(quoting(name)).map_err(E::custom)
+    }
+
+    fn visit_bytes<E: Error>(self, name: &[u8]) -> Result<(), E> {
+        let text = str::from_utf8(name).map_err(|_| E::invalid_value(Unexpected::Bytes(name), &self))?;
+        self.visit_str(text)
     }
 }

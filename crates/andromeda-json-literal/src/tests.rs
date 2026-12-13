@@ -1,6 +1,7 @@
 use crate::{
     JsonLiteral,
     admission::JsonLiteralError,
+    literal_fixture::{Flattened, JsonMember},
     piece::{JsonKind, JsonPiece},
 };
 use andromeda_ngsi_ld_number::json_value::{JSON_NESTING_LIMIT, json_pointer::JsonPointerSegment};
@@ -276,29 +277,26 @@ fn a_literal_round_trips_through_serde_as_its_text() {
 /// same literal for every number a double or a 64-bit integer holds.
 #[test]
 fn a_literal_is_read_from_any_deserializer() {
-    /// A literal among members.
-    #[derive(serde::Deserialize)]
-    struct Inner {
-        /// The literal.
-        json: JsonLiteral,
-    }
-    /// Members flattened into an outer object.
-    #[derive(serde::Deserialize)]
-    struct Outer {
-        /// The flattened members.
-        #[serde(flatten)]
-        inner: Inner,
-    }
     let exact = r#"{"json": {"n": 0.100000000000000005, "big": 123456789012345678901234567890, "huge": 1e400}}"#;
     pretty_assertions::assert_eq!(
-        sonic_rs::from_str::<Inner>(exact).expect("a literal").json.text(),
+        sonic_rs::from_str::<JsonMember<JsonLiteral>>(exact).expect("a literal").json.text(),
         r#"{"n":0.100000000000000005,"big":123456789012345678901234567890,"huge":1e+400}"#
     );
     let text = r#"{"json": {"n": 0.5, "big": -9223372036854775808, "a": [true, null, "x"], "e": {}}}"#;
     let expected = r#"{"n":0.5,"big":-9223372036854775808,"a":[true,null,"x"],"e":{}}"#;
-    pretty_assertions::assert_eq!(sonic_rs::from_str::<Outer>(text).expect("a flattened literal").inner.json.text(), expected);
+    pretty_assertions::assert_eq!(
+        sonic_rs::from_str::<Flattened<JsonLiteral>>(text)
+            .expect("a flattened literal")
+            .inner
+            .json
+            .text(),
+        expected
+    );
     let tree: sonic_rs::Value = sonic_rs::from_str(text).expect("a tree");
-    pretty_assertions::assert_eq!(sonic_rs::from_value::<Inner>(&tree).expect("a literal from a tree").json, literal(expected));
+    pretty_assertions::assert_eq!(
+        sonic_rs::from_value::<JsonMember<JsonLiteral>>(&tree).expect("a literal from a tree").json,
+        literal(expected)
+    );
 }
 
 /// A literal is written as its text, verbatim, and read back from that text as
