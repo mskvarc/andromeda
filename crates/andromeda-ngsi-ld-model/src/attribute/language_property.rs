@@ -15,7 +15,7 @@ use serde::{
     de::{DeserializeSeed, Error as DeserializeError, Expected, IgnoredAny, MapAccess, Visitor},
 };
 use serde_with::skip_serializing_none;
-use std::fmt;
+use std::{borrow::Cow, fmt};
 use thiserror::Error;
 
 /// Key in an NGSI-LD language map: either a BCP 47 tag or `@none`.
@@ -27,33 +27,67 @@ pub enum LanguageMapKey {
     Tag(LangTagBuf),
 }
 
+impl LanguageMapKey {
+    /// The key as a language map writes it: `@none`, or the tag as written.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            LanguageMapKey::None => keyword::NONE,
+            LanguageMapKey::Tag(tag) => tag.as_str(),
+        }
+    }
+
+    /// The key `text` names: `@none`, told before any text is copied, or the
+    /// language tag it is.
+    fn of_text<E: DeserializeError>(text: Cow<'_, str>) -> Result<LanguageMapKey, E> {
+        if text == keyword::NONE {
+            return Ok(LanguageMapKey::None);
+        }
+        LangTagBuf::new(text.into_owned())
+            .map(LanguageMapKey::Tag)
+            .map_err(|error| E::custom(InvalidLanguageMapKey(error)))
+    }
+}
+
 impl fmt::Display for LanguageMapKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LanguageMapKey::None => f.write_str(keyword::NONE),
-            LanguageMapKey::Tag(tag) => write!(f, "{tag}"),
-        }
+        f.write_str(self.as_str())
     }
 }
 
 // Hand-written on both halves: the key is either the JSON-LD keyword `@none`
 // or a BCP 47 tag, and no derive can express that split over a foreign
-// `LangTagBuf` whose validation has to run on the way in.
+// `LangTagBuf` whose validation has to run on the way in. The key is written
+// as the text it holds, and read from a borrowed string without a copy when
+// it is `@none`.
 impl Serialize for LanguageMapKey {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_string())
+        serializer.serialize_str(self.as_str())
     }
 }
 
 impl<'de> Deserialize<'de> for LanguageMapKey {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<LanguageMapKey, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        if raw == keyword::NONE {
-            return Ok(LanguageMapKey::None);
-        }
-        LangTagBuf::new(raw)
-            .map(LanguageMapKey::Tag)
-            .map_err(|error| DeserializeError::custom(InvalidLanguageMapKey(error)))
+        deserializer.deserialize_string(LanguageMapKeyVisitor)
+    }
+}
+
+/// Reads one language map key from the string it is, borrowed or owned.
+struct LanguageMapKeyVisitor;
+
+impl Visitor<'_> for LanguageMapKeyVisitor {
+    type Value = LanguageMapKey;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string")
+    }
+
+    fn visit_str<E: DeserializeError>(self, text: &str) -> Result<LanguageMapKey, E> {
+        LanguageMapKey::of_text(Cow::Borrowed(text))
+    }
+
+    fn visit_string<E: DeserializeError>(self, text: String) -> Result<LanguageMapKey, E> {
+        LanguageMapKey::of_text(Cow::Owned(text))
     }
 }
 
@@ -230,6 +264,7 @@ mod tests {
         language_property::{LanguageMap, LanguageMapKey, LanguageMapValue},
     };
     use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
+    use sonic_rs::error::Category;
 
     #[test]
     fn a_language_map_counts_one_string_per_expanded_entry_over_every_tag() {
@@ -267,6 +302,19 @@ mod tests {
             map.get(&LanguageMapKey::None),
             Some(&LanguageMapValue::Multiple(vec!["a".to_owned(), "b".to_owned()]))
         );
+    }
+
+    #[test]
+    fn a_language_map_is_written_with_each_key_as_it_was_read() {
+        let written = r#"{"en":"a","@none":["b","c"],"sr-Latn-RS":"d","EN-gb":"e"}"#;
+        let map: LanguageMap = sonic_rs::from_str(written).expect("a language map");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&map).expect("the map writes"), written);
+    }
+
+    #[test]
+    fn a_key_naming_no_language_tag_is_refused_where_it_stands() {
+        let refused = sonic_rs::from_str::<LanguageMap>(r#"{"en":"a","no tag":"b"}"#).expect_err("the key is refused");
+        pretty_assertions::assert_eq!((refused.classify(), refused.line(), refused.column()), (Category::TypeUnmatched, 1, 19));
     }
 
     #[test]
