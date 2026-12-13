@@ -2,7 +2,7 @@ use crate::{
     JsonLiteral,
     admission::JsonLiteralError,
     json_text::quoted,
-    literal_fixture::{Flattened, JsonMember},
+    literal_fixture::{Flattened, JsonMember, nested_json},
     piece::{JsonKind, JsonPiece},
 };
 use andromeda_ngsi_ld_number::json_value::{JSON_NESTING_LIMIT, json_pointer::JsonPointerSegment};
@@ -157,6 +157,27 @@ fn levels_count_the_containers_of_the_deepest_branch() {
     pretty_assertions::assert_eq!(literal("1").piece().levels(), 0);
     pretty_assertions::assert_eq!(literal("[]").piece().levels(), 1);
     pretty_assertions::assert_eq!(literal(r#"{"a":[1,{"b":[]}],"c":2}"#).piece().levels(), 4);
+}
+
+#[test]
+fn golden_levels_of_literals_of_every_shape() {
+    let nested = nested_json(100).expect("the literal is written");
+    let deepest = format!("{}1{}", "[".repeat(JSON_NESTING_LIMIT), "]".repeat(JSON_NESTING_LIMIT));
+    pretty_assertions::assert_eq!(
+        [
+            "1",
+            r#""s""#,
+            "[]",
+            "{}",
+            "[[],[[]]]",
+            r#"{"a\n":{"b":[{"c":{}}]}}"#,
+            r#"[1,{"a":[[2]]},3]"#,
+            nested.as_str(),
+            deepest.as_str(),
+        ]
+        .map(|text| literal(text).piece().levels()),
+        [0, 0, 1, 1, 3, 5, 4, 4, JSON_NESTING_LIMIT]
+    );
 }
 
 /// Each kind reads as itself and as nothing else.

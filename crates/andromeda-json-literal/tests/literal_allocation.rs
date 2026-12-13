@@ -145,6 +145,24 @@ fn a_member_name_costs_no_allocation() {
     );
 }
 
+/// Allocations counting how many containers deep the literal of 1,000 and of
+/// 2,000 values nests: the token reader's room for unescaping a string,
+/// grown to the longest one written with an escape, the same for either
+/// count.
+const LITERAL_LEVELS_ALLOCATIONS: [u64; 2] = [3, 3];
+
+#[test]
+fn counting_the_levels_of_a_nested_json_literal_makes_the_pinned_allocations() {
+    let counted = |values: usize| {
+        let literal = JsonLiteral::admit(&nested_json(values).expect("the literal is written")).expect("the literal is admitted");
+        let mut levels = literal.piece().levels();
+        let measured = allocation_counter::measure(|| levels = literal.piece().levels());
+        assert_eq!(levels, 4);
+        measured.count_total
+    };
+    assert_eq!([counted(VALUES), counted(2 * VALUES)], LITERAL_LEVELS_ALLOCATIONS);
+}
+
 /// Allocations of the literal of one value read in place, for a whole
 /// number, a number with a fraction, a number in another spelling than its
 /// canonical one and a string: the shared text the literal holds, and for the
