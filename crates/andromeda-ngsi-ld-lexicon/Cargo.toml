@@ -22,6 +22,7 @@ cefact-units = "1.0.0"
 chrono = "0.4.45"
 compact_str = { version = "0.10.0", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "deref", "display", "from", "from_str", "into"] }
+heapless = "0.9.4"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 iso8601-duration = "0.2.0"
 rdfx = "0.25.0"

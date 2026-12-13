@@ -16,7 +16,11 @@ use crate::{
     number_token::{PLAIN_LEADING_ZEROS, PLAIN_TRAILING_ZEROS},
 };
 use bigdecimal::{BigDecimal, ToPrimitive, Zero, num_bigint::Sign};
-use std::{borrow::Cow, fmt, str};
+use std::{
+    borrow::Cow,
+    fmt::{self, Display},
+    str,
+};
 
 /// The most decimal digits a `u64` has.
 const WORD_DIGITS: usize = 20;
@@ -42,7 +46,7 @@ impl JsonNumber {
     /// spelled.
     pub fn with_written_spelling<R>(&self, write: impl FnOnce(&str) -> R) -> R {
         let plain = PlainSpelling::of(self.decimal());
-        match plain.as_ref().and_then(PlainSpelling::text) {
+        match plain.as_ref().map(PlainSpelling::text) {
             Some(text) => write(text),
             None => write(&written_exponent(&self.to_string())),
         }
@@ -53,15 +57,15 @@ impl JsonNumber {
 // is left to the decimal's formatter, which no derive expresses. Both go
 // through the formatter's integral padding, as the decimal's own rendering
 // does, and a precision is left to the decimal, which rounds to it.
-impl fmt::Display for JsonNumber {
+impl Display for JsonNumber {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let plain = formatter.precision().is_none().then(|| PlainSpelling::of(self.decimal())).flatten();
-        match plain.as_ref().and_then(PlainSpelling::text) {
+        match plain.as_ref().map(PlainSpelling::text) {
             Some(text) => match text.strip_prefix('-') {
                 Some(digits) => formatter.pad_integral(false, "", digits),
                 None => formatter.pad_integral(true, "", text),
             },
-            None => fmt::Display::fmt(self.decimal(), formatter),
+            None => Display::fmt(self.decimal(), formatter),
         }
     }
 }
@@ -79,12 +83,7 @@ fn written_exponent(rendered: &str) -> Cow<'_, str> {
 }
 
 /// The rendering of a decimal with no exponent, written on the stack.
-struct PlainSpelling {
-    /// The bytes written, from the first.
-    bytes: [u8; PLAIN_SPELLING_BYTES],
-    /// How many bytes are written.
-    len: usize,
-}
+struct PlainSpelling(heapless::String<PLAIN_SPELLING_BYTES>);
 
 impl PlainSpelling {
     /// The rendering of `decimal`, when its digits fit a `u64` and the
@@ -97,16 +96,13 @@ impl PlainSpelling {
     fn of(decimal: &BigDecimal) -> Option<PlainSpelling> {
         let (int_val, scale) = decimal.as_bigint_and_scale();
         let digits = WordDigits::of(int_val.magnitude().to_u64()?);
-        let mut spelling = PlainSpelling {
-            bytes: [0; PLAIN_SPELLING_BYTES],
-            len: 0,
-        };
+        let mut spelling = PlainSpelling(heapless::String::new());
         if int_val.is_zero() {
-            spelling.push(b"0")?;
+            spelling.push("0")?;
             return Some(spelling);
         }
         if int_val.sign() == Sign::Minus {
-            spelling.push(b"-")?;
+            spelling.push("-")?;
         }
         let written = digits.written();
         if scale <= 0 {
@@ -117,39 +113,32 @@ impl PlainSpelling {
         }
         let fraction = usize::try_from(scale).ok()?;
         if let Some(integer) = written.len().checked_sub(fraction).filter(|integer| *integer > 0) {
-            let (whole, part) = written.split_at(integer);
+            let (whole, part) = written.split_at_checked(integer)?;
             spelling.push(whole)?;
-            spelling.push(b".")?;
+            spelling.push(".")?;
             spelling.push(part)?;
         } else {
             let zeros = fraction.checked_sub(written.len()).filter(|zeros| *zeros <= PLAIN_LEADING_ZEROS)?;
-            spelling.push(b"0.")?;
+            spelling.push("0.")?;
             spelling.push_zeros(zeros)?;
             spelling.push(written)?;
         }
         Some(spelling)
     }
 
-    /// Write `bytes` next; `None` when the buffer has no room for them.
-    fn push(&mut self, bytes: &[u8]) -> Option<()> {
-        let room = self.bytes.get_mut(self.len..self.len.checked_add(bytes.len())?)?;
-        room.copy_from_slice(bytes);
-        self.len += bytes.len();
-        Some(())
+    /// Write `text` next; `None` when the buffer has no room for it.
+    fn push(&mut self, text: &str) -> Option<()> {
+        self.0.push_str(text).ok()
     }
 
     /// Write `count` zeros next; `None` when the buffer has no room for them.
     fn push_zeros(&mut self, count: usize) -> Option<()> {
-        let room = self.bytes.get_mut(self.len..self.len.checked_add(count)?)?;
-        room.fill(b'0');
-        self.len += count;
-        Some(())
+        (0..count).try_for_each(|_| self.0.push('0').ok())
     }
 
-    /// The text written; `None` would mean it is no UTF-8, which ASCII digits
-    /// always are.
-    fn text(&self) -> Option<&str> {
-        self.bytes.get(..self.len).and_then(|written| str::from_utf8(written).ok())
+    /// The text written.
+    fn text(&self) -> &str {
+        &self.0
     }
 }
 
@@ -180,9 +169,9 @@ impl WordDigits {
         }
     }
 
-    /// The digits written.
-    fn written(&self) -> &[u8] {
-        self.bytes.get(self.start..).unwrap_or_default()
+    /// The digits written, which are ASCII.
+    fn written(&self) -> &str {
+        self.bytes.get(self.start..).and_then(|digits| str::from_utf8(digits).ok()).unwrap_or_default()
     }
 }
 
@@ -233,7 +222,7 @@ mod tests {
                 for signed in [BigInt::from(mantissa), -BigInt::from(mantissa)] {
                     let number = JsonNumber(BigDecimal::new(signed, scale));
                     let plain = PlainSpelling::of(number.decimal());
-                    if let Some(text) = plain.as_ref().and_then(PlainSpelling::text) {
+                    if let Some(text) = plain.as_ref().map(PlainSpelling::text) {
                         planned += 1;
                         pretty_assertions::assert_eq!(text, rendered(&number), "{mantissa} at scale {scale}");
                     }

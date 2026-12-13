@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 bigdecimal = "0.4.11"
 derive_more = { version = "2.1.1", features = ["display", "from"] }
+heapless = "0.9.4"
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = "0.5.12"
 thiserror = "2.0.21"

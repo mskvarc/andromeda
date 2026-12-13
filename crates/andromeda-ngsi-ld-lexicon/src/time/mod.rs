@@ -26,6 +26,7 @@ pub mod calendar_serde;
 pub mod date;
 pub mod date_time;
 pub mod instant_serde;
+pub mod instant_spelling;
 pub mod lexical;
 pub mod lexical_pattern;
 pub mod rendering;
