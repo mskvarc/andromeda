@@ -1238,6 +1238,7 @@ dependencies = [
  "jstrict",
  "pretty_assertions",
  "serde",
+ "smallvec",
  "sonic-rs",
  "thiserror 2.0.21",
  "toml",

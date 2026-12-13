@@ -95,7 +95,7 @@ const JSON_MEMBERS: usize = 100;
 
 /// Allocations reading back the stored Entity whose one `JsonProperty` holds
 /// a literal of 100 and of 200 members, under the Core @context.
-const JSON_PROPERTY_READ_BACK_ALLOCATIONS: [u64; 2] = [748, 1_452];
+const JSON_PROPERTY_READ_BACK_ALLOCATIONS: [u64; 2] = [747, 1_451];
 
 /// The stored document of an Entity whose one `JsonProperty` holds an object
 /// of `members` members, each an object of a number, a string and an array.
