@@ -36,6 +36,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["bigdecimal", 
 thiserror = "2.0.21"
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }

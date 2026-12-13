@@ -22,10 +22,12 @@
 //! scalar it holds or each scalar of the array it holds.
 //!
 //! The members are read from the stored text: a member's JSON type is fixed by
-//! its first byte, and a number is read at arbitrary precision so it keys as
-//! the exact decimal it is.
+//! its first byte, a number is read at arbitrary precision so it keys as the
+//! exact decimal it is, and a string is lent where the text holds it, copied
+//! only when it is written with an escape.
 
 use crate::stored_json::StoredJson;
+use andromeda_json_literal::piece::{JsonPiece, JsonString};
 use andromeda_ngsi_ld_lexicon::{
     datatype::{declaration::LiteralDeclaration, declared_value::DeclaredValue, primitive_literal::PrimitiveLiteral, recognised::DatatypeError},
     reference::NgsiLdReference,
@@ -35,15 +37,18 @@ use andromeda_ngsi_ld_number::{JsonNumber, JsonNumberError, declared_number::Dec
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::Deserialize;
 use sonic_rs::LazyValue;
+use std::borrow::Cow;
 use thiserror::Error;
 
-/// One scalar member of a stored array.
+/// One scalar member of a stored array, its string borrowed from the stored
+/// text.
 #[derive(Debug, PartialEq)]
-pub enum ArrayMember {
+pub enum ArrayMember<'a> {
     /// A number, at its exact value.
     Number(JsonNumber),
-    /// A string its datatype gives no other data type.
-    Text(String),
+    /// A string its datatype gives no other data type, unescaped: lent by the
+    /// stored text unless it is written with an escape.
+    Text(Cow<'a, str>),
     /// A boolean.
     Boolean(bool),
     /// A value node declared as a time value.
@@ -95,14 +100,15 @@ pub enum StoredArrayMemberError {
 /// Returns [`StoredArrayMemberError`] when the stored text does not read back
 /// as the JSON its codec writes, or a member is no value of the datatype it is
 /// declared as.
-pub fn stored_array_members(json: &StoredJson, value_type: Option<&NgsiLdReference>) -> Result<Vec<ArrayMember>, StoredArrayMemberError> {
+pub fn stored_array_members<'a>(json: &'a StoredJson, value_type: Option<&NgsiLdReference>) -> Result<Vec<ArrayMember<'a>>, StoredArrayMemberError> {
     let text = json.get();
     if !text.starts_with('[') {
         return Ok(Vec::new());
     }
-    sonic_rs::from_str::<Vec<LazyValue<'_>>>(text)?
-        .iter()
-        .filter_map(|member| array_member(member, value_type).transpose())
+    JsonPiece::new(text)
+        .array_elements()?
+        .into_iter()
+        .filter_map(|member| array_member(member.text(), value_type).transpose())
         .collect()
 }
 
@@ -114,7 +120,7 @@ pub fn stored_array_members(json: &StoredJson, value_type: Option<&NgsiLdReferen
 ///
 /// Returns [`StoredArrayMemberError`] when the stored text does not read back
 /// as the JSON its codec writes.
-pub fn stored_literal_members(json: &StoredJson) -> Result<Vec<ArrayMember>, StoredArrayMemberError> {
+pub fn stored_literal_members(json: &StoredJson) -> Result<Vec<ArrayMember<'_>>, StoredArrayMemberError> {
     let text = json.get();
     if !text.starts_with('{') {
         return Ok(Vec::new());
@@ -123,31 +129,50 @@ pub fn stored_literal_members(json: &StoredJson) -> Result<Vec<ArrayMember>, Sto
     let (Some(keyword::JSON), Some(held)) = (node.datatype()?, node.value.as_ref()) else {
         return Ok(Vec::new());
     };
-    if !held.as_raw_str().starts_with('[') {
+    let held = held.as_raw_cow();
+    if !held.starts_with('[') {
         return Ok(scalar(held)?.into_iter().collect());
     }
-    sonic_rs::from_str::<Vec<LazyValue<'_>>>(held.as_raw_str())?
-        .iter()
-        .filter_map(|element| scalar(element).transpose())
-        .collect()
+    elements(held)?.into_iter().filter_map(|element| scalar(element).transpose()).collect()
+}
+
+/// The text of each element of the array `array` spans, lent where `array`
+/// is.
+fn elements(array: Cow<'_, str>) -> Result<Vec<Cow<'_, str>>, StoredArrayMemberError> {
+    Ok(match array {
+        Cow::Borrowed(array) => JsonPiece::new(array)
+            .array_elements()?
+            .into_iter()
+            .map(|element| Cow::Borrowed(element.text()))
+            .collect(),
+        Cow::Owned(array) => JsonPiece::new(&array)
+            .array_elements()?
+            .into_iter()
+            .map(|element| Cow::Owned(element.text().to_owned()))
+            .collect(),
+    })
 }
 
 /// The value `member` holds: itself when it is a scalar, its `@value` when it
 /// is a node whose `@value` is one, read as the value `value_type` or its own
 /// `@type` declares, and as itself when the node is a JSON literal.
-fn array_member(member: &LazyValue<'_>, value_type: Option<&NgsiLdReference>) -> Result<Option<ArrayMember>, StoredArrayMemberError> {
-    if !member.as_raw_str().starts_with('{') {
-        return scalar(member)?.map(|held| declared(held, None, value_type)).transpose().map(Option::flatten);
+fn array_member<'a>(member: &'a str, value_type: Option<&NgsiLdReference>) -> Result<Option<ArrayMember<'a>>, StoredArrayMemberError> {
+    if !member.starts_with('{') {
+        return scalar(Cow::Borrowed(member))?
+            .map(|held| declared(held, None, value_type))
+            .transpose()
+            .map(Option::flatten);
     }
-    let node = sonic_rs::from_str::<ValueNode<'_>>(member.as_raw_str())?;
+    let node = sonic_rs::from_str::<ValueNode<'a>>(member)?;
     let own_datatype = node.datatype()?;
+    let held = |value: &LazyValue<'a>| scalar(value.as_raw_cow());
     if own_datatype == Some(keyword::JSON) {
-        return node.value.as_ref().map(scalar).transpose().map(Option::flatten);
+        return node.value.as_ref().map(held).transpose().map(Option::flatten);
     }
     let datatype = own_datatype.and_then(|datatype| datatype.parse::<NgsiLdReference>().ok());
     node.value
         .as_ref()
-        .map(scalar)
+        .map(held)
         .transpose()?
         .flatten()
         .map(|held| declared(held, datatype.as_ref(), value_type))
@@ -158,11 +183,11 @@ fn array_member(member: &LazyValue<'_>, value_type: Option<&NgsiLdReference>) ->
 /// The member `held` is under its own `datatype` and the `value_type` beside
 /// it: a string they declare as another data type is that value, and every
 /// other member is itself.
-fn declared(
-    held: ArrayMember,
+fn declared<'a>(
+    held: ArrayMember<'a>,
     datatype: Option<&NgsiLdReference>,
     value_type: Option<&NgsiLdReference>,
-) -> Result<Option<ArrayMember>, StoredArrayMemberError> {
+) -> Result<Option<ArrayMember<'a>>, StoredArrayMemberError> {
     let ArrayMember::Text(text) = held else {
         return Ok(Some(held));
     };
@@ -183,15 +208,18 @@ fn declared(
     )
 }
 
-/// `value` when it is a number, a string or a boolean.
+/// The value the JSON text `text` is when it is a number, a string or a
+/// boolean, a string lent where `text` is unless it is written with an escape.
 ///
 /// The text is JSON its codec wrote, which never opens with whitespace, so its
 /// first byte names its type.
-fn scalar(value: &LazyValue<'_>) -> Result<Option<ArrayMember>, StoredArrayMemberError> {
-    let text = value.as_raw_str();
+fn scalar(text: Cow<'_, str>) -> Result<Option<ArrayMember<'_>>, StoredArrayMemberError> {
     match text.as_bytes().first() {
-        Some(b'"') => Ok(Some(ArrayMember::Text(sonic_rs::from_str(text)?))),
-        Some(b't' | b'f') => Ok(Some(ArrayMember::Boolean(sonic_rs::from_str(text)?))),
+        Some(b'"') => Ok(Some(ArrayMember::Text(match text {
+            Cow::Borrowed(text) => sonic_rs::from_str::<JsonString<'_>>(text)?.0,
+            Cow::Owned(text) => Cow::Owned(sonic_rs::from_str::<String>(&text)?),
+        }))),
+        Some(b't' | b'f') => Ok(Some(ArrayMember::Boolean(sonic_rs::from_str(&text)?))),
         Some(b'-' | b'0'..=b'9') => Ok(Some(ArrayMember::Number(text.parse()?))),
         Some(_) | None => Ok(None),
     }
@@ -207,16 +235,31 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::time::value::TimeValueForm;
     use andromeda_ngsi_ld_number::JsonNumber;
     use pretty_assertions::{assert_eq, assert_ne};
+    use std::borrow::Cow;
 
     fn stored(text: &str) -> StoredJson {
         StoredJson::new(RawJson::validated(text.to_owned()).expect("JSON"))
     }
 
-    fn members(text: &str) -> Vec<ArrayMember> {
-        stored_array_members(&stored(text), None).expect("the members read")
+    /// `member`, its string owned.
+    fn owned(member: ArrayMember<'_>) -> ArrayMember<'static> {
+        match member {
+            ArrayMember::Text(text) => ArrayMember::Text(Cow::Owned(text.into_owned())),
+            ArrayMember::Number(number) => ArrayMember::Number(number),
+            ArrayMember::Boolean(flag) => ArrayMember::Boolean(flag),
+            ArrayMember::Time(value) => ArrayMember::Time(value),
+        }
     }
 
-    fn number(text: &str) -> ArrayMember {
+    fn members(text: &str) -> Vec<ArrayMember<'static>> {
+        stored_array_members(&stored(text), None)
+            .expect("the members read")
+            .into_iter()
+            .map(owned)
+            .collect()
+    }
+
+    fn number(text: &str) -> ArrayMember<'static> {
         ArrayMember::Number(text.parse::<JsonNumber>().expect("a number"))
     }
 
@@ -226,10 +269,10 @@ mod tests {
             members(r#"[1,"a",true,{"@value":2},{"@value":"b","@language":"en"},{"@id":"urn:x"},null,[3],{"k":1},{"@value":{"k":1}}]"#),
             vec![
                 number("1"),
-                ArrayMember::Text("a".to_owned()),
+                ArrayMember::Text("a".into()),
                 ArrayMember::Boolean(true),
                 number("2"),
-                ArrayMember::Text("b".to_owned()),
+                ArrayMember::Text("b".into()),
             ]
         );
     }
@@ -245,7 +288,7 @@ mod tests {
             vec![
                 ArrayMember::Time(TimeValueForm::Time.parse("12:00:00.500Z").expect("a Time")),
                 ArrayMember::Time(TimeValueForm::Date.parse("2024-01-01").expect("a Date")),
-                ArrayMember::Text("2024-01-01".to_owned()),
+                ArrayMember::Text("2024-01-01".into()),
             ]
         );
     }
@@ -259,7 +302,7 @@ mod tests {
     fn spaced_json_reads_the_same_members() {
         assert_eq!(
             members(r#"[ 1 , "a" , { "@value" : false } ]"#),
-            vec![number("1"), ArrayMember::Text("a".to_owned()), ArrayMember::Boolean(false)]
+            vec![number("1"), ArrayMember::Text("a".into()), ArrayMember::Boolean(false)]
         );
     }
 
@@ -277,12 +320,9 @@ mod tests {
     #[test]
     fn a_json_literal_member_is_the_json_it_holds_whatever_the_value_type() {
         let date_time = "https://uri.etsi.org/ngsi-ld/DateTime".parse().expect("a reference");
-        let read = stored_array_members(
-            &stored(r#"[{"@value":"2024-01-01T00:00:00Z","@type":"@json"},{"@value":[1],"@type":"@json"},{"@value":5,"@type":"@json"}]"#),
-            Some(&date_time),
-        )
-        .expect("the members read");
-        assert_eq!(read, vec![ArrayMember::Text("2024-01-01T00:00:00Z".to_owned()), number("5")]);
+        let stored = stored(r#"[{"@value":"2024-01-01T00:00:00Z","@type":"@json"},{"@value":[1],"@type":"@json"},{"@value":5,"@type":"@json"}]"#);
+        let read = stored_array_members(&stored, Some(&date_time)).expect("the members read");
+        assert_eq!(read, vec![ArrayMember::Text("2024-01-01T00:00:00Z".into()), number("5")]);
     }
 
     /// A Property holding one JSON literal holds the scalar it holds, or each
@@ -290,9 +330,15 @@ mod tests {
     /// stored value hold none.
     #[test]
     fn a_json_literal_holds_its_scalar_or_the_scalars_of_its_array() {
-        let literal = |text: &str| stored_literal_members(&stored(text)).expect("the members read");
+        let literal = |text: &str| {
+            stored_literal_members(&stored(text))
+                .expect("the members read")
+                .into_iter()
+                .map(owned)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(literal(r#"{"@value":5,"@type":"@json"}"#), vec![number("5")]);
-        assert_eq!(literal(r#"{"@type":"@json","@value":"a"}"#), vec![ArrayMember::Text("a".to_owned())]);
+        assert_eq!(literal(r#"{"@type":"@json","@value":"a"}"#), vec![ArrayMember::Text("a".into())]);
         assert_eq!(
             literal(r#"{"@value":[1,[2],{"a":3},true],"@type":"@json"}"#),
             vec![number("1"), ArrayMember::Boolean(true)]
@@ -317,6 +363,6 @@ mod tests {
     fn an_escaped_string_reads_as_its_text() {
         // The reverse solidus of the unicode escape is a format argument, so no tool rewrites the escape into the character it names.
         let text = format!(r#"["a\"b{}u00e9"]"#, '\\');
-        assert_eq!(members(&text), vec![ArrayMember::Text("a\"b\u{e9}".to_owned())]);
+        assert_eq!(members(&text), vec![ArrayMember::Text("a\"b\u{e9}".into())]);
     }
 }
