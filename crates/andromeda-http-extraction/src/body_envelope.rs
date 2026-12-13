@@ -14,7 +14,7 @@
 //! text ([`crate::body_text`]); once one is, under the terms it defines for
 //! `id`, by a scan of its own.
 
-use crate::top_level_member::{IdMember, TopLevelMember};
+use crate::top_level_member::{IdMember, TopLevelMember, TopLevelMemberSeed};
 use andromeda_json_literal::{
     JsonLiteral,
     piece::{JsonKind, JsonPiece},
@@ -288,8 +288,8 @@ fn read_object<'de, A: MapAccess<'de>>(members: A, reading: ContextReading<'_>) 
 /// Read the `members` of an object as [`read_object`] does.
 fn read_members<'de, A: MapAccess<'de>>(mut members: A, reading: ContextReading<'_>) -> Result<ObjectEnvelope, A::Error> {
     let mut envelope = ObjectEnvelope::default();
-    while let Some(name) = members.next_key::<String>()? {
-        match TopLevelMember::of(&name, reading) {
+    while let Some(member) = members.next_key_seed(TopLevelMemberSeed(reading))? {
+        match member {
             TopLevelMember::Context => envelope.context = Some(members.next_value()?),
             TopLevelMember::Id => envelope.id = members.next_value::<IdMember>()?.0,
             TopLevelMember::Other => {
@@ -310,6 +310,7 @@ mod tests {
         core_term_aliases::CoreTermAliases,
     };
     use sonic_rs::json;
+    use std::fmt::Write;
 
     fn literal(value: &sonic_rs::Value) -> JsonLiteral {
         JsonLiteral::admit(&value.to_string()).expect("an admissible context")
@@ -457,5 +458,70 @@ mod tests {
         assert!(!envelope("[1]").is_empty_array());
         assert!(matches!(envelope("null"), BodyEnvelope::Null));
         assert!(matches!(envelope("\"text\""), BodyEnvelope::Scalar));
+    }
+
+    /// The `@context` text and the `id` an object read under `reading`
+    /// carries; a `~u` in `text` stands for the start of a `\u` escape.
+    fn object_members(text: &str, reading: ContextReading<'_>) -> (Option<String>, Option<String>) {
+        match BodyEnvelope::read_under(&text.replace("~u", "\\u"), reading).expect("valid JSON") {
+            BodyEnvelope::Object(object) => (object.context().map(|context| context.text().to_owned()), object.id().map(str::to_owned)),
+            BodyEnvelope::Array(_) | BodyEnvelope::Null | BodyEnvelope::Scalar => panic!("an object: {text}"),
+        }
+    }
+
+    #[test]
+    fn golden_an_object_reads_its_context_text_and_id_through_escapes_duplicates_aliases_and_nests() {
+        let mut aliases = CoreTermAliases::keyword_spellings().clone();
+        aliases.alias("eid", "id");
+        let mut containers = ContainerTerms::none();
+        containers.contain("n", TermContainer::Nest);
+        let keywords = ContextReading::keyword_spellings();
+        let eid_reading = ContextReading::new(&aliases, &containers);
+        let cases = [
+            (r#"{"~u0069d":"urn:ngsi-ld:T:1","~u0040context":"x"}"#, keywords),
+            (r#"{"id":"urn:ngsi-ld:T:1","id":"urn:ngsi-ld:T:2","@context":[ "a" , {"b":"c"} ]}"#, keywords),
+            (r#"{"@id":"urn:ngsi-ld:T:3","eid":"urn:ngsi-ld:T:4"}"#, keywords),
+            (r#"{"@id":"urn:ngsi-ld:T:3","eid":"urn:ngsi-ld:T:4"}"#, eid_reading),
+            (r#"{"n":{"e~u0069d":"urn:ngsi-ld:T:5"},"@context":{"n":"@nest"}}"#, eid_reading),
+            (r#"{"a":1,"b":[{"id":"urn:ngsi-ld:T:6"}],"c":{"@context":"y"}}"#, keywords),
+        ];
+        let expected = [
+            (Some(r#""x""#), Some("urn:ngsi-ld:T:1")),
+            (Some(r#"["a",{"b":"c"}]"#), Some("urn:ngsi-ld:T:2")),
+            (None, Some("urn:ngsi-ld:T:3")),
+            (None, Some("urn:ngsi-ld:T:4")),
+            (Some(r#"{"n":"@nest"}"#), Some("urn:ngsi-ld:T:5")),
+            (None, None),
+        ];
+        pretty_assertions::assert_eq!(
+            cases.map(|(text, reading)| object_members(text, reading)),
+            expected.map(|(context, id)| (context.map(str::to_owned), id.map(str::to_owned)))
+        );
+    }
+
+    /// The allocations of reading the envelope of an object of `members`
+    /// members other than the `id` and the `@context`, a second time.
+    fn envelope_allocations(members: usize) -> u64 {
+        let mut text = String::from(r#"{"id":"urn:ngsi-ld:T:1","#);
+        for index in 0..members {
+            write!(text, r#""member{index}":{{"type":"Property","value":{index}}},"#).expect("a string is written");
+        }
+        text.push_str(r#""@context":"x"}"#);
+        let read = || BodyEnvelope::read(&text).expect("valid JSON");
+        drop(read());
+        let mut envelope = None;
+        let counted = allocation_counter::measure(|| envelope = Some(read()));
+        assert!(matches!(envelope, Some(BodyEnvelope::Object(_))));
+        counted.count_total
+    }
+
+    /// Allocations reading the envelope of an object of 100 and of 200
+    /// members: the `@context` literal and the `id` string, and none for a
+    /// member name.
+    const ENVELOPE_ALLOCATIONS: [u64; 2] = [2, 2];
+
+    #[test]
+    fn reading_an_envelope_of_n_and_2n_members_makes_the_pinned_allocations() {
+        pretty_assertions::assert_eq!([envelope_allocations(100), envelope_allocations(200)], ENVELOPE_ALLOCATIONS);
     }
 }

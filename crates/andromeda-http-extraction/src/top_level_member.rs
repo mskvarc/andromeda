@@ -12,7 +12,7 @@ use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextRead
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::{
     Deserialize,
-    de::{Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor},
+    de::{DeserializeSeed, Deserializer, Error as DeserializeError, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use std::{borrow::Cow, fmt};
 
@@ -38,6 +38,32 @@ impl TopLevelMember {
             keyword::ID_ALIAS => TopLevelMember::Id,
             _other => TopLevelMember::Other,
         }
+    }
+}
+
+/// Reads the name of a member at the top of an object as what it is under
+/// its reading, from the text the name is lent as: no copy of the name is
+/// made, an escaped one included.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TopLevelMemberSeed<'a>(pub(crate) ContextReading<'a>);
+
+impl<'de> DeserializeSeed<'de> for TopLevelMemberSeed<'_> {
+    type Value = TopLevelMember;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<TopLevelMember, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl Visitor<'_> for TopLevelMemberSeed<'_> {
+    type Value = TopLevelMember;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string")
+    }
+
+    fn visit_str<E: DeserializeError>(self, name: &str) -> Result<TopLevelMember, E> {
+        Ok(TopLevelMember::of(name, self.0))
     }
 }
 
