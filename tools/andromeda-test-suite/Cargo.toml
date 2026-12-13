@@ -396,6 +396,10 @@ name = "interoperability"
 path = "tests/interoperability/main.rs"
 
 [[test]]
+name = "upgrade_geometry_strings"
+path = "tests/upgrade/geometry_strings/main.rs"
+
+[[test]]
 name = "upgrade_query_names"
 path = "tests/upgrade/query_names/main.rs"
 

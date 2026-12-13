@@ -23,8 +23,8 @@ const GRAPH_KEYWORD: &str = "the request body does not decode: the value at /loc
 /// nothing, so reading `@type` as the geometry's type admits no other keyword
 /// Clause: 4.7.1, 5.5.4, 5.5.7
 ///
-/// An object holding `@value` is a value object (JSON-LD 1.1 section 9.5) and is read as the clause 4.7.2 string,
-/// never as a geometry, so the keyword written beside `@type` is `@index`.
+/// An object holding `@value` is a value object (JSON-LD 1.1 section 9.5) and is read as the clause 4.7.2 string it
+/// holds, never as a geometry object, so the keyword written beside `@type` is `@index`.
 #[gtest]
 #[tokio::test]
 async fn n_ctx_exp_9073_a_geometry_holding_another_json_ld_keyword_is_refused() -> Result<()> {

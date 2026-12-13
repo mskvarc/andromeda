@@ -101,6 +101,7 @@ pub mod geometry;
 pub mod geometry_matcher;
 pub mod geometry_members;
 pub mod geometry_round_trip;
+pub mod geometry_strings;
 pub mod grouped_aggregation;
 pub mod grouped_query;
 pub mod growing_structure;

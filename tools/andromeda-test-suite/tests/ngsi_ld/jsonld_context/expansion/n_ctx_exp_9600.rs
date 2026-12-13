@@ -2,7 +2,7 @@
 
 use andromeda_test_suite::{
     broker,
-    core_string_reads::{CoreString, POINT_TEXT, SCOPES, Spelling, create_core_strings, expect_core_string},
+    core_string_reads::{CoreString, SCOPES, Spelling, create_core_strings, expect_core_string, point_object},
     json_literal_contexts::{Route, Terms, reader, stored_context},
     json_literal_probes::Probe,
     namespace::Namespace,
@@ -15,7 +15,7 @@ use sonic_rs::json;
 /// `GeoProperty` and `{"@value": "CEL"}` on a `ListProperty`, the `scope` `[{"@value": "/Madrid"}, {"@value":
 /// "/Fleet"}]` and a `GeoProperty` whose value is the clause 4.7.2 string of a Point as a value object answers 201,
 /// under the Core @context and under a stored @context setting `"@language": "fr"`, and each reads back under the
-/// Core @context with every String bare (the clause 4.7.2 string in the representations of the Entity alone)
+/// Core @context with every String bare and the geometry as the object the string encodes
 /// Clause: 4.7.2, 4.18, 5.5.7, Table 5.2.5-1, JSON-LD 1.1 API section 6.3.2
 ///
 /// A value object holding a string expands to the untagged string, as a bare string does under the Core @context, so
@@ -36,7 +36,7 @@ async fn n_ctx_exp_9600_the_core_strings_written_as_value_objects_are_admitted_a
             expect_core_string(&core, &probe, string, &json!(code), &label).await?;
         }
         expect_core_string(&core, &probe, CoreString::Scope, &json!(SCOPES), &label).await?;
-        expect_core_string(&core, &probe, CoreString::GeoValue(&names.footprint), &json!(POINT_TEXT), &label).await?;
+        expect_core_string(&core, &probe, CoreString::GeoValue(&names.footprint), &point_object(), &label).await?;
     }
     Ok(())
 }

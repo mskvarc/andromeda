@@ -164,4 +164,7 @@ pub enum BrokerRole {
     /// The upgrade stack hub only the typed-value upgrade test places its release data on and upgrades, for the same
     /// reason.
     ValuesHub,
+    /// The upgrade stack hub only the geometry-string upgrade test places its release data on and upgrades, for the
+    /// same reason.
+    GeometryHub,
 }

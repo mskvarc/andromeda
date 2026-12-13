@@ -57,6 +57,7 @@ mod n_ntf_pay_9039;
 mod n_ntf_pay_9042;
 mod n_ntf_pay_9043;
 mod n_ntf_pay_9044;
+mod n_ntf_pay_9045;
 mod n_ntf_pay_9240;
 mod n_ntf_pay_9241;
 mod n_ntf_pay_9242;
