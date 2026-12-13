@@ -1430,6 +1430,7 @@ dependencies = [
  "derive_more",
  "geo",
  "geojson",
+ "num-traits",
  "pretty_assertions",
  "proptest",
  "rstar 0.14.0",

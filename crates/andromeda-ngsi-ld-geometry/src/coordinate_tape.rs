@@ -20,6 +20,7 @@
 
 use crate::{geometry_census::GeometryPositionLimit, tape_reader::TapeReader};
 use andromeda_ngsi_ld_number::json_value::json_tokens::{JsonToken, JsonTokens};
+use num_traits::ToPrimitive;
 
 /// The most ordinates one position holds: longitude, latitude and altitude.
 const MOST_ORDINATES_PER_POSITION: usize = 3;
@@ -151,6 +152,12 @@ impl CoordinateTape {
         }
     }
 
+    /// Record an integer by the double nearest to it, ties to even, which is
+    /// the double the text of its digits parses to.
+    pub fn integer<I: ToPrimitive + Copy>(&mut self, value: I) {
+        self.number(value.to_f64());
+    }
+
     /// Record a member that is neither an array nor a number.
     pub fn other(&mut self) {
         if self.admits(CoordinateStep::Other) {
@@ -237,9 +244,10 @@ mod tests {
         tape_reader::TapeItem,
     };
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
+    use num_traits::ToPrimitive;
     use serde::de::DeserializeSeed;
     use sonic_rs::Value;
-    use std::{iter::from_fn, num::NonZeroUsize};
+    use std::{fmt::Display, iter::from_fn, num::NonZeroUsize};
 
     /// Every item of `tape`, in order.
     fn items(tape: &CoordinateTape) -> Vec<TapeItem> {
@@ -350,6 +358,50 @@ mod tests {
         for tape in [streamed("[1e400, 2]"), read("[1e400, 2]")] {
             pretty_assertions::assert_eq!(items(&tape), vec![TapeItem::Open, TapeItem::Other, TapeItem::Ordinate(2.0), TapeItem::Close]);
         }
+    }
+
+    /// Assert that recording `value` records the double its decimal digits
+    /// parse to.
+    fn assert_integer_records_its_parsed_digits<I: ToPrimitive + Copy + Display>(value: I) {
+        let parsed = value.to_string().parse::<f64>().expect("decimal digits");
+        let mut tape = CoordinateTape::default();
+        tape.integer(value);
+        pretty_assertions::assert_eq!(items(&tape), vec![TapeItem::Ordinate(parsed)]);
+    }
+
+    /// From 2^53 on a double no longer holds every integer, so these values
+    /// round, 2^53 + 1 and 2^54 + 2 to even; past 2^64 only the 128-bit
+    /// widths reach.
+    #[test]
+    fn an_integer_of_every_width_records_the_double_its_digits_parse_to() {
+        let two_53 = 1_i128 << 53;
+        let wide = [
+            two_53,
+            two_53 + 1,
+            two_53 + 3,
+            (two_53 << 1) + 2,
+            i128::from(i64::MAX),
+            i128::from(i64::MIN),
+            i128::from(u64::MAX),
+            (1_i128 << 64) + 1,
+            (1_i128 << 100) + (1_i128 << 47) + 1,
+            i128::MAX,
+            i128::MIN,
+        ];
+        for value in wide.into_iter().flat_map(|value| [value, value.saturating_neg()]) {
+            assert_integer_records_its_parsed_digits(value);
+            if let Ok(narrow) = i64::try_from(value) {
+                assert_integer_records_its_parsed_digits(narrow);
+            }
+            if let Ok(narrow) = u64::try_from(value) {
+                assert_integer_records_its_parsed_digits(narrow);
+            }
+            if let Ok(unsigned) = u128::try_from(value) {
+                assert_integer_records_its_parsed_digits(unsigned);
+            }
+        }
+        assert_integer_records_its_parsed_digits(u128::MAX);
+        assert_integer_records_its_parsed_digits(u128::MAX - (1_u128 << 74));
     }
 
     /// A decimal finer than a double reads as the double nearest to it.

@@ -16,7 +16,6 @@ use serde::{
     Deserializer,
     de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
-use sonic_rs::{JsonNumberTrait, Number};
 use std::fmt;
 
 /// Records the `coordinates` member of a geometry node, `[{"@list": [...]}]`.
@@ -165,12 +164,12 @@ impl<'de> Visitor<'de> for ItemSeed<'_> {
     }
 
     fn visit_u64<E>(self, value: u64) -> Result<(), E> {
-        self.tape.number(Number::from(value).as_f64());
+        self.tape.integer(value);
         Ok(())
     }
 
     fn visit_i64<E>(self, value: i64) -> Result<(), E> {
-        self.tape.number(Number::from(value).as_f64());
+        self.tape.integer(value);
         Ok(())
     }
 

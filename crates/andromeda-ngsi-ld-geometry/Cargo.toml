@@ -20,6 +20,7 @@ derive-where = "1.7.0"
 derive_more = { version = "2.1.1", features = ["as_ref", "display"] }
 geo = "0.34.0"
 geojson = "1.0.0"
+num-traits = "0.2.19"
 rstar = "0.14.0"
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = "0.5.12"
