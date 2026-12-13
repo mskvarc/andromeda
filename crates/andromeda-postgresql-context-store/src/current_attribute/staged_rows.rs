@@ -607,25 +607,27 @@ mod tests {
         pretty_assertions::assert_eq!(staged, expected);
     }
 
-    /// A default `location` written as a JSON string (clause 4.7.2) is staged
-    /// hoisted under the String kind (code 2), its text in its own row and no
-    /// geometry beside it, even where the write would keep a geometry: the
-    /// geometry the text parses into is the location row's alone.
+    /// Clause 4.7.2: a default `location` is held as its geometry whether it
+    /// was written as an object or as a JSON string, so with a `bbox` and an
+    /// `id` it is staged hoisted under the geometry kind (code 4), no text
+    /// beside it, its written EWKB in `hoisted_geometry` and its `bbox` and
+    /// `id` in its members.
     #[test]
-    fn a_default_location_written_as_a_string_is_staged_hoisted_with_its_text_alone() {
-        let text = r#"{"type": "Point", "coordinates": [1.5, 2.5]}"#;
-        let state = committed(&document(&json!({
-            ngsi("location"): [{"@type": family("GeoProperty"), ngsi("hasValue"): [{"@value": text}]}]
-        })));
+    fn a_default_location_with_a_box_and_an_id_is_staged_hoisted_under_the_geometry_kind() {
+        let mut point = located(None);
+        point[ngsi("hasValue")][0]["@id"] = json!("urn:ngsi-ld:Geometry:1");
+        point[ngsi("hasValue")][0]["https://purl.org/geojson/vocab#bbox"] =
+            json!([{"@list": [{"@value": 13.5}, {"@value": 52.25}, {"@value": 13.5}, {"@value": 52.25}]}]);
+        let state = committed(&document(&json!({ngsi("location"): [point]})));
         let id = entity_id();
-        let rows = staged_as(&id, &state, HoistedGeometry::Kept);
+        let rows = staged(&id, &state);
+        let written = geometry_bytes(state.location_geometry()).expect("the point encodes");
         pretty_assertions::assert_eq!(rows.hoisted, vec![true]);
-        pretty_assertions::assert_eq!(rows.value_kinds, vec![2]);
-        pretty_assertions::assert_eq!(rows.value_strings, vec![Some(text.to_owned())]);
+        pretty_assertions::assert_eq!(rows.value_kinds, vec![4]);
+        pretty_assertions::assert_eq!(rows.value_strings, vec![None]);
         pretty_assertions::assert_eq!(rows.value_geometries, vec![None]);
-        pretty_assertions::assert_eq!(rows.value_geometry_reaches, vec![None]);
-        pretty_assertions::assert_eq!(rows.hoisted_geometries, vec![StagedGeometry::Written(None)]);
-        assert!(rows.value_geometry_members[0].is_none());
+        pretty_assertions::assert_eq!(rows.hoisted_geometries, vec![StagedGeometry::Written(written)]);
+        assert!(rows.value_geometry_members[0].is_some(), "{:?}", rows.value_geometry_members);
     }
 
     /// The default `location` holding a `GeoJSON` object is staged hoisted

@@ -18,6 +18,7 @@
 
 use crate::{
     attribute::{
+        held_attribute::hold_attribute_under,
         instance::{Attribute, AttributeValue},
         key_screening::{member_segment, screen_keys_in_instances, screen_keys_in_redefined},
         member_decoding::refusal,
@@ -52,7 +53,7 @@ use andromeda_ngsi_ld_representation::{
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
     redefined_members::{RedefinedMember, RedefinedMembers},
-    redefining_term::DefinedTerm,
+    redefining_term::{DefinedTerm, RedefiningTerm},
     value_budget::{BudgetStanding, Spent},
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
@@ -127,7 +128,7 @@ impl WrittenTemporalEntity {
         for (name, member) in members {
             let at = |error: NodeReadError| error.within_member(&name);
             if let Some(term) = name.redefining_term() {
-                hold_under(&mut written.redefined, term, member)?;
+                hold_written_member(&mut written.redefined, term, member)?;
                 continue;
             }
             match name.as_ref() {
@@ -326,7 +327,29 @@ const ENTITY_MEMBERS: [&str; 5] = [
 /// Whether a member held as written is an attribute rather than a member of
 /// the entity itself.
 fn is_held_attribute(member: &RedefinedMember) -> bool {
-    !ENTITY_MEMBERS.contains(&member.core())
+    is_attribute(member.core())
+}
+
+/// Whether the core member `core` is an attribute rather than a member of the
+/// entity itself.
+fn is_attribute(core: &str) -> bool {
+    !ENTITY_MEMBERS.contains(&core)
+}
+
+/// Hold `member`, written under `term`, in `held`: an attribute as its
+/// held-attribute preparation takes it, a member of the entity itself as
+/// written.
+///
+/// # Errors
+///
+/// Returns the refusal of the held member.
+#[cold]
+fn hold_written_member<'n, N: CompactNode<'n>>(held: &mut RedefinedMembers, term: &RedefiningTerm, member: N) -> Result<(), NodeReadError> {
+    if is_attribute(term.core()) {
+        hold_attribute_under(held, term, member)
+    } else {
+        hold_under(held, term, member)
+    }
 }
 
 /// Read a member the node writes: a JSON `null` is no value of any member

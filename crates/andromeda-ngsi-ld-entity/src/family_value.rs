@@ -11,7 +11,7 @@
 
 use crate::{
     expanded_value::ExpandedValue,
-    geo_value::GeoValue,
+    geometry_value::GeometryValue,
     language_entries::LanguageEntries,
     list_object::ListObject,
     non_empty::NonEmpty,
@@ -40,7 +40,7 @@ pub enum FamilyValue {
     /// A `GeoProperty` (clause 4.7).
     GeoProperty {
         /// The geometry of `hasValue`.
-        geometry: GeoValue,
+        geometry: GeometryValue,
         /// The `unitCode` clause 4.7.3 carries over from the Property.
         unit_code: Option<UnitCode>,
         /// The `valueType`.
@@ -201,7 +201,7 @@ impl FamilyValue {
 
     /// The geometry, for a `GeoProperty`.
     #[must_use]
-    pub const fn geometry(&self) -> Option<&GeoValue> {
+    pub const fn geometry(&self) -> Option<&GeometryValue> {
         match self {
             FamilyValue::GeoProperty { geometry, .. } => Some(geometry),
             FamilyValue::Property { .. }

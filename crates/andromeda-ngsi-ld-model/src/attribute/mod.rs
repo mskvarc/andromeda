@@ -10,6 +10,8 @@ mod dropped_name_tests;
 mod family_member_prohibition_tests;
 pub mod geo_property;
 pub mod geo_property_value;
+pub mod held_attribute;
+mod held_geometry;
 pub mod inline_entity;
 pub mod instance;
 pub(crate) mod instance_member;

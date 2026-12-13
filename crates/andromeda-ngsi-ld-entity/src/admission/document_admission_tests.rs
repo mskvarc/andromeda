@@ -59,7 +59,9 @@ fn admit_fragment_as(fragment: &Value, admission: NullSentinelAdmission, complet
 fn own_value(family: AttributeType) -> Value {
     match family {
         AttributeType::Property => json!([{"@value": "kept"}]),
-        AttributeType::GeoProperty => json!([{"@value": "{\"type\":\"Point\",\"coordinates\":[1,2]}"}]),
+        AttributeType::GeoProperty => {
+            json!([{"@type": ["https://purl.org/geojson/vocab#Point"], "https://purl.org/geojson/vocab#coordinates": [{"@list": [{"@value": 1}, {"@value": 2}]}]}])
+        }
         AttributeType::Relationship | AttributeType::VocabProperty => json!([{"@id": "urn:ngsi-ld:Device:target"}]),
         AttributeType::LanguageProperty => json!([{"@value": "kept", "@language": "en"}]),
         AttributeType::JsonProperty => json!([{"@type": "@json", "@value": {"kept": true}}]),
@@ -285,7 +287,7 @@ fn an_attribute_named_by_a_core_term_is_still_walked_as_an_attribute() {
         "@id": "urn:ngsi-ld:Device:1",
         properties::LOCATION.as_str(): [{
             "@type": [AttributeType::GeoProperty.iri().as_str()],
-            properties::VALUE.as_str(): [{"@value": "{\"type\":\"Point\",\"coordinates\":[1.0,2.0]}"}],
+            properties::VALUE.as_str(): [{"@type": ["https://purl.org/geojson/vocab#Point"], "https://purl.org/geojson/vocab#coordinates": [{"@list": [{"@value": 1}, {"@value": 2}]}]}],
             properties::OBJECT.as_str(): [{"@id": "urn:ngsi-ld:Device:target"}],
         }],
     }]);
@@ -699,14 +701,17 @@ fn a_location_vertex_past_a_pole_is_refused_with_the_attribute_and_the_vertex() 
     }
 }
 
-/// A string geometry is admitted only when it parses into a geometry object,
-/// and the refusal does not echo the string (clause 4.7.2).
+/// Clause 4.7.2: a geometry written as a JSON string is read into the
+/// geometry it encodes before expansion, so an expanded string is no geometry,
+/// whatever it holds, and its refusal does not echo it; the NGSI-LD Null is a
+/// deletion.
 #[test]
-fn a_string_geometry_is_admitted_only_when_it_parses_into_a_geometry_object() {
+fn an_expanded_string_geometry_is_refused_without_echoing_it_and_the_null_is_a_deletion() {
     let geo = |text: &str| json!([{"@id": "urn:ngsi-ld:Device:1", properties::LOCATION.as_str(): [{"@type": [AttributeType::GeoProperty.iri().as_str()], properties::VALUE.as_str(): [{"@value": text}]}]}]);
-    admit(&geo("{\"type\":\"Point\",\"coordinates\":[1,2]}"), NullSentinelAdmission::Refused).expect("a point");
-    let error = admit(&geo("<secret> not json"), NullSentinelAdmission::Refused).expect_err("not a geometry");
-    assert!(!error.to_string().contains("<secret>"), "{error}");
+    for text in ["{\"type\":\"Point\",\"coordinates\":[1,2],\"<secret>\":1}", "<secret> not json"] {
+        let error = admit(&geo(text), NullSentinelAdmission::Refused).expect_err("no geometry");
+        assert!(!error.to_string().contains("<secret>"), "{error}");
+    }
     admit(&geo("urn:ngsi-ld:null"), NullSentinelAdmission::PartialUpdateFragment).expect("the NGSI-LD Null is no string geometry but a deletion");
 }
 

@@ -422,7 +422,7 @@ mod tests {
             attribute_instance_key::AttributeInstanceKey,
         },
     };
-    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry};
+    use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, written_geometry::WrittenGeometry};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{
         entity_change::{EntityChange, EntityLifecycle},
@@ -548,7 +548,10 @@ mod tests {
             id_pattern: None,
             type_: "https://example.com/Building".parse().expect("a valid type expression"),
         });
-        let geometry = Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [13.4, 52.5]}"#).expect("a valid geometry");
+        let geometry = WrittenGeometry::from_encoded(r#"{"type": "Point", "coordinates": [13.4, 52.5]}"#, None)
+            .expect("JSON text")
+            .into_typed()
+            .expect("a valid geometry");
         subscription.compiled_geo_q = SubscriptionGeoFilter::Restricts(CompiledGeoQuery::new(
             GeoRel::Intersects,
             geometry,

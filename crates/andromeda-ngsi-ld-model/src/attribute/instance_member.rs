@@ -15,9 +15,11 @@
 //!
 //! A member written under a term that redefines its core term is not judged:
 //! it is held as written for the JSON-LD processor, and the family's value
-//! member, when it is the one so written, is marked as held. A sub-attribute
-//! whose name the context maps to null is left unread, as expansion drops it
-//! (clause 5.5.7).
+//! member, when it is the one so written, is marked as held. A `GeoProperty`
+//! value and a sub-attribute so held are made ready for the processor first,
+//! each geometry written as a JSON string in them held as the object it
+//! encodes. A sub-attribute whose name the context maps to null is left
+//! unread, as expansion drops it (clause 5.5.7).
 
 use crate::{
     attribute::{
@@ -28,7 +30,6 @@ use crate::{
         structure_budget::{self, Recorded},
     },
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
-    redefined_reading::hold_under,
 };
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
@@ -131,6 +132,14 @@ impl InstanceMember {
             (_other, _) => InstanceMember::SubAttribute,
         })
     }
+}
+
+/// Whether the member named `name` of an instance of `family` of the
+/// attribute named `attribute` is a sub-attribute (clause 4.5.6): a member
+/// that is neither one of the family's own nor a system member, and that the
+/// family's clause does not prohibit.
+pub(crate) fn is_sub_attribute(attribute: &str, family: AttributeType, name: &str) -> bool {
+    matches!(InstanceMember::of(attribute, family, name), Ok(InstanceMember::SubAttribute))
 }
 
 /// The family's value member, as the sorting found it.
@@ -238,10 +247,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
         let mut read_names = 0_usize;
         for (name, member) in members {
             if let Some(term) = name.redefining_term() {
-                hold_under(&mut sorted.redefined, term, member)?;
-                if name == family.compact_value_key() && sorted.value.is_none() {
-                    sorted.value = Some(SortedValue::Redefined);
-                }
+                sorted.hold_redefined(attribute, family, &name, term, member)?;
                 continue;
             }
             if name == compact_properties::UNIT_CODE && unit_code_admission(family) == UnitCodeAdmission::Forbidden {
@@ -255,7 +261,12 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
             let slot = match member_kind {
                 InstanceMember::Family => continue,
                 InstanceMember::Value => {
-                    sorted.value = Some(SortedValue::Node(member));
+                    // A `GeoProperty` value held under a redefining term and
+                    // past the position limit stands here as a node already,
+                    // and keeps the write refused for its size (clause 6.3.2).
+                    if !matches!(sorted.value, Some(SortedValue::Node(_))) {
+                        sorted.value = Some(SortedValue::Node(member));
+                    }
                     continue;
                 }
                 InstanceMember::Previous => &mut sorted.previous,
@@ -336,3 +347,5 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
         })
     }
 }
+
+mod held_member;

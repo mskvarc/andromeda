@@ -5,7 +5,7 @@
 //! The measurement counts the allocations of the calling thread alone, so the
 //! other tests of the binary do not disturb it.
 
-use andromeda_ngsi_ld_entity::{entity_state::EntityState, geo_value::GeoValue};
+use andromeda_ngsi_ld_entity::{entity_state::EntityState, geometry_value::GeometryValue};
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
 
 /// The positions of the test polygon's one ring, closing position included.
@@ -51,7 +51,7 @@ fn a_geometry_node_decodes_into_its_positions_without_a_tree() {
         .get("https://uri.etsi.org/ngsi-ld/location")
         .and_then(|instances| instances.get(None))
         .and_then(|instance| instance.value().geometry())
-        .map(GeoValue::form)
+        .map(GeometryValue::form)
         .map(|form| match form {
             GeometryForm::Polygon(rings) => rings.rings().iter().map(|ring| ring.positions().len()).sum::<usize>(),
             GeometryForm::Point(_)

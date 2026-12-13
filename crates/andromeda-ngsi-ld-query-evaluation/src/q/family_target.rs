@@ -284,11 +284,11 @@ mod tests {
         assert!(matches!(family_target(&instance).map(|target| target.value), Some(TargetValue::Structure)));
     }
 
-    /// A `GeoProperty` held as a geometry carries no literal clause 4.9 could
-    /// compare, so it is an Object target, while the clause 4.7.2 string form
-    /// is a String like any other.
+    /// A `GeoProperty` holds a geometry, written as an object or as the clause
+    /// 4.7.2 string encoding it, which carries no literal clause 4.9 could
+    /// compare, so it is an Object target.
     #[test]
-    fn a_geometry_is_an_object_target_and_its_string_form_is_text() {
+    fn a_geometry_is_an_object_target() {
         let geometry = FixtureInstance::from_expanded(&json!({
             "@type": ["https://uri.etsi.org/ngsi-ld/GeoProperty"],
             "https://uri.etsi.org/ngsi-ld/hasValue": [{
@@ -297,10 +297,5 @@ mod tests {
             }]
         }));
         assert!(matches!(family_target(&geometry).map(|target| target.value), Some(TargetValue::Structure)));
-        let (value, _) = target_of(&json!({
-            "@type": ["https://uri.etsi.org/ngsi-ld/GeoProperty"],
-            "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "{\"type\":\"Point\",\"coordinates\":[1,2]}"}]
-        }));
-        pretty_assertions::assert_eq!(value, json!("{\"type\":\"Point\",\"coordinates\":[1,2]}"));
     }
 }

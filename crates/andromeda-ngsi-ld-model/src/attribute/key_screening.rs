@@ -254,12 +254,12 @@ fn screen_keys_in_entity(entity: &Entity, at: &[JsonPointerSegment], terms: &Exp
 }
 
 /// The key rule over the foreign members of a geometry standing at `at`: each
-/// name, and each value read under the term its name is. A geometry written
-/// as a string (clause 4.7.2) is no JSON-LD.
+/// name, and each value read under the term its name is, whether the geometry
+/// was written as an object or as the clause 4.7.2 string encoding it.
 pub(crate) fn screen_keys_in_geometry(geometry: &GeoPropertyValue, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     let foreign = match geometry {
         GeoPropertyValue::Geometry(geometry) => geometry.members().map(GeoJsonMembers::foreign),
-        GeoPropertyValue::Encoded(_) | GeoPropertyValue::Null(_) | GeoPropertyValue::Oversized(_) => None,
+        GeoPropertyValue::Null(_) | GeoPropertyValue::Oversized(_) => None,
     };
     foreign.into_iter().flat_map(ForeignMembers::iter).try_for_each(|(name, value)| {
         let at = extended(at, member_segment(name.as_ref()));

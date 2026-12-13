@@ -22,7 +22,6 @@ use andromeda_ngsi_ld_entity::{
     literal::LiteralError,
     refusal::EntityRefusal,
 };
-use andromeda_ngsi_ld_geometry::geojson::GeometryError;
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::AttributeType,
@@ -102,9 +101,6 @@ pub enum AssemblyError {
     /// A structured value holds the NGSI-LD Null, which state never does.
     #[error("an instance of '{0}' stores the NGSI-LD Null")]
     NullInState(AttributeName),
-    /// The stored clause 4.7.2 string is not a geometry.
-    #[error(transparent)]
-    EncodedGeometry(#[from] GeometryError),
     /// The stored `VocabProperty` term is not a name.
     #[error(transparent)]
     Term(#[from] NgsiLdReferenceError),

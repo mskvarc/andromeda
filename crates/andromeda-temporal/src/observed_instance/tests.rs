@@ -1,8 +1,13 @@
 //! The observation each written instance records, family by family.
 
 use crate::{error::TemporalError, observed_instance::ObservedInstance};
-use andromeda_ngsi_ld_entity::{document::instance_document::InstanceDocument, expanded_value_name::ExpandedValueName, geometry_value::GeometryValue};
-use andromeda_ngsi_ld_geometry::geometry::Geometry;
+use andromeda_ngsi_ld_entity::{
+    document::instance_document::InstanceDocument,
+    expanded_value_name::ExpandedValueName,
+    geometry_value::GeometryValue,
+    node_id::NodeId,
+};
+use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     identifier::Identifier,
@@ -374,11 +379,12 @@ fn the_metadata_holds_neither_the_value_nor_the_identity_nor_the_time_axes() {
     );
 }
 
-/// The geometry of a `GeoProperty` is recorded as the geometry it is, whether
-/// expansion made a `GeoJSON` node of it or the client wrote the clause 4.7.2
-/// string.
+/// Clause 4.7.2 with IETF RFC 7946 sections 5 and 6.1: a geometry, written as
+/// an object or as the JSON string encoding it, reaches the record as the
+/// `GeoJSON` node expansion makes of it, and is recorded with its positions,
+/// its `bbox`, its foreign members and its `id`.
 #[test]
-fn a_geo_property_records_its_geometry_however_it_was_written() {
+fn a_geo_property_records_its_geometry_with_its_box_foreign_members_and_id() {
     let polygon = json!({
         "type": "Polygon",
         "coordinates": [
@@ -386,7 +392,10 @@ fn a_geo_property_records_its_geometry_however_it_was_written() {
             [[1.0, 1.0], [1.0, 2.0], [2.0, 2.0], [1.0, 1.0]]
         ]
     });
-    let written = Geometry::from_geojson_text(&polygon.to_string()).expect("the fixture is a valid Polygon");
+    let written = WrittenGeometry::from_encoded(&polygon.to_string(), None)
+        .expect("JSON text")
+        .into_typed()
+        .expect("the fixture is a valid Polygon");
     let point = |x: f64, y: f64| json!({"@list": [{"@value": x}, {"@value": y}]});
     let node = json!({
         "@type": ["https://purl.org/geojson/vocab#Polygon"],
@@ -395,14 +404,24 @@ fn a_geo_property_records_its_geometry_however_it_was_written() {
             {"@list": [point(1.0, 1.0), point(1.0, 2.0), point(2.0, 2.0), point(1.0, 1.0)]}
         ]}]
     });
-    for geometry in [node, json!({"@value": polygon.to_string()})] {
-        let instance = json!({"@type": [GEO_PROPERTY], expanded_properties::VALUE.as_str(): [geometry]});
-        pretty_assertions::assert_eq!(
-            recorded(&instance),
-            TemporalValue::Geometry(GeometryValue::new(written.form().clone())),
-            "{instance}"
-        );
-    }
+    let instance = json!({"@type": [GEO_PROPERTY], expanded_properties::VALUE.as_str(): [node]});
+    pretty_assertions::assert_eq!(recorded(&instance), TemporalValue::Geometry(GeometryValue::new(written.form().clone())));
+    let mut with_members = node;
+    with_members["@id"] = json!("urn:ngsi-ld:Geometry:plot");
+    with_members["https://purl.org/geojson/vocab#bbox"] = json!([{"@list": [{"@value": 0.0}, {"@value": 0.0}, {"@value": 4.0}, {"@value": 4.0}]}]);
+    with_members["https://example.org/title"] = json!([{"@value": "plot"}]);
+    let instance = json!({"@type": [GEO_PROPERTY], expanded_properties::VALUE.as_str(): [with_members]});
+    let TemporalValue::Geometry(geometry) = recorded(&instance) else {
+        panic!("a geometry is recorded");
+    };
+    pretty_assertions::assert_eq!(geometry.form(), written.form());
+    let members = geometry.members().expect("the members are recorded");
+    pretty_assertions::assert_eq!(members.id().map(NodeId::as_str), Some("urn:ngsi-ld:Geometry:plot"));
+    pretty_assertions::assert_eq!(members.bbox().map(|bbox| bbox.ordinates().collect::<Vec<_>>()), Some(vec![0.0, 0.0, 4.0, 4.0]));
+    pretty_assertions::assert_eq!(
+        members.foreign().keys().map(ExpandedValueName::as_str).collect::<Vec<_>>(),
+        vec!["https://example.org/title"]
+    );
 }
 
 /// Clause 4.5.0: an instance whose value is its family's deletion encoding

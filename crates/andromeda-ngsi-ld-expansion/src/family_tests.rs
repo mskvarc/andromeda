@@ -15,7 +15,6 @@ use andromeda_ngsi_ld_entity::{
         written_value::{ValueSlot, WrittenValue},
     },
     expanded_value::ExpandedValue,
-    geo_value::GeoValue,
     list_object::ListObject,
     literal::LiteralValue,
     value_mode::{Fragment, FragmentMember, FragmentText},
@@ -207,33 +206,37 @@ async fn a_geo_property_keeps_the_positions_the_transport_read() {
     .expect("the fixture expands")
     .agreed();
 
-    let ValueSlot::Set(WrittenValue::Geometry(GeoValue::Geometry(point))) = instance(&document, "https://uri.etsi.org/ngsi-ld/location").value() else {
+    let ValueSlot::Set(WrittenValue::Geometry(point)) = instance(&document, "https://uri.etsi.org/ngsi-ld/location").value() else {
         panic!("a geometry");
     };
     pretty_assertions::assert_eq!(point.form().geometry_type(), GeometryType::Point);
-    let ValueSlot::Set(WrittenValue::Geometry(GeoValue::Geometry(area))) = instance(&document, &term("area")).value() else {
+    let ValueSlot::Set(WrittenValue::Geometry(area)) = instance(&document, &term("area")).value() else {
         panic!("a geometry");
     };
     pretty_assertions::assert_eq!(area.form().position_count().get(), 4);
 }
 
-/// Clause 4.7.2: a geometry written as a JSON string stays its text.
+/// Clause 4.7.2: a geometry written as a JSON string expands, on both paths,
+/// as the geometry object it encodes.
 #[tokio::test]
-async fn a_string_encoded_geometry_stays_its_text() {
-    let text = r#"{"type":"Point","coordinates":[1,2]}"#;
-    let document = entity(
-        &engine(),
-        json!({"id": "urn:ngsi-ld:Site:2", "type": "Site", "location": {"type": "GeoProperty", "value": text}}),
-        Normalization::Entity,
-    )
-    .await
-    .expect("the fixture expands")
-    .agreed();
-
-    let ValueSlot::Set(WrittenValue::Geometry(GeoValue::Encoded(encoded))) = instance(&document, "https://uri.etsi.org/ngsi-ld/location").value() else {
-        panic!("an encoded geometry");
+async fn a_string_encoded_geometry_expands_as_the_geometry_it_encodes() {
+    let point = json!({"type": "Point", "coordinates": [1, 2]});
+    let expanded = |value: sonic_rs::Value| async move {
+        entity(
+            &engine(),
+            json!({"id": "urn:ngsi-ld:Site:2", "type": "Site", "location": {"type": "GeoProperty", "value": value}}),
+            Normalization::Entity,
+        )
+        .await
+        .expect("the fixture expands")
+        .agreed()
     };
-    pretty_assertions::assert_eq!(encoded.as_str(), text);
+    let from_string = expanded(json!(point.to_string())).await;
+    let ValueSlot::Set(WrittenValue::Geometry(geometry)) = instance(&from_string, "https://uri.etsi.org/ngsi-ld/location").value() else {
+        panic!("a geometry");
+    };
+    pretty_assertions::assert_eq!(geometry.form().geometry_type(), GeometryType::Point);
+    pretty_assertions::assert_eq!(from_string, expanded(point).await);
 }
 
 /// A Property whose value is `GeoJSON`-shaped is a structured value: the `GeoJSON`

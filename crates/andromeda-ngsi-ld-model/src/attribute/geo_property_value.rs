@@ -2,38 +2,41 @@
 //! 4.5.0).
 //!
 //! Clause 4.7.1 makes the value a `GeoJSON` geometry, any RFC 7946 geometry but
-//! a `GeometryCollection`; clause 4.7.2 also admits the geometry written as a
-//! JSON string, which is kept as written; and clause 4.5.0 uses the NGSI-LD
-//! Null as the value of an element a notification, a merge or a temporal
-//! evolution reports deleted.
+//! a `GeometryCollection`. Clause 4.7.2 also admits the geometry written as a
+//! JSON string, which is one spelling of that geometry: the string is read
+//! here, where the value is admitted, by the reader an object geometry is read
+//! by, and held as the geometry it encodes, its `bbox`, foreign members and
+//! `id` included. Clause 4.5.0 uses the NGSI-LD Null as the value of an
+//! element a notification, a merge or a temporal evolution reports deleted.
 
 use crate::formed_string::FormedString;
-use andromeda_ngsi_ld_entity::geo_value::EncodedGeometry;
 use andromeda_ngsi_ld_geometry::{
     form::GeometryForm,
     geojson::GeometryError,
     geometry::Geometry,
     geometry_census::GeometryPositionLimit,
     typed_geometry_refusal::TypedGeometryRefusal,
+    written_geometry::WrittenGeometry,
 };
-use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
+use andromeda_ngsi_ld_number::json_value::{
+    json_error_text::JsonErrorText,
+    text_admission::{JsonTextRefusal, admit_observed_json_text},
+};
 use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeShape},
+    embedded_context_admission::{EmbeddedContext, EmbeddedContextSearch},
     string_literal::{StringForm, ValueObjectFault, value_object_text},
 };
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::{NULL_URI, is_ngsi_ld_null};
 use serde::{Serialize, Serializer, ser::Error as SerializeError};
-use std::borrow::Cow;
 use thiserror::Error;
 
 /// The value of one `GeoProperty` instance.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GeoPropertyValue {
-    /// A `GeoJSON` geometry, its `bbox` and foreign members kept.
+    /// A `GeoJSON` geometry, written as an object or as the clause 4.7.2
+    /// string encoding it, its `bbox` and foreign members kept.
     Geometry(Geometry),
-    /// A geometry written as a JSON string (clause 4.7.2), kept as its text in
-    /// the form the string is written in.
-    Encoded(FormedString<EncodedGeometry>),
     /// The NGSI-LD Null: the geometry was deleted (clause 4.5.0). The Null is
     /// a string, kept in the form it is written in.
     Null(StringForm),
@@ -46,19 +49,29 @@ pub enum GeoPropertyValue {
 /// Why a compact node is no `GeoProperty` value.
 #[derive(Debug, Error)]
 pub enum GeoValueRefusal {
-    /// The geometry object is not read as the typed geometry.
+    /// The geometry, written as an object or as a string, is not read as the
+    /// typed geometry.
     #[error(transparent)]
     Typed(#[from] TypedGeometryRefusal),
     /// The geometry object is no `GeoJSON` geometry object the reader reads.
     #[error("the value is no GeoJSON geometry object: {}", JsonErrorText::new(.0))]
     Written(#[source] sonic_rs::Error),
-    /// A string is no geometry clause 4.7.2 admits, or the value is neither a
-    /// geometry object nor a string.
+    /// A string is no JSON text or encodes no object with a `type`, or the
+    /// value is neither a geometry object nor a string.
     #[error(transparent)]
     Geometry(#[from] GeometryError),
     /// A value object holds no string.
     #[error(transparent)]
     Literal(#[from] ValueObjectFault),
+    /// The text of a string geometry holds what a request text may not: a
+    /// string or member name the broker cannot hold, a repeated member name
+    /// or a number outside the supported range.
+    #[error("the string-encoded geometry is refused: {0}")]
+    EncodedText(#[source] JsonTextRefusal),
+    /// The text of a string geometry carries a user `@context`, which clause
+    /// 5.5.7 admits only at the top level of a document.
+    #[error(transparent)]
+    EmbeddedContext(#[from] EmbeddedContext),
 }
 
 // Hand-written: each variant is written as the JSON value it stands for, which
@@ -67,7 +80,6 @@ impl Serialize for GeoPropertyValue {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             GeoPropertyValue::Geometry(geometry) => geometry.serialize(serializer),
-            GeoPropertyValue::Encoded(encoded) => encoded.serialize(serializer),
             GeoPropertyValue::Null(form) => FormedString::new(NULL_URI.as_str(), *form).serialize(serializer),
             GeoPropertyValue::Oversized(limit) => Err(SerializeError::custom(GeometryError::PositionLimit { limit: *limit })),
         }
@@ -75,54 +87,72 @@ impl Serialize for GeoPropertyValue {
 }
 
 impl GeoPropertyValue {
-    /// The `GeoProperty` value a compact node is. The clause 4.7.2 string and
+    /// The `GeoProperty` value a compact node is. A clause 4.7.2 string and
     /// the NGSI-LD Null are strings, which a context with a default
     /// `@language` or `@direction` has compaction write as value objects
     /// (JSON-LD 1.1 API section 6.3.2): an object holding `@value` is read as
-    /// the string it holds, any other object as a geometry.
+    /// the string it holds, any other object as a geometry. A string other
+    /// than the Null is read by [`WrittenGeometry::from_encoded`] within the
+    /// node's position limit, and taken as an object geometry is taken.
     ///
     /// # Errors
     ///
     /// Refuses a geometry object that is no geometry clause 4.7.1 admits, a
-    /// string that is none, a value object holding no string, and any other
-    /// value.
+    /// string that encodes none, a value object holding no string, and any
+    /// other value.
     pub fn from_node<'n, N: CompactNode<'n>>(node: N) -> Result<GeoPropertyValue, GeoValueRefusal> {
+        let positions = node.geometry_limit();
         match node.shape() {
             NodeShape::Geometry(form) => Ok(GeoPropertyValue::Geometry(typed(form))),
-            NodeShape::String(text) => string_value(text, StringForm::Bare),
+            NodeShape::String(text) => string_value(&text, StringForm::Bare, positions),
             NodeShape::Object(members) => match value_object_text(members)? {
-                Some(text) => string_value(text, StringForm::ValueObject),
-                None => node
-                    .read_geometry()
-                    .map_err(GeoValueRefusal::Written)
-                    .and_then(|written| match written.exceeded_positions() {
-                        Some(limit) => Ok(GeoPropertyValue::Oversized(limit)),
-                        None => written.into_typed().map(GeoPropertyValue::Geometry).map_err(GeoValueRefusal::from),
-                    }),
+                Some(text) => string_value(&text, StringForm::ValueObject, positions),
+                None => node.read_geometry().map_err(GeoValueRefusal::Written).and_then(written_value),
             },
             NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Array(_) => Err(GeoValueRefusal::Geometry(GeometryError::NotAnObject)),
         }
     }
 
-    /// The geometry, however it was written; none for the NGSI-LD Null.
+    /// The geometry; none for the NGSI-LD Null.
     #[must_use]
     pub const fn form(&self) -> Option<&GeometryForm> {
         match self {
             GeoPropertyValue::Geometry(geometry) => Some(geometry.form()),
-            GeoPropertyValue::Encoded(encoded) => Some(encoded.value().form()),
             GeoPropertyValue::Null(_) | GeoPropertyValue::Oversized(_) => None,
         }
     }
 }
 
 /// The value a string written in `form` is: the NGSI-LD Null, or the clause
-/// 4.7.2 geometry its text spells.
-fn string_value(text: Cow<'_, str>, form: StringForm) -> Result<GeoPropertyValue, GeoValueRefusal> {
-    if is_ngsi_ld_null(&text) {
+/// 4.7.2 geometry its text spells, its `coordinates` read within `positions`.
+fn string_value(text: &str, form: StringForm, positions: Option<GeometryPositionLimit>) -> Result<GeoPropertyValue, GeoValueRefusal> {
+    if is_ngsi_ld_null(text) {
         return Ok(GeoPropertyValue::Null(form));
     }
-    let encoded = EncodedGeometry::parse(text.into_owned())?;
-    Ok(GeoPropertyValue::Encoded(FormedString::new(encoded, form)))
+    let written = WrittenGeometry::from_encoded(text, positions)?;
+    admit_encoded_text(text)?;
+    written_value(written)
+}
+
+/// Admit the text of a clause 4.7.2 string as the text of a request is
+/// admitted, so the string is refused wherever the same geometry written as an
+/// object is. The string stands inside an attribute, below the top level of
+/// its document, so a user `@context` anywhere in it is refused (clause
+/// 5.5.7); one heading its own object is a keyword member, which the reader
+/// refuses.
+fn admit_encoded_text(text: &str) -> Result<(), GeoValueRefusal> {
+    let mut search = EmbeddedContextSearch::default();
+    admit_observed_json_text(text.as_bytes(), &mut search).map_err(GeoValueRefusal::EncodedText)?;
+    search.found().map_or(Ok(()), |found| Err(GeoValueRefusal::EmbeddedContext(found)))
+}
+
+/// The value a written geometry is: past the position limit it was read
+/// within, or the typed geometry it spells.
+fn written_value(written: WrittenGeometry) -> Result<GeoPropertyValue, GeoValueRefusal> {
+    match written.exceeded_positions() {
+        Some(limit) => Ok(GeoPropertyValue::Oversized(limit)),
+        None => written.into_typed().map(GeoPropertyValue::Geometry).map_err(GeoValueRefusal::from),
+    }
 }
 
 /// The geometry a node holds typed.
@@ -134,14 +164,17 @@ fn typed(form: &GeometryForm) -> Geometry {
 mod tests {
     use crate::attribute::geo_property_value::{GeoPropertyValue, GeoValueRefusal};
     use andromeda_json_literal::raw_json::RawJson;
-    use andromeda_ngsi_ld_geometry::{geojson::GeometryError, typed_geometry_refusal::TypedGeometryRefusal};
+    use andromeda_ngsi_ld_geometry::{geojson::GeometryError, geometry_census::GeometryPositionLimit, typed_geometry_refusal::TypedGeometryRefusal};
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_representation::{
-        compact_node::context_reading::ContextReading,
+        compact_node::{bounded_piece::BoundedPiece, context_reading::ContextReading},
         container_terms::ContainerTerms,
         core_term_aliases::CoreTermAliases,
         string_literal::{StringForm, ValueObjectFault},
+        value_budget::ValueBudget,
     };
     use sonic_rs::{Value, json};
+    use std::num::NonZeroUsize;
 
     /// The text of `value` as raw JSON.
     fn raw(value: &Value) -> RawJson {
@@ -198,25 +231,101 @@ mod tests {
         GeoPropertyValue::from_node(ContextReading::keyword_spellings().read(text.piece())).expect("the value reads")
     }
 
-    /// JSON-LD 1.1 API section 6.3.2: under a default language, compaction
-    /// writes the clause 4.7.2 string as a value object, which holds the same
-    /// geometry and is written back as read.
+    /// A Polygon with a `bbox`, an object-valued and an array-valued foreign
+    /// member and an `id`, its members in the order the geometry writes them.
+    fn gate() -> Value {
+        json!({
+            "type": "Polygon",
+            "coordinates": [[[13.3, 52.4], [13.5, 52.4], [13.5, 52.6], [13.3, 52.6], [13.3, 52.4]]],
+            "bbox": [13.3, 52.4, 13.5, 52.6],
+            "id": "urn:ngsi-ld:Geometry:gate",
+            "survey": {"by": "drone"},
+            "tags": ["north", "gate"],
+            "title": "gate"
+        })
+    }
+
+    /// ETSI GS CIM 009 v1.9.1 clause 4.7.2 with IETF RFC 7946 sections 5 and
+    /// 6.1: the string, bare or as the value object JSON-LD 1.1 API section
+    /// 6.3.2 has compaction write under a default language, is the geometry
+    /// it encodes, members and `id` included, and is written back as that
+    /// geometry object.
     #[test]
-    fn a_string_geometry_written_as_a_value_object_reads_as_the_string_in_that_form() {
-        let geometry = json!({"type": "Point", "coordinates": [1.5, 2.5]}).to_string();
-        for (written, form) in [(json!(geometry), StringForm::Bare), (json!({"@value": geometry}), StringForm::ValueObject)] {
+    fn a_string_geometry_bare_or_as_a_value_object_reads_as_the_geometry_object_and_writes_it() {
+        let object = gate();
+        let expected = read(&object);
+        assert!(matches!(expected, GeoPropertyValue::Geometry(_)), "{expected:?}");
+        let text = object.to_string();
+        for written in [json!(text), json!({"@value": text}), json!({"@value": text, "@language": "fr"})] {
             let read = read(&written);
-            let GeoPropertyValue::Encoded(encoded) = &read else {
-                panic!("{written} reads as the string form: {read:?}");
-            };
-            pretty_assertions::assert_eq!((encoded.value().as_str(), encoded.form()), (geometry.as_str(), form));
+            pretty_assertions::assert_eq!(read, expected, "{written}");
             pretty_assertions::assert_eq!(
                 sonic_rs::to_string(&read)
                     .and_then(|text| sonic_rs::from_str::<Value>(&text))
                     .expect("serialises"),
-                written
+                object,
+                "{written}"
             );
         }
+    }
+
+    /// The value `value` reads as through the keyword spellings, its
+    /// geometry recorded within `positions` positions.
+    fn read_within(value: &Value, positions: usize) -> GeoPropertyValue {
+        let text = raw(value);
+        let budget = ValueBudget::new(JsonValueLimit::new(NonZeroUsize::new(1_000).expect("a positive limit")));
+        let limit = GeometryPositionLimit::new(NonZeroUsize::new(positions).expect("a positive limit"));
+        GeoPropertyValue::from_node(BoundedPiece::new(text.piece(), limit, &budget)).expect("the value reads")
+    }
+
+    /// Clause 6.3.2: a string past the position limit is read no further than
+    /// the limit, as an object is, and is refused for its size before it is
+    /// used; one within the limit reads as its geometry.
+    #[test]
+    fn a_string_geometry_past_the_position_limit_reads_as_oversized_as_the_object_does() {
+        let line = json!({"type": "LineString", "coordinates": [[0, 0], [1, 1], [2, 2], [3, 3]]});
+        for written in [json!(line.to_string()), json!({"@value": line.to_string()}), line] {
+            let past = read_within(&written, 3);
+            assert!(matches!(past, GeoPropertyValue::Oversized(limit) if limit.get() == 3), "{written}: {past:?}");
+            assert!(matches!(read_within(&written, 4), GeoPropertyValue::Geometry(_)), "{written}");
+        }
+    }
+
+    /// Clause 4.7.2 parses the string as IETF RFC 7946 JSON, which names no
+    /// JSON-LD keyword, so a member named by one is refused by name, `@id`
+    /// among them, though an object may write `@id` for its `id` (clause 4.4).
+    #[test]
+    fn a_string_geometry_holding_a_keyword_member_is_refused_naming_it() {
+        let text = json!({"type": "Point", "coordinates": [1.5, 2.5], "@id": "urn:ngsi-ld:Geometry:1"}).to_string();
+        let refused = refusal(&json!(text), ContextReading::keyword_spellings());
+        let GeoValueRefusal::Typed(TypedGeometryRefusal::GeoJsonKeyword { keyword }) = refused else {
+            panic!("{text} is refused for its keyword, not {refused:?}");
+        };
+        pretty_assertions::assert_eq!(AsRef::<str>::as_ref(&keyword), "@id");
+        assert!(matches!(
+            read(&json!({"type": "Point", "coordinates": [1.5, 2.5], "@id": "urn:ngsi-ld:Geometry:1"})),
+            GeoPropertyValue::Geometry(_)
+        ));
+    }
+
+    /// Clause 4.7.2 accepts the string "if and only if" it parses into a JSON
+    /// object that is an RFC 7946 geometry clause 4.7.1 admits.
+    #[test]
+    fn a_string_that_encodes_no_admitted_geometry_is_refused() {
+        let reading = ContextReading::keyword_spellings;
+        assert!(matches!(
+            refusal(&json!("POINT(1 2)"), reading()),
+            GeoValueRefusal::Geometry(GeometryError::EncodedNotJson(_))
+        ));
+        assert!(matches!(
+            refusal(&json!("[1, 2]"), reading()),
+            GeoValueRefusal::Typed(TypedGeometryRefusal::Geometry(GeometryError::NotAnObject))
+        ));
+        let collection = json!({"type": "GeometryCollection", "geometries": [{"type": "Point", "coordinates": [1, 2]}]}).to_string();
+        assert!(matches!(
+            refusal(&json!(collection), reading()),
+            GeoValueRefusal::Typed(TypedGeometryRefusal::Geometry(GeometryError::GeometryCollectionUnsupported))
+        ));
     }
 
     /// Clause 4.5.0: the NGSI-LD Null of a deleted geometry, in either form a
@@ -236,6 +345,34 @@ mod tests {
                 written
             );
         }
+    }
+
+    /// `written` with each `#` standing for a backslash, so the escape it
+    /// spells reaches the reader as written.
+    fn escaped(written: &str) -> String {
+        written.replace('#', "\\")
+    }
+
+    /// Clause 4.7.2 with IETF RFC 8259 section 4 and clause 5.5.7: the text
+    /// of a string is admitted as a request text is, so a member named twice,
+    /// a string holding U+0000 and a user `@context` below its top level are
+    /// refused, as they are where the same geometry is written as an object.
+    #[test]
+    fn a_string_holding_what_a_request_text_may_not_is_refused_as_the_object_is() {
+        for text in [
+            r#"{"type":"Point","coordinates":[1,2],"x":1,"x":2}"#.to_owned(),
+            r#"{"type":"Point","coordinates":[1,2],"type":"Point"}"#.to_owned(),
+            escaped(r#"{"type":"Point","coordinates":[1,2],"note":"a#u0000b"}"#),
+        ] {
+            let refused = refusal(&json!(text), ContextReading::keyword_spellings());
+            assert!(matches!(refused, GeoValueRefusal::EncodedText(_)), "{text}: {refused:?}");
+        }
+        let text = r#"{"type":"Point","coordinates":[1,2],"x":{"@context":{"@vocab":"https://example.org/"},"y":1}}"#;
+        let refused = refusal(&json!(text), ContextReading::keyword_spellings());
+        assert!(
+            matches!(&refused, GeoValueRefusal::EmbeddedContext(found) if found.path.to_string() == "/x"),
+            "{refused:?}"
+        );
     }
 
     /// An object holding `@value` is a value object (JSON-LD 1.1 section

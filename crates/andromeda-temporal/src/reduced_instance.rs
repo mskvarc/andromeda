@@ -13,7 +13,7 @@ use andromeda_ngsi_ld_geometry::form::GeometryForm;
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, scope::path::ScopePath};
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_ngsi_ld_query_evaluation::queried_entity::{attribute_reading::QueriedEntity, located_entity::LocatedEntity, scoped_entity::ScopedEntity};
-use std::{borrow::Cow, iter};
+use std::iter;
 
 /// One instance of one Attribute of an entity, as the leaves reading that
 /// Attribute read it.
@@ -46,9 +46,8 @@ impl<'a> QueriedEntity<'a> for &'a ReducedInstance<'a> {
 }
 
 impl<'a> LocatedEntity<'a> for &'a ReducedInstance<'a> {
-    fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = Cow<'a, GeometryForm>> {
-        self.attribute_instances(attribute)
-            .filter_map(|instance| instance.geometry().map(Cow::Borrowed))
+    fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = &'a GeometryForm> {
+        self.attribute_instances(attribute).filter_map(|instance| instance.geometry())
     }
 }
 

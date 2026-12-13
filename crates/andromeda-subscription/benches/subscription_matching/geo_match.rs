@@ -12,7 +12,7 @@ use andromeda_ngsi_ld_entity::{
         attribute_instance_key::AttributeInstanceKey,
     },
 };
-use andromeda_ngsi_ld_geometry::geometry::Geometry;
+use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
 use andromeda_ngsi_ld_model::{
     entity_change::{EntityChange, EntityLifecycle},
     notification::ChangeOrigin,
@@ -62,7 +62,7 @@ fn near(at: (f64, f64)) -> Result<SubscriptionGeoFilter, SetupError> {
 fn near_geometry(relation: &str, text: &str) -> Result<SubscriptionGeoFilter, SetupError> {
     Ok(SubscriptionGeoFilter::Restricts(CompiledGeoQuery::new(
         relation.parse()?,
-        Geometry::from_geojson_text(text)?,
+        WrittenGeometry::from_encoded(text, None)?.into_geometry()?,
         LOCATION.as_str().parse()?,
     )))
 }

@@ -16,7 +16,11 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::{engine::term_lookup::PreparedTermContext, user_context_admission::AdmittedContext};
 use andromeda_ngsi_ld_entity::{admission::written_families::WrittenFamilies, entity_state::EntityState};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::{attribute::merge_member::MergeMember, entity::EntityPatch};
+use andromeda_ngsi_ld_model::{
+    attribute::{key_screening::member_segment, merge_key_screening::screen_keys_in_merge_member, merge_member::MergeMember},
+    entity::EntityPatch,
+};
+use andromeda_ngsi_ld_representation::{expansion_key_terms::ExpansionKeyTerms, merge_representation::MergeRepresentation};
 use andromeda_telemetry::entity::{self, EntityOperation};
 use std::sync::Arc;
 
@@ -61,7 +65,8 @@ impl EntityService {
             let prepared_context = self.write_admission.engine().prepare_term_context(context);
             let fragment = if options.rewrites_fragment() {
                 let mut adapted = patch.clone(); // clone: the caller keeps the fragment as written, for the registrations it forwards it to
-                self.adapt_merge_fragment(target, id, &mut adapted, &prepared_context, options).await?;
+                self.adapt_merge_fragment(target, id, &mut adapted, &prepared_context, context.terms().key_terms(), options)
+                    .await?;
                 // Clause 5.5.12 lets a merge fragment carry the NGSI-LD Null at
                 // any depth, but "a datasetId cannot be deleted by setting it to
                 // the value urn:ngsi-ld:null". Clause 4.18 admits the sentinel as
@@ -120,6 +125,7 @@ impl EntityService {
         id: &Identifier,
         fragment: &mut EntityPatch<MergeMember>,
         prepared_context: &PreparedTermContext,
+        key_terms: &ExpansionKeyTerms,
         options: MergeOptions<'_>,
     ) -> Result<(), EntityError> {
         let Some(existing) = self.reader.get(target, id).await? else {
@@ -138,6 +144,13 @@ impl EntityService {
                 options.lang,
             )
             .map_err(|error| EntityError::Validation(EntityValidationReason::MemberAdaptation(error)))?;
+            // Clause 4.6.4: a bare String a simplified fragment writes onto a
+            // `GeoProperty` becomes a geometry here, so the keys of its
+            // foreign members are screened only now.
+            if options.representation == MergeRepresentation::Simplified {
+                screen_keys_in_merge_member(value, &[member_segment(member)], key_terms)
+                    .map_err(|error| EntityError::Validation(EntityValidationReason::MemberKey(error)))?;
+            }
         }
         Ok(())
     }

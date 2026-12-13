@@ -8,10 +8,7 @@
 //! other tests of the binary do not disturb it.
 
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
-use andromeda_ngsi_ld_entity::{
-    document::written_value::{ValueSlot, WrittenValue},
-    geo_value::GeoValue,
-};
+use andromeda_ngsi_ld_entity::document::written_value::{ValueSlot, WrittenValue};
 use andromeda_ngsi_ld_expansion::{normalization::Normalization, typed_expander::TypedExpander, typed_expansion::TypedExpansion};
 use andromeda_ngsi_ld_geometry::{
     form::{GeometryForm, PolygonRings},
@@ -99,7 +96,7 @@ async fn a_million_position_polygon_expands_from_its_positions_without_a_tree() 
         panic!("the walk expands the polygon itself");
     };
     let location = &document.attributes()["https://uri.etsi.org/ngsi-ld/location"].instances()[0];
-    let ValueSlot::Set(WrittenValue::Geometry(GeoValue::Geometry(form))) = location.value() else {
+    let ValueSlot::Set(WrittenValue::Geometry(form)) = location.value() else {
         panic!("a geometry");
     };
     assert_eq!(form.form().position_count().get(), POSITIONS);

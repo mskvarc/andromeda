@@ -69,7 +69,7 @@ impl<'a> QueriedInstance<'a> for HeldInstance<'a> {
 
     fn geometry(self) -> Option<&'a GeometryValue> {
         match self.instance.value() {
-            FamilyValue::GeoProperty { geometry, .. } => geometry.as_geometry(),
+            FamilyValue::GeoProperty { geometry, .. } => Some(geometry),
             FamilyValue::Property { .. }
             | FamilyValue::Proof(_)
             | FamilyValue::Relationship { .. }

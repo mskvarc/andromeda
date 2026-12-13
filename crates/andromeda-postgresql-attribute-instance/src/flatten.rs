@@ -34,7 +34,6 @@ use andromeda_ngsi_ld_entity::{
     attributes::Attributes,
     expanded_value::{ExpandedValue, ValueNode},
     family_value::FamilyValue,
-    geo_value::GeoValue,
     instance::Instance,
     list_object::ListObject,
     literal::{Literal, LiteralValue},
@@ -188,15 +187,9 @@ fn stored_value(name: &AttributeName, family: &FamilyValue, keys: &NameKeys) -> 
             None => object(StructuredValue::Values(values.iter().map(ExpandedValue::to_fragment).collect())),
         },
         FamilyValue::Proof(proof) => sealed(proof, keys).map(column),
-        FamilyValue::GeoProperty { geometry, .. } => Ok(column(match geometry {
-            GeoValue::Geometry(geometry) => StoredValue::Geometry {
-                form: geometry.form().clone(),
-                members: geometry.members().map(stored_json).transpose()?,
-            },
-            GeoValue::Encoded(encoded) => StoredValue::String {
-                text: encoded.as_str().to_owned(),
-                annotation: LiteralAnnotation::Plain,
-            },
+        FamilyValue::GeoProperty { geometry, .. } => Ok(column(StoredValue::Geometry {
+            form: geometry.form().clone(),
+            members: geometry.members().map(stored_json).transpose()?,
         })),
         FamilyValue::Relationship { objects, .. } => match objects.as_slice() {
             [object] => Ok(column(StoredValue::Uri(object.clone()))),

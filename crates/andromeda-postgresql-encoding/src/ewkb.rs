@@ -222,6 +222,7 @@ mod tests {
         geometry::Geometry,
         line_string_coordinates::LineStringCoordinates,
         position::Position,
+        written_geometry::WrittenGeometry,
     };
     use geozero::error::GeozeroError;
     use sonic_rs::{Value, json};
@@ -230,7 +231,14 @@ mod tests {
     const EWKB_Z_FLAG: u32 = 0x8000_0000;
 
     fn parse(value: &Value) -> Geometry {
-        Geometry::from_geojson_text(&value.to_string()).expect("valid GeoJSON")
+        parse_text(&value.to_string())
+    }
+
+    /// The geometry the compact `GeoJSON` text `text` spells.
+    fn parse_text(text: &str) -> Geometry {
+        WrittenGeometry::from_encoded(text, None)
+            .and_then(WrittenGeometry::into_geometry)
+            .expect("valid GeoJSON")
     }
 
     fn point() -> Geometry {
@@ -311,7 +319,7 @@ mod tests {
     fn every_ordinate_round_trips_through_ewkb_bit_for_bit() {
         let written =
             r#"{"type":"LineString","coordinates":[[13.123456789012346,52.123456789012344,667.1234567890124],[179.99999999999997,-89.99999999999999,5E-324]]}"#;
-        let original = Geometry::from_geojson_text(written).expect("valid GeoJSON");
+        let original = parse_text(written);
         let ewkb = Ewkb::try_from(original.form()).expect("encodes");
         let decoded = Geometry::try_from(&ewkb).expect("decodes");
         pretty_assertions::assert_eq!(decoded, original);

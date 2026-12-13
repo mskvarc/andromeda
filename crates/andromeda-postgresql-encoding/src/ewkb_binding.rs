@@ -40,8 +40,17 @@ mod tests {
         ewkb::Ewkb,
         ewkb_binding::{geometry_bytes, reach_bytes},
     };
-    use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry::Geometry, position::Position};
+    use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry::Geometry, position::Position, written_geometry::WrittenGeometry};
     use pretty_assertions::assert_eq;
+
+    /// The positions the compact `GeoJSON` text `text` spells.
+    fn form(text: &str) -> GeometryForm {
+        WrittenGeometry::from_encoded(text, None)
+            .and_then(WrittenGeometry::into_geometry)
+            .expect("a valid geometry")
+            .into_parts()
+            .0
+    }
 
     #[test]
     fn an_absent_geometry_binds_as_null() {
@@ -50,22 +59,21 @@ mod tests {
 
     #[test]
     fn a_present_geometry_binds_as_its_ewkb_buffer() {
-        let geometry = GeometryForm::from_compact_text(&sonic_rs::json!({ "type": "Point", "coordinates": [13.38, 52.52] }).to_string()).expect("point parses");
+        let geometry = form(r#"{"type": "Point", "coordinates": [13.38, 52.52]}"#);
         let bytes = geometry_bytes(Some(&geometry)).expect("encodes").expect("present");
         assert_eq!(bytes.first(), Some(&0x01), "PostGIS reads little-endian EWKB: {bytes:?}");
     }
 
     #[test]
     fn a_point_binds_no_reach() {
-        let point = GeometryForm::from_compact_text(&sonic_rs::json!({ "type": "Point", "coordinates": [13.38, 52.52] }).to_string()).expect("point parses");
+        let point = form(r#"{"type": "Point", "coordinates": [13.38, 52.52]}"#);
         assert_eq!(reach_bytes(Some(&point)), None);
         assert_eq!(reach_bytes(None), None);
     }
 
     #[test]
     fn a_bowing_edge_binds_its_reach_as_a_polygon_that_decodes() {
-        let line = GeometryForm::from_compact_text(&sonic_rs::json!({ "type": "LineString", "coordinates": [[-30.0, 60.0], [30.0, 60.0]] }).to_string())
-            .expect("line parses");
+        let line = form(r#"{"type": "LineString", "coordinates": [[-30.0, 60.0], [30.0, 60.0]]}"#);
         let bytes = reach_bytes(Some(&line)).expect("a long edge bows");
         let decoded = Geometry::try_from(&Ewkb::try_from(bytes.as_slice()).expect("canonical EWKB")).expect("decodes");
         let GeometryForm::Polygon(rings) = decoded.form() else {

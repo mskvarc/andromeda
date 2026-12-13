@@ -7,9 +7,9 @@
 //! typed expansion does not multiply a payload as a JSON-LD node tree would, so
 //! the count is the same before and after it. Two things are counted:
 //!
-//! - the positions of every `GeoProperty` geometry (clause 4.7), in its object
-//!   form or encoded as a JSON string (clause 4.7.2), each geometry against
-//!   the position limit;
+//! - the positions of every `GeoProperty` geometry (clause 4.7), written as an
+//!   object or as the JSON string encoding it (clause 4.7.2), each geometry
+//!   against the position limit;
 //! - every other value the document holds, against the entity's value limit.
 //!   A JSON literal (clause 4.5.24) counts once whatever it holds, as it is
 //!   kept verbatim.
@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_entity::{
         written_value::{ValueSlot, WrittenValue},
     },
     expanded_value::ExpandedValue,
-    geo_value::GeoValue,
+    geometry_value::GeometryValue,
     value_mode::{Fragment, FragmentMember},
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -142,7 +142,7 @@ impl DocumentCensus {
 
     /// Count one geometry: its positions against the position limit, the
     /// geometry itself as one value.
-    fn geometry(&self, attribute: &AttributeName, geometry: &GeoValue) -> Result<(), PayloadBudgetExceeded> {
+    fn geometry(&self, attribute: &AttributeName, geometry: &GeometryValue) -> Result<(), PayloadBudgetExceeded> {
         if !self.budget.geometry_positions.admits(geometry.form().position_count()) {
             return Err(PayloadBudgetExceeded::GeometryPositions {
                 owner: GeometryOwner::Attribute(attribute.clone()), // clone: the refusal names the attribute it refuses

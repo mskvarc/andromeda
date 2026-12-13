@@ -13,14 +13,7 @@
 //! is a separate [`PlanarGeometry`] computed when a spatial operation needs it,
 //! so a geometry held in an entity carries its coordinates once.
 
-use crate::{
-    dimension::GeometryDimension,
-    form::GeometryForm,
-    geojson::GeometryError,
-    geojson_members::GeoJsonMembers,
-    planar::PlanarGeometry,
-    written_geometry::WrittenGeometry,
-};
+use crate::{dimension::GeometryDimension, form::GeometryForm, geojson_members::GeoJsonMembers, planar::PlanarGeometry};
 use geojson::Geometry as GeoJsonGeometry;
 
 /// A geometry attached to an NGSI-LD `GeoProperty` (clause 5.2.7).
@@ -59,27 +52,6 @@ impl Geometry {
             form,
             members: members.map(Box::new),
         }
-    }
-
-    /// Build from the text of a compact `GeoJSON` geometry object, which ETSI
-    /// GS CIM 009 v1.9.1 clause 4.7.2 also accepts as the content of a string
-    /// "if and only if it can be parsed into a JSON Object" that is a valid
-    /// RFC 7946 geometry.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`GeometryError::EncodedNotJson`] for text that is no single JSON
-    /// value, the [`GeometryError`] naming what is missing or misplaced if the
-    /// value is not a `GeoJSON` geometry object, [`GeometryError::Position`] if
-    /// one of its positions has an ordinate count RFC 7946 gives no meaning to
-    /// or lies off the CRS84 axes, [`GeometryError::LineString`] or
-    /// [`GeometryError::LinearRing`] for a line or ring RFC 7946 does not
-    /// admit, or [`GeometryError::GeometryCollectionUnsupported`] if it is a
-    /// `GeometryCollection`.
-    pub fn from_geojson_text(text: &str) -> Result<Geometry, GeometryError> {
-        sonic_rs::from_str::<WrittenGeometry>(text)
-            .map_err(GeometryError::EncodedNotJson)?
-            .into_geometry()
     }
 
     /// The geometry as received: every position with the altitude and the
@@ -142,12 +114,18 @@ mod tests {
         geometry::Geometry,
         linear_ring::LinearRingError,
         position::PositionError,
+        written_geometry::WrittenGeometry,
     };
     use sonic_rs::Value;
 
     /// Read `value` as the compact `GeoJSON` text it is written as.
     fn read(value: &Value) -> Result<Geometry, GeometryError> {
-        Geometry::from_geojson_text(&value.to_string())
+        read_text(&value.to_string())
+    }
+
+    /// Read `text` as the compact `GeoJSON` text of a geometry.
+    fn read_text(text: &str) -> Result<Geometry, GeometryError> {
+        WrittenGeometry::from_encoded(text, None).and_then(WrittenGeometry::into_geometry)
     }
 
     /// Where a refused position sits and what is wrong with it.
@@ -294,7 +272,7 @@ mod tests {
 
     #[test]
     fn a_coordinate_outside_the_finite_f64_domain_is_no_ordinate() {
-        let error = Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [1e400, 52.5]}"#).expect_err("coordinate must be rejected");
+        let error = read_text(r#"{"type": "Point", "coordinates": [1e400, 52.5]}"#).expect_err("coordinate must be rejected");
         assert!(
             matches!(
                 error,
@@ -344,7 +322,7 @@ mod tests {
 
     #[test]
     fn a_line_string_mixing_two_and_three_ordinate_positions_is_refused() {
-        let error = Geometry::from_geojson_text(r#"{"type": "LineString", "coordinates": [[13.4, 52.52], [13.5, 52.53, 250.0]]}"#)
+        let error = read_text(r#"{"type": "LineString", "coordinates": [[13.4, 52.52], [13.5, 52.53, 250.0]]}"#)
             .expect_err("positions disagreeing on altitude make no geometry");
         assert!(
             matches!(error, GeometryError::MixedArity { ref at } if *at == CoordinatePath::new(vec![1])),
@@ -406,21 +384,5 @@ mod tests {
         let geometry = read(&point_json()).expect("a point");
         assert!(geometry.members().is_none());
         assert!(size_of::<Geometry>() <= size_of::<GeometryForm>() + size_of::<usize>());
-    }
-
-    /// Clause 4.7.2: a string is a geometry if and only if it parses into a
-    /// valid geometry object.
-    #[test]
-    fn a_text_is_a_geometry_only_when_it_parses_into_one() {
-        let from_text = Geometry::from_geojson_text(&point_json().to_string()).expect("a point");
-        pretty_assertions::assert_eq!(from_text, sonic_rs::from_value::<Geometry>(&point_json()).expect("a point"));
-        let not_json = Geometry::from_geojson_text("POINT(1 2)").expect_err("no JSON text");
-        assert!(matches!(not_json, GeometryError::EncodedNotJson(_)), "{not_json:?}");
-        let trailing = Geometry::from_geojson_text(r#"{"type": "Point", "coordinates": [1, 2]} x"#).expect_err("trailing characters");
-        assert!(matches!(trailing, GeometryError::EncodedNotJson(_)), "{trailing:?}");
-        let not_an_object = Geometry::from_geojson_text("[1, 2]").expect_err("no object");
-        assert!(matches!(not_an_object, GeometryError::NotAnObject), "{not_an_object:?}");
-        let not_a_geometry = Geometry::from_geojson_text("{\"a\": 1}").expect_err("no geometry");
-        assert!(matches!(not_a_geometry, GeometryError::MissingType), "{not_a_geometry:?}");
     }
 }

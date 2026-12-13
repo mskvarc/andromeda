@@ -22,7 +22,7 @@ use crate::{
     version::fallback::InstanceMember,
 };
 use andromeda_json_literal::piece::JsonPiece;
-use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry::Geometry};
+use andromeda_ngsi_ld_geometry::geometry::Geometry;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_model::attribute::{
     common_fields::CommonAttributeFields,
@@ -38,10 +38,9 @@ use serde::{Serialize, Serializer};
 /// The geometry a Feature carries.
 #[derive(Debug)]
 pub(crate) enum FeatureGeometry<'a> {
-    /// A `GeoProperty` geometry, written from its positions.
+    /// A `GeoProperty` geometry, written as an object or as the clause 4.7.2
+    /// string encoding it, written from its positions.
     Typed(&'a Geometry),
-    /// The geometry a clause 4.7.2 string encodes, written from its positions.
-    Form(&'a GeometryForm),
     /// A geometry read out of a rendered member.
     Written(GeoJsonGeometry),
     /// No geometry: clause 4.5.16.1 writes it as `null`.
@@ -52,7 +51,6 @@ impl Serialize for FeatureGeometry<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             FeatureGeometry::Typed(geometry) => geometry.serialize(serializer),
-            FeatureGeometry::Form(form) => form.serialize(serializer),
             FeatureGeometry::Written(geometry) => geometry.serialize(serializer),
             FeatureGeometry::Undefined => serializer.serialize_none(),
         }
@@ -198,12 +196,11 @@ fn held_or_typed(geo_property: &GeoProperty) -> FeatureGeometry<'_> {
     geo_property.value.read().map_or(FeatureGeometry::Undefined, typed)
 }
 
-/// The Feature geometry a `GeoProperty` value is: its geometry however it was
-/// written, none for the NGSI-LD Null of a deleted one.
+/// The Feature geometry a `GeoProperty` value is: its geometry, none for the
+/// NGSI-LD Null of a deleted one.
 const fn typed(value: &GeoPropertyValue) -> FeatureGeometry<'_> {
     match value {
         GeoPropertyValue::Geometry(geometry) => FeatureGeometry::Typed(geometry),
-        GeoPropertyValue::Encoded(encoded) => FeatureGeometry::Form(encoded.value().form()),
         GeoPropertyValue::Null(_) | GeoPropertyValue::Oversized(_) => FeatureGeometry::Undefined,
     }
 }

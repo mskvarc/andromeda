@@ -31,7 +31,7 @@ use crate::{
     geometry::Geometry,
     geometry_census::GeometryPositionLimit,
     geometry_member_reading::{GeometryKeySeed, read_member},
-    geometry_members::{ForeignMemberReading, GeometryMembers, JsonLdKeywordMember},
+    geometry_members::{GeometryMembers, JsonLdKeywordMember},
     member_naming::MemberNaming,
     typed_geometry_refusal::TypedGeometryRefusal,
 };
@@ -59,21 +59,10 @@ impl WrittenGeometry {
     ///
     /// # Errors
     ///
-    /// Returns the [`GeometryError`] naming what the object lacks or misplaces,
-    /// as [`Geometry::from_geojson_text`] gives for the same text.
+    /// Returns the [`GeometryError`] naming what the object lacks or
+    /// misplaces.
     pub fn into_geometry(self) -> Result<Geometry, GeometryError> {
         self.geometry
-    }
-
-    /// Read a written `GeoJSON` text's geometry from `deserializer`, its
-    /// members named as written and its foreign members passed over for a
-    /// reader that wants the form alone.
-    pub(crate) fn deserialize_without_foreign_members<'de, D: Deserializer<'de>>(deserializer: D) -> Result<WrittenGeometry, D::Error> {
-        deserializer.deserialize_any(WrittenGeometryVisitor {
-            foreign: ForeignMemberReading::Skipped,
-            positions: None,
-            naming: MemberNaming::GeoJson,
-        })
     }
 
     /// The seed that reads a written geometry, its members named as `naming`
@@ -242,7 +231,6 @@ impl<'de> DeserializeSeed<'de> for WrittenGeometrySeed {
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<WrittenGeometry, D::Error> {
         deserializer.deserialize_any(WrittenGeometryVisitor {
-            foreign: ForeignMemberReading::Kept,
             positions: self.positions,
             naming: self.naming,
         })
@@ -257,11 +245,9 @@ impl<'de> Deserialize<'de> for Geometry {
     }
 }
 
-/// Reads one written geometry.
+/// Reads one written geometry, its foreign members kept.
 #[derive(Clone, Copy, Debug)]
 struct WrittenGeometryVisitor {
-    /// Whether the foreign members the object carries are kept.
-    foreign: ForeignMemberReading,
     /// The positions a geometry may hold, when `coordinates` is recorded only
     /// that far.
     positions: Option<GeometryPositionLimit>,
@@ -319,7 +305,7 @@ impl<'de> Visitor<'de> for WrittenGeometryVisitor {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WrittenGeometry, A::Error> {
         let mut members = GeometryMembers::default();
-        let keys = GeometryKeySeed::new(self.naming, self.foreign);
+        let keys = GeometryKeySeed::new(self.naming);
         let Some(mut key) = map.next_key_seed(keys)? else {
             return Ok(WrittenGeometry::of_members(members, self.positions, self.naming));
         };
@@ -421,9 +407,7 @@ mod tests {
     }
 
     /// IETF RFC 8259 section 7: a `type` written with an escape names the
-    /// type its characters spell, a `type` that is no string names none, and
-    /// a reading that passes over the foreign members still reports a
-    /// keyword member.
+    /// type its characters spell, and a `type` that is no string names none.
     #[test]
     fn a_type_written_with_an_escape_names_the_type_it_spells() {
         let escaped = sonic_rs::from_str::<WrittenGeometry>(r#"{"type": "Po\u0069nt", "coordinates": [1, 2]}"#).expect("read");
@@ -435,10 +419,6 @@ mod tests {
         assert!(matches!(unknown.into_geometry(), Err(GeometryError::UnknownType(_))));
         let numeric = sonic_rs::from_str::<WrittenGeometry>(r#"{"type": 7, "coordinates": [1, 2]}"#).expect("read");
         assert!(matches!(numeric.into_geometry(), Err(GeometryError::MissingType)));
-        let text = r#"{"title": "x", "@context": {}, "type": "Point", "coordinates": [1, 2], "@id": "urn:a"}"#;
-        let (geometry, keyword) = parts(WrittenGeometry::deserialize_without_foreign_members(&mut sonic_rs::Deserializer::from_str(text)).expect("read"));
-        pretty_assertions::assert_eq!(keyword.as_deref(), Some("@context"));
-        assert!(geometry.expect("a point").members().is_none());
     }
 
     /// The geometry `written` spells, or why it spells none, and the name of

@@ -9,7 +9,6 @@ use andromeda_ngsi_ld_entity::{
         written_value::{ValueSlot, WrittenValue},
     },
     expanded_value::ExpandedValue,
-    geo_value::GeoValue,
     literal::{Literal, LiteralError, LiteralValue},
     non_empty::{EmptyCollection, NonEmpty},
 };
@@ -190,7 +189,7 @@ fn rendered_value(value: TemporalValue, attribute_type: AttributeType, value_typ
             literal(LiteralValue::String(spelling.spell(&number).into()), datatype)
         }
         TemporalValue::DeclaredBoolean { flag, datatype } => literal(LiteralValue::String(flag.to_string().into()), datatype),
-        TemporalValue::Geometry(geometry) => WrittenValue::Geometry(GeoValue::Geometry(geometry)),
+        TemporalValue::Geometry(geometry) => WrittenValue::Geometry(geometry),
         TemporalValue::Structured(structured) => structured.into_written(),
         TemporalValue::DateTime { instant, datatype } => literal(LiteralValue::String(rendered_instant(instant).into()), datatype),
         TemporalValue::Date { date, datatype } => literal(LiteralValue::String(TimeValue::Date(date).to_string().into()), datatype),

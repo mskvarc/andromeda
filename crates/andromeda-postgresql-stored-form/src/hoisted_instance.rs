@@ -14,8 +14,7 @@
 //! rewrites it heap-only; every other row holds its geometry in
 //! `value_geometry`. A reader of an instance's geometry reads whichever of
 //! the two the row holds, from the row it already reads. A hoisted row whose
-//! value is of another kind, a `GeoProperty` holding a JSON string, holds
-//! neither.
+//! value is of another kind holds neither.
 
 use andromeda_postgresql_schema::current::CurrentAttributes;
 use sea_query::{DynIden, Expr, ExprTrait, Func, SimpleExpr};

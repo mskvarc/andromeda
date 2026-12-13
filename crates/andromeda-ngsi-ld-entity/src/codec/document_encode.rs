@@ -20,7 +20,7 @@ use crate::{
             write_reference,
             write_text,
         },
-        geometry_encode::GeoValueOut,
+        geometry_encode::GeometryOut,
         instance_encode::write_seals,
         value_encode::{ListOut, NullValueOut, ValuesOut},
     },
@@ -114,7 +114,7 @@ fn write_written_value<M: SerializeMap>(map: &mut M, value: &WrittenValue) -> Re
     let key = value.carrier().iri().into_inner();
     match value {
         WrittenValue::Value(values) => map.serialize_entry(key, &ValuesOut::<Fragment>(values.as_slice())),
-        WrittenValue::Geometry(geometry) => map.serialize_entry(key, &One(GeoValueOut(geometry))),
+        WrittenValue::Geometry(geometry) => map.serialize_entry(key, &One(GeometryOut(geometry))),
         WrittenValue::Object(objects) => map.serialize_entry(key, &UrisOut(objects.as_slice())),
         WrittenValue::LanguageMap(entries) => map.serialize_entry(key, &LanguageEntriesOut(entries)),
         WrittenValue::Vocab(vocab) => map.serialize_entry(key, &NamesOut(vocab.as_slice())),

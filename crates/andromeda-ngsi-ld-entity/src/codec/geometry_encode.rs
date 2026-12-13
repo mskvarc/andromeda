@@ -5,16 +5,14 @@
 //! `{"@value": n}` ordinates, then the `@id`, the `bbox` as one `@list` of
 //! ordinates and each foreign member as the expanded values it holds. An
 //! ordinate is held as a double, and is written as the canonical spelling of
-//! that double's shortest round-trip decimal; the clause 4.7.2 string form is
-//! written back as its text.
+//! that double's shortest round-trip decimal.
 
 use crate::{
     codec::{
         geojson_members_codec::{member_entries, write_members},
-        value_encode::{ListOut, TextOut},
+        value_encode::ListOut,
     },
     expanded_geometry_type::geometry_type_iri,
-    geo_value::GeoValue,
     geometry_value::GeometryValue,
 };
 use andromeda_ngsi_ld_geometry::{
@@ -28,20 +26,9 @@ use andromeda_ngsi_ld_number::float_spelling::CanonicalFloat;
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
-/// One `GeoProperty` value, as the element of its `hasValue` array.
-pub(crate) struct GeoValueOut<'a>(pub(crate) &'a GeoValue);
-
-impl Serialize for GeoValueOut<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.0 {
-            GeoValue::Geometry(value) => GeometryOut(value).serialize(serializer),
-            GeoValue::Encoded(encoded) => TextOut(encoded.as_str()).serialize(serializer),
-        }
-    }
-}
-
-/// A geometry as its `GeoJSON` vocabulary node.
-struct GeometryOut<'a>(&'a GeometryValue);
+/// One `GeoProperty` geometry as its `GeoJSON` vocabulary node, the element
+/// of its `hasValue` array.
+pub(crate) struct GeometryOut<'a>(pub(crate) &'a GeometryValue);
 
 impl Serialize for GeometryOut<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -161,8 +148,8 @@ impl Serialize for OrdinateOut {
 
 #[cfg(test)]
 mod tests {
-    use crate::{codec::geometry_encode::GeoValueOut, geo_value::GeoValue, geometry_value::GeometryValue};
-    use andromeda_ngsi_ld_geometry::geometry::Geometry;
+    use crate::{codec::geometry_encode::GeometryOut, geometry_value::GeometryValue};
+    use andromeda_ngsi_ld_geometry::written_geometry::WrittenGeometry;
 
     /// The number tokens of `text`, in order: every run of number characters.
     fn number_tokens(text: &str) -> Vec<&str> {
@@ -176,10 +163,13 @@ mod tests {
     #[test]
     fn the_stored_document_and_a_response_spell_every_ordinate_alike() {
         let written = r#"{"type":"Polygon","coordinates":[[[13,52,1.5e300],[-180,1e-7,0],[179.8451356,-0.0,13.123456789012345678],[13,52,1.5e300]]]}"#;
-        let geometry = Geometry::from_geojson_text(written).expect("a valid geometry");
+        let geometry = WrittenGeometry::from_encoded(written, None)
+            .expect("JSON text")
+            .into_typed()
+            .expect("a valid geometry");
         let response = sonic_rs::to_string(geometry.form()).expect("the geometry writes");
         let (form, _) = geometry.into_parts();
-        let stored = sonic_rs::to_string(&GeoValueOut(&GeoValue::Geometry(GeometryValue::with_members(form, None)))).expect("the stored form writes");
+        let stored = sonic_rs::to_string(&GeometryOut(&GeometryValue::with_members(form, None))).expect("the stored form writes");
         let stored_tokens: Vec<&str> = number_tokens(stored.split_once("coordinates").map_or("", |(_, rest)| rest));
         pretty_assertions::assert_eq!(number_tokens(&response), stored_tokens);
         assert!(!response.contains("13.0"), "{response}");

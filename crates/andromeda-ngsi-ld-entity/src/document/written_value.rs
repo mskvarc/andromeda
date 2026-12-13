@@ -9,7 +9,7 @@
 use crate::{
     document::value_carrier::ValueCarrier,
     expanded_value::ExpandedValue,
-    geo_value::GeoValue,
+    geometry_value::GeometryValue,
     language_entries::LanguageEntries,
     list_object::ListObject,
     non_empty::NonEmpty,
@@ -28,7 +28,7 @@ pub enum WrittenValue {
     /// [`ValueSlot::Absent`] instead.
     Value(Vec<ExpandedValue<Fragment>>),
     /// `value` of an instance declaring itself a `GeoProperty`.
-    Geometry(GeoValue),
+    Geometry(GeometryValue),
     /// `object`.
     Object(NonEmpty<Uri>),
     /// `languageMap`; a merge may delete one language with the NGSI-LD Null.

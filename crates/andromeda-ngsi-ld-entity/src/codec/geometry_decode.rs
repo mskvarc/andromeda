@@ -1,9 +1,11 @@
 //! Reading the `value` of a `GeoProperty` instance (clause 4.7).
 //!
 //! The value is one element: the `GeoJSON` vocabulary node expansion produces
-//! from a geometry object, the clause 4.7.2 string literal, or the NGSI-LD
-//! Null of a deletion. Clause 4.7.1 admits nothing else: a `GeometryCollection`,
-//! a JSON literal, or any other value is refused. The node's `coordinates` are
+//! from a geometry object, or the NGSI-LD Null of a deletion. Clause 4.7.1
+//! admits nothing else: a `GeometryCollection`, a JSON literal, a string or
+//! any other value is refused. A clause 4.7.2 string is read into its geometry
+//! where the value is admitted, before expansion, so no expanded or stored
+//! geometry is a string. The node's `coordinates` are
 //! recorded onto a coordinate tape, whichever of them and its `@type` came
 //! first, and read as the type nests them once the node is closed. Its `@id`
 //! (the geometry's `id`, which the core context maps to `@id`), its `bbox` (IETF
@@ -23,7 +25,6 @@ use crate::{
     },
     expanded_geometry_type::expanded_geometry_type,
     expanded_value::ExpandedValue,
-    geo_value::{EncodedGeometry, GeoValue},
     geometry_value::GeometryValue,
     member_shape::MemberShape,
     refusal::EntityRefusal,
@@ -42,7 +43,7 @@ use std::fmt;
 #[derive(Debug)]
 pub(crate) enum GeoDecoded {
     /// A geometry.
-    Value(GeoValue),
+    Value(GeometryValue),
     /// The NGSI-LD Null: the deletion encoding of clause 4.5.0.
     Null,
 }
@@ -119,7 +120,7 @@ impl<'de> Visitor<'de> for GeoElementSeed<'_> {
     type Value = GeoDecoded;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a GeoJSON node or a string geometry")
+        formatter.write_str("a GeoJSON node or the NGSI-LD Null")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<GeoDecoded, A::Error> {
@@ -150,7 +151,7 @@ impl<'de> Visitor<'de> for GeoElementSeed<'_> {
 /// The members of a geometry element, gathered before it is decided.
 #[derive(Default)]
 struct GeoParts<'de> {
-    /// `@value` of the string form or of the Null.
+    /// `@value`, which only the NGSI-LD Null may hold.
     value: Option<RawScalar<'de>>,
     /// The geometry type the node's `@type` names.
     geometry_type: Option<GeometryType>,
@@ -176,14 +177,11 @@ impl GeoParts<'_> {
             (Some(_), None, None) if beside_value => Err(seed.malformed(MemberShape::Geometry)),
             (Some(value), None, None) => match value.into_text() {
                 Some(text) if is_ngsi_ld_null(text.as_str()) => Ok(GeoDecoded::Null),
-                Some(text) => EncodedGeometry::parse(text.into_string())
-                    .map(|encoded| GeoDecoded::Value(GeoValue::Encoded(encoded)))
-                    .map_err(|source| seed.geometry(source)),
-                None => Err(seed.geometry(GeometryError::NotAnObject)),
+                Some(_) | None => Err(seed.geometry(GeometryError::NotAnObject)),
             },
             (None, Some(geometry_type), Some(coordinates)) => coordinates
                 .read_as(geometry_type)
-                .map(|form| GeoDecoded::Value(GeoValue::Geometry(GeometryValue::with_members(form, members))))
+                .map(|form| GeoDecoded::Value(GeometryValue::with_members(form, members)))
                 .map_err(|source| seed.geometry(source)),
             (None, Some(_), None) => Err(seed.geometry(GeometryError::MissingCoordinates)),
             (None, None, _) => Err(seed.geometry(GeometryError::MissingType)),

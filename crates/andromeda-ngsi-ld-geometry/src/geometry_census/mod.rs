@@ -150,7 +150,7 @@ pub enum GeometryCensusError {
     #[error("the geometry holds {0}")]
     OverLimit(#[from] GeometryOverLimit),
     /// Coordinates encoded as a JSON string are not a JSON text.
-    #[error("the string-encoded geometry is not JSON: {}", JsonErrorText::new(.0))]
+    #[error("the string-encoded coordinates are not JSON: {}", JsonErrorText::new(.0))]
     Syntax(#[from] sonic_rs::Error),
 }
 
@@ -175,7 +175,6 @@ fn count_coordinates(text: &str, positions: GeometryPositionLimit, values: &Valu
 #[cfg(test)]
 mod tests {
     use crate::{
-        geometry::Geometry,
         geometry_census::{
             GeometryCensusError,
             GeometryCensusLimits,
@@ -185,6 +184,7 @@ mod tests {
             count_coordinates,
             text_coordinates_census,
         },
+        written_geometry::WrittenGeometry,
     };
     use andromeda_ngsi_ld_number::json_value::value_census::{JsonValueLimit, ValueTally};
     use sonic_rs::{Value, json};
@@ -334,7 +334,9 @@ mod tests {
             json!({"type": "Polygon", "coordinates": [ring(7), ring(4)]}),
             json!({"type": "MultiPolygon", "coordinates": [[ring(5)], [ring(6), ring(4)]]}),
         ] {
-            let built = Geometry::from_geojson_text(&geometry.to_string()).expect("a valid geometry");
+            let built = WrittenGeometry::from_encoded(&geometry.to_string(), None)
+                .and_then(WrittenGeometry::into_geometry)
+                .expect("a valid geometry");
             pretty_assertions::assert_eq!(built.form().position_count().get(), counted(&geometry["coordinates"]).0, "{geometry}");
         }
     }

@@ -346,9 +346,10 @@ mod tests {
             value_carrier::ValueCarrier,
             written_value::{ValueSlot, WrittenValue},
         },
-        geo_value::{EncodedGeometry, GeoValue},
+        geometry_value::GeometryValue,
         non_empty::NonEmpty,
     };
+    use andromeda_ngsi_ld_geometry::{form::GeometryForm, position::Position};
     use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, uri::Uri};
     use std::str::FromStr;
 
@@ -360,11 +361,11 @@ mod tests {
     /// member implies, a geometry under `value` a `GeoProperty`.
     #[test]
     fn a_typeless_instance_is_the_family_its_value_implies() {
-        let point = EncodedGeometry::parse(r#"{"type":"Point","coordinates":[1,2]}"#.to_owned()).expect("a point");
+        let point = GeometryValue::new(GeometryForm::Point(Position::try_new(1.0, 2.0, None).expect("a position")));
         let target = Uri::from_str("urn:ngsi-ld:Vehicle:1").expect("a URI");
         for (value, family) in [
             (ValueSlot::Set(WrittenValue::Value(Vec::new())), AttributeType::Property),
-            (ValueSlot::Set(WrittenValue::Geometry(GeoValue::Encoded(point))), AttributeType::GeoProperty),
+            (ValueSlot::Set(WrittenValue::Geometry(point)), AttributeType::GeoProperty),
             (ValueSlot::Set(WrittenValue::Object(NonEmpty::one(target))), AttributeType::Relationship),
             (ValueSlot::Remove(ValueCarrier::Object), AttributeType::Relationship),
             (ValueSlot::Remove(ValueCarrier::ValueList), AttributeType::ListProperty),

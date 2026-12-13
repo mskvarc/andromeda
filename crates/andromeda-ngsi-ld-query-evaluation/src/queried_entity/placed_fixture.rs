@@ -11,7 +11,6 @@ use crate::queried_entity::{
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, position::Position};
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, scope::path::ScopePath};
 use sonic_rs::Value;
-use std::borrow::Cow;
 
 /// The expanded name of the NGSI-LD `location` `GeoProperty`, the one
 /// attribute the fixture's points are instances of.
@@ -55,9 +54,9 @@ impl<'a> QueriedEntity<'a> for &'a PlacedFixture {
 }
 
 impl<'a> LocatedEntity<'a> for &'a PlacedFixture {
-    fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = Cow<'a, GeometryForm>> {
+    fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = &'a GeometryForm> {
         let location = attribute.as_str() == LOCATION;
-        self.location.iter().filter(move |_| location).map(Cow::Borrowed)
+        self.location.iter().filter(move |_| location)
     }
 }
 

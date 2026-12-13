@@ -4,15 +4,15 @@
 //! `hasObject`, `hasVocab` and `objectType` as node references, `hasLanguageMap`
 //! as one value object per entry, `hasJSON` as `@json` literals,
 //! `hasValueList` and `hasObjectList` as one list object, a `GeoProperty`'s
-//! `hasValue` as its geometry node or the clause 4.7.2 string. A stored and a
-//! written instance carry the same shapes, so both build their items here.
+//! `hasValue` as its geometry node. A stored and a written instance carry the
+//! same shapes, so both build their items here.
 
 use crate::{compacted_mode::CompactedMode, expanded_item::ExpandedItem, term_context::TermContext, undecidable::Undecidable};
 use andromeda_json_literal::{JsonLiteral, processor_json::processor_string};
 use andromeda_ngsi_ld_entity::{
     document::value_carrier::ValueCarrier,
     expanded_value::ExpandedValue,
-    geo_value::GeoValue,
+    geometry_value::GeometryValue,
     language_entries::LanguageEntries,
     list_object::ListObject,
 };
@@ -71,13 +71,10 @@ pub(crate) fn value_list<'a, M: CompactedMode>(items: &'a [ExpandedValue<M>], te
     ExpandedItem::of_values(items, terms).map(|items| vec![ExpandedItem::List(items)])
 }
 
-/// The value of a `GeoProperty`: its geometry node, or the clause 4.7.2
-/// string it was written as.
-pub(crate) fn geometry<M: CompactedMode>(geometry: &GeoValue) -> Vec<ExpandedItem<'_, M>> {
-    vec![match geometry {
-        GeoValue::Geometry(value) => ExpandedItem::Geometry(value),
-        GeoValue::Encoded(encoded) => ExpandedItem::text(encoded.as_str()),
-    }]
+/// The value of a `GeoProperty`: its geometry node, written as an object or
+/// as the clause 4.7.2 string encoding it.
+pub(crate) fn geometry<M: CompactedMode>(geometry: &GeometryValue) -> Vec<ExpandedItem<'_, M>> {
+    vec![ExpandedItem::Geometry(geometry)]
 }
 
 /// The deletion encoding of `carrier` (clause 4.5.0), as the canonical codec

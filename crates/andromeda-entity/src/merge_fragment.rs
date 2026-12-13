@@ -55,8 +55,9 @@ pub enum MergeFragmentError {
         /// The fragment member.
         attribute: AttributeName,
     },
-    /// A simplified fragment wrote a value the type the target holds does not
-    /// hold.
+    /// A fragment wrote a value the type the target holds does not hold: a
+    /// simplified fragment's bare value, or the String of an instance naming
+    /// no `type` onto a `GeoProperty`.
     #[error("attribute {attribute} is a {existing} on the target entity, which does not hold the value written: {refusal}")]
     ValueOfAnotherType {
         /// The fragment member.
@@ -118,7 +119,7 @@ fn adapt_simplified_instance(attribute: &AttributeName, instance: &mut MergeInst
             }),
             Some(_) | None => Ok(()),
         },
-        Declaration::Concise(written) => {
+        Declaration::Untyped(written) | Declaration::Concise(written) => {
             *instance = MergeInstance::of_family_value(existing, written).map_err(|refusal| MergeFragmentError::ValueOfAnotherType {
                 attribute: attribute.clone(), // clone: the error owns the fragment member it names.
                 existing,

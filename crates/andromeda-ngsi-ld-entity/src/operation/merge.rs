@@ -66,7 +66,7 @@ mod tests {
         entity_types::EntityTypes,
         expanded_value::{ExpandedValue, ValueNode},
         family_value::FamilyValue,
-        geo_value::{EncodedGeometry, GeoValue},
+        geometry_value::GeometryValue,
         instance::Instance,
         language_entries::{LanguageEntries, LanguageEntry},
         list_object::ListObject,
@@ -101,6 +101,7 @@ mod tests {
         value_mode::{Fragment, FragmentMember, FragmentText},
     };
     use andromeda_json_literal::JsonLiteral;
+    use andromeda_ngsi_ld_geometry::{form::GeometryForm, position::Position};
     use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, scope::path::ScopePath, time::date_time::NgsiLdDateTime};
     use andromeda_ngsi_ld_vocabulary::expanded::properties;
     use cefact_units::UnitCode;
@@ -762,9 +763,9 @@ mod tests {
                     AttributeMember::Instances(vec![
                         InstanceDocument::builder()
                             .family(Some(AttributeType::GeoProperty))
-                            .value(ValueSlot::Set(WrittenValue::Geometry(GeoValue::Encoded(
-                                EncodedGeometry::parse(r#"{"type":"Point","coordinates":[1,2]}"#.to_owned()).expect("a point"),
-                            ))))
+                            .value(ValueSlot::Set(WrittenValue::Geometry(GeometryValue::new(GeometryForm::Point(
+                                Position::try_new(1.0, 2.0, None).expect("a position"),
+                            )))))
                             .build(),
                     ]),
                 )]),

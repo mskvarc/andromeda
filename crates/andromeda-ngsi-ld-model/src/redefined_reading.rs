@@ -41,6 +41,6 @@ pub(crate) fn hold_as_core<'n, N: CompactNode<'n>>(held: &mut RedefinedMembers, 
 
 /// The refusal of a held value no JSON literal admits, at the core member
 /// `core` (a refusal names a member by its core name).
-fn refused(source: JsonLiteralError, core: &str) -> NodeReadError {
+pub(crate) fn refused(source: JsonLiteralError, core: &str) -> NodeReadError {
     NodeReadError::from(NodeRefusal::Redefined { source: Box::new(source) }).within_member(core)
 }

@@ -7,12 +7,15 @@
 //! [`MemberReading::from_fragment_node`] where every attribute is a bare
 //! Attribute Fragment. A refusal is located from the top of the entity. A
 //! member written under a term that redefines its core term is held as written
-//! for the JSON-LD processor instead, and an attribute whose name the context
-//! maps to null is left unread, as expansion drops it (clause 5.5.7), whether
-//! the entity is a document or an inline entity of a Relationship.
+//! for the JSON-LD processor instead, an attribute so held made ready for it
+//! with each geometry written as a JSON string in it held as the object it
+//! encodes, and an attribute whose name the context maps to null is left
+//! unread, as expansion drops it (clause 5.5.7), whether the entity is a
+//! document or an inline entity of a Relationship.
 
 use crate::{
     attribute::{
+        held_attribute::hold_attribute_under,
         member_reading::MemberReading,
         member_value_reading::{optional_instant_member, present_member_by},
         structure_budget::{self, Recorded},
@@ -27,7 +30,9 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_representation::{
     compact_key_admission::member_name::{NameStanding, member_name_reading},
-    compact_node::{CompactNode, NodeShape},
+    compact_node::{CompactNode, NodeShape, compact_member_name::CompactMemberName},
+    redefined_members::RedefinedMembers,
+    redefining_term::RedefiningTerm,
     value_budget::Spent,
 };
 use andromeda_ngsi_ld_vocabulary::keyword;
@@ -109,7 +114,7 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: Entit
         }
         let at = |error: NodeReadError| error.within_member(&name);
         if let Some(term) = name.redefining_term() {
-            hold_under(&mut read.redefined, term, member)?;
+            hold_entity_member(&mut read.redefined, &name, form, term, member)?;
             continue;
         }
         match EntityMember::named(&name, form).map_err(|source| at(NodeRefusal::AttributeName(source).into()))? {
@@ -147,6 +152,38 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: Entit
         }
     }
     Ok(read)
+}
+
+/// Hold `member`, the member `name` of an entity in `form` written under
+/// `term`, in `held`: an attribute as its held-attribute preparation takes it,
+/// any other member as written.
+///
+/// # Errors
+///
+/// Returns the refusal of the held member.
+#[cold]
+fn hold_entity_member<'n, N: CompactNode<'n>>(
+    held: &mut RedefinedMembers,
+    name: &CompactMemberName<'n>,
+    form: EntityForm,
+    term: &RedefiningTerm,
+    member: N,
+) -> Result<(), NodeReadError> {
+    match EntityMember::named(name, form) {
+        Ok(EntityMember::Location | EntityMember::ObservationSpace | EntityMember::OperationSpace | EntityMember::Attribute(_)) => {
+            hold_attribute_under(held, term, member)
+        }
+        Ok(
+            EntityMember::Id
+            | EntityMember::Type
+            | EntityMember::Scope
+            | EntityMember::ExpiresAt
+            | EntityMember::CreatedAt
+            | EntityMember::ModifiedAt
+            | EntityMember::DeletedAt,
+        )
+        | Err(_) => hold_under(held, term, member),
+    }
 }
 
 /// Decode the `id` or `type` of an entity by `decode`: required in the whole

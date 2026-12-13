@@ -32,7 +32,6 @@ use andromeda_ngsi_ld_query_evaluation::queried_entity::{
     scoped_entity::ScopedEntity,
 };
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
-use std::borrow::Cow;
 
 /// One answered part of an entity, as the filters of a split query read it.
 #[derive(Debug)]
@@ -90,9 +89,8 @@ impl<'a> QueriedEntity<'a> for &'a AnsweredEvolution<'a> {
 }
 
 impl<'a> LocatedEntity<'a> for &'a AnsweredEvolution<'a> {
-    fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = Cow<'a, GeometryForm>> {
-        self.attribute_instances(attribute)
-            .filter_map(|instance| instance.geometry().map(Cow::Borrowed))
+    fn geo_property_geometries(self, attribute: &AttributeIri) -> impl Iterator<Item = &'a GeometryForm> {
+        self.attribute_instances(attribute).filter_map(|instance| instance.geometry())
     }
 }
 

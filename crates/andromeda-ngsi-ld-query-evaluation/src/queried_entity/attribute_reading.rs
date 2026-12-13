@@ -61,10 +61,9 @@ pub trait QueriedInstance<'a>: Copy {
     fn values(self) -> impl Iterator<Item = ValueItem<'a, Self::Node>>;
 
     /// The geometry the instance holds as the `GeoJSON` object it is, whose
-    /// members a trailing path reads (clause 4.9); none for an instance
-    /// holding no geometry, a geometry written as a string (clause 4.7.2)
-    /// among them, since that value is a String. [`Self::values`] yields it
-    /// as [`ValueItem::Geometry`].
+    /// members a trailing path reads (clause 4.9), a geometry written as a
+    /// string (clause 4.7.2) included; none for an instance holding no
+    /// geometry. [`Self::values`] yields it as [`ValueItem::Geometry`].
     fn geometry(self) -> Option<Self::Geometry>;
 
     /// Whether the instance holds a value of its family at all.

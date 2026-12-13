@@ -280,6 +280,7 @@ mod tests {
     use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::context_spec::ContextSpec;
+    use andromeda_ngsi_ld_entity::{expanded_value_name::ExpandedValueName, node_id::NodeId};
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use sonic_rs::json;
     use std::sync::Arc;
@@ -319,6 +320,38 @@ mod tests {
 
     fn ids(answer: &ForwardedEntities) -> Vec<&str> {
         answer.entities.iter().map(|received| received.state.id().as_str()).collect()
+    }
+
+    /// Clause 4.7.2 with IETF RFC 7946 sections 5 and 6.1: a geometry a peer
+    /// answers as the JSON string encoding it is held as the geometry object,
+    /// its box, foreign member and `id` named by the answer's `@context` as
+    /// the object's are.
+    #[tokio::test]
+    async fn a_geometry_answered_as_a_string_is_held_as_the_geometry_object() {
+        let object = json!({"type": "Point", "coordinates": [1, 2], "bbox": [1, 2, 1, 2], "id": "urn:ngsi-ld:Geometry:1", "plotName": "x"});
+        let answered_as =
+            |value: sonic_rs::Value| json!([{"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "plot": {"type": "GeoProperty", "value": value}}]).to_string();
+        let from_string = answered(&answered_as(json!(object.to_string())), ContextSpec::core_only()).await;
+        let from_object = answered(&answered_as(object), ContextSpec::core_only()).await;
+        let geometry = |answer: &ForwardedEntities| {
+            answer.entities[0]
+                .state
+                .attributes()
+                .get("https://uri.etsi.org/ngsi-ld/default-context/plot")
+                .and_then(|instances| instances.get(None))
+                .and_then(|instance| instance.value().geometry())
+                .cloned()
+                .expect("a geometry")
+        };
+        let held = geometry(&from_string);
+        pretty_assertions::assert_eq!(held, geometry(&from_object));
+        let members = held.members().expect("the members are kept");
+        pretty_assertions::assert_eq!(members.id().map(NodeId::as_str), Some("urn:ngsi-ld:Geometry:1"));
+        assert!(members.bbox().is_some(), "{members:?}");
+        pretty_assertions::assert_eq!(
+            members.foreign().keys().map(ExpandedValueName::as_str).collect::<Vec<_>>(),
+            vec!["https://uri.etsi.org/ngsi-ld/default-context/plotName"]
+        );
     }
 
     /// An answer spelled under the core context reads every name expanded.

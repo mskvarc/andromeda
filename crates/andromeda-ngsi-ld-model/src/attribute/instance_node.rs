@@ -288,6 +288,8 @@ pub(crate) fn geo_refusal(member: RefusedMember, refusal: GeoValueRefusal) -> No
         GeoValueRefusal::Written(source) => NodeRefusal::Member { member, source },
         GeoValueRefusal::Geometry(source) => NodeRefusal::Value { member, source },
         GeoValueRefusal::Literal(source) => NodeRefusal::ValueObject { member, source },
+        GeoValueRefusal::EncodedText(source) => NodeRefusal::EncodedText { member, source },
+        GeoValueRefusal::EmbeddedContext(source) => NodeRefusal::EmbeddedContext { member, source },
     }
 }
 

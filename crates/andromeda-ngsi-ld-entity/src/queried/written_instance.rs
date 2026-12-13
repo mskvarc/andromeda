@@ -50,7 +50,7 @@ impl<'a> QueriedInstance<'a> for &'a InstanceDocument {
 
     fn geometry(self) -> Option<&'a GeometryValue> {
         match self.value() {
-            ValueSlot::Set(WrittenValue::Geometry(geometry)) => geometry.as_geometry(),
+            ValueSlot::Set(WrittenValue::Geometry(geometry)) => Some(geometry),
             ValueSlot::Set(
                 WrittenValue::Value(_)
                 | WrittenValue::Object(_)

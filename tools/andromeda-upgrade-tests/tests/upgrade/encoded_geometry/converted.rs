@@ -7,7 +7,7 @@ use crate::{
     fixtures::{statements::name, test_error::UpgradeTestError},
 };
 use andromeda_ngsi_ld_entity::{geometry_value::ExpandedGeoJsonMembers, node_id::NodeId};
-use andromeda_ngsi_ld_geometry::{bounding_box::BoundingBox, form::GeometryForm, geometry::Geometry};
+use andromeda_ngsi_ld_geometry::{bounding_box::BoundingBox, form::GeometryForm, written_geometry::WrittenGeometry};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_postgresql_attribute_instance::{
     stored_value::StoredValue,
@@ -236,7 +236,7 @@ pub(crate) async fn stored_reach(pool: &PgPool, entity_key: i64, attribute_key: 
 /// The positions the JSON text `text` encodes, read by the broker's own
 /// geometry reader.
 pub(crate) fn written_form(text: &str) -> Result<GeometryForm, UpgradeTestError> {
-    Ok(Geometry::from_geojson_text(text)?.form().clone())
+    Ok(WrittenGeometry::from_encoded(text, None)?.into_geometry()?.form().clone())
 }
 
 /// The great-circle reach the broker's own write stores beside the geometry

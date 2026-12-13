@@ -216,14 +216,14 @@ pub(crate) fn add_value(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str
     add_json(node, &scope.in_value(), key, value.literal().piece())
 }
 
-/// A `GeoProperty` `value`: the geometry already read, or the clause 4.7.2
-/// string or the NGSI-LD Null, each as written and in the form written, so it
-/// expands as written. A geometry read past the position limit has no
-/// coordinates to expand and does not serialize.
+/// A `GeoProperty` `value`: the geometry already read, whether written as an
+/// object or as the clause 4.7.2 string encoding it, or the NGSI-LD Null as
+/// written and in the form written, so it expands as written. A geometry read
+/// past the position limit has no coordinates to expand and does not
+/// serialize.
 pub(crate) fn add_geo_value(node: &mut NodeBuilder, scope: &TermScope<'_>, key: &str, value: &GeoPropertyValue) -> Result<(), Decline> {
     match value {
         GeoPropertyValue::Geometry(geometry) => add_geometry(node, scope, key, geometry),
-        GeoPropertyValue::Encoded(encoded) => add_field(node, scope, key, encoded),
         GeoPropertyValue::Null(form) => add_field(node, scope, key, &FormedString::new(NULL_URI.as_str(), *form)),
         GeoPropertyValue::Oversized(_) => Err(Decline::CompactSerialization),
     }
