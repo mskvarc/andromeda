@@ -145,6 +145,38 @@ fn a_member_name_costs_no_allocation() {
     );
 }
 
+/// Allocations finding the last member of an object of 1,000 and of 2,000
+/// members, every fourth name written with an escape: the JSON reader's room
+/// for unescaping a name, the same for either count.
+const MEMBER_LOOKUP_ALLOCATIONS: [u64; 2] = [2, 2];
+
+/// An object of `count` members, every fourth name written with an escape,
+/// the last named `last`.
+fn escaped_names(count: usize) -> String {
+    let members = (0..count)
+        .map(|index| match index {
+            last if last + 1 == count => format!(r#""last":{index}"#),
+            escaped if escaped.is_multiple_of(4) => format!(r#""n\t{escaped}":{escaped}"#),
+            plain => format!(r#""n{plain}":{plain}"#),
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{{{members}}}")
+}
+
+#[test]
+fn finding_a_member_by_name_makes_the_pinned_allocations() {
+    let counted = |count: usize| {
+        let text = escaped_names(count);
+        let piece = JsonPiece::new(&text);
+        let mut found = piece.member("last");
+        let measured = allocation_counter::measure(|| found = piece.member("last"));
+        assert_eq!(found.map(JsonPiece::text), Some((count - 1).to_string().as_str()));
+        measured.count_total
+    };
+    assert_eq!([counted(VALUES), counted(2 * VALUES)], MEMBER_LOOKUP_ALLOCATIONS);
+}
+
 /// Allocations counting how many containers deep the literal of 1,000 and of
 /// 2,000 values nests: the token reader's room for unescaping a string,
 /// grown to the longest one written with an escape, the same for either

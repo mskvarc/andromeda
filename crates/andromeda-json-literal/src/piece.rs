@@ -5,7 +5,7 @@
 //! asked for, and every nested value stays a slice of the same text, escapes
 //! or not. Nothing here builds a tree.
 
-use crate::{JsonLiteral, admission::JsonLiteralError};
+use crate::{JsonLiteral, admission::JsonLiteralError, named_members::NamedMembers};
 use andromeda_ngsi_ld_number::{
     JsonNumber,
     json_value::{
@@ -191,7 +191,24 @@ impl<'a> JsonPiece<'a> {
     /// it.
     #[must_use]
     pub fn member(self, name: &str) -> Option<JsonPiece<'a>> {
-        JsonPiece::member_among(&self.members()?, name)
+        let [found] = self.members_named([name])?;
+        found
+    }
+
+    /// The members of the object the piece is named by each of `names`, found
+    /// in one pass over the object; of a name written twice, the last, as
+    /// [`JsonPiece::member`] finds it. `None` when the piece is not an object
+    /// or its text stops being JSON.
+    #[must_use]
+    pub fn members_named<const N: usize>(self, names: [&str; N]) -> Option<[Option<JsonPiece<'a>>; N]> {
+        match self.kind() {
+            JsonKind::Object => {
+                let mut reader = JsonReader::from_str(self.text());
+                let found = Deserializer::deserialize_map(&mut reader, NamedMembers::new(self.text(), names)).ok()?;
+                reader.end().ok().map(|()| found)
+            }
+            JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::String | JsonKind::Array => None,
+        }
     }
 
     /// The member named `name` among the `members` an object's

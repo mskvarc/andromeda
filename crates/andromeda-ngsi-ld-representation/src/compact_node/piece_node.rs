@@ -2,8 +2,9 @@
 //!
 //! Every value is a slice of the text it was written in, so reading a node
 //! parses only its own level, into the one vector of its elements or members
-//! the text reader fills, and a value the model keeps as JSON is admitted
-//! straight from its slice.
+//! the text reader fills, a member asked for by name is found in one pass
+//! that fills none, and a value the model keeps as JSON is admitted straight
+//! from its slice.
 
 use crate::compact_node::{
     CompactNode,
@@ -49,6 +50,10 @@ impl<'n> CompactNode<'n> for JsonPiece<'n> {
             JsonKind::Object => NodeKind::Object,
             JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::String => NodeKind::Leaf,
         }
+    }
+
+    fn member(self, name: &str) -> Option<JsonPiece<'n>> {
+        JsonPiece::member(self, name)
     }
 
     fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {

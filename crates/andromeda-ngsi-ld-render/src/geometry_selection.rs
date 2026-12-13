@@ -172,12 +172,19 @@ fn geojson_geometry(instance: JsonPiece<'_>) -> Option<JsonPiece<'_>> {
 /// member; clause 4.7.1 excludes `GeometryCollection`, so both members are
 /// required here.
 fn is_geojson_geometry(value: JsonPiece<'_>) -> bool {
-    value
-        .member(GeometryMember::Type.as_str())
+    let names = [GeometryMember::Type, GeometryMember::Coordinates, GeometryMember::Geometries].map(GeometryMember::as_str);
+    let Some([declared, coordinates, geometries]) = value.members_named(names) else {
+        return false;
+    };
+    declared
         .and_then(JsonPiece::as_str)
         .and_then(|token| token.parse::<GeometryObjectType>().ok())
         .filter(|object_type| object_type.geo_property_type().is_ok())
-        .is_some_and(|object_type| value.member(object_type.holding_member().as_str()).is_some())
+        .is_some_and(|object_type| match object_type.holding_member() {
+            GeometryMember::Coordinates => coordinates.is_some(),
+            GeometryMember::Geometries => geometries.is_some(),
+            GeometryMember::Type | GeometryMember::Bbox => false,
+        })
 }
 
 #[cfg(test)]

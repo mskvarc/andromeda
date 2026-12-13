@@ -83,8 +83,9 @@ impl<'a> RawJson<'a> {
         match self.value_objects {
             ValueObjects::Untyped => None,
             ValueObjects::Typed => {
-                let form = TimeValueForm::declared_by(&self.piece.member(keyword::TYPE)?.as_str()?)?;
-                form.parse(&self.piece.member(keyword::VALUE)?.as_str()?).ok()
+                let [declared, value] = self.piece.members_named([keyword::TYPE, keyword::VALUE])?;
+                let form = TimeValueForm::declared_by(&declared?.as_str()?)?;
+                form.parse(&value?.as_str()?).ok()
             }
         }
     }

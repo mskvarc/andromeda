@@ -20,6 +20,7 @@ pub mod json_text;
 pub mod literal_fixture;
 mod literal_walk;
 pub mod merge_patch;
+mod named_members;
 pub mod null_sentinel;
 pub mod piece;
 pub mod processor_json;

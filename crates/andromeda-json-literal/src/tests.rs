@@ -150,6 +150,51 @@ fn a_member_path_is_read_lazily() {
     pretty_assertions::assert_eq!(found.to_literal().expect("an admitted piece is admitted again"), literal("[3]"));
 }
 
+/// A name written twice is found written last, a name written with an escape
+/// is found by its characters, and text that is no JSON object, even past the
+/// member asked for, finds none.
+#[test]
+fn golden_members_found_by_name() {
+    let found = |text: &'static str, name: &str| JsonPiece::new(text).member(name).map(JsonPiece::text);
+    pretty_assertions::assert_eq!(
+        [
+            found(r#"{"a":1,"b":[2],"a":{"c":3}}"#, "a"),
+            found(r#"{"a":1,"b":[2],"a":{"c":3}}"#, "b"),
+            found(r#"{ "a\n\"" : "x" , "a" : 2 }"#, "a\n\""),
+            found(r#"{"a":1}"#, "a"),
+            found(r#"{"a":1}"#, "c"),
+            found("{}", "a"),
+            found(r#"[{"a":1}]"#, "a"),
+            found(r#""a""#, "a"),
+            found(r#"{"a":1,"b":}"#, "a"),
+            found(r#"{"a":1} x"#, "a"),
+            found(r#"{"a":1,"b":[1,}"#, "a"),
+        ],
+        [
+            Some(r#"{"c":3}"#),
+            Some("[2]"),
+            Some(r#""x""#),
+            Some("1"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ]
+    );
+    let path = |text: &'static str, names: &[&str]| JsonPiece::new(text).member_path(names.iter().copied()).map(JsonPiece::text);
+    pretty_assertions::assert_eq!(
+        [
+            path(r#"{"a":{"b":{"c":[1]},"b":{"c":2}}}"#, &["a", "b", "c"]),
+            path(r#"{"a":{"b":1}}"#, &[]),
+            path(r#"{"a":{"b":1}}"#, &["a", "b", "c"]),
+        ],
+        [Some("2"), Some(r#"{"a":{"b":1}}"#), None]
+    );
+}
+
 /// A scalar takes no level; each array or object one more than its deepest
 /// content.
 #[test]
