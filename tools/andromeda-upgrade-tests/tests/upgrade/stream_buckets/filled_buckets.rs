@@ -308,4 +308,4 @@ async fn every_branch_fills_one_bucket_per_stream_and_step_of_observed_at_from_t
     Ok(())
 }
 
-crate::from_each_release!(every_branch_fills_one_bucket_per_stream_and_step_of_observed_at_from_the_geometries_it_recorded);
+crate::from_each_release_before_v1_1_1!(every_branch_fills_one_bucket_per_stream_and_step_of_observed_at_from_the_geometries_it_recorded);

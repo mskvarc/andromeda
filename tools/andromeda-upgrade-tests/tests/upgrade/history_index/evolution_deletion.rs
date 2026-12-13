@@ -49,4 +49,4 @@ async fn deleting_a_temporal_evolution_removes_its_history_from_both_chunks_whil
     Ok(())
 }
 
-crate::from_each_release!(deleting_a_temporal_evolution_removes_its_history_from_both_chunks_while_a_statement_may_decompress_one_row);
+crate::from_each_release_before_v1_1_1!(deleting_a_temporal_evolution_removes_its_history_from_both_chunks_while_a_statement_may_decompress_one_row);

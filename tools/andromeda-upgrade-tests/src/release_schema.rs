@@ -12,10 +12,12 @@ use andromeda_postgresql_context_store::migration_set::migration_version::Migrat
 /// A stable release whose sealed schema a rehearsal starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SealedRelease {
-    /// v1.0.0, which sealed migrations 0001 to 0030.
+    /// v1.0.0, the first release to seal migrations, from the first one on.
     V1_0_0,
-    /// v1.1.0, which sealed migrations 0031 to 0048.
+    /// v1.1.0, which sealed the migrations written after v1.0.0.
     V1_1_0,
+    /// v1.1.1, which sealed the migrations written after v1.1.0.
+    V1_1_1,
 }
 
 impl SealedRelease {
@@ -25,18 +27,21 @@ impl SealedRelease {
         match self {
             SealedRelease::V1_0_0 => MigrationVersion::new(30),
             SealedRelease::V1_1_0 => MigrationVersion::new(48),
+            SealedRelease::V1_1_1 => MigrationVersion::new(58),
         }
     }
 
     /// The last branch migration the release sealed: every Snapshot branch
     /// schema of a tenant of the release holds the branch migrations through
     /// it. For v1.0.0 that is the notification queue, for v1.1.0 the delivery
-    /// holds without a stored probe.
+    /// holds without a stored probe, for v1.1.1 the value object instances by
+    /// attribute.
     #[must_use]
     pub const fn last_branch_migration(self) -> MigrationVersion {
         match self {
             SealedRelease::V1_0_0 => MigrationVersion::new(22),
             SealedRelease::V1_1_0 => MigrationVersion::new(48),
+            SealedRelease::V1_1_1 => MigrationVersion::new(58),
         }
     }
 }
@@ -48,7 +53,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     /// Every sealed release a rehearsal starts from.
-    const RELEASES: [SealedRelease; 2] = [SealedRelease::V1_0_0, SealedRelease::V1_1_0];
+    const RELEASES: [SealedRelease; 3] = [SealedRelease::V1_0_0, SealedRelease::V1_1_0, SealedRelease::V1_1_1];
 
     /// The seal ledger as committed.
     const LEDGER: &str = include_str!("../../../migrations/seal-ledger.toml");
@@ -58,6 +63,7 @@ mod tests {
         match release {
             SealedRelease::V1_0_0 => "v1.0.0",
             SealedRelease::V1_1_0 => "v1.1.0",
+            SealedRelease::V1_1_1 => "v1.1.1",
         }
     }
 

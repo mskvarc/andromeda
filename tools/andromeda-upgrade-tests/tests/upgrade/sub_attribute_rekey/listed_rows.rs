@@ -208,4 +208,4 @@ async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_bran
     Ok(())
 }
 
-crate::from_each_release!(a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_branch_and_a_snapshot);
+crate::from_each_release_before_v1_1_1!(a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_branch_and_a_snapshot);

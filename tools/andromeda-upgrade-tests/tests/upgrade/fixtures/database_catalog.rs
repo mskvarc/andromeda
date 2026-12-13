@@ -1,8 +1,8 @@
 //! What the server's catalogue and a tenant database's own bookkeeping say
 //! about a database: whether it is a template, whether it is valid, which
 //! database it is, how many sessions hold it, when its schema was stamped and
-//! when its migrations were applied, and the catalogue row an unfinished
-//! `DROP DATABASE` leaves.
+//! when its migrations were applied, the catalogue row an unfinished `DROP
+//! DATABASE` leaves, and which schemas it holds.
 
 use crate::fixtures::{statements::name, test_error::UpgradeTestError};
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
@@ -121,4 +121,14 @@ pub(crate) async fn index_definition_in(pool: &PgPool, schema: &str, index: &str
         .and_where(Expr::col(name("indexname")).eq(index))
         .to_owned();
     Ok(select.to_query_scalar::<String>().fetch_optional(pool).await?)
+}
+
+/// The schemas of the database named `schema`, none once it is dropped.
+pub(crate) async fn schemas_named(pool: &PgPool, schema: &str) -> Result<Vec<String>, UpgradeTestError> {
+    let select = Query::select()
+        .column(name("nspname"))
+        .from((name("pg_catalog"), name("pg_namespace")))
+        .and_where(Expr::col(name("nspname")).eq(schema))
+        .to_owned();
+    Ok(select.to_query_scalar::<String>().fetch_all(pool).await?)
 }

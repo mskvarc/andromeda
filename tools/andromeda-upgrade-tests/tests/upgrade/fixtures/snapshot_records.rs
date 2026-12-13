@@ -57,13 +57,14 @@ pub(crate) async fn insert_snapshot(
 }
 
 /// The preparation row of the Snapshot keyed `raw_key` as `release` wrote it.
-/// v1.0.0 recorded the branch schema's version beside the status; v1.1.0
-/// migrates every branch in lockstep with `public`, so its row holds none.
+/// v1.0.0 recorded the branch schema's version beside the status; v1.1.0 and
+/// v1.1.1 migrate every branch in lockstep with `public`, so their row holds
+/// none.
 fn preparation_row(raw_key: i64, status: i16, release: SealedRelease) -> Vec<(&'static str, SimpleExpr)> {
     let mut row = vec![("snapshot_key", Expr::val(raw_key)), ("status", smallint(status))];
     match release {
         SealedRelease::V1_0_0 => row.push(("branch_schema_version", Expr::val(release.last_branch_migration().get()))),
-        SealedRelease::V1_1_0 => {}
+        SealedRelease::V1_1_0 | SealedRelease::V1_1_1 => {}
     }
     row
 }

@@ -40,4 +40,4 @@ async fn the_delete_of_an_unbounded_delete_all_removes_its_streams_from_both_chu
     Ok(())
 }
 
-crate::from_each_release!(the_delete_of_an_unbounded_delete_all_removes_its_streams_from_both_chunks_while_a_statement_may_decompress_one_row);
+crate::from_each_release_before_v1_1_1!(the_delete_of_an_unbounded_delete_all_removes_its_streams_from_both_chunks_while_a_statement_may_decompress_one_row);

@@ -3,12 +3,16 @@
 use andromeda_configuration::schema::db_name_prefix::DbNamePrefixError;
 use andromeda_context_space::snapshot_key::SnapshotKeyError;
 use andromeda_json_literal::admission::JsonLiteralError;
+use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
+use andromeda_ngsi_ld_geometry::geojson::GeometryError;
 use andromeda_ngsi_ld_lexicon::{identifier::IdentifierParseError, tenant::InvalidTenantName};
 use andromeda_ngsi_ld_query::{filter::filter_error::FilterError, term_expander::TermExpansionError};
 use andromeda_notification::{delivery_backoff::DeliveryBackoffError, delivery_lease::LeaseTermError, error::NotificationError};
 use andromeda_postgresql_attribute_instance::stored_members::StoredInstanceError;
 use andromeda_postgresql_context_store::error::ContextStoreError;
+use andromeda_postgresql_encoding::ewkb::EwkbError;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookupError;
+use andromeda_postgresql_stored_values::value_kind::ValueKind;
 use andromeda_postgresql_temporal_store::error::TemporalStoreError;
 use andromeda_snapshot::error::SnapshotError;
 use andromeda_subscription::error::SubscriptionError;
@@ -101,6 +105,21 @@ pub(crate) enum UpgradeTestError {
     /// A retry schedule the test names is not one a delivery is retried on.
     #[error("a retry schedule could not be built")]
     Backoff(#[from] DeliveryBackoffError),
+    /// A geometry the upgrade stored is no EWKB the broker decodes.
+    #[error("a stored geometry could not be decoded")]
+    Ewkb(#[from] EwkbError),
+    /// A geometry text the test writes is no geometry the broker reads.
+    #[error("a geometry text could not be read")]
+    GeometryText(#[from] GeometryError),
+    /// The members stored beside a geometry are not members the broker reads.
+    #[error("the members stored beside a geometry could not be read")]
+    GeometryMembers(#[from] EntityRefusal),
+    /// A value the upgrade converts holds another kind than a geometry.
+    #[error("a converted value holds the {} kind, not a geometry", .kind.label())]
+    NotAGeometry {
+        /// The kind the value holds.
+        kind: ValueKind,
+    },
     /// A row the test needs is missing.
     #[error("the row for {what} is missing")]
     Missing {

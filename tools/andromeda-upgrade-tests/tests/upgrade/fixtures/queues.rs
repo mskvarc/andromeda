@@ -3,6 +3,7 @@
 //! intents, each holding Entity states or entries that carry sub-attributes.
 
 use crate::fixtures::{
+    current_state::STRING_BOUND,
     statements::{composite, composites, insert, instant, integers, smallint, smallints, texts, uuid},
     test_error::UpgradeTestError,
 };
@@ -44,6 +45,26 @@ pub(crate) fn number_instance(attribute_key: i32, ordinal: i32, sub_attributes: 
         "value_kind": 1,
         "value_number": 21,
         "dataset_key": "",
+        "sub_attributes": sub_attributes
+    })
+}
+
+/// A `GeoProperty` instance of `attribute_key` at `ordinal` whose geometry is
+/// written as the JSON string `text` (clause 4.7.2), held under the string
+/// kind beside `sub_attributes`: in `value_string`, or in `value_long_text`
+/// past its bound.
+pub(crate) fn encoded_geometry_instance(attribute_key: i32, ordinal: i32, text: &str, sub_attributes: &[Value]) -> Value {
+    let (string, long_text) = if text.len() > STRING_BOUND { (None, Some(text)) } else { (Some(text), None) };
+    json!({
+        "created_at": QUEUED_AT,
+        "modified_at": QUEUED_AT,
+        "attribute_name_key": attribute_key,
+        "ordinal": ordinal,
+        "attribute_kind": 3,
+        "value_kind": 2,
+        "dataset_key": "",
+        "value_string": string,
+        "value_long_text": long_text,
         "sub_attributes": sub_attributes
     })
 }

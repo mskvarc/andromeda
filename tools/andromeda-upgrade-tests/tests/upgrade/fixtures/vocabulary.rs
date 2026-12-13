@@ -1,6 +1,6 @@
 //! The names and documents a v1.0.0 database holds a seal as: the expanded
 //! proof, the two seal members, and the `sub_attribute` elements that carry
-//! them.
+//! them, and the elements of the plain values beside them.
 
 use sonic_rs::{JsonValueMutTrait, Value, json};
 
@@ -96,5 +96,29 @@ pub(crate) fn string_element(parent: i32, attribute_key: i32, text: &str) -> Val
         "attribute_kind": 1,
         "value_kind": 2,
         "value_string": text
+    })
+}
+
+/// A `GeoProperty` element whose geometry is written as the JSON string
+/// `text` (clause 4.7.2), held under the string kind.
+pub(crate) fn encoded_geometry_element(parent: i32, attribute_key: i32, text: &str) -> Value {
+    json!({
+        "parent": parent,
+        "attribute_name_key": attribute_key,
+        "attribute_kind": 3,
+        "value_kind": 2,
+        "value_string": text
+    })
+}
+
+/// A `GeoProperty` element holding the geometry `ewkt`, as `PostGIS` reads
+/// extended well-known text.
+pub(crate) fn geometry_element(parent: i32, attribute_key: i32, ewkt: &str) -> Value {
+    json!({
+        "parent": parent,
+        "attribute_name_key": attribute_key,
+        "attribute_kind": 3,
+        "value_kind": 4,
+        "value_geometry": ewkt
     })
 }
