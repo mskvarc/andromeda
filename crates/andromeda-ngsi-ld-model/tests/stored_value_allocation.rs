@@ -26,6 +26,11 @@ const ATTRIBUTES: usize = 50;
 /// Allocations decoding the stored values of 50 and of 100 Attributes.
 const STORED_STRUCTURED_VALUE_ALLOCATIONS: [u64; 2] = [314, 625];
 
+/// Allocations decoding the stored targets and terms of 50 and of 100
+/// Attributes: the vector holding each value's targets or terms and the text
+/// of each, and none for a string read on the way.
+const STORED_TARGET_ALLOCATIONS: [u64; 2] = [201, 401];
+
 /// One stored structured value: the family the row records, the Attribute,
 /// and the stored JSON.
 struct StoredValue {
@@ -70,10 +75,36 @@ fn stored_value(index: usize) -> StoredValue {
     }
 }
 
+/// The stored value of Attribute `index` that names targets or terms: in turn
+/// a Relationship naming three targets, a `ListRelationship` naming three and
+/// a `VocabProperty` naming two terms, as their families store them (an array
+/// of their strings).
+fn stored_targets(index: usize) -> StoredValue {
+    let (family, json) = match index % 3 {
+        0 => (
+            AttributeType::Relationship,
+            format!(r#"["urn:ngsi-ld:Device:{index}a","urn:ngsi-ld:Device:{index}b","https://example.org/devices/{index}"]"#),
+        ),
+        1 => (
+            AttributeType::ListRelationship,
+            format!(r#"["urn:ngsi-ld:Person:{index}a","urn:ngsi-ld:Person:{index}b","urn:ngsi-ld:Person:{index}c"]"#),
+        ),
+        _ => (
+            AttributeType::VocabProperty,
+            format!(r#"["https://example.org/vocab/{index}a","https://example.org/vocab/{index}b"]"#),
+        ),
+    };
+    StoredValue {
+        family,
+        attribute: format!("https://example.org/a{index}").parse().expect("an attribute name"),
+        json,
+    }
+}
+
 /// The allocations of decoding the stored values of `attributes` Attributes
-/// a second time, each value dropped once decoded.
-fn decoding_count(attributes: usize) -> u64 {
-    let stored = (0..attributes).map(stored_value).collect::<Vec<_>>();
+/// a second time, each made by `made` and dropped once decoded.
+fn decoding_count(attributes: usize, made: fn(usize) -> StoredValue) -> u64 {
+    let stored = (0..attributes).map(made).collect::<Vec<_>>();
     let decode = || {
         for value in &stored {
             drop(StructuredValue::from_stored(value.family, &value.attribute, &value.json).expect("the stored value decodes"));
@@ -86,7 +117,15 @@ fn decoding_count(attributes: usize) -> u64 {
 #[test]
 fn decoding_the_stored_structured_values_of_an_entity_makes_the_pinned_allocations() {
     assert_eq!(
-        [decoding_count(ATTRIBUTES), decoding_count(2 * ATTRIBUTES)],
+        [decoding_count(ATTRIBUTES, stored_value), decoding_count(2 * ATTRIBUTES, stored_value)],
         STORED_STRUCTURED_VALUE_ALLOCATIONS
+    );
+}
+
+#[test]
+fn decoding_the_stored_targets_and_terms_of_an_entity_makes_the_pinned_allocations() {
+    assert_eq!(
+        [decoding_count(ATTRIBUTES, stored_targets), decoding_count(2 * ATTRIBUTES, stored_targets)],
+        STORED_TARGET_ALLOCATIONS
     );
 }
