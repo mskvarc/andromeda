@@ -49,7 +49,7 @@ const FRACTIONAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [53, 55];
 const INTEGRAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [53, 55];
 
 /// Allocations reading the `JsonProperty` of 1,000 and of 2,000 values.
-const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [220, 431];
+const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [110, 211];
 
 /// The decode bounds of the default request limits: 1,000,000 geometry
 /// positions and 1,000,000 entity values.
