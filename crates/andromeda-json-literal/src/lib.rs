@@ -36,6 +36,7 @@ use crate::{
     raw_json::RawJson,
     transcription::{Transcription, transcribed},
 };
+use andromeda_ngsi_ld_number::json_value::json_whitespace::without_surrounding_whitespace;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeserializeError};
 use std::{borrow::Cow, fmt, str::FromStr};
 
@@ -60,8 +61,15 @@ impl JsonLiteral {
     /// value, names a member twice in one object, carries a number outside the
     /// supported range, or nests too deep.
     pub fn admit(text: &str) -> Result<JsonLiteral, JsonLiteralError> {
-        let piece = JsonPiece::read_str(text).map_err(|source| JsonLiteralError::Syntax { source })?;
-        JsonLiteral::admit_raw(piece)
+        // The canonical walk reads every token and is stricter than the JSON
+        // reader's skip in what it refuses, so a text it writes is one JSON
+        // value. A text it refuses is read once more, so that text that is no
+        // JSON is refused for its syntax, as the reader positions it, before
+        // a repeated name or a number met earlier in it.
+        JsonLiteral::admit_raw(JsonPiece::new(without_surrounding_whitespace(text))).or_else(|refusal| {
+            JsonPiece::read_str(text).map_err(|source| JsonLiteralError::Syntax { source })?;
+            Err(refusal)
+        })
     }
 
     /// Admit the text of one JSON value read in place.
