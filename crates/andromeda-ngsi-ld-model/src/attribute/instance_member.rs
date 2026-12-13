@@ -35,7 +35,7 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
-    compact_node::{CompactNode, NodeKind, NodeMembers, compact_member_name::CompactMemberName},
+    compact_node::{CompactNode, NodeKind, compact_member_name::CompactMemberName},
     family_member_admission::{MemberAdmission, prohibited_member},
     proof_seal_admission::{ProofSealMember, proof_seal_admission},
     redefined_members::RedefinedMembers,
@@ -189,9 +189,9 @@ pub(crate) struct SystemMembers<N> {
 }
 
 impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
-    /// Sort the members of an instance of `family` of the attribute named
-    /// `attribute`; of a member written twice, the last counts, as a parsed
-    /// object keeps it.
+    /// Sort the members `members` of an instance of `family` of the attribute
+    /// named `attribute`, handed over in written order; of a member written
+    /// twice, the last counts, as a parsed object keeps it.
     ///
     /// # Errors
     ///
@@ -201,7 +201,11 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
     /// whose `value` is not one JSON object, and
     /// [`AttributeNodeFault::ValueMemberOfAnotherFamily`] for a value member
     /// the family's clause prohibits.
-    pub(crate) fn sorted(attribute: &str, family: AttributeType, members: NodeMembers<'n, N>) -> Result<InstanceMembers<'n, N>, NodeReadError> {
+    pub(crate) fn sorted(
+        attribute: &str,
+        family: AttributeType,
+        members: impl IntoIterator<Item = (CompactMemberName<'n>, N)>,
+    ) -> Result<InstanceMembers<'n, N>, NodeReadError> {
         let mut sorted = InstanceMembers {
             value: None,
             previous: None,

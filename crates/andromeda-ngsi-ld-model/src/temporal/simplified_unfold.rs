@@ -15,13 +15,17 @@
 //! `JsonProperty` and a `VocabProperty` in), and the pair's instant as
 //! `observedAt`. A system time is the broker's to set, so only the
 //! `observedAt` axis of a pair is an instant a write carries. The instance is
-//! read from those two members alone, each from the text of its own literal:
-//! no text of the instance is written, and no tree of the pairs is built.
+//! read from those two members alone: the value from the literal it is
+//! admitted as once, the instant from the string it is. No text of the
+//! instance is written, and no tree of the pairs is built.
 
 use crate::{
     attribute::{instance::Attribute, structure_budget},
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
-    temporal::plural_member_refusal::PluralMemberRefusal,
+    temporal::{
+        pair_node::{PairMember, PairNode},
+        plural_member_refusal::PluralMemberRefusal,
+    },
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_native_stack::on_sufficient_stack;
@@ -196,9 +200,9 @@ fn listed_item<'n, N: CompactNode<'n>>(
 }
 
 /// The instance one `[value, instant]` pair of a `family` object stands for:
-/// the family's value member and `observedAt`, each read from the literal of
-/// the pair's element. The object's `type` is the family, which the reading
-/// takes as given.
+/// the family's value member, read from the literal the pair's value is
+/// admitted as, and `observedAt`, read from the string the pair's instant is.
+/// The object's `type` is the family, which the reading takes as given.
 fn pair_instance<'n, N: CompactNode<'n>>(attribute: &str, family: AttributeType, pair: N) -> Result<Attribute, NodeReadError> {
     let refused = |fault| refusal(attribute, family, fault);
     let NodeShape::Array(elements) = pair.shape() else {
@@ -224,15 +228,23 @@ fn pair_instance<'n, N: CompactNode<'n>>(attribute: &str, family: AttributeType,
         }
         SimplifiedValueEncoding::Bare => literal(*value, RefusedMember::Value(family))?,
     };
-    let NodeShape::String(_) = instant.shape() else {
+    let NodeShape::String(instant) = instant.shape() else {
         return Err(refused(PairFault::InstantNotAString));
     };
-    let observed_at = literal(*instant, RefusedMember::ObservedAt)?;
-    let members = NodeMembers::new(vec![
-        (CompactMemberName::Written(Cow::Borrowed(value_member)), value.piece()),
-        (CompactMemberName::Written(Cow::Borrowed(compact_properties::OBSERVED_AT)), observed_at.piece()),
-    ]);
-    on_sufficient_stack(|| Attribute::from_members(attribute, family, members))
+    let [value, observed_at] = &[PairMember::Value(value), PairMember::Instant(instant)];
+    on_sufficient_stack(|| {
+        Attribute::from_members(
+            attribute,
+            family,
+            [
+                (CompactMemberName::Written(Cow::Borrowed(value_member)), PairNode::Held(value)),
+                (
+                    CompactMemberName::Written(Cow::Borrowed(compact_properties::OBSERVED_AT)),
+                    PairNode::Held(observed_at),
+                ),
+            ],
+        )
+    })
 }
 
 /// The node as a JSON literal of its own, its refusal that of the member
