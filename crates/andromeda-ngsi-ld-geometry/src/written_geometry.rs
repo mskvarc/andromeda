@@ -17,6 +17,13 @@
 //! [`WrittenGeometry::into_typed`] gives it, which refuses any other JSON-LD
 //! keyword the object holds, so a `GeoProperty` value and a registration's
 //! geometry are refused alike.
+//!
+//! A geometry written as a JSON string (clause 4.7.2) is read from its text by
+//! the same visitor, as `GeoJSON`, so an admitted string is the same geometry
+//! the object gives. Its refusals come in their own order, which
+//! [`WrittenGeometry::from_encoded`] states: a text without the member `type`
+//! is refused for that before any keyword it holds, where an object holding a
+//! keyword is refused for the keyword first.
 
 use crate::{
     coordinate_tape::CoordinateTape,
@@ -41,6 +48,9 @@ pub struct WrittenGeometry {
     /// The first member of the object named by a JSON-LD keyword, or none
     /// when no member is.
     json_ld_keyword: Option<JsonLdKeywordMember>,
+    /// How the object's members were named when it was read, which decides
+    /// how a keyword member is refused.
+    naming: MemberNaming,
 }
 
 impl WrittenGeometry {
@@ -77,6 +87,55 @@ impl WrittenGeometry {
         WrittenGeometrySeed { positions, naming }
     }
 
+    /// Read the geometry a JSON string value encodes (ETSI GS CIM 009 v1.9.1
+    /// clause 4.7.2), with its `bbox` and its foreign members, its
+    /// `coordinates` recorded no further than a geometry of `positions`
+    /// positions can hold when there is such a limit.
+    ///
+    /// The text is read by the visitor an object geometry is read by, so an
+    /// admitted string is the same geometry the object spells. The text is IETF RFC
+    /// 7946 JSON, so its members are read by their written names
+    /// ([`MemberNaming::GeoJson`]): `type` is only the member `type`, `id` is
+    /// only the member `id`, a foreign member, and every member starting with
+    /// `@` is a JSON-LD keyword that [`WrittenGeometry::into_typed`] refuses.
+    /// No keyword spelling or term stands for `type` or `id` there; the
+    /// request @context still names the foreign members and `id` when the
+    /// document is expanded, as it names an object's. RFC 7946 section 3
+    /// types a geometry by its member `type`, so a text without one is refused
+    /// as [`GeometryError::MissingType`] before any keyword it carries, whether
+    /// `@type` or a term aliasing it, is looked at.
+    ///
+    /// The caller takes the result as it takes an object's: it checks
+    /// [`WrittenGeometry::exceeded_positions`], then reads
+    /// [`WrittenGeometry::into_typed`]. A string is so refused in this order:
+    /// a text that is no JSON text the broker reads; `coordinates` past the
+    /// position limit, whatever the text's `type` or keywords; a text without
+    /// a string `type`; a member named by a JSON-LD keyword; the refusals of
+    /// clause 4.7.1. An object holding a keyword is refused for it even when
+    /// it lacks a `type`, so `{"@context": {}, "coordinates": [1, 2]}` is a
+    /// keyword refusal as an object and a missing `type` as a string.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GeometryError::EncodedNotJson`] for a text that is no single
+    /// JSON value, holds characters after it, or holds a foreign member whose
+    /// value no JSON literal admits (an object naming one member twice), and
+    /// [`GeometryError::MissingType`] for a value read within the position
+    /// limit that carries no string `type`. A value that is no JSON object is
+    /// a written geometry whose [`WrittenGeometry::into_typed`] gives
+    /// [`GeometryError::NotAnObject`].
+    pub fn from_encoded(text: &str, positions: Option<GeometryPositionLimit>) -> Result<WrittenGeometry, GeometryError> {
+        let mut reader = sonic_rs::Deserializer::from_str(text);
+        let written = WrittenGeometry::within(positions, MemberNaming::GeoJson)
+            .deserialize(&mut reader)
+            .map_err(GeometryError::EncodedNotJson)?;
+        reader.end().map_err(GeometryError::EncodedNotJson)?;
+        if matches!(written.geometry, Err(GeometryError::MissingType)) {
+            return Err(GeometryError::MissingType);
+        }
+        Ok(written)
+    }
+
     /// The position limit the object's `coordinates` held more ordinates than,
     /// when they did.
     #[must_use]
@@ -103,8 +162,7 @@ impl WrittenGeometry {
         }
     }
 
-    /// The typed geometry the object spells as a geometry of an NGSI-LD
-    /// document.
+    /// The typed geometry the object spells.
     ///
     /// The typed geometry keeps the object's positions, its `bbox` and its
     /// foreign members (IETF RFC 7946 sections 5 and 6.1), so it renders again
@@ -113,35 +171,46 @@ impl WrittenGeometry {
     /// keyword spellings clause 4.4 lets a request write. Any other JSON-LD
     /// keyword is no `GeoJSON` member at all but JSON-LD a processor would act
     /// on (an `@context` there is one clause 5.5.7 refuses), so an object
-    /// carrying one is refused before its geometry is looked at.
+    /// carrying one is refused before its geometry is looked at. Read under
+    /// [`MemberNaming::GeoJson`], every member starting with `@` is such a
+    /// keyword, `@type` and `@id` included.
     ///
     /// # Errors
     ///
-    /// Returns [`TypedGeometryRefusal::JsonLdKeyword`] naming the first member
-    /// named by such a keyword, and otherwise the [`GeometryError`] of an
-    /// object clause 4.7.1 refuses.
+    /// Returns [`TypedGeometryRefusal::JsonLdKeyword`] under
+    /// [`MemberNaming::NgsiLdDocument`] and
+    /// [`TypedGeometryRefusal::GeoJsonKeyword`] under
+    /// [`MemberNaming::GeoJson`], naming the first member named by such a
+    /// keyword, and otherwise the [`GeometryError`] of an object clause 4.7.1
+    /// refuses.
     pub fn into_typed(self) -> Result<Geometry, TypedGeometryRefusal> {
-        match self.json_ld_keyword {
-            Some(keyword) => Err(TypedGeometryRefusal::JsonLdKeyword { keyword }),
-            None => Ok(self.geometry?),
+        match (self.json_ld_keyword, self.naming) {
+            (Some(keyword), MemberNaming::NgsiLdDocument) => Err(TypedGeometryRefusal::JsonLdKeyword { keyword }),
+            (Some(keyword), MemberNaming::GeoJson) => Err(TypedGeometryRefusal::GeoJsonKeyword { keyword }),
+            (None, MemberNaming::GeoJson | MemberNaming::NgsiLdDocument) => Ok(self.geometry?),
         }
     }
 
-    /// The written geometry `members` spell.
-    fn of_members(mut members: GeometryMembers, positions: Option<GeometryPositionLimit>) -> WrittenGeometry {
+    /// The written geometry `members`, named as `naming` says, spell.
+    fn of_members(mut members: GeometryMembers, positions: Option<GeometryPositionLimit>, naming: MemberNaming) -> WrittenGeometry {
         let json_ld_keyword = members.json_ld_keyword.take();
         let geometry = match positions {
             Some(limit) if members.coordinates.as_ref().is_some_and(CoordinateTape::overflowed) => Err(GeometryError::PositionLimit { limit }),
             Some(_) | None => members.into_geometry(),
         };
-        WrittenGeometry { geometry, json_ld_keyword }
+        WrittenGeometry {
+            geometry,
+            json_ld_keyword,
+            naming,
+        }
     }
 
-    /// A written value that is no JSON object.
-    const fn not_an_object() -> WrittenGeometry {
+    /// A written value that is no JSON object, read under `naming`.
+    const fn not_an_object(naming: MemberNaming) -> WrittenGeometry {
         WrittenGeometry {
             geometry: Err(GeometryError::NotAnObject),
             json_ld_keyword: None,
+            naming,
         }
     }
 }
@@ -208,57 +277,57 @@ impl<'de> Visitor<'de> for WrittenGeometryVisitor {
     }
 
     fn visit_bool<E: DeserializeError>(self, _value: bool) -> Result<WrittenGeometry, E> {
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_i64<E: DeserializeError>(self, _value: i64) -> Result<WrittenGeometry, E> {
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_u64<E: DeserializeError>(self, _value: u64) -> Result<WrittenGeometry, E> {
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_i128<E: DeserializeError>(self, _value: i128) -> Result<WrittenGeometry, E> {
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_u128<E: DeserializeError>(self, _value: u128) -> Result<WrittenGeometry, E> {
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_f64<E: DeserializeError>(self, _value: f64) -> Result<WrittenGeometry, E> {
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_str<E: DeserializeError>(self, _value: &str) -> Result<WrittenGeometry, E> {
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_unit<E: DeserializeError>(self) -> Result<WrittenGeometry, E> {
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_none<E: DeserializeError>(self) -> Result<WrittenGeometry, E> {
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<WrittenGeometry, A::Error> {
         while items.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(WrittenGeometry::not_an_object())
+        Ok(WrittenGeometry::not_an_object(self.naming))
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WrittenGeometry, A::Error> {
         let mut members = GeometryMembers::default();
         let keys = GeometryKeySeed::new(self.naming, self.foreign);
         let Some(mut key) = map.next_key_seed(keys)? else {
-            return Ok(WrittenGeometry::of_members(members, self.positions));
+            return Ok(WrittenGeometry::of_members(members, self.positions, self.naming));
         };
         loop {
             read_member(&mut map, key, self.positions, &mut members)?;
             match map.next_key_seed(keys)? {
                 Some(next) => key = next,
-                None => return Ok(WrittenGeometry::of_members(members, self.positions)),
+                None => return Ok(WrittenGeometry::of_members(members, self.positions, self.naming)),
             }
         }
     }
@@ -267,6 +336,7 @@ impl<'de> Visitor<'de> for WrittenGeometryVisitor {
 #[cfg(test)]
 mod tests {
     use crate::{
+        form::GeometryForm,
         geojson::GeometryError,
         geometry::Geometry,
         geometry_census::GeometryPositionLimit,
@@ -540,6 +610,207 @@ mod tests {
     #[test]
     fn a_text_that_is_no_json_is_a_reading_failure_under_the_limit() {
         assert!(read_within(r#"{"type": "Point", "coordinates": [1, "#, limit(1)).is_err());
+    }
+
+    /// What a caller of the string reader sees: the string's written geometry
+    /// taken as typed.
+    fn read_encoded(text: &str, positions: Option<GeometryPositionLimit>) -> Result<Geometry, TypedGeometryRefusal> {
+        WrittenGeometry::from_encoded(text, positions)?.into_typed()
+    }
+
+    /// The foreign members of `geometry` by name, with their JSON texts.
+    fn foreign_of(geometry: &Geometry) -> Vec<(String, String)> {
+        geometry.members().map_or_default(|members| {
+            members
+                .foreign()
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.text().to_owned()))
+                .collect()
+        })
+    }
+
+    /// The name of the keyword `refusal` refuses a geometry read as a
+    /// `GeoJSON` text for, and none for any other refusal, the refusal of a
+    /// keyword in a geometry of a document included.
+    fn refused_keyword(refusal: &TypedGeometryRefusal) -> Option<String> {
+        match refusal {
+            TypedGeometryRefusal::GeoJsonKeyword { keyword } => Some(AsRef::<str>::as_ref(keyword).to_owned()),
+            TypedGeometryRefusal::JsonLdKeyword { .. } | TypedGeometryRefusal::Geometry(_) => None,
+        }
+    }
+
+    /// ETSI GS CIM 009 v1.9.1 clause 4.7.2 with IETF RFC 7946 sections 5 and
+    /// 6.1: the string is the geometry its text spells, `bbox`, foreign
+    /// members and `id` included.
+    #[test]
+    fn a_string_geometry_reads_as_the_object_geometry_with_its_box_and_foreign_members() {
+        let text = r#"{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]],"bbox":[0,0,1,1],"title":"gate","survey":{"by":"drone"},"tags":["north","gate"],"id":"urn:ngsi-ld:Geometry:1","n":1.50,"b":true,"z":null}"#;
+        let encoded = read_encoded(text, None).expect("a polygon");
+        for naming in [MemberNaming::GeoJson, MemberNaming::NgsiLdDocument] {
+            let object = read_named(text, naming).into_typed().expect("a polygon");
+            pretty_assertions::assert_eq!(encoded, object, "{naming:?}");
+        }
+        let GeometryForm::Polygon(rings) = encoded.form() else {
+            panic!("a polygon reads as a polygon, not {:?}", encoded.form());
+        };
+        let positions: Vec<Vec<(f64, f64)>> = rings
+            .rings()
+            .iter()
+            .map(|ring| ring.positions().iter().map(|position| (position.longitude(), position.latitude())).collect())
+            .collect();
+        pretty_assertions::assert_eq!(positions, vec![vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0)]]);
+        let bbox = encoded
+            .members()
+            .and_then(|members| members.bbox())
+            .map(|bbox| bbox.ordinates().collect::<Vec<_>>());
+        pretty_assertions::assert_eq!(bbox, Some(vec![0.0, 0.0, 1.0, 1.0]));
+        let expected = [
+            ("b", "true"),
+            ("id", r#""urn:ngsi-ld:Geometry:1""#),
+            ("n", "1.5"),
+            ("survey", r#"{"by":"drone"}"#),
+            ("tags", r#"["north","gate"]"#),
+            ("title", r#""gate""#),
+            ("z", "null"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+        pretty_assertions::assert_eq!(foreign_of(&encoded), expected.to_vec());
+    }
+
+    #[test]
+    fn a_string_that_is_no_json_text_is_refused_as_not_json_and_a_json_non_object_as_not_an_object() {
+        for text in [
+            "POINT(1 2)",
+            "",
+            r#"{"type":"Point","coordinates":[1,2]} x"#,
+            r#"{"type":"Point","coordinates":[1,2],"x":{"a":1,"a":2}}"#,
+        ] {
+            let refused = WrittenGeometry::from_encoded(text, None).expect_err("no single JSON value");
+            assert!(matches!(refused, GeometryError::EncodedNotJson(_)), "{text:?}: {refused:?}");
+        }
+        for text in ["[1,2]", r#""text""#] {
+            let refused = read_encoded(text, None).expect_err("no object");
+            assert!(
+                matches!(refused, TypedGeometryRefusal::Geometry(GeometryError::NotAnObject)),
+                "{text}: {refused:?}"
+            );
+        }
+    }
+
+    /// IETF RFC 7946 section 3: a string geometry is typed by its member
+    /// `type` alone, so a text without one lacks a type whatever keyword or
+    /// alias it carries, and one with it is refused for the keyword.
+    #[test]
+    fn a_string_without_the_member_type_is_refused_as_missing_its_type_before_any_keyword() {
+        for text in [
+            r#"{"@type":"Point","coordinates":[1,2]}"#,
+            r#"{"tps":"Point","coordinates":[1,2]}"#,
+            r#"{"type":7,"coordinates":[1,2]}"#,
+            r#"{"@context":{},"coordinates":[1,2]}"#,
+        ] {
+            let refused = WrittenGeometry::from_encoded(text, None).expect_err("no type");
+            assert!(matches!(refused, GeometryError::MissingType), "{text}: {refused:?}");
+        }
+        let object = read_named(r#"{"@context":{},"coordinates":[1,2]}"#, MemberNaming::NgsiLdDocument)
+            .into_typed()
+            .expect_err("a keyword");
+        assert!(matches!(object, TypedGeometryRefusal::JsonLdKeyword { .. }), "{object:?}");
+        let refused = read_encoded(r#"{"type":"Point","@type":"Point","coordinates":[1,2]}"#, None).expect_err("a keyword");
+        pretty_assertions::assert_eq!(refused_keyword(&refused).as_deref(), Some("@type"));
+        assert!(!refused.to_string().contains("may also be written"), "{refused}");
+    }
+
+    /// A string's members are read by their written names, so every member
+    /// starting with `@` is a JSON-LD keyword, `@id` among them, though an
+    /// object of an NGSI-LD document may write `@id` for its `id` (ETSI GS CIM
+    /// 009 v1.9.1 clause 4.4).
+    #[test]
+    fn a_string_member_named_by_a_json_ld_keyword_is_refused_by_name() {
+        for (text, named) in [
+            (r#"{"type":"Point","coordinates":[1,2],"@id":"urn:ngsi-ld:Geometry:1"}"#, "@id"),
+            (r#"{"type":"Point","coordinates":[1,2],"@none":1}"#, "@none"),
+            (r#"{"type":"Point","coordinates":[1,2],"@context":{}}"#, "@context"),
+        ] {
+            let refused = read_encoded(text, None).expect_err("a keyword");
+            pretty_assertions::assert_eq!(refused_keyword(&refused).as_deref(), Some(named), "{text}");
+            assert!(!refused.to_string().contains("may also be written"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_string_refuses_the_keyword_spelling_of_id_that_a_document_object_keeps_as_its_foreign_member_id() {
+        let text = r#"{"type":"Point","coordinates":[1,2],"@id":"urn:ngsi-ld:Geometry:1"}"#;
+        let refused = read_encoded(text, None).expect_err("a keyword");
+        pretty_assertions::assert_eq!(refused_keyword(&refused).as_deref(), Some("@id"));
+        let object = read_named(text, MemberNaming::NgsiLdDocument).into_typed().expect("a point");
+        pretty_assertions::assert_eq!(foreign_of(&object), vec![("id".to_owned(), r#""urn:ngsi-ld:Geometry:1""#.to_owned())]);
+    }
+
+    /// IETF RFC 7946 section 6.1 places no constraint on a foreign member's
+    /// name, so the empty name is one, as the object reader keeps it.
+    #[test]
+    fn a_string_member_named_by_the_empty_string_is_kept_as_a_foreign_member() {
+        let text = r#"{"type":"Point","coordinates":[1,2],"":"x"}"#;
+        let encoded = read_encoded(text, None).expect("a point");
+        pretty_assertions::assert_eq!(foreign_of(&encoded), vec![(String::new(), r#""x""#.to_owned())]);
+        let object = read_named(text, MemberNaming::GeoJson).into_typed().expect("a point");
+        pretty_assertions::assert_eq!(encoded, object);
+    }
+
+    /// Which refusal a case expects.
+    type RefusalCheck = fn(&GeometryError) -> bool;
+
+    #[test]
+    fn a_string_that_is_no_admitted_geometry_is_refused_as_the_object_is() {
+        let cases: [(&str, RefusalCheck); 5] = [
+            (
+                r#"{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[1,2]}]}"#,
+                |refusal| matches!(refusal, GeometryError::GeometryCollectionUnsupported),
+            ),
+            (
+                r#"{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{}}"#,
+                |refusal| matches!(refusal, GeometryError::UnknownType(_)),
+            ),
+            (r#"{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1]]]}"#, |refusal| {
+                matches!(refusal, GeometryError::LinearRing { .. })
+            }),
+            (r#"{"type":"Point","coordinates":[1,2],"bbox":[1,2,3]}"#, |refusal| {
+                matches!(refusal, GeometryError::InvalidBbox(_))
+            }),
+            (r#"{"type":"Point","coordinates":[0,91]}"#, |refusal| {
+                matches!(refusal, GeometryError::Position { .. })
+            }),
+        ];
+        for (text, expected) in cases {
+            let refused = read_encoded(text, None).expect_err("no admitted geometry");
+            let TypedGeometryRefusal::Geometry(ref geometry_refusal) = refused else {
+                panic!("{text} is refused as no geometry, not {refused:?}");
+            };
+            assert!(expected(geometry_refusal), "{text}: {refused:?}");
+            for naming in [MemberNaming::GeoJson, MemberNaming::NgsiLdDocument] {
+                let object = read_named(text, naming).into_typed().expect_err("no admitted geometry");
+                pretty_assertions::assert_eq!(refused.to_string(), object.to_string(), "{text} {naming:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_string_past_the_position_limit_reports_it_as_the_object_does() {
+        let text = r#"{"type":"LineString","coordinates":[[0,0],[1,1],[2,2],[3,3]]}"#;
+        let encoded = WrittenGeometry::from_encoded(text, Some(limit(1))).expect("read to its end");
+        let object = read_within(text, limit(1)).expect("read to its end");
+        pretty_assertions::assert_eq!(encoded.exceeded_positions(), Some(limit(1)));
+        pretty_assertions::assert_eq!(object.exceeded_positions(), Some(limit(1)));
+        for typeless in [
+            r#"{"coordinates":[[0,0],[1,1],[2,2],[3,3]]}"#,
+            r#"{"@type":"LineString","coordinates":[[0,0],[1,1],[2,2],[3,3]]}"#,
+        ] {
+            let encoded = WrittenGeometry::from_encoded(typeless, Some(limit(1))).expect("the limit comes before the type");
+            pretty_assertions::assert_eq!(encoded.exceeded_positions(), Some(limit(1)), "{typeless}");
+        }
+        let within = WrittenGeometry::from_encoded(text, Some(limit(4))).expect("read to its end");
+        assert!(within.exceeded_positions().is_none());
+        pretty_assertions::assert_eq!(within.into_typed().expect("a line").form().position_count().get(), 4);
     }
 
     impl WrittenGeometry {
