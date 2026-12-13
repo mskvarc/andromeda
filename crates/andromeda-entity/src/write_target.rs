@@ -69,8 +69,10 @@ impl EntityService {
     ) -> Result<Option<TypeSelection<Expanded>>, EntityError> {
         match selector {
             Some(raw) => {
-                let prepared = self.engine.prepare_term_context(context);
-                Ok(Some(expand_type_selection(raw, &ContextualExpander::new(&self.engine, &prepared)).await?))
+                let prepared = self.write_admission.engine().prepare_term_context(context);
+                Ok(Some(
+                    expand_type_selection(raw, &ContextualExpander::new(self.write_admission.engine(), &prepared)).await?,
+                ))
             }
             None => Ok(None),
         }

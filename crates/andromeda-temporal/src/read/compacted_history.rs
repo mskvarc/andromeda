@@ -30,7 +30,7 @@ impl TemporalService {
         system_times: SysAttrsInclusion,
         context: &ContextSpec,
     ) -> Result<Vec<TemporalBody>, TemporalError> {
-        let compactor = self.engine.compactor(context);
+        let compactor = self.engine().compactor(context);
         let compactor = EntityCompactor::new(&compactor);
         let mut bodies = Vec::with_capacity(histories.len());
         for history in histories {

@@ -7,3 +7,4 @@ mod delete;
 mod delete_attribute;
 mod delete_instance;
 mod modify_instance;
+mod upsert;

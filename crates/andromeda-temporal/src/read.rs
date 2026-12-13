@@ -78,7 +78,7 @@ impl TemporalService {
                 return Err(TemporalError::NotFound(TemporalNotFoundReason::Entity { id: entity_id.clone() }));
             };
 
-            let compactor = self.engine.compactor(context);
+            let compactor = self.engine().compactor(context);
             let rendered = self
                 .render_one_temporal_entity(&scope, entity_id, &entity_types, &compiled, &EntityCompactor::new(&compactor))
                 .await?;

@@ -33,11 +33,11 @@ impl RegistrationService {
     /// store rejects the read or the write.
     pub async fn update(&self, id: &Identifier, body: RegistrationBody, context: &AdmittedContext) -> Result<(), RegistrationError> {
         // Counted before the fragment is expanded.
-        admit_registration_geometries(body.geometries(), self.geo_admission.limits)?;
+        admit_registration_geometries(body.geometries(), self.admission.geometry_limits)?;
         let mut body = body;
-        let properties = expand_context_source_properties(&self.engine, take(&mut body.additional_properties), context).await?;
+        let properties = expand_context_source_properties(self.engine(), take(&mut body.additional_properties), context).await?;
         if let Some(information) = body.information.as_set_mut() {
-            self.expand_information(information, context).await?;
+            self.admission.expand_information(information, context).await?;
         }
 
         let mut fragment = body.into_update_fragment()?;
@@ -62,7 +62,7 @@ impl RegistrationService {
         // when it was written; an update touching nothing else is not refused
         // because that context went away since.
         if !fragment.context_source_info.is_absent() {
-            self.admit_forwarding_context(&source_info).await?;
+            self.admission.admit_forwarding_context(&source_info).await?;
         }
         check_conflicts(self.repo.as_ref(), self.entity_probe.as_ref(), resolved.mode, &resolved.information, Some(id)).await?;
         let written = self.repo.update(id, &resolved).await?.require_applied(id)?;

@@ -1,6 +1,12 @@
 //! Context-source registration policy (ETSI GS CIM 009 clause 5.9).
 
-use crate::{entity_probe::RegisteredEntityProbe, registration_census::RegistrationCensus, removal_hook::RegistrationRemovalHook, store::RegistrationStore};
+use crate::{
+    entity_probe::RegisteredEntityProbe,
+    registration_admission::RegistrationAdmission,
+    registration_census::RegistrationCensus,
+    removal_hook::RegistrationRemovalHook,
+    store::RegistrationStore,
+};
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_model::notification::CsrChangeEvent;
 use andromeda_ngsi_ld_query::{filter::compilation::FilterAdmission, geo::admission::GeoQueryAdmission};
@@ -30,6 +36,8 @@ mod information_expansion;
 mod member_presence;
 mod mode_rules;
 pub mod query;
+/// The validation a registration create runs before it reads or writes anything.
+pub mod registration_admission;
 /// The Create and Update Context Source Registration request body.
 pub mod registration_body;
 mod registration_body_reading;
@@ -63,14 +71,15 @@ pub struct RegistrationService {
     census: RegistrationCensus,
     /// Looks into the local entity store when a proxied registration is admitted.
     entity_probe: Arc<dyn RegisteredEntityProbe>,
-    /// Expands and compacts registration terms and resolves the `@context` a response names.
-    engine: JsonLdEngine,
+    /// The store-free validation of a create, which also bounds the geometry
+    /// and checks the forwarding `@context` an update writes, and whose
+    /// JSON-LD processor every registration operation uses.
+    admission: RegistrationAdmission,
     /// Receives each committed registration change; `None` publishes nothing.
     change_sink: Option<Arc<dyn RegistrationChangeSink>>,
     /// The distributed side of removing a registration; `None` until one is attached.
     removal_hook: Option<Arc<dyn RegistrationRemovalHook>>,
-    /// What a discovery geo-query is admitted under; its limits also bound
-    /// a geometry the registration writes.
+    /// What a discovery geo-query is admitted under.
     geo_admission: GeoQueryAdmission,
     /// What a discovery query's `q` is admitted under: the broker's
     /// complexity limits (clause 5.5.6) and `q_target_languages` level.
@@ -92,13 +101,15 @@ pub trait RegistrationChangeSink: Send + Sync + 'static {
 impl RegistrationService {
     /// Create a context-source registration service backed by the supplied
     /// store and the census of what it holds, the local-entity probe
-    /// proxied-registration admission consults, and JSON-LD processor, a
-    /// discovery query admitted under `geo_admission` and `filter_admission`.
-    pub const fn new(
+    /// proxied-registration admission consults, and the store-free validation
+    /// `admission`, whose JSON-LD processor every operation uses, a discovery
+    /// query admitted under `geo_admission` and `filter_admission`.
+    #[must_use]
+    pub fn new(
         repo: Arc<dyn RegistrationStore>,
         census: RegistrationCensus,
         entity_probe: Arc<dyn RegisteredEntityProbe>,
-        engine: JsonLdEngine,
+        admission: RegistrationAdmission,
         change_sink: Option<Arc<dyn RegistrationChangeSink>>,
         geo_admission: GeoQueryAdmission,
         filter_admission: FilterAdmission,
@@ -107,7 +118,7 @@ impl RegistrationService {
             repo,
             census,
             entity_probe,
-            engine,
+            admission,
             change_sink,
             removal_hook: None,
             geo_admission,
@@ -127,7 +138,14 @@ impl RegistrationService {
     /// (clause 5.2.3).
     #[must_use]
     pub const fn engine(&self) -> &JsonLdEngine {
-        &self.engine
+        self.admission.engine()
+    }
+
+    /// The store-free validation a create body passes before
+    /// [`RegistrationService::create`] takes it.
+    #[must_use]
+    pub const fn admission(&self) -> &RegistrationAdmission {
+        &self.admission
     }
 
     /// Hand `event` to the change sink, waiting while its consumer catches up; does

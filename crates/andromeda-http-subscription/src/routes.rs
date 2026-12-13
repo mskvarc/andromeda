@@ -1,7 +1,12 @@
 //! Typed, state-complete inventory of subscription routes.
 
 use crate::{csource_subscription, state::SubscriptionRouteServices, subscription};
-use andromeda_http_extraction::{ngsi_ld_path, scoped_response::SnapshotEcho, snapshot_scope_guard::SnapshotScopeGuard, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{
+    creating_tenant::CreatingTenantServicesResolver,
+    ngsi_ld_path,
+    scoped_response::SnapshotEcho,
+    snapshot_scope_guard::SnapshotScopeGuard,
+};
 use andromeda_http_middleware::{exchange_hook::ExchangeHookLayer, request_guard::RequestGuardLayer};
 use axum::{
     Router,
@@ -20,7 +25,7 @@ impl SubscriptionRoutes {
     /// Subscriptions belong to the Core API and take a Snapshot; Context
     /// Source Registration Subscriptions belong to the Registry API and
     /// refuse one (clause 5.5.15).
-    pub fn new(resolver: Arc<dyn TenantServicesResolver<SubscriptionRouteServices>>) -> SubscriptionRoutes {
+    pub fn new(resolver: Arc<dyn CreatingTenantServicesResolver<SubscriptionRouteServices>>) -> SubscriptionRoutes {
         let subscriptions = Router::new()
             .route(ngsi_ld_path!("/subscriptions"), post(subscription::create).get(subscription::query))
             .route(
@@ -52,8 +57,11 @@ impl SubscriptionRoutes {
 
 #[cfg(test)]
 mod tests {
-    use crate::{routes::SubscriptionRoutes, state::SubscriptionRouteServices};
-    use andromeda_http_extraction::tenant_state::TenantServicesResolver;
+    use crate::{
+        routes::SubscriptionRoutes,
+        state::{SubscriptionRouteAdmission, SubscriptionRouteServices},
+    };
+    use andromeda_http_extraction::{creating_tenant::CreatingTenantServicesResolver, tenant_state::TenantServicesResolver};
     use andromeda_tenancy::{creation_policy::TenantCreationPolicy, error::TenancyError, tenant_ref::TenantRef};
     use axum::{
         body::Body,
@@ -64,7 +72,14 @@ mod tests {
     use std::{error::Error, sync::Arc};
     use tower::ServiceExt;
 
+    /// A resolver refusing every tenant, so no request reaches an admission.
     struct RejectingResolver;
+
+    impl RejectingResolver {
+        fn new() -> Arc<RejectingResolver> {
+            Arc::new(RejectingResolver)
+        }
+    }
 
     impl TenantServicesResolver<SubscriptionRouteServices> for RejectingResolver {
         fn resolve<'a>(
@@ -76,9 +91,19 @@ mod tests {
         }
     }
 
+    impl CreatingTenantServicesResolver<SubscriptionRouteServices> for RejectingResolver {
+        fn resolve_registered<'a>(&'a self, _tenant: &'a TenantRef) -> BoxFuture<'a, Result<Option<Arc<SubscriptionRouteServices>>, TenancyError>> {
+            Box::pin(async { Err(TenancyError::MultiTenancyDisabled) })
+        }
+
+        fn unprovisioned_admission(&self) -> &SubscriptionRouteAdmission {
+            panic!("a resolver refusing every tenant judges no request")
+        }
+    }
+
     #[tokio::test]
     async fn owns_subscription_route_inventory() -> Result<(), Box<dyn Error>> {
-        let routes = SubscriptionRoutes::new(Arc::new(RejectingResolver)).into_router();
+        let routes = SubscriptionRoutes::new(RejectingResolver::new()).into_router();
         for (method, path) in [
             (Method::POST, "/ngsi-ld/v1/subscriptions"),
             (Method::GET, "/ngsi-ld/v1/subscriptions"),

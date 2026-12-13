@@ -1,5 +1,7 @@
 //! NGSI-LD temporal lifecycle, query orchestration, mutation policy, and backend-neutral ports.
 
+/// A Temporal Evolution the write admission let through, with its identifier.
+pub mod admitted_evolution;
 pub mod aggregation_conflict;
 /// Eligibility of attributes for aggregation methods (clause 5.7.4.4).
 pub mod aggregation_eligibility;
@@ -94,6 +96,8 @@ mod stub_broker;
 pub mod temporal_invariant;
 pub mod temporal_not_found_reason;
 pub mod temporal_validation_reason;
+/// The clause 5.5.4 screening of a created or updated Temporal Evolution.
+pub mod temporal_write_admission;
 mod unit_code_admission;
 /// A mutation refused while its entity's queued history is held elsewhere.
 pub mod unsettled_history;

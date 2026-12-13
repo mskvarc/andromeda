@@ -78,7 +78,7 @@ impl TemporalService {
             .collect();
         let scope = self.reader.read_scope(target, ScopeReach::Every).await?;
         let local_types = self.reader.entity_types(&scope, &entity_ids).await?;
-        let compactor = self.engine.compactor(context);
+        let compactor = self.engine().compactor(context);
         let compactor = EntityCompactor::new(&compactor);
         let recorded_at = Utc::now();
         let mut rendering = MergedRendering::default();

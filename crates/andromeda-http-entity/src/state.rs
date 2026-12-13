@@ -1,11 +1,15 @@
 //! Focused state resolution for entity route handlers.
 
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity::{EntityService, discovery::EntityDiscoveryService, query::EntityQueryService};
+use andromeda_entity::{EntityService, discovery::EntityDiscoveryService, query::EntityQueryService, write_admission::EntityWriteAdmission};
 use andromeda_entity_map::service::EntityMapService;
 use andromeda_federation::FederationService;
 use andromeda_http_context_registry::tenant_context_hosting::TenantContextHosting;
-use andromeda_http_extraction::context_target::{ContextTargetProvider, ExistingTargetedTenantState, ProvisionableTargetedTenantState, SnapshotTargetResolver};
+use andromeda_http_extraction::{
+    context_target::{ContextTargetProvider, ExistingTargetedTenantState, SnapshotTargetResolver},
+    creating_targeted_tenant::CreatingTargetedTenantState,
+    creating_tenant::CreationAdmission,
+};
 use andromeda_posted_query::service::PostedQueryService;
 use andromeda_tenancy::runtime::lease::RuntimeLease;
 use std::sync::Arc;
@@ -42,8 +46,16 @@ pub struct EntityRouteServices {
 /// Existing-tenant extractor specialized to the entity binding's focused state.
 pub(crate) type EntityTenantState = ExistingTargetedTenantState<Arc<EntityRouteServices>>;
 
-/// Provisionable-tenant extractor specialized to the entity binding's focused state.
-pub(crate) type EntityTenantStateOrCreate = ProvisionableTargetedTenantState<Arc<EntityRouteServices>>;
+/// Creating-tenant extractor specialized to the entity binding's focused state.
+pub(crate) type EntityTenantStateOrCreate = CreatingTargetedTenantState<EntityRouteServices>;
+
+impl CreationAdmission for EntityRouteServices {
+    type Admission = EntityWriteAdmission;
+
+    fn admission(&self) -> &EntityWriteAdmission {
+        self.entities.write_admission()
+    }
+}
 
 impl ContextTargetProvider for EntityRouteServices {
     fn live_target(&self) -> &ContextTarget {

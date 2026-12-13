@@ -61,6 +61,7 @@ use andromeda_subscription::{
     filter_admission::SubscriptionFilterAdmission,
     forwarding_hook::{ForwardedCopy, SubscriptionForwardingHook},
     lifecycle::SubscriptionService,
+    subscription_admission::SubscriptionAdmission,
 };
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use sonic_rs::Value;
@@ -195,15 +196,17 @@ impl ReassemblyScene {
         let transport = TransportDispatcher::new(HttpTransportConfig::default(), MqttPoolConfig::default()).expect("the dispatcher builds");
         let csource_subscriptions = SubscriptionService::new(
             subscriptions.clone(),
-            offline_engine(),
-            CsrSubscriptionVariant::new(offline_engine()),
+            Arc::new(SubscriptionAdmission::new(
+                offline_engine(),
+                CsrSubscriptionVariant::new(offline_engine()),
+                Arc::new(AcceptingEndpoints),
+                SubscriptionFilterAdmission {
+                    geo_q: GeoQueryAdmission::new(geometry_census_limits(&RequestLimitsConfig::default()), NearDistanceBand::Refused),
+                    q_complexity: filter_complexity_limits(&RequestLimitsConfig::default()),
+                    language_targeting: LanguageTargeting::Specification,
+                },
+            )),
             None,
-            Arc::new(AcceptingEndpoints),
-            SubscriptionFilterAdmission {
-                geo_q: GeoQueryAdmission::new(geometry_census_limits(&RequestLimitsConfig::default()), NearDistanceBand::Refused),
-                q_complexity: filter_complexity_limits(&RequestLimitsConfig::default()),
-                language_targeting: LanguageTargeting::Specification,
-            },
         );
         let held = Arc::new(HeldEntities::new(held));
         let store = ScriptedRegistrations::new(registrations, sender_of(&sender_information), registration_failures);

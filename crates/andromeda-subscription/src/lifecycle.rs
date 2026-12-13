@@ -10,10 +10,9 @@
 use crate::{
     change::{SubscriptionChangeSink, UpsertKind},
     deleted_members::DeletedMembers,
-    endpoint_admission::{SubscriptionEndpointValidator, validate_endpoint},
+    endpoint_admission::validate_endpoint,
     error::SubscriptionError,
     fields::SubscriptionWriteValues,
-    filter_admission::SubscriptionFilterAdmission,
     forwarding_hook::SubscriptionForwardingHook,
     merged_validation::validate_merged_subscription,
     notification_context,
@@ -21,18 +20,18 @@ use crate::{
     request_validation,
     status::{compute_updated_status, requested_status_change},
     store::SubscriptionStore,
+    subscription_admission::{AdmittedSubscription, SubscriptionAdmission},
     subscription_context::SubscriptionContext,
     subscription_invariant::SubscriptionInvariant,
     variant::SubscriptionVariant,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_jsonld::{context_validation::admit_context_reference, engine::processor::JsonLdEngine, user_context_admission::AdmittedContext};
+use andromeda_jsonld::user_context_admission::AdmittedContext;
 use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier, ngsi_ld_urn::SubscriptionId};
 use andromeda_ngsi_ld_model::{subscription::SubscriptionStatus, subscription_request::SubscriptionRequest};
 use andromeda_telemetry::subscription_ops::{self, SubscriptionOperation};
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
-use iri_rs::IriBuf;
 use std::sync::Arc;
 
 /// Mint the identifier of a subscription whose client named none (clause
@@ -47,19 +46,14 @@ fn generate_id() -> Result<Identifier, SubscriptionError> {
 pub struct SubscriptionService<V: SubscriptionVariant> {
     /// Subscription persistence backend.
     repo: Arc<dyn SubscriptionStore>,
-    /// JSON-LD processing engine for term expansion and compaction.
-    engine: JsonLdEngine,
-    /// Variant-specific behaviour delegate.
-    variant: V,
+    /// The store-free validation of a create, whose engine, variant, endpoint
+    /// validator and filter admission every other operation uses too.
+    admission: Arc<SubscriptionAdmission<V>>,
     /// Optional sink for completed subscription changes.
     change_sink: Option<Arc<dyn SubscriptionChangeSink<V::Change>>>,
-    /// Refuses an endpoint no delivery binding of this broker serves.
-    endpoint_validator: Arc<dyn SubscriptionEndpointValidator>,
     /// The distributed side of the lifecycle (clauses 5.8.1.4, 5.8.2.4,
     /// 5.8.5.4), absent for the variants that have none.
     forwarding_hook: Option<Arc<dyn SubscriptionForwardingHook>>,
-    /// What a written `geoQ`, `q` and `csf` are admitted under.
-    filter_admission: SubscriptionFilterAdmission,
 }
 
 impl<V> SubscriptionService<V>
@@ -73,24 +67,26 @@ where
         }
     }
 
-    /// Construct subscription lifecycle policy around one persistence port.
+    /// Construct subscription lifecycle policy around one persistence port,
+    /// validating every request with `admission`.
     pub fn new(
         repo: Arc<dyn SubscriptionStore>,
-        engine: JsonLdEngine,
-        variant: V,
+        admission: Arc<SubscriptionAdmission<V>>,
         change_sink: Option<Arc<dyn SubscriptionChangeSink<V::Change>>>,
-        endpoint_validator: Arc<dyn SubscriptionEndpointValidator>,
-        filter_admission: SubscriptionFilterAdmission,
     ) -> SubscriptionService<V> {
         SubscriptionService {
             repo,
-            engine,
-            variant,
+            admission,
             change_sink,
-            endpoint_validator,
             forwarding_hook: None,
-            filter_admission,
         }
+    }
+
+    /// The store-free validation a create body passes before
+    /// [`SubscriptionService::create`] takes it.
+    #[must_use]
+    pub const fn admission(&self) -> &Arc<SubscriptionAdmission<V>> {
+        &self.admission
     }
 
     /// Attach the distributed side of the lifecycle.
@@ -112,19 +108,9 @@ where
         }
     }
 
-    /// Admit the user `@context` the `jsonldContext` a request names, if it
-    /// names one: clauses 5.8.1.4 and 5.8.2.4 refuse an unavailable one with
-    /// `LdContextNotAvailable` and an invalid one with `BadRequestData`, and
-    /// clause 5.5.7 refuses one declaring a JSON-LD Scoped Context, which could
-    /// modify Core terms while a notification is compacted under it.
-    async fn admit_jsonld_context(&self, jsonld_context: Option<&IriBuf>) -> Result<(), SubscriptionError> {
-        if let Some(reference) = jsonld_context {
-            admit_context_reference(&self.engine, reference).await?;
-        }
-        Ok(())
-    }
-
-    /// Create a new subscription from the given request body.
+    /// Create a new subscription from the body `admitted`, which
+    /// [`SubscriptionAdmission::admit`] validated under the `@context` of
+    /// `subscription_context`.
     ///
     /// `encountered_sources` carries the pseudonyms named in the request's
     /// `Via` chain (Table 6.3.18-2): a forwarded subscription must not spawn a
@@ -134,33 +120,24 @@ where
     ///
     /// # Errors
     ///
-    /// Returns [`SubscriptionError::Validation`] when the body does not
-    /// satisfy clause 5.8.1 or when the endpoint names a transport this broker
-    /// cannot deliver over; [`SubscriptionError::AlreadyExists`] when the
-    /// requested `id` is taken; [`SubscriptionError::JsonLd`] when the request
-    /// `@context` or the subscription's own `jsonldContext` cannot be resolved
-    /// or the terms cannot be expanded; [`SubscriptionError::ContextHosting`]
-    /// when the `@context` applicable to the request needs a hosted wrapper
-    /// that cannot be stored (clause 5.8.1.4); [`SubscriptionError::Persistence`]
-    /// when the store rejects the write. A failing forwarding hook is logged
-    /// rather than returned: the local subscription is created either way.
+    /// Returns [`SubscriptionError::AlreadyExists`] when the requested `id` is
+    /// taken; [`SubscriptionError::JsonLd`] when the `@context` applicable to
+    /// the request cannot be resolved; [`SubscriptionError::ContextHosting`]
+    /// when that `@context` needs a hosted wrapper that cannot be stored
+    /// (clause 5.8.1.4); [`SubscriptionError::Validation`] when the
+    /// initialised body is no subscription the store can hold; and
+    /// [`SubscriptionError::Persistence`] when the store rejects the write. A
+    /// failing forwarding hook is logged rather than returned: the local
+    /// subscription is created either way.
     pub async fn create(
         &self,
         target: &ContextTarget,
-        mut request: SubscriptionRequest,
+        admitted: AdmittedSubscription,
         subscription_context: SubscriptionContext<'_>,
         encountered_sources: &[ContextSourcePseudonym],
     ) -> Result<Identifier, SubscriptionError> {
-        let context = subscription_context.spec();
+        let AdmittedSubscription { mut request, expanded } = admitted;
         let result: Result<Identifier, SubscriptionError> = async {
-            self.variant.validate_members(&request)?;
-            let admitted_q = request_validation::validate_create_request(&request, self.filter_admission)?;
-
-            validate_endpoint(
-                request.notification.as_ref().and_then(|notification| notification.endpoint.as_ref()),
-                self.endpoint_validator.as_ref(),
-            )?;
-
             let id = match request.id.take() {
                 Some(provided_id) => {
                     if self.repo.exists(target, &provided_id).await? {
@@ -171,21 +148,18 @@ where
                 None => generate_id()?,
             };
 
-            self.admit_jsonld_context(request.jsonld_context.as_set()).await?;
-
             // Clause 5.8.1.4 (and clause 5.11.2.4 "as described in clause
             // 5.8.1.4"): a subscription created without `jsonldContext` has the
             // member initialised from the `@context` applicable to it, so by the
             // time the request is read the member reflects that initialisation.
-            notification_context::initialize_notification_context(&mut request.jsonld_context, subscription_context, &self.engine).await?;
-            let expanded = self.variant.expand_terms(&request, context, admitted_q.as_ref()).await?;
+            notification_context::initialize_notification_context(&mut request.jsonld_context, subscription_context, &self.admission.engine).await?;
 
             let status = compute_updated_status(SubscriptionStatus::Active, &requested_status_change(&request));
             let values = SubscriptionWriteValues::from_create(request, expanded)?;
             let fields = values.to_fields();
 
             self.repo.create_subscription(target, &id, &fields, status).await?;
-            self.emit_change(self.variant.make_upserted(target.clone(), id.clone(), UpsertKind::Created))
+            self.emit_change(self.admission.variant.make_upserted(target.clone(), id.clone(), UpsertKind::Created))
                 .await; // clone: the caller and change event each own the branch and identifier.
             if self.forwarding_hook.is_some() && target.permits_federation() {
                 let created = self.get(target, &id).await?;
@@ -225,19 +199,20 @@ where
         context: &AdmittedContext,
     ) -> Result<(), SubscriptionError> {
         let result: Result<(), SubscriptionError> = async {
+            let admission = self.admission.as_ref();
             validate_endpoint(
                 request.notification.as_ref().and_then(|notification| notification.endpoint.as_ref()),
-                self.endpoint_validator.as_ref(),
+                admission.endpoint_validator.as_ref(),
             )?;
 
-            self.variant.validate_members(&request)?;
-            let admitted_q = request_validation::validate_common_members(&request, self.filter_admission)?;
-            self.variant.validate_update_extra(&request)?;
+            admission.variant.validate_members(&request)?;
+            let admitted_q = request_validation::validate_common_members(&request, admission.filter_admission)?;
+            admission.variant.validate_update_extra(&request)?;
             request_validation::validate_notification_fragment(&request)?;
 
-            self.admit_jsonld_context(request.jsonld_context.as_set()).await?;
+            admission.admit_jsonld_context(request.jsonld_context.as_set()).await?;
 
-            let expanded = self.variant.expand_terms(&request, context, admitted_q.as_ref()).await?;
+            let expanded = admission.variant.expand_terms(&request, context, admitted_q.as_ref()).await?;
 
             let deleted = DeletedMembers::of(&request);
             let existing = self.get(target, id).await?;
@@ -250,7 +225,7 @@ where
             let restart = NotifyingRestart::of_update(
                 existing_status,
                 status,
-                SinceRestart::of_selection(&request, &expanded, &existing, self.variant.registration_match_reach()),
+                SinceRestart::of_selection(&request, &expanded, &existing, self.admission.variant.registration_match_reach()),
             );
             let merged = SubscriptionWriteValues::merged(request, expanded, existing)?;
             validate_merged_subscription(&merged)?;
@@ -261,7 +236,7 @@ where
                 return Err(SubscriptionError::not_found(id));
             }
 
-            self.emit_change(self.variant.make_upserted(target.clone(), id.clone(), UpsertKind::Updated))
+            self.emit_change(self.admission.variant.make_upserted(target.clone(), id.clone(), UpsertKind::Updated))
                 .await; // clone: the change event owns the branch and identifier.
             if self.forwarding_hook.is_some() && target.permits_federation() {
                 let merged = self.get(target, id).await?;
@@ -299,7 +274,7 @@ where
                 return Err(SubscriptionError::not_found(id));
             }
 
-            self.emit_change(self.variant.make_deleted(target.clone(), id.clone())).await; // clone: the change event owns the branch and identifier.
+            self.emit_change(self.admission.variant.make_deleted(target.clone(), id.clone())).await; // clone: the change event owns the branch and identifier.
             if let Some(teardown) = &teardown {
                 self.run_hook(id, |hook| hook.deleted(id, teardown)).await;
             }
@@ -317,7 +292,7 @@ where
     pub(crate) async fn expire_due(&self, target: &ContextTarget, cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
         let identifiers = self.repo.expire_due(target, cutoff).await?;
         for identifier in &identifiers {
-            self.emit_change(self.variant.make_deleted(target.clone(), identifier.clone())).await; // clone: the policy outcome and change sink each own the branch and identifier.
+            self.emit_change(self.admission.variant.make_deleted(target.clone(), identifier.clone())).await; // clone: the policy outcome and change sink each own the branch and identifier.
             if target.permits_federation() {
                 self.run_hook(identifier, |hook| hook.expired(identifier)).await;
             }

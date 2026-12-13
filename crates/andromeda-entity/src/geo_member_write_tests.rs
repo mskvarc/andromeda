@@ -55,6 +55,7 @@ async fn refused_creation(member: &str, node: &Value, context: &ContextSpec) -> 
     let (service, _store) = service_and_store();
     let entity: Entity<AttributeValue> = sonic_rs::from_value(&json!({"id": VEHICLE_ID, "type": "Vehicle", member: node})).expect("the payload decodes");
     service
+        .write_admission()
         .admit_entity_write::<CreateEntity>(&entity, &admitted_context(&service, context).await, WrittenFamilies::Final)
         .await
         .expect_err("the creation is refused")
@@ -124,6 +125,7 @@ async fn location_written_as_a_geo_property_under_a_user_term_aliasing_it_is_adm
     }))
     .expect("the payload decodes");
     service
+        .write_admission()
         .admit_entity_write::<CreateEntity>(&entity, &admitted_context(&service, &aliasing_context()).await, WrittenFamilies::Final)
         .await
         .expect("a GeoProperty");
@@ -143,6 +145,7 @@ async fn simplified_merge_into_located_vehicle(fragment: &Value, located: bool) 
     let patch: EntityPatch<MergeMember> = sonic_rs::from_value(fragment).expect("a merge fragment");
     let context = admitted_context(&service, &ContextSpec::core_only()).await;
     let admitted = service
+        .write_admission()
         .admit_entity_write::<MergeEntity>(&patch, &context, WrittenFamilies::from(MergeRepresentation::Simplified))
         .await?;
     let options = MergeOptions {
@@ -188,6 +191,7 @@ async fn a_normalized_merge_of_location_as_a_relationship_is_refused_before_anyt
     let patch: EntityPatch<MergeMember> =
         sonic_rs::from_value(&json!({"location": {"type": "Relationship", "object": "urn:ngsi-ld:Place:1"}})).expect("a merge fragment");
     let error = service
+        .write_admission()
         .admit_entity_write::<MergeEntity>(&patch, &admitted_context(&service, &ContextSpec::core_only()).await, WrittenFamilies::Final)
         .await
         .expect_err("a Relationship location");

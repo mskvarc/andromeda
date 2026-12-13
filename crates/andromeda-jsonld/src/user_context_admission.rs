@@ -86,7 +86,7 @@ use std::{
 ///
 /// It exposes nothing of the context it carries: an operation reads under a
 /// request's context only once [`admit_user_context`] has admitted it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[must_use = "a submitted context is admitted before its body is read"]
 pub struct SubmittedContext {
     /// The context the request named, in its body or `Link` header.

@@ -128,6 +128,21 @@ impl WrittenEvolution {
         &self.document
     }
 
+    /// The reified Scope instances the evolution dates, keyed by the scope
+    /// IRI, when it dates any.
+    pub(crate) const fn reified_scope(&self) -> Option<&Arc<EntityDocument>> {
+        self.reified_scope.as_ref()
+    }
+
+    /// The evolution without the attributes named, by expanded name, in
+    /// `claimed`; the Scope it dates stays, as no attribute claim names it.
+    pub(crate) fn without_attributes(self, claimed: &[AttributeName]) -> WrittenEvolution {
+        let WrittenEvolution { document, reified_scope } = self;
+        let mut document = Arc::unwrap_or_clone(document);
+        document.attributes_mut().retain(|name, _| !claimed.contains(name));
+        WrittenEvolution::new(Arc::new(document), reified_scope)
+    }
+
     /// Hold the written evolution to the budget an entity is admitted under
     /// (clause 6.3.2, "Request Entity too large"), the Scope it dates included,
     /// and each of its attributes to the nesting the budget admits.

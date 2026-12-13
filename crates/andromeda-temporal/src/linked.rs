@@ -122,8 +122,8 @@ impl TemporalService {
         let bounds = TraversalBounds::of(params.join_level, params.contained_by.as_deref());
         let graph = traverse(&source, RootEdges::of::<TemporalEvolutions>(roots), &bounds).await?;
 
-        let prepared = self.engine.prepare_term_context(context);
-        let expander = ContextualExpander::new(&self.engine, &prepared);
+        let prepared = self.engine().prepare_term_context(context);
+        let expander = ContextualExpander::new(self.engine(), &prepared);
         let mut joined = TemporalLinkedJoin {
             join,
             graph,

@@ -24,6 +24,8 @@ mod content_kind;
 pub mod content_length_precondition;
 pub mod context;
 pub mod context_target;
+pub mod creating_targeted_tenant;
+pub mod creating_tenant;
 pub mod decode_fault;
 pub mod entity_batch;
 pub mod entity_id_batch;

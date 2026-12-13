@@ -216,16 +216,17 @@ pub struct TenancyConfig {
     /// How long a provisional tenant whose database holds no information is
     /// kept before it is retired, in human-readable form (`"10m"`).
     ///
-    /// A creating operation registers a tenant it targets for the first time
+    /// A creating operation targeting a tenant for the first time is judged
+    /// before the tenant is registered, and only an admitted one registers it
     /// and prepares its database before the operation runs; until that
     /// database holds information the tenant is answered as nonexistent
-    /// (clause 5.5.10). A refused creating operation leaves such a tenant
-    /// behind, and its database and row are removed once it has not been
-    /// provisioned for this long. Longer than `request_limits.timeout`, the
-    /// longest a creating request can take, or a request still running could
-    /// find its database gone.
+    /// (clause 5.5.10). An admitted operation that fails afterwards leaves
+    /// such a tenant behind, and its database and row are removed once it has
+    /// not been provisioned for this long. Longer than
+    /// `request_limits.timeout`, the longest a creating request can take, or a
+    /// request still running could find its database gone.
     #[schemars(
-        description = "How long a new tenant whose database still holds nothing is kept before its database is dropped. A creating operation that names a tenant for the first time prepares its database before it runs, and the tenant is answered as nonexistent until that database holds information; a refused operation leaves such a tenant behind."
+        description = "How long a new tenant whose database still holds nothing is kept before its database is dropped. A creating operation that names a tenant for the first time is judged before the tenant's database is created, so one refused for a query parameter, its @context, a body that does not decode or any rule the operation checks before it reads or writes the tenant's data creates no database and no registry row. An admitted one creates the database before it runs, and the tenant is answered as nonexistent until that database holds information. An operation that fails after that, because the database could not be created or migrated, the request ran out of time or the store failed during the write, leaves such a tenant behind."
     )]
     pub provisional_tenant_lifetime: HumanDuration,
     /// The default tenant's pool.

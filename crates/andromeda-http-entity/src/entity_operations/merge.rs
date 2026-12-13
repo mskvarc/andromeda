@@ -59,7 +59,7 @@ pub(crate) async fn batch_merge(
         mut admitted,
         context: _,
         refused: mut entity_errors,
-    } = admitted_batch_entities(service, state.entity_query.engine(), BatchMerge, &batch_body, &uri).await?;
+    } = admitted_batch_entities(service.write_admission(), BatchMerge, &batch_body, &uri).await?;
 
     let triggering = TriggeringRequest {
         via: incoming_via.as_ref(),

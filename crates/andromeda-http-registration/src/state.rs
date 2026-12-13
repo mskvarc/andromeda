@@ -1,8 +1,11 @@
 //! Focused tenant-state resolution for registration routes.
 
 use andromeda_http_context_registry::tenant_context_hosting::TenantContextHosting;
-use andromeda_http_extraction::tenant_state::{ExistingTenantState, ProvisionableTenantState};
-use andromeda_registration::RegistrationService;
+use andromeda_http_extraction::{
+    creating_tenant::{CreatingTenantState, CreationAdmission},
+    tenant_state::ExistingTenantState,
+};
+use andromeda_registration::{RegistrationService, registration_admission::RegistrationAdmission};
 use andromeda_tenancy::runtime::lease::RuntimeLease;
 use std::sync::Arc;
 
@@ -30,7 +33,15 @@ impl RegistrationRouteServices {
     }
 }
 
+impl CreationAdmission for RegistrationRouteServices {
+    type Admission = RegistrationAdmission;
+
+    fn admission(&self) -> &RegistrationAdmission {
+        self.registrations.admission()
+    }
+}
+
 /// Existing-tenant extraction specialized to registration capabilities.
 pub(crate) type RegistrationTenantState = ExistingTenantState<Arc<RegistrationRouteServices>>;
-/// Provisionable-tenant extraction specialized to registration capabilities.
-pub(crate) type RegistrationTenantStateOrCreate = ProvisionableTenantState<Arc<RegistrationRouteServices>>;
+/// Creating-tenant extraction specialized to registration capabilities.
+pub(crate) type RegistrationTenantStateOrCreate = CreatingTenantState<RegistrationRouteServices>;

@@ -70,7 +70,7 @@ pub(crate) async fn merge(
     // Clause 5.6.17.4 runs the clause 5.5.4 validation before the forwarding
     // phase, so a fragment this broker refuses reaches no context source and a
     // merge left with nothing local is still validated.
-    let admitted = admit_written_entity::<MergeEntity>(service, &patch, &context, WrittenFamilies::from(representation))
+    let admitted = admit_written_entity::<MergeEntity>(service.write_admission(), &patch, &context, WrittenFamilies::from(representation))
         .await
         .with_entity_instance(&uri)?;
 

@@ -27,29 +27,73 @@ use crate::{
         multi_status_response,
     },
 };
-use andromeda_entity::write_kind::BatchCreate;
+use andromeda_context_space::context_target::ContextTarget;
+use andromeda_entity::{side_effect::SideEffectPlacement, write_kind::BatchCreate};
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
-use andromeda_http_extraction::context_target;
+use andromeda_http_extraction::context_target::ExistingTargetedTenantState;
 use andromeda_ngsi_ld_request::{local::LocalOnlyParams, query_narrowing::ExecutionScope};
+use axum::http::Uri as HttpUri;
+
+/// What judging a Batch Entity Creation before its tenant is provisioned
+/// answers in place of serving it.
+#[derive(derive_more::From)]
+enum UnprovisionedAnswer {
+    /// The request is refused as a whole.
+    Refused(ProblemResponse),
+    /// Every entity is refused, which the clause 5.2.16 result reports.
+    EveryEntityRefused(Response),
+}
+
+/// Pass a batch with any entity admitted, and answer one every entity of
+/// which is refused as serving it answers: with nothing admitted nothing is
+/// forwarded or created, so the clause 5.2.16 result holds the refusals alone,
+/// and an empty batch defers no side effect, so they run inline on the live
+/// branch. It is counted as serving it counts a batch it writes nothing of.
+///
+/// # Errors
+///
+/// Returns the answer to a batch every entity of which is refused.
+fn every_entity_refused(request: AdmittedBatchRequest<BatchCreate>, uri: &HttpUri) -> Result<(), UnprovisionedAnswer> {
+    let AdmittedBatchRequest { admitted, refused, .. } = request;
+    if !admitted.is_empty() || refused.is_empty() {
+        return Ok(());
+    }
+    admitted.count_if_unwritten();
+    let result = BatchOperationResult {
+        success: Vec::new(),
+        errors: refused,
+    };
+    let answer = multi_status_response(&result, uri, SideEffectPlacement::Inline(&ContextTarget::Live))?;
+    Err(UnprovisionedAnswer::EveryEntityRefused(answer))
+}
 
 /// Batch Entity Creation (clause 5.6.7): 201 listing the created identifiers when
-/// every entity was created, 207 with the clause 5.2.16 result otherwise.
+/// every entity was created, 207 with the clause 5.2.16 result otherwise. A
+/// tenant that does not exist is created once any entity is admitted.
 pub(crate) async fn batch_create(
     // Clause 6.3.18 is the one URL parameter the operation defines, so any
     // other is an `InvalidRequest`; it is read first, before the tenant is
     // resolved.
     ValidatedQuery(params): ValidatedQuery<LocalOnlyParams>,
-    context_target::ProvisionableTargetedTenantState {
-        services: state,
-        target,
-        snapshot: _,
-    }: EntityTenantStateOrCreate,
+    tenant: EntityTenantStateOrCreate,
     accept: AcceptFormatNoGeo,
     NgsiLdRequestEnvelope { uri, incoming_via, .. }: NgsiLdRequestEnvelope,
     api_root: ApiRoot,
     prefer: PreferHeader,
     batch_body: BatchBody,
 ) -> Result<Response, ProblemResponse> {
+    let admitted = tenant
+        .admitted(async |admission| every_entity_refused(admitted_batch_entities(admission, BatchCreate, &batch_body, &uri).await?, &uri))
+        .await;
+    let ExistingTargetedTenantState {
+        services: state,
+        target,
+        snapshot: _,
+    } = match admitted {
+        Ok(state) => state,
+        Err(UnprovisionedAnswer::Refused(problem)) => return Err(problem),
+        Err(UnprovisionedAnswer::EveryEntityRefused(answer)) => return Ok(answer),
+    };
     let service = &state.entities;
 
     // Clause 5.6.7.4 runs clause 5.6.1 "for each of the NGSI-LD Entities
@@ -61,7 +105,7 @@ pub(crate) async fn batch_create(
         mut admitted,
         context,
         refused: mut entity_errors,
-    } = admitted_batch_entities(service, state.entity_query.engine(), BatchCreate, &batch_body, &uri).await?;
+    } = admitted_batch_entities(service.write_admission(), BatchCreate, &batch_body, &uri).await?;
 
     let triggering = TriggeringRequest {
         via: incoming_via.as_ref(),

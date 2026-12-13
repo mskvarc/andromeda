@@ -78,7 +78,7 @@ impl TemporalService {
                     evolution,
                     current.as_ref(),
                     now,
-                    self.limits.payload_budget.json_values,
+                    self.write_admission.payload_budget().json_values,
                 )?;
                 let committed = self.writes.commit(target, now, vec![write]).await.map_err(TemporalError::from)?;
                 let outcome = single(committed).map_err(TemporalError::from)?;

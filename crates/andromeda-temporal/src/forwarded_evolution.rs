@@ -4,9 +4,10 @@
 //!
 //! The registrations read the written evolution as the document it expands to
 //! under the request's context, so what they claim (clause 4.3.6.3) is named by
-//! expanded names; the local phase keeps writing the compact payload, from
-//! which the claimed attributes are taken out by the expanded name each of its
-//! member names stands for.
+//! expanded names. A create or update hands them the expansion its screening
+//! made and narrows that same expansion for its local phase; an append keeps
+//! writing the compact payload, from which the claimed attributes are taken
+//! out by the expanded name each of its member names stands for.
 
 use crate::{
     error::TemporalError,
@@ -18,28 +19,38 @@ use andromeda_ngsi_ld_entity::document::EntityDocument;
 use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::temporal::written_temporal_entity::WrittenTemporalEntity;
+use std::sync::Arc;
 
 /// A written Temporal Evolution as the registrations it is forwarded to read it.
+///
+/// The documents are shared with the evolution they were expanded for, so the
+/// local phase records the very expansion the registrations read.
 #[derive(Debug)]
 pub struct ForwardableEvolution {
     /// The instances, Scope paths and identity the evolution writes.
-    document: EntityDocument,
+    document: Arc<EntityDocument>,
     /// The reified Scope instances (clause 4.5.6), keyed by the Scope IRI,
     /// when the body dates its Scope.
-    scope_history: Option<EntityDocument>,
+    scope_history: Option<Arc<EntityDocument>>,
 }
 
 impl ForwardableEvolution {
+    /// The evolution writing `document` and dating the reified Scope
+    /// instances of `scope_history`.
+    pub(crate) const fn new(document: Arc<EntityDocument>, scope_history: Option<Arc<EntityDocument>>) -> ForwardableEvolution {
+        ForwardableEvolution { document, scope_history }
+    }
+
     /// The expanded document of the instances and Scope paths.
     #[must_use]
-    pub const fn document(&self) -> &EntityDocument {
+    pub fn document(&self) -> &EntityDocument {
         &self.document
     }
 
     /// The expanded reified Scope instances, when the body carries them.
     #[must_use]
-    pub const fn scope_history(&self) -> Option<&EntityDocument> {
-        self.scope_history.as_ref()
+    pub fn scope_history(&self) -> Option<&EntityDocument> {
+        self.scope_history.as_deref()
     }
 }
 
@@ -60,17 +71,17 @@ impl TemporalService {
     /// processor refuses the payload, and [`TemporalError::Validation`] when
     /// the payload is no Temporal Evolution the model admits.
     pub async fn forwardable_document(&self, written: &WrittenTemporalEntity, context: &ContextSpec) -> Result<ForwardableEvolution, TemporalError> {
-        let expansion = EntityExpansion::prepare(&self.engine, context)
+        let expansion = EntityExpansion::prepare(self.engine(), context)
             .await?
-            .bounded_by(self.limits.payload_budget.json_values)
-            .holding_geometries_to(self.limits.payload_budget.geometry_positions);
+            .bounded_by(self.write_admission.payload_budget().json_values)
+            .holding_geometries_to(self.write_admission.payload_budget().geometry_positions);
         let (fragment, reified) = written.clone().into_fragment(); // clone: the local phase still needs the payload that into_fragment consumes
-        let document = expand_fragment(&expansion, &fragment, self.limits.payload_budget.geometry_positions).await?;
+        let document = expand_fragment(&expansion, &fragment, self.write_admission.payload_budget().geometry_positions).await?;
         let scope_history = match reified {
-            Some(instances) => Some(expand_reified_scope(&expansion, instances).await?),
+            Some(instances) => Some(Arc::new(expand_reified_scope(&expansion, instances).await?)),
             None => None,
         };
-        Ok(ForwardableEvolution { document, scope_history })
+        Ok(ForwardableEvolution::new(Arc::new(document), scope_history))
     }
 
     /// `written` without the attributes proxied registrations claimed
@@ -90,17 +101,17 @@ impl TemporalService {
         if claimed.is_empty() {
             return Ok(written);
         }
-        let terms = self.engine.prepare_term_context(context);
+        let terms = self.engine().prepare_term_context(context);
         let mut taken = Vec::new();
         for member in written.attrs.keys() {
-            let expanded = self.engine.expand_term(member.as_str(), &terms).await?;
+            let expanded = self.engine().expand_term(member.as_str(), &terms).await?;
             if claimed.iter().any(|name| name.as_str() == expanded.as_str()) {
                 taken.push(member.clone()); // clone: the names must outlive the borrow of `written.attrs` that yields them
             }
         }
         let mut taken_held = Vec::new();
         for key in written.held_attribute_keys() {
-            let expanded = self.engine.expand_term(key.as_str(), &terms).await?;
+            let expanded = self.engine().expand_term(key.as_str(), &terms).await?;
             if claimed.iter().any(|name| name.as_str() == expanded.as_str()) {
                 taken_held.push(key.clone()); // clone: the terms must outlive the borrow of `written.redefined` that yields them
             }

@@ -65,6 +65,7 @@ use andromeda_ngsi_ld_representation::{
     redefining_term::RedefiningTerm,
 };
 use axum::{body::Bytes, http::Uri};
+use derive_where::derive_where;
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -90,7 +91,11 @@ struct UnfoundHeldMember {
 }
 
 /// A request body admitted as text, read as a `T` once its context is.
+///
+/// A copy shares the text and the reading, so a creating request can be
+/// judged once before its tenant is provisioned and read again after.
 #[must_use = "a submitted body is read once its context is admitted"]
+#[derive_where(Clone)]
 pub struct SubmittedBody<T> {
     /// The admitted text of the body.
     text: Bytes,

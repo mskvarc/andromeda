@@ -5,7 +5,6 @@ use andromeda_ngsi_ld_query::{
     filter::{complexity::FilterComplexityLimits, language_targeting::LanguageTargeting},
     geo::near_distance_band::NearDistanceBand,
 };
-use andromeda_ngsi_ld_representation::payload_budget::EntityPayloadBudget;
 
 /// The bounds a temporal service applies to its reads and writes.
 #[derive(Clone, Copy, Debug)]
@@ -20,9 +19,6 @@ pub struct TemporalServiceLimits {
     /// produce before it is refused with `TooManyResults` (the
     /// `temporal_aggregation_grouping` extension).
     pub aggregation_grouping_max_groups: u64,
-    /// The budget a written temporal payload is admitted under before it is
-    /// expanded, the one the Core API admits an entity under.
-    pub payload_budget: EntityPayloadBudget,
     /// Whether a temporal geo-query `near` may carry both distances (the
     /// `near_distance_band` extension).
     pub near_band: NearDistanceBand,

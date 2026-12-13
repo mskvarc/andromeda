@@ -26,6 +26,7 @@ where
     V: SubscriptionVariant,
 {
     /// Construct expiry around the policy service that owns lifecycle semantics.
+    #[must_use]
     pub const fn new(target: ContextTarget, service: Arc<SubscriptionService<V>>) -> SubscriptionExpiry<V> {
         SubscriptionExpiry { target, service }
     }

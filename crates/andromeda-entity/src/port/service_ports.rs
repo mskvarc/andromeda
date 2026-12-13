@@ -1,11 +1,6 @@
 //! The caller-owned ports entity policy is constructed over.
 
-use crate::port::{
-    attribute_history::AttributeDatasetHistory,
-    blocking_executor::BlockingExecutor,
-    deletion_outline::DeletionOutlineReader,
-    reader::EntityReader,
-};
+use crate::port::{attribute_history::AttributeDatasetHistory, deletion_outline::DeletionOutlineReader, reader::EntityReader};
 use andromeda_context_commit::committer::ContextCommitter;
 use andromeda_retry::retry_delay::RetryDelay;
 use std::sync::Arc;
@@ -18,8 +13,6 @@ use std::sync::Arc;
 pub struct EntityServicePorts {
     /// Entity payload and snapshot reads.
     pub reader: Arc<dyn EntityReader>,
-    /// Runtime-neutral execution of CPU-bound policy work.
-    pub blocking_executor: Arc<dyn BlockingExecutor>,
     /// Runtime-neutral waiting between contended write attempts.
     pub retry_delay: Arc<dyn RetryDelay>,
     /// Historical dataset identifiers needed by attribute deletion.

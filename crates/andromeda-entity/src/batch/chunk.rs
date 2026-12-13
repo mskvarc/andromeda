@@ -205,7 +205,7 @@ impl EntityService {
         if leaves_entity_unchanged(&previous.state, &current, &history) {
             return Ok(None);
         }
-        if let Err(exceeded) = admit_stored_entity(self.payload_budget.json_values, Some(&previous.state), &current) {
+        if let Err(exceeded) = admit_stored_entity(self.write_admission.payload_budget().json_values, Some(&previous.state), &current) {
             return Err(Box::new((id, exceeded.into())));
         }
         self.update_write(target, id, StampedUpdate { previous, current, history }, now).map(Some)

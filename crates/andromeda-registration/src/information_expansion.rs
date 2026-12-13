@@ -3,13 +3,13 @@
 //! The reverse direction is `crate::information_compaction`, which every
 //! rendering of a registration shares.
 
-use crate::{RegistrationService, error::RegistrationError, registration_validation_reason::RegistrationValidationReason};
+use crate::{error::RegistrationError, registration_admission::RegistrationAdmission, registration_validation_reason::RegistrationValidationReason};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::term_lookup::PreparedTermContext};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_model::{entity_info::EntityTypeSelection, registration::info::RegistrationInfo};
 use std::str::FromStr;
 
-impl RegistrationService {
+impl RegistrationAdmission {
     /// Expand the entity types and attribute names of `information` under
     /// `context`, keeping the shape each `type` was written in.
     ///
@@ -64,22 +64,13 @@ const fn expanded_name(source: NgsiLdReferenceError) -> RegistrationError {
 #[cfg(test)]
 mod tests {
     use crate::{
-        RegistrationService,
-        fixed_store::FixedStore,
-        service_fixture::{offline_engine, service_over},
-        store::RegistrationStore,
+        registration_admission::RegistrationAdmission,
+        service_fixture::{geometry_limits, offline_engine},
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::context_spec::ContextSpec;
-
     use andromeda_ngsi_ld_model::registration::info::RegistrationInfo;
-
     use sonic_rs::json;
-    use std::sync::Arc;
-
-    fn service() -> RegistrationService {
-        service_over(Arc::new(FixedStore::new(Vec::new())) as Arc<dyn RegistrationStore>, offline_engine(), None)
-    }
 
     /// Clause 5.5.7: the terms of `information` expand under the request's
     /// context, a `type` keeping the shape it was written in.
@@ -102,7 +93,10 @@ mod tests {
         ]))
         .expect("information");
 
-        service().expand_information(&mut information, &context).await.expect("the terms expand");
+        RegistrationAdmission::new(offline_engine(), geometry_limits())
+            .expand_information(&mut information, &context)
+            .await
+            .expect("the terms expand");
 
         pretty_assertions::assert_eq!(
             sonic_rs::to_string(&information)

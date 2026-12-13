@@ -60,6 +60,7 @@ mod flight;
 mod overdue_wakes;
 mod periodic_eviction;
 mod reconcile;
+mod registered_resolution;
 mod restart;
 mod shutdown;
 mod teardown_slots;
@@ -305,6 +306,8 @@ struct FakeRegistry {
     provisioned: AtomicUsize,
     /// How many times `establish` was called.
     establishments: AtomicUsize,
+    /// How many times `registered_tenant` was called.
+    lookups: AtomicUsize,
     /// The names `retire_provisional` was offered, in order.
     offered: StdMutex<Vec<String>>,
 }
@@ -325,6 +328,7 @@ impl FakeRegistry {
             suspended: StdMutex::new(Vec::new()),
             provisioned: AtomicUsize::new(0),
             establishments: AtomicUsize::new(0),
+            lookups: AtomicUsize::new(0),
             offered: StdMutex::new(Vec::new()),
         }
     }
@@ -434,6 +438,7 @@ impl TenantDatabase for FakeRegistry {
     }
 
     async fn registered_tenant(&self, name: &TenantName) -> Result<Option<RegisteredTenant>, TenancyError> {
+        self.lookups.fetch_add(1, Ordering::Relaxed);
         if self.is_provisional(name.as_str()) {
             return Ok(Some(RegisteredTenant::Provisional {
                 database: TenantDatabaseName::from(format!("db_{}", name.as_str())),

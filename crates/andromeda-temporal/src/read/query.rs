@@ -157,7 +157,7 @@ impl TemporalService {
                 Ok(TemporalQueryPage::Streamed(Box::new(page)))
             }
             PageReading::Assembled => {
-                let compactor = self.engine.compactor(context);
+                let compactor = self.engine().compactor(context);
                 let compactor = EntityCompactor::new(&compactor);
                 let assembled = self.assembled_page(&scope, compiled, selected, &compactor).await?;
                 Ok(TemporalQueryPage::Assembled(Box::new(assembled)))

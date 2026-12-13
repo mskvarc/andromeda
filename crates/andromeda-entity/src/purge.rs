@@ -50,13 +50,13 @@ impl EntityService {
     /// [`EntityError::Persistence`] when the store could not read an entity or
     /// commit its purge.
     pub async fn purge_attrs(&self, target: &ContextTarget, entity_ids: &[Identifier], mode: &PurgeMode, context: &ContextSpec) -> Result<u32, EntityError> {
-        let prepared_context = self.engine.prepare_term_context(context);
+        let prepared_context = self.write_admission.engine().prepare_term_context(context);
         let attributes: Vec<AttributeName> = match mode {
             PurgeMode::DeleteEntities => return Ok(0),
             PurgeMode::Drop { attributes, .. } | PurgeMode::Keep { attributes, .. } => {
                 let mut expanded = Vec::with_capacity(attributes.len());
                 for attribute in attributes {
-                    let iri = self.engine.expand_term(attribute.as_str(), &prepared_context).await?;
+                    let iri = self.write_admission.engine().expand_term(attribute.as_str(), &prepared_context).await?;
                     expanded.push(
                         iri.as_str()
                             .parse()

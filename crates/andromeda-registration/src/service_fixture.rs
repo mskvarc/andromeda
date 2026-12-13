@@ -5,6 +5,7 @@ use crate::{
     RegistrationService,
     entity_probe::EntityPresence,
     fixed_probe::FixedProbe,
+    registration_admission::RegistrationAdmission,
     registration_census::RegistrationCensus,
     store::RegistrationStore,
 };
@@ -21,6 +22,14 @@ use std::{num::NonZeroUsize, sync::Arc};
 /// only fail to load.
 pub(crate) fn offline_engine() -> JsonLdEngine {
     JsonLdEngine::builder().allow_remote(false).build().expect("engine builds")
+}
+
+/// Geometry limits no fixture reaches.
+pub(crate) fn geometry_limits() -> GeometryCensusLimits {
+    GeometryCensusLimits {
+        positions: GeometryPositionLimit::new(NonZeroUsize::MIN.saturating_add(999_999)),
+        values: JsonValueLimit::new(NonZeroUsize::MIN.saturating_add(999_999)),
+    }
 }
 
 /// A service over `store` reading contexts through `engine`, probing no
@@ -43,15 +52,9 @@ pub(crate) fn service_counting(
         store,
         census,
         Arc::new(FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent)),
-        engine,
+        RegistrationAdmission::new(engine, geometry_limits()),
         sink,
-        GeoQueryAdmission::new(
-            GeometryCensusLimits {
-                positions: GeometryPositionLimit::new(NonZeroUsize::MIN.saturating_add(999_999)),
-                values: JsonValueLimit::new(NonZeroUsize::MIN.saturating_add(999_999)),
-            },
-            NearDistanceBand::Refused,
-        ),
+        GeoQueryAdmission::new(geometry_limits(), NearDistanceBand::Refused),
         FilterAdmission {
             complexity: FilterComplexityLimits::new(NonZeroUsize::MIN.saturating_add(999), NonZeroUsize::MIN.saturating_add(15)),
             language_targeting: LanguageTargeting::Specification,

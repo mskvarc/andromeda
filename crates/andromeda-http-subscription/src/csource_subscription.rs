@@ -1,6 +1,7 @@
 //! Handlers for the `/csourceSubscriptions` endpoints.
 
 use crate::{
+    create_admission::{AdmittedCreate, admitted_create},
     error::SubscriptionResultExt,
     listing::ListingRequest,
     state::{CsourceSubscriptionTenantState, CsourceSubscriptionTenantStateOrCreate},
@@ -17,7 +18,7 @@ use andromeda_http_extraction::{
     query::ValidatedQuery,
     resource_location::{ResourceCollection, ResourceLocator},
     response_context_request::ResponseContextRequest,
-    tenant_state::{ExistingTenantState, ProvisionableTenantState},
+    tenant_state::ExistingTenantState,
     typed_path::TypedPath,
     via::IncomingVia,
 };
@@ -35,20 +36,28 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-/// POST /ngsi-ld/v1/csourceSubscriptions: create a context source subscription.
+/// POST /ngsi-ld/v1/csourceSubscriptions: create a context source
+/// subscription. A tenant that does not exist is created, once the request is
+/// admitted.
 pub(crate) async fn create(
     // Clause 6.3.20: the operation defines no parameter, so any is an
     // `InvalidRequest`; it is read first, before the tenant is resolved.
     ValidatedQuery(EmptyParams {}): ValidatedQuery<EmptyParams>,
-    ProvisionableTenantState(state): CsourceSubscriptionTenantStateOrCreate,
+    tenant: CsourceSubscriptionTenantStateOrCreate,
     OriginalUri(uri): OriginalUri,
     api_root: ApiRoot,
     IncomingVia(incoming_via): IncomingVia,
     locator: ResourceLocator,
     JsonLd { body, context }: JsonLd<SubscriptionRequest>,
 ) -> Result<Response, ProblemResponse> {
-    let context = admit_user_context(&state.engine, context).await.with_subscription_instance(&uri)?;
-    let request = body.admitted(&context).await?;
+    let state = tenant
+        .admitted(async |admission| {
+            admitted_create(&admission.csource_subscriptions, body.clone(), context.clone(), &uri)
+                .await
+                .map(drop)
+        })
+        .await?;
+    let AdmittedCreate { context, admitted } = admitted_create(&state.admission.csource_subscriptions, body, context, &uri).await?;
     let service = &state.csource_subscriptions;
     // Table 6.3.18-2: the created subscription must not forward a companion copy
     // back to any context source its request already passed through.
@@ -57,7 +66,7 @@ pub(crate) async fn create(
     let id = service
         .create(
             &state.live_target,
-            request,
+            admitted,
             SubscriptionContext::Request {
                 context: &context,
                 host: &state.context_hosting.for_request(&api_root),

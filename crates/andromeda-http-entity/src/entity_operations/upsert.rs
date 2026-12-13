@@ -73,7 +73,7 @@ pub(crate) async fn batch_upsert(
         mut admitted,
         context,
         refused: mut entity_errors,
-    } = admitted_batch_entities(service, state.entity_query.engine(), BatchUpsert(upsert_policy), &batch_body, &uri).await?;
+    } = admitted_batch_entities(service.write_admission(), BatchUpsert(upsert_policy), &batch_body, &uri).await?;
 
     let query_string = Some(format!("options={upsert_mode}"));
     let triggering = TriggeringRequest {

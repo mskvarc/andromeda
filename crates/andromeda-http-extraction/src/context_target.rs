@@ -110,40 +110,50 @@ pub struct ExistingTargetedTenantState<T> {
     pub snapshot: Option<Identifier>,
 }
 
-/// Provisionable tenant state paired with the context branch selected at the HTTP boundary.
-pub struct ProvisionableTargetedTenantState<T> {
-    /// Focused services for the selected tenant.
-    pub services: T,
-    /// Live or Snapshot branch selected for this request.
-    pub target: ContextTarget,
-    /// Validated Snapshot URI to echo on scoped responses.
-    pub snapshot: Option<Identifier>,
+/// The tenant and the Snapshot a scoped request names, with the URI it
+/// addressed.
+pub(crate) struct TargetedRequest {
+    /// The tenant the `NGSILD-Tenant` header names.
+    pub(crate) tenant: TenantRef,
+    /// The Snapshot the `NGSILD-Snapshot` header names, when it names one.
+    pub(crate) snapshot: Option<Identifier>,
+    /// The request URI, the `instance` of every refusal.
+    pub(crate) instance: Uri,
 }
 
-/// Resolve tenant state and its live or Snapshot context target as one boundary operation.
-async fn resolve<S, T>(
-    parts: &mut Parts,
-    state: &S,
-    live_creation_policy: TenantCreationPolicy,
-) -> Result<(T, ContextTarget, Option<Identifier>), TenantStateRejection>
-where
-    S: TenantStateResolver<T>,
-    T: ContextTargetProvider,
-{
+/// Read the tenant and Snapshot headers of a scoped request.
+///
+/// # Errors
+///
+/// Returns the extraction refusal of a header that does not parse.
+pub(crate) async fn targeted_request<S: Send + Sync>(parts: &mut Parts, state: &S) -> Result<TargetedRequest, TenantStateRejection> {
     let tenant = TenantHeader::from_request_parts(parts, state).await.map_err(TenantStateRejection::Extraction)?;
     let snapshot = SnapshotHeader::from_request_parts(parts, state)
         .await
         .map_err(TenantStateRejection::Extraction)?
         .into_inner();
-    let tenant_ref = TenantRef::from_header(tenant.into_inner());
-    let creation_policy = if snapshot.is_some() {
-        TenantCreationPolicy::MustExist
-    } else {
-        live_creation_policy
-    };
-    let instance = addressed_uri(parts);
+    Ok(TargetedRequest {
+        tenant: TenantRef::from_header(tenant.into_inner()),
+        snapshot,
+        instance: addressed_uri(parts),
+    })
+}
+
+/// Resolve the existing tenant of `request` and its live or Snapshot context
+/// target as one boundary operation.
+///
+/// # Errors
+///
+/// Returns the classified refusal of a tenant that does not exist, and of a
+/// Snapshot that cannot be resolved.
+pub(crate) async fn resolve_existing<S, T>(state: &S, request: TargetedRequest) -> Result<ExistingTargetedTenantState<T>, TenantStateRejection>
+where
+    S: TenantStateResolver<T>,
+    T: ContextTargetProvider,
+{
+    let TargetedRequest { tenant, snapshot, instance } = request;
     let services = state
-        .resolve_tenant(&tenant_ref, creation_policy, &instance)
+        .resolve_tenant(&tenant, TenantCreationPolicy::MustExist, &instance)
         .await
         .map_err(TenantStateRejection::Resolution)?;
     let target = match snapshot.as_ref() {
@@ -154,7 +164,7 @@ where
             .map_err(|error| TenantStateRejection::Resolution(error.into_problem(instance)))?,
         None => services.live_target().clone(),
     };
-    Ok((services, target, snapshot))
+    Ok(ExistingTargetedTenantState { services, target, snapshot })
 }
 
 impl<S, T> FromRequestParts<S> for ExistingTargetedTenantState<T>
@@ -165,21 +175,8 @@ where
     type Rejection = TenantStateRejection;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let (services, target, snapshot) = resolve(parts, state, TenantCreationPolicy::MustExist).await?;
-        Ok(ExistingTargetedTenantState { services, target, snapshot })
-    }
-}
-
-impl<S, T> FromRequestParts<S> for ProvisionableTargetedTenantState<T>
-where
-    S: TenantStateResolver<T>,
-    T: ContextTargetProvider,
-{
-    type Rejection = TenantStateRejection;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let (services, target, snapshot) = resolve(parts, state, TenantCreationPolicy::CreateOnDemand).await?;
-        Ok(ProvisionableTargetedTenantState { services, target, snapshot })
+        let request = targeted_request(parts, state).await?;
+        resolve_existing(state, request).await
     }
 }
 

@@ -6,16 +6,15 @@ use crate::{
     database::TenantDatabase,
     error::TenancyError,
     provisional::Establishment,
-    registered_tenant::RegisteredTenant,
     runtime::{
         TenantRuntimeManager,
+        admission_mode::{AdmissionMode, Admitted},
         cached_runtime::CachedRuntime,
         lease::{LeasedState, RuntimeLease},
         shed_report::report_shed,
     },
     saturated_wait::SaturatedWait,
     state_factory::{TenantRuntime, TenantStateFactory},
-    status::TenantStatus,
     teardown_bound::TeardownBound,
     tenant_existence::TenantExistence,
     tenant_ref::TenantRef,
@@ -55,18 +54,21 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// as [`TenancyError::Saturated`] naming the step that waited. Every
     /// request shed as saturated is logged with its wait and counted.
     pub async fn resolve_state(&self, tenant: &TenantRef, policy: TenantCreationPolicy) -> Result<LeasedState<F::State>, TenancyError> {
-        report_shed(self.admit(tenant, policy)).await
+        match report_shed(self.admit(tenant, AdmissionMode::of(policy))).await? {
+            Admitted::Served(leased) => Ok(leased),
+            Admitted::Unregistered(name) => Err(TenancyError::UnknownTenant { name }),
+        }
     }
 
-    /// Admit a request to the tenant's runtime, serving a cached one or
-    /// building it under the single-flight lock.
-    async fn admit(&self, tenant: &TenantRef, policy: TenantCreationPolicy) -> Result<LeasedState<F::State>, TenancyError> {
+    /// Admit a request to the tenant's runtime in `mode`, serving a cached one
+    /// or building it under the single-flight lock.
+    pub(super) async fn admit(&self, tenant: &TenantRef, mode: AdmissionMode) -> Result<Admitted<LeasedState<F::State>>, TenancyError> {
         if !self.config.is_enabled() && !tenant.is_unnamed_default() {
             return Err(TenancyError::MultiTenancyDisabled);
         }
 
         if let Some(cached) = self.cached_lease(tenant)? {
-            return self.admit_cached(tenant, policy, cached).await;
+            return self.admit_cached(tenant, mode, cached).await.map(Admitted::Served);
         }
 
         // Every wait ahead of the build (the single-flight lock, a new tenant's
@@ -86,7 +88,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         let Ok(guard) = timeout_at(deadline, build_lock.lock()).await else {
             return Err(saturated(tenant, SaturatedWait::BuildLock));
         };
-        let result = self.resolve_state_locked(tenant, policy, deadline).await;
+        let result = self.resolve_state_locked(tenant, mode, deadline).await;
 
         // Drop our build lock now the build is over. The pointer check removes
         // only this lock, never one a later request created after we released
@@ -136,17 +138,17 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     async fn admit_cached(
         &self,
         tenant: &TenantRef,
-        policy: TenantCreationPolicy,
+        mode: AdmissionMode,
         CachedLease { leased, existence }: CachedLease<F::State>,
     ) -> Result<LeasedState<F::State>, TenancyError> {
-        if let (TenantExistence::Provisional, TenantCreationPolicy::MustExist, TenantRef::Named(name)) = (existence, policy, tenant) {
+        if let (TenantExistence::Provisional, AdmissionMode::MustExist, TenantRef::Named(name)) = (existence, mode, tenant) {
             self.require_established(name).await?;
         }
         Ok(leased)
     }
 
     /// Refuse a provisional tenant whose database holds no information.
-    async fn require_established(&self, name: &TenantName) -> Result<(), TenancyError> {
+    pub(super) async fn require_established(&self, name: &TenantName) -> Result<(), TenancyError> {
         match self.establish_tenant(name).await? {
             Establishment::Established => Ok(()),
             Establishment::Empty => Err(unknown(name)),
@@ -160,13 +162,16 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     /// The build runs on its own and is waited for until `deadline`, so a build
     /// outlasting it sheds the request while the runtime is still built and
     /// cached for the retry.
-    async fn resolve_state_locked(&self, tenant: &TenantRef, policy: TenantCreationPolicy, deadline: Instant) -> Result<LeasedState<F::State>, TenancyError> {
+    async fn resolve_state_locked(&self, tenant: &TenantRef, mode: AdmissionMode, deadline: Instant) -> Result<Admitted<LeasedState<F::State>>, TenancyError> {
         if let Some(cached) = self.cached_lease(tenant)? {
-            return self.admit_cached(tenant, policy, cached).await;
+            return self.admit_cached(tenant, mode, cached).await.map(Admitted::Served);
         }
         let built = match self.builds.joined(tenant, tenant, deadline, SaturatedWait::RuntimeBuild).await {
             Some(joined) => joined?,
-            None => self.launch_build(tenant, policy, deadline).await?,
+            None => match self.launch_build(tenant, mode, deadline).await? {
+                Admitted::Served(built) => built,
+                Admitted::Unregistered(name) => return Ok(Admitted::Unregistered(name)),
+            },
         };
         // The build's lease keeps the runtime resident until this request
         // holds a lease of its own.
@@ -180,7 +185,7 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         // overshot it. The freshly built runtime is leased and protected, so it
         // is never itself the victim.
         self.detach_trim_excess_runtimes(tenant);
-        self.admit_cached(tenant, policy, cached).await
+        self.admit_cached(tenant, mode, cached).await.map(Admitted::Served)
     }
 
     /// Find the tenant's database, a new tenant's provisioning included, make
@@ -188,12 +193,14 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
     ///
     /// A cold build is timed from finding the database to the runtime being
     /// cached, less the wait for a build permit, which is reported on its own.
-    async fn launch_build(&self, tenant: &TenantRef, policy: TenantCreationPolicy, deadline: Instant) -> Result<RuntimeLease, TenancyError> {
+    /// An unregistered tenant is no build: nothing is launched or timed.
+    async fn launch_build(&self, tenant: &TenantRef, mode: AdmissionMode, deadline: Instant) -> Result<Admitted<RuntimeLease>, TenancyError> {
         let preparing_started = StdInstant::now();
-        let prepared = self.prepare_build(tenant, policy, deadline).await;
+        let prepared = self.prepare_build(tenant, mode, deadline).await;
         let preparing = preparing_started.elapsed();
         let (database, existence) = match prepared {
-            Ok(prepared) => prepared,
+            Ok(Admitted::Served(prepared)) => prepared,
+            Ok(Admitted::Unregistered(name)) => return Ok(Admitted::Unregistered(name)),
             Err(error) => {
                 record_cold_build(Outcome::Error, preparing.as_secs_f64());
                 return Err(error);
@@ -212,22 +219,29 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         self.builds
             .outcome(tenant, tenant, deadline, SaturatedWait::RuntimeBuild, &self.build_permits, work)
             .await
+            .map(Admitted::Served)
     }
 
     /// Where the tenant's data lives and whether it exists yet, with room made
     /// in the cache for its runtime, each wait answering to `deadline`.
     ///
     /// Room is made before a build permit is taken, so a build waiting for a
-    /// teardown slot holds no permit another tenant's build could use.
+    /// teardown slot holds no permit another tenant's build could use. No room
+    /// is made for an unregistered tenant.
     async fn prepare_build(
         &self,
         tenant: &TenantRef,
-        policy: TenantCreationPolicy,
+        mode: AdmissionMode,
         deadline: Instant,
-    ) -> Result<(TenantDatabaseName, TenantExistence), TenancyError> {
-        let located = self.admitted_database(tenant, policy, deadline).await?;
-        self.make_room(tenant, deadline).await?;
-        Ok(located)
+    ) -> Result<Admitted<(TenantDatabaseName, TenantExistence)>, TenancyError> {
+        let located = self.admitted_database(tenant, mode, deadline).await?;
+        match located {
+            Admitted::Served(located) => {
+                self.make_room(tenant, deadline).await?;
+                Ok(Admitted::Served(located))
+            }
+            Admitted::Unregistered(name) => Ok(Admitted::Unregistered(name)),
+        }
     }
 
     /// The build lock for a tenant, creating it on the first request.
@@ -284,50 +298,6 @@ impl<D: TenantDatabase, F: TenantStateFactory> TenantRuntimeManager<D, F> {
         }
     }
 
-    /// Where a tenant's data lives and whether it exists yet, for a request
-    /// admitted under `policy`.
-    ///
-    /// A suspended tenant is refused on the data path exactly as an absent one
-    /// is (clause 5.5.10): it is never cold-loaded, so a request bearing its
-    /// `NGSILD-Tenant` header sees a 404 `NonexistentTenant`, and the suspension
-    /// cannot be probed by whether a request succeeds. A provisional tenant is
-    /// refused the same way under [`TenantCreationPolicy::MustExist`] until its
-    /// database holds information. A request that may create the tenant
-    /// provisions it, which also prepares the database of a provisional tenant
-    /// whose provisioning was interrupted. The provisioning runs on its own and
-    /// is waited for until `deadline`.
-    async fn admitted_database(
-        &self,
-        tenant: &TenantRef,
-        policy: TenantCreationPolicy,
-        deadline: Instant,
-    ) -> Result<(TenantDatabaseName, TenantExistence), TenancyError> {
-        let TenantRef::Named(name) = tenant else {
-            return Ok((self.database.default_database(), TenantExistence::Established));
-        };
-        match (self.database.registered_tenant(name).await?, policy) {
-            (Some(RegisteredTenant::Established(record)), TenantCreationPolicy::MustExist | TenantCreationPolicy::CreateOnDemand) => match record.status {
-                TenantStatus::Suspended => Err(unknown(name)),
-                TenantStatus::Active => Ok((record.database, TenantExistence::Established)),
-            },
-            (Some(RegisteredTenant::Provisional { database }), TenantCreationPolicy::MustExist) => {
-                self.require_established(name).await?;
-                Ok((database, TenantExistence::Established))
-            }
-            (Some(RegisteredTenant::Provisional { .. }) | None, TenantCreationPolicy::CreateOnDemand) => {
-                let database = Arc::clone(&self.database);
-                let provisioned = name.clone();
-                let work = move || async move { database.provision(&provisioned).await };
-                let database = self
-                    .provisioning
-                    .outcome(name, tenant, deadline, SaturatedWait::Provisioning, &self.build_permits, work)
-                    .await?;
-                Ok((database, TenantExistence::Provisional))
-            }
-            (None, TenantCreationPolicy::MustExist) => Err(unknown(name)),
-        }
-    }
-
     /// Release least-recently-used runtimes until a new one fits inside
     /// `runtime_max_cached`, before it is built.
     ///
@@ -369,7 +339,7 @@ struct CachedLease<S> {
 /// The refusal for a named tenant the data path must answer as nonexistent:
 /// absent or provisional and empty under [`TenantCreationPolicy::MustExist`],
 /// suspended, or retired.
-fn unknown(name: &TenantName) -> TenancyError {
+pub(super) fn unknown(name: &TenantName) -> TenancyError {
     TenancyError::UnknownTenant { name: name.clone() }
 }
 

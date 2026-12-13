@@ -1,5 +1,6 @@
 //! HTTP binding for NGSI-LD context-source registration lifecycle operations.
 
+mod create;
 pub mod error;
 mod handler;
 #[cfg(test)]

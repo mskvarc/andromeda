@@ -142,6 +142,7 @@ mod tests {
     use andromeda_http_extraction::{
         accept_language::AcceptLanguageReading,
         api_root::{ApiRoot, ConfiguredApiRoot},
+        creating_tenant::{CreatingTenantServicesResolver, CreationAdmission},
         pagination_policy::RequestPagination,
         tenant_state::TenantServicesResolver,
     };
@@ -218,11 +219,27 @@ mod tests {
         };
     }
 
-    rejecting_resolver!(RejectEntity, EntityRouteServices);
-    rejecting_resolver!(RejectTemporal, TemporalRouteServices);
+    macro_rules! rejecting_creating_resolver {
+        ($name:ident, $services:ident) => {
+            rejecting_resolver!($name, $services);
+
+            impl CreatingTenantServicesResolver<$services> for $name {
+                fn resolve_registered<'a>(&'a self, _tenant: &'a TenantRef) -> BoxFuture<'a, Result<Option<Arc<$services>>, TenancyError>> {
+                    Box::pin(async { Err(TenancyError::MultiTenancyDisabled) })
+                }
+
+                fn unprovisioned_admission(&self) -> &<$services as CreationAdmission>::Admission {
+                    panic!("a resolver refusing every tenant judges no request")
+                }
+            }
+        };
+    }
+
+    rejecting_creating_resolver!(RejectEntity, EntityRouteServices);
+    rejecting_creating_resolver!(RejectTemporal, TemporalRouteServices);
     rejecting_resolver!(RejectContextRegistry, ContextRegistryRouteServices);
-    rejecting_resolver!(RejectRegistration, RegistrationRouteServices);
-    rejecting_resolver!(RejectSubscription, SubscriptionRouteServices);
+    rejecting_creating_resolver!(RejectRegistration, RegistrationRouteServices);
+    rejecting_creating_resolver!(RejectSubscription, SubscriptionRouteServices);
     rejecting_resolver!(RejectEntityMap, EntityMapRouteServices);
     rejecting_resolver!(RejectSnapshot, SnapshotRouteServices);
 

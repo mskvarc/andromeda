@@ -18,9 +18,9 @@ use crate::{
     written_payload_admission::WrittenPayloadRefusal,
 };
 use andromeda_entity::{
-    EntityService,
     batch::admitted_batch::{AdmittedBatch, SubmittedEntity},
     error::EntityError,
+    write_admission::EntityWriteAdmission,
     write_kind::BatchWriteKind,
 };
 use andromeda_http_extraction::{
@@ -86,12 +86,12 @@ pub(crate) struct AdmittedBatchRequest<W: BatchWriteKind> {
 /// entities naming another one proceed. An `@context` one entity embedded
 /// below its own top level is that entity's `BatchEntityError`.
 pub(crate) async fn admitted_batch_entities<W: BatchWriteKind>(
-    service: &EntityService,
-    engine: &JsonLdEngine,
+    admission: &EntityWriteAdmission,
     kind: W,
     batch: &BatchBody,
     uri: &HttpUri,
 ) -> Result<AdmittedBatchRequest<W>, ProblemResponse> {
+    let engine = admission.engine();
     let ParsedBatch {
         items,
         context,
@@ -105,7 +105,7 @@ pub(crate) async fn admitted_batch_entities<W: BatchWriteKind>(
     let submitted = run_in_batch_scope(screened_batch_entities(engine, shared, items, batch.blocking_decode(), &mut refused))
         .await
         .with_entity_instance(uri)?;
-    let (admitted, placements) = service.admit_batch_write(kind, submitted).await;
+    let (admitted, placements) = admission.admit_batch_write(kind, submitted).await;
     for (id, error) in placements {
         refused.push(batch_entity_error(
             id.into(),

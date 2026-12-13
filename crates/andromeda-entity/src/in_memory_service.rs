@@ -15,6 +15,7 @@ use crate::{
         service_ports::EntityServicePorts,
     },
     recording_ports::{UnusedAttributeHistory, UnusedBlockingExecutor},
+    write_admission::EntityWriteAdmission,
 };
 use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
 use andromeda_context_commit::committer::ContextCommitter;
@@ -28,25 +29,29 @@ use std::sync::Arc;
 /// A batch of the size these tests submit is one chunk, and a lost attempt is
 /// retried without waiting.
 pub(crate) fn in_memory_service(store: &Arc<InMemoryStore>, writes: Arc<dyn ContextCommitter>, notifier: ChangeNotifier) -> EntityService {
+    let batch = BatchExecutionConfig {
+        chunk_concurrency: 1,
+        chunk_write_concurrency: 1,
+        chunk_size: 64,
+        large_threshold: 1024,
+        prepare_blocking_threshold: 1024,
+        async_side_effect_threshold: 1,
+    };
     EntityService::new(
         EntityServicePorts {
             reader: Arc::clone(store) as Arc<dyn EntityReader>,
             deletion_outline: Arc::clone(store) as Arc<dyn DeletionOutlineReader>,
-            blocking_executor: Arc::new(UnusedBlockingExecutor) as Arc<dyn BlockingExecutor>,
             retry_delay: Arc::new(ImmediateRetryDelay) as Arc<dyn RetryDelay>,
             attribute_history: Arc::new(UnusedAttributeHistory) as Arc<dyn AttributeDatasetHistory>,
             writes,
         },
-        JsonLdEngine::builder().allow_remote(false).build().expect("the offline JSON-LD engine builds"),
+        EntityWriteAdmission::new(
+            JsonLdEngine::builder().allow_remote(false).build().expect("the offline JSON-LD engine builds"),
+            payload_budget(&RequestLimitsConfig::default()),
+            Arc::new(UnusedBlockingExecutor) as Arc<dyn BlockingExecutor>,
+            batch,
+        ),
         Arc::new(notifier),
-        BatchExecutionConfig {
-            chunk_concurrency: 1,
-            chunk_write_concurrency: 1,
-            chunk_size: 64,
-            large_threshold: 1024,
-            prepare_blocking_threshold: 1024,
-            async_side_effect_threshold: 1,
-        },
-        payload_budget(&RequestLimitsConfig::default()),
+        batch,
     )
 }

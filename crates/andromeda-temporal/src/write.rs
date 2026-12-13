@@ -1,6 +1,7 @@
 //! Temporal mutation policy.
 
 use crate::{
+    admitted_evolution::AdmittedEvolution,
     error::TemporalError,
     port::{mutator::TemporalDeleteScope, read_scope::ScopeReach},
     service::{CreateOrUpdateResult, TemporalService, iri_short_name},
@@ -18,44 +19,20 @@ use andromeda_telemetry::temporal::{self, TemporalOperation};
 use std::slice::from_ref;
 
 impl TemporalService {
-    /// Create a temporal entity or append the supplied observations when it already exists.
+    /// Create a temporal entity or append the supplied observations when it
+    /// already exists, from the evolution the
+    /// [`TemporalWriteAdmission`](crate::temporal_write_admission::TemporalWriteAdmission)
+    /// admitted.
     ///
     /// # Errors
     ///
-    /// Returns [`TemporalError::Validation`] when the payload is no Temporal
-    /// Evolution the model admits, carries no `id` or no `type` (clause
-    /// 4.5.1), puts a `unitCode` on an attribute family clause 4.5.2 defines
-    /// without one, or carries a `GeoProperty` whose geometry is unusable
-    /// (clause 4.7); [`TemporalError::PayloadBudget`] when it exceeds the
-    /// budget an entity is admitted under; [`TemporalError::JsonLd`] when the
-    /// payload cannot be expanded against `context`; and
-    /// [`TemporalError::Commit`] or [`TemporalError::Persistence`] when the
-    /// atomic write cannot be landed.
-    pub async fn create_or_update(
-        &self,
-        target: &ContextTarget,
-        payload: WrittenTemporalEntity,
-        context: &ContextSpec,
-    ) -> Result<CreateOrUpdateResult, TemporalError> {
+    /// Returns [`TemporalError::Commit`] or [`TemporalError::Persistence`]
+    /// when the atomic write cannot be landed.
+    pub async fn create_or_update(&self, target: &ContextTarget, admitted: AdmittedEvolution) -> Result<CreateOrUpdateResult, TemporalError> {
         let timer = temporal::start(TemporalOperation::CreateOrUpdate);
-        let result = self.create_or_update_inner(target, payload, context).await;
+        let result = self.record_evolution(target, admitted).await;
         timer.finish_result(&result);
         result
-    }
-
-    /// The measured body of [`TemporalService::create_or_update`].
-    async fn create_or_update_inner(
-        &self,
-        target: &ContextTarget,
-        payload: WrittenTemporalEntity,
-        context: &ContextSpec,
-    ) -> Result<CreateOrUpdateResult, TemporalError> {
-        let expansion = EntityExpansion::prepare(&self.engine, context)
-            .await?
-            .bounded_by(self.limits.payload_budget.json_values)
-            .holding_geometries_to(self.limits.payload_budget.geometry_positions);
-        let evolution = WrittenEvolution::expand(&expansion, payload, self.limits.payload_budget.geometry_positions).await?;
-        self.record_evolution(target, evolution).await
     }
 
     /// Record the Temporal Evolution `history`, already read into the model,
@@ -64,30 +41,29 @@ impl TemporalService {
     ///
     /// # Errors
     ///
-    /// As [`TemporalService::create_or_update`], except that nothing is
-    /// expanded.
+    /// Returns [`TemporalError::Validation`] when the history puts a
+    /// `unitCode` on a family defined without one, writes a geospatial member
+    /// as another family than `GeoProperty`, holds the NGSI-LD Null under a key
+    /// of a Property value, or names no `id` or no `type`;
+    /// [`TemporalError::PayloadBudget`] when it exceeds the budget an entity is
+    /// admitted under; and the failures of
+    /// [`TemporalService::create_or_update`].
     pub async fn record_history(&self, target: &ContextTarget, history: TemporalDocument) -> Result<CreateOrUpdateResult, TemporalError> {
         let timer = temporal::start(TemporalOperation::CreateOrUpdate);
-        let result = match WrittenEvolution::of_history(history) {
-            Ok(evolution) => self.record_evolution(target, evolution).await,
+        let admitted =
+            WrittenEvolution::of_history(history).and_then(|evolution| AdmittedEvolution::admitted(evolution, self.write_admission.payload_budget()));
+        let result = match admitted {
+            Ok(admitted) => self.record_evolution(target, admitted).await,
             Err(error) => Err(error),
         };
         timer.finish_result(&result);
         result
     }
 
-    /// Land a written evolution: held to the entity budget, then every
-    /// instance to history and the standing ones to current state.
-    async fn record_evolution(&self, target: &ContextTarget, evolution: WrittenEvolution) -> Result<CreateOrUpdateResult, TemporalError> {
-        evolution.admit_budget(self.limits.payload_budget)?;
-        let document = evolution.document();
-        let entity_id = document
-            .id()
-            .cloned() // clone: the identifier must outlive the borrow of `evolution`.
-            .ok_or(TemporalError::Validation(TemporalValidationReason::EntityMissingId))?;
-        if document.types().is_empty() {
-            return Err(TemporalError::Validation(TemporalValidationReason::EntityMissingType));
-        }
+    /// Land an admitted evolution: every instance to history and the standing
+    /// ones to current state.
+    async fn record_evolution(&self, target: &ContextTarget, admitted: AdmittedEvolution) -> Result<CreateOrUpdateResult, TemporalError> {
+        let (entity_id, evolution) = admitted.into_parts();
 
         // Clause 5.6.11.4: an existing Temporal Evolution gets the instances
         // added "as mandated by clause 5.6.12"; otherwise "implementations
@@ -149,12 +125,13 @@ impl TemporalService {
             return Err(TemporalError::NotFound(TemporalNotFoundReason::Entity { id: entity_id.clone() }));
         };
 
-        let expansion = EntityExpansion::prepare(&self.engine, context)
+        let budget = self.write_admission.payload_budget();
+        let expansion = EntityExpansion::prepare(self.engine(), context)
             .await?
-            .bounded_by(self.limits.payload_budget.json_values)
-            .holding_geometries_to(self.limits.payload_budget.geometry_positions);
-        let evolution = WrittenEvolution::expand(&expansion, payload, self.limits.payload_budget.geometry_positions).await?;
-        evolution.admit_budget(self.limits.payload_budget)?;
+            .bounded_by(budget.json_values)
+            .holding_geometries_to(budget.geometry_positions);
+        let evolution = WrittenEvolution::expand(&expansion, payload, budget.geometry_positions).await?;
+        evolution.admit_budget(budget)?;
         let evolution = evolution.addressed_to(entity_id, recorded_types);
         self.commit_evolution(target, entity_id, &evolution).await?;
         Ok(())
@@ -175,10 +152,10 @@ impl TemporalService {
         attr_id: &AttributeName,
         context: &ContextSpec,
     ) -> Result<AttributeName, TemporalError> {
-        let prepared_context = self.engine.prepare_term_context(context);
-        path_attribute(prepared_context.expansion(&self.engine).await?, attr_id)?;
+        let prepared_context = self.engine().prepare_term_context(context);
+        path_attribute(prepared_context.expansion(self.engine()).await?, attr_id)?;
         let expanded_attr = self
-            .engine
+            .engine()
             .expand_term(attr_id.as_str(), &prepared_context)
             .await?
             .to_string()
@@ -332,7 +309,8 @@ mod tests {
         let service = service(StubBroker::new([]));
         for (scope, expected) in refused_scopes() {
             let refused = service
-                .create_or_update(&live_target(), evolution_with_scope(&scope), &ContextSpec::core_only())
+                .write_admission()
+                .admit(evolution_with_scope(&scope), &ContextSpec::core_only())
                 .await
                 .expect_err("the reified Scope carries a forbidden member");
             assert!(is_scope_refusal(&refused, &expected), "{scope}: {refused:?}");

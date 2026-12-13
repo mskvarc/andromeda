@@ -12,7 +12,7 @@ use andromeda_postgresql_seaquery::{
     system_catalog::{INVALID_DATABASE_CONNECTION_LIMIT, PgDatabase},
 };
 use ngsi_ld::model::Tenant;
-use sea_query::{Expr, ExprTrait, Query, SelectStatement, UpdateStatement};
+use sea_query::{Expr, ExprTrait, Func, LikeExpr, Query, SelectStatement, UpdateStatement};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::time::Duration;
 
@@ -83,6 +83,24 @@ impl TenantCatalogue {
         invalidation_statement(database).to_query().execute(&self.pool).await?;
         Ok(())
     }
+
+    /// How many databases the server holds whose name carries `tenant` between two underscores, valid or not: none
+    /// until the broker builds a database for the tenant, and one once it has.
+    ///
+    /// The broker names a tenant's database by a label of the tenant name between its prefix and a 16-digit digest
+    /// suffix, cut to the room the 63-byte limit on a database name leaves: 63 bytes less the prefix and 18 more. The
+    /// label of a name of lowercase letters and digits, as every namespace tenant is, is the name itself, so the count
+    /// sees the database only while that room keeps the whole name: for a 13-byte namespace token, a prefix of at most
+    /// 32 bytes, as the stack's default `andromeda_tenant` is. Past that the label is cut and the count reads 0 whatever
+    /// the server holds, so a test that the broker built nothing also reads the registry, which holds a row for every
+    /// tenant the broker provisions before it builds the tenant's database.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TenantCatalogueError::Server`] when the catalogue cannot be read.
+    pub async fn databases_labelled(&self, tenant: &Tenant) -> Result<i64, TenantCatalogueError> {
+        Ok(labelled_databases_statement(tenant).to_query_scalar().fetch_one(&self.pool).await?)
+    }
 }
 
 /// The database name of the registry row of `tenant`.
@@ -103,6 +121,17 @@ fn held_database_statement(database: &DatabaseName) -> SelectStatement {
         .to_owned()
 }
 
+/// The count of the catalogue rows whose name carries `tenant` between two underscores, each matched as itself and
+/// not as a `LIKE` wildcard.
+fn labelled_databases_statement(tenant: &Tenant) -> SelectStatement {
+    let label = AsRef::<str>::as_ref(tenant);
+    Query::select()
+        .expr(Func::count(Expr::col(PgDatabase::Datname)))
+        .from(PgDatabase::Table)
+        .and_where(Expr::col(PgDatabase::Datname).like(LikeExpr::new(format!("%|_{label}|_%")).escape('|')))
+        .to_owned()
+}
+
 /// The catalogue write that leaves `database` as an unfinished drop leaves it.
 fn invalidation_statement(database: &DatabaseName) -> UpdateStatement {
     Query::update()
@@ -116,7 +145,7 @@ fn invalidation_statement(database: &DatabaseName) -> UpdateStatement {
 mod tests {
     use crate::{
         database_name::DatabaseName,
-        tenant_catalogue::{held_database_statement, invalidation_statement, registered_database_statement},
+        tenant_catalogue::{held_database_statement, invalidation_statement, labelled_databases_statement, registered_database_statement},
     };
     use googletest::prelude::*;
     use ngsi_ld::model::Tenant;
@@ -140,6 +169,16 @@ mod tests {
         verify_that!(
             held_database_statement(&acme_database()).to_string(PostgresQueryBuilder),
             eq(r#"SELECT "datname" FROM "pg_database" WHERE "datname" = 'andromeda_tenant_acme_0badc0de'"#)
+        )
+    }
+
+    /// `|` escapes the underscores around the label, which `LIKE` would otherwise read as any one character.
+    #[gtest]
+    fn the_databases_labelled_by_a_tenant_are_counted_by_the_label_between_underscores() -> Result<()> {
+        let tenant: Tenant = "acme".parse()?;
+        verify_that!(
+            labelled_databases_statement(&tenant).to_string(PostgresQueryBuilder),
+            eq(r#"SELECT COUNT("datname") FROM "pg_database" WHERE "datname" LIKE '%|_acme|_%' ESCAPE '|'"#)
         )
     }
 

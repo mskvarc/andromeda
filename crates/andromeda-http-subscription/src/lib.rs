@@ -1,5 +1,6 @@
 //! HTTP binding for entity and context-source subscription lifecycle routes.
 
+mod create_admission;
 mod csource_subscription;
 pub mod error;
 mod listing;

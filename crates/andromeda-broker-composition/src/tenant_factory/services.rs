@@ -1,9 +1,10 @@
 //! Construction of one tenant's request-facing service graph.
 
 use crate::{
-    blocking_executor::TokioBlockingExecutor,
+    creation_admission::{batch_execution, entity_write_admission, registration_admission, temporal_write_admission},
     linked_forwarding::LinkedForwarding,
     local_entity_type::EntityStoreTypeResolver,
+    query_admission::{geo_query_admission, near_distance_band, subscription_filter_admission},
     registered_entity_probe::EntityStoreRegistrationProbe,
     tenant_factory::{
         TenantFactoryConfig,
@@ -23,10 +24,9 @@ use andromeda_delivery::dispatch::TransportDispatcher;
 use andromeda_entity::{
     EntityService,
     NotificationWriteConfig,
-    batch::execution::BatchExecutionConfig,
     change_notifier::{ChangeNotifier, SubscriptionMatching},
     change_sink::EntityChangeSink,
-    configured_policy::{filter_complexity_limits, geometry_census_limits, payload_budget},
+    configured_policy::filter_complexity_limits,
     discovery::EntityDiscoveryService,
     port::{attribute_history::AttributeDatasetHistory, registry_types::RegistryTypeSource, service_ports::EntityServicePorts},
     query::{EntityQueryService, remote_linked::RemoteLinkedEntitySource},
@@ -37,10 +37,7 @@ use andromeda_federation::{FederationService, local_source::LocalSource};
 use andromeda_http_context_registry::tenant_context_hosting::TenantContextHosting;
 use andromeda_linked_retrieval::admission::TemporalJoin;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_query::{
-    filter::compilation::FilterAdmission,
-    geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
-};
+use andromeda_ngsi_ld_query::filter::compilation::FilterAdmission;
 use andromeda_posted_query::{retention::PostedQueryRetention, service::PostedQueryService};
 use andromeda_registration::{RegistrationService, entity_probe::RegisteredEntityProbe, removal_hook::RegistrationRemovalHook, store::RegistrationStore};
 use andromeda_retry::tokio_retry_delay::TokioRetryDelay;
@@ -48,7 +45,6 @@ use andromeda_snapshot::{
     executor::{SnapshotPreparation, capture_sources::SnapshotCaptureSources},
     status_delivery_signal::StatusDeliverySignal,
 };
-use andromeda_subscription::filter_admission::SubscriptionFilterAdmission;
 use andromeda_subscription_forwarding::{mapping::ForwardedSubscriptionRouter, service::SubscriptionForwardingService};
 use andromeda_task_runtime::keyed_slots::KeyedSlots;
 use andromeda_temporal::{
@@ -146,11 +142,7 @@ pub(super) fn construct_services(
         snapshot_delivery_signal,
     );
     let edge = DistributedSubscriptionEdge::resolve(config.receiver.as_ref(), subscription_router, &forwarding, &storage.tenant);
-    let subscription_admission = SubscriptionFilterAdmission {
-        geo_q: geo_query_admission(config),
-        q_complexity: filter_complexity_limits(&config.request_limits),
-        language_targeting: EnabledExtensions::from(&config.extensions).language_targeting(),
-    };
+    let subscription_admission = subscription_filter_admission(&config.request_limits, &config.extensions);
     let subscriptions = compose_subscription_services(
         storage,
         signals,
@@ -174,10 +166,10 @@ pub(super) fn construct_services(
         subscriptions: subscriptions.entity,
         context_hosting,
         csr: compose_registration_service(
+            config,
             storage,
             signals,
             subscriptions.forwarding.as_ref(),
-            geo_query_admission(config),
             FilterAdmission {
                 complexity: filter_complexity_limits(&config.request_limits),
                 language_targeting: EnabledExtensions::from(&config.extensions).language_targeting(),
@@ -235,27 +227,17 @@ fn compose_entity_service(
     writes: &Arc<dyn ContextCommitter>,
 ) -> Arc<EntityService> {
     let attribute_history = Arc::clone(&storage.serving.temporal_repo) as Arc<dyn AttributeDatasetHistory>;
-    let batch = &config.entity.batch;
     Arc::new(EntityService::new(
         EntityServicePorts {
             reader: Arc::clone(&storage.serving.entity_ports.reader),
-            blocking_executor: Arc::new(TokioBlockingExecutor),
             retry_delay: Arc::new(TokioRetryDelay),
             attribute_history,
             writes: Arc::clone(writes),
             deletion_outline: Arc::clone(&storage.serving.entity_ports.deletion_outline),
         },
-        storage.serving.engine.clone(),
+        entity_write_admission(storage.serving.engine.clone(), &config.request_limits, &config.entity.batch),
         Arc::clone(notifier),
-        BatchExecutionConfig {
-            chunk_concurrency: batch.max_concurrent_chunks.get(),
-            chunk_write_concurrency: batch.max_concurrent_chunk_writes.get(),
-            chunk_size: batch.chunk_size.get(),
-            large_threshold: batch.large_threshold.get(),
-            prepare_blocking_threshold: batch.prepare_blocking_threshold.get(),
-            async_side_effect_threshold: batch.async_side_effect_threshold.get(),
-        },
-        payload_budget(&config.request_limits),
+        batch_execution(&config.entity.batch),
     ))
 }
 
@@ -277,7 +259,7 @@ fn compose_temporal_service(
             writes: Arc::clone(writes),
             retry_delay: Arc::new(TokioRetryDelay),
         },
-        storage.serving.engine.clone(),
+        temporal_write_admission(storage.serving.engine.clone(), &config.request_limits),
         Arc::clone(notifier),
         TemporalServiceLimits {
             instance_limits: TemporalInstanceLimits::from(&config.temporal.query),
@@ -288,8 +270,6 @@ fn compose_temporal_service(
             // The grouped-aggregation extension's `TooManyResults` bound;
             // likewise inert unless the extension is routed.
             aggregation_grouping_max_groups: config.extensions.temporal_aggregation_grouping.max_groups.get(),
-            // A temporal write is admitted under the budget a Core write is.
-            payload_budget: payload_budget(&config.request_limits),
             near_band: near_distance_band(EnabledExtensions::from(&config.extensions)),
             language_targeting: EnabledExtensions::from(&config.extensions).language_targeting(),
             filter_complexity: filter_complexity_limits(&config.request_limits),
@@ -312,24 +292,6 @@ fn temporal_linked_retrieval(enabled: EnabledExtensions) -> TemporalJoin {
     }
 }
 
-/// Whether a `near` may carry both distances: only with the
-/// `near_distance_band` extension, which conformance mode forces off.
-fn near_distance_band(enabled: EnabledExtensions) -> NearDistanceBand {
-    if enabled.near_distance_band_enabled() {
-        NearDistanceBand::Admitted
-    } else {
-        NearDistanceBand::Refused
-    }
-}
-
-/// What every geo-query a request of the tenant writes is admitted under.
-fn geo_query_admission(config: &TenantFactoryConfig) -> GeoQueryAdmission {
-    GeoQueryAdmission::new(
-        geometry_census_limits(&config.request_limits),
-        near_distance_band(EnabledExtensions::from(&config.extensions)),
-    )
-}
-
 /// Compose the entity query service every entity read is answered from.
 fn compose_entity_query_service(config: &TenantFactoryConfig, storage: &TenantStorage, forwarding: &Arc<FederationService>) -> Arc<EntityQueryService> {
     Arc::new(
@@ -344,7 +306,7 @@ fn compose_entity_query_service(config: &TenantFactoryConfig, storage: &TenantSt
             .remote_linked(Some(
                 Arc::new(LinkedForwarding::new(Arc::clone(forwarding), storage.live_target.clone())) as Arc<dyn RemoteLinkedEntitySource>
             ))
-            .geo_admission(geo_query_admission(config))
+            .geo_admission(geo_query_admission(&config.request_limits, &config.extensions))
             .language_targeting(EnabledExtensions::from(&config.extensions).language_targeting())
             .filter_complexity(filter_complexity_limits(&config.request_limits))
             .build(),
@@ -356,10 +318,10 @@ fn compose_entity_query_service(config: &TenantFactoryConfig, storage: &TenantSt
 /// already holds the context data it claims), and, when subscriptions are
 /// forwarded, the teardown of the copies a removed registration's source holds.
 fn compose_registration_service(
+    config: &TenantFactoryConfig,
     storage: &TenantStorage,
     signals: &TenantSignals,
     forwarding: Option<&Arc<SubscriptionForwardingService>>,
-    geo_admission: GeoQueryAdmission,
     filter_admission: FilterAdmission,
 ) -> Arc<RegistrationService> {
     let probe = Arc::new(EntityStoreRegistrationProbe::new(
@@ -371,9 +333,9 @@ fn compose_registration_service(
         Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationStore>,
         storage.registration_census.clone(),
         probe,
-        storage.serving.engine.clone(),
+        registration_admission(storage.serving.engine.clone(), &config.request_limits),
         Some(Arc::new(signals.registration.clone())),
-        geo_admission,
+        geo_query_admission(&config.request_limits, &config.extensions),
         filter_admission,
     );
     Arc::new(match forwarding {

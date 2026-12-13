@@ -190,7 +190,7 @@ impl TemporalService {
     /// Returns [`TemporalError`] when the temporal catalogue cannot be read.
     async fn read_target_level(&self, read: &TargetRead<'_>, ids: &[Identifier], visited: &IndexSet<Identifier>) -> Result<HopReading, TemporalError> {
         let catalogued = self.reader.entity_types(read.scope, ids).await?;
-        let compactor = self.engine.compactor(read.context);
+        let compactor = self.engine().compactor(read.context);
         let compactor = EntityCompactor::new(&compactor);
         let remote = self.remote_temporal_linked.as_ref().filter(|_| read.target.permits_federation());
         let mut level = HopReading::default();

@@ -58,7 +58,7 @@ impl EntityService {
         let id = write_target.id;
         let timer = entity::start(EntityOperation::Merge);
         let result: Result<(), EntityError> = async {
-            let prepared_context = self.engine.prepare_term_context(context);
+            let prepared_context = self.write_admission.engine().prepare_term_context(context);
             let fragment = if options.rewrites_fragment() {
                 let mut adapted = patch.clone(); // clone: the caller keeps the fragment as written, for the registrations it forwards it to
                 self.adapt_merge_fragment(target, id, &mut adapted, &prepared_context, options).await?;
@@ -68,7 +68,10 @@ impl EntityService {
                 // the whole value of `scope`, which clause 5.5.12 then reads as
                 // the deletion of that member. The rewritten fragment holds the
                 // families the merge stores, so they are judged here.
-                let rewritten = self.admit_entity_write::<MergeEntity>(&adapted, context, WrittenFamilies::Final).await?;
+                let rewritten = self
+                    .write_admission
+                    .admit_entity_write::<MergeEntity>(&adapted, context, WrittenFamilies::Final)
+                    .await?;
                 // Clause 4.3.6.3: the fragment as written still names the
                 // attributes proxied registrations took, and the rewrite must
                 // not bring them back into this merge.
@@ -123,7 +126,7 @@ impl EntityService {
             return Ok(());
         };
         for (member, value) in fragment.attribute_members_mut() {
-            let iri = self.engine.expand_term(member, prepared_context).await?;
+            let iri = self.write_admission.engine().expand_term(member, prepared_context).await?;
             let attribute = member
                 .parse::<AttributeName>()
                 .map_err(|source| EntityError::Validation(EntityValidationReason::AttributeMemberName(source)))?;

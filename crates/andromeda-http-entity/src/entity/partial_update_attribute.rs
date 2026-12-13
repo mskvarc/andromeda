@@ -87,7 +87,7 @@ pub(crate) async fn partial_update_attr(
     // attribute a proxied registration claims is still validated. The
     // registrations the plan sends the fragment to read the instance the
     // admission expanded.
-    let admitted = admit_written_attribute::<PartialUpdateAttribute>(service, &attr_id, &fragment, &context)
+    let admitted = admit_written_attribute::<PartialUpdateAttribute>(service.write_admission(), &attr_id, &fragment, &context)
         .await
         .with_entity_instance(&uri)?;
     let forwarded = plan
