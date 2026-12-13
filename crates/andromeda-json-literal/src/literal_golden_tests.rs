@@ -217,3 +217,41 @@ fn golden_json_literal_strings_and_names_delivered_value_by_value() {
         ]
     );
 }
+
+/// Objects of more than eight members, nested and side by side, each keep
+/// their own names: a name of a closed object is no repeat in the object
+/// around it or in the next one.
+#[test]
+fn golden_json_literal_repeats_across_nested_and_neighbouring_objects_of_many_members() {
+    let names = |prefix: &str| (0..10).map(|index| format!(r#""{prefix}{index}":{index}"#)).collect::<Vec<_>>().join(",");
+    let (a, b) = (names("a"), names("b"));
+    let refused = [
+        format!(r#"{{{a},"in":{{{b}}},"b0":1}}"#),
+        format!(r#"{{{a},"in":{{{b}}},"a3":1}}"#),
+        format!(r#"{{{a},"in":{{{b},"b9":0}}}}"#),
+        format!("[{{{a}}},{{{a}}}]"),
+        format!(r#"[{{{a}}},{{{a},"a1":0}}]"#),
+        format!(r#"{{{a},"in":[{{{b}}},{{{b}}}],"in2":{{{b}}},"b1":0}}"#),
+        format!(r#"{{{a},"a\t":1,"in":{{{b}}},"a\u0009":2}}"#),
+        format!(r#"{{"x":{{{a}}},"y":{{{a},"y":{{{b},"a0":{{{a},"a2":5}}}}}}}}"#),
+    ]
+    .map(|text| JsonLiteral::admit(&text).err().map(|refusal| refusal.to_string()));
+    let named_twice = |path: &str| {
+        Some(format!(
+            "the member at {path} is named twice in its object, and IETF RFC 8259 gives a repeated member name no meaning"
+        ))
+    };
+    assert_eq!(
+        refused,
+        [
+            None,
+            named_twice("/a3"),
+            named_twice("/in/b9"),
+            None,
+            named_twice("/1/a1"),
+            None,
+            named_twice("/a\t"),
+            named_twice("/y/y/a0/a2"),
+        ]
+    );
+}

@@ -117,6 +117,33 @@ fn admitting_a_polygon_body_of_integral_ordinates_makes_the_pinned_allocations()
     assert_eq!(polygon_body_counts(OrdinateSpelling::Integral), INTEGRAL_POLYGON_BODY_ADMISSION_ALLOCATIONS);
 }
 
+/// Allocations admitting the `application/json` Entity body of 50 and of 100
+/// attributes, each carrying eight sub-attributes beside its `type` and
+/// `value`: every attribute is an object of more than eight members, checked
+/// for a repeated name through a hashed set its neighbours reuse once it is
+/// cleared, and the Entity's own set grows once more for 100 attributes.
+const SUB_ATTRIBUTE_ENTITY_BODY_ADMISSION_ALLOCATIONS: [u64; 2] = [12, 13];
+
+/// An Entity body of `attributes` attributes, each carrying eight
+/// sub-attributes beside its `type` and `value`.
+fn sub_attribute_entity_body(attributes: usize) -> String {
+    let sub_attributes = (0..8)
+        .map(|sub| format!(r#""s{sub}":{{"type":"Property","value":{sub}}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let written = (0..attributes)
+        .map(|attribute| format!(r#""a{attribute}":{{"type":"Property","value":{attribute},{sub_attributes}}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(r#"{{"id":"urn:ngsi-ld:T:1","type":"T",{written}}}"#)
+}
+
+#[test]
+fn admitting_an_entity_body_of_attributes_with_sub_attributes_makes_the_pinned_allocations() {
+    let counts = [ATTRIBUTES, 2 * ATTRIBUTES].map(|attributes| counted_admission(&sub_attribute_entity_body(attributes), BodyContext::Core));
+    assert_eq!(counts, SUB_ATTRIBUTE_ENTITY_BODY_ADMISSION_ALLOCATIONS);
+}
+
 #[test]
 fn admitting_a_json_property_body_makes_the_pinned_allocations() {
     let counts = [JSON_VALUES, 2 * JSON_VALUES].map(|values| counted_admission(&json_property_body(values).expect("the body is written"), BodyContext::Core));

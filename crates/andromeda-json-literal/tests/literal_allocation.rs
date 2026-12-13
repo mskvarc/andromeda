@@ -145,6 +145,34 @@ fn a_member_name_costs_no_allocation() {
     );
 }
 
+/// Allocations admitting a literal of 1,200 and of 2,400 member names,
+/// twelve to an object, each naming a number in its canonical spelling: an
+/// object of more than eight members is checked for a repeated name through
+/// a hashed set its neighbours reuse once it is cleared, so the count is the
+/// same for either size.
+const MANY_MEMBER_NAME_ALLOCATIONS: [u64; 2] = [6, 6];
+
+/// The text of an array of objects holding `count` member names, twelve to
+/// an object, every value a number in its canonical spelling.
+fn many_named_members(count: usize) -> String {
+    let objects = (0..count / 12)
+        .map(|index| {
+            let members = (0..12).map(|member| format!(r#""m{member}":{}"#, index * 10 + 1)).collect::<Vec<_>>().join(",");
+            format!("{{{members}}}")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{objects}]")
+}
+
+#[test]
+fn an_object_of_many_members_costs_no_allocation_of_its_own() {
+    assert_eq!(
+        [1_200, 2_400].map(|count| admission_allocations(&many_named_members(count))),
+        MANY_MEMBER_NAME_ALLOCATIONS
+    );
+}
+
 /// Allocations finding the last member of an object of 1,000 and of 2,000
 /// members, every fourth name written with an escape: the JSON reader's room
 /// for unescaping a name, the same for either count.

@@ -22,13 +22,10 @@ use andromeda_ngsi_ld_number::{
         JSON_NESTING_LIMIT,
         json_pointer::JsonPointerSegment,
         json_tokens::{JsonToken, JsonTokens},
+        open_member_names::{ObjectNames, OpenMemberNames, Remembered},
     },
 };
-use std::{borrow::Cow, collections::HashSet, fmt};
-
-/// How many member names an object is checked for repeats against by
-/// comparing each with the next; past it the names are hashed.
-const COMPARED_NAMES: usize = 8;
+use std::{borrow::Cow, fmt};
 
 /// One container open around the value being written.
 enum Open<'a> {
@@ -36,15 +33,7 @@ enum Open<'a> {
     Array(usize),
     /// An object, the names its members carried so far, and the name of the
     /// member being written.
-    Object(SeenNames<'a>, Option<Cow<'a, str>>),
-}
-
-/// The names the members of one object carried so far.
-enum SeenNames<'a> {
-    /// Few enough to compare: they start at this index of the walk's names.
-    Compared(usize),
-    /// Hashed, for an object of many members.
-    Hashed(HashSet<Cow<'a, str>>),
+    Object(ObjectNames<'a>, Option<Cow<'a, str>>),
 }
 
 /// Write the canonical text of `piece`, which stands `depth` containers deep,
@@ -61,7 +50,7 @@ pub(crate) fn write_canonical<S: CanonicalSink>(piece: JsonPiece<'_>, written: &
     let mut walk = LiteralWalk {
         tokens: JsonTokens::of_text(text),
         open: Vec::new(),
-        names: Vec::new(),
+        names: OpenMemberNames::default(),
         enclosing: depth,
         strings,
     };
@@ -74,9 +63,8 @@ struct LiteralWalk<'a> {
     tokens: JsonTokens<'a>,
     /// The containers open, innermost last.
     open: Vec<Open<'a>>,
-    /// The member names of the open objects whose names are compared, outer
-    /// objects first.
-    names: Vec<Cow<'a, str>>,
+    /// The member names of the open objects.
+    names: OpenMemberNames<'a>,
     /// How many containers enclose the piece in its document.
     enclosing: usize,
     /// How strings are written.
@@ -188,7 +176,7 @@ impl<'a> LiteralWalk<'a> {
                     }
                     Container::Object => {
                         written.push_str("{");
-                        Open::Object(SeenNames::Compared(self.names.len()), None)
+                        Open::Object(self.names.open(), None)
                     }
                 });
             }
@@ -198,13 +186,13 @@ impl<'a> LiteralWalk<'a> {
             }
             Step::Close(Container::Object) => {
                 written.push_str("}");
-                if let Some(Open::Object(SeenNames::Compared(first), _)) = self.open.pop() {
-                    self.names.truncate(first);
+                if let Some(Open::Object(object, _)) = self.open.pop() {
+                    self.names.close(object);
                 }
             }
             Step::Name(name) => {
                 // clone: the walk keeps the name after moving it into its location
-                let repeated = !self.remember(name.clone());
+                let repeated = self.remember(name.clone()) == Remembered::Repeated;
                 if !self.is_first_member() {
                     written.push_str(",");
                 }
@@ -243,28 +231,12 @@ impl<'a> LiteralWalk<'a> {
         }
     }
 
-    /// Keep `name` as a member name of the innermost object; `false` when the
-    /// object named a member so before.
-    fn remember(&mut self, name: Cow<'a, str>) -> bool {
-        let Some(Open::Object(seen, _)) = self.open.last_mut() else {
-            return true;
-        };
-        match seen {
-            SeenNames::Compared(first) => {
-                let earlier = self.names.get(*first..).unwrap_or_default();
-                if earlier.contains(&name) {
-                    return false;
-                }
-                if earlier.len() < COMPARED_NAMES {
-                    self.names.push(name);
-                } else {
-                    let mut hashed: HashSet<Cow<'a, str>> = self.names.drain(*first..).collect();
-                    hashed.insert(name);
-                    *seen = SeenNames::Hashed(hashed);
-                }
-                true
-            }
-            SeenNames::Hashed(hashed) => hashed.insert(name),
+    /// Keep `name` as a member name of the innermost object, and tell whether
+    /// the object named a member so before.
+    fn remember(&mut self, name: Cow<'a, str>) -> Remembered {
+        match self.open.last_mut() {
+            Some(Open::Object(object, _)) => self.names.remember(object, name),
+            Some(Open::Array(_)) | None => Remembered::New,
         }
     }
 

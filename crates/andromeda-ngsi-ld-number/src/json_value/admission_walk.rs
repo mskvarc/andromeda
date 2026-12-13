@@ -5,7 +5,8 @@
 //! and member name, and tells its observer what it reads. Member names and
 //! number spellings are borrowed from the text, so a text that is admitted
 //! costs an allocation only where it spells a name with an escape, and for the
-//! names each object is checked for repeats against.
+//! room the names of its objects are checked for repeats in, which the whole
+//! walk shares.
 
 use crate::{
     JsonNumberError,
@@ -14,6 +15,7 @@ use crate::{
     json_value::{
         json_pointer::{JsonPointer, PathSegment},
         json_tokens::{JsonToken, JsonTokens},
+        open_member_names::{ObjectNames, OpenMemberNames, Remembered},
         text_admission::{JsonNumberPathError, JsonTextRefusal, TextSite},
         text_observer::{JsonValueKind, MemberValue, TextLocation, TextObserver, WalkStep},
         value_census::ValueTally,
@@ -21,7 +23,7 @@ use crate::{
     number_token::NumberToken,
 };
 use serde::de::Error as DeserializeError;
-use std::{borrow::Cow, collections::HashSet, mem};
+use std::{borrow::Cow, mem};
 
 /// The first refusal one walk met.
 #[derive(Debug)]
@@ -65,24 +67,13 @@ enum Container {
     Object,
 }
 
-/// How many member names an object is checked for repeats against by
-/// comparing each with the next; past it the names are hashed.
-const COMPARED_NAMES: usize = 8;
-
 /// What the walk keeps of one open container.
+#[derive(Debug)]
 enum Frame<'de> {
     /// An array, and the index of its next element.
     Array(usize),
     /// An object, and the names its members carried so far.
-    Object(SeenNames<'de>),
-}
-
-/// The names the members of one object carried so far.
-enum SeenNames<'de> {
-    /// Few enough to compare: they start at this index of the walk's names.
-    Compared(usize),
-    /// Hashed, for an object of many members.
-    Hashed(HashSet<Cow<'de, str>>),
+    Object(ObjectNames<'de>),
 }
 
 /// A member value asked for as written, being walked.
@@ -106,7 +97,7 @@ pub(crate) fn walk_text<'de, O: TextObserver<'de>>(text: &'de [u8], tally: Optio
     let mut tokens = JsonTokens::new(text);
     let mut walk = AdmissionWalk {
         path: Vec::new(),
-        names: Vec::new(),
+        names: OpenMemberNames::default(),
         frames: Vec::new(),
         captures: Vec::new(),
         captured_next: false,
@@ -147,9 +138,8 @@ impl<'de> Read<'de> {
 struct AdmissionWalk<'t, 'o, 'de, O> {
     /// The location of the value being read, root first.
     path: Vec<WalkStep<'de>>,
-    /// The member names of the open objects whose names are compared, outer
-    /// objects first.
-    names: Vec<Cow<'de, str>>,
+    /// The member names of the open objects.
+    names: OpenMemberNames<'de>,
     /// The containers open, innermost last.
     frames: Vec<Frame<'de>>,
     /// The member values asked for as written that are being walked,
@@ -194,13 +184,13 @@ impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
                 self.begin(kind, tokens)?;
                 self.frames.push(match container {
                     Container::Array => Frame::Array(0),
-                    Container::Object => Frame::Object(SeenNames::Compared(self.names.len())),
+                    Container::Object => Frame::Object(self.names.open()),
                 });
                 Ok(())
             }
             Read::Close => {
-                if let Some(Frame::Object(SeenNames::Compared(first))) = self.frames.pop() {
-                    self.names.truncate(first);
+                if let Some(Frame::Object(object)) = self.frames.pop() {
+                    self.names.close(object);
                 }
                 self.complete(tokens)
             }
@@ -256,37 +246,14 @@ impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
     fn name(&mut self, name: Cow<'de, str>) {
         self.check_name(&name);
         // clone: the walk keeps the name after moving it into its location
-        if !self.remember(name.clone()) {
+        if let Some(Frame::Object(object)) = self.frames.last_mut()
+            && self.names.remember(object, name.clone()) == Remembered::Repeated
+        {
             self.refuse_repeat(&name);
         }
         let read = self.observer.member(TextLocation::new(&self.path), &name);
         self.captured_next = read == MemberValue::Captured;
         self.path.push(WalkStep::Member(name));
-    }
-
-    /// Keep `name` as a member name of the innermost object; `false` when the
-    /// object named a member so before.
-    fn remember(&mut self, name: Cow<'de, str>) -> bool {
-        let Some(Frame::Object(seen)) = self.frames.last_mut() else {
-            return true;
-        };
-        match seen {
-            SeenNames::Compared(first) => {
-                let earlier = self.names.get(*first..).unwrap_or_default();
-                if earlier.contains(&name) {
-                    return false;
-                }
-                if earlier.len() < COMPARED_NAMES {
-                    self.names.push(name);
-                } else {
-                    let mut hashed: HashSet<Cow<'de, str>> = self.names.drain(*first..).collect();
-                    hashed.insert(name);
-                    *seen = SeenNames::Hashed(hashed);
-                }
-                true
-            }
-            SeenNames::Hashed(hashed) => hashed.insert(name),
-        }
     }
 
     /// Check one number spelling, recording the first refusal.
