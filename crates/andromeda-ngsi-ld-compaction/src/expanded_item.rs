@@ -219,9 +219,8 @@ fn json_value(json: &JsonLiteral) -> Result<Value<IriBuf>, Undecidable> {
 
 /// A number in the exact spelling the canonical codec writes it with.
 fn number_buf(number: &JsonNumber) -> Result<NumberBuf, Undecidable> {
-    sonic_rs::to_string(number)
-        .map_err(|_| Undecidable::UnrepresentableValue)?
-        .parse()
+    number
+        .with_written_spelling(str::parse::<NumberBuf>)
         .map_err(|_| Undecidable::UnrepresentableValue)
 }
 
