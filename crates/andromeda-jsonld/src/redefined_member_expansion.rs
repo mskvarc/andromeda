@@ -83,7 +83,7 @@ mod tests {
         let spec = ContextSpec::from_body(literal(&json!({"q2": {"@id": "https://uri.etsi.org/ngsi-ld/q", "@type": "@id"}})));
         let context = engine.expansion_context(&spec).await.expect("the context processes");
         let expansion = RedefinedMemberExpansion::new(engine, context);
-        let value = JsonLiteral::string("urn:x").expect("JSON");
+        let value = JsonLiteral::string("urn:x");
 
         let under_term = printed(expansion.expand_member("q2", &value).await.expect("the member expands"));
         let under_core = printed(expansion.expand_member("q", &value).await.expect("the member expands"));

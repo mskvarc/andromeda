@@ -74,8 +74,7 @@ pub(crate) async fn get(
 /// The 200 response carrying one Snapshot, written straight from its typed
 /// resource under the core context (clause 6.3.6).
 fn snapshot_response(accept: AcceptFormatNoGeo, snapshot: &Snapshot, uri: &Uri) -> Result<Response, ProblemResponse> {
-    let renderer = start_rendering_core(accept.media_type(), RenderingPreferences::default())
-        .map_err(|error| internal_problem(&error, InternalFailureSummary::new("failed to render the snapshot"), uri))?;
+    let renderer = start_rendering_core(accept.media_type(), RenderingPreferences::default());
     let written = RenderedResponse::resource(renderer.with_body(snapshot))
         .map_err(|error| internal_problem(&error, InternalFailureSummary::new("failed to render the snapshot"), uri))?;
     Ok(NgsiLdResponse::ok(written).into_response())

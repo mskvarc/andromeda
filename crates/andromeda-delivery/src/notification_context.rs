@@ -67,7 +67,7 @@ impl NotificationContext {
     /// transports' own unit tests.
     #[cfg(test)]
     pub(crate) fn core() -> NotificationContext {
-        let core = JsonLiteral::string(NGSI_LD_CORE_CONTEXT_URL.as_str()).expect("the core context is a JSON string");
+        let core = JsonLiteral::string(NGSI_LD_CORE_CONTEXT_URL.as_str());
         NotificationContext::stated(None, core)
     }
 }

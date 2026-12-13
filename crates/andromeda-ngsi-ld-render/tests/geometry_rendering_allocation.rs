@@ -114,12 +114,7 @@ fn a_million_position_geometry_renders_without_a_tree_of_its_positions() {
     let ring = LinearRing::try_new(ring_positions().expect("positions on the CRS84 axes")).expect("a closed ring");
     let entity = polygon_entity("urn:ngsi-ld:Area:1".parse().expect("an identifier"), "Area".parse().expect("a type name"), ring);
     for media_type in [ResponseMediaType::JsonLd, ResponseMediaType::GeoJson] {
-        let (peak, written) = rendering_peak(
-            &entity,
-            media_type,
-            JsonLiteral::string("https://example.org/ctx.jsonld").expect("a JSON string"),
-        )
-        .expect("the entity renders");
+        let (peak, written) = rendering_peak(&entity, media_type, JsonLiteral::string("https://example.org/ctx.jsonld")).expect("the entity renders");
         // Every position is written: at least two ordinates of three characters each.
         assert!(written > POSITIONS * 6, "{media_type:?}: only {written} bytes were written");
         assert!(
