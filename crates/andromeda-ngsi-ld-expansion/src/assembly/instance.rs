@@ -58,7 +58,7 @@ fn read_instance(attribute: &AttributeName, node: ExpandedNode) -> Result<Instan
     let family = family(attribute, &node.types)?;
     let mut parts = InstanceParts::default();
     for (name, items) in node.members {
-        parts.read(attribute, family, &name, items)?;
+        parts.read(attribute, family, name.as_str(), items)?;
     }
     Ok(InstanceDocument::builder()
         .family(family)

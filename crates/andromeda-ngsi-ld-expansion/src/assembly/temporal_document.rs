@@ -36,10 +36,10 @@ pub(crate) fn temporal_document(node: Option<ExpandedNode>, system_times: Entity
         .collect::<Result<Vec<_>, _>>()?;
     let mut attributes = IndexMap::with_capacity(node.members.len());
     for (name, items) in node.members {
-        if is_entity_member(&name) {
+        if is_entity_member(name.as_str()) {
             continue;
         }
-        let name = name.parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)?;
+        let name = name.as_str().parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)?;
         if name.as_str() != properties::SCOPE.as_str() && MemberRole::is_reserved(name.as_str()) {
             return Err(EntityRefusal::ReservedAttributeName { attribute: name });
         }

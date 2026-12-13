@@ -15,6 +15,7 @@
 use crate::{
     assembly::instance::ExpandedMember,
     expanded_tree::{ExpandedItem, ExpandedNode},
+    member_name::MemberName,
     received_state::ReceivedRefusal,
 };
 use andromeda_ngsi_ld_entity::{member_shape::MemberShape, refusal::EntityRefusal};
@@ -57,8 +58,8 @@ fn previous_instance(instance: &mut ExpandedNode) -> Option<ExpandedNode> {
     let at = instance.members.iter().position(|(name, _)| name == previous_iri)?;
     let (_, previous) = instance.members.remove(at);
     // clone: the notified instance keeps its own members beside the instance it was
-    let mut members: Vec<(String, Vec<ExpandedItem>)> = instance.members.iter().filter(|(name, _)| is_own_member(name)).cloned().collect();
-    members.push((value_iri.to_owned(), previous));
+    let mut members: Vec<(MemberName, Vec<ExpandedItem>)> = instance.members.iter().filter(|(name, _)| is_own_member(name.as_str())).cloned().collect();
+    members.push((MemberName::Spelled(value_iri), previous));
     Some(ExpandedNode {
         id: None,
         types: instance.types.clone(), // clone: the instance before the change is of the same family as the one notified
@@ -123,7 +124,7 @@ fn lift_from_instance(instance: &mut ExpandedNode, lifted: &mut Vec<ExpandedNode
     instance
         .members
         .iter_mut()
-        .filter(|(name, _)| ExpandedMember::of(name) == ExpandedMember::SubAttribute)
+        .filter(|(name, _)| ExpandedMember::of(name.as_str()) == ExpandedMember::SubAttribute)
         .try_for_each(|(_, items)| lift_from_instances(items, lifted))
 }
 

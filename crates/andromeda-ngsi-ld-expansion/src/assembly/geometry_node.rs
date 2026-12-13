@@ -82,7 +82,7 @@ pub(crate) fn geometry_value(attribute: &AttributeName, geometry: ExpandedGeomet
     let foreign = foreign
         .into_iter()
         .map(|(name, items)| {
-            let name = name.parse::<ExpandedValueName>().map_err(EntityRefusal::ExpandedMemberName)?;
+            let name = name.as_str().parse::<ExpandedValueName>().map_err(EntityRefusal::ExpandedMemberName)?;
             Ok((name, expanded_values::<Stored>(attribute, items)?))
         })
         .collect::<Result<IndexMap<_, _>, EntityRefusal>>()?;
