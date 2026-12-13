@@ -71,7 +71,7 @@ fn a_geometry_reads_its_type_without_the_container_of_its_alias() {
 fn geometry_type(text: &str, reading: ContextReading<'_>) -> Result<Option<GeometryType>, GeometryError> {
     match reading.read(JsonPiece::new(text)).read_geometry().expect("read to its end").into_typed() {
         Ok(geometry) => Ok(Some(geometry.form().geometry_type())),
-        Err(TypedGeometryRefusal::JsonLdKeyword { .. }) => Ok(None),
+        Err(TypedGeometryRefusal::JsonLdKeyword { .. } | TypedGeometryRefusal::GeoJsonKeyword { .. }) => Ok(None),
         Err(TypedGeometryRefusal::Geometry(refusal)) => Err(refusal),
     }
 }

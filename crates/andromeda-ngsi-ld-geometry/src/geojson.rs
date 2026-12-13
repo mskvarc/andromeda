@@ -87,9 +87,12 @@ pub enum GeometryError {
     /// section 3.1).
     #[error("a GeoJSON geometry must be an object")]
     NotAnObject,
-    /// A geometry encoded as a JSON string (ETSI GS CIM 009 v1.9.1 clause
-    /// 4.7.2) is not a JSON text.
-    #[error("the string-encoded GeoJSON geometry is not JSON: {}", JsonErrorText::new(.0))]
+    /// The text of a geometry encoded as a JSON string (ETSI GS CIM 009
+    /// v1.9.1 clause 4.7.2) is not JSON text the broker reads: it is no single
+    /// JSON value, holds characters after one, or holds a foreign member whose
+    /// value no JSON literal admits, such as an object naming one member
+    /// twice.
+    #[error("the string-encoded GeoJSON geometry is not JSON text the broker reads: {}", JsonErrorText::new(.0))]
     EncodedNotJson(#[source] sonic_rs::Error),
     /// The geometry object carries no string `type` member.
     #[error("a GeoJSON geometry must carry a string `type`")]
