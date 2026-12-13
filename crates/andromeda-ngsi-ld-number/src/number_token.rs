@@ -27,13 +27,13 @@ enum Exponent {
 /// The most trailing zeros of an integer `BigDecimal` writes in full; past
 /// them it writes an exponent. The workspace build configuration fixes the
 /// threshold at this value.
-const PLAIN_TRAILING_ZEROS: usize = 15;
+pub(crate) const PLAIN_TRAILING_ZEROS: usize = 15;
 
 /// The most zeros between the decimal point and the first significant digit
 /// of a value below one that `BigDecimal` writes in full; past them it writes
 /// an exponent. The workspace build configuration fixes the threshold at this
 /// value.
-const PLAIN_LEADING_ZEROS: usize = 5;
+pub(crate) const PLAIN_LEADING_ZEROS: usize = 5;
 
 /// The most digits a token's integer and fraction parts may hold together for
 /// their digit run to fit a `u64`, whatever the digits are.
@@ -326,17 +326,7 @@ mod tests {
             "21.5",
             "0.100000000000000005",
         ];
-        let re_rendered = [
-            "-0",
-            "0.0",
-            "1.50",
-            "1e2",
-            "1E-7",
-            "-2.5E-400",
-            "-0.0",
-            "10000000000000000",
-            "0.0000001",
-        ];
+        let re_rendered = ["-0", "0.0", "1.50", "1e2", "1E-7", "-2.5E-400", "-0.0", "10000000000000000", "0.0000001"];
         assert!(
             canonical
                 .iter()

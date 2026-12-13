@@ -12,7 +12,6 @@ use bigdecimal::{BigDecimal, ParseBigDecimalError, RoundingMode, Zero, num_bigin
 use derive_more::Display;
 use serde::{Serialize, Serializer};
 use std::{
-    borrow::Cow,
     num::{NonZeroU8, NonZeroU64},
     str::FromStr,
 };
@@ -26,6 +25,7 @@ pub mod json_value;
 mod number_reading;
 mod number_token;
 pub mod spelled_number;
+mod written_spelling;
 
 /// Maximum decimal digits PostgreSQL `NUMERIC` supports before the decimal point.
 pub const MAX_INTEGRAL_DIGITS: i64 = 131_072;
@@ -133,12 +133,11 @@ impl JsonNumber {
     }
 }
 
-// Hand-written: the canonical rendering is written verbatim as a JSON number,
-// its exponent spelled as a JSON number is written everywhere else.
+// Hand-written: the written spelling is handed over verbatim as a JSON
+// number, which no derive expresses.
 impl Serialize for JsonNumber {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let rendered = self.to_string();
-        SpelledNumber(&written_exponent(&rendered)).serialize(serializer)
+        self.with_written_spelling(|spelling| SpelledNumber(spelling).serialize(serializer))
     }
 }
 
@@ -189,18 +188,6 @@ macro_rules! impl_integer_conversion {
 // Every primitive integer is many orders of magnitude inside PostgreSQL's
 // range, so these conversions are infallible without bypassing validation.
 impl_integer_conversion!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
-
-/// The rendering `rendered` of a [`JsonNumber`] as the number is written in
-/// JSON: an exponent marker lowercase and its sign always spelled (`1E-7` is
-/// `1e-7`, `1E+400` and `1E400` are `1e+400`), so every written exponent reads
-/// alike; a rendering without an exponent is written as it is.
-fn written_exponent(rendered: &str) -> Cow<'_, str> {
-    let Some((mantissa, exponent)) = rendered.split_once(['e', 'E']) else {
-        return Cow::Borrowed(rendered);
-    };
-    let sign = if exponent.starts_with(['+', '-']) { "" } else { "+" };
-    Cow::Owned(format!("{mantissa}e{sign}{exponent}"))
-}
 
 /// Parse a grammar-checked JSON number, built straight from its digits when
 /// they fit a machine integer and through the exact decimal otherwise.
@@ -504,19 +491,6 @@ mod tests {
         }
         let read = sonic_rs::from_str::<Outer>(r#"{"n":21.5}"#).expect("a flattened number");
         pretty_assertions::assert_eq!(read.inner.n, JsonNumber::from_str("21.5").expect("a number"));
-    }
-
-    #[test]
-    fn a_written_exponent_is_lowercase_and_signed() {
-        for (rendered, written) in [
-            ("1E-7", "1e-7"),
-            ("1E+400", "1e+400"),
-            ("15E299", "15e+299"),
-            ("1.5", "1.5"),
-            ("-2.5E-400", "-2.5e-400"),
-        ] {
-            pretty_assertions::assert_eq!(crate::written_exponent(rendered), written, "{rendered}");
-        }
     }
 }
 
