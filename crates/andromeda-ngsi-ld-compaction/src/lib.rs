@@ -45,6 +45,7 @@ mod expanded_item;
 mod geometry_compaction;
 mod instance_compaction;
 mod keyword_keys;
+mod literal_compaction;
 mod member_insertion;
 pub mod name_compaction;
 mod name_facts;

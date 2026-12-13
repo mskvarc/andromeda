@@ -45,6 +45,8 @@ pub(crate) enum ValueShape<'v> {
     Value(&'v Value<IriBuf>),
     /// A value object of the NGSI-LD `DateTime` datatype.
     DateTime,
+    /// A `@json` value object.
+    Json,
     /// A list object, by the kinds of its items.
     List(&'v [ValueKind<'v, IriBuf, BlankIdBuf>]),
 }
@@ -65,6 +67,7 @@ impl<'v> ValueShape<'v> {
             ValueShape::EmptyArray => ValueKind::EmptyArray,
             ValueShape::Value(value) => value_kind(value),
             ValueShape::DateTime => date_time_kind(),
+            ValueShape::Json => ValueKind::Json,
             ValueShape::List(items) => ValueKind::List(items),
         };
         Ok(ValueHint::new(kind))
@@ -84,6 +87,7 @@ impl<'v> ValueShape<'v> {
                 Value::Json(_) => Shape::Json,
             }),
             ValueShape::DateTime => Some(Shape::Literal(Some(reserved().date_time.as_str()))),
+            ValueShape::Json => Some(Shape::Json),
             ValueShape::List(items) => list_shape(items),
         }
     }
