@@ -3,16 +3,16 @@
 //! A value the broker already holds (a compacted tree, a typed value) is
 //! admitted as a literal by writing its canonical text once, straight from
 //! what its serialization hands over: each number in the spelling
-//! [`JsonNumber`] gives it (clause 4.6.3 keeps the value, not the spelling),
-//! each string quoted as [`quoted`](crate::json_text::quoted) spells it, the
-//! members of each object in the order they are handed over. The checks text
-//! admission makes are made as the text is written: a member name repeated in
-//! one object (IETF RFC 8259 section 4 gives it no meaning), a container
-//! nesting deeper than the broker admits, and a number outside the range the
-//! broker keeps. A refusal is recorded beside the writer with the path of the
-//! refused value, so it survives a serialization that rewords the errors it
-//! passes on; the result is the same [`JsonLiteralError`] admitting the text
-//! would give.
+//! [`CanonicalSpelling`] gives it (clause 4.6.3 keeps the value, not the
+//! spelling), each string quoted as [`quoted`](crate::json_text::quoted)
+//! spells it, the members of each object in the order they are handed over.
+//! The checks text admission makes are made as the text is written: a member
+//! name repeated in one object (IETF RFC 8259 section 4 gives it no meaning),
+//! a container nesting deeper than the broker admits, and a number outside
+//! the range the broker keeps. A refusal is recorded beside the writer with
+//! the path of the refused value, so it survives a serialization that rewords
+//! the errors it passes on; the result is the same [`JsonLiteralError`]
+//! admitting the text would give.
 
 use crate::{
     JsonLiteral,
@@ -22,8 +22,8 @@ use crate::{
     piece::JsonPiece,
 };
 use andromeda_ngsi_ld_number::{
-    JsonNumber,
     JsonNumberError,
+    canonical_spelling::CanonicalSpelling,
     json_value::{
         JSON_NESTING_LIMIT,
         json_pointer::{JsonPointer, JsonPointerSegment},
@@ -33,7 +33,6 @@ use serde::ser::Error as SerializeError;
 use std::{
     fmt::{self, Display, Write},
     ops::Range,
-    str::FromStr,
 };
 use thiserror::Error;
 use zmij::{Buffer, Float};
@@ -168,11 +167,11 @@ impl CanonicalWriter {
     pub(crate) fn number(&mut self, spell: impl FnOnce(&mut String) -> Result<(), WriteError>) -> Result<(), WriteError> {
         let start = self.text.len();
         spell(&mut self.text)?;
-        let spelling = self.text.get(start..).unwrap_or_default();
-        if JsonNumber::is_canonical_spelling(spelling) {
-            return Ok(());
-        }
-        let number = JsonNumber::from_str(spelling);
+        let number = match CanonicalSpelling::of(self.text.get(start..).unwrap_or_default()) {
+            Ok(CanonicalSpelling::AsWritten(_)) => return Ok(()),
+            Ok(CanonicalSpelling::Rewritten(number)) => Ok(number),
+            Err(source) => Err(source),
+        };
         self.text.truncate(start);
         match number {
             Ok(number) => Ok(write!(self.text, "{number}")?),

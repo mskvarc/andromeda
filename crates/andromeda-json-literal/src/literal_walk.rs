@@ -4,11 +4,11 @@
 //! kept on a stack of its own rather than on the call stack, so a value
 //! nesting as deep as the broker admits is written in a pass over its text
 //! and in as little stack as a flat one. Whitespace goes, each number takes
-//! the canonical spelling [`JsonNumber`] gives it, strings are written as the
-//! text writes them or again from their characters, member names are quoted
-//! again, members keep their written order, and the first member named twice
-//! in one object, number outside the supported range or container past the
-//! nesting the broker admits is refused where it stands.
+//! the canonical spelling [`CanonicalSpelling`] gives it, strings are written
+//! as the text writes them or again from their characters, member names are
+//! quoted again, members keep their written order, and the first member named
+//! twice in one object, number outside the supported range or container past
+//! the nesting the broker admits is refused where it stands.
 
 use crate::{
     admission::{Located, Refusal, StringSpelling},
@@ -16,14 +16,14 @@ use crate::{
     piece::JsonPiece,
 };
 use andromeda_ngsi_ld_number::{
-    JsonNumber,
+    canonical_spelling::CanonicalSpelling,
     json_value::{
         JSON_NESTING_LIMIT,
         json_pointer::JsonPointerSegment,
         json_tokens::{JsonToken, JsonTokens},
     },
 };
-use std::{borrow::Cow, collections::HashSet, str::FromStr};
+use std::{borrow::Cow, collections::HashSet};
 
 /// How many member names an object is checked for repeats against by
 /// comparing each with the next; past it the names are hashed.
@@ -165,9 +165,9 @@ impl<'a> LiteralWalk<'a> {
     fn take<S: CanonicalSink>(&mut self, step: Step<'a>, written: &mut S) -> Result<(), Located> {
         match step {
             Step::Literal(literal) => written.push_str(literal),
-            Step::Number(spelling) if JsonNumber::is_canonical_spelling(spelling) => written.push_str(spelling),
-            Step::Number(spelling) => match JsonNumber::from_str(spelling) {
-                Ok(number) => written.push_display(number).map_err(|source| self.refusal(Refusal::Text(source)))?,
+            Step::Number(spelling) => match CanonicalSpelling::of(spelling) {
+                Ok(CanonicalSpelling::AsWritten(canonical)) => written.push_str(canonical),
+                Ok(CanonicalSpelling::Rewritten(number)) => written.push_display(number).map_err(|source| self.refusal(Refusal::Text(source)))?,
                 Err(source) => return Err(self.refusal(Refusal::Number(source))),
             },
             Step::StringAsWritten => {
