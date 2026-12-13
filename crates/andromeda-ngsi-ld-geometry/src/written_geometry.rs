@@ -250,12 +250,12 @@ impl<'de> Visitor<'de> for WrittenGeometryVisitor {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WrittenGeometry, A::Error> {
         let mut members = GeometryMembers::default();
-        let keys = GeometryKeySeed::new(self.naming);
+        let keys = GeometryKeySeed::new(self.naming, self.foreign);
         let Some(mut key) = map.next_key_seed(keys)? else {
             return Ok(WrittenGeometry::of_members(members, self.positions));
         };
         loop {
-            read_member(&mut map, key, self.foreign, self.positions, &mut members)?;
+            read_member(&mut map, key, self.positions, &mut members)?;
             match map.next_key_seed(keys)? {
                 Some(next) => key = next,
                 None => return Ok(WrittenGeometry::of_members(members, self.positions)),
@@ -348,6 +348,27 @@ mod tests {
         pretty_assertions::assert_eq!(members.bbox().map(|bbox| bbox.ordinates().collect::<Vec<_>>()), Some(vec![1.0, 2.0, 1.0, 2.0]));
         let foreign: Vec<(String, &str)> = members.foreign().iter().map(|(name, value)| (name.to_string(), value.text())).collect();
         pretty_assertions::assert_eq!(foreign, vec![("title".to_owned(), r#""x""#), ("z".to_owned(), "1")]);
+    }
+
+    /// IETF RFC 8259 section 7: a `type` written with an escape names the
+    /// type its characters spell, a `type` that is no string names none, and
+    /// a reading that passes over the foreign members still reports a
+    /// keyword member.
+    #[test]
+    fn a_type_written_with_an_escape_names_the_type_it_spells() {
+        let escaped = sonic_rs::from_str::<WrittenGeometry>(r#"{"type": "Po\u0069nt", "coordinates": [1, 2]}"#).expect("read");
+        pretty_assertions::assert_eq!(
+            escaped.into_geometry().map(|geometry| geometry.form().geometry_type()).ok(),
+            Some(GeometryType::Point)
+        );
+        let unknown = sonic_rs::from_str::<WrittenGeometry>(r#"{"type": "Po\u0069", "coordinates": [1, 2]}"#).expect("read");
+        assert!(matches!(unknown.into_geometry(), Err(GeometryError::UnknownType(_))));
+        let numeric = sonic_rs::from_str::<WrittenGeometry>(r#"{"type": 7, "coordinates": [1, 2]}"#).expect("read");
+        assert!(matches!(numeric.into_geometry(), Err(GeometryError::MissingType)));
+        let text = r#"{"title": "x", "@context": {}, "type": "Point", "coordinates": [1, 2], "@id": "urn:a"}"#;
+        let (geometry, keyword) = parts(WrittenGeometry::deserialize_without_foreign_members(&mut sonic_rs::Deserializer::from_str(text)).expect("read"));
+        pretty_assertions::assert_eq!(keyword.as_deref(), Some("@context"));
+        assert!(geometry.expect("a point").members().is_none());
     }
 
     /// The geometry `written` spells, or why it spells none, and the name of
