@@ -2,43 +2,31 @@
 
 use crate::{
     RegistrationService,
-    context_source_properties::expand_context_source_properties,
     error::RegistrationError,
-    geometry::admit_registration_geometries,
     identifier::generate_registration_id,
     mode_rules::check_conflicts,
-    registration_body::RegistrationBody,
-    validation::{RegistrationShape, validate_shape},
+    registration_admission::AdmittedRegistration,
 };
-use andromeda_jsonld::user_context_admission::AdmittedContext;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::notification::{CsrChange, CsrChangeEvent};
-use std::mem::take;
 
 impl RegistrationService {
-    /// Create a context-source registration from its request body.
+    /// Create a context-source registration from the body `admitted`, which
+    /// [`RegistrationAdmission::admit`](crate::registration_admission::RegistrationAdmission::admit)
+    /// validated.
     ///
     /// # Errors
     ///
-    /// Returns [`RegistrationError::Validation`] when a member of the body
-    /// falls outside Table 5.2.9-1, [`RegistrationError::AlreadyExists`] when
-    /// the body names an identifier the store already holds,
-    /// [`RegistrationError::GeometryTooLarge`] when a geometry holds more than
-    /// the broker accepts, [`RegistrationError::Conflict`]
+    /// Returns [`RegistrationError::AlreadyExists`] when the body names an
+    /// identifier the store already holds, [`RegistrationError::Conflict`]
     /// when a proxied footprint overlaps an existing registration or context
     /// data the broker already holds (clause 5.9.2.4),
-    /// [`RegistrationError::JsonLd`] when the body cannot be expanded or the
-    /// `contextSourceInfo` `jsonldContext` cannot be retrieved or processed,
-    /// [`RegistrationError::Internal`]
-    /// when no identifier could be minted for an anonymous registration,
-    /// and [`RegistrationError::Persistence`] when the store rejects the
-    /// write.
-    pub async fn create(&self, body: RegistrationBody, context: &AdmittedContext) -> Result<Identifier, RegistrationError> {
-        // Counted before the body is expanded.
-        admit_registration_geometries(body.geometries(), self.geo_admission.limits)?;
-        body.refuse_ngsi_ld_null_properties()?;
-        let mut body = body;
-        let id = match body.id.take() {
+    /// [`RegistrationError::Internal`] when no identifier could be minted for
+    /// an anonymous registration, and [`RegistrationError::Persistence`] when
+    /// the store rejects the write.
+    pub async fn create(&self, admitted: AdmittedRegistration) -> Result<Identifier, RegistrationError> {
+        let AdmittedRegistration { id, params } = admitted;
+        let id = match id {
             Some(id) => {
                 if self.repo.exists(&id).await? {
                     return Err(RegistrationError::already_exists(&id));
@@ -47,22 +35,6 @@ impl RegistrationService {
             }
             None => generate_registration_id()?,
         };
-
-        let properties = expand_context_source_properties(&self.engine, take(&mut body.additional_properties), context).await?;
-        if let Some(information) = body.information.as_set_mut() {
-            self.expand_information(information, context).await?;
-        }
-
-        let mut params = body.into_create_params()?;
-        params.additional_properties = properties;
-        let source_info = validate_shape(&RegistrationShape {
-            mode: params.mode,
-            information: &params.information,
-            operations: &params.operations,
-            context_source_info: params.context_source_info.as_deref(),
-            expires_at: params.expires_at,
-        })?;
-        self.admit_forwarding_context(&source_info).await?;
         check_conflicts(self.repo.as_ref(), self.entity_probe.as_ref(), params.mode, &params.information, None).await?;
         // Counted before the write is sent, so a registration is never held
         // uncounted. A duplicate is refused before anything is written, so its
@@ -125,7 +97,8 @@ mod tests {
         let context = admit_user_context(service.engine(), SubmittedContext::from(ContextSpec::none()))
             .await
             .expect("the core context is admitted");
-        service.create(body, &context).await.map(drop)
+        let admitted = service.admission().admit(body, &context).await.expect("the body is admitted");
+        service.create(admitted).await.map(drop)
     }
 
     #[tokio::test]

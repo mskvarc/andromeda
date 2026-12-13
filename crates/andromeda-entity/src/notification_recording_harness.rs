@@ -33,6 +33,7 @@ use crate::{
         service_ports::EntityServicePorts,
     },
     recording_ports::{RecordedCommits, RecordingCommitter, SnapshotReader, UnusedAttributeHistory, UnusedBlockingExecutor},
+    write_admission::EntityWriteAdmission,
 };
 use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
 use andromeda_context_commit::{
@@ -273,6 +274,16 @@ fn recording_service_with(notifier: ChangeNotifier, probe: ProbeAnswer, budget: 
     let modified_at = Utc::now();
     let version = EntityVersion::new(1, 1);
     let building = Arc::new(building_snapshot());
+    let batch = BatchExecutionConfig {
+        chunk_concurrency: 1,
+        chunk_write_concurrency: 1,
+        chunk_size: 1,
+        large_threshold: 1,
+        // Above any batch these tests submit, so preparation stays inline on
+        // the calling task rather than offloading to the stub blocking pool.
+        prepare_blocking_threshold: 1024,
+        async_side_effect_threshold: 1,
+    };
     let service = EntityService::new(
         EntityServicePorts {
             reader: Arc::new(SnapshotReader {
@@ -281,7 +292,6 @@ fn recording_service_with(notifier: ChangeNotifier, probe: ProbeAnswer, budget: 
                 version,
                 payload_reads: Arc::clone(&payload_reads),
             }) as Arc<dyn EntityReader>,
-            blocking_executor: Arc::new(UnusedBlockingExecutor) as Arc<dyn BlockingExecutor>,
             retry_delay: Arc::new(ImmediateRetryDelay) as Arc<dyn RetryDelay>,
             attribute_history: Arc::new(UnusedAttributeHistory) as Arc<dyn AttributeDatasetHistory>,
             writes: Arc::new(committer) as Arc<dyn ContextCommitter>,
@@ -291,19 +301,14 @@ fn recording_service_with(notifier: ChangeNotifier, probe: ProbeAnswer, budget: 
                 probe,
             }) as Arc<dyn DeletionOutlineReader>,
         },
-        JsonLdEngine::builder().allow_remote(false).build().expect("the offline JSON-LD engine builds"),
+        EntityWriteAdmission::new(
+            JsonLdEngine::builder().allow_remote(false).build().expect("the offline JSON-LD engine builds"),
+            budget,
+            Arc::new(UnusedBlockingExecutor) as Arc<dyn BlockingExecutor>,
+            batch,
+        ),
         Arc::new(notifier),
-        BatchExecutionConfig {
-            chunk_concurrency: 1,
-            chunk_write_concurrency: 1,
-            chunk_size: 1,
-            large_threshold: 1,
-            // Above any batch these tests submit, so preparation stays inline on
-            // the calling task rather than offloading to the stub blocking pool.
-            prepare_blocking_threshold: 1024,
-            async_side_effect_threshold: 1,
-        },
-        budget,
+        batch,
     );
     (service, recorded, payload_reads)
 }

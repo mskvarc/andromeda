@@ -2,7 +2,12 @@
 
 use crate::{attribute, entity, entity_operations, entity_type, state::EntityRouteServices};
 use andromeda_extensions::enabled::EnabledExtensions;
-use andromeda_http_extraction::{accept_language::AcceptLanguageReading, ngsi_ld_path, scoped_response::SnapshotEcho, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{
+    accept_language::AcceptLanguageReading,
+    creating_tenant::CreatingTenantServicesResolver,
+    ngsi_ld_path,
+    scoped_response::SnapshotEcho,
+};
 use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
 use axum::{
     Extension,
@@ -28,7 +33,7 @@ impl EntityRoutes {
     /// parameter extractor has no config access, so the `purge_dataset_scope`
     /// gate is applied in the handler off this layer.
     pub fn new(
-        resolver: Arc<dyn TenantServicesResolver<EntityRouteServices>>,
+        resolver: Arc<dyn CreatingTenantServicesResolver<EntityRouteServices>>,
         enabled: EnabledExtensions,
         accept_language: AcceptLanguageReading,
     ) -> EntityRoutes {
@@ -78,8 +83,13 @@ impl EntityRoutes {
 #[cfg(test)]
 mod tests {
     use crate::{routes::EntityRoutes, state::EntityRouteServices};
+    use andromeda_entity::write_admission::EntityWriteAdmission;
     use andromeda_extensions::enabled::EnabledExtensions;
-    use andromeda_http_extraction::{accept_language::AcceptLanguageReading, tenant_state::TenantServicesResolver};
+    use andromeda_http_extraction::{
+        accept_language::AcceptLanguageReading,
+        creating_tenant::CreatingTenantServicesResolver,
+        tenant_state::TenantServicesResolver,
+    };
     use andromeda_tenancy::{creation_policy::TenantCreationPolicy, error::TenancyError, tenant_ref::TenantRef};
     use axum::{
         body::{Body, to_bytes},
@@ -90,7 +100,14 @@ mod tests {
     use std::{error::Error, sync::Arc};
     use tower::ServiceExt;
 
+    /// A resolver refusing every tenant, so no request reaches an admission.
     struct RejectingResolver;
+
+    impl RejectingResolver {
+        fn new() -> Arc<RejectingResolver> {
+            Arc::new(RejectingResolver)
+        }
+    }
 
     impl TenantServicesResolver<EntityRouteServices> for RejectingResolver {
         fn resolve<'a>(
@@ -99,6 +116,16 @@ mod tests {
             _creation_policy: TenantCreationPolicy,
         ) -> BoxFuture<'a, Result<Arc<EntityRouteServices>, TenancyError>> {
             Box::pin(async { Err(TenancyError::MultiTenancyDisabled) })
+        }
+    }
+
+    impl CreatingTenantServicesResolver<EntityRouteServices> for RejectingResolver {
+        fn resolve_registered<'a>(&'a self, _tenant: &'a TenantRef) -> BoxFuture<'a, Result<Option<Arc<EntityRouteServices>>, TenancyError>> {
+            Box::pin(async { Err(TenancyError::MultiTenancyDisabled) })
+        }
+
+        fn unprovisioned_admission(&self) -> &EntityWriteAdmission {
+            panic!("a resolver refusing every tenant judges no request")
         }
     }
 
@@ -112,7 +139,7 @@ mod tests {
 
     #[tokio::test]
     async fn complete_entity_route_inventory_is_owned_by_this_fragment() -> Result<(), Box<dyn Error>> {
-        let routes = EntityRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
+        let routes = EntityRoutes::new(RejectingResolver::new(), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
             (Method::POST, "/ngsi-ld/v1/entities"),
             (Method::GET, "/ngsi-ld/v1/entities"),
@@ -148,7 +175,7 @@ mod tests {
     /// handlers with the branch target resolved at the HTTP boundary.
     #[tokio::test]
     async fn snapshot_scoped_core_operations_reach_their_handlers() -> Result<(), Box<dyn Error>> {
-        let routes = EntityRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
+        let routes = EntityRoutes::new(RejectingResolver::new(), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
             (Method::POST, "/ngsi-ld/v1/entities"),
             (Method::PATCH, "/ngsi-ld/v1/entities/urn:ngsi-ld:Entity:1"),
@@ -173,7 +200,7 @@ mod tests {
     /// payload body)", and it holds before the addressed tenant is resolved.
     #[tokio::test]
     async fn a_batch_delete_with_an_unsupported_media_type_is_the_bare_415() -> Result<(), Box<dyn Error>> {
-        let routes = EntityRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
+        let routes = EntityRoutes::new(RejectingResolver::new(), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for content_type in [Some("application/xml"), Some("text/plain"), None] {
             let mut builder = Request::builder()
                 .method(Method::POST)
@@ -194,7 +221,7 @@ mod tests {
 
     #[tokio::test]
     async fn methods_outside_the_inventory_are_rejected() -> Result<(), Box<dyn Error>> {
-        let routes = EntityRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
+        let routes = EntityRoutes::new(RejectingResolver::new(), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
             (Method::PATCH, "/ngsi-ld/v1/entities"),
             (Method::PUT, "/ngsi-ld/v1/entities"),

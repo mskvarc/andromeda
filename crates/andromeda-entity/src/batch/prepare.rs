@@ -10,7 +10,6 @@
 //! caller's order whichever way it was expanded.
 
 use crate::{
-    EntityService,
     batch::{
         BatchMember,
         execution::{BatchExecution, decide_batch_execution},
@@ -19,7 +18,7 @@ use crate::{
     entity_invariant::EntityInvariant,
     error::EntityError,
     port::blocking_executor::BlockingTask,
-    write_admission::{BatchWrite, admit_written_entity},
+    write_admission::{BatchWrite, EntityWriteAdmission, admit_written_entity},
 };
 use andromeda_jsonld::{context_spec::ContextSpec, engine::expansion_context::ExpansionContext};
 use andromeda_ngsi_ld_entity::{admission::written_families::WrittenFamilies, document::EntityDocument, entity_state::EntityState};
@@ -175,11 +174,11 @@ fn screened<M>(entity: Entity<M>, document: EntityDocument, screening: Screening
     }
 }
 
-impl EntityService {
+impl EntityWriteAdmission {
     /// Whether preparing `len` entities runs inline or on the blocking pool, and
     /// with how many concurrent walks.
     pub(super) fn batch_execution(&self, len: usize) -> BatchExecution {
-        decide_batch_execution(len, self.batch_execution.prepare_blocking_threshold, self.batch_execution.chunk_concurrency)
+        decide_batch_execution(len, self.preparation.blocking_threshold, self.preparation.walk_concurrency)
     }
 
     /// The expansion and screening the batch operation `write` puts every
@@ -249,7 +248,7 @@ impl EntityService {
         match execution {
             BatchExecution::Inline => entries.into_iter().map(|entry| walk(entry, context, screening)).collect(),
             BatchExecution::Offload { concurrency } => {
-                let chunk_size = self.batch_execution.chunk_size.max(1);
+                let chunk_size = self.preparation.chunk_size.max(1);
                 let outputs = Arc::new(Mutex::new(Vec::with_capacity(entries.len())));
                 let mut owners = Vec::with_capacity(entries.len());
                 let mut tasks: Vec<Box<dyn BlockingTask>> = Vec::new();
@@ -363,11 +362,12 @@ mod tests {
         let entries = (0..5).map(vehicle).collect();
 
         let mut prepared = service
+            .write_admission()
             .prepare_group(
                 entries,
                 &ContextSpec::core_only(),
                 BatchExecution::Inline,
-                service.screening(BatchWrite::Create),
+                service.write_admission().screening(BatchWrite::Create),
             )
             .await;
         prepared.sort_by_key(|(idx, _)| *idx);
@@ -397,7 +397,13 @@ mod tests {
         );
 
         let prepared = service
-            .prepare_group(vec![vehicle(0)], &context, BatchExecution::Inline, service.screening(BatchWrite::Create))
+            .write_admission()
+            .prepare_group(
+                vec![vehicle(0)],
+                &context,
+                BatchExecution::Inline,
+                service.write_admission().screening(BatchWrite::Create),
+            )
             .await;
 
         let [(0, preparation)] = prepared.as_slice() else {
@@ -420,11 +426,12 @@ mod tests {
         ];
 
         let mut prepared = service
+            .write_admission()
             .prepare_group(
                 entries,
                 &ContextSpec::core_only(),
                 BatchExecution::Inline,
-                service.screening(BatchWrite::Create),
+                service.write_admission().screening(BatchWrite::Create),
             )
             .await;
         prepared.sort_by_key(|(idx, _)| *idx);
@@ -462,7 +469,8 @@ mod tests {
     async fn prepared_null_speed(service: &EntityService, write: BatchWrite, context: &ContextSpec) -> EntityDocument {
         let entry = pending(0, &json!({"id": "urn:ngsi-ld:Vehicle:0", "type": "Vehicle", "speed": "urn:ngsi-ld:null"}));
         let mut prepared = service
-            .prepare_group(vec![entry], context, BatchExecution::Inline, service.screening(write))
+            .write_admission()
+            .prepare_group(vec![entry], context, BatchExecution::Inline, service.write_admission().screening(write))
             .await;
         let Some((0, Ok((_, document)))) = prepared.pop() else {
             panic!("the entity is prepared");

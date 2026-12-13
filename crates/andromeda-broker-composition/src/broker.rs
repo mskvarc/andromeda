@@ -16,19 +16,17 @@ use crate::{
     postgresql_maintenance::{MaintenanceRegistrationError, register_postgresql_maintenance},
     routes::{
         context_registry::BrokerContextRegistryStateResolver,
-        entity::BrokerEntityStateResolver,
+        creating::CreatingRoutes,
         entity_map::BrokerEntityMapStateResolver,
         notification_receiver::BrokerNotificationReceiverResolver,
-        registration::BrokerRegistrationStateResolver,
         snapshot::BrokerSnapshotStateResolver,
         source_identity::{SourceIdentityRouteError, source_identity_routes},
-        subscription::BrokerSubscriptionStateResolver,
-        temporal::BrokerTemporalStateResolver,
     },
     startup_report::report_startup,
     stop_deadline::StopClock,
     tenancy_startup::{TenancyStartupError, start_tenancy},
     tenant_factory::{BrokerTenantFactory, open_record::TenantOpenRecord},
+    unprovisioned_admissions::UnprovisionedAdmissions,
 };
 use andromeda_configuration::{broker_config::BrokerConfig, load::LoadedConfiguration, schema::feature_mode::FeatureMode};
 use andromeda_extensions::{
@@ -38,17 +36,14 @@ use andromeda_extensions::{
 use andromeda_http_api::routes::ApiRoutes;
 use andromeda_http_component_report::routes::ComponentReportRoutes;
 use andromeda_http_context_registry::routes::ContextRegistryRoutes;
-use andromeda_http_entity::routes::EntityRoutes;
 use andromeda_http_entity_map::routes::EntityMapRoutes;
 use andromeda_http_extraction::api_root::ConfiguredApiRoot;
 use andromeda_http_notification_receiver::routes::NotificationReceiverRoutes;
-use andromeda_http_registration::routes::RegistrationRoutes;
 use andromeda_http_snapshot::routes::SnapshotRoutes;
 use andromeda_http_stack::stack::{HttpStack, HttpStackBuildError};
-use andromeda_http_subscription::routes::SubscriptionRoutes;
 use andromeda_http_telemetry::{error::TelemetryHttpError, routes::TelemetryRoutes};
-use andromeda_http_temporal::routes::TemporalRoutes;
 use andromeda_http_tenancy::routes::TenancyRoutes;
+use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_request::pagination::policy::PaginationPolicy;
 use andromeda_postgresql_context_store::{
     error::ContextStoreError,
@@ -128,6 +123,10 @@ enum BrokerStartupError {
     /// The identity in effect is not one the broker can report.
     #[error(transparent)]
     Identity(#[from] SourceIdentityError),
+    /// The engine creating requests to tenants not provisioned yet are judged
+    /// with could not be built from the `[jsonld]` table.
+    #[error("the JSON-LD engine for tenants not provisioned yet could not be built: {0}")]
+    UnprovisionedEngine(#[source] JsonLdError),
 }
 
 /// Construct the broker, serve HTTP, then close process resources in order.
@@ -329,30 +328,24 @@ async fn construct(
     let pagination = PaginationPolicy::from(&config.extensions);
 
     let accept_language = accept_language_reading(enabled_extensions);
-    let entity_routes = EntityRoutes::new(
-        Arc::new(BrokerEntityStateResolver::new(Arc::clone(&tenants))),
-        enabled_extensions,
-        accept_language,
-    );
-    let temporal_routes = TemporalRoutes::new(
-        Arc::new(BrokerTemporalStateResolver::new(Arc::clone(&tenants))),
+    let creating = CreatingRoutes::new(
+        &tenants,
+        UnprovisionedAdmissions::new(&config).map_err(BrokerStartupError::UnprovisionedEngine)?,
         enabled_extensions,
         accept_language,
     );
     let context_registry_routes = ContextRegistryRoutes::new(Arc::new(BrokerContextRegistryStateResolver::new(Arc::clone(&tenants))));
-    let registration_routes = RegistrationRoutes::new(Arc::new(BrokerRegistrationStateResolver::new(Arc::clone(&tenants))));
-    let subscription_routes = SubscriptionRoutes::new(Arc::new(BrokerSubscriptionStateResolver::new(Arc::clone(&tenants))));
     let entity_map_routes = EntityMapRoutes::new(Arc::new(BrokerEntityMapStateResolver::new(Arc::clone(&tenants))), enabled_extensions);
     let snapshot_routes = SnapshotRoutes::new(Arc::new(BrokerSnapshotStateResolver::new(Arc::clone(&tenants))));
     let telemetry_routes = telemetry.map(TelemetryRoutes::new).transpose()?;
     let tenant_administration = tenant_administration(&tenants);
     let tenant_management = tenant_management_mode(enabled_extensions);
     let routes = ApiRoutes::builder()
-        .entity(entity_routes)
-        .temporal(temporal_routes)
+        .entity(creating.entity)
+        .temporal(creating.temporal)
         .context_registry(context_registry_routes)
-        .registration(registration_routes)
-        .subscription(subscription_routes)
+        .registration(creating.registration)
+        .subscription(creating.subscription)
         .entity_map(entity_map_routes)
         .snapshot(snapshot_routes)
         .source_identity(source_identity_routes(source_identity, started_at, enabled_extensions, &tenants)?)

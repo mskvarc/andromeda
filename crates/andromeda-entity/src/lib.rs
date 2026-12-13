@@ -170,20 +170,13 @@ use crate::{
     batch::execution::BatchExecutionConfig,
     change_notifier::ChangeNotifier,
     id_lock::{IdLockMap, acquire_id_locks_in},
-    port::{
-        attribute_history::AttributeDatasetHistory,
-        blocking_executor::BlockingExecutor,
-        deletion_outline::DeletionOutlineReader,
-        reader::EntityReader,
-        service_ports::EntityServicePorts,
-    },
+    port::{attribute_history::AttributeDatasetHistory, deletion_outline::DeletionOutlineReader, reader::EntityReader, service_ports::EntityServicePorts},
     side_effect::{AsyncPreference, SideEffectPlacement, resolve_side_effect_placement},
+    write_admission::EntityWriteAdmission,
 };
 use andromeda_context_commit::committer::ContextCommitter;
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_representation::payload_budget::EntityPayloadBudget;
 use andromeda_retry::retry_delay::RetryDelay;
 use andromeda_subscription::cache::SubscriptionCache;
 use async_lock::MutexGuardArc;
@@ -201,22 +194,20 @@ pub struct NotificationWriteConfig {
 pub struct EntityService {
     /// Reads entity states and the snapshots optimistic writes compare against.
     reader: Arc<dyn EntityReader>,
-    /// Runs CPU-bound preparation off the async workers.
-    blocking_executor: Arc<dyn BlockingExecutor>,
     /// Waits between attempts of a write lost to a concurrent writer.
     retry_delay: Arc<dyn RetryDelay>,
     /// Dataset identifiers an attribute has history for, read by attribute deletion.
     attribute_history: Arc<dyn AttributeDatasetHistory>,
     /// Commits each mutation and its history rows atomically.
     writes: Arc<dyn ContextCommitter>,
-    /// Expands and compacts request terms against the request context.
-    engine: JsonLdEngine,
+    /// The clause 5.5.4 screening every write payload passes, whose engine
+    /// also expands the request terms of the other operations and whose
+    /// budget also bounds the entity a write stores.
+    write_admission: EntityWriteAdmission,
     /// Matches changes against subscriptions; shared with every policy that changes current state.
     notifier: Arc<ChangeNotifier>,
     /// Chunking and concurrency limits of batch operations, clamped to usable values.
     batch_execution: BatchExecutionConfig,
-    /// The limits a written entity is admitted under.
-    payload_budget: EntityPayloadBudget,
     /// Reads what a deletion needs short of the payload it removes.
     deletion_outline: Arc<dyn DeletionOutlineReader>,
     /// Per-entity mutexes serialising concurrent writers before they take a pool connection.
@@ -224,21 +215,20 @@ pub struct EntityService {
 }
 
 impl EntityService {
-    /// Construct entity policy over caller-owned ports and runtime bindings.
+    /// Construct entity policy over caller-owned ports and runtime bindings,
+    /// screening every write payload with `write_admission`.
     ///
     /// `notifier` is shared with every other policy that changes current
     /// state, so a change is notified the same way whichever API made it.
     #[must_use]
     pub fn new(
         ports: EntityServicePorts,
-        engine: JsonLdEngine,
+        write_admission: EntityWriteAdmission,
         notifier: Arc<ChangeNotifier>,
         batch_config: BatchExecutionConfig,
-        payload_budget: EntityPayloadBudget,
     ) -> EntityService {
         let EntityServicePorts {
             reader,
-            blocking_executor,
             retry_delay,
             attribute_history,
             writes,
@@ -249,17 +239,22 @@ impl EntityService {
 
         EntityService {
             reader,
-            blocking_executor,
             retry_delay,
             attribute_history,
             writes,
-            engine,
+            write_admission,
             notifier,
             batch_execution,
-            payload_budget,
             deletion_outline,
             id_locks,
         }
+    }
+
+    /// The clause 5.5.4 screening every write payload of this service passes
+    /// before the operation forwards or stores any of it.
+    #[must_use]
+    pub const fn write_admission(&self) -> &EntityWriteAdmission {
+        &self.write_admission
     }
 
     /// Acquire owned locks for every distinct identifier in sorted order.

@@ -106,6 +106,8 @@ pub mod status;
 pub mod store;
 /// A stored Subscription paired with its surrogate key.
 pub mod stored_subscription;
+/// The validation a subscription create runs before it reads or writes anything.
+pub mod subscription_admission;
 /// The `@context` a subscription is created or updated under.
 pub mod subscription_context;
 /// The invariants subscription policy relies on.

@@ -13,6 +13,7 @@ use crate::{
     remote_linked::RemoteTemporalLinkedSource,
     service::TemporalService,
     service_limits::TemporalServiceLimits,
+    temporal_write_admission::TemporalWriteAdmission,
 };
 use andromeda_configuration::schema::{request_limits::RequestLimitsConfig, temporal::query::DEFAULT_MAX_AGGREGATION_INSTANCES};
 use andromeda_context_commit::committer::ContextCommitter;
@@ -294,7 +295,6 @@ pub(crate) fn limits() -> TemporalServiceLimits {
         },
         delete_by_query_max_matches: 100,
         aggregation_grouping_max_groups: 100,
-        payload_budget: payload_budget(&RequestLimitsConfig::default()),
         near_band: NearDistanceBand::Refused,
         language_targeting: LanguageTargeting::Specification,
         filter_complexity: filter_complexity_limits(&RequestLimitsConfig::default()),
@@ -348,7 +348,10 @@ pub(crate) fn service_over_entities<E: EntityReader + ContextCommitter>(entities
             writes: entities as Arc<dyn ContextCommitter>,
             retry_delay: broker as Arc<dyn RetryDelay>,
         },
-        JsonLdEngine::builder().allow_remote(false).build().expect("build engine"),
+        TemporalWriteAdmission::new(
+            JsonLdEngine::builder().allow_remote(false).build().expect("build engine"),
+            payload_budget(&RequestLimitsConfig::default()),
+        ),
         Arc::new(ChangeNotifier::new(None, SubscriptionMatching::Absent)),
         limits(),
         None,
@@ -373,7 +376,10 @@ fn service_over_reader(
             writes: Arc::clone(&broker) as Arc<dyn ContextCommitter>,
             retry_delay: broker as Arc<dyn RetryDelay>,
         },
-        JsonLdEngine::builder().allow_remote(false).build().expect("build engine"),
+        TemporalWriteAdmission::new(
+            JsonLdEngine::builder().allow_remote(false).build().expect("build engine"),
+            payload_budget(&RequestLimitsConfig::default()),
+        ),
         Arc::new(ChangeNotifier::new(None, SubscriptionMatching::Absent)),
         limits,
         remote,

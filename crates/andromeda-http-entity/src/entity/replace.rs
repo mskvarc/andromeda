@@ -60,7 +60,7 @@ pub(crate) async fn update(
     // Clause 5.6.18.4 runs the clause 5.5.4 validation before the forwarding
     // phase, so a payload this broker refuses reaches no context source and a
     // replacement left with nothing local is still validated.
-    let admitted = admit_written_entity::<ReplaceEntity>(service, &patch, &context, WrittenFamilies::Final)
+    let admitted = admit_written_entity::<ReplaceEntity>(service.write_admission(), &patch, &context, WrittenFamilies::Final)
         .await
         .with_entity_instance(&uri)?;
 

@@ -100,7 +100,7 @@ where
     /// the store does not hold.
     async fn presented(&self, subscription: Subscription, names: &NameCompaction) -> Result<SubscriptionPresentation, SubscriptionError> {
         let mut presented = compact_for_response(subscription, names).await?;
-        self.variant.present(&mut presented.subscription);
+        self.admission.variant.present(&mut presented.subscription);
         Ok(presented)
     }
 
@@ -113,6 +113,6 @@ where
     /// available with `LdContextNotAvailable` rather than with names spelled
     /// in no context.
     async fn name_compaction(&self, context: &ContextSpec) -> Result<NameCompaction, SubscriptionError> {
-        Ok(NameCompaction::new(self.engine.compactor(context).processed_context().await?))
+        Ok(NameCompaction::new(self.admission.engine.compactor(context).processed_context().await?))
     }
 }

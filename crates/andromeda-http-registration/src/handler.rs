@@ -2,7 +2,7 @@
 
 use crate::{
     error::{RegistrationCountError, RegistrationResultExt, internal_problem},
-    state::{RegistrationTenantState, RegistrationTenantStateOrCreate},
+    state::RegistrationTenantState,
 };
 use andromeda_failure_classification::internal_failure_summary::InternalFailureSummary;
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
@@ -16,9 +16,8 @@ use andromeda_http_extraction::{
     prefer::PreferHeader,
     protocol::NgsiLdProtocolHeaders,
     query::ValidatedQuery,
-    resource_location::{ResourceCollection, ResourceLocator},
     response_context_request::ResponseContextRequest,
-    tenant_state::{ExistingTenantState, ProvisionableTenantState},
+    tenant_state::ExistingTenantState,
     typed_path::TypedPath,
 };
 use andromeda_http_headers::via::Via;
@@ -47,25 +46,6 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-
-/// Create Context Source Registration (clause 5.9.2): answers 201 with the
-/// new registration's `Location`, creating the tenant when it does not exist.
-pub(crate) async fn create(
-    // Clause 6.3.20: the operation defines no parameter, so any is an
-    // `InvalidRequest`; it is read first, before the tenant is resolved.
-    ValidatedQuery(EmptyParams {}): ValidatedQuery<EmptyParams>,
-    ProvisionableTenantState(state): RegistrationTenantStateOrCreate,
-    OriginalUri(uri): OriginalUri,
-    locator: ResourceLocator,
-    JsonLd { body, context }: JsonLd<RegistrationBody>,
-) -> Result<Response, ProblemResponse> {
-    let context = admit_user_context(state.registrations.engine(), context)
-        .await
-        .with_registration_instance(&uri)?;
-    let body = body.admitted(&context).await?;
-    let identifier = state.registrations.create(body, &context).await.with_registration_instance(&uri)?;
-    Ok(locator.locate(StatusCode::CREATED.into_response(), ResourceCollection::ContextSourceRegistrations, &identifier))
-}
 
 /// Retrieve Context Source Registration (clause 5.10.1), rendered with the
 /// request's `options`.

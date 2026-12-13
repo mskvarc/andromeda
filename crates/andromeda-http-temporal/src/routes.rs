@@ -2,7 +2,12 @@
 
 use crate::{extension_gate::TemporalExtensionGate, operation_query, state::TemporalRouteServices, temporal};
 use andromeda_extensions::enabled::EnabledExtensions;
-use andromeda_http_extraction::{accept_language::AcceptLanguageReading, ngsi_ld_path, scoped_response::SnapshotEcho, tenant_state::TenantServicesResolver};
+use andromeda_http_extraction::{
+    accept_language::AcceptLanguageReading,
+    creating_tenant::CreatingTenantServicesResolver,
+    ngsi_ld_path,
+    scoped_response::SnapshotEcho,
+};
 use andromeda_http_middleware::exchange_hook::ExchangeHookLayer;
 use axum::{
     Extension,
@@ -28,7 +33,7 @@ impl TemporalRoutes {
     /// route is absent and the method answers `405`, exactly as a conformant
     /// broker that never implemented it does.
     pub fn new(
-        resolver: Arc<dyn TenantServicesResolver<TemporalRouteServices>>,
+        resolver: Arc<dyn CreatingTenantServicesResolver<TemporalRouteServices>>,
         enabled: EnabledExtensions,
         accept_language: AcceptLanguageReading,
     ) -> TemporalRoutes {
@@ -88,7 +93,12 @@ impl TemporalRoutes {
 mod tests {
     use crate::{routes::TemporalRoutes, state::TemporalRouteServices};
     use andromeda_extensions::enabled::EnabledExtensions;
-    use andromeda_http_extraction::{accept_language::AcceptLanguageReading, tenant_state::TenantServicesResolver};
+    use andromeda_http_extraction::{
+        accept_language::AcceptLanguageReading,
+        creating_tenant::CreatingTenantServicesResolver,
+        tenant_state::TenantServicesResolver,
+    };
+    use andromeda_temporal::temporal_write_admission::TemporalWriteAdmission;
     use andromeda_tenancy::{creation_policy::TenantCreationPolicy, error::TenancyError, tenant_ref::TenantRef};
     use axum::{
         body::Body,
@@ -99,7 +109,14 @@ mod tests {
     use std::{error::Error, sync::Arc};
     use tower::ServiceExt;
 
+    /// A resolver refusing every tenant, so no request reaches an admission.
     struct RejectingResolver;
+
+    impl RejectingResolver {
+        fn new() -> Arc<RejectingResolver> {
+            Arc::new(RejectingResolver)
+        }
+    }
 
     impl TenantServicesResolver<TemporalRouteServices> for RejectingResolver {
         fn resolve<'a>(
@@ -108,6 +125,16 @@ mod tests {
             _creation_policy: TenantCreationPolicy,
         ) -> BoxFuture<'a, Result<Arc<TemporalRouteServices>, TenancyError>> {
             Box::pin(async { Err(TenancyError::MultiTenancyDisabled) })
+        }
+    }
+
+    impl CreatingTenantServicesResolver<TemporalRouteServices> for RejectingResolver {
+        fn resolve_registered<'a>(&'a self, _tenant: &'a TenantRef) -> BoxFuture<'a, Result<Option<Arc<TemporalRouteServices>>, TenancyError>> {
+            Box::pin(async { Err(TenancyError::MultiTenancyDisabled) })
+        }
+
+        fn unprovisioned_admission(&self) -> &TemporalWriteAdmission {
+            panic!("a resolver refusing every tenant judges no request")
         }
     }
 
@@ -121,7 +148,7 @@ mod tests {
 
     #[tokio::test]
     async fn complete_temporal_route_inventory_is_owned_by_this_fragment() -> Result<(), Box<dyn Error>> {
-        let routes = TemporalRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
+        let routes = TemporalRoutes::new(RejectingResolver::new(), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
             (Method::POST, "/ngsi-ld/v1/temporal/entities"),
             (Method::GET, "/ngsi-ld/v1/temporal/entities"),
@@ -148,7 +175,7 @@ mod tests {
 
     #[tokio::test]
     async fn methods_outside_the_inventory_are_rejected() -> Result<(), Box<dyn Error>> {
-        let routes = TemporalRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
+        let routes = TemporalRoutes::new(RejectingResolver::new(), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         for (method, path) in [
             (Method::PUT, "/ngsi-ld/v1/temporal/entities"),
             (Method::POST, "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Entity:1"),
@@ -165,7 +192,7 @@ mod tests {
     /// it answers.
     #[tokio::test]
     async fn delete_by_query_is_absent_when_the_extension_is_off() -> Result<(), Box<dyn Error>> {
-        let routes = TemporalRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
+        let routes = TemporalRoutes::new(RejectingResolver::new(), EnabledExtensions::none(), AcceptLanguageReading::Ignored).into_router();
         let response = routes.oneshot(request(Method::DELETE, "/ngsi-ld/v1/temporal/entities")?).await?;
         pretty_assertions::assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
         Ok(())
@@ -175,7 +202,7 @@ mod tests {
     /// the handler rather than answering `404`/`405`.
     #[tokio::test]
     async fn delete_by_query_is_routed_when_the_extension_is_on() -> Result<(), Box<dyn Error>> {
-        let routes = TemporalRoutes::new(Arc::new(RejectingResolver), EnabledExtensions::all(), AcceptLanguageReading::Honoured).into_router();
+        let routes = TemporalRoutes::new(RejectingResolver::new(), EnabledExtensions::all(), AcceptLanguageReading::Honoured).into_router();
         let response = routes
             .oneshot(request(Method::DELETE, "/ngsi-ld/v1/temporal/entities?type=Vehicle&drop=speed")?)
             .await?;

@@ -3,6 +3,8 @@
 pub mod lease;
 
 mod admission;
+mod admission_mode;
+mod admitted_database;
 mod cached_runtime;
 mod catch_up_rest;
 mod eviction;
@@ -13,6 +15,7 @@ mod overdue_report;
 mod pass_cutoffs;
 mod process_epoch;
 mod provisional_sweep;
+mod registered_resolution;
 mod resident_view;
 mod shed_report;
 pub mod slot_ticket;

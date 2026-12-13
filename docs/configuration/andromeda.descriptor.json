@@ -2586,7 +2586,7 @@
     },
     {
       "path": "tenancy.provisional_tenant_lifetime",
-      "description": "How long a new tenant whose database still holds nothing is kept before its database is dropped. A creating operation that names a tenant for the first time prepares its database before it runs, and the tenant is answered as nonexistent until that database holds information; a refused operation leaves such a tenant behind.",
+      "description": "How long a new tenant whose database still holds nothing is kept before its database is dropped. A creating operation that names a tenant for the first time is judged before the tenant's database is created, so one refused for a query parameter, its @context, a body that does not decode or any rule the operation checks before it reads or writes the tenant's data creates no database and no registry row. An admitted one creates the database before it runs, and the tenant is answered as nonexistent until that database holds information. An operation that fails after that, because the database could not be created or migrated, the request ran out of time or the store failed during the write, leaves such a tenant behind.",
       "stability": "stable",
       "apply": "restart",
       "replica_consistent": false,

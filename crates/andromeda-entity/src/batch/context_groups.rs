@@ -10,13 +10,12 @@
 //! differ never reads one entity's terms through another's definitions.
 
 use crate::{
-    EntityService,
     batch::{
         BatchMember,
         prepare::{PendingEntity, PreparationOutcome},
     },
     error::EntityError,
-    write_admission::BatchWrite,
+    write_admission::{BatchWrite, EntityWriteAdmission},
 };
 use andromeda_jsonld::batch_contexts::{BatchContext, ContextGroups};
 use andromeda_ngsi_ld_entity::document::EntityDocument;
@@ -43,7 +42,7 @@ pub(super) struct PreparedBatch<M> {
     pub errors: Vec<(Identifier, EntityError)>,
 }
 
-impl EntityService {
+impl EntityWriteAdmission {
     /// Prepare every group under its own context for the batch operation
     /// `write`, answering one slot per position below `slot_count`.
     ///

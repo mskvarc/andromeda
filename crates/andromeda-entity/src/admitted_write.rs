@@ -29,7 +29,7 @@ use std::marker::PhantomData;
 /// An entity-shaped document admitted for the write `W`, expanded as that
 /// write stores it.
 ///
-/// Only [`EntityService::admit_entity_write`](crate::EntityService::admit_entity_write)
+/// Only [`EntityWriteAdmission::admit_entity_write`](crate::write_admission::EntityWriteAdmission::admit_entity_write)
 /// constructs one, so holding one proves the payload passed clause 5.5.4.
 #[derive(Debug)]
 pub struct AdmittedEntity<W> {

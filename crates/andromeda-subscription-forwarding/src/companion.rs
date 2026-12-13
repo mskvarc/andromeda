@@ -113,11 +113,16 @@ impl SubscriptionForwardingService {
         encountered_sources: &[ContextSourcePseudonym],
     ) -> Result<Identifier, SubscriptionForwardingError> {
         let request = companion_creation(subscription, &self.receiver, mint_subscription_id()?)?;
+        let admitted = self
+            .csource_subscriptions
+            .admission()
+            .admit(request, SubscriptionContext::CoreOnly.spec())
+            .await?;
         // The companion is a local resource; its own creation passes through no
         // context source, so it carries no `Via` chain of its own.
         let companion = self
             .csource_subscriptions
-            .create(&self.live_target, request, SubscriptionContext::CoreOnly, &[])
+            .create(&self.live_target, admitted, SubscriptionContext::CoreOnly, &[])
             .await?;
         self.place_initial_copies(subscription, &companion, encountered_sources).await?;
         self.mappings.link_companion(&subscription.id, &companion).await?;

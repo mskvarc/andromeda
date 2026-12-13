@@ -28,38 +28,45 @@ use crate::{
     },
     written_payload_admission::admit_written_entity,
 };
-use andromeda_entity::write_kind::CreateEntity;
+use andromeda_entity::{admitted_write::AdmittedEntity, write_admission::EntityWriteAdmission, write_kind::CreateEntity};
 use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest};
 use andromeda_http_extraction::{
-    context_target,
+    context_target::ExistingTargetedTenantState,
     resource_location::{ResourceCollection, ResourceLocator},
+    submitted_body::SubmittedBody,
 };
-use andromeda_jsonld::user_context_admission::admit_user_context;
+use andromeda_jsonld::user_context_admission::{AdmittedContext, SubmittedContext, admit_user_context};
 use andromeda_ngsi_ld_entity::admission::written_families::WrittenFamilies;
 use andromeda_ngsi_ld_query::type_selection::TypeSelection;
 use axum::http::{HeaderMap, Method};
 
-/// Create Entity (clause 5.6.1): 201 with the entity's `Location` when every
-/// part succeeded, 207 with the clause 5.2.16 result when only some did. A
-/// tenant that does not exist is created.
-pub(crate) async fn create(
-    context_target::ProvisionableTargetedTenantState {
-        services: state,
-        target,
-        snapshot: _,
-    }: EntityTenantStateOrCreate,
-    OriginalUri(uri): OriginalUri,
-    ValidatedQuery(params): ValidatedQuery<LocalOnlyParams>,
-    IncomingVia(incoming_via): IncomingVia,
-    headers: HeaderMap,
-    locator: ResourceLocator,
-    JsonLd { body, context }: JsonLd<Entity>,
-) -> Result<Response, ProblemResponse> {
+/// A Create Entity the clause 5.5.4 screening admitted.
+struct AdmittedCreate {
+    /// The user `@context` the request was admitted under.
+    context: AdmittedContext,
+    /// The entity as the client wrote it.
+    entity: Entity,
+    /// The entity as the write stores it.
+    admitted: AdmittedEntity<CreateEntity>,
+}
+
+/// Run every validation Create Entity runs before it reads or writes the
+/// store, with `admission`: the user `@context`, the body read under it, and
+/// the clause 5.5.4 screening of the entity.
+///
+/// # Errors
+///
+/// Returns the refusal of the context, of the body, or of the entity.
+async fn admitted_create(
+    admission: &EntityWriteAdmission,
+    body: SubmittedBody<Entity>,
+    context: SubmittedContext,
+    uri: &HttpUri,
+) -> Result<AdmittedCreate, ProblemResponse> {
     // Clause 5.5.4 judges the payload "according to the @context", so the
     // context is admitted before anything is read under it (clause 5.5.7).
-    let context = admit_user_context(state.entity_query.engine(), context).await.with_entity_instance(&uri)?;
+    let context = admit_user_context(admission.engine(), context).await.with_entity_instance(uri)?;
     let entity = body.admitted(&context).await?;
-    let service = &state.entities;
     // Clause 5.6.1.4 opens with the clause 5.5.4 validation and forwards only
     // afterwards, so the whole screening runs here: a representation this
     // broker refuses reaches no context source, and a create whose attributes
@@ -68,9 +75,33 @@ pub(crate) async fn create(
     // payload: after expansion a seal forged outside `ngsildproof` is
     // indistinguishable from a sub-attribute (clauses 4.5.2.2, 4.5.3.2 and
     // 4.5.3.3).
-    let admitted = admit_written_entity::<CreateEntity>(service, &entity, &context, WrittenFamilies::Final)
+    let admitted = admit_written_entity::<CreateEntity>(admission, &entity, &context, WrittenFamilies::Final)
         .await
-        .with_entity_instance(&uri)?;
+        .with_entity_instance(uri)?;
+    Ok(AdmittedCreate { context, entity, admitted })
+}
+
+/// Create Entity (clause 5.6.1): 201 with the entity's `Location` when every
+/// part succeeded, 207 with the clause 5.2.16 result when only some did. A
+/// tenant that does not exist is created, once the request is admitted.
+pub(crate) async fn create(
+    tenant: EntityTenantStateOrCreate,
+    OriginalUri(uri): OriginalUri,
+    ValidatedQuery(params): ValidatedQuery<LocalOnlyParams>,
+    IncomingVia(incoming_via): IncomingVia,
+    headers: HeaderMap,
+    locator: ResourceLocator,
+    JsonLd { body, context }: JsonLd<Entity>,
+) -> Result<Response, ProblemResponse> {
+    let ExistingTargetedTenantState {
+        services: state,
+        target,
+        snapshot: _,
+    } = tenant
+        .admitted(async |admission| admitted_create(admission, body.clone(), context.clone(), &uri).await.map(drop))
+        .await?;
+    let service = &state.entities;
+    let AdmittedCreate { context, entity, admitted } = admitted_create(service.write_admission(), body, context, &uri).await?;
     let is_local = params.local.unwrap_or(false);
 
     if is_local {

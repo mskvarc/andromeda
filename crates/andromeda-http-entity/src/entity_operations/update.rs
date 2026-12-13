@@ -60,7 +60,7 @@ pub(crate) async fn batch_update(
         mut admitted,
         context: _,
         refused: mut entity_errors,
-    } = admitted_batch_entities(service, state.entity_query.engine(), BatchUpdate, &batch_body, &uri).await?;
+    } = admitted_batch_entities(service.write_admission(), BatchUpdate, &batch_body, &uri).await?;
 
     let requested = params.overwrite_policy().with_entity_instance(&uri)?;
     let overwrite = match requested {

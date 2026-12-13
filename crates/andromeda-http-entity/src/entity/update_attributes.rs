@@ -85,7 +85,7 @@ pub(crate) async fn update_attrs(
     // phase, so a fragment this broker refuses reaches no context source and an
     // update left with nothing local is still validated. The registrations the
     // plan sends the fragment to read the document the admission expanded.
-    let admitted = admit_written_entity::<UpdateAttributes>(service, &fragment, &context, WrittenFamilies::Final)
+    let admitted = admit_written_entity::<UpdateAttributes>(service.write_admission(), &fragment, &context, WrittenFamilies::Final)
         .await
         .with_entity_instance(&uri)?;
     let sent_to_registrations = plan.reads_payload();

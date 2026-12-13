@@ -12,11 +12,11 @@
 //! declaring a JSON-LD Scoped Context that could modify Core terms during the
 //! compaction (clause 5.5.7), is `BadRequestData`.
 
-use crate::{RegistrationService, error::RegistrationError};
+use crate::{error::RegistrationError, registration_admission::RegistrationAdmission};
 use andromeda_jsonld::context_validation::admit_context_reference;
 use andromeda_ngsi_ld_model::context_source_info::ContextSourceInfo;
 
-impl RegistrationService {
+impl RegistrationAdmission {
     /// Admit the user `@context` the `jsonldContext` key of the registration's
     /// `contextSourceInfo` names, if it names one.
     ///
@@ -155,11 +155,18 @@ mod tests {
         failure
     }
 
+    /// Create the registration `body` through `service`, admitted first as a
+    /// request handler admits it.
+    async fn create(service: &RegistrationService, body: RegistrationBody) -> Result<Identifier, RegistrationError> {
+        let context = core_context(service).await;
+        let admitted = service.admission().admit(body, &context).await?;
+        service.create(admitted).await
+    }
+
     #[tokio::test]
     async fn a_registration_forwarding_under_a_context_that_loads_and_processes_is_created() {
         let service = service(&Arc::new(FixedStore::new(Vec::new())), serving_engine());
-        let context = core_context(&service).await;
-        service.create(registration_body(VALID), &context).await.expect("the registration is created");
+        create(&service, registration_body(VALID)).await.expect("the registration is created");
     }
 
     /// Clause 5.5.6: a remote context that cannot be retrieved is
@@ -167,11 +174,7 @@ mod tests {
     #[tokio::test]
     async fn a_registration_forwarding_under_an_unreachable_context_is_refused_as_unavailable() {
         let service = service(&Arc::new(FixedStore::new(Vec::new())), offline_engine());
-        let context = core_context(&service).await;
-        let error = service
-            .create(registration_body(ABSENT), &context)
-            .await
-            .expect_err("the context cannot be retrieved");
+        let error = create(&service, registration_body(ABSENT)).await.expect_err("the context cannot be retrieved");
         let failure = json_ld_failure(error);
         assert!(failure.is_context_not_available(), "{failure}");
     }
@@ -181,8 +184,7 @@ mod tests {
     #[tokio::test]
     async fn a_registration_forwarding_under_an_invalid_context_is_refused_as_invalid() {
         let service = service(&Arc::new(FixedStore::new(Vec::new())), serving_engine());
-        let context = core_context(&service).await;
-        let error = service.create(registration_body(INVALID), &context).await.expect_err("the context is invalid");
+        let error = create(&service, registration_body(INVALID)).await.expect_err("the context is invalid");
         let failure = json_ld_failure(error);
         assert!(!failure.is_context_not_available(), "{failure}");
     }
@@ -206,8 +208,7 @@ mod tests {
     #[tokio::test]
     async fn a_registration_forwarding_under_a_scoped_context_is_refused() {
         let service = service(&Arc::new(FixedStore::new(Vec::new())), serving_engine());
-        let context = core_context(&service).await;
-        let error = service.create(registration_body(SCOPED), &context).await.expect_err("clause 5.5.7 refuses it");
+        let error = create(&service, registration_body(SCOPED)).await.expect_err("clause 5.5.7 refuses it");
         let failure = json_ld_failure(error);
         assert!(
             matches!(&failure, JsonLdError::ScopedUserContext { term } if term.as_str() == "speed"),

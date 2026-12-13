@@ -96,7 +96,7 @@ impl<'s> TemporalLinkedSource<'s> {
     async fn read_locally(&self, candidates: &[LinkedCandidate]) -> Result<LevelRead<TemporalBody>, TemporalError> {
         let ids: Vec<Identifier> = candidates.iter().map(|candidate| candidate.id.clone()).collect();
         let catalogued = self.service.reader.entity_types(&self.scope, &ids).await?;
-        let compactor = self.service.engine.compactor(self.context);
+        let compactor = self.service.engine().compactor(self.context);
         let compactor = EntityCompactor::new(&compactor);
         let mut nodes = IndexMap::with_capacity(candidates.len());
         let mut edges = Vec::new();
@@ -142,7 +142,7 @@ impl<'s> TemporalLinkedSource<'s> {
                 for failure in &failures {
                     tracing::warn!("Linked entity {} was not fully resolved: {} ({})", failure.id, failure.detail, failure.kind);
                 }
-                let compactor = self.service.engine.compactor(self.context);
+                let compactor = self.service.engine().compactor(self.context);
                 let compactor = EntityCompactor::new(&compactor);
                 let mut nodes = Vec::with_capacity(entities.len());
                 let mut edges = Vec::new();

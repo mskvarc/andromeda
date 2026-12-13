@@ -69,9 +69,9 @@ use crate::{
     error::EntityHttpClassify,
 };
 use andromeda_entity::{
-    EntityService,
     admitted_write::{AdmittedAttribute, AdmittedEntity, WritePayload},
     error::EntityError,
+    write_admission::EntityWriteAdmission,
     write_kind::{AttributeWriteKind, EntityWriteKind},
 };
 use andromeda_failure_classification::classified_report::ClassifiedReport;
@@ -153,13 +153,13 @@ impl<M: WrittenMember + Sync> WrittenEntityPayload for EntityPatch<M> {
 /// Returns the first key or null clause 4.6.4 refuses, and the first placement
 /// clause 5.5.4 refuses for `W`.
 pub(crate) async fn admit_written_entity<W: EntityWriteKind>(
-    service: &EntityService,
+    admission: &EntityWriteAdmission,
     payload: &impl WrittenEntityPayload<Member = W::Member>,
     context: &AdmittedContext,
     families: WrittenFamilies,
 ) -> Result<AdmittedEntity<W>, WrittenPayloadRefusal> {
     payload.screen(context.terms().key_terms())?;
-    Ok(service.admit_entity_write(payload, context, families).await?)
+    Ok(admission.admit_entity_write(payload, context, families).await?)
 }
 
 /// Screen the bare Attribute Fragment of clauses 5.6.4 and 5.6.19 written to
@@ -169,13 +169,13 @@ pub(crate) async fn admit_written_entity<W: EntityWriteKind>(
 ///
 /// Returns the first refusal on the same terms as [`admit_written_entity`].
 pub(crate) async fn admit_written_attribute<'a, W: AttributeWriteKind>(
-    service: &EntityService,
+    admission: &EntityWriteAdmission,
     attribute: &'a AttributeName,
     payload: &W::Member,
     context: &AdmittedContext,
 ) -> Result<AdmittedAttribute<'a, W>, WrittenPayloadRefusal> {
     screen_compact_attribute(attribute.as_str(), payload, context.terms().key_terms())?;
-    Ok(service.admit_attribute_write::<W>(attribute, payload, context).await?)
+    Ok(admission.admit_attribute_write::<W>(attribute, payload, context).await?)
 }
 
 #[cfg(test)]

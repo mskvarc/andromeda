@@ -4,9 +4,13 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity_map::service::EntityMapService;
 use andromeda_federation::FederationService;
 use andromeda_http_context_registry::tenant_context_hosting::TenantContextHosting;
-use andromeda_http_extraction::context_target::{ContextTargetProvider, ExistingTargetedTenantState, ProvisionableTargetedTenantState, SnapshotTargetResolver};
+use andromeda_http_extraction::{
+    context_target::{ContextTargetProvider, ExistingTargetedTenantState, SnapshotTargetResolver},
+    creating_targeted_tenant::CreatingTargetedTenantState,
+    creating_tenant::CreationAdmission,
+};
 use andromeda_posted_query::service::PostedQueryService;
-use andromeda_temporal::service::TemporalService;
+use andromeda_temporal::{service::TemporalService, temporal_write_admission::TemporalWriteAdmission};
 use andromeda_tenancy::runtime::lease::RuntimeLease;
 use std::sync::Arc;
 use typed_builder::TypedBuilder;
@@ -38,8 +42,16 @@ pub struct TemporalRouteServices {
 /// Existing-tenant extractor specialized to focused temporal capabilities.
 pub(crate) type TemporalTenantState = ExistingTargetedTenantState<Arc<TemporalRouteServices>>;
 
-/// Provisionable-tenant extractor specialized to focused temporal capabilities.
-pub(crate) type TemporalTenantStateOrCreate = ProvisionableTargetedTenantState<Arc<TemporalRouteServices>>;
+/// Creating-tenant extractor specialized to focused temporal capabilities.
+pub(crate) type TemporalTenantStateOrCreate = CreatingTargetedTenantState<TemporalRouteServices>;
+
+impl CreationAdmission for TemporalRouteServices {
+    type Admission = TemporalWriteAdmission;
+
+    fn admission(&self) -> &TemporalWriteAdmission {
+        self.temporal.write_admission()
+    }
+}
 
 impl ContextTargetProvider for TemporalRouteServices {
     fn live_target(&self) -> &ContextTarget {

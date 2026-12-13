@@ -3,16 +3,10 @@
 //! transaction pooler, so each stack runs it with its own broker.
 //!
 //! A burst of first writes saturates the admission of the tenants it creates, so the broker answers 503 naming a
-//! delay in `Retry-After` until each tenant is built; a first write is sent again until the delivery deadline, and
-//! only the answer that is not a 503 is checked.
+//! delay in `Retry-After` until each tenant is built; a first write is sent again after that delay until the delivery
+//! deadline, and only the answer that is no such 503 is checked.
 
-use crate::{
-    broker::BrokerClient,
-    eventually::{POLL_INTERVAL, delivery_deadline},
-    identity_matcher::has_id,
-    load_outcome::LoadOutcome,
-    namespace::Namespace,
-};
+use crate::{broker::BrokerClient, identity_matcher::has_id, load_outcome::LoadOutcome, namespace::Namespace, paced_resend::resent_while_paced};
 use futures::future::join_all;
 use googletest::prelude::*;
 use http::StatusCode;
@@ -20,19 +14,11 @@ use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, Input, NgsiLdMediaType},
 };
-use std::time::Instant;
-use tokio::time::sleep;
 
-/// Sends `entity` as one Create Entity to `client`, again while the broker answers 503, until the delivery deadline.
+/// Sends `entity` as one Create Entity to `client`, again while the broker answers 503 naming a delay in
+/// `Retry-After`, until the delivery deadline.
 pub async fn create_until_admitted(client: &BrokerClient, entity: &Entity<Input>) -> LoadOutcome {
-    let deadline = Instant::now() + delivery_deadline();
-    loop {
-        let outcome = LoadOutcome::of(&client.with_responses().entities().create(entity).send().await);
-        if outcome.status() != Some(StatusCode::SERVICE_UNAVAILABLE) || Instant::now() >= deadline {
-            return outcome;
-        }
-        sleep(POLL_INTERVAL).await;
-    }
+    LoadOutcome::of(&resent_while_paced(async || client.with_responses().entities().create(entity).send().await).await)
 }
 
 /// Sends one Create Entity of the same Device into each of `tenants` Tenants named `<namespace>-<n>`, none of which

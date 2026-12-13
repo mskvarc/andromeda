@@ -62,8 +62,8 @@ impl TemporalService {
         attrs_admission: AttrsAdmission,
     ) -> Result<CompiledTemporalQuery, TemporalError> {
         let QueryReading { context, language_targeting } = reading;
-        let prepared_context = self.engine.prepare_term_context(context);
-        let expander = ContextualExpander::new(&self.engine, &prepared_context);
+        let prepared_context = self.engine().prepare_term_context(context);
+        let expander = ContextualExpander::new(self.engine(), &prepared_context);
         // Clause 5.2.33: a POST temporal query body's `entities[]` is a union of
         // selectors, compiled by the same helper the entity path uses so the two
         // cannot disagree on what a selection means.
@@ -142,8 +142,8 @@ impl TemporalService {
         context: &ContextSpec,
         admission: AttrsAdmission,
     ) -> Result<Vec<IriBuf>, TemporalError> {
-        let prepared_context = self.engine.prepare_term_context(context);
-        Ok(expand_attrs_admitted(names, admission, &ContextualExpander::new(&self.engine, &prepared_context)).await?)
+        let prepared_context = self.engine().prepare_term_context(context);
+        Ok(expand_attrs_admitted(names, admission, &ContextualExpander::new(self.engine(), &prepared_context)).await?)
     }
 
     /// Expand the request's clause 4.21 `pick` / `omit` projection against one
@@ -156,8 +156,8 @@ impl TemporalService {
     /// formed, and [`TemporalError::JsonLd`] when a term cannot be expanded
     /// against `context`.
     pub async fn request_projection(&self, params: &TemporalQueryParameters, context: &ContextSpec) -> Result<ExpandedProjection, TemporalError> {
-        let prepared_context = self.engine.prepare_term_context(context);
-        compile_projection(params, &ContextualExpander::new(&self.engine, &prepared_context)).await
+        let prepared_context = self.engine().prepare_term_context(context);
+        compile_projection(params, &ContextualExpander::new(self.engine(), &prepared_context)).await
     }
 
     /// Compile the optional temporal geo selection through the prepared request context.
@@ -165,7 +165,7 @@ impl TemporalService {
     /// A reference geometry holding more positions than the broker resolves
     /// makes the query the `TooComplexQuery` of clause 5.5.6.
     async fn compile_geo_query(&self, params: &TemporalQueryParameters, context: &PreparedTermContext) -> Result<Option<CompiledGeoQuery>, TemporalError> {
-        Ok(geo_compile::compile_geo_query(params.geo.0.as_ref(), &ContextualExpander::new(&self.engine, context), self.geo_admission()).await?)
+        Ok(geo_compile::compile_geo_query(params.geo.0.as_ref(), &ContextualExpander::new(self.engine(), context), self.geo_admission()).await?)
     }
 }
 

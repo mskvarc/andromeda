@@ -5,6 +5,7 @@ use crate::{
     query_warning_reason::TemporalQueryWarningReason,
     remote_linked::RemoteTemporalLinkedSource,
     service_limits::TemporalServiceLimits,
+    temporal_write_admission::TemporalWriteAdmission,
 };
 use andromeda_context_commit::committer::ContextCommitter;
 use andromeda_entity::{change_notifier::ChangeNotifier, port::reader::EntityReader};
@@ -50,8 +51,10 @@ pub struct TemporalService {
     pub(crate) entity_reader: Arc<dyn EntityReader>,
     /// The wait between two attempts of a write a concurrent writer superseded.
     pub(crate) retry_delay: Arc<dyn RetryDelay>,
-    /// JSON-LD processor used by query compilation and representation compaction.
-    pub(crate) engine: JsonLdEngine,
+    /// The clause 5.5.4 screening a created or updated evolution passes, whose
+    /// budget also bounds every other temporal write, and whose JSON-LD
+    /// processor every temporal operation expands and compacts with.
+    pub(crate) write_admission: TemporalWriteAdmission,
     /// Raises the notifications a change a temporal write makes to current
     /// state owes, exactly as a Core write's (clause 5.8.6).
     pub(crate) notifier: Arc<ChangeNotifier>,
@@ -150,11 +153,12 @@ impl TemporalService {
     /// `remote_temporal_linked` is the clause 4.5.23.1 half of a join that this
     /// broker's own history cannot answer. `None` confines every join to local
     /// history. `linked_retrieval` says whether the temporal operations join at
-    /// all.
+    /// all. Every operation processes JSON-LD with the engine of
+    /// `write_admission`.
     #[must_use]
     pub fn new(
         ports: TemporalServicePorts,
-        engine: JsonLdEngine,
+        write_admission: TemporalWriteAdmission,
         notifier: Arc<ChangeNotifier>,
         limits: TemporalServiceLimits,
         remote_temporal_linked: Option<Arc<dyn RemoteTemporalLinkedSource>>,
@@ -175,7 +179,7 @@ impl TemporalService {
             writes,
             entity_reader,
             retry_delay,
-            engine,
+            write_admission,
             notifier,
             limits,
             remote_temporal_linked,
@@ -183,10 +187,18 @@ impl TemporalService {
         }
     }
 
-    /// Return a reference to the underlying JSON-LD engine.
+    /// The JSON-LD processor every temporal operation expands and compacts
+    /// with, the write admission's.
     #[must_use]
     pub const fn engine(&self) -> &JsonLdEngine {
-        &self.engine
+        self.write_admission.engine()
+    }
+
+    /// The clause 5.5.4 screening a created or updated evolution passes before
+    /// the operation reads or writes anything.
+    #[must_use]
+    pub const fn write_admission(&self) -> &TemporalWriteAdmission {
+        &self.write_admission
     }
 
     /// Whether the temporal operations retrieve Linked Entities.
@@ -200,7 +212,7 @@ impl TemporalService {
     /// distance band is served.
     #[must_use]
     pub const fn geo_admission(&self) -> GeoQueryAdmission {
-        GeoQueryAdmission::new(self.limits.payload_budget.geometry_census_limits(), self.limits.near_band)
+        GeoQueryAdmission::new(self.write_admission.payload_budget().geometry_census_limits(), self.limits.near_band)
     }
 
     /// What a temporal `q`'s target languages may be and how they select

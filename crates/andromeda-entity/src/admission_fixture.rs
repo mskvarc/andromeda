@@ -28,7 +28,7 @@ use sonic_rs::Value;
 /// failing the test when it is refused.
 pub(crate) async fn admitted_context(service: &EntityService, context: &ContextSpec) -> AdmittedContext {
     // clone: the admission consumes the spec, and the test keeps its own
-    admit_user_context(&service.engine, SubmittedContext::from(context.clone()))
+    admit_user_context(service.write_admission().engine(), SubmittedContext::from(context.clone()))
         .await
         .expect("the context is admitted")
 }
@@ -42,6 +42,7 @@ pub(crate) async fn admitted_entity<W: EntityWriteKind>(
 ) -> AdmittedEntity<W> {
     let context = admitted_context(service, context).await;
     service
+        .write_admission()
         .admit_entity_write(payload, &context, WrittenFamilies::Final)
         .await
         .expect("the payload is admitted")
@@ -66,6 +67,7 @@ pub(crate) async fn admitted_attribute<'a, W: AttributeWriteKind>(
     let written = payload.to_string();
     let member = W::Member::from_fragment_node(attribute.as_str(), JsonPiece::new(&written)).expect("the fragment decodes");
     service
+        .write_admission()
         .admit_attribute_write::<W>(attribute, &member, &context)
         .await
         .expect("the fragment is admitted")
@@ -78,7 +80,10 @@ pub(crate) async fn admitted_batch<W: BatchWriteKind>(
     entities: Vec<Entity<W::Member>>,
     context: &ContextSpec,
 ) -> AdmittedBatch<W> {
-    let (admitted, refused) = service.admit_batch_write(kind, submitted(service, entities, context).await).await;
+    let (admitted, refused) = service
+        .write_admission()
+        .admit_batch_write(kind, submitted(service, entities, context).await)
+        .await;
     assert!(refused.is_empty(), "every entity is admitted: {refused:?}");
     admitted
 }
@@ -87,7 +92,10 @@ pub(crate) async fn admitted_batch<W: BatchWriteKind>(
 /// every entity read against `context`, admitted once.
 pub(crate) async fn submitted<M>(service: &EntityService, entities: Vec<Entity<M>>, context: &ContextSpec) -> Vec<SubmittedEntity<M>> {
     let shared = BatchContext::shared(context.clone());
-    let admitted = shared.admit_for_request(&service.engine).await.expect("the context is admitted");
+    let admitted = shared
+        .admit_for_request(service.write_admission().engine())
+        .await
+        .expect("the context is admitted");
     entities
         .into_iter()
         .map(|entity| SubmittedEntity {

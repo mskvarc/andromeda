@@ -96,15 +96,15 @@ impl TemporalService {
         // Clause 5.6.14.4 raises ResourceNotFound for an unknown Entity,
         // Attribute or instance before the Fragment is read, so a Fragment
         // naming another Attribute is refused only once the target is known.
-        let expansion = EntityExpansion::prepare(&self.engine, context)
+        let expansion = EntityExpansion::prepare(self.engine(), context)
             .await?
-            .bounded_by(self.limits.payload_budget.json_values)
-            .holding_geometries_to(self.limits.payload_budget.geometry_positions);
+            .bounded_by(self.write_admission.payload_budget().json_values)
+            .holding_geometries_to(self.write_admission.payload_budget().geometry_positions);
         let (patch, _reified_scope) = fragment.into_fragment();
-        let document = expand_fragment(&expansion, &patch, self.limits.payload_budget.geometry_positions).await?;
+        let document = expand_fragment(&expansion, &patch, self.write_admission.payload_budget().geometry_positions).await?;
         let replacement = fragment_instance(document, &attr_iri)?;
-        admit_instance_document(self.limits.payload_budget, &attr_iri, &replacement)?;
-        admit_instance_nesting(self.limits.payload_budget.attribute_nesting, &attr_iri, &replacement)?;
+        admit_instance_document(self.write_admission.payload_budget(), &attr_iri, &replacement)?;
+        admit_instance_nesting(self.write_admission.payload_budget().attribute_nesting, &attr_iri, &replacement)?;
         admit_instance_unit_code(&attr_iri, &replacement)?;
         replacement.admit_geo_member(&attr_iri)?;
         replacement.admit_datatypes(&attr_iri)?;

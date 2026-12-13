@@ -31,9 +31,9 @@ impl EntityService {
     /// reads it as a prefixed name that breaks the clause 4.6.2 grammar after
     /// its colon, or its expansion is not an attribute name.
     pub async fn expand_attribute_name(&self, attr_name: &AttributeName, context: &ContextSpec) -> Result<AttributeName, EntityError> {
-        let prepared_context = self.engine.prepare_term_context(context);
-        path_attribute(prepared_context.expansion(&self.engine).await?, attr_name)?;
-        let attr_iri = self.engine.expand_term(attr_name.as_str(), &prepared_context).await?;
+        let prepared_context = self.write_admission.engine().prepare_term_context(context);
+        path_attribute(prepared_context.expansion(self.write_admission.engine()).await?, attr_name)?;
+        let attr_iri = self.write_admission.engine().expand_term(attr_name.as_str(), &prepared_context).await?;
         attribute_name_of(attr_iri.as_str())
     }
 

@@ -97,7 +97,7 @@ impl RegistrationService {
             .first()
             .map(|registration| registration.id.clone())
             .zip(scanned.last().map(|registration| registration.id.clone()));
-        let names = NameCompaction::new(self.engine.compactor(context).processed_context().await?);
+        let names = NameCompaction::new(self.engine().compactor(context).processed_context().await?);
         // clone: the compiled query keeps the expanded selector, so the serialisable form is taken from a copy.
         let type_selector = compiled
             .entity_type
@@ -128,8 +128,8 @@ impl RegistrationService {
         encountered_sources: &[ContextSourcePseudonym],
         context: &ContextSpec,
     ) -> Result<CompiledCsrQuery, RegistrationError> {
-        let prepared_context = self.engine.prepare_term_context(context);
-        let expander = ContextualExpander::new(&self.engine, &prepared_context);
+        let prepared_context = self.engine().prepare_term_context(context);
+        let expander = ContextualExpander::new(self.engine(), &prepared_context);
         let expanded_type = match params.entity_type.as_ref() {
             Some(selection) => Some(expand_type_selection(selection, &expander).await?),
             None => None,

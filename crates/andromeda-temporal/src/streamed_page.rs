@@ -305,7 +305,7 @@ impl TemporalService {
         system_times: SysAttrsInclusion,
         mut write: impl FnMut(&TemporalBody, &ExpandedProjection) -> Result<(), E>,
     ) -> Result<(), StreamedPageFailure<E>> {
-        let compactor = self.engine.compactor(context);
+        let compactor = self.engine().compactor(context);
         let compactor = EntityCompactor::new(&compactor);
         while let Some(history) = page.next_entity().await? {
             let body = compact_history(&compactor, history, system_times).await?;

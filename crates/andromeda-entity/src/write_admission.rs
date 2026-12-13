@@ -19,12 +19,14 @@
 //! entity model's own (`EntityDocument::admit`, `InstanceDocument::admit_fragment`
 //! and the decoding that produced the document); the payload budget is
 //! counted on the same document. The transport layer runs them ahead of its
-//! forwarding phase through [`EntityService::admit_entity_write`],
-//! [`EntityService::admit_attribute_write`] and
-//! `EntityService::admit_batch_write`, which expand the payload the way the
-//! write path stores it and hand back what they expanded; the write paths
+//! forwarding phase through [`EntityWriteAdmission::admit_entity_write`],
+//! [`EntityWriteAdmission::admit_attribute_write`] and
+//! `EntityWriteAdmission::admit_batch_write`, which expand the payload the way
+//! the write path stores it and hand back what they expanded; the write paths
 //! accept only such an admitted payload, so no
-//! write stores a payload the screening did not read. What a client wrote
+//! write stores a payload the screening did not read. The admission holds
+//! nothing that reads or writes the store, so a request can be judged by it
+//! before the tenant it names is provisioned. What a client wrote
 //! before expansion, the attribute types of clause 5.2.4, the seals of
 //! clause 4.5.2.2 and the `@context` clause 5.5.7 admits only at the
 //! document's top level, is decided on the compact payload, which is the
@@ -36,15 +38,18 @@
 //! `andromeda_jsonld::user_context_admission` before the payload is read.
 
 use crate::{
-    EntityService,
     admitted_write::{AdmittedAttribute, AdmittedEntity, WritePayload},
-    batch::UpsertPolicy,
+    batch::{
+        UpsertPolicy,
+        execution::{BatchExecutionConfig, BatchPreparation},
+    },
     compact_geometry_admission::admit_compact_geometries,
     document_census::{admit_entity_document, admit_instance_document},
     error::EntityError,
+    port::blocking_executor::BlockingExecutor,
     write_kind::{AttributeWriteKind, EntityWriteKind},
 };
-use andromeda_jsonld::user_context_admission::AdmittedContext;
+use andromeda_jsonld::{engine::processor::JsonLdEngine, user_context_admission::AdmittedContext};
 use andromeda_ngsi_ld_entity::{
     admission::{
         attribute_nesting_admission::{admit_document_nesting, admit_instance_nesting},
@@ -57,6 +62,54 @@ use andromeda_ngsi_ld_entity::{
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, normalization::Normalization};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_representation::payload_budget::EntityPayloadBudget;
+use std::sync::Arc;
+
+/// The clause 5.5.4 screening of every entity write payload, with what it
+/// reads and nothing that reaches the store.
+pub struct EntityWriteAdmission {
+    /// Expands a written payload against the request context.
+    pub(crate) engine: JsonLdEngine,
+    /// The limits a written entity is admitted under.
+    pub(crate) payload_budget: EntityPayloadBudget,
+    /// Runs the typed walk of a large batch off the async workers.
+    pub(crate) blocking_executor: Arc<dyn BlockingExecutor>,
+    /// When and how widely a batch's entities are prepared off the async
+    /// workers.
+    pub(crate) preparation: BatchPreparation,
+}
+
+impl EntityWriteAdmission {
+    /// The screening expanding with `engine`, admitting an entity within
+    /// `payload_budget`, and preparing a batch as `batch` sizes it, its walks
+    /// run by `blocking_executor`.
+    #[must_use]
+    pub fn new(
+        engine: JsonLdEngine,
+        payload_budget: EntityPayloadBudget,
+        blocking_executor: Arc<dyn BlockingExecutor>,
+        batch: BatchExecutionConfig,
+    ) -> EntityWriteAdmission {
+        EntityWriteAdmission {
+            engine,
+            payload_budget,
+            blocking_executor,
+            preparation: batch.clamped_to_usable_limits().preparation(),
+        }
+    }
+
+    /// The JSON-LD processor a written payload is expanded with, which also
+    /// admits the request's user `@context` (clause 5.5.7).
+    #[must_use]
+    pub const fn engine(&self) -> &JsonLdEngine {
+        &self.engine
+    }
+
+    /// The limits a written entity is admitted under.
+    #[must_use]
+    pub const fn payload_budget(&self) -> EntityPayloadBudget {
+        self.payload_budget
+    }
+}
 
 /// One of the write operations whose payload is a whole Entity or an
 /// entity-shaped Fragment.
@@ -215,7 +268,7 @@ pub(crate) fn admit_written_entity(
     Ok(())
 }
 
-impl EntityService {
+impl EntityWriteAdmission {
     /// Run the clause 5.5.4 screening of `W` over the entity-shaped payload a
     /// client sent, before the operation forwards any of it, and keep what it
     /// expanded for the local write.
@@ -300,16 +353,25 @@ impl EntityService {
 mod tests {
     use crate::{
         admission_fixture::{admitted_context, admitted_written},
-        batch::UpsertPolicy,
+        batch::{UpsertPolicy, admitted_batch::SubmittedEntity, execution::BatchExecutionConfig},
+        configured_policy::payload_budget,
         document_census::admit_entity_document,
         entity_validation_reason::EntityValidationReason,
         error::EntityError,
         notification_recording_harness::{budgeted_recording_service, geometry_budget, recording_service, value_budget},
-        write_admission::{AttributeWrite, BatchWrite, EntityWrite},
-        write_kind::{CreateEntity, PartialUpdateAttribute},
+        port::blocking_executor::BlockingExecutor,
+        recording_ports::UnusedBlockingExecutor,
+        write_admission::{AttributeWrite, BatchWrite, EntityWrite, EntityWriteAdmission},
+        write_kind::{BatchCreate, CreateEntity, PartialUpdateAttribute},
     };
+    use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
     use andromeda_json_literal::piece::JsonPiece;
-    use andromeda_jsonld::context_spec::ContextSpec;
+    use andromeda_jsonld::{
+        batch_contexts::BatchContext,
+        context_spec::ContextSpec,
+        engine::processor::JsonLdEngine,
+        user_context_admission::{AdmittedContext, SubmittedContext, admit_user_context},
+    };
     use andromeda_ngsi_ld_entity::{
         admission::{instance_completeness::InstanceCompleteness, null_sentinel_admission::NullSentinelAdmission, written_families::WrittenFamilies},
         document::{EntityDocument, instance_document::InstanceDocument},
@@ -323,7 +385,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_representation::payload_budget::{GeometryOwner, PayloadBudgetExceeded};
     use sonic_rs::{Value, json};
-    use std::slice::from_ref;
+    use std::{slice::from_ref, sync::Arc};
 
     /// Decode an expanded entity document and screen it under `admission`,
     /// as the admission screens what it expanded.
@@ -507,6 +569,7 @@ mod tests {
 
             let patch = MergeMember::from_fragment_node(speed.as_str(), JsonPiece::new(&raw)).expect("the fragment decodes");
             service
+                .write_admission()
                 .admit_attribute_write::<PartialUpdateAttribute>(&speed, &patch, &context)
                 .await
                 .expect("a partial update patches the members it names");
@@ -661,6 +724,7 @@ mod tests {
     async fn the_create_admission_refuses_an_oversized_geometry() {
         let tight = budgeted_recording_service(geometry_budget(4));
         let refusal = tight
+            .write_admission()
             .admit_entity_write::<CreateEntity>(
                 &located_vehicle(),
                 &admitted_context(&tight, &ContextSpec::core_only()).await,
@@ -674,6 +738,7 @@ mod tests {
         );
         let roomy = budgeted_recording_service(geometry_budget(5));
         roomy
+            .write_admission()
             .admit_entity_write::<CreateEntity>(
                 &located_vehicle(),
                 &admitted_context(&roomy, &ContextSpec::core_only()).await,
@@ -693,6 +758,7 @@ mod tests {
         for types in [json!("urn:ngsi-ld:null"), json!(["Vehicle", "urn:ngsi-ld:null"])] {
             let entity: Entity = sonic_rs::from_value(&json!({"id": "urn:ngsi-ld:Vehicle:1", "type": types})).expect("the compact model reads it");
             let refusal = service
+                .write_admission()
                 .admit_entity_write::<CreateEntity>(&entity, &context, WrittenFamilies::Final)
                 .await
                 .expect_err("clause 5.5.4 refuses a first-level Null in a create");
@@ -708,7 +774,7 @@ mod tests {
     /// the limits tried hold both an admission and a refusal.
     async fn assert_walk_refuses_where_census_refuses(probe: &Entity, up_to: usize) {
         let (unbounded, _writes) = recording_service().await;
-        let document = EntityExpansion::prepare(&unbounded.engine, &ContextSpec::core_only())
+        let document = EntityExpansion::prepare(unbounded.write_admission().engine(), &ContextSpec::core_only())
             .await
             .expect("the core context processes")
             .entity(probe, Normalization::Entity)
@@ -719,6 +785,7 @@ mod tests {
             let census = admit_entity_document(value_budget(values), &document);
             let service = budgeted_recording_service(value_budget(values));
             let admission = service
+                .write_admission()
                 .admit_entity_write::<CreateEntity>(probe, &admitted_context(&service, &ContextSpec::core_only()).await, WrittenFamilies::Final)
                 .await;
             match (&census, &admission) {
@@ -783,6 +850,7 @@ mod tests {
         .expect("a valid entity");
         let tight = budgeted_recording_service(geometry_budget(4));
         let refusal = tight
+            .write_admission()
             .admit_entity_write::<CreateEntity>(&concise, &admitted_context(&tight, &ContextSpec::core_only()).await, WrittenFamilies::Final)
             .await
             .expect_err("five positions exceed a budget of four");
@@ -792,6 +860,7 @@ mod tests {
         );
         let roomy = budgeted_recording_service(geometry_budget(5));
         roomy
+            .write_admission()
             .admit_entity_write::<CreateEntity>(&concise, &admitted_context(&roomy, &ContextSpec::core_only()).await, WrittenFamilies::Final)
             .await
             .expect("five positions are within a budget of five");
@@ -804,6 +873,7 @@ mod tests {
         let entity = located_vehicle();
         let tight = budgeted_recording_service(geometry_budget(4));
         let refusal = tight
+            .write_admission()
             .admit_entity_write::<CreateEntity>(&entity, &admitted_context(&tight, &ContextSpec::core_only()).await, WrittenFamilies::Final)
             .await
             .expect_err("five positions exceed a budget of four");
@@ -815,5 +885,92 @@ mod tests {
             panic!("the refusal is the geometry budget: {refusal:?}");
         };
         pretty_assertions::assert_eq!(owner.as_str(), "location");
+    }
+
+    /// The admission standing alone, built from nothing that reaches a store,
+    /// as the one a request naming a tenant not provisioned yet is judged by.
+    fn storeless_admission() -> EntityWriteAdmission {
+        EntityWriteAdmission::new(
+            JsonLdEngine::builder().allow_remote(false).build().expect("the offline JSON-LD engine builds"),
+            payload_budget(&RequestLimitsConfig::default()),
+            Arc::new(UnusedBlockingExecutor) as Arc<dyn BlockingExecutor>,
+            BatchExecutionConfig {
+                chunk_concurrency: 1,
+                chunk_write_concurrency: 1,
+                chunk_size: 64,
+                large_threshold: 1024,
+                prepare_blocking_threshold: 1024,
+                async_side_effect_threshold: 1,
+            },
+        )
+    }
+
+    /// The core context, admitted by `admission` as a request handler admits it.
+    async fn core_context_of(admission: &EntityWriteAdmission) -> AdmittedContext {
+        admit_user_context(admission.engine(), SubmittedContext::from(ContextSpec::core_only()))
+            .await
+            .expect("the core context is admitted")
+    }
+
+    /// A Vehicle whose `servicedAt` is a `DateTime` written as `instant`.
+    fn serviced_vehicle(id: &str, instant: &str) -> Entity {
+        sonic_rs::from_value(&json!({
+            "id": id,
+            "type": "Vehicle",
+            "servicedAt": {"type": "Property", "value": {"@type": "DateTime", "@value": instant}}
+        }))
+        .expect("a valid entity")
+    }
+
+    /// Clause 4.6.3 allows at most six fractional-second digits: an admission
+    /// with no store behind it refuses a create valued past microseconds, and
+    /// admits the same create within them.
+    #[tokio::test]
+    async fn an_admission_without_a_store_refuses_a_create_valued_past_microseconds() {
+        let admission = storeless_admission();
+        let context = core_context_of(&admission).await;
+        admission
+            .admit_entity_write::<CreateEntity>(
+                &serviced_vehicle("urn:ngsi-ld:Vehicle:1", "2026-07-25T12:00:00.1234567Z"),
+                &context,
+                WrittenFamilies::Final,
+            )
+            .await
+            .expect_err("seven fractional digits are refused");
+        admission
+            .admit_entity_write::<CreateEntity>(
+                &serviced_vehicle("urn:ngsi-ld:Vehicle:1", "2026-07-25T12:00:00.123456Z"),
+                &context,
+                WrittenFamilies::Final,
+            )
+            .await
+            .expect("six fractional digits are admitted");
+    }
+
+    /// Clause 5.6.7.4: an admission with no store behind it refuses the batch
+    /// entity valued past microseconds against its own identifier.
+    #[tokio::test]
+    async fn an_admission_without_a_store_refuses_a_batch_entity_valued_past_microseconds() {
+        let admission = storeless_admission();
+        let shared = BatchContext::shared(ContextSpec::core_only())
+            .admit_for_request(admission.engine())
+            .await
+            .expect("the context is admitted");
+        let submitted = [
+            serviced_vehicle("urn:ngsi-ld:Vehicle:1", "2026-07-25T12:00:00.1234567Z"),
+            serviced_vehicle("urn:ngsi-ld:Vehicle:2", "2026-07-25T12:00:00Z"),
+        ]
+        .into_iter()
+        .map(|entity| SubmittedEntity {
+            entity,
+            context: shared.clone(),
+        })
+        .collect();
+        let (admitted, refused) = admission.admit_batch_write(BatchCreate, submitted).await;
+        pretty_assertions::assert_eq!(refused.iter().map(|(id, _)| id.to_string()).collect::<Vec<_>>(), vec!["urn:ngsi-ld:Vehicle:1"]);
+        pretty_assertions::assert_eq!(
+            admitted.forwardable().map(|entity| entity.id.to_string()).collect::<Vec<_>>(),
+            vec!["urn:ngsi-ld:Vehicle:2"]
+        );
     }
 }

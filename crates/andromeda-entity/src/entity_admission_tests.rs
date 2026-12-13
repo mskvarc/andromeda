@@ -47,6 +47,7 @@ async fn admit_created(attribute: &str, node: &Value) -> Result<(), String> {
     let (service, _recorded) = recording_service().await;
     let entity: Entity = sonic_rs::from_value(&json!({"id": ENTITY_ID, "type": "Building", attribute: node})).map_err(|error| error.to_string())?;
     service
+        .write_admission()
         .admit_entity_write::<CreateEntity>(&entity, &admitted_context(&service, &ContextSpec::core_only()).await, WrittenFamilies::Final)
         .await
         .map(drop)
@@ -112,6 +113,7 @@ async fn creating_an_entity_whose_property_value_object_nests_a_null_is_refused(
     let (service, _recorded) = recording_service().await;
     let entity = written_entity("address", &json!({"type": "Property", "value": {"country": "urn:ngsi-ld:null"}}));
     let error = service
+        .write_admission()
         .admit_entity_write::<CreateEntity>(&entity, &admitted_context(&service, &ContextSpec::core_only()).await, WrittenFamilies::Final)
         .await
         .expect_err("a creation may not nest the sentinel in a value object");
@@ -145,6 +147,7 @@ async fn merging_a_fragment_that_deletes_a_dataset_id_is_refused() {
     let (service, _recorded) = recording_service().await;
     let patch = written_patch("category", &json!({"type": "Property", "value": 9, "datasetId": "urn:ngsi-ld:null"}));
     let error = service
+        .write_admission()
         .admit_entity_write::<MergeEntity>(&patch, &admitted_context(&service, &ContextSpec::core_only()).await, WrittenFamilies::Final)
         .await
         .expect_err("a datasetId cannot be deleted by the sentinel");
@@ -158,6 +161,7 @@ async fn a_batch_creation_refuses_the_sentinel_against_the_entity_that_carried_i
     let (service, _recorded) = recording_service().await;
     let entities = vec![written_entity("category", &json!({"type": "Property", "value": "urn:ngsi-ld:null"}))];
     let (admitted, refused) = service
+        .write_admission()
         .admit_batch_write(BatchCreate, submitted(&service, entities, &ContextSpec::core_only()).await)
         .await;
     assert!(admitted.is_empty(), "nothing may be created");
@@ -201,6 +205,7 @@ async fn creating_an_entity_with_any_family_spelling_of_the_sentinel_is_refused(
     for (attribute, node) in cases {
         let (service, _recorded) = recording_service().await;
         let outcome = service
+            .write_admission()
             .admit_entity_write::<CreateEntity>(
                 &written_entity(attribute, &node),
                 &admitted_context(&service, &ContextSpec::core_only()).await,

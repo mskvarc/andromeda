@@ -12,18 +12,22 @@
 //! prepared again.
 
 use crate::{
-    EntityService,
     batch::{
         context_groups::{ExpandedEntity, PreparedBatch},
         prepare::{PendingEntity, PreparedEntity},
     },
     error::EntityError,
-    write_kind::BatchWriteKind,
+    write_admission::EntityWriteAdmission,
+    write_kind::{BatchCreate, BatchWriteKind},
 };
 use andromeda_jsonld::batch_contexts::{AdmittedBatchContext, BatchContext, ContextGroups};
 use andromeda_ngsi_ld_entity::document::EntityDocument;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{attribute_strip::AttributeStrip, entity::Entity};
+use andromeda_telemetry::{
+    entity::{self, EntityOperation},
+    operation::Outcome,
+};
 
 /// A batch entity as submitted, with the context it is read against.
 pub struct SubmittedEntity<M> {
@@ -80,7 +84,7 @@ pub struct ForwardableEntity<'a> {
 /// The entities of a batch write `W` the clause 5.5.4 admission let through,
 /// in submission order.
 ///
-/// Only [`EntityService::admit_batch_write`] constructs a non-empty one, so
+/// Only [`EntityWriteAdmission::admit_batch_write`] constructs a non-empty one, so
 /// holding one proves every entity in it passed the screening of `W`.
 pub struct AdmittedBatch<W: BatchWriteKind> {
     /// The operation, in the mode the request selected.
@@ -145,13 +149,27 @@ impl<W: BatchWriteKind> AdmittedBatch<W> {
     }
 }
 
+impl AdmittedBatch<BatchCreate> {
+    /// Count a Batch Entity Creation answered without the entity service,
+    /// because the admission refused every entity of it before the tenant it
+    /// names was provisioned: [`EntityService::batch_create`](crate::EntityService::batch_create)
+    /// counts a batch it writes nothing of as succeeding, so such a batch is
+    /// counted once, and alike, whichever tenant it names. A batch holding an
+    /// admitted entity is left to the service, which writes and counts it.
+    pub fn count_if_unwritten(&self) {
+        if self.entities.is_empty() {
+            entity::start(EntityOperation::BatchCreate).finish(Outcome::Ok);
+        }
+    }
+}
+
 /// The local write documents of one chunk of admitted entities, in chunk
 /// order.
 pub(super) fn prepared_chunk(chunk: Vec<AdmittedBatchEntity>) -> Vec<PreparedEntity> {
     chunk.into_iter().map(AdmittedBatchEntity::into_prepared).collect()
 }
 
-impl EntityService {
+impl EntityWriteAdmission {
     /// Run the clause 5.5.4 screening of `kind`, and the payload budget, over
     /// a batch's submitted entities, before the operation forwards any of them, and keep what it
     /// prepared for the local phase.
@@ -203,8 +221,10 @@ mod tests {
         },
         error::EntityError,
         notification_recording_harness::{budgeted_recording_service, geometry_budget, recording_service},
+        side_effect::SideEffectPlacement,
         write_kind::BatchCreate,
     };
+    use andromeda_context_space::context_target::ContextTarget;
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{
         batch_contexts::{AdmittedBatchContext, BatchContexts},
@@ -214,7 +234,9 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity};
     use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
+    use andromeda_telemetry::{error::TelemetryError, names::ENTITY_OPERATIONS_TOTAL, recorder::TelemetryRecorder};
     use sonic_rs::{Value, json};
+    use tokio::runtime::Builder;
 
     /// A Vehicle carrying `speed` and `brandName`, as a client writes it.
     fn vehicle(id: &str) -> Entity {
@@ -339,7 +361,7 @@ mod tests {
     async fn term_context(service: &EntityService, contexts: &mut BatchContexts, term: &str, iri: &str) -> AdmittedBatchContext {
         contexts
             .context_of(Some(JsonLiteral::admit(&json!({ term: iri }).to_string()).expect("an admissible literal")))
-            .admit_for_request(&service.engine)
+            .admit_for_request(service.write_admission().engine())
             .await
             .expect("the context is admitted")
     }
@@ -349,6 +371,50 @@ mod tests {
             entity: vehicle(id),
             context: context.clone(),
         }
+    }
+
+    /// The line a recorder renders for one Batch Entity Creation counted as
+    /// succeeding.
+    fn one_counted_batch_create() -> String {
+        format!("{ENTITY_OPERATIONS_TOTAL}{{operation=\"batch-create\",outcome=\"ok\"}} 1")
+    }
+
+    /// A batch every entity of which is refused before its tenant is
+    /// provisioned is counted exactly as the service counts the empty batch it
+    /// writes for a tenant that exists.
+    #[test]
+    fn an_unwritten_batch_create_is_counted_as_the_service_counts_an_empty_one() -> Result<(), TelemetryError> {
+        let runtime = Builder::new_current_thread().enable_all().build().expect("a test runtime");
+
+        let unwritten = TelemetryRecorder::detached()?;
+        unwritten.record_locally(|| AdmittedBatch::empty(BatchCreate).count_if_unwritten());
+
+        let served = TelemetryRecorder::detached()?;
+        served.record_locally(|| {
+            runtime.block_on(async {
+                let (service, _recorded) = recording_service().await;
+                service
+                    .batch_create(SideEffectPlacement::Inline(&ContextTarget::Live), AdmittedBatch::empty(BatchCreate))
+                    .await
+                    .expect("an empty batch is written");
+            });
+        });
+
+        assert!(unwritten.render().contains(&one_counted_batch_create()), "{}", unwritten.render());
+        assert!(served.render().contains(&one_counted_batch_create()), "{}", served.render());
+        Ok(())
+    }
+
+    /// A batch holding an admitted entity is counted by the service that
+    /// writes it, never before.
+    #[tokio::test]
+    async fn a_batch_holding_an_admitted_entity_is_not_counted_unwritten() -> Result<(), TelemetryError> {
+        let (service, _recorded) = recording_service().await;
+        let admitted = admitted_batch(&service, BatchCreate, vec![vehicle("urn:ngsi-ld:Vehicle:1")], &ContextSpec::core_only()).await;
+        let recorder = TelemetryRecorder::detached()?;
+        recorder.record_locally(|| admitted.count_if_unwritten());
+        assert!(!recorder.render().contains("batch-create"), "{}", recorder.render());
+        Ok(())
     }
 
     /// JSON-LD applies a top-level node's `@context` to that node alone: two
@@ -366,7 +432,7 @@ mod tests {
             submitted_under("urn:ngsi-ld:Vehicle:3", &first),
         ];
 
-        let (admitted, refused) = service.admit_batch_write(BatchCreate, submitted).await;
+        let (admitted, refused) = service.write_admission().admit_batch_write(BatchCreate, submitted).await;
 
         assert!(refused.is_empty(), "{refused:?}");
         pretty_assertions::assert_eq!(
@@ -399,7 +465,7 @@ mod tests {
         let own = term_context(&service, &mut contexts, "brandName", "https://a.example/brandName").await;
         let other = term_context(&service, &mut contexts, "brandName", "https://b.example/brandName").await;
         let submitted = vec![submitted_under("urn:ngsi-ld:Vehicle:1", &own), submitted_under("urn:ngsi-ld:Vehicle:2", &other)];
-        let (mut admitted, refused) = service.admit_batch_write(BatchCreate, submitted).await;
+        let (mut admitted, refused) = service.write_admission().admit_batch_write(BatchCreate, submitted).await;
         assert!(refused.is_empty(), "{refused:?}");
         admitted.retain_local(|id| {
             if id.as_str() == "urn:ngsi-ld:Vehicle:1" {
@@ -438,6 +504,7 @@ mod tests {
             vehicle("urn:ngsi-ld:Vehicle:2"),
         ];
         let (admitted, refused) = service
+            .write_admission()
             .admit_batch_write(BatchCreate, submitted(&service, entities, &ContextSpec::core_only()).await)
             .await;
         pretty_assertions::assert_eq!(refused.iter().map(|(id, _)| id.to_string()).collect::<Vec<_>>(), vec!["urn:ngsi-ld:Vehicle:1"]);
@@ -461,6 +528,7 @@ mod tests {
         let entities = vec![located, vehicle("urn:ngsi-ld:Vehicle:2")];
 
         let (admitted, refused) = service
+            .write_admission()
             .admit_batch_write(BatchCreate, submitted(&service, entities, &ContextSpec::core_only()).await)
             .await;
 
@@ -489,6 +557,7 @@ mod tests {
         let entities = vec![nested, vehicle("urn:ngsi-ld:Vehicle:2")];
 
         let (admitted, refused) = service
+            .write_admission()
             .admit_batch_write(BatchCreate, submitted(&service, entities, &ContextSpec::core_only()).await)
             .await;
 
@@ -522,6 +591,7 @@ mod tests {
         let entities = vec![vehicle("urn:ngsi-ld:Vehicle:2"), valued, vehicle("urn:ngsi-ld:Vehicle:3")];
 
         let (admitted, refused) = service
+            .write_admission()
             .admit_batch_write(BatchCreate, submitted(&service, entities, &ContextSpec::core_only()).await)
             .await;
 

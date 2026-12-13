@@ -13,6 +13,7 @@ use crate::{
     outcome_tally::OutcomeTally,
     store::{SubscriptionFields, SubscriptionStore},
     stored_subscription::StoredSubscription,
+    subscription_admission::SubscriptionAdmission,
     subscription_context::SubscriptionContext,
     subscription_invariant::SubscriptionInvariant,
     subscription_validation_reason::SubscriptionValidationReason,
@@ -269,11 +270,13 @@ fn expiring_service(log: &TeardownLog, rows_deleted: u64, expiring: Vec<Identifi
     };
     SubscriptionService::new(
         Arc::new(store),
-        engine.clone(),
-        CsrSubscriptionVariant::new(engine),
+        Arc::new(SubscriptionAdmission::new(
+            engine.clone(),
+            CsrSubscriptionVariant::new(engine),
+            Arc::new(AcceptingEndpointValidator),
+            filter_admission(),
+        )),
         None,
-        Arc::new(AcceptingEndpointValidator),
-        filter_admission(),
     )
     .with_forwarding_hook(Arc::new(hook))
 }
@@ -474,11 +477,13 @@ async fn restart_written_after_update(status: SubscriptionStatus, fragment: Valu
     };
     let service = SubscriptionService::new(
         Arc::new(store),
-        engine.clone(),
-        EntitySubscriptionVariant::new(engine),
+        Arc::new(SubscriptionAdmission::new(
+            engine.clone(),
+            EntitySubscriptionVariant::new(engine),
+            Arc::new(AcceptingEndpointValidator),
+            filter_admission(),
+        )),
         None,
-        Arc::new(AcceptingEndpointValidator),
-        filter_admission(),
     );
     let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
     let updated = service
@@ -576,11 +581,13 @@ async fn written_after_update(fragment: Value, context: &ContextSpec) -> Option<
     };
     let service = SubscriptionService::new(
         Arc::new(store),
-        engine.clone(),
-        EntitySubscriptionVariant::new(engine),
+        Arc::new(SubscriptionAdmission::new(
+            engine.clone(),
+            EntitySubscriptionVariant::new(engine),
+            Arc::new(AcceptingEndpointValidator),
+            filter_admission(),
+        )),
         None,
-        Arc::new(AcceptingEndpointValidator),
-        filter_admission(),
     );
     let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
     let updated = service
@@ -609,11 +616,13 @@ async fn update_outcome(stored: Subscription, fragment: Value) -> (Result<(), Su
     };
     let service = SubscriptionService::new(
         Arc::new(store),
-        engine.clone(),
-        EntitySubscriptionVariant::new(engine),
+        Arc::new(SubscriptionAdmission::new(
+            engine.clone(),
+            EntitySubscriptionVariant::new(engine),
+            Arc::new(AcceptingEndpointValidator),
+            filter_admission(),
+        )),
         None,
-        Arc::new(AcceptingEndpointValidator),
-        filter_admission(),
     );
     let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
     let outcome = service
@@ -685,11 +694,13 @@ async fn status_written_after_update(status: SubscriptionStatus, fragment: Value
     };
     let service = SubscriptionService::new(
         Arc::new(store),
-        engine.clone(),
-        EntitySubscriptionVariant::new(engine),
+        Arc::new(SubscriptionAdmission::new(
+            engine.clone(),
+            EntitySubscriptionVariant::new(engine),
+            Arc::new(AcceptingEndpointValidator),
+            filter_admission(),
+        )),
         None,
-        Arc::new(AcceptingEndpointValidator),
-        filter_admission(),
     );
     let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
     let updated = service
@@ -802,11 +813,13 @@ fn service_serving_a_scoped_context() -> (SubscriptionService<EntitySubscription
     };
     let service = SubscriptionService::new(
         Arc::new(store),
-        engine.clone(),
-        EntitySubscriptionVariant::new(engine),
+        Arc::new(SubscriptionAdmission::new(
+            engine.clone(),
+            EntitySubscriptionVariant::new(engine),
+            Arc::new(AcceptingEndpointValidator),
+            filter_admission(),
+        )),
         None,
-        Arc::new(AcceptingEndpointValidator),
-        filter_admission(),
     );
     (service, written)
 }
@@ -836,7 +849,8 @@ async fn a_subscription_created_with_a_scoped_jsonld_context_is_refused() {
     )
     .expect("a readable subscription");
     let error = service
-        .create(&ContextTarget::Live, request, SubscriptionContext::CoreOnly, &[])
+        .admission()
+        .admit(request, SubscriptionContext::CoreOnly.spec())
         .await
         .expect_err("clause 5.5.7 refuses it");
     assert_scoped_refusal(&error);
@@ -860,17 +874,19 @@ async fn a_subscription_created_without_its_type_is_refused_on_both_kinds() {
         .expect("a readable subscription")
     };
     let (entity_service, written) = service_serving_a_scoped_context();
-    let entity = entity_service.create(&ContextTarget::Live, body(), SubscriptionContext::CoreOnly, &[]).await;
+    let entity = entity_service.admission().admit(body(), SubscriptionContext::CoreOnly.spec()).await.err();
     assert!(
-        matches!(entity, Err(SubscriptionError::Validation(SubscriptionValidationReason::TypeRequired))),
+        matches!(entity, Some(SubscriptionError::Validation(SubscriptionValidationReason::TypeRequired))),
         "{entity:?}"
     );
     assert_eq!(*written.lock().expect("the written context is never poisoned"), None);
     let csource = service(&TeardownLog::default(), 0)
-        .create(&ContextTarget::Live, body(), SubscriptionContext::CoreOnly, &[])
-        .await;
+        .admission()
+        .admit(body(), SubscriptionContext::CoreOnly.spec())
+        .await
+        .err();
     assert!(
-        matches!(csource, Err(SubscriptionError::Validation(SubscriptionValidationReason::TypeRequired))),
+        matches!(csource, Some(SubscriptionError::Validation(SubscriptionValidationReason::TypeRequired))),
         "{csource:?}"
     );
 }
@@ -896,7 +912,8 @@ async fn a_too_complex_q_is_refused_before_the_identifier_is_looked_up() {
     )
     .expect("a readable subscription");
     let error = service
-        .create(&ContextTarget::Live, request, SubscriptionContext::CoreOnly, &[])
+        .admission()
+        .admit(request, SubscriptionContext::CoreOnly.spec())
         .await
         .expect_err("clause 5.5.6 refuses it");
     assert!(
@@ -904,6 +921,41 @@ async fn a_too_complex_q_is_refused_before_the_identifier_is_looked_up() {
         "{error:?}"
     );
     assert_eq!(*written.lock().expect("the written context is never poisoned"), None);
+}
+
+/// The create validation holds no store: built alone, as the one a request
+/// naming a tenant not provisioned yet is judged by, it refuses a `q` too
+/// complex to resolve (clause 5.5.6) and an endpoint no binding serves.
+#[tokio::test]
+async fn the_create_admission_refuses_an_invalid_body_with_no_store_behind_it() {
+    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
+    let admission = SubscriptionAdmission::new(
+        engine.clone(),
+        EntitySubscriptionVariant::new(engine),
+        Arc::new(AcceptingEndpointValidator),
+        filter_admission(),
+    );
+    let values = (0..1001).map(|value| value.to_string()).collect::<Vec<_>>().join(",");
+    let request = SubscriptionRequest::from_request_text(
+        json!({
+            "type": "Subscription",
+            "entities": [{ "type": "https://example.com/Vehicle" }],
+            "notification": { "endpoint": { "uri": "http://receiver.example.com/notify" } },
+            "q": format!("speed=={values}")
+        })
+        .to_string()
+        .as_bytes(),
+        ContextReading::keyword_spellings(),
+    )
+    .expect("a readable subscription");
+    let error = admission
+        .admit(request, SubscriptionContext::CoreOnly.spec())
+        .await
+        .expect_err("clause 5.5.6 refuses it");
+    assert!(
+        matches!(error, SubscriptionError::Query(QueryError::Filter(FilterError::TooManyComparisons { .. }))),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
@@ -921,8 +973,13 @@ async fn a_create_with_a_taken_identifier_is_refused_as_already_existing() {
         ContextReading::keyword_spellings(),
     )
     .expect("a readable subscription");
+    let admitted = service
+        .admission()
+        .admit(request, SubscriptionContext::CoreOnly.spec())
+        .await
+        .expect("the body is valid");
     let error = service
-        .create(&ContextTarget::Live, request, SubscriptionContext::CoreOnly, &[])
+        .create(&ContextTarget::Live, admitted, SubscriptionContext::CoreOnly, &[])
         .await
         .expect_err("the identifier is taken");
     assert!(matches!(error, SubscriptionError::AlreadyExists { .. }), "{error:?}");
@@ -1055,11 +1112,13 @@ async fn listed(window: &PageWindow) -> (Vec<String>, i64, Option<(Identifier, I
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
     let service = SubscriptionService::new(
         Arc::new(ListingStore::of_five()),
-        engine.clone(),
-        EntitySubscriptionVariant::new(engine),
+        Arc::new(SubscriptionAdmission::new(
+            engine.clone(),
+            EntitySubscriptionVariant::new(engine),
+            Arc::new(AcceptingEndpointValidator),
+            filter_admission(),
+        )),
         None,
-        Arc::new(AcceptingEndpointValidator),
-        filter_admission(),
     );
     let listing = service
         .list_for_response(&ContextTarget::Live, window, &ContextSpec::none())

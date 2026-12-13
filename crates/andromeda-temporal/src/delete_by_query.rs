@@ -115,7 +115,7 @@ impl TemporalService {
         compiled: &CompiledTemporalQuery,
         context: &ContextSpec,
     ) -> Result<TemporalHistoryDeleteScope, TemporalError> {
-        let prepared_context = self.engine.prepare_term_context(context);
+        let prepared_context = self.engine().prepare_term_context(context);
         let attributes = match (params.drop.as_deref(), params.keep.as_deref()) {
             (Some(drop), _) => AttributeDeleteScope::Drop(self.expand_attributes(drop, &prepared_context).await?),
             (None, Some(keep)) => AttributeDeleteScope::Keep(self.expand_attributes(keep, &prepared_context).await?),
@@ -137,7 +137,7 @@ impl TemporalService {
     async fn expand_attributes(&self, names: &[AttributeName], prepared_context: &PreparedTermContext) -> Result<Vec<IriBuf>, TemporalError> {
         let mut expanded = Vec::with_capacity(names.len());
         for name in names {
-            expanded.push(self.engine.expand_term(name.as_str(), prepared_context).await?);
+            expanded.push(self.engine().expand_term(name.as_str(), prepared_context).await?);
         }
         Ok(expanded)
     }

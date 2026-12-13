@@ -131,7 +131,7 @@ impl EntityService {
         if leaves_entity_unchanged(&read.state, &current, &history) {
             return Ok((None, Vec::new()));
         }
-        admit_stored_entity(self.payload_budget.json_values, Some(&read.state), &current)?;
+        admit_stored_entity(self.write_admission.payload_budget().json_values, Some(&read.state), &current)?;
         let ModificationWrite { write, events } = self.modification_write(target, id, read, current, history, now)?;
         Ok((Some(write), events))
     }

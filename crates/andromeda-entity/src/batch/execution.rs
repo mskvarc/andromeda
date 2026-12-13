@@ -9,7 +9,7 @@
 use std::num::NonZeroUsize;
 
 /// Runtime tuning for batch entity execution paths.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct BatchExecutionConfig {
     /// Maximum number of chunks dispatched in parallel during large-batch processing.
     /// Sizes how many typed-expansion tasks run on the blocking pool at once
@@ -50,6 +50,27 @@ impl BatchExecutionConfig {
             async_side_effect_threshold: self.async_side_effect_threshold.max(1),
         }
     }
+
+    /// The part of the tuning a batch's preparation reads.
+    pub(crate) const fn preparation(&self) -> BatchPreparation {
+        BatchPreparation {
+            blocking_threshold: self.prepare_blocking_threshold,
+            walk_concurrency: self.chunk_concurrency,
+            chunk_size: self.chunk_size,
+        }
+    }
+}
+
+/// How a batch's entities are prepared: on the calling task, or as typed
+/// walks spread across the blocking pool.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BatchPreparation {
+    /// The batch size from which the typed walk leaves the calling task.
+    pub(crate) blocking_threshold: usize,
+    /// How many walks run on the blocking pool at once.
+    pub(crate) walk_concurrency: usize,
+    /// How many entities one walk takes.
+    pub(crate) chunk_size: usize,
 }
 
 /// Concurrency mode for a batch's preparation phase.
