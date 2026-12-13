@@ -9,7 +9,6 @@
 
 use crate::{number_token::NumberToken, spelled_number::SpelledNumber};
 use bigdecimal::{BigDecimal, ParseBigDecimalError, RoundingMode, Zero, num_bigint::BigInt};
-use derive_more::Display;
 use serde::{Serialize, Serializer};
 use std::{
     num::{NonZeroU8, NonZeroU64},
@@ -73,8 +72,7 @@ pub enum JsonNumberError {
 /// Equality and ordering are value-based: `1`, `1.0`, and `1e0` are the same
 /// number. Serialization emits a bare canonical JSON number and does not
 /// preserve the spelling used by the client.
-#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Display)]
-#[display("{_0}")]
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
 pub struct JsonNumber(BigDecimal);
 
 impl JsonNumber {
