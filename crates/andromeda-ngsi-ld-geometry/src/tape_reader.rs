@@ -4,7 +4,7 @@
 //! doubles of its ordinates in another; the reader walks both together, so a
 //! nesting reader sees each item as the member it was written as.
 
-use crate::coordinate_tape::CoordinateStep;
+use crate::coordinate_tape::{CoordinateStep, ListMembers};
 use std::slice::Iter;
 
 /// One item read back from a [`CoordinateTape`](crate::coordinate_tape::CoordinateTape).
@@ -29,13 +29,24 @@ pub(crate) struct TapeReader<'t> {
     steps: Iter<'t, CoordinateStep>,
     /// The ordinates not read yet.
     ordinates: Iter<'t, f64>,
+    /// The member counts of the lists not opened yet, in the order they open.
+    lists: Iter<'t, ListMembers>,
+    /// How many members the array opened last holds, when it is a list; zero
+    /// otherwise.
+    opened: usize,
 }
 
 impl<'t> TapeReader<'t> {
     /// A reader of `steps`, whose ordinate steps stand for `ordinates` in
-    /// order.
-    pub(crate) const fn new(steps: Iter<'t, CoordinateStep>, ordinates: Iter<'t, f64>) -> TapeReader<'t> {
-        TapeReader { steps, ordinates }
+    /// order, and whose lists hold the members `lists` counts, in the order
+    /// they open.
+    pub(crate) const fn new(steps: Iter<'t, CoordinateStep>, ordinates: Iter<'t, f64>, lists: Iter<'t, ListMembers>) -> TapeReader<'t> {
+        TapeReader {
+            steps,
+            ordinates,
+            lists,
+            opened: 0,
+        }
     }
 
     /// The next item, or `None` past the last one.
@@ -44,7 +55,13 @@ impl<'t> TapeReader<'t> {
     /// one reads as a member that is no ordinate.
     pub(crate) fn next_item(&mut self) -> Option<TapeItem> {
         self.steps.next().map(|step| match step {
-            CoordinateStep::Open => TapeItem::Open,
+            CoordinateStep::Open => {
+                self.opened = match self.steps.as_slice().first() {
+                    Some(CoordinateStep::Open) => self.lists.next().map_or(0, |list| list.members()),
+                    Some(CoordinateStep::Close | CoordinateStep::Ordinate | CoordinateStep::Other) | None => 0,
+                };
+                TapeItem::Open
+            }
             CoordinateStep::Close => TapeItem::Close,
             CoordinateStep::Ordinate => self.ordinates.next().map_or(TapeItem::Other, |ordinate| TapeItem::Ordinate(*ordinate)),
             CoordinateStep::Other => TapeItem::Other,
@@ -66,28 +83,15 @@ impl<'t> TapeReader<'t> {
         }
     }
 
-    /// How many members the innermost open array holds from here to its
-    /// close, or to the end of the tape, without consuming any.
+    /// How many members the array the reader opened last holds, to its close
+    /// or to the end of the tape, when its first member is an array: the
+    /// count the tape kept for it, read in constant time.
     ///
-    /// A reader sizes what it builds from this count, so a list of a million
-    /// positions is allocated once instead of regrown by doubling.
-    pub(crate) fn members(&self) -> usize {
-        self.steps
-            .as_slice()
-            .iter()
-            .scan(0_usize, |depth, step| match step {
-                CoordinateStep::Open => {
-                    let starts = *depth == 0;
-                    *depth += 1;
-                    Some(starts)
-                }
-                CoordinateStep::Close => depth.checked_sub(1).map(|outer| {
-                    *depth = outer;
-                    false
-                }),
-                CoordinateStep::Ordinate | CoordinateStep::Other => Some(*depth == 0),
-            })
-            .filter(|starts| *starts)
-            .count()
+    /// A reader of a list sizes what it builds from this count, so a list of
+    /// a million positions is allocated once instead of regrown by doubling.
+    /// An array whose first member is no array is no list, and every reader of
+    /// a list refuses it at that member, so it counts none.
+    pub(crate) const fn members(&self) -> usize {
+        self.opened
     }
 }
