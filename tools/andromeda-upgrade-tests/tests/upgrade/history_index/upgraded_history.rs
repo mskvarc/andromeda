@@ -27,7 +27,7 @@ async fn the_upgrade_brings_public_and_the_snapshot_branch_holding_history_to_th
     Ok(())
 }
 
-crate::from_each_release!(the_upgrade_brings_public_and_the_snapshot_branch_holding_history_to_the_last_migration);
+crate::from_each_release_before_v1_1_1!(the_upgrade_brings_public_and_the_snapshot_branch_holding_history_to_the_last_migration);
 
 async fn every_history_row_reads_back_after_the_upgrade_each_deletion_included(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let history = stored_history(release).await?;
@@ -48,4 +48,4 @@ async fn every_history_row_reads_back_after_the_upgrade_each_deletion_included(r
     Ok(())
 }
 
-crate::from_each_release!(every_history_row_reads_back_after_the_upgrade_each_deletion_included);
+crate::from_each_release_before_v1_1_1!(every_history_row_reads_back_after_the_upgrade_each_deletion_included);

@@ -125,4 +125,4 @@ async fn each_branch_counts_every_entity_once_per_type_and_name_its_instances_ca
     Ok(())
 }
 
-crate::from_each_release!(each_branch_counts_every_entity_once_per_type_and_name_its_instances_carry);
+crate::from_each_release_before_v1_1_1!(each_branch_counts_every_entity_once_per_type_and_name_its_instances_carry);

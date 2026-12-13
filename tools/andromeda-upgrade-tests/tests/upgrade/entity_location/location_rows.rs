@@ -4,10 +4,17 @@
 //! instance row of the geometry kind then holds the geometry it held as
 //! written in `hoisted_geometry` and nothing in the columns the instance
 //! geometry indexes name, and the hoisted row of a `location` written as a
-//! JSON string (clause 4.7.2) keeps its string and holds no geometry.
+//! JSON string (clause 4.7.2) holds the geometry the string encodes there
+//! too, under the geometry kind.
 
 use crate::fixtures::{
-    current_state::{insert_encoded_geometry_attribute, insert_entity, insert_geometry_attribute, insert_located_entity_search, intern_attribute},
+    current_state::{
+        insert_entity,
+        insert_hoisted_encoded_geometry_attribute,
+        insert_hoisted_geometry_attribute,
+        insert_located_entity_search,
+        intern_attribute,
+    },
     rehearsal::at,
     snapshot_records::insert_snapshot,
     statements::name,
@@ -74,6 +81,14 @@ impl Released {
             .find(|(held_by, _)| *held_by == entity)
             .and_then(|(_, geometry)| geometry.clone())
     }
+
+    /// The `location` the search row of `entity` held, as EWKB.
+    fn search_location_of(&self, entity: i64) -> Option<Vec<u8>> {
+        self.search_locations
+            .iter()
+            .find(|(held_by, _)| *held_by == entity)
+            .map(|(_, location)| location.clone())
+    }
 }
 
 /// What a location row holds: its Entity, its `location` as EWKB and its type
@@ -86,17 +101,18 @@ type LocationRow = (i64, Vec<u8>, Vec<i32>);
 type HoistedRow = (i64, i16, Option<String>, Option<Vec<u8>>, bool);
 
 /// Writes the three Entities of `type_key`, their search rows and their
-/// default `location` instances into the branch `pool` resolves to.
-async fn seed(pool: &PgPool, type_key: i32, location: i32) -> Result<Seeded, UpgradeTestError> {
+/// default `location` instances into the branch `pool` resolves to, as
+/// `release` wrote them.
+async fn seed(pool: &PgPool, release: SealedRelease, type_key: i32, location: i32) -> Result<Seeded, UpgradeTestError> {
     let valid = insert_entity(pool, VALID).await?;
     let invalid = insert_entity(pool, INVALID).await?;
     let encoded = insert_entity(pool, ENCODED).await?;
     for (entity, wkt) in [(valid, VALID_WKT), (invalid, INVALID_WKT)] {
         insert_located_entity_search(pool, entity, &[type_key], location, wkt).await?;
-        insert_geometry_attribute(pool, entity, location, "", wkt).await?;
+        insert_hoisted_geometry_attribute(pool, release, entity, location, wkt).await?;
     }
     insert_located_entity_search(pool, encoded, &[type_key], location, ENCODED_WKT).await?;
-    insert_encoded_geometry_attribute(pool, encoded, location, ENCODED_TEXT).await?;
+    insert_hoisted_encoded_geometry_attribute(pool, release, encoded, location, ENCODED_TEXT).await?;
     Ok(Seeded { valid, invalid, encoded })
 }
 
@@ -166,15 +182,15 @@ fn located(released: &Released, type_key: i32) -> Vec<LocationRow> {
         .collect()
 }
 
-/// The hoisted instance rows `seeded` holds after the upgrade: the geometry
-/// kind (code 4) with the geometry its row held, byte for byte, and nothing
-/// in the indexed columns; the string kind (code 2) as written and with no
-/// geometry.
+/// The hoisted instance rows `seeded` holds after the upgrade, each of the
+/// geometry kind (code 4) and holding nothing in the indexed columns: the
+/// geometry each row held, byte for byte, and for the row of the string the
+/// geometry the string encodes, which its search row held.
 fn hoisted(seeded: &Seeded, released: &Released) -> Vec<HoistedRow> {
     vec![
         (seeded.valid, 4, None, released.geometry_of(seeded.valid), false),
         (seeded.invalid, 4, None, released.geometry_of(seeded.invalid), false),
-        (seeded.encoded, 2, Some(ENCODED_TEXT.to_owned()), None, false),
+        (seeded.encoded, 4, None, released.search_location_of(seeded.encoded), false),
     ]
 }
 
@@ -194,11 +210,11 @@ async fn assert_moved(pool: &PgPool, seeded: &Seeded, released: &Released, type_
 async fn every_located_entity_keeps_its_search_location_and_its_written_geometry_in_both_branches(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let (mut database, keys) = at(release).await?;
     let location = intern_attribute(database.pool(), LOCATION.as_str()).await?;
-    let live = seed(database.pool(), keys.store, location).await?;
+    let live = seed(database.pool(), release, keys.store, location).await?;
     let live_released = released(database.pool()).await?;
     let snapshot = insert_snapshot(&database, SNAPSHOT, SnapshotBranch::Published, release).await?;
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
-    let captured = seed(&branch, keys.store, location).await?;
+    let captured = seed(&branch, release, keys.store, location).await?;
     let captured_released = released(&branch).await?;
     branch.close().await;
 

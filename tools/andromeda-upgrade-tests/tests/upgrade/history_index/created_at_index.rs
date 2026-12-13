@@ -106,4 +106,4 @@ async fn the_created_at_index_holds_every_row_on_history_its_rowstore_chunk_and_
     Ok(())
 }
 
-crate::from_each_release!(the_created_at_index_holds_every_row_on_history_its_rowstore_chunk_and_a_snapshot_branch);
+crate::from_each_release_before_v1_1_1!(the_created_at_index_holds_every_row_on_history_its_rowstore_chunk_and_a_snapshot_branch);

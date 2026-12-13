@@ -82,4 +82,4 @@ async fn both_value_object_indexes_are_built_by_attribute_in_the_live_branch_and
     Ok(())
 }
 
-crate::from_each_release!(both_value_object_indexes_are_built_by_attribute_in_the_live_branch_and_a_snapshot);
+crate::from_each_release_before_v1_1_1!(both_value_object_indexes_are_built_by_attribute_in_the_live_branch_and_a_snapshot);

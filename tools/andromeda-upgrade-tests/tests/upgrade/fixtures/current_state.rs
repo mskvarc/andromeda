@@ -10,12 +10,17 @@ use andromeda_postgresql_seaquery::{
     pg_type::PostgresType,
     postgis::{repaired_when_invalid, st_geom_from_text_wgs84},
 };
+use andromeda_upgrade_tests::release_schema::SealedRelease;
 use sea_query::{Expr, Func, SimpleExpr};
 use sonic_rs::Value;
 use sqlx::PgPool;
 
 /// The instant every seeded row was created and modified at.
 const WRITTEN_AT: &str = "2025-01-27T21:00:00Z";
+
+/// The longest String, in bytes, a row holds in `value_string`; a longer one
+/// sits in `value_long_text`.
+pub(crate) const STRING_BOUND: usize = 2048;
 
 /// Adds `iri` to the attribute name dictionary and returns its key.
 pub(crate) async fn intern_attribute(pool: &PgPool, iri: &str) -> Result<i32, UpgradeTestError> {
@@ -153,21 +158,99 @@ pub(crate) async fn insert_geometry_attribute(
     dataset_key: &str,
     wkt: &str,
 ) -> Result<(), UpgradeTestError> {
+    insert(pool, "current_attributes", geometry_row(entity_key, attribute_key, dataset_key, wkt)).await
+}
+
+/// Inserts the default `location` instance of `location_key` holding the
+/// geometry `wkt`, its `ST_MakeValid` form beside it where `wkt` is invalid,
+/// marked as `release` marked the row its search row hoists.
+pub(crate) async fn insert_hoisted_geometry_attribute(
+    pool: &PgPool,
+    release: SealedRelease,
+    entity_key: i64,
+    location_key: i32,
+    wkt: &str,
+) -> Result<(), UpgradeTestError> {
+    let mut row = geometry_row(entity_key, location_key, "", wkt);
+    row.extend(hoisted_mark(release));
+    insert(pool, "current_attributes", row).await
+}
+
+/// The columns of a `GeoProperty` instance at the grain `dataset_key` holding
+/// the geometry `wkt`, its `ST_MakeValid` form beside it where `wkt` is
+/// invalid.
+fn geometry_row(entity_key: i64, attribute_key: i32, dataset_key: &str, wkt: &str) -> Vec<(&'static str, SimpleExpr)> {
     let written = || st_geom_from_text_wgs84(Expr::val(wkt));
     let mut row = geo_property_row(entity_key, attribute_key, dataset_key);
     row.push(("value_kind", smallint(4)));
     row.push(("value_geometry", written()));
     row.push(("value_geometry_valid", repaired_when_invalid(written())));
-    insert(pool, "current_attributes", row).await
+    row
 }
 
 /// Inserts the default instance of a `GeoProperty` whose geometry is written
 /// as the JSON string `text` (clause 4.7.2), held under the string kind.
 pub(crate) async fn insert_encoded_geometry_attribute(pool: &PgPool, entity_key: i64, attribute_key: i32, text: &str) -> Result<(), UpgradeTestError> {
-    let mut row = geo_property_row(entity_key, attribute_key, "");
+    insert(pool, "current_attributes", encoded_geometry_row(entity_key, attribute_key, text)).await
+}
+
+/// Inserts the default instance of a `GeoProperty` whose geometry is written
+/// as the JSON string `text`, held under the string kind beside
+/// `sub_attributes`.
+pub(crate) async fn insert_encoded_geometry_attribute_beside(
+    pool: &PgPool,
+    entity_key: i64,
+    attribute_key: i32,
+    text: &str,
+    sub_attributes: &[Value],
+) -> Result<(), UpgradeTestError> {
+    let mut row = encoded_geometry_row(entity_key, attribute_key, text);
+    row.push(("sub_attributes", composites(PostgresType::SubAttribute, sub_attributes)));
+    insert(pool, "current_attributes", row).await
+}
+
+/// Inserts a Property instance holding the String `text`.
+pub(crate) async fn insert_string_attribute(pool: &PgPool, entity_key: i64, attribute_key: i32, ordinal: i32, text: &str) -> Result<(), UpgradeTestError> {
+    let mut row = instance_row(entity_key, attribute_key, ordinal);
     row.push(("value_kind", smallint(2)));
     row.push(("value_string", Expr::val(text)));
     insert(pool, "current_attributes", row).await
+}
+
+/// Inserts the default `location` instance of `location_key` whose geometry
+/// is written as the JSON string `text`, marked as `release` marked the row
+/// its search row hoists.
+pub(crate) async fn insert_hoisted_encoded_geometry_attribute(
+    pool: &PgPool,
+    release: SealedRelease,
+    entity_key: i64,
+    location_key: i32,
+    text: &str,
+) -> Result<(), UpgradeTestError> {
+    let mut row = encoded_geometry_row(entity_key, location_key, text);
+    row.extend(hoisted_mark(release));
+    insert(pool, "current_attributes", row).await
+}
+
+/// The columns of the default instance of a `GeoProperty` whose geometry is
+/// written as the JSON string `text`: the string kind, the text in
+/// `value_string`, or in `value_long_text` past [`STRING_BOUND`].
+fn encoded_geometry_row(entity_key: i64, attribute_key: i32, text: &str) -> Vec<(&'static str, SimpleExpr)> {
+    let mut row = geo_property_row(entity_key, attribute_key, "");
+    row.push(("value_kind", smallint(2)));
+    let column = if text.len() > STRING_BOUND { "value_long_text" } else { "value_string" };
+    row.push((column, Expr::val(text)));
+    row
+}
+
+/// The mark `release` gave the row of a default `location` instance its
+/// search row hoists: v1.1.1 marks it, and an earlier release wrote no mark,
+/// which the upgrade adds.
+fn hoisted_mark(release: SealedRelease) -> Option<(&'static str, SimpleExpr)> {
+    match release {
+        SealedRelease::V1_0_0 | SealedRelease::V1_1_0 => None,
+        SealedRelease::V1_1_1 => Some(("is_hoisted", Expr::val(true))),
+    }
 }
 
 /// The columns of a `GeoProperty` instance at the grain `dataset_key`.

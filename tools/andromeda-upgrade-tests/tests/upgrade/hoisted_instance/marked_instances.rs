@@ -143,4 +143,6 @@ async fn only_the_default_location_instances_of_the_live_branch_and_a_snapshot_a
     Ok(())
 }
 
-crate::from_each_release!(only_the_default_location_instances_of_the_live_branch_and_a_snapshot_are_marked_and_both_geometry_indexes_leave_them_out);
+crate::from_each_release_before_v1_1_1!(
+    only_the_default_location_instances_of_the_live_branch_and_a_snapshot_are_marked_and_both_geometry_indexes_leave_them_out
+);

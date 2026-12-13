@@ -111,4 +111,4 @@ async fn every_typed_value_index_of_the_live_branch_and_a_snapshot_holds_the_ent
     Ok(())
 }
 
-crate::from_each_release!(every_typed_value_index_of_the_live_branch_and_a_snapshot_holds_the_entity_key_and_filters_by_the_expiry);
+crate::from_each_release_before_v1_1_1!(every_typed_value_index_of_the_live_branch_and_a_snapshot_holds_the_entity_key_and_filters_by_the_expiry);
