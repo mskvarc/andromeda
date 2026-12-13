@@ -34,22 +34,26 @@ const JSON_VALUES: usize = 1_000;
 
 /// Allocations reading the Entity body of 50 and of 100 attributes under the
 /// Core @context.
-const CORE_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [675, 1_329];
+const CORE_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [425, 829];
 
 /// Allocations reading the Entity body of 50 and of 100 attributes under the
 /// user @context that gives `a0` a container.
-const USER_CONTEXT_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [676, 1_330];
+const USER_CONTEXT_ENTITY_BODY_ALLOCATIONS: [u64; 2] = [426, 830];
 
 /// Allocations reading the Polygon of 10,000 and of 20,000 fractional
 /// ordinates.
-const FRACTIONAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [53, 55];
+const FRACTIONAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [45, 47];
 
 /// Allocations reading the Polygon of 10,000 and of 20,000 integral
 /// ordinates.
-const INTEGRAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [53, 55];
+const INTEGRAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [45, 47];
 
 /// Allocations reading the `JsonProperty` of 1,000 and of 2,000 values.
-const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [110, 211];
+const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [105, 206];
+
+/// Allocations reading the Entity body of 50 and of 100 multi-attributes of
+/// two instances each.
+const MULTI_ATTRIBUTE_BODY_ALLOCATIONS: [u64; 2] = [783, 1_545];
 
 /// The decode bounds of the default request limits: 1,000,000 geometry
 /// positions and 1,000,000 entity values.
@@ -125,4 +129,22 @@ fn reading_a_json_property_body_makes_the_pinned_allocations() {
         allocations
     });
     assert_eq!(counts, JSON_PROPERTY_BODY_ALLOCATIONS);
+}
+
+#[test]
+fn reading_an_entity_body_of_multi_attributes_makes_the_pinned_allocations() {
+    let counts = [ATTRIBUTES, 2 * ATTRIBUTES].map(|attributes| {
+        let members: String = (0..attributes)
+            .map(|attribute| {
+                format!(
+                    r#","speed{attribute}":[{{"type":"Property","value":{attribute},"datasetId":"urn:ngsi-ld:Dataset:a"}},{{"type":"Property","value":1.5,"datasetId":"urn:ngsi-ld:Dataset:b"}}]"#
+                )
+            })
+            .collect();
+        let text = format!(r#"{{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"{members}}}"#);
+        let (entity, allocations) = counted_read(&text, ContextTerms::keyword_spellings());
+        assert_eq!(entity.attrs.len(), attributes);
+        allocations
+    });
+    assert_eq!(counts, MULTI_ATTRIBUTE_BODY_ALLOCATIONS);
 }

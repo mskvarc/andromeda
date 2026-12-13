@@ -112,7 +112,16 @@ impl<'n> ValueObjectReading<'n> {
     /// its name alone.
     #[must_use]
     pub fn reads_text_of(name: &str) -> bool {
-        [keyword::VALUE, keyword::LANGUAGE, keyword::DIRECTION].contains(&name)
+        ValueObjectReading::text_keyword(name).is_some()
+    }
+
+    /// The keyword `name` spells when its text decides the reading:
+    /// `@value`, `@language` or `@direction`.
+    #[must_use]
+    pub fn text_keyword(name: &str) -> Option<&'static str> {
+        [keyword::VALUE, keyword::LANGUAGE, keyword::DIRECTION]
+            .into_iter()
+            .find(|keyword| *keyword == name)
     }
 
     /// Read the member named `name`, whose text is `text` when it is a

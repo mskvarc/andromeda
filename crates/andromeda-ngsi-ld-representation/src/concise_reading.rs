@@ -31,7 +31,7 @@ use crate::compact_node::{CompactNode, NodeMembers, NodeShape};
 use andromeda_ngsi_ld_geometry::geometry_object_type::GeometryObjectType;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
-use std::str::FromStr;
+use std::{borrow::Borrow, str::FromStr};
 
 /// What one object written where an attribute stands reads as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,15 +107,17 @@ pub fn read_object<'n, N: CompactNode<'n>>(object: &NodeMembers<'n, N>) -> Resul
 ///
 /// Returns the [`ArrayRefusal`] of an array holding a refused element or
 /// mixing instances with values.
-pub fn read_array<'n, N: CompactNode<'n>>(items: &[N]) -> Result<ArrayReading, ArrayRefusal> {
-    let instances = items.iter().enumerate().try_fold(0_usize, |instances, (index, item)| {
-        is_instance(*item)
-            .map(|instance| instances + usize::from(instance))
+pub fn read_array<'n, N: CompactNode<'n>, S: Borrow<NodeShape<'n, Vec<N>, NodeMembers<'n, N>>>>(
+    items: impl IntoIterator<Item = S>,
+) -> Result<ArrayReading, ArrayRefusal> {
+    let (elements, instances) = items.into_iter().enumerate().try_fold((0_usize, 0_usize), |(_, instances), (index, item)| {
+        is_instance(item.borrow())
+            .map(|instance| (index + 1, instances + usize::from(instance)))
             .map_err(|refusal| ArrayRefusal::Element { index, refusal })
     })?;
     match instances {
         0 => Ok(ArrayReading::PropertyValue),
-        all if all == items.len() => Ok(ArrayReading::Instances),
+        all if all == elements => Ok(ArrayReading::Instances),
         _ => Err(ArrayRefusal::MixedInstancesAndValues),
     }
 }
@@ -163,7 +165,7 @@ pub fn bare_value_family<'n, N: CompactNode<'n>>(value: N) -> Option<AttributeTy
             Ok(ObjectReading::GeoPropertyValue) => Some(AttributeType::GeoProperty),
             Ok(ObjectReading::Instance(_)) | Err(_) => None,
         },
-        NodeShape::Array(items) => match read_array(&items) {
+        NodeShape::Array(items) => match read_array(items.iter().map(|item| item.shape())) {
             Ok(ArrayReading::PropertyValue) => Some(AttributeType::Property),
             Ok(ArrayReading::Instances) | Err(_) => None,
         },
@@ -202,10 +204,11 @@ fn read_typeless<'n, N: CompactNode<'n>>(object: &NodeMembers<'n, N>) -> Result<
     }))
 }
 
-/// Whether one element of an array reads as an attribute instance.
-fn is_instance<'n, N: CompactNode<'n>>(item: N) -> Result<bool, ObjectRefusal> {
-    match item.shape() {
-        NodeShape::Object(object) => read_object(&object).map(|reading| matches!(reading, ObjectReading::Instance(_))),
+/// Whether one element of an array, shaped as `item`, reads as an attribute
+/// instance.
+fn is_instance<'n, N: CompactNode<'n>>(item: &NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> Result<bool, ObjectRefusal> {
+    match item {
+        NodeShape::Object(object) => read_object(object).map(|reading| matches!(reading, ObjectReading::Instance(_))),
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_) => Ok(false),
     }
 }
@@ -259,7 +262,7 @@ mod tests {
     fn read_array_of(value: &Value) -> Result<ArrayReading, ArrayRefusal> {
         let written = WrittenJson::of(value);
         match written.node().shape() {
-            NodeShape::Array(items) => concise_reading::read_array(&items),
+            NodeShape::Array(items) => concise_reading::read_array(items.iter().map(|item| item.shape())),
             other @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
                 panic!("an array: {other:?}")
             }

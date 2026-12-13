@@ -18,13 +18,47 @@ use rdfx::BlankIdBuf;
 use std::{borrow::Cow, slice::from_ref};
 
 /// One member of an object with its key expanded.
-pub(crate) struct KeyedEntry<'k, N> {
+pub(crate) struct KeyedEntry<'k, 'n, N> {
     /// The key as written.
     pub key: Cow<'k, str>,
     /// What the key expanded to.
     pub term: ExpandedTerm,
     /// The value as written.
     pub value: N,
+    /// The names of the value of a key that expands to `@type`, read once
+    /// when the entry is made; `None` for every other key.
+    types: Option<TypeNames<'n>>,
+}
+
+impl<'k, 'n, N: CompactNode<'n>> KeyedEntry<'k, 'n, N> {
+    /// The entry of `value` under the key `key`, which expands to `term`.
+    ///
+    /// # Errors
+    ///
+    /// Declines a key expanding to `@type` whose value names a term with a
+    /// scoped context, which the walk does not model.
+    pub(crate) fn new(scope: &TermScope<'_>, key: Cow<'k, str>, term: ExpandedTerm, value: N) -> Result<KeyedEntry<'k, 'n, N>, Decline> {
+        let types = match term.as_ref() {
+            Term::Keyword(Keyword::Type) => {
+                let names = TypeNames::of(value);
+                if names.declare_scoped_context(scope) {
+                    return Err(Decline::TypeScopedContext);
+                }
+                Some(names)
+            }
+            Term::Null | Term::Id(_) | Term::Keyword(_) => None,
+        };
+        Ok(KeyedEntry { key, term, value, types })
+    }
+
+    /// The one name the value of a key that expands to `@type` is, when it
+    /// is a single string.
+    pub(crate) fn single_type_name(&self) -> Option<&str> {
+        match &self.types {
+            Some(TypeNames::One(Some(name))) => Some(name),
+            Some(TypeNames::One(None) | TypeNames::Many(_)) | None => None,
+        }
+    }
 }
 
 /// Expand an object written as the value of `active_property`, in the scope
@@ -43,14 +77,9 @@ pub(crate) fn expand_object<'n, N: CompactNode<'n>>(
         let term = scope.expand_key(&key)?;
         match term.as_ref() {
             Term::Keyword(Keyword::Context) => return Err(Decline::EmbeddedContext),
-            Term::Keyword(Keyword::Type) if TypeNames::of(value).declare_scoped_context(scope) => return Err(Decline::TypeScopedContext),
             Term::Null | Term::Id(_) | Term::Keyword(_) => {}
         }
-        entries.push(KeyedEntry {
-            key: key.into_text(),
-            term,
-            value,
-        });
+        entries.push(KeyedEntry::new(scope, key.into_text(), term, value)?);
     }
     let keyword = |wanted: Keyword| {
         entries
@@ -156,7 +185,7 @@ impl NodeBuilder {
     ///
     /// Declines a keyword the walk does not model and a value the algorithm
     /// refuses.
-    pub(crate) fn add_json<'n, N: CompactNode<'n>>(&mut self, scope: &TermScope<'_>, entry: &KeyedEntry<'_, N>) -> Result<(), Decline> {
+    pub(crate) fn add_json<'n, N: CompactNode<'n>>(&mut self, scope: &TermScope<'_>, entry: &KeyedEntry<'_, 'n, N>) -> Result<(), Decline> {
         match entry.term.as_ref() {
             Term::Null => Ok(()),
             Term::Keyword(Keyword::Id) => {
@@ -168,20 +197,7 @@ impl NodeBuilder {
                 self.has_id = true;
                 Ok(())
             }
-            Term::Keyword(Keyword::Type) => {
-                let type_names = TypeNames::of(entry.value);
-                if type_names.declare_scoped_context(scope) {
-                    return Err(Decline::TypeScopedContext);
-                }
-                for type_name in type_names.names() {
-                    let type_name = type_name.as_deref().ok_or(Decline::MalformedJsonLd)?;
-                    match scope.expand_vocab(type_name)?.as_ref() {
-                        expanded @ Term::Id(_) => self.node.types.extend(identifier_text(expanded)),
-                        Term::Null | Term::Keyword(_) => return Err(Decline::MalformedJsonLd),
-                    }
-                }
-                Ok(())
-            }
+            Term::Keyword(Keyword::Type) => entry.types.as_ref().map_or(Err(Decline::MalformedJsonLd), |types| self.add_types(scope, types)),
             Term::Keyword(_) => Err(Decline::UnsupportedKeyword),
             Term::Id(property) => {
                 if let Some(name) = property_name(property)
@@ -192,6 +208,23 @@ impl NodeBuilder {
                 Ok(())
             }
         }
+    }
+
+    /// Add the types `types` names, the value of a key that expands to
+    /// `@type`.
+    ///
+    /// # Errors
+    ///
+    /// Declines a name that is no string or expands to no IRI.
+    fn add_types(&mut self, scope: &TermScope<'_>, types: &TypeNames<'_>) -> Result<(), Decline> {
+        for type_name in types.names() {
+            let type_name = type_name.as_deref().ok_or(Decline::MalformedJsonLd)?;
+            match scope.expand_vocab(type_name)?.as_ref() {
+                expanded @ Term::Id(_) => self.node.types.extend(identifier_text(expanded)),
+                Term::Null | Term::Keyword(_) => return Err(Decline::MalformedJsonLd),
+            }
+        }
+        Ok(())
     }
 
     /// Add a member whose values were expanded already.

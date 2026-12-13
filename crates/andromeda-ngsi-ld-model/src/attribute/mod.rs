@@ -1,5 +1,6 @@
 //! The NGSI-LD attribute families and the members they share (ETSI GS CIM 009 clause 5.2).
 
+mod array_member;
 #[cfg(test)]
 mod budgeted_member_tests;
 pub mod common_fields;

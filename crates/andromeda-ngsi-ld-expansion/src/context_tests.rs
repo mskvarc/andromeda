@@ -295,6 +295,21 @@ async fn what_the_walk_does_not_model_goes_to_the_processor() {
     }
 }
 
+/// The typed walk reads the Entity `type` through its own entry, so the term
+/// `Typed`, which carries a type-scoped context, is declined there as in a
+/// value the compact walk reads.
+#[tokio::test]
+async fn an_entity_type_naming_a_term_with_a_type_scoped_context_is_declined_by_the_typed_walk() {
+    let both = entity(
+        &engine(),
+        json!({"@context": UNSUPPORTED, "id": "urn:ngsi-ld:Thing:1", "type": "Typed"}),
+        Normalization::Entity,
+    )
+    .await
+    .expect("the fixture expands");
+    pretty_assertions::assert_eq!(both.typed.expect("no refusal"), TypedExpansion::Declined(Decline::TypeScopedContext));
+}
+
 /// The expansion hands an attribute fragment the walk declines to the
 /// processor and reads its answer: an embedded `@context` the processor
 /// processes on top of the request's (clause 5.5.7 refuses one in a client

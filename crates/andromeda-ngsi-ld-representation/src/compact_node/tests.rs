@@ -262,7 +262,8 @@ fn a_geometry_is_read_from_its_text() {
 /// attribute member, is the NGSI-LD Null.
 fn is_member_null(value: &Value) -> bool {
     let text = raw(value);
-    is_member_ngsi_ld_null(JsonPiece::new(&text), "owner")
+    let member = JsonPiece::new(&text);
+    is_member_ngsi_ld_null(member, &member.shape(), "owner")
 }
 
 /// Clause 4.5.0 with JSON-LD 1.1 expansion: an array of one element expands
@@ -322,7 +323,8 @@ fn under_a_term_typed_json_only_the_bare_string_is_a_member_null() {
     let reading = ContextReading::keyword_spellings().with_key_terms(&keys);
     let member_null = |value: &Value, term: &str| {
         let text = raw(value);
-        is_member_ngsi_ld_null(reading.read(JsonPiece::new(&text)), term)
+        let member = reading.read(JsonPiece::new(&text));
+        is_member_ngsi_ld_null(member, &member.shape(), term)
     };
     assert!(member_null(&json!("urn:ngsi-ld:null"), "settings"));
     for spelling in [
