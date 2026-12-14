@@ -198,6 +198,71 @@ WHERE
                     WHEN ("qh"."attribute_kind" IN (1, 7)) THEN "qh"."value_type_key"
                   END
                 )
+                JOIN LATERAL (
+                  SELECT
+                    (
+                      CASE
+                        WHEN (
+                          NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                        ) THEN COALESCE(
+                          (
+                            CASE
+                              WHEN (
+                                ("dm"."value" ->> ('@type')) IN (
+                                  'https://uri.etsi.org/ngsi-ld/DateTime',
+                                  'https://uri.etsi.org/ngsi-ld/Date',
+                                  'https://uri.etsi.org/ngsi-ld/Time',
+                                  'http://www.w3.org/2001/XMLSchema#string',
+                                  'http://www.w3.org/2001/XMLSchema#boolean',
+                                  'http://www.w3.org/2001/XMLSchema#decimal',
+                                  'http://www.w3.org/2001/XMLSchema#integer',
+                                  'http://www.w3.org/2001/XMLSchema#double',
+                                  'http://www.w3.org/2001/XMLSchema#float',
+                                  'http://www.w3.org/2001/XMLSchema#date',
+                                  'http://www.w3.org/2001/XMLSchema#time',
+                                  'http://www.w3.org/2001/XMLSchema#dateTime',
+                                  'http://www.w3.org/2001/XMLSchema#dateTimeStamp',
+                                  'http://www.w3.org/2001/XMLSchema#gYear',
+                                  'http://www.w3.org/2001/XMLSchema#gMonth',
+                                  'http://www.w3.org/2001/XMLSchema#gDay',
+                                  'http://www.w3.org/2001/XMLSchema#gYearMonth',
+                                  'http://www.w3.org/2001/XMLSchema#gMonthDay',
+                                  'http://www.w3.org/2001/XMLSchema#duration',
+                                  'http://www.w3.org/2001/XMLSchema#yearMonthDuration',
+                                  'http://www.w3.org/2001/XMLSchema#dayTimeDuration',
+                                  'http://www.w3.org/2001/XMLSchema#byte',
+                                  'http://www.w3.org/2001/XMLSchema#short',
+                                  'http://www.w3.org/2001/XMLSchema#int',
+                                  'http://www.w3.org/2001/XMLSchema#long',
+                                  'http://www.w3.org/2001/XMLSchema#unsignedByte',
+                                  'http://www.w3.org/2001/XMLSchema#unsignedShort',
+                                  'http://www.w3.org/2001/XMLSchema#unsignedInt',
+                                  'http://www.w3.org/2001/XMLSchema#unsignedLong',
+                                  'http://www.w3.org/2001/XMLSchema#positiveInteger',
+                                  'http://www.w3.org/2001/XMLSchema#nonNegativeInteger',
+                                  'http://www.w3.org/2001/XMLSchema#negativeInteger',
+                                  'http://www.w3.org/2001/XMLSchema#nonPositiveInteger',
+                                  'http://www.w3.org/2001/XMLSchema#hexBinary',
+                                  'http://www.w3.org/2001/XMLSchema#base64Binary',
+                                  'http://www.w3.org/2001/XMLSchema#anyURI',
+                                  'http://www.w3.org/2001/XMLSchema#language',
+                                  'http://www.w3.org/2001/XMLSchema#normalizedString',
+                                  'http://www.w3.org/2001/XMLSchema#token',
+                                  'http://www.w3.org/2001/XMLSchema#NMTOKEN',
+                                  'http://www.w3.org/2001/XMLSchema#Name',
+                                  'http://www.w3.org/2001/XMLSchema#NCName',
+                                  'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString',
+                                  'http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON'
+                                )
+                              ) THEN "dm"."value" ->> ('@type')
+                            END
+                          ),
+                          "dmt"."name",
+                          "dm"."value" ->> ('@type')
+                        )
+                      END
+                    ) AS "datatype"
+                ) AS "dmd" ON TRUE
               WHERE
                 (
                   CASE
@@ -206,7 +271,7 @@ WHERE
                         COALESCE("dm"."value" -> ('@value'), "dm"."value")
                       ) = ('number')
                     ) THEN (
-                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND (CASE WHEN (NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))) THEN COALESCE("dmt"."name", "dm"."value" ->> ('@type')) END) IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $2))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($7::jsonb)) OR ("qh"."value_object" @> ($8::jsonb))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $9 AND "qh"."observed_at" < $10)
+                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND "dmd"."datatype" IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $2))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($7::jsonb)) OR ("qh"."value_object" @> ($8::jsonb))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $9 AND "qh"."observed_at" < $10)
 1: Int 35
 2: BigDecimal 1
 3: String '[1]'

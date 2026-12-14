@@ -19,7 +19,7 @@ use andromeda_ngsi_ld_model::temporal::{
     structured_value::StructuredValue,
     text_annotation::TextAnnotation,
 };
-use andromeda_ngsi_ld_number::JsonNumber;
+use andromeda_ngsi_ld_number::{JsonNumber, declared_number::DeclaredNumber};
 use andromeda_ngsi_ld_vocabulary::{expanded::properties as expanded_properties, ngsi_ld_null::NULL_URI};
 use chrono::{DateTime, TimeZone, Utc};
 use langtag::LangTagBuf;
@@ -31,6 +31,12 @@ const DATE_TIME: &str = "https://uri.etsi.org/ngsi-ld/DateTime";
 
 /// The clause 4.6.3 `Time` datatype IRI.
 const TIME: &str = "https://uri.etsi.org/ngsi-ld/Time";
+
+/// `xsd:decimal`.
+const DECIMAL: &str = "http://www.w3.org/2001/XMLSchema#decimal";
+
+/// `xsd:double`.
+const DOUBLE: &str = "http://www.w3.org/2001/XMLSchema#double";
 
 fn instant(epoch_seconds: i64) -> DateTime<Utc> {
     Utc.timestamp_opt(epoch_seconds, 0).single().expect("valid instant")
@@ -493,6 +499,29 @@ fn time_of_day_declared_by_value_type(text: &str) -> TemporalValue {
     TemporalValue::Time {
         time: text.parse().expect("a time of day"),
         datatype: None,
+    }
+}
+
+/// The number `text` declared by its literal as `datatype`.
+fn declared_number(text: &str, datatype_iri: &str) -> TemporalValue {
+    TemporalValue::DeclaredNumber {
+        number: DeclaredNumber::Finite(text.parse().expect("a number")),
+        datatype: Some(datatype(datatype_iri)),
+    }
+}
+
+/// XML Schema Definition Language 1.1 Part 2 section 3.3.3: a declared number
+/// renders in the canonical lexical form of its own datatype, whatever
+/// numeric datatype the `valueType` beside it names.
+#[test]
+fn a_declared_number_renders_in_the_spelling_of_its_own_datatype() {
+    for (own, value_type, spelled) in [(DECIMAL, DOUBLE, "0.0000001"), (DOUBLE, DECIMAL, "1E-7")] {
+        let rendered = rendered(row_with_value_type(declared_number("0.0000001", own), value_type));
+        pretty_assertions::assert_eq!(
+            member(&rendered, AttributeType::Property.value_key_str()),
+            Some(&json!([{"@value": spelled, "@type": own}])),
+            "{own} beside {value_type}"
+        );
     }
 }
 

@@ -6,10 +6,22 @@
 //! value of a multi-valued Property, each item of a `ListProperty`. Inside a
 //! structured value only a member's own `@type` declares anything, so a member
 //! carries no `valueType` here.
+//!
+//! Clause 4.5.2 makes `valueType` "a non-reified alternative to the use of a
+//! native JSON-LD @type for the Property value", so it states the literal's
+//! datatype a second time, and RDF 1.1 Concepts section 3.3 makes the datatype
+//! IRI part of the literal. The literal's own datatype therefore decides when
+//! the broker recognises it, and the `valueType` only when the literal carries
+//! none or one the broker does not recognise, which RDF 1.1 Concepts section
+//! 5.3 accepts and gives nothing to check. Two recognised declarations that
+//! give the literal two data types contradict each other.
 
 use crate::{
+    datatype::{
+        data_type::DataType,
+        recognised::{DatatypeError, RecognisedDatatype},
+    },
     reference::NgsiLdReference,
-    time::value::{TimeValueError, TimeValueForm},
 };
 
 /// The two declarations one literal carries.
@@ -29,95 +41,173 @@ impl<'a> LiteralDeclaration<'a> {
         LiteralDeclaration { datatype, value_type }
     }
 
-    /// The datatype that decides the literal's data type: the `valueType` when
-    /// the attribute declares one, else the literal's own datatype.
-    #[must_use]
-    pub fn deciding(self) -> Option<&'a NgsiLdReference> {
-        self.value_type.or(self.datatype)
-    }
-
-    /// The time value form the declaration names, `None` when it names none.
+    /// The recognised datatype that decides the literal's data type and its
+    /// spelling: the literal's own datatype when the broker recognises it,
+    /// else the `valueType` when the broker recognises it, `None` when it
+    /// recognises neither.
     ///
     /// # Errors
     ///
-    /// Returns [`TimeValueError::ConflictingDeclarations`] when the datatype and
-    /// the `valueType` are two different datatypes and one of them is a time
-    /// value form: a literal has one datatype.
-    pub fn time_form(self) -> Result<Option<TimeValueForm>, TimeValueError> {
-        let named = |reference: Option<&NgsiLdReference>| reference.and_then(|reference| TimeValueForm::named_by(reference.as_str()));
-        let (by_datatype, by_value_type) = (named(self.datatype), named(self.value_type));
-        match (self.datatype, self.value_type) {
-            (Some(datatype), Some(value_type)) if datatype != value_type && (by_datatype.is_some() || by_value_type.is_some()) => {
-                Err(TimeValueError::ConflictingDeclarations)
-            }
-            (Some(_) | None, Some(_) | None) => Ok(by_datatype.or(by_value_type)),
+    /// Returns [`DatatypeError::NotAnIri`] when a declaration it reads is not
+    /// an absolute IRI.
+    pub fn deciding(self) -> Result<Option<RecognisedDatatype>, DatatypeError> {
+        match recognised(self.datatype)? {
+            Some(own) => Ok(Some(own)),
+            None => recognised(self.value_type),
         }
     }
+
+    /// Hold the two declarations to one data type.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DatatypeError::ConflictingDeclarations`] when the literal's
+    /// datatype and the `valueType` are both recognised and give the literal
+    /// different data types, and [`DatatypeError::NotAnIri`] when either is
+    /// not an absolute IRI.
+    pub fn agree(self) -> Result<(), DatatypeError> {
+        match (self.datatype, recognised(self.datatype)?, self.value_type, recognised(self.value_type)?) {
+            (Some(datatype), Some(own), Some(value_type), Some(declared)) if DataType::of(own) != DataType::of(declared) => {
+                Err(DatatypeError::ConflictingDeclarations {
+                    // clone: the error must own the values it reports after the borrow ends.
+                    datatype: datatype.clone(),
+                    value_type: value_type.clone(),
+                })
+            }
+            (Some(_) | None, Some(_) | None, Some(_) | None, Some(_) | None) => Ok(()),
+        }
+    }
+}
+
+/// The recognised datatype `declaration` names, `None` when there is none or
+/// the broker does not recognise it.
+fn recognised(declaration: Option<&NgsiLdReference>) -> Result<Option<RecognisedDatatype>, DatatypeError> {
+    declaration.map_or(Ok(None), RecognisedDatatype::of)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        datatype::declaration::LiteralDeclaration,
+        datatype::{
+            declaration::LiteralDeclaration,
+            recognised::{DatatypeError, RecognisedDatatype},
+        },
         reference::NgsiLdReference,
-        time::value::{TimeValueError, TimeValueForm},
+        time::value::TimeValueForm,
     };
 
     fn reference(iri: &str) -> NgsiLdReference {
         iri.parse().expect("a datatype IRI")
     }
 
+    fn xsd(local: &str) -> NgsiLdReference {
+        reference(&format!("http://www.w3.org/2001/XMLSchema#{local}"))
+    }
+
     fn form(form: TimeValueForm) -> NgsiLdReference {
         reference(form.iri().as_str())
     }
 
+    fn recognised(reference: &NgsiLdReference) -> RecognisedDatatype {
+        RecognisedDatatype::of(reference).expect("an IRI").expect("a recognised datatype")
+    }
+
+    fn deciding(datatype: Option<&NgsiLdReference>, value_type: Option<&NgsiLdReference>) -> Option<RecognisedDatatype> {
+        LiteralDeclaration::new(datatype, value_type).deciding().expect("absolute IRIs")
+    }
+
     #[test]
-    fn a_value_type_decides_before_the_literal_datatype() {
-        let (integer, decimal) = (
-            reference("http://www.w3.org/2001/XMLSchema#integer"),
-            reference("http://www.w3.org/2001/XMLSchema#decimal"),
+    fn the_literal_datatype_decides_before_the_value_type() {
+        let (integer, decimal) = (xsd("integer"), xsd("decimal"));
+        pretty_assertions::assert_eq!(deciding(Some(&integer), Some(&decimal)), Some(recognised(&integer)));
+        pretty_assertions::assert_eq!(deciding(Some(&integer), None), Some(recognised(&integer)));
+        pretty_assertions::assert_eq!(deciding(None, Some(&decimal)), Some(recognised(&decimal)));
+        pretty_assertions::assert_eq!(deciding(None, None), None);
+    }
+
+    /// RDF 1.1 Concepts section 3.3: the datatype IRI is part of the literal,
+    /// so a `valueType` the broker does not recognise leaves it its own.
+    #[test]
+    fn a_recognised_literal_datatype_decides_beside_an_unrecognised_value_type() {
+        let (integer, count) = (xsd("integer"), reference("https://uri.etsi.org/ngsi-ld/default-context/Count"));
+        pretty_assertions::assert_eq!(deciding(Some(&integer), Some(&count)), Some(recognised(&integer)));
+    }
+
+    #[test]
+    fn a_recognised_value_type_decides_beside_an_unrecognised_literal_datatype() {
+        let (timestamp, date_time) = (
+            reference("https://uri.etsi.org/ngsi-ld/default-context/Timestamp"),
+            form(TimeValueForm::DateTime),
         );
-        pretty_assertions::assert_eq!(LiteralDeclaration::new(Some(&integer), Some(&decimal)).deciding(), Some(&decimal));
-        pretty_assertions::assert_eq!(LiteralDeclaration::new(Some(&integer), None).deciding(), Some(&integer));
-        pretty_assertions::assert_eq!(LiteralDeclaration::new(None, None).deciding(), None);
+        pretty_assertions::assert_eq!(deciding(Some(&timestamp), Some(&date_time)), Some(recognised(&date_time)));
     }
 
     #[test]
-    fn a_value_type_declares_the_time_form_of_a_plain_literal() {
-        let time = form(TimeValueForm::Time);
-        pretty_assertions::assert_eq!(
-            LiteralDeclaration::new(None, Some(&time)).time_form().expect("one form"),
-            Some(TimeValueForm::Time)
+    fn neither_declaration_recognised_decides_nothing() {
+        let (count, timestamp) = (
+            reference("https://uri.etsi.org/ngsi-ld/default-context/Count"),
+            reference("https://uri.etsi.org/ngsi-ld/default-context/Timestamp"),
         );
+        pretty_assertions::assert_eq!(deciding(Some(&count), Some(&timestamp)), None);
     }
 
     #[test]
-    fn a_datatype_and_a_value_type_naming_two_forms_conflict() {
-        let (date, time) = (form(TimeValueForm::Date), form(TimeValueForm::Time));
-        let refusal = LiteralDeclaration::new(Some(&date), Some(&time)).time_form();
-        assert!(matches!(refusal, Err(TimeValueError::ConflictingDeclarations)), "got {refusal:?}");
+    fn a_declaration_that_is_no_absolute_iri_is_refused() {
+        let relative = reference("Integer");
+        let refusal = LiteralDeclaration::new(Some(&relative), None).deciding();
+        assert!(matches!(refusal, Err(DatatypeError::NotAnIri(_))), "got {refusal:?}");
     }
 
     #[test]
-    fn a_non_time_datatype_beside_a_time_value_type_conflicts() {
-        let (string, date_time) = (reference("http://www.w3.org/2001/XMLSchema#string"), form(TimeValueForm::DateTime));
-        let refusal = LiteralDeclaration::new(Some(&string), Some(&date_time)).time_form();
-        assert!(matches!(refusal, Err(TimeValueError::ConflictingDeclarations)), "got {refusal:?}");
+    fn two_datatypes_giving_two_data_types_conflict() {
+        for (datatype, value_type) in [
+            (xsd("integer"), xsd("string")),
+            (xsd("string"), xsd("integer")),
+            (xsd("boolean"), xsd("string")),
+            (xsd("integer"), xsd("boolean")),
+            (xsd("string"), form(TimeValueForm::DateTime)),
+            (form(TimeValueForm::DateTime), xsd("string")),
+            (form(TimeValueForm::Date), form(TimeValueForm::DateTime)),
+            (xsd("date"), form(TimeValueForm::Date)),
+        ] {
+            let refusal = LiteralDeclaration::new(Some(&datatype), Some(&value_type)).agree();
+            assert!(
+                matches!(refusal, Err(DatatypeError::ConflictingDeclarations { .. })),
+                "{datatype} beside {value_type}: {refusal:?}"
+            );
+        }
     }
 
     #[test]
-    fn a_datatype_and_a_value_type_naming_one_form_agree() {
-        let date_time = form(TimeValueForm::DateTime);
-        let named = LiteralDeclaration::new(Some(&date_time), Some(&date_time)).time_form().expect("one form");
-        pretty_assertions::assert_eq!(named, Some(TimeValueForm::DateTime));
+    fn two_datatypes_giving_one_data_type_agree() {
+        for (datatype, value_type) in [
+            (xsd("integer"), xsd("integer")),
+            (xsd("integer"), xsd("decimal")),
+            (xsd("decimal"), xsd("double")),
+            (xsd("string"), xsd("anyURI")),
+            (form(TimeValueForm::DateTime), form(TimeValueForm::DateTime)),
+        ] {
+            let agreement = LiteralDeclaration::new(Some(&datatype), Some(&value_type)).agree();
+            assert!(agreement.is_ok(), "{datatype} beside {value_type}: {agreement:?}");
+        }
     }
 
     #[test]
-    fn two_non_time_datatypes_name_no_time_form() {
-        let (integer, decimal) = (
-            reference("http://www.w3.org/2001/XMLSchema#integer"),
-            reference("http://www.w3.org/2001/XMLSchema#decimal"),
+    fn an_unrecognised_or_absent_declaration_contradicts_nothing() {
+        let (integer, date_time, count) = (
+            xsd("integer"),
+            form(TimeValueForm::DateTime),
+            reference("https://uri.etsi.org/ngsi-ld/default-context/Count"),
         );
-        pretty_assertions::assert_eq!(LiteralDeclaration::new(Some(&integer), Some(&decimal)).time_form().expect("no conflict"), None);
+        for (datatype, value_type) in [
+            (Some(&integer), Some(&count)),
+            (Some(&count), Some(&date_time)),
+            (Some(&date_time), None),
+            (None, Some(&integer)),
+            (None, None),
+        ] {
+            let agreement = LiteralDeclaration::new(datatype, value_type).agree();
+            assert!(agreement.is_ok(), "{datatype:?} beside {value_type:?}: {agreement:?}");
+        }
     }
 }

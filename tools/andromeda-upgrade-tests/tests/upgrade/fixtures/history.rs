@@ -4,11 +4,17 @@
 //! takes.
 
 use crate::fixtures::{
-    statements::{composites, insert, insert_returning, instant, numeric, smallint, uuid},
+    current_state::DeclaredScalar,
+    statements::{composites, insert, insert_returning, instant, name, numeric, smallint, uuid},
     test_error::UpgradeTestError,
 };
-use andromeda_postgresql_seaquery::{pg_type::PostgresType, postgis::st_geom_from_text_wgs84};
-use sea_query::{Expr, SimpleExpr};
+use andromeda_postgresql_seaquery::{
+    bit_string::{bit_union, single_bit},
+    pg_type::PostgresType,
+    postgis::st_geom_from_text_wgs84,
+    statement::Statement,
+};
+use sea_query::{Expr, ExprTrait, Query, SimpleExpr};
 use sonic_rs::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -68,6 +74,45 @@ pub(crate) async fn insert_history_row(
         row.push(("sub_attributes", composites(PostgresType::SubAttribute, sub_attributes)));
     }
     insert(pool, "attribute_history", row).await
+}
+
+/// Records one observation of `scalar` on `stream_key` at `recorded_at`.
+pub(crate) async fn insert_declared_history_row(
+    pool: &PgPool,
+    stream_key: i64,
+    recorded_at: &str,
+    scalar: &DeclaredScalar<'_>,
+) -> Result<(), UpgradeTestError> {
+    let mut row = vec![
+        ("recorded_at", instant(recorded_at)),
+        ("write_id", uuid("00000000-0000-4000-8000-0000000000a2")),
+        ("stream_key", Expr::val(stream_key)),
+        ("write_ordinal", Expr::val(0_i32)),
+        ("attribute_kind", smallint(1)),
+        ("observed_at", instant(recorded_at)),
+        ("generated_instance_id", uuid("00000000-0000-4000-8000-0000000000a3")),
+    ];
+    row.extend(scalar.columns());
+    insert(pool, "attribute_history", row).await
+}
+
+/// The width of a stream's shape mask, one bit per combination of family and
+/// value shape.
+const SHAPE_MASK_WIDTH: u16 = 80;
+
+/// Records on `stream_key` that its instances hold the combination of family
+/// and value shape the bit `bit` of its shape mask stands for.
+pub(crate) async fn record_shape(pool: &PgPool, stream_key: i64, bit: i32) -> Result<(), UpgradeTestError> {
+    let update = Query::update()
+        .table(name("temporal_attribute_streams"))
+        .value(
+            name("shape_mask"),
+            bit_union(Expr::col(name("shape_mask")), single_bit(SHAPE_MASK_WIDTH, Expr::val(bit))),
+        )
+        .and_where(Expr::col(name("stream_key")).eq(stream_key))
+        .to_owned();
+    update.to_query().execute(pool).await?;
+    Ok(())
 }
 
 /// One `GeoProperty` observation a history row records.

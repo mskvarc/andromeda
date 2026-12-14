@@ -24,7 +24,7 @@ use andromeda_ngsi_ld_entity::{
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::AttributeType,
-    datatype::declared_value::NumberSpelling,
+    datatype::{declaration::LiteralDeclaration, declared_value::NumberSpelling},
     reference::NgsiLdReference,
     time::{rendering::instant_text, value::TimeValue},
     uri::Uri,
@@ -288,7 +288,7 @@ impl StoredFamily<'_> {
     ///
     /// A declared number or Boolean is the JSON string it was written as, in
     /// the canonical lexical form of the datatype that declares it, the
-    /// `valueType` before the literal's own.
+    /// literal's own before the `valueType`.
     fn literal(self, value: StoredValue, value_type: Option<&NgsiLdReference>) -> Result<Literal, AssemblyError> {
         let datatype = |key: Option<EntityTypeNameKey>| key.map(|key| self.type_name(key)).transpose();
         Ok(match value {
@@ -296,9 +296,7 @@ impl StoredFamily<'_> {
             StoredValue::Boolean { flag, datatype: key } => Literal::try_new(LiteralValue::Boolean(flag), datatype(key)?, None, None)?,
             StoredValue::DeclaredNumber { number, datatype: key } => {
                 let datatype = datatype(key)?;
-                let spelling = value_type
-                    .or(datatype.as_ref())
-                    .and_then(NumberSpelling::named_by)
+                let spelling = NumberSpelling::declared_by(LiteralDeclaration::new(datatype.as_ref(), value_type))
                     .ok_or_else(|| self.mismatch(ValueKind::DeclaredNumber))?;
                 Literal::try_new(LiteralValue::String(spelling.spell(&number).into()), datatype, None, None)?
             }

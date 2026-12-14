@@ -291,6 +291,71 @@ fn object_instance_row(entity_key: i64, attribute_key: i32, ordinal: i32, object
     row
 }
 
+/// A Property scalar as a sealed release stored it beside the literal's own
+/// datatype and a `valueType`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DeclaredScalar<'a> {
+    /// The value kind code: 2 string, 10 declared number, 11 declared Boolean.
+    pub(crate) kind: i16,
+    /// `value_number`, as `numeric` text.
+    pub(crate) number: Option<&'a str>,
+    /// `value_string`.
+    pub(crate) string: Option<&'a str>,
+    /// `value_boolean`.
+    pub(crate) flag: Option<bool>,
+    /// The `entity_type_names` key of the literal's own datatype.
+    pub(crate) datatype_key: i32,
+    /// The `entity_type_names` key of the `valueType`.
+    pub(crate) value_type_key: i32,
+}
+
+impl DeclaredScalar<'_> {
+    /// The value columns of the scalar, its datatype and its `valueType`.
+    pub(crate) fn columns(&self) -> Vec<(&'static str, SimpleExpr)> {
+        let mut columns = vec![
+            ("value_kind", smallint(self.kind)),
+            ("value_datatype_key", Expr::val(self.datatype_key)),
+            ("value_type_key", Expr::val(self.value_type_key)),
+        ];
+        columns.extend(self.number.map(|number| ("value_number", numeric(number))));
+        columns.extend(self.string.map(|string| ("value_string", Expr::val(string))));
+        columns.extend(self.flag.map(|flag| ("value_boolean", Expr::val(flag))));
+        columns
+    }
+}
+
+/// Inserts a Property instance at `ordinal` holding `scalar`.
+pub(crate) async fn insert_declared_scalar_attribute(
+    pool: &PgPool,
+    entity_key: i64,
+    attribute_key: i32,
+    ordinal: i32,
+    scalar: &DeclaredScalar<'_>,
+) -> Result<(), UpgradeTestError> {
+    let mut row = instance_row(entity_key, attribute_key, ordinal);
+    row.extend(scalar.columns());
+    insert(pool, "current_attributes", row).await
+}
+
+/// Inserts an instance of the family `attribute_kind` at `ordinal` whose
+/// structured value is the stored JSON `object`, beside the `valueType` key
+/// `value_type_key`.
+pub(crate) async fn insert_declared_object_attribute(
+    pool: &PgPool,
+    entity_key: i64,
+    attribute_key: i32,
+    ordinal: i32,
+    attribute_kind: i16,
+    object: &Value,
+    value_type_key: i32,
+) -> Result<(), UpgradeTestError> {
+    let mut row = object_instance_row(entity_key, attribute_key, ordinal, object);
+    row.retain(|(column, _)| *column != "attribute_kind");
+    row.push(("attribute_kind", smallint(attribute_kind)));
+    row.push(("value_type_key", Expr::val(value_type_key)));
+    insert(pool, "current_attributes", row).await
+}
+
 /// The columns every instance shares: its grain, its times and its family.
 fn instance_row(entity_key: i64, attribute_key: i32, ordinal: i32) -> Vec<(&'static str, SimpleExpr)> {
     vec![

@@ -175,6 +175,14 @@ The crate's one test target, `upgrade`, has eighteen groups of tests.
 
 - `idx_ca_object_kind` keys by attribute the instances whose value kind is Object, and `idx_ca_json_literal` the Property instances whose value object is a JSON literal, in `public` and in the Snapshot's schema.
 
+`literal_datatype` covers migrations 0074, 0075 and 0076, which move a value whose own datatype and `valueType` are both declared to the kind its own datatype gives it, and spell each typed member of a structured value beside a `valueType` as its own datatype commits it, in the live branch, in history and in the queues. The tenant a test upgrades holds values in the kinds and spellings a sealed release gave them under the `valueType`.
+
+- A top-level string typed `xsd:integer` beside an unrecognised `valueType` or beside `xsd:string` becomes a declared number, and one typed `xsd:boolean` a declared Boolean. A declared number typed `xsd:string` returns to the string kind in the spelling it was served in, `1E-7` beside `xsd:double` and `4` beside `xsd:integer`. A declared Boolean typed `xsd:integer` becomes the number 1, a declared number typed `xsd:boolean` the Boolean it names, and a declared number typed `xsd:decimal` beside `xsd:double` keeps its kind and its number. A value whose own datatype is unrecognised is left as it is.
+- Each typed member of a `ListProperty` and of a Property holding several values beside a `valueType`, inside an `@list` too, takes the spelling of its own datatype, `04` typed `xsd:integer` as `4`, `0.0000001` typed `xsd:double` as `1E-7` and `true` typed `xsd:integer` as `1`. A node object's members, a String member and a structured value no `valueType` declares are left as they are.
+- A sub-attribute string typed `xsd:integer` beside an unrecognised `valueType` becomes a declared number, the typed member of a sub-attribute holding several values is spelled as its own datatype commits it, and the row is listed in `sub_attribute_rekeys`. A row whose tree holds no such value is not listed.
+- A history row converts the same way, and its stream records a Property number and no longer a Property string.
+- A queued instance of a notification event and a queued append intent entry convert the same way.
+
 The suite's upgrade tests carry the same upgrade end to end, against a broker upgraded from v1.0.0 on its database, as [Test suite](test-suite.md#the-upgrade-stack) describes.
 
 ## Running

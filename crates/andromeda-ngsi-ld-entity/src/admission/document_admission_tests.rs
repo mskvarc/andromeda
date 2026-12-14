@@ -5,7 +5,12 @@ use crate::{
     document::{EntityDocument, instance_document::InstanceDocument},
     refusal::EntityRefusal,
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier_length::IDENTIFIER_BYTE_LIMIT};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    attribute_type::AttributeType,
+    datatype::recognised::DatatypeError,
+    identifier_length::IDENTIFIER_BYTE_LIMIT,
+};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use sonic_rs::{Value, json};
 
@@ -1010,6 +1015,125 @@ fn a_value_type_outside_the_recognised_set_is_admitted_unchecked() {
     for instance in [annex_c, postal_address, xsd_date_time] {
         admit(&entity_with_instance(&instance), NullSentinelAdmission::Refused).unwrap_or_else(|error| panic!("{instance}: {error:?}"));
     }
+}
+
+/// The six pairs of a literal's own datatype and a `valueType` that give the
+/// literal two data types, each with a text both admit on their own.
+fn conflicting_declarations() -> [(&'static str, &'static str, &'static str); 6] {
+    [
+        ("4", "http://www.w3.org/2001/XMLSchema#integer", "http://www.w3.org/2001/XMLSchema#string"),
+        ("4", "http://www.w3.org/2001/XMLSchema#string", "http://www.w3.org/2001/XMLSchema#integer"),
+        ("true", "http://www.w3.org/2001/XMLSchema#boolean", "http://www.w3.org/2001/XMLSchema#string"),
+        (
+            "2024-01-01T00:00:00Z",
+            "http://www.w3.org/2001/XMLSchema#string",
+            "https://uri.etsi.org/ngsi-ld/DateTime",
+        ),
+        (
+            "2024-01-01T00:00:00Z",
+            "https://uri.etsi.org/ngsi-ld/DateTime",
+            "http://www.w3.org/2001/XMLSchema#string",
+        ),
+        ("2024-01-01", "https://uri.etsi.org/ngsi-ld/Date", "https://uri.etsi.org/ngsi-ld/DateTime"),
+    ]
+}
+
+/// Clause 4.5.2 makes `valueType` the literal's datatype stated a second time
+/// and RDF 1.1 Concepts section 3.3 gives a literal one datatype, so two
+/// recognised declarations giving it two data types contradict each other.
+#[test]
+fn a_literal_whose_datatype_and_value_type_give_two_data_types_is_refused() {
+    for (text, datatype, value_type) in conflicting_declarations() {
+        let instance = property_with_value_type(&json!({"@value": text, "@type": datatype}), value_type);
+        for admission in ADMISSIONS {
+            let error = admit(&entity_with_instance(&instance), admission).expect_err("two data types");
+            assert!(
+                matches!(
+                    error,
+                    EntityRefusal::Datatype {
+                        source: DatatypeError::ConflictingDeclarations { .. },
+                        ..
+                    }
+                ),
+                "{text} {datatype} {value_type} {admission:?}: {error:?}"
+            );
+        }
+        let error = admit_fragment(&instance, NullSentinelAdmission::PartialUpdateFragment).expect_err("two data types");
+        assert!(
+            matches!(
+                error,
+                EntityRefusal::Datatype {
+                    source: DatatypeError::ConflictingDeclarations { .. },
+                    ..
+                }
+            ),
+            "{text} {datatype} {value_type}: {error:?}"
+        );
+        let mut on_a_sub_attribute = property_valued(&json!({"@value": 1}));
+        on_a_sub_attribute["https://example.org/measured"] = json!([instance]);
+        let error = admit(&entity_with_instance(&on_a_sub_attribute), NullSentinelAdmission::Refused).expect_err("two data types");
+        assert!(
+            matches!(
+                error,
+                EntityRefusal::Datatype {
+                    source: DatatypeError::ConflictingDeclarations { .. },
+                    ..
+                }
+            ),
+            "{text} {datatype} {value_type} on a sub-attribute: {error:?}"
+        );
+    }
+}
+
+/// RDF 1.1 Concepts section 5.3 accepts a datatype the broker does not
+/// recognise, so it contradicts no literal, and declarations naming one data
+/// type agree.
+#[test]
+fn a_literal_whose_declarations_give_one_data_type_is_admitted() {
+    for (text, datatype, value_type) in [
+        (
+            "2024-01-01T00:00:00Z",
+            "https://uri.etsi.org/ngsi-ld/DateTime",
+            "https://uri.etsi.org/ngsi-ld/default-context/Timestamp",
+        ),
+        (
+            "4",
+            "http://www.w3.org/2001/XMLSchema#integer",
+            "https://uri.etsi.org/ngsi-ld/default-context/Count",
+        ),
+        ("4", "http://www.w3.org/2001/XMLSchema#integer", "http://www.w3.org/2001/XMLSchema#decimal"),
+        ("4", "http://www.w3.org/2001/XMLSchema#integer", "http://www.w3.org/2001/XMLSchema#integer"),
+        (
+            "2024-01-01",
+            "https://uri.etsi.org/ngsi-ld/default-context/Day",
+            "https://uri.etsi.org/ngsi-ld/Date",
+        ),
+    ] {
+        let instance = property_with_value_type(&json!({"@value": text, "@type": datatype}), value_type);
+        admit(&entity_with_instance(&instance), NullSentinelAdmission::Refused).unwrap_or_else(|error| panic!("{text} {datatype} {value_type}: {error:?}"));
+    }
+}
+
+/// Every declared datatype is held to the literal, so `1.5` typed
+/// `xsd:decimal` beside an `xsd:integer` `valueType` is refused although both
+/// give a number.
+#[test]
+fn a_literal_outside_either_declared_datatype_is_refused() {
+    let instance = property_with_value_type(
+        &json!({"@value": "1.5", "@type": "http://www.w3.org/2001/XMLSchema#decimal"}),
+        "http://www.w3.org/2001/XMLSchema#integer",
+    );
+    let error = admit(&entity_with_instance(&instance), NullSentinelAdmission::Refused).expect_err("not an integer");
+    assert!(
+        matches!(
+            error,
+            EntityRefusal::Datatype {
+                source: DatatypeError::NotAValue(_),
+                ..
+            }
+        ),
+        "{error:?}"
+    );
 }
 
 /// Table 5.2.32-1: the `valueType` of a `LanguageProperty` "shall be equal to
