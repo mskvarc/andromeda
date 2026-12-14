@@ -274,7 +274,7 @@ impl JsonLdEngine {
         let iri = match expand_key(expansion.active(), term) {
             KeyExpansion::Iri(iri) => iri,
             KeyExpansion::Keyword => return Err(JsonLdError::TermIsKeyword),
-            KeyExpansion::NoIri => return Err(JsonLdError::TermNotExpanded),
+            KeyExpansion::Null | KeyExpansion::NoIri => return Err(JsonLdError::TermNotExpanded),
         };
 
         self.term_cache().insert(key.to_owned_key(), iri.clone()).await; // clone: the cache keeps a copy, the caller gets one

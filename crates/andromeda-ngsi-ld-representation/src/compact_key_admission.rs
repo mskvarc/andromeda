@@ -22,9 +22,9 @@
 //!   `@none`, `@prefix`, `@propagate`, `@protected`, `@version` and `@vocab`,
 //!   spelled so or written under a term the context aliases to one (section
 //!   4.1.6);
-//! - in any object, a key written with a term the context maps to null, which
-//!   expands to nothing, so expansion drops it with the value under it
-//!   (Expansion Algorithm step 13.3);
+//! - in any object of a value, a key written with a term the context maps to
+//!   null, which expands to nothing, so expansion drops it with the value
+//!   under it (Expansion Algorithm step 13.3);
 //! - `@index` beside `@set`, which expansion drops with the set object it
 //!   reads as its values (section 9.7, Expansion Algorithm step 17.2);
 //! - in a value object, a key standing for `@language` whose value is the
@@ -46,13 +46,14 @@
 //!   null value the JSON literal `{"@type": "@json", "@value": null}` and a
 //!   removal the NGSI-LD Null.
 //!
-//! A member name is held to the same rules by [`screen_member_name`]: a name
-//! the context aliases to a dropped keyword or maps to null, and, at the top
-//! level of a document, one aliased to `@list`, which expansion drops there
-//! (Expansion Algorithm step 13.4.11.1). The top level of a document and the names of its
-//! attributes are held to the attribute-name rules by the decode of the
-//! request, so the rules here read the values standing below them:
-//! [`screen_keys_in_nested_value`] reads one such value, located from itself.
+//! A member name is read by [`member_name`], by where it stands: the name of
+//! an attribute or of a sub-attribute the context maps to null is no value
+//! content, and its member is dropped as expansion drops it, while a foreign
+//! member of a geometry so named is refused with the keys of a value. The top
+//! level of a document and the names of its attributes are held to the
+//! attribute-name rules by the decode of the request, so the rules here read
+//! the values standing below them: [`screen_keys_in_nested_value`] reads one
+//! such value, located from itself.
 //!
 //! The rules are decidable on the compact payload a client wrote and the terms
 //! of its context ([`ExpansionKeyTerms`]), on nothing else. The walk reads
@@ -81,16 +82,6 @@ use crate::{
 };
 use jsonld_syntax::{Keyword, is_keyword, is_keyword_like};
 
-/// Where a member name stands in a document.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NameStanding {
-    /// At the top level of the document: the name of an entity's attribute.
-    DocumentTop,
-    /// In a node below the top level: the name of a sub-attribute, of an
-    /// attribute of an inline entity, or of a foreign member of a geometry.
-    Attribute,
-}
-
 /// Refuse the first key or null the rules do not admit in a value standing
 /// below the top level of a document, read as JSON-LD: the value of a typed
 /// attribute instance, read apart from the document it was written in, its
@@ -113,28 +104,6 @@ pub fn screen_keys_in_nested_value<'n, N: CompactNode<'n>>(value: N, terms: &Exp
 /// As [`screen_keys_in_nested_value`].
 pub fn screen_keys_under_term<'n, N: CompactNode<'n>>(name: &str, value: N, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     slot_for(terms.reading_of(name)).map_or(Ok(()), |slot| screen_slot(value, slot, terms, &Trail::Top))
-}
-
-/// Refuse a member name, standing where `standing` says, that expansion would
-/// drop: a name of keyword form, an empty name, a name the context aliases to
-/// a keyword a node object drops or maps to null, and at the top level of a
-/// document a name aliased to `@list`.
-///
-/// # Errors
-///
-/// Returns the [`CompactKeyError`] of the name, located as `/` and the name.
-pub fn screen_member_name(name: &str, standing: NameStanding, terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
-    screen_written_key(name, &Trail::Top)?;
-    match (terms.reading_of(name), standing) {
-        (Some(TermReading::Keyword(Keyword::List)), NameStanding::DocumentTop) => Err(CompactKeyError::DroppedTopLevelList {
-            path: Trail::Top.pointer_to(name),
-        }),
-        (Some(TermReading::Keyword(keyword)), NameStanding::DocumentTop | NameStanding::Attribute) => refuse_dropped(keyword, name, &Trail::Top),
-        (Some(TermReading::NullMapped), NameStanding::DocumentTop | NameStanding::Attribute) => Err(CompactKeyError::NullMappedTerm {
-            path: Trail::Top.pointer_to(name),
-        }),
-        (Some(TermReading::LanguageMap | TermReading::KeyedMap | TermReading::Literal) | None, NameStanding::DocumentTop | NameStanding::Attribute) => Ok(()),
-    }
 }
 
 /// How the value under one member is read.
@@ -330,6 +299,7 @@ fn names_an_empty_type<'n, N: CompactNode<'n>>(value: N) -> bool {
 }
 
 pub mod compact_key_error;
+pub mod member_name;
 mod object_reading;
 mod trail;
 

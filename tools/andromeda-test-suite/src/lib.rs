@@ -150,6 +150,7 @@ pub mod notification_sink;
 pub mod notification_uuid;
 pub mod notified_since;
 pub mod nth;
+pub mod null_mapped_names;
 pub mod object_type;
 pub mod outcome;
 pub mod paced_resend;

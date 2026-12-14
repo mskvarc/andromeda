@@ -48,3 +48,4 @@ mod o_bat_ups_9002;
 mod o_bat_ups_9018;
 mod o_bat_ups_9024;
 mod o_bat_ups_9025;
+mod o_bat_ups_9026;

@@ -7,7 +7,9 @@
 //! [`MemberReading::from_fragment_node`] where every attribute is a bare
 //! Attribute Fragment. A refusal is located from the top of the entity. A
 //! member written under a term that redefines its core term is held as written
-//! for the JSON-LD processor instead.
+//! for the JSON-LD processor instead, and an attribute whose name the context
+//! maps to null is left unread, as expansion drops it (clause 5.5.7), whether
+//! the entity is a document or an inline entity of a Relationship.
 
 use crate::{
     attribute::{
@@ -24,6 +26,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_representation::{
+    compact_key_admission::member_name::{NameStanding, member_name_reading},
     compact_node::{CompactNode, NodeShape},
     value_budget::Spent,
 };
@@ -119,7 +122,7 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: Entit
             EntityMember::ObservationSpace => read.observation_space = optional_attribute(&name, member, reading).map_err(at)?,
             EntityMember::OperationSpace => read.operation_space = optional_attribute(&name, member, reading).map_err(at)?,
             EntityMember::Attribute(attribute) => {
-                if structure_budget::is_spent(member) {
+                if member_name_reading(name.as_str(), NameStanding::DocumentTop, member.key_terms()).is_dropped() || structure_budget::is_spent(member) {
                     continue;
                 }
                 let before = structure_budget::mark(member);

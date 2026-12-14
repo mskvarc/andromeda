@@ -132,3 +132,8 @@ mod o_ent_cre_9553;
 mod o_ent_cre_9554;
 mod o_ent_cre_9800;
 mod o_ent_cre_9801;
+mod o_ent_cre_9802;
+mod o_ent_cre_9803;
+mod o_ent_cre_9804;
+mod o_ent_cre_9805;
+mod o_ent_cre_9806;

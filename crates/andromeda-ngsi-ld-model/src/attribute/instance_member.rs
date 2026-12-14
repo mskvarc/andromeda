@@ -15,7 +15,9 @@
 //!
 //! A member written under a term that redefines its core term is not judged:
 //! it is held as written for the JSON-LD processor, and the family's value
-//! member, when it is the one so written, is marked as held.
+//! member, when it is the one so written, is marked as held. A sub-attribute
+//! whose name the context maps to null is left unread, as expansion drops it
+//! (clause 5.5.7).
 
 use crate::{
     attribute::{
@@ -35,6 +37,7 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
+    compact_key_admission::member_name::{NameStanding, member_name_reading},
     compact_node::{CompactNode, NodeKind, compact_member_name::CompactMemberName},
     family_member_admission::{MemberAdmission, prohibited_member},
     proof_seal_admission::{ProofSealMember, proof_seal_admission},
@@ -282,7 +285,8 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
     }
 
     /// The members every family shares: the system members, the
-    /// sub-attributes, and `redefined`, the members held as written.
+    /// sub-attributes but those whose name the context maps to null, and
+    /// `redefined`, the members held as written.
     ///
     /// # Errors
     ///
@@ -296,10 +300,13 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
             if structure_budget::is_spent(*member) {
                 break;
             }
-            structure_budget::spend(*member);
             let attribute_name = CompactMemberName::of_parts(Cow::Borrowed(&**name), *checked)
                 .attribute_name()
                 .map_err(|source| NodeReadError::from(NodeRefusal::AttributeName(source)).within_member(name))?;
+            if member_name_reading(name, NameStanding::Attribute, member.key_terms()).is_dropped() {
+                continue;
+            }
+            structure_budget::spend(*member);
             let value = AttributeValue::from_node(name, *member).map_err(|error| error.within_member(name))?;
             sub_attributes.insert(attribute_name, value);
         }

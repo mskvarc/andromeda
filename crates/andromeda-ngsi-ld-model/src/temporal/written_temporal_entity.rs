@@ -13,7 +13,8 @@
 //!
 //! A fragment names neither `id` nor `type` where the request path names the
 //! evolution (clause 5.6.12.3), so both are optional here and the operation
-//! decides what it requires.
+//! decides what it requires. An attribute whose name the context maps to null
+//! is left unread, as expansion drops it (clause 5.5.7).
 
 use crate::{
     attribute::{
@@ -40,7 +41,10 @@ use andromeda_ngsi_ld_lexicon::{
     time::{date_time::NgsiLdDateTime, rendering::instant_text},
 };
 use andromeda_ngsi_ld_representation::{
-    compact_key_admission::{NameStanding, compact_key_error::CompactKeyError, screen_member_name},
+    compact_key_admission::{
+        compact_key_error::CompactKeyError,
+        member_name::{NameStanding, member_name_reading, screen_member_name},
+    },
     compact_node::{CompactNode, NodeKind, NodeMembers, NodeShape, context_reading::ContextReading, produced_node::ProducedNode},
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
@@ -132,6 +136,9 @@ impl WrittenTemporalEntity {
                         continue;
                     }
                     let attribute_name = AttributeName::from_str(attribute).map_err(|source| at(NodeRefusal::AttributeName(source).into()))?;
+                    if member_name_reading(attribute, NameStanding::DocumentTop, member.key_terms()).is_dropped() {
+                        continue;
+                    }
                     let before = structure_budget::mark(member);
                     structure_budget::spend(member);
                     let (instances, listing) = instances_of(attribute, member).map_err(at)?;
