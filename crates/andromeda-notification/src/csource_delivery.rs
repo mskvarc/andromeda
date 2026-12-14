@@ -171,7 +171,7 @@ impl CsourceNotificationDelivery {
             .claim_notification_slot(
                 &self.target,
                 sub_id,
-                NotificationSlotGate::at(generated_at, subscription.cadence(), subscription.endpoint_cooldown),
+                NotificationSlotGate::at(generated_at, subscription.cadence(), subscription.endpoint_cooldown.as_ref()),
             )
             .await
         {
@@ -244,7 +244,7 @@ impl CsourceNotificationDelivery {
             .receiver_info(subscription.endpoint_receiver_info.as_deref())
             .context(context)
             .tenant(self.tenant.tenant_name())
-            .timeout(subscription.endpoint_timeout)
+            .timeout(subscription.endpoint_timeout.as_ref())
             .subscription_id(&subscription.id)
             .build()
     }

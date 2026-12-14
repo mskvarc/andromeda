@@ -90,7 +90,7 @@ impl NotificationSlotGate {
     /// The gate a subscription of `cadence` and endpoint `cooldown` imposes at
     /// `now`.
     #[must_use]
-    pub fn at(now: DateTime<Utc>, cadence: NotificationCadence, cooldown: Option<PositiveMilliseconds>) -> NotificationSlotGate {
+    pub fn at(now: DateTime<Utc>, cadence: NotificationCadence, cooldown: Option<&PositiveMilliseconds>) -> NotificationSlotGate {
         let notification = match cadence {
             NotificationCadence::Periodic => NotificationStamp::Periodic { tick: now },
             NotificationCadence::OnChange { throttling_secs } => match ceiling_for_throttle(now, throttling_secs) {
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn each_member_sets_only_its_own_ceiling() -> Result<(), &'static str> {
         let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
-        let cooldown = PositiveMilliseconds::try_from(2_000).map_err(|_error| "a positive millisecond count")?;
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("2000").map_err(|_error| "a positive millisecond count")?;
         let throttling = NotificationCadence::OnChange { throttling_secs: Some(5.0) };
 
         let throttled = NotificationSlotGate::at(now, throttling, None);
@@ -286,11 +286,11 @@ mod tests {
         );
         assert!(throttled.last_failure.is_none());
 
-        let cooled = NotificationSlotGate::at(now, UNTHROTTLED, Some(cooldown));
+        let cooled = NotificationSlotGate::at(now, UNTHROTTLED, Some(&cooldown));
         pretty_assertions::assert_eq!(cooled.notification, NotificationStamp::WithOutcome);
         pretty_assertions::assert_eq!(cooled.last_failure, Some(now - TimeDelta::milliseconds(2_000)));
 
-        let both = NotificationSlotGate::at(now, throttling, Some(cooldown));
+        let both = NotificationSlotGate::at(now, throttling, Some(&cooldown));
         pretty_assertions::assert_eq!(both.notification, throttled.notification);
         pretty_assertions::assert_eq!(both.last_failure, cooled.last_failure);
         Ok(())
@@ -315,8 +315,8 @@ mod tests {
     #[test]
     fn an_unthrottled_subscription_counts_its_notification_with_the_outcome() -> Result<(), &'static str> {
         let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
-        let cooldown = PositiveMilliseconds::try_from(2_000).map_err(|_error| "a positive millisecond count")?;
-        for cooldown in [None, Some(cooldown)] {
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("2000").map_err(|_error| "a positive millisecond count")?;
+        for cooldown in [None, Some(&cooldown)] {
             pretty_assertions::assert_eq!(
                 NotificationSlotGate::at(now, UNTHROTTLED, cooldown).notification,
                 NotificationStamp::WithOutcome
@@ -331,14 +331,14 @@ mod tests {
     #[test]
     fn a_refused_claim_reopens_after_the_longer_of_the_throttling_and_the_cooldown() -> Result<(), &'static str> {
         let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
-        let cooldown = PositiveMilliseconds::try_from(2_500).map_err(|_error| "a positive millisecond count")?;
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("2500").map_err(|_error| "a positive millisecond count")?;
         let throttling = NotificationCadence::OnChange { throttling_secs: Some(5.0) };
         for (gate, window) in [
             (NotificationSlotGate::at(now, UNTHROTTLED, None), Duration::ZERO),
             (NotificationSlotGate::at(now, throttling, None), Duration::from_secs(5)),
-            (NotificationSlotGate::at(now, UNTHROTTLED, Some(cooldown)), Duration::from_millis(2_500)),
-            (NotificationSlotGate::at(now, throttling, Some(cooldown)), Duration::from_secs(5)),
-            (NotificationSlotGate::at(now, throttling, Some(cooldown)).unstamped(), Duration::from_secs(5)),
+            (NotificationSlotGate::at(now, UNTHROTTLED, Some(&cooldown)), Duration::from_millis(2_500)),
+            (NotificationSlotGate::at(now, throttling, Some(&cooldown)), Duration::from_secs(5)),
+            (NotificationSlotGate::at(now, throttling, Some(&cooldown)).unstamped(), Duration::from_secs(5)),
             (NotificationSlotGate::at(now, NotificationCadence::Periodic, None), Duration::ZERO),
         ] {
             pretty_assertions::assert_eq!(gate.reopens_after(now), window, "{gate:?}");
@@ -351,9 +351,9 @@ mod tests {
     #[test]
     fn a_refusal_names_each_window_its_stamps_fall_inside_and_when_the_last_one_passes() -> Result<(), &'static str> {
         let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
-        let cooldown = PositiveMilliseconds::try_from(4_000).map_err(|_error| "a positive millisecond count")?;
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("4000").map_err(|_error| "a positive millisecond count")?;
         let throttling = NotificationCadence::OnChange { throttling_secs: Some(10.0) };
-        let gate = NotificationSlotGate::at(now, throttling, Some(cooldown));
+        let gate = NotificationSlotGate::at(now, throttling, Some(&cooldown));
         let notified = now - TimeDelta::seconds(7);
         let failed = now - TimeDelta::seconds(1);
         let stamps = |last_notification, last_failure| DeliveryStamps {
@@ -393,9 +393,9 @@ mod tests {
     #[test]
     fn a_stamp_counts_only_against_a_window_the_gate_has() -> Result<(), &'static str> {
         let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
-        let cooldown = PositiveMilliseconds::try_from(4_000).map_err(|_error| "a positive millisecond count")?;
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("4000").map_err(|_error| "a positive millisecond count")?;
         let failed = now - TimeDelta::seconds(1);
-        let withholding = NotificationSlotGate::at(now, UNTHROTTLED, Some(cooldown)).withholding(
+        let withholding = NotificationSlotGate::at(now, UNTHROTTLED, Some(&cooldown)).withholding(
             now,
             DeliveryStamps {
                 last_notification: Some(now),
@@ -437,10 +437,10 @@ mod tests {
     #[test]
     fn an_unstamped_gate_keeps_both_ceilings_and_stamps_nothing() -> Result<(), &'static str> {
         let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
-        let cooldown = PositiveMilliseconds::try_from(2_000).map_err(|_error| "a positive millisecond count")?;
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("2000").map_err(|_error| "a positive millisecond count")?;
         let throttling = NotificationCadence::OnChange { throttling_secs: Some(5.0) };
 
-        let gate = NotificationSlotGate::at(now, throttling, Some(cooldown)).unstamped();
+        let gate = NotificationSlotGate::at(now, throttling, Some(&cooldown)).unstamped();
         pretty_assertions::assert_eq!(
             gate.notification,
             NotificationStamp::Unstamped {

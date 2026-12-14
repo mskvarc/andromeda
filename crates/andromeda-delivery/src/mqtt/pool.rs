@@ -637,7 +637,7 @@ mod tests {
             .expect("the stalled connection is pooled");
         quiet.state.mark_degraded();
         let mut next = notification(&endpoint, 64);
-        next.timeout = Some(PositiveMilliseconds::try_from(300).expect("a positive millisecond count"));
+        next.timeout = Some(sonic_rs::from_str::<PositiveMilliseconds>("300").expect("a positive millisecond count"));
 
         let outcome = timeout(PROMPTLY, pool.transport_for(&endpoint).deliver(&next))
             .await
@@ -737,7 +737,7 @@ mod tests {
         quiet.state.mark_degraded();
         let allowed = Duration::from_millis(300);
         let mut next = notification(&endpoint, 64);
-        next.timeout = Some(PositiveMilliseconds::try_from(300).expect("a positive millisecond count"));
+        next.timeout = Some(sonic_rs::from_str::<PositiveMilliseconds>("300").expect("a positive millisecond count"));
 
         let started = Instant::now();
         let failure = pool

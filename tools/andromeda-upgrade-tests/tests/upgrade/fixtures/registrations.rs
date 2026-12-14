@@ -57,3 +57,33 @@ pub(crate) async fn insert_registration(pool: &PgPool, id: &str, properties: &Va
     )
     .await
 }
+
+/// The `management.cooldown` and `management.timeout` of a registration, in
+/// whole milliseconds, as a sealed release stored them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StoredPeriods {
+    /// `management.cooldown`.
+    pub(crate) cooldown: i64,
+    /// `management.timeout`.
+    pub(crate) timeout: i64,
+}
+
+/// Inserts the row of a registration `id` declaring a `management` of
+/// `periods`, as a sealed release wrote it, holding `properties` as its
+/// Context Source Property document.
+pub(crate) async fn insert_managed_registration(pool: &PgPool, id: &str, properties: &Value, periods: StoredPeriods) -> Result<(), UpgradeTestError> {
+    insert(
+        pool,
+        "context_source_registrations",
+        vec![
+            ("id", Expr::val(id)),
+            ("endpoint", Expr::val("https://source.example.com/")),
+            ("mode", smallint(1)),
+            ("is_management_declared", Expr::val(true)),
+            ("management_cooldown", Expr::val(periods.cooldown)),
+            ("management_timeout", Expr::val(periods.timeout)),
+            ("context_source_properties", document(properties)),
+        ],
+    )
+    .await
+}

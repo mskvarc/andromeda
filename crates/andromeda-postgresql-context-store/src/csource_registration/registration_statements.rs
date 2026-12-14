@@ -4,7 +4,7 @@ use crate::{
     csource_registration::{mode_code::stored_mode, operation_code::stored_operation, status_code::stored_status},
     store_fault::persistence_error,
 };
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, scope::path::ScopePath};
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, positive_milliseconds::PositiveMilliseconds, scope::path::ScopePath};
 use andromeda_ngsi_ld_model::{
     key_value_pair::KeyValuePair,
     registration::{forwarding_mode::ForwardingMode, operation::CsrOperation, status::CsrStatus},
@@ -19,6 +19,7 @@ use andromeda_postgresql_seaquery::{
 };
 use andromeda_postgresql_stored_values::stored_scope_path::StoredScopePath;
 use andromeda_registration::{error::RegistrationError, store::forwarding_outcome::ForwardingOutcome};
+use bigdecimal::BigDecimal;
 use chrono::{DateTime, Utc};
 use sea_query::{Expr as SeaExpr, ExprTrait, InsertStatement, Query, SimpleExpr, UpdateStatement};
 
@@ -153,12 +154,12 @@ pub(super) struct ManagementColumns {
     pub(super) declared: bool,
     /// `cacheDuration`, as the ISO 8601 text its type writes.
     pub(super) cache_duration: Option<String>,
-    /// `cooldown`, in milliseconds.
-    pub(super) cooldown: Option<i64>,
+    /// `cooldown`, the exact number of milliseconds.
+    pub(super) cooldown: Option<BigDecimal>,
     /// `localOnly`.
     pub(super) local_only: Option<bool>,
-    /// `timeout`, in milliseconds.
-    pub(super) timeout: Option<i64>,
+    /// `timeout`, the exact number of milliseconds.
+    pub(super) timeout: Option<BigDecimal>,
 }
 
 impl ManagementColumns {
@@ -167,11 +168,16 @@ impl ManagementColumns {
         ManagementColumns {
             declared: management.is_some(),
             cache_duration: management.and_then(|management| management.cache_duration.as_ref()).map(ToString::to_string),
-            cooldown: management.and_then(|management| management.cooldown).map(i64::from),
+            cooldown: management.and_then(|management| management.cooldown.as_ref()).map(stored_milliseconds),
             local_only: management.and_then(|management| management.local_only).map(bool::from),
-            timeout: management.and_then(|management| management.timeout).map(i64::from),
+            timeout: management.and_then(|management| management.timeout.as_ref()).map(stored_milliseconds),
         }
     }
+}
+
+/// The decimal a `management_*_milliseconds` column binds for `period`.
+fn stored_milliseconds(period: &PositiveMilliseconds) -> BigDecimal {
+    period.number().decimal().clone() // clone: the statement owns the parameters it binds
 }
 
 /// A registration's `contextSourceInfo` as its two parallel columns, keys
@@ -236,10 +242,12 @@ mod tests {
     use andromeda_postgresql_schema::csr::Csr;
     use andromeda_postgresql_seaquery::statement_arguments::StatementArguments;
     use andromeda_registration::store::{create_params::CreateCsrParams, forwarding_outcome::ForwardingOutcome};
+    use bigdecimal::BigDecimal;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use sea_query::{PostgresQueryBuilder, Query, SimpleExpr};
     use sonic_rs::json;
+    use std::str::FromStr;
 
     /// Clause 4.18 scopes are stored as `ltree` label paths, the encoding
     /// `entity_search.scope_paths` uses, so the clause 4.19 `scopeQ` compiles to
@@ -396,11 +404,21 @@ mod tests {
             ManagementColumns {
                 declared: true,
                 cache_duration: Some("PT10S".to_owned()),
-                cooldown: Some(500),
+                cooldown: Some(BigDecimal::from(500)),
                 local_only: Some(true),
-                timeout: Some(3000),
+                timeout: Some(BigDecimal::from(3000)),
             }
         );
+    }
+
+    /// Table 5.2.34-1 gives `cooldown` and `timeout` the data type Number, so
+    /// each binds as the exact decimal written.
+    #[test]
+    fn a_fractional_or_exponent_cooldown_and_timeout_bind_as_their_exact_decimals() {
+        let management: RegistrationManagementInfo = sonic_rs::from_str(r#"{"cooldown":250.25,"timeout":1e3}"#).expect("valid management");
+        let columns = ManagementColumns::of(Some(&management));
+        assert_eq!(columns.cooldown, Some(BigDecimal::from_str("250.25").expect("a decimal")));
+        assert_eq!(columns.timeout, Some(BigDecimal::from(1000)));
     }
 
     /// An empty `management` object is declared with every member `NULL`, so

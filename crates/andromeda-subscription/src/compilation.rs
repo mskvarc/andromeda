@@ -52,8 +52,8 @@ pub fn compile_subscription(stored: &StoredSubscription, language_matching: Lang
         endpoint_accept: sub.notification.endpoint.accept,
         endpoint_receiver_info: sub.notification.endpoint.receiver_info.clone(), // clone: compiled state owns endpoint configuration.
         endpoint_notifier_info: sub.notification.endpoint.notifier_info.clone(), // clone: compiled state owns endpoint configuration.
-        endpoint_cooldown: sub.notification.endpoint.cooldown,
-        endpoint_timeout: sub.notification.endpoint.timeout,
+        endpoint_cooldown: sub.notification.endpoint.cooldown.clone(),           // clone: compiled state owns endpoint configuration.
+        endpoint_timeout: sub.notification.endpoint.timeout.clone(),             // clone: compiled state owns endpoint configuration.
         triggers,
         watched_attrs,
         selectors,
@@ -99,8 +99,8 @@ pub fn compile_csource_subscription(sub: &Subscription) -> CompiledCsrSubscripti
         endpoint_accept: sub.notification.endpoint.accept,
         endpoint_receiver_info: sub.notification.endpoint.receiver_info.clone(), // clone: compiled state owns endpoint configuration.
         endpoint_notifier_info: sub.notification.endpoint.notifier_info.clone(), // clone: compiled state owns endpoint configuration.
-        endpoint_cooldown: sub.notification.endpoint.cooldown,
-        endpoint_timeout: sub.notification.endpoint.timeout,
+        endpoint_cooldown: sub.notification.endpoint.cooldown.clone(),           // clone: compiled state owns endpoint configuration.
+        endpoint_timeout: sub.notification.endpoint.timeout.clone(),             // clone: compiled state owns endpoint configuration.
         selectors,
         matching_attrs: csource_matching_attributes(sub.selection.watched_attributes.as_deref(), sub.notification.attributes.as_deref()),
         temporal_q: sub

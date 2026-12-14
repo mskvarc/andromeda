@@ -223,8 +223,11 @@ mod tests {
     /// A probe reads the throttling and cooldown windows and writes nothing.
     #[test]
     fn an_unstamped_claim_selects_under_both_windows_and_updates_nothing() {
-        let cooldown = PositiveMilliseconds::try_from(2_000).expect("positive");
-        let sql = claim_sql(StoredKind::Entity, NotificationSlotGate::at(instant(30), THROTTLED, Some(cooldown)).unstamped());
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("2000").expect("positive");
+        let sql = claim_sql(
+            StoredKind::Entity,
+            NotificationSlotGate::at(instant(30), THROTTLED, Some(&cooldown)).unstamped(),
+        );
         assert!(sql.starts_with("SELECT NOW()"), "{sql}");
         assert!(!sql.contains("UPDATE"), "{sql}");
         assert!(sql.contains("last_notification"), "{sql}");
@@ -319,8 +322,11 @@ mod tests {
     /// two are joined by `AND`.
     #[test]
     fn a_checking_claim_admits_only_inside_neither_window() {
-        let cooldown = PositiveMilliseconds::try_from(10_000).expect("a positive millisecond count");
-        let sql = claim_sql(StoredKind::Entity, NotificationSlotGate::at(instant(30), THROTTLED, Some(cooldown)).unstamped());
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("10000").expect("a positive millisecond count");
+        let sql = claim_sql(
+            StoredKind::Entity,
+            NotificationSlotGate::at(instant(30), THROTTLED, Some(&cooldown)).unstamped(),
+        );
         assert!(
             sql.starts_with(concat!(
                 r#"SELECT NOW() AS "claimed_at", ("last_failure" IS NULL OR "last_failure" <= '2026-08-17 12:00:20.000000 +00:00') "#,
@@ -391,8 +397,8 @@ mod tests {
     /// the endpoint's cooldown window and a refused claim sends nothing.
     #[test]
     fn a_cooldown_gates_the_claim_on_the_last_failure_instant() {
-        let cooldown = PositiveMilliseconds::try_from(5_000).expect("a positive millisecond count");
-        let sql = claim_sql(StoredKind::Entity, NotificationSlotGate::at(instant(5), UNTHROTTLED, Some(cooldown)));
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("5000").expect("a positive millisecond count");
+        let sql = claim_sql(StoredKind::Entity, NotificationSlotGate::at(instant(5), UNTHROTTLED, Some(&cooldown)));
         assert!(
             sql.starts_with(r#"SELECT NOW() AS "claimed_at", "last_failure" IS NULL OR "last_failure" <= '2026-08-17 12:00:00.000000 +00:00' AS "admitted""#),
             "{sql}"
@@ -405,10 +411,10 @@ mod tests {
 
     #[test]
     fn a_cooldown_gates_a_periodic_claim_on_the_last_failure_instant() {
-        let cooldown = PositiveMilliseconds::try_from(5_000).expect("a positive millisecond count");
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("5000").expect("a positive millisecond count");
         let sql = claim_sql(
             StoredKind::Entity,
-            NotificationSlotGate::at(instant(5), NotificationCadence::Periodic, Some(cooldown)),
+            NotificationSlotGate::at(instant(5), NotificationCadence::Periodic, Some(&cooldown)),
         );
         let stamped = stamped_part(&sql);
         assert!(stamped.starts_with(r#"UPDATE "subscription_delivery_state""#), "{sql}");
@@ -417,8 +423,8 @@ mod tests {
 
     #[test]
     fn throttling_and_cooldown_gate_the_same_claim_independently() {
-        let cooldown = PositiveMilliseconds::try_from(10_000).expect("a positive millisecond count");
-        let sql = claim_sql(StoredKind::Entity, NotificationSlotGate::at(instant(30), THROTTLED, Some(cooldown)));
+        let cooldown = sonic_rs::from_str::<PositiveMilliseconds>("10000").expect("a positive millisecond count");
+        let sql = claim_sql(StoredKind::Entity, NotificationSlotGate::at(instant(30), THROTTLED, Some(&cooldown)));
         assert!(sql.contains(r#""last_notification" <= '2026-08-17 12:00:00.000000 +00:00'"#), "{sql}");
         assert!(sql.contains(r#""last_failure" <= '2026-08-17 12:00:20.000000 +00:00'"#), "{sql}");
     }

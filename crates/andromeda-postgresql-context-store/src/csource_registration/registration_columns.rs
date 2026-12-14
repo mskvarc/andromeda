@@ -217,9 +217,9 @@ pub(super) fn registration_columns<'a>(
         (Csr::RefreshRate, Expr::val(members.refresh_rate.map(ToString::to_string))),
         (Csr::IsManagementDeclared, Expr::val(management.declared)),
         (Csr::ManagementCacheDuration, Expr::val(management.cache_duration)),
-        (Csr::ManagementCooldown, Expr::val(management.cooldown)),
+        (Csr::ManagementCooldownMilliseconds, Expr::val(management.cooldown)),
         (Csr::ManagementLocalOnly, Expr::val(management.local_only)),
-        (Csr::ManagementTimeout, Expr::val(management.timeout)),
+        (Csr::ManagementTimeoutMilliseconds, Expr::val(management.timeout)),
         (Csr::ContextSourceInfoKeys, Expr::val(owned_texts(info_keys))),
         (Csr::ContextSourceInfoValues, Expr::val(owned_texts(info_values))),
         (

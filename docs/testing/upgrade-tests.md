@@ -82,10 +82,11 @@ The crate's one test target, `upgrade`, has eighteen groups of tests.
 
 - Migration 0039 removes every stored map, its entries and its links: a map v1.0.0 stored records only a digest of its filters as written, which compares with no follow-up request, so a request naming it is answered as one naming an expired map. The migration creates the three relations again with the operation that created a map and the digests of its request in columns of their own.
 
-`registration` covers the Context Source Property document a `csf` filter reads, which every registration row stores and migration 0037 brings to the shape this build writes.
+`registration` covers the Context Source Property document a `csf` filter reads, which every registration row stores and migration 0037 brings to the shape this build writes, and the `management` periods migration 0072 moves into `numeric` columns.
 
 - A document v1.0.0 stored holds the `startAt` and `endAt` of `observationInterval` and `managementInterval` as plain strings. After the upgrade it equals, member for member, the document this build's own builder writes for the same registration, each instant declared as a `DateTime` with its text kept, an open interval still without `endAt`.
 - A member a registrant added that holds an object with a `startAt` of its own keeps it as written, and a document holding no time interval comes through unchanged.
+- A `management.cooldown` of 500 and a `management.timeout` of 4294967296000 milliseconds, which every sealed release stored as whole numbers, read back as the same numbers from `management_cooldown_milliseconds` and `management_timeout_milliseconds`, and a registration declaring no `management` holds neither. Each test runs from each sealed release.
 
 `scope_query` covers the `scopeQ` a v1.0.0 tenant stored with the bare `/#` beside other Scopes, which migration 0041 rewrites in the queries of its Snapshots and migration 0042 in the Subscriptions of every branch, the live one and each Snapshot's, with the functions of a schema migration 0043 drops.
 

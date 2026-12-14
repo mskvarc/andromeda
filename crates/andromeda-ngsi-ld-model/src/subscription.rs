@@ -349,7 +349,7 @@ mod tests {
             subscription_filters::SubscriptionFilters,
         },
     };
-    use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, identifier::Identifier, positive_milliseconds::PositiveMilliseconds};
+    use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, identifier::Identifier};
     use chrono::{TimeZone, Utc};
     use sonic_rs::{JsonValueMutTrait, JsonValueTrait};
     use std::{
@@ -584,40 +584,39 @@ mod tests {
         }
     }
 
-    /// Table 5.2.15-1: `cooldown` and `timeout` are numbers of milliseconds
-    /// restricted to "Greater than 0", so the endpoint keeps them typed and a
-    /// non-positive or non-integer value is a parse failure rather than a
-    /// silently ignored member.
+    /// Table 5.2.15-1: `cooldown` and `timeout` are Numbers of milliseconds
+    /// restricted to "Greater than 0", so a whole number, a fraction and an
+    /// exponent each read as the number written, which is written back in its
+    /// canonical spelling.
     #[test]
-    fn a_subscription_endpoint_carries_its_cooldown_and_timeout_in_milliseconds() {
-        let endpoint: Endpoint = sonic_rs::from_value(&sonic_rs::json!({
-            "uri": "https://receiver.example.com/notify",
-            "cooldown": 250,
-            "timeout": 1500
-        }))
-        .expect("parses");
-        pretty_assertions::assert_eq!(endpoint.cooldown.map(PositiveMilliseconds::get), Some(250));
-        pretty_assertions::assert_eq!(endpoint.timeout.map(PositiveMilliseconds::get), Some(1500));
-        pretty_assertions::assert_eq!(
-            sonic_rs::to_string(&endpoint)
-                .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
-                .expect("serialises"),
-            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "cooldown": 250, "timeout": 1500})
-        );
+    fn a_subscription_endpoint_carries_its_cooldown_and_timeout_as_the_numbers_written() {
+        let cases = [
+            ("250", "1500", "250", "1500"),
+            ("1e3", "1.5", "1000", "1.5"),
+            ("1000.0", "0.001", "1000", "0.001"),
+        ];
+        for (cooldown, timeout, cooldown_read, timeout_read) in cases {
+            let wire = format!(r#"{{"uri":"https://receiver.example.com/notify","cooldown":{cooldown},"timeout":{timeout}}}"#);
+            let endpoint: Endpoint = sonic_rs::from_str(&wire).expect("parses");
+            pretty_assertions::assert_eq!(endpoint.cooldown.as_ref().map(ToString::to_string).as_deref(), Some(cooldown_read), "{wire}");
+            pretty_assertions::assert_eq!(endpoint.timeout.as_ref().map(ToString::to_string).as_deref(), Some(timeout_read), "{wire}");
+            pretty_assertions::assert_eq!(
+                sonic_rs::to_string(&endpoint).expect("serialises"),
+                format!(r#"{{"uri":"https://receiver.example.com/notify","cooldown":{cooldown_read},"timeout":{timeout_read}}}"#),
+                "{wire}"
+            );
+        }
     }
 
-    /// Table 5.2.15-1 restricts both members to "Greater than 0".
+    /// Table 5.2.15-1 restricts both members to "Greater than 0", and a string
+    /// is no Number.
     #[test]
     fn a_subscription_endpoint_rejects_a_non_positive_cooldown_or_timeout() {
-        for wire in [
-            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "cooldown": 0}),
-            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "cooldown": -1}),
-            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "cooldown": "abc"}),
-            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "timeout": 0}),
-            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "timeout": -1}),
-            sonic_rs::json!({"uri": "https://receiver.example.com/notify", "timeout": 1.5}),
-        ] {
-            assert!(sonic_rs::from_value::<Endpoint>(&wire).is_err(), "{wire} must be rejected");
+        for member in ["cooldown", "timeout"] {
+            for value in ["0", "0.0", "-1", "-0.5", r#""abc""#, r#""1.5""#] {
+                let wire = format!(r#"{{"uri":"https://receiver.example.com/notify","{member}":{value}}}"#);
+                assert!(sonic_rs::from_str::<Endpoint>(&wire).is_err(), "{wire} must be rejected");
+            }
         }
     }
 

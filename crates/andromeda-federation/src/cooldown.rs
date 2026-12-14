@@ -157,7 +157,7 @@ impl CooldownRegistry {
 
 /// The registration's own `management.cooldown`, if it sets one.
 fn own_cooldown(registration: &ContextSourceRegistration) -> Option<Duration> {
-    Some(registration.access.management.as_ref()?.cooldown?.as_duration())
+    Some(registration.access.management.as_ref()?.cooldown.as_ref()?.as_duration())
 }
 
 #[cfg(test)]

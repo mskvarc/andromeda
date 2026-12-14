@@ -5,17 +5,16 @@ use andromeda_test_suite::{
     config::SuiteConfig,
     namespace::Namespace,
     problem::{answered, problem},
-    wire::request_to,
 };
-use bytes::Bytes;
 use googletest::prelude::*;
-use http::{HeaderValue, Method, StatusCode, header::CONTENT_TYPE};
+use http::StatusCode;
 use ngsi_ld::{
-    http::headers::Accept,
-    model::{ErrorType, NgsiLdMediaType},
+    http::{UncheckedDocument, headers::Accept, operation::CreateSubscription},
+    model::{ErrorType, NgsiLdMediaType, RawJson},
+    subscription::{Endpoint, NotificationParams, Subscription},
 };
 
-/// Pins: Create Subscription with an endpoint cooldown of 0 or "abc", or a timeout of -1 or 0, answers 400
+/// Pins: Create Subscription with an endpoint cooldown or timeout of 0, 0.0, -1, -0.5 or the string "1.5" answers 400
 /// `BadRequestData` and stores nothing
 /// Clause: Table 5.2.15-1, 5.8.1.4
 #[gtest]
@@ -25,57 +24,31 @@ async fn n_sub_cre_9013_a_cooldown_or_timeout_that_is_not_a_positive_number_is_b
     let broker = broker::front()?;
     let config = SuiteConfig::get()?;
     let unreachable = config.unreachable_origin().origin().ascii_serialization();
-    let subscription_refused_0_id = namespace.subscription_id("refused-0")?;
-    let subscription_refused_1_id = namespace.subscription_id("refused-1")?;
-    let subscription_refused_2_id = namespace.subscription_id("refused-2")?;
-    let subscription_refused_3_id = namespace.subscription_id("refused-3")?;
-    // The model refuses this subscription, so it is sent as written.
-    let request = request_to(&broker, Method::POST, "subscriptions")?.append_header(CONTENT_TYPE, HeaderValue::from_static("application/json")).body(Bytes::from(format!("{{\n    \"id\": \"urn:ngsi-ld:Subscription:{namespace}-refused-0\",\n    \"type\": \"Subscription\",\n    \"entities\": [\n        {{\n            \"id\": \"urn:ngsi-ld:Building:{namespace}-refused\",\n            \"type\": \"Building_{namespace}\"\n        }}\n    ],\n    \"notification\": {{\n        \"endpoint\": {{\n            \"uri\": \"{unreachable}/notify\",\n            \"accept\": \"application/json\",\n            \"cooldown\": 0\n        }}\n    }}\n}}")));
-    let answer = broker.send_unchecked(request).await;
-    expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
-    let answer_2 = broker
-        .with_responses()
-        .with_accept(Accept::new(NgsiLdMediaType::Json))
-        .subscriptions()
-        .retrieve(&subscription_refused_0_id)
-        .send()
-        .await;
-    expect_that!(&answer_2, answered(StatusCode::NOT_FOUND));
-    // The model refuses this subscription, so it is sent as written.
-    let request_2 = request_to(&broker, Method::POST, "subscriptions")?.append_header(CONTENT_TYPE, HeaderValue::from_static("application/json")).body(Bytes::from(format!("{{\n    \"id\": \"urn:ngsi-ld:Subscription:{namespace}-refused-1\",\n    \"type\": \"Subscription\",\n    \"entities\": [\n        {{\n            \"id\": \"urn:ngsi-ld:Building:{namespace}-refused\",\n            \"type\": \"Building_{namespace}\"\n        }}\n    ],\n    \"notification\": {{\n        \"endpoint\": {{\n            \"uri\": \"{unreachable}/notify\",\n            \"accept\": \"application/json\",\n            \"cooldown\": \"abc\"\n        }}\n    }}\n}}")));
-    let answer_3 = broker.send_unchecked(request_2).await;
-    expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
-    let answer_4 = broker
-        .with_responses()
-        .with_accept(Accept::new(NgsiLdMediaType::Json))
-        .subscriptions()
-        .retrieve(&subscription_refused_1_id)
-        .send()
-        .await;
-    expect_that!(&answer_4, answered(StatusCode::NOT_FOUND));
-    // The model refuses this subscription, so it is sent as written.
-    let request_3 = request_to(&broker, Method::POST, "subscriptions")?.append_header(CONTENT_TYPE, HeaderValue::from_static("application/json")).body(Bytes::from(format!("{{\n    \"id\": \"urn:ngsi-ld:Subscription:{namespace}-refused-2\",\n    \"type\": \"Subscription\",\n    \"entities\": [\n        {{\n            \"id\": \"urn:ngsi-ld:Building:{namespace}-refused\",\n            \"type\": \"Building_{namespace}\"\n        }}\n    ],\n    \"notification\": {{\n        \"endpoint\": {{\n            \"uri\": \"{unreachable}/notify\",\n            \"accept\": \"application/json\",\n            \"timeout\": -1\n        }}\n    }}\n}}")));
-    let answer_5 = broker.send_unchecked(request_3).await;
-    expect_that!(&answer_5, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
-    let answer_6 = broker
-        .with_responses()
-        .with_accept(Accept::new(NgsiLdMediaType::Json))
-        .subscriptions()
-        .retrieve(&subscription_refused_2_id)
-        .send()
-        .await;
-    expect_that!(&answer_6, answered(StatusCode::NOT_FOUND));
-    // The model refuses this subscription, so it is sent as written.
-    let request_4 = request_to(&broker, Method::POST, "subscriptions")?.append_header(CONTENT_TYPE, HeaderValue::from_static("application/json")).body(Bytes::from(format!("{{\n    \"id\": \"urn:ngsi-ld:Subscription:{namespace}-refused-3\",\n    \"type\": \"Subscription\",\n    \"entities\": [\n        {{\n            \"id\": \"urn:ngsi-ld:Building:{namespace}-refused\",\n            \"type\": \"Building_{namespace}\"\n        }}\n    ],\n    \"notification\": {{\n        \"endpoint\": {{\n            \"uri\": \"{unreachable}/notify\",\n            \"accept\": \"application/json\",\n            \"timeout\": 0\n        }}\n    }}\n}}")));
-    let answer_7 = broker.send_unchecked(request_4).await;
-    expect_that!(&answer_7, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
-    let answer_8 = broker
-        .with_responses()
-        .with_accept(Accept::new(NgsiLdMediaType::Json))
-        .subscriptions()
-        .retrieve(&subscription_refused_3_id)
-        .send()
-        .await;
-    expect_that!(&answer_8, answered(StatusCode::NOT_FOUND));
+    let refused_type = namespace.entity_type("Building")?;
+    for member in ["cooldown", "timeout"] {
+        for (index, value) in ["0", "0.0", "-1", "-0.5", r#""1.5""#].into_iter().enumerate() {
+            let subscription_id = namespace.subscription_id(format!("refused-{member}-{index}"))?;
+            let subscription = Subscription::builder()
+                .id(subscription_id.clone())
+                .entities([refused_type.as_str()])
+                .notification(NotificationParams::builder(Endpoint::builder(format!("{unreachable}/notify")).accept(NgsiLdMediaType::Json).build()?).build()?)
+                .build()?;
+            // The model refuses the value, so `notification` is written as text.
+            let notification: RawJson =
+                format!(r#"{{"endpoint": {{"uri": "{unreachable}/notify", "accept": "application/json", "{member}": {value}}}}}"#).parse()?;
+            let document = UncheckedDocument::try_from(subscription.render())?.set_member("notification", &notification);
+            let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+            let answer = broker.send_unchecked(request).await;
+            expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData), "{member} {value}");
+            let missing = broker
+                .with_responses()
+                .with_accept(Accept::new(NgsiLdMediaType::Json))
+                .subscriptions()
+                .retrieve(&subscription_id)
+                .send()
+                .await;
+            expect_that!(&missing, answered(StatusCode::NOT_FOUND), "{member} {value}");
+        }
+    }
     Ok(())
 }

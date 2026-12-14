@@ -5,7 +5,7 @@ use crate::{
         mode_code::mode_of,
         operation_code::operation_of,
         status_code::status_of,
-        stored_registration_error::{StoredIntervalError, StoredRegistrationError},
+        stored_registration_error::{StoredIntervalError, StoredMillisecondsError, StoredRegistrationError},
     },
     error::ContextStoreError,
 };
@@ -35,10 +35,12 @@ use andromeda_ngsi_ld_model::{
     registration_management::{LocalScope, RegistrationManagementInfo},
     time_interval::TimeInterval,
 };
+use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_postgresql_encoding::ewkb::{Ewkb, EwkbError};
 use andromeda_postgresql_json::json_text::JsonText;
 use andromeda_postgresql_stored_values::{csr_mode::CsrModeCode, csr_operation::CsrOperationCode, csr_status::CsrStatusCode};
+use bigdecimal::BigDecimal;
 use chrono::{DateTime, Utc};
 use mediatype::MediaTypeBuf;
 use serde::de::DeserializeOwned;
@@ -201,9 +203,9 @@ fn row_to_access(row: &PgRow) -> Result<ContextSourceAccess, ContextStoreError> 
     let management = management_of(StoredManagement {
         declared: row.try_get("is_management_declared")?,
         cache_duration: row.try_get("management_cache_duration")?,
-        cooldown: row.try_get("management_cooldown")?,
+        cooldown: row.try_get("management_cooldown_milliseconds")?,
         local_only: row.try_get("management_local_only")?,
-        timeout: row.try_get("management_timeout")?,
+        timeout: row.try_get("management_timeout_milliseconds")?,
     })?;
     let context_source_info = context_source_info_of(row.try_get("context_source_info_keys")?, row.try_get("context_source_info_values")?)?;
     let context_source_alias = row_to_alias(row)?;
@@ -247,12 +249,12 @@ struct StoredManagement {
     declared: bool,
     /// `management_cache_duration`.
     cache_duration: Option<String>,
-    /// `management_cooldown`.
-    cooldown: Option<i64>,
+    /// `management_cooldown_milliseconds`.
+    cooldown: Option<BigDecimal>,
     /// `management_local_only`.
     local_only: Option<bool>,
-    /// `management_timeout`.
-    timeout: Option<i64>,
+    /// `management_timeout_milliseconds`.
+    timeout: Option<BigDecimal>,
 }
 
 /// The `management` member (Table 5.2.34-1) the columns hold; `None` when the
@@ -267,16 +269,8 @@ fn management_of(stored: StoredManagement) -> Result<Option<RegistrationManageme
         };
     }
     let cache_duration = duration_of(stored.cache_duration, StoredRegistrationError::ManagementCacheDuration)?;
-    let cooldown = stored
-        .cooldown
-        .map(PositiveMilliseconds::try_from)
-        .transpose()
-        .map_err(StoredRegistrationError::ManagementCooldown)?;
-    let timeout = stored
-        .timeout
-        .map(PositiveMilliseconds::try_from)
-        .transpose()
-        .map_err(StoredRegistrationError::ManagementTimeout)?;
+    let cooldown = milliseconds_of(stored.cooldown).map_err(StoredRegistrationError::ManagementCooldown)?;
+    let timeout = milliseconds_of(stored.timeout).map_err(StoredRegistrationError::ManagementTimeout)?;
     Ok(Some(
         RegistrationManagementInfo::builder()
             .cache_duration(cache_duration)
@@ -285,6 +279,13 @@ fn management_of(stored: StoredManagement) -> Result<Option<RegistrationManageme
             .timeout(timeout)
             .build(),
     ))
+}
+
+/// The period a nullable `management_*_milliseconds` column holds.
+fn milliseconds_of(stored: Option<BigDecimal>) -> Result<Option<PositiveMilliseconds>, StoredMillisecondsError> {
+    stored
+        .map(|decimal| Ok(PositiveMilliseconds::try_from(JsonNumber::from_decimal(&decimal)?)?))
+        .transpose()
 }
 
 /// The `contextSourceInfo` pairs the two parallel columns hold, in written
@@ -387,7 +388,7 @@ mod tests {
     use crate::csource_registration::{
         mapper::{StoredManagement, context_source_info_of, duration_of, interval_of, management_of},
         registration_columns::{RegistrationFields, registration_columns},
-        stored_registration_error::{StoredIntervalError, StoredRegistrationError},
+        stored_registration_error::{StoredIntervalError, StoredMillisecondsError, StoredRegistrationError},
     };
     use andromeda_ngsi_ld_lexicon::{duration::Iso8601Duration, time::date_time::NgsiLdDateTime};
     use andromeda_ngsi_ld_model::{
@@ -402,22 +403,28 @@ mod tests {
         resolved_update::apply_fragment,
         store::{create_params::CreateCsrParams, update_fragment::CsrUpdateFragment},
     };
+    use bigdecimal::BigDecimal;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use sea_query::{SimpleExpr, Value};
     use sonic_rs::json;
+    use std::str::FromStr;
 
     fn instant(raw: &str) -> DateTime<Utc> {
         raw.parse::<NgsiLdDateTime>().expect("a valid instant").get()
     }
 
-    fn management(cache_duration: Option<&str>, cooldown: Option<i64>, local_only: Option<bool>, timeout: Option<i64>) -> StoredManagement {
+    fn decimal(text: &str) -> BigDecimal {
+        BigDecimal::from_str(text).expect("a decimal")
+    }
+
+    fn management(cache_duration: Option<&str>, cooldown: Option<&str>, local_only: Option<bool>, timeout: Option<&str>) -> StoredManagement {
         StoredManagement {
             declared: true,
             cache_duration: cache_duration.map(str::to_owned),
-            cooldown,
+            cooldown: cooldown.map(decimal),
             local_only,
-            timeout,
+            timeout: timeout.map(decimal),
         }
     }
 
@@ -448,7 +455,7 @@ mod tests {
 
     #[test]
     fn the_management_members_read_back_as_written() {
-        let read = management_of(management(Some("PT10S"), Some(500), Some(true), Some(3000)))
+        let read = management_of(management(Some("PT10S"), Some("500"), Some(true), Some("3000")))
             .expect("the members read back")
             .expect("management is declared");
         let written: RegistrationManagementInfo =
@@ -556,33 +563,38 @@ mod tests {
         ));
     }
 
+    /// Table 5.2.34-1 gives both members the data type Number, so a count
+    /// past the 64-bit range and a fraction read back as stored.
     #[test]
-    fn a_cooldown_and_timeout_above_the_32_bit_range_read_back_unchanged() {
-        let beyond = i64::from(u32::MAX) + 1;
-        let read = management_of(management(None, Some(beyond), None, Some(i64::MAX)))
-            .expect("the members read back")
-            .expect("management is declared");
-        assert_eq!(read.cooldown.map(i64::from), Some(beyond));
-        assert_eq!(read.timeout.map(i64::from), Some(i64::MAX));
+    fn a_cooldown_and_timeout_past_64_bits_or_with_a_fraction_read_back_unchanged() {
+        for (cooldown, timeout) in [("4294967296", "9223372036854775808"), ("250.25", "0.001")] {
+            let read = management_of(management(None, Some(cooldown), None, Some(timeout)))
+                .expect("the members read back")
+                .expect("management is declared");
+            assert_eq!(read.cooldown.as_ref().map(ToString::to_string).as_deref(), Some(cooldown));
+            assert_eq!(read.timeout.as_ref().map(ToString::to_string).as_deref(), Some(timeout));
+        }
     }
 
     #[test]
-    fn a_non_positive_cooldown_is_refused() {
-        assert!(matches!(
-            management_of(management(None, Some(0), None, None)),
-            Err(StoredRegistrationError::ManagementCooldown(_))
-        ));
-        assert!(matches!(
-            management_of(management(None, None, None, Some(-1))),
-            Err(StoredRegistrationError::ManagementTimeout(_))
-        ));
+    fn a_non_positive_cooldown_or_timeout_is_refused() {
+        for stored in ["0", "-1", "-0.5"] {
+            assert!(matches!(
+                management_of(management(None, Some(stored), None, None)),
+                Err(StoredRegistrationError::ManagementCooldown(StoredMillisecondsError::NotPositive(_)))
+            ));
+            assert!(matches!(
+                management_of(management(None, None, None, Some(stored))),
+                Err(StoredRegistrationError::ManagementTimeout(StoredMillisecondsError::NotPositive(_)))
+            ));
+        }
     }
 
     #[test]
     fn a_member_of_an_undeclared_management_is_refused() {
         let undeclared = StoredManagement {
             declared: false,
-            ..management(None, Some(500), None, None)
+            ..management(None, Some("500"), None, None)
         };
         assert!(matches!(management_of(undeclared), Err(StoredRegistrationError::UndeclaredManagement)));
     }

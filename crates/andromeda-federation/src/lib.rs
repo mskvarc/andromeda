@@ -425,7 +425,7 @@ impl FederationService {
             .access
             .management
             .as_ref()
-            .and_then(|management| management.timeout)
+            .and_then(|management| management.timeout.as_ref())
             .map_or(self.default_timeout, PositiveMilliseconds::as_duration)
     }
 }

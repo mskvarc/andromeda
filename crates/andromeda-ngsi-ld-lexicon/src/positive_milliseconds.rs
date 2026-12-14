@@ -1,110 +1,153 @@
-//! A strictly positive duration expressed in whole milliseconds.
+//! A strictly positive period in milliseconds, held as the exact number it is
+//! written as.
 
+use andromeda_ngsi_ld_number::JsonNumber;
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
-use std::{num::NonZeroI64, time::Duration};
+use std::time::Duration;
 use thiserror::Error;
 
-/// A duration in milliseconds the spec restricts to "Greater than 0".
+/// The power of ten that turns milliseconds into nanoseconds.
+const NANOSECONDS_PER_MILLISECOND_EXPONENT: u8 = 6;
+
+/// The nanoseconds of a second.
+const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
+
+/// A period in milliseconds the spec restricts to "Greater than 0".
 ///
 /// Two data types carry a pair of these under the same restriction: the
 /// `RegistrationManagementInfo` of Table 5.2.34-1 and the `Endpoint` of
-/// Table 5.2.15-1, each with a `cooldown` and a `timeout`. The specification
-/// sets no upper bound, so every positive signed 64-bit count is admitted: the
-/// same range a PostgreSQL `bigint` and a `chrono` time delta hold, about 292
-/// million years. The wire value is read as a signed integer so that a
-/// negative number is rejected with the same restriction message as zero,
-/// rather than as an opaque unsigned-decoding failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Display, Serialize, Deserialize)]
+/// Table 5.2.15-1, each with a `cooldown` and a `timeout`. Both tables give the
+/// member the data type Number, and mark a whole number as Positive Integer
+/// or Unsigned integer where they require one, so a fraction and an exponent
+/// are valid. The period is the exact number written, in the range of every
+/// JSON number the broker holds, and is written back in that number's
+/// canonical spelling: `1e3` and `1000.0` are both written `1000`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Display, Serialize, Deserialize)]
 #[display("{_0}")]
-#[serde(try_from = "i64", into = "i64")]
-pub struct PositiveMilliseconds(NonZeroI64);
+#[serde(try_from = "JsonNumber")]
+pub struct PositiveMilliseconds(JsonNumber);
 
 /// Why a number cannot be a [`PositiveMilliseconds`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PositiveMillisecondsError {
     /// The value was zero or negative.
     #[error("millisecond value must be greater than 0, got {0}")]
-    NotPositive(i64),
+    NotPositive(JsonNumber),
 }
 
 impl PositiveMilliseconds {
-    /// The number of milliseconds.
+    /// The number of milliseconds, exactly.
     #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0.get().unsigned_abs()
+    pub const fn number(&self) -> &JsonNumber {
+        &self.0
     }
 
-    /// The value as a standard-library duration.
+    /// The period as a standard-library duration, rounded up to the next
+    /// whole nanosecond, so a wait is never shorter than the period. A period
+    /// past the longest duration is the longest duration.
     #[must_use]
-    pub const fn as_duration(self) -> Duration {
-        Duration::from_millis(self.get())
+    pub fn as_duration(&self) -> Duration {
+        self.0
+            .scaled_ceiling(NANOSECONDS_PER_MILLISECOND_EXPONENT)
+            .and_then(duration_of_nanoseconds)
+            .unwrap_or(Duration::MAX)
     }
 }
 
-impl TryFrom<i64> for PositiveMilliseconds {
+/// The duration of `nanoseconds`; `None` past the longest duration.
+fn duration_of_nanoseconds(nanoseconds: u128) -> Option<Duration> {
+    let seconds = u64::try_from(nanoseconds / NANOSECONDS_PER_SECOND).ok()?;
+    let subsecond = u32::try_from(nanoseconds % NANOSECONDS_PER_SECOND).ok()?;
+    Some(Duration::new(seconds, subsecond))
+}
+
+impl TryFrom<JsonNumber> for PositiveMilliseconds {
     type Error = PositiveMillisecondsError;
 
-    fn try_from(value: i64) -> Result<PositiveMilliseconds, PositiveMillisecondsError> {
-        NonZeroI64::new(value)
-            .filter(|count| count.is_positive())
-            .map(PositiveMilliseconds)
-            .ok_or(PositiveMillisecondsError::NotPositive(value))
-    }
-}
-
-// The wire form clause 5.2.34 defines is a JSON number, and `#[serde(into)]`
-// needs an owned conversion to it; `derive_more::Into` cannot unwrap through
-// the inner `NonZeroI64`.
-impl From<PositiveMilliseconds> for i64 {
-    fn from(value: PositiveMilliseconds) -> i64 {
-        value.0.get()
+    fn try_from(number: JsonNumber) -> Result<PositiveMilliseconds, PositiveMillisecondsError> {
+        if number > JsonNumber::from(0_u8) {
+            Ok(PositiveMilliseconds(number))
+        } else {
+            Err(PositiveMillisecondsError::NotPositive(number))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::positive_milliseconds::{PositiveMilliseconds, PositiveMillisecondsError};
-    use std::time::Duration;
+    use andromeda_ngsi_ld_number::JsonNumber;
+    use std::{str::FromStr, time::Duration};
 
+    fn read(text: &str) -> PositiveMilliseconds {
+        sonic_rs::from_str(text).expect("a positive millisecond count")
+    }
+
+    /// Table 5.2.15-1 and Table 5.2.34-1 give `cooldown` and `timeout` the data
+    /// type Number, so a fraction and an exponent read as the number they
+    /// spell and are written in its canonical spelling.
     #[test]
-    fn a_positive_value_is_accepted_and_converts_to_a_duration() {
-        let value = PositiveMilliseconds::try_from(1500).expect("positive value");
-        pretty_assertions::assert_eq!(value.get(), 1500);
-        pretty_assertions::assert_eq!(value.as_duration(), Duration::from_millis(1500));
-        pretty_assertions::assert_eq!(value.to_string(), "1500");
+    fn a_fraction_or_an_exponent_reads_as_its_number_and_is_written_canonically() {
+        let cases = [
+            ("1.5", "1.5"),
+            ("1000.0", "1000"),
+            ("1e3", "1000"),
+            ("0.001", "0.001"),
+            ("250.25", "250.25"),
+            ("3000", "3000"),
+            ("9223372036854775808", "9223372036854775808"),
+        ];
+        for (written, canonical) in cases {
+            let period = read(written);
+            pretty_assertions::assert_eq!(sonic_rs::to_string(&period).expect("a JSON number"), canonical, "{written}");
+            pretty_assertions::assert_eq!(period.number(), &JsonNumber::from_str(written).expect("a number"), "{written}");
+        }
     }
 
     #[test]
-    fn zero_and_negative_values_are_rejected_as_not_positive() {
-        pretty_assertions::assert_eq!(PositiveMilliseconds::try_from(0), Err(PositiveMillisecondsError::NotPositive(0)));
-        pretty_assertions::assert_eq!(PositiveMilliseconds::try_from(-5), Err(PositiveMillisecondsError::NotPositive(-5)));
-        pretty_assertions::assert_eq!(PositiveMilliseconds::try_from(i64::MIN), Err(PositiveMillisecondsError::NotPositive(i64::MIN)));
+    fn zero_and_negative_numbers_are_refused_as_not_positive() {
+        for text in ["0", "0.0", "-0", "-1", "-0.5", "-1e-7"] {
+            let number = JsonNumber::from_str(text).expect("a number");
+            pretty_assertions::assert_eq!(
+                PositiveMilliseconds::try_from(number.clone()),
+                Err(PositiveMillisecondsError::NotPositive(number)),
+                "{text}"
+            );
+            assert!(sonic_rs::from_str::<PositiveMilliseconds>(text).is_err(), "{text}");
+        }
     }
 
     #[test]
-    fn a_value_beyond_u32_round_trips_through_json() {
-        let parsed: PositiveMilliseconds = sonic_rs::from_str("4294967296000").expect("a count above u32 parses");
-        pretty_assertions::assert_eq!(parsed.get(), 4_294_967_296_000);
-        pretty_assertions::assert_eq!(parsed.as_duration(), Duration::from_secs(4_294_967_296));
-        pretty_assertions::assert_eq!(sonic_rs::to_string(&parsed).expect("serialises"), "4294967296000");
+    fn a_string_or_another_value_is_no_period() {
+        for text in [r#""10""#, r#""1.5""#, "true", "null", "[1]"] {
+            assert!(sonic_rs::from_str::<PositiveMilliseconds>(text).is_err(), "{text}");
+        }
     }
 
+    /// A wait rounds a fraction of a nanosecond up, so it is never shorter
+    /// than the period.
     #[test]
-    fn the_largest_signed_count_is_accepted_and_one_past_it_is_refused() {
-        let widest: PositiveMilliseconds = sonic_rs::from_str("9223372036854775807").expect("i64::MAX parses");
-        pretty_assertions::assert_eq!(i64::from(widest), i64::MAX);
-        assert!(sonic_rs::from_str::<PositiveMilliseconds>("9223372036854775808").is_err());
+    fn a_period_is_waited_for_rounded_up_to_the_next_nanosecond() {
+        let cases = [
+            ("1.5", Duration::from_micros(1_500)),
+            ("1e3", Duration::from_secs(1)),
+            ("0.001", Duration::from_micros(1)),
+            ("0.0000001", Duration::from_nanos(1)),
+            ("0.0000015", Duration::from_nanos(2)),
+            ("4294967296000", Duration::from_secs(4_294_967_296)),
+            ("9223372036854775807", Duration::new(9_223_372_036_854_775, 807_000_000)),
+        ];
+        for (text, wait) in cases {
+            pretty_assertions::assert_eq!(read(text).as_duration(), wait, "{text}");
+        }
     }
 
+    /// `18446744073709551616000` milliseconds are `u64::MAX + 1` seconds, a
+    /// nanosecond past the longest duration.
     #[test]
-    fn serde_reads_a_json_number_and_rejects_zero_negative_and_non_integers() {
-        let parsed: PositiveMilliseconds = sonic_rs::from_str("3000").expect("positive number parses");
-        pretty_assertions::assert_eq!(parsed.get(), 3000);
-        pretty_assertions::assert_eq!(sonic_rs::to_string(&parsed).expect("serialises"), "3000");
-        assert!(sonic_rs::from_str::<PositiveMilliseconds>("0").is_err());
-        assert!(sonic_rs::from_str::<PositiveMilliseconds>("-1").is_err());
-        assert!(sonic_rs::from_str::<PositiveMilliseconds>("1.5").is_err());
-        assert!(sonic_rs::from_str::<PositiveMilliseconds>("\"10\"").is_err());
+    fn a_period_past_the_longest_duration_waits_the_longest_duration() {
+        pretty_assertions::assert_eq!(read("18446744073709551616000").as_duration(), Duration::MAX);
+        pretty_assertions::assert_eq!(read("1e30").as_duration(), Duration::MAX);
     }
 }

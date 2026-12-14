@@ -181,7 +181,7 @@ impl IntervalNotificationOperation {
         // endpoint's `cooldown` still suppresses a notification that would
         // follow too soon after a failure. A periodic claim records the tick
         // itself, so the send path needs no separate write.
-        let gate = NotificationSlotGate::at(cutoff, NotificationCadence::Periodic, sub.notification.endpoint.cooldown);
+        let gate = NotificationSlotGate::at(cutoff, NotificationCadence::Periodic, sub.notification.endpoint.cooldown.as_ref());
         let record = match self.sub_repo.claim_notification_slot(&self.target, &sub.id, gate).await {
             Ok(NotificationSlot::Claimed(record)) => record,
             Ok(NotificationSlot::Suppressed(_)) => return None,
@@ -219,7 +219,7 @@ impl IntervalNotificationOperation {
             .context(&context)
             .tenant(self.tenant.tenant_name())
             .snapshot(self.target.snapshot().map(SnapshotTarget::snapshot_id))
-            .timeout(sub.notification.endpoint.timeout)
+            .timeout(sub.notification.endpoint.timeout.as_ref())
             .subscription_id(&sub.id)
             .build();
 

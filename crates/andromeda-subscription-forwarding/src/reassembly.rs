@@ -329,7 +329,7 @@ impl SubscriptionForwardingService {
             .receiver_info(endpoint.receiver_info.as_deref())
             .context(&context)
             .tenant(self.tenant.tenant_name())
-            .timeout(endpoint.timeout)
+            .timeout(endpoint.timeout.as_ref())
             .subscription_id(&local)
             .build();
         let shape = DataShape {
@@ -356,7 +356,7 @@ impl SubscriptionForwardingService {
         // subscription's other notifications. The slot is claimed only once
         // the copy is ready to send, so a copy that failed before it was sent
         // spends no slot and the sender's retry is delivered.
-        let gate = NotificationSlotGate::at(generated_at, compiled.cadence(), compiled.endpoint_cooldown);
+        let gate = NotificationSlotGate::at(generated_at, compiled.cadence(), compiled.endpoint_cooldown.as_ref());
         let record = match self.subscriptions.claim_notification_slot(&self.live_target, &local, gate).await? {
             NotificationSlot::Claimed(record) => record,
             NotificationSlot::Suppressed(_) => {
