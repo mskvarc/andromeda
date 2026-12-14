@@ -28,12 +28,12 @@ use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_pool::{idle_checkout::read_idle, pool_share::PoolLane};
 use andromeda_postgresql_schema::{
     current::{CurrentAttributes, E, Entities, EntitySearch},
-    name_dictionary::AttributeNames,
+    name_dictionary::{AttributeNames, EntityTypeNames},
     subscriptions::Subscriptions,
 };
-use andromeda_postgresql_seaquery::{pg_operator::PgBinaryOperator, statement::Statement};
+use andromeda_postgresql_seaquery::{literal::int_literal, pg_operator::PgBinaryOperator, statement::Statement};
 use andromeda_postgresql_stored_values::{dataset_key::DatasetKey, subscription_kind::SubscriptionKindCode, subscription_status::SubscriptionStatusCode};
-use sea_query::{Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, SimpleExpr};
+use sea_query::{Expr, ExprTrait, Iden, JoinType, Keyword, Order, Query, SelectStatement, SimpleExpr, UnionType};
 use sqlx::Row;
 use strum::IntoEnumIterator;
 
@@ -52,37 +52,65 @@ struct Scoped;
 #[iden = "watched"]
 struct Watched;
 
-/// One row per type the entity carries, each naming whether it held a Scope
-/// and the version a deletion compares against: the
-/// [`entity_types_statement`] with the columns
-/// `(s.scope_paths IS NOT NULL) AS scoped`, `e.entity_key` and
-/// `e.write_count` beside the name.
-///
-/// The version is read by the first statement of the outline and the instances
-/// by the second, so an instance a concurrent write adds in between moves the
-/// version past the one read and the deletion's compare-and-set refuses it,
-/// rather than the deletion leaving that instance without a tombstone.
-fn outline_types_statement(target: &ContextTarget, id: &str) -> SelectStatement {
-    let mut statement = entity_types_statement(target, id);
-    statement
-        .expr_as(Expr::col((Search, EntitySearch::ScopePaths)).is_not_null(), Scoped)
-        .column((E, Entities::EntityKey))
-        .column((E, Entities::WriteCount));
-    statement
-}
+/// The part of the outline a row belongs to, `part`.
+#[derive(Iden, Clone, Copy)]
+#[iden = "part"]
+struct Part;
 
-/// One row per attribute instance the entity holds:
+/// The part of the outline a row names a type of the entity in.
+const TYPE_PART: i32 = 0;
+
+/// The part of the outline a row names an attribute instance of the entity in.
+const INSTANCE_PART: i32 = 1;
+
+/// The outline in one statement: one row per type the entity carries, each
+/// naming whether it held a Scope and the version a deletion compares against,
+/// then one row per attribute instance it holds, the types by name:
 ///
 /// ```sql
-/// SELECT an.name, ca.dataset_key, ca.attribute_kind
-/// FROM entities e JOIN current_attributes ca ON ca.entity_key = e.entity_key
-/// JOIN attribute_names an ON an.attribute_name_key = ca.attribute_name_key
+/// SELECT n.name, 0 AS part, (s.scope_paths IS NOT NULL) AS scoped, e.entity_key,
+///   e.write_count, NULL AS dataset_key, NULL AS attribute_kind
+/// FROM entities e JOIN entity_search s ON s.entity_key = e.entity_key
+/// JOIN entity_type_names n ON n.entity_type_name_key = ANY(s.entity_type_name_keys)
 /// WHERE e.id = $1
+/// UNION ALL (SELECT an.name, 1, NULL, NULL, NULL, ca.dataset_key, ca.attribute_kind
+///   FROM entities e JOIN current_attributes ca ON ca.entity_key = e.entity_key
+///   JOIN attribute_names an ON an.attribute_name_key = ca.attribute_name_key
+///   WHERE e.id = $2)
+/// ORDER BY part, name
 /// ```
+///
+/// One statement reads the version and the instances from one snapshot, so an
+/// instance a concurrent write adds after it moves the version past the one
+/// read and the deletion's compare-and-set refuses it, rather than the deletion
+/// leaving that instance without a tombstone.
+fn outline_statement(target: &ContextTarget, id: &str) -> SelectStatement {
+    let mut types = entity_types_statement(target, id);
+    types
+        .clear_order_by()
+        .expr_as(int_literal(TYPE_PART.into()), Part)
+        .expr_as(Expr::col((Search, EntitySearch::ScopePaths)).is_not_null(), Scoped)
+        .column((E, Entities::EntityKey))
+        .column((E, Entities::WriteCount))
+        .expr_as(Keyword::Null, CurrentAttributes::DatasetKey)
+        .expr_as(Keyword::Null, CurrentAttributes::AttributeKind);
+    types
+        .union(UnionType::All, outline_instances_statement(target, id))
+        .order_by(Part, Order::Asc)
+        .order_by(EntityTypeNames::Name, Order::Asc);
+    types
+}
+
+/// One row per attribute instance the entity holds, its columns aligned with
+/// the type rows of [`outline_statement`].
 fn outline_instances_statement(target: &ContextTarget, id: &str) -> SelectStatement {
     let mut statement = Query::select();
     statement
         .column((AttributeNameRow, AttributeNames::Name))
+        .expr(int_literal(INSTANCE_PART.into()))
+        .expr(Keyword::Null)
+        .expr(Keyword::Null)
+        .expr(Keyword::Null)
         .column((Instance, CurrentAttributes::DatasetKey))
         .column((Instance, CurrentAttributes::AttributeKind))
         .from_as(table_of(target, Entities::Table), E)
@@ -149,7 +177,13 @@ impl EntityRepository {
     /// Returns [`ContextStoreError`] when a read fails or a stored name, family
     /// or `datasetId` does not read back as its domain value.
     pub async fn deletion_outline(&self, target: &ContextTarget, id: &Identifier) -> Result<Option<DeletionOutline>, ContextStoreError> {
-        let type_rows = self.fetch_on(PoolLane::Whole, &outline_types_statement(target, id.as_str())).await?;
+        let rows = self.fetch_on(PoolLane::Whole, &outline_statement(target, id.as_str())).await?;
+        let part = Part.to_string();
+        let parts = rows
+            .iter()
+            .map(|row| row.try_get::<i32, _>(part.as_str()))
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        let (type_rows, instance_rows) = rows.split_at(parts.iter().take_while(|&&part| part == TYPE_PART).count());
         let Some(first) = type_rows.first() else {
             return Ok(None);
         };
@@ -166,16 +200,19 @@ impl EntityRepository {
             .iter()
             .map(|row| stored_type_name(row.try_get::<&str, _>(0)?))
             .collect::<Result<Vec<_>, ContextStoreError>>()?;
-
-        let instance_rows = self.fetch_on(PoolLane::Whole, &outline_instances_statement(target, id.as_str())).await?;
         let instances = instance_rows
             .iter()
             .map(|row| {
                 let key = AttributeInstanceKey {
                     attr: stored_attribute_name(row.try_get::<&str, _>(0)?)?,
-                    dataset_id: DatasetKey::stored(row.try_get::<&str, _>(1)?).dataset_id().map_err(StoredEntityError::Id)?,
+                    dataset_id: DatasetKey::stored(row.try_get::<&str, _>(CurrentAttributes::DatasetKey.to_string().as_str())?)
+                        .dataset_id()
+                        .map_err(StoredEntityError::Id)?,
                 };
-                Ok((key, stored_attribute_family(row.try_get::<i16, _>(2)?)?))
+                Ok((
+                    key,
+                    stored_attribute_family(row.try_get::<i16, _>(CurrentAttributes::AttributeKind.to_string().as_str())?)?,
+                ))
             })
             .collect::<Result<Vec<_>, ContextStoreError>>()?;
         Ok(Some(DeletionOutline {
@@ -203,8 +240,9 @@ impl EntityRepository {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::deletion_outline::{deletion_watchers_statement, outline_instances_statement, outline_types_statement};
+    use crate::entity::deletion_outline::{deletion_watchers_statement, outline_statement};
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::PostgresQueryBuilder;
 
     /// The rendered text of the watcher probe, values inlined.
@@ -244,17 +282,14 @@ mod tests {
         assert!(probe(&target).contains(r#""snap_5"."subscriptions""#), "{}", probe(&target));
     }
 
+    /// The type rows come first, so the first row read carries the version and
+    /// the scope; one statement reads them and the instances from one
+    /// snapshot, and no column holds an instance value.
     #[test]
-    fn the_outline_reads_types_scope_and_attribute_rows_by_identifier() {
-        let types = outline_types_statement(&ContextTarget::Live, "urn:ngsi-ld:T:1").to_string(PostgresQueryBuilder);
-        assert!(types.contains(r#""n"."entity_type_name_key" = ANY("s"."entity_type_name_keys")"#), "{types}");
-        assert!(types.contains(r#""e"."id" = 'urn:ngsi-ld:T:1'"#), "{types}");
-        assert!(types.contains(r#""e"."entity_key", "e"."write_count""#), "{types}");
-        let instances = outline_instances_statement(&ContextTarget::Live, "urn:ngsi-ld:T:1").to_string(PostgresQueryBuilder);
-        assert!(instances.contains(r#""current_attributes" AS "ca""#), "{instances}");
-        assert!(instances.contains(r#""an"."attribute_name_key" = "ca"."attribute_name_key""#), "{instances}");
-        for unread in ["value_", "sub_attributes"] {
-            assert!(!instances.contains(unread), "the outline reads no value: {instances}");
-        }
+    fn the_outline_reads_types_then_attribute_rows_in_one_statement() {
+        assert_statement_snapshot!(
+            "deletion-outline-the-outline-reads-types-then-attribute-rows-in-one-statement",
+            outline_statement(&ContextTarget::Live, "urn:ngsi-ld:T:1")
+        );
     }
 }

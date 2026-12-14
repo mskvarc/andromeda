@@ -52,7 +52,6 @@ pub mod extension_removal;
 pub mod extension_update;
 pub mod external_arguments;
 pub mod fenced_relation;
-pub mod generic_plan_stretch;
 pub mod gin_index;
 mod identifier;
 pub mod interval;

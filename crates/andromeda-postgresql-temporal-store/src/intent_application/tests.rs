@@ -1042,9 +1042,15 @@ fn every_statement_reading_attribute_entries_judges_the_ends_of_an_instance_by_t
     assert!(released.contains(JUDGED), "{released}");
 }
 
+/// The part of `sql` reading attribute entries: all of it but the Scope rows
+/// a recording statement inserts beside them.
+fn attribute_part(sql: &str) -> &str {
+    sql.split_once(r#", "recorded_scope" AS ("#).map_or(sql, |(attributes, _)| attributes)
+}
+
 /// A search of the source for each entry costs the square of the source's
 /// size on any plan, so every statement reading attribute entries reads its
-/// source once, in the drain and in a commit alike.
+/// source once for them, in the drain and in a commit alike.
 #[test]
 fn every_statement_reading_attribute_entries_reads_its_source_once() {
     let released = |steps: Vec<(StepRole, String)>| {
@@ -1063,7 +1069,7 @@ fn every_statement_reading_attribute_entries_reads_its_source_once() {
         (writing_in(commit_steps(), "attribute_history_instance_claims"), "::temporal_intent[]"),
         (released(commit_steps()), "::temporal_intent[]"),
     ] {
-        assert_eq!(sql.matches(source).count(), 1, "{sql}");
+        assert_eq!(attribute_part(&sql).matches(source).count(), 1, "{sql}");
     }
 }
 
@@ -1404,7 +1410,7 @@ fn the_fused_statement_records_exactly_a_source_whose_every_typed_entity_its_com
     assert_eq!(plan(&[vehicle_intent(1)], &established), ApplicationPlan::Sequenced, "no attribute entry");
     assert_eq!(ApplicationPlan::of(&drain()), ApplicationPlan::Sequenced);
     let roles = |plan: ApplicationPlan| plan.steps().iter().map(|step| step.role).collect::<Vec<_>>();
-    assert_eq!(roles(ApplicationPlan::Fused), [StepRole::Evolve, StepRole::Write]);
+    assert_eq!(roles(ApplicationPlan::Fused), [StepRole::Evolve]);
     assert_eq!(
         roles(ApplicationPlan::Sequenced),
         [

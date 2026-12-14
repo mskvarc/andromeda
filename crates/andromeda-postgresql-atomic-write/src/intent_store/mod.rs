@@ -38,7 +38,11 @@ use andromeda_postgresql_pool::{
     idle_checkout::{begin_idle, read_idle},
     persistence_classification::classify,
 };
-use andromeda_postgresql_seaquery::{statement::Statement, transaction::TransactionStart};
+use andromeda_postgresql_seaquery::{
+    statement::Statement,
+    statement_planning::StatementPlanning,
+    transaction::{Isolation, TransactionStart},
+};
 use andromeda_postgresql_temporal_store::intent_application::{apply_intents_in_tx, intent_source::IntentSource};
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use andromeda_temporal::{
@@ -59,13 +63,20 @@ use uuid::Uuid;
 pub struct PostgresTemporalIntentStore {
     /// Tenant anchor pool.
     pool: PgPool,
+    /// How an application's transaction begins: its statements reach their
+    /// rows by key or through `UNNEST` of bound arrays, so each is planned
+    /// once per connection, and the settings travel in the `BEGIN` message.
+    start: TransactionStart,
 }
 
 impl PostgresTemporalIntentStore {
     /// Construct a pending-intent store over the tenant anchor pool.
     #[must_use]
     pub fn new(pool: &PgPool) -> PostgresTemporalIntentStore {
-        PostgresTemporalIntentStore { pool: pool.clone() }
+        PostgresTemporalIntentStore {
+            pool: pool.clone(),
+            start: StatementPlanning::GenericSerial.transaction_at(Isolation::ReadCommitted),
+        }
     }
 
     /// Decode one claimed row: the intent's identity, never its entries.
@@ -114,9 +125,7 @@ impl PostgresTemporalIntentStore {
     /// is queued outside them and every intent is still held.
     async fn apply_held(&self, owner: LeaseHolder, intents: &[ClaimedTemporalIntent]) -> Result<TemporalIntentApplicationOutcome, TemporalError> {
         let keys: Vec<i64> = intents.iter().map(|intent| intent.key.get()).collect();
-        let mut tx = begin_idle(&self.pool, &TransactionStart::default())
-            .await
-            .map_err(|error| persistence(&error))?;
+        let mut tx = begin_idle(&self.pool, &self.start).await.map_err(|error| persistence(&error))?;
         let behind: bool = behind_earlier_statement(&keys)
             .to_query_scalar()
             .fetch_one(&mut *tx)

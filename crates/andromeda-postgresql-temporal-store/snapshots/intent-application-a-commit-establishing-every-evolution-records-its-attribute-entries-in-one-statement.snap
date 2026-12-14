@@ -128,7 +128,7 @@ WITH
           PARTITION BY
             "input"."entity_id") AS "first_typed_intent"
       FROM
-        UNNEST($15::temporal_intent[])
+        UNNEST($39::temporal_intent[])
       WITH
       ORDINALITY AS "input"
     ) AS "i",
@@ -861,6 +861,297 @@ WITH
     "ah"."sub_attributes"
   FROM
     "keyed" AS "ah"
+),
+"recorded_scope" AS (
+  INSERT INTO
+    "scope_history" (
+      "recorded_at",
+      "entity_key",
+      "write_id",
+      "write_ordinal",
+      "value_kind",
+      "observed_at",
+      "created_at",
+      "modified_at",
+      "deleted_at",
+      "scope_path",
+      "verbatim_scope_path"
+    )
+  SELECT
+    "i"."recorded_at",
+    "te"."entity_key",
+    "i"."write_id",
+    "i"."base_ordinal" + ("e"."ordinality" - $15),
+    "e"."value_kind",
+    "e"."observed_at",
+    "e"."created_at",
+    "e"."modified_at",
+    "e"."deleted_at",
+    "e"."scope_path"::ltree,
+    "e"."verbatim_scope_path"
+  FROM
+    (
+      SELECT
+        $16::uuid AS "write_id",
+        $17::timestamptz AS "recorded_at",
+        "input"."entity_id",
+        "input"."entity_type_name_keys",
+        "input"."base_ordinal",
+        "input"."entries",
+        "input"."ordinality" AS "intent_key",
+        MIN(
+          (
+            CASE
+              WHEN (cardinality("input"."entity_type_name_keys") > 0) THEN "input"."ordinality"
+            END
+          )
+        ) OVER (
+          PARTITION BY
+            "input"."entity_id") AS "first_typed_intent"
+      FROM
+        UNNEST($39::temporal_intent[])
+      WITH
+      ORDINALITY AS "input"
+    ) AS "i",
+    UNNEST("i"."entries")
+  WITH
+  ORDINALITY AS "e",
+  "entities" AS "te"
+  WHERE
+    "te"."id" = "i"."entity_id"
+    AND "te"."evolution_created_at" IS NOT NULL
+    AND "e"."entry_kind" IN ($18, $19)
+    AND (
+      "e"."entry_kind" <> $20
+      OR (
+        NOT (
+          (
+            (
+              ARRAY (
+                SELECT
+                  "sas"."verbatim_scope_path"
+                FROM
+                  (
+                    SELECT
+                      "sr"."recorded_at",
+                      "sr"."observed_at",
+                      "sr"."verbatim_scope_path"
+                    FROM
+                      "scope_history" AS "sr"
+                    WHERE
+                      "sr"."entity_key" = "te"."entity_key"
+                    UNION ALL
+                    (
+                      SELECT
+                        "sj"."recorded_at" AS "recorded_at",
+                        "se"."observed_at" AS "observed_at",
+                        "se"."verbatim_scope_path" AS "verbatim_scope_path"
+                      FROM
+                        (
+                          SELECT
+                            $21::uuid AS "write_id",
+                            $22::timestamptz AS "recorded_at",
+                            "input"."entity_id",
+                            "input"."entity_type_name_keys",
+                            "input"."base_ordinal",
+                            "input"."entries",
+                            "input"."ordinality" AS "intent_key"
+                          FROM
+                            UNNEST($39::temporal_intent[])
+                          WITH
+                          ORDINALITY AS "input"
+                        ) AS "sj",
+                        UNNEST("sj"."entries") AS "se"
+                      WHERE
+                        "sj"."entity_id" = "i"."entity_id"
+                        AND "sj"."intent_key" < "i"."intent_key"
+                        AND "se"."entry_kind" IN ($23, $24)
+                    )
+                  ) AS "sas"
+                WHERE
+                  "sas"."verbatim_scope_path" IS NOT NULL
+                  AND "sas"."recorded_at" = (
+                    SELECT
+                      "sah"."recorded_at"
+                    FROM
+                      (
+                        SELECT
+                          "sr"."recorded_at",
+                          "sr"."observed_at",
+                          "sr"."verbatim_scope_path"
+                        FROM
+                          "scope_history" AS "sr"
+                        WHERE
+                          "sr"."entity_key" = "te"."entity_key"
+                        UNION ALL
+                        (
+                          SELECT
+                            "sj"."recorded_at" AS "recorded_at",
+                            "se"."observed_at" AS "observed_at",
+                            "se"."verbatim_scope_path" AS "verbatim_scope_path"
+                          FROM
+                            (
+                              SELECT
+                                $25::uuid AS "write_id",
+                                $26::timestamptz AS "recorded_at",
+                                "input"."entity_id",
+                                "input"."entity_type_name_keys",
+                                "input"."base_ordinal",
+                                "input"."entries",
+                                "input"."ordinality" AS "intent_key"
+                              FROM
+                                UNNEST($39::temporal_intent[])
+                              WITH
+                              ORDINALITY AS "input"
+                            ) AS "sj",
+                            UNNEST("sj"."entries") AS "se"
+                          WHERE
+                            "sj"."entity_id" = "i"."entity_id"
+                            AND "sj"."intent_key" < "i"."intent_key"
+                            AND "se"."entry_kind" IN ($27, $28)
+                        )
+                      ) AS "sah"
+                    WHERE
+                      "sah"."recorded_at" <= "i"."recorded_at"
+                    ORDER BY
+                      "sah"."recorded_at" DESC
+                    LIMIT
+                      1
+                  )
+                ORDER BY
+                  ("sas"."verbatim_scope_path") COLLATE "C" ASC
+              )
+            ) COLLATE "C"
+          ) = (
+            (
+              ARRAY (
+                SELECT
+                  "sa"."verbatim_scope_path"
+                FROM
+                  UNNEST("i"."entries") AS "sa"
+                WHERE
+                  "sa"."entry_kind" = $29
+                ORDER BY
+                  ("sa"."verbatim_scope_path") COLLATE "C" ASC
+              )
+            ) COLLATE "C"
+          )
+          AND (
+            (
+              ARRAY (
+                SELECT
+                  "sas"."verbatim_scope_path"
+                FROM
+                  (
+                    SELECT
+                      "sr"."recorded_at",
+                      "sr"."observed_at",
+                      "sr"."verbatim_scope_path"
+                    FROM
+                      "scope_history" AS "sr"
+                    WHERE
+                      "sr"."entity_key" = "te"."entity_key"
+                    UNION ALL
+                    (
+                      SELECT
+                        "sj"."recorded_at" AS "recorded_at",
+                        "se"."observed_at" AS "observed_at",
+                        "se"."verbatim_scope_path" AS "verbatim_scope_path"
+                      FROM
+                        (
+                          SELECT
+                            $30::uuid AS "write_id",
+                            $31::timestamptz AS "recorded_at",
+                            "input"."entity_id",
+                            "input"."entity_type_name_keys",
+                            "input"."base_ordinal",
+                            "input"."entries",
+                            "input"."ordinality" AS "intent_key"
+                          FROM
+                            UNNEST($39::temporal_intent[])
+                          WITH
+                          ORDINALITY AS "input"
+                        ) AS "sj",
+                        UNNEST("sj"."entries") AS "se"
+                      WHERE
+                        "sj"."entity_id" = "i"."entity_id"
+                        AND "sj"."intent_key" < "i"."intent_key"
+                        AND "se"."entry_kind" IN ($32, $33)
+                    )
+                  ) AS "sas"
+                WHERE
+                  "sas"."verbatim_scope_path" IS NOT NULL
+                  AND "sas"."observed_at" = (
+                    SELECT
+                      "sah"."observed_at"
+                    FROM
+                      (
+                        SELECT
+                          "sr"."recorded_at",
+                          "sr"."observed_at",
+                          "sr"."verbatim_scope_path"
+                        FROM
+                          "scope_history" AS "sr"
+                        WHERE
+                          "sr"."entity_key" = "te"."entity_key"
+                        UNION ALL
+                        (
+                          SELECT
+                            "sj"."recorded_at" AS "recorded_at",
+                            "se"."observed_at" AS "observed_at",
+                            "se"."verbatim_scope_path" AS "verbatim_scope_path"
+                          FROM
+                            (
+                              SELECT
+                                $34::uuid AS "write_id",
+                                $35::timestamptz AS "recorded_at",
+                                "input"."entity_id",
+                                "input"."entity_type_name_keys",
+                                "input"."base_ordinal",
+                                "input"."entries",
+                                "input"."ordinality" AS "intent_key"
+                              FROM
+                                UNNEST($39::temporal_intent[])
+                              WITH
+                              ORDINALITY AS "input"
+                            ) AS "sj",
+                            UNNEST("sj"."entries") AS "se"
+                          WHERE
+                            "sj"."entity_id" = "i"."entity_id"
+                            AND "sj"."intent_key" < "i"."intent_key"
+                            AND "se"."entry_kind" IN ($36, $37)
+                        )
+                      ) AS "sah"
+                    WHERE
+                      "sah"."observed_at" <= "i"."recorded_at"
+                    ORDER BY
+                      "sah"."observed_at" DESC
+                    LIMIT
+                      1
+                  )
+                ORDER BY
+                  ("sas"."verbatim_scope_path") COLLATE "C" ASC
+              )
+            ) COLLATE "C"
+          ) = (
+            (
+              ARRAY (
+                SELECT
+                  "sa"."verbatim_scope_path"
+                FROM
+                  UNNEST("i"."entries") AS "sa"
+                WHERE
+                  "sa"."entry_kind" = $38
+                ORDER BY
+                  ("sa"."verbatim_scope_path") COLLATE "C" ASC
+              )
+            ) COLLATE "C"
+          )
+        )
+      )
+    )
+  ON CONFLICT
+    ("recorded_at", "write_id", "write_ordinal") DO NOTHING
 )
 SELECT
   "evolved"."entity_key",

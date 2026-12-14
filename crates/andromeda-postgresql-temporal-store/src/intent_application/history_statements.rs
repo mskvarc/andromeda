@@ -22,6 +22,7 @@ use andromeda_postgresql_stored_form::history_entry_values::scope_entry_values;
 use andromeda_postgresql_stored_values::temporal_entry_kind::TemporalEntryKind;
 use andromeda_postgresql_temporal_query::alias::Te;
 use sea_query::{
+    CommonTableExpression,
     DeleteStatement,
     DynIden,
     Expr,
@@ -32,8 +33,15 @@ use sea_query::{
     Query,
     SelectStatement,
     SimpleExpr,
+    WithClause,
     error::Error as SeaQueryError,
 };
+
+/// The Scope insert a statement recording other rows runs beside them,
+/// `recorded_scope`, whose only purpose is to run.
+#[derive(Iden, Clone, Copy)]
+#[iden = "recorded_scope"]
+struct RecordedScope;
 
 /// The sibling-stream alias the instance replacement searches, `s2`.
 #[derive(Iden, Clone, Copy)]
@@ -158,4 +166,27 @@ pub(crate) fn scope_history_statement(source: &StagedSource<'_>, schema: Option<
                 .to_owned(),
         );
     Ok(statement)
+}
+
+/// Add to `with` the Scope rows of `source` ([`scope_history_statement`]), so
+/// the statement recording the source's attribute history records its Scope
+/// rows as well and they cost no statement of their own. A source holding no
+/// Scope entry inserts no row, and the statement keeps one text whatever the
+/// source holds.
+///
+/// The Scope rows read the evolutions the statement's snapshot holds and the
+/// Scope rows already recorded, neither of which the other parts of a
+/// recording statement write.
+///
+/// # Errors
+///
+/// Returns [`SeaQueryError`] when the insert cannot be built.
+pub(crate) fn with_scope_history(with: &mut WithClause, source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
+    with.cte(
+        CommonTableExpression::new()
+            .table_name(RecordedScope)
+            .query(scope_history_statement(source, schema)?)
+            .to_owned(),
+    );
+    Ok(())
 }

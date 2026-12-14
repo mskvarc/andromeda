@@ -1,5 +1,5 @@
-//! Writing the Temporal Evolutions, the missing streams and the attribute
-//! history of a source in one statement.
+//! Writing the Temporal Evolutions, the missing streams, the attribute history
+//! and the Scope rows of a source in one statement.
 //!
 //! A commit whose entity writes established the evolution of every Entity its
 //! intents state types for, whose every attribute entry belongs to an intent
@@ -24,6 +24,7 @@
 
 use crate::intent_application::{
     evolution_upsert::{changed_evolutions, with_evolutions},
+    history_statements::with_scope_history,
     intent_source::StagedSource,
     recorded_entries::{FoundStream, evolved_rows},
     recording_statement::{Recorded, history_insert, rows_of, with_recording_writes},
@@ -72,7 +73,8 @@ struct RecordedHistory;
 /// ([`evolved_rows`]), the streams of the grains among them the snapshot
 /// holds none of ([`with_missing_streams`]), the rows keyed by the stream
 /// found or inserted, and the writes of the recording over the keyed rows
-/// ([`with_recording_writes`], [`history_insert`]).
+/// ([`with_recording_writes`], [`history_insert`]), and the Scope rows
+/// ([`with_scope_history`]).
 ///
 /// # Errors
 ///
@@ -96,6 +98,7 @@ pub(crate) fn fused_statement(source: &StagedSource<'_>, schema: Option<&DynIden
             .query(history_insert(schema, rows_of(Keyed))?)
             .to_owned(),
     );
+    with_scope_history(&mut with, source, schema)?;
     Ok(with.query(changed_evolutions()))
 }
 
