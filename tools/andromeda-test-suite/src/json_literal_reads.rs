@@ -3,8 +3,9 @@
 //! The reads are Retrieve Entity, Query Entities, Retrieve Temporal Evolution and Query Temporal Evolution, in the
 //! normalized, concise and `keyValues` representations of an Entity (clause 4.5.2, 4.5.3 and 4.5.4) and the normalized
 //! and `temporalValues` representations of a temporal evolution (clauses 4.5.7 and 4.5.9), which has no concise one
-//! (Table 6.3.12-1). Each answer is read as received, because the typed model reads a literal into its own form and
-//! the literal's exact JSON is the subject.
+//! (Table 6.3.12-1). Each query is sent by GET; [`Reading::POSTED`] sends the same queries through their POST binding.
+//! Each answer is read as received, because the typed model reads a literal into its own form and the literal's exact
+//! JSON is the subject.
 
 use crate::{body_json::json_equals, broker::BrokerClient, json_literal_probes::Probe};
 use bytes::Bytes;
@@ -18,6 +19,7 @@ use ngsi_ld::{
         operation::{
             NormalizedTemporal,
             QueryEntities,
+            QueryMethod,
             QueryTemporalEvolution,
             RepresentationSpelling,
             RetrieveEntity,
@@ -41,6 +43,9 @@ pub enum Call {
     Retrieve,
     /// Query by the Entity's type, which only it has.
     Query,
+    /// The same query through `POST /entityOperations/query` (clause 6.23.3.1), or `POST
+    /// /temporal/entityOperations/query` for a temporal evolution (clause 6.24.3.1).
+    QueryPosted,
 }
 
 /// Which representation a read asks for.
@@ -98,12 +103,21 @@ impl Reading {
         Reading::of(Call::Query, Form::EvolutionValues),
     ];
 
+    /// Every query of [`Reading::ALL`] sent through its POST binding.
+    pub const POSTED: [Reading; 5] = [
+        Reading::of(Call::QueryPosted, Form::Normalized),
+        Reading::of(Call::QueryPosted, Form::Concise),
+        Reading::of(Call::QueryPosted, Form::KeyValues),
+        Reading::of(Call::QueryPosted, Form::EvolutionNormalized),
+        Reading::of(Call::QueryPosted, Form::EvolutionValues),
+    ];
+
     /// The read of `form` through `call`.
     const fn of(call: Call, form: Form) -> Reading {
         Reading { call, form }
     }
 
-    /// The `JSONPath` at which an answer to this read holds the literal of `subject`. A Query answers an array of one,
+    /// The `JSONPath` at which an answer to this read holds the literal of `subject`. A query answers an array of one,
     /// so its path starts below the first item. The Property of a probe carries `observedAt`, so the concise form
     /// keeps its `value` (clause 4.5.2.3), and the broker writes `value` for a Property whatever alias the @context
     /// gives `hasValue`; only `keyValues` reduces a Property to its value (clause 4.5.4).
@@ -111,7 +125,7 @@ impl Reading {
     pub fn path(self, subject: Subject<'_>) -> String {
         let root = match self.call {
             Call::Retrieve => "$",
-            Call::Query => "$[0]",
+            Call::Query | Call::QueryPosted => "$[0]",
         };
         match subject {
             Subject::Json(attribute) => match self.form {
@@ -143,7 +157,8 @@ impl Reading {
 pub async fn read(client: &BrokerClient, probe: &Probe, reading: Reading) -> Result<Bytes> {
     let request = match reading.call {
         Call::Retrieve => retrieve_request(client, probe, reading.form)?,
-        Call::Query => query_request(client, probe, reading.form)?,
+        Call::Query => query_request(client, probe, reading.form, QueryMethod::Get)?,
+        Call::QueryPosted => query_request(client, probe, reading.form, QueryMethod::Post)?,
     };
     Ok(client.send_unchecked(request).await?.into_body())
 }
@@ -174,18 +189,25 @@ fn retrieve_request(client: &BrokerClient, probe: &Probe, form: Form) -> Result<
     })
 }
 
-/// The request that queries the probe by its type in the representation `form`.
-fn query_request(client: &BrokerClient, probe: &Probe, form: Form) -> Result<UncheckedRequest> {
+/// The request that queries the probe by its type in the representation `form`, through the binding `method`.
+fn query_request(client: &BrokerClient, probe: &Probe, form: Form, method: QueryMethod) -> Result<UncheckedRequest> {
     let selector = SelectorTypeBuilder::from(&probe.entity_type).build()?;
     let in_options = RepresentationSpelling::default().in_options();
     let window = TemporalQuery::after(WINDOW_START.parse()?);
     Ok(match form {
-        Form::Normalized => client.unchecked(&QueryEntities::builder().entity_type(&selector).format(Lossless::Normalized).build())?,
+        Form::Normalized => client.unchecked(
+            &QueryEntities::builder()
+                .entity_type(&selector)
+                .format(Lossless::Normalized)
+                .method(method)
+                .build(),
+        )?,
         Form::Concise => client.unchecked(
             &QueryEntities::builder()
                 .entity_type(&selector)
                 .format(Lossless::Concise)
                 .spelling(in_options)
+                .method(method)
                 .build(),
         )?,
         Form::KeyValues => client.unchecked(
@@ -193,6 +215,7 @@ fn query_request(client: &BrokerClient, probe: &Probe, form: Form) -> Result<Unc
                 .entity_type(&selector)
                 .format(Simplified)
                 .spelling(in_options.key_values())
+                .method(method)
                 .build(),
         )?,
         Form::EvolutionNormalized => client.unchecked(
@@ -200,6 +223,7 @@ fn query_request(client: &BrokerClient, probe: &Probe, form: Form) -> Result<Unc
                 .entity_type(&selector)
                 .temporal_q(&window)
                 .format(NormalizedTemporal)
+                .method(method)
                 .build(),
         )?,
         Form::EvolutionValues => client.unchecked(
@@ -207,6 +231,7 @@ fn query_request(client: &BrokerClient, probe: &Probe, form: Form) -> Result<Unc
                 .entity_type(&selector)
                 .temporal_q(&window)
                 .format(SimplifiedTemporal)
+                .method(method)
                 .build(),
         )?,
     })
@@ -249,6 +274,16 @@ mod tests {
         expect_that!(query.path(Subject::Json("a")), eq("$[0].a.json"));
         let retrieve = Reading::of(Call::Retrieve, Form::EvolutionValues);
         expect_that!(retrieve.path(Subject::Json("a")), eq("$.a.jsons[0][0].json"));
+        let posted = Reading::of(Call::QueryPosted, Form::KeyValues);
+        expect_that!(posted.path(Subject::HasValue("a")), eq("$[0].a"));
+    }
+
+    #[gtest]
+    fn every_posted_read_is_a_query_of_every_read() {
+        for posted in Reading::POSTED {
+            expect_that!(posted.call, eq(Call::QueryPosted));
+            expect_that!(Reading::ALL, contains(eq(Reading::of(Call::Query, posted.form))));
+        }
     }
 
     #[gtest]

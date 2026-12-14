@@ -173,11 +173,13 @@ impl WriteOperation {
 /// Entity, Replace Attribute, Merge Entity with and without `type`, Merge Entity with `format=simplified`, Batch Entity
 /// Creation, Batch Entity Creation or Update, Batch Entity Update and Batch Entity Merge, writing a Polygon with a
 /// `bbox`, foreign members and an `id` as its clause 4.7.2 string onto a `GeoProperty` the Entity holds as a Point
-/// object (or creating it), applies, and Retrieve Entity and Query Entities in the normalized, concise and simplified
-/// representations answer the Polygon object; a Point object written back over the string through Update Attributes,
-/// Merge Entity and Replace Attribute answers the Point object; and Merge Entity writing the NGSI-LD Null removes the
-/// geometry written as a string
-/// Clause: 4.7.2, 5.5.8, 5.5.12, 5.6.2, 5.6.3, 5.6.4, 5.6.17, 5.6.18, 5.6.19, 5.6.7, 5.6.8, 5.6.9, 5.6.10, 6.5.3.4
+/// object (or creating it), applies, and Retrieve Entity and Query Entities by GET and by POST in the normalized,
+/// concise, simplified and `GeoJSON` representations answer the Polygon object, in the `GeoJSON` one as the Feature's
+/// `geometry` and among its `properties`; a Point object written back over the string through Update Attributes,
+/// Merge Entity and Replace Attribute answers the Point object in the same reads; and Merge Entity writing the NGSI-LD
+/// Null removes the geometry written as a string
+/// Clause: 4.7.2, 4.5.16, 4.5.17, 5.5.8, 5.5.12, 5.6.2, 5.6.3, 5.6.4, 5.6.17, 5.6.18, 5.6.19, 5.6.7, 5.6.8, 5.6.9,
+/// 5.6.10, 6.5.3.4, 6.23.3.1
 #[gtest]
 #[tokio::test]
 async fn n_ent_mrg_9035_every_write_operation_stores_a_geometry_written_as_a_json_string_as_its_object() -> Result<()> {

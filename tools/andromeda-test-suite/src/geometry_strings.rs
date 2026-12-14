@@ -6,15 +6,15 @@
 //! read as received.
 
 use crate::{
-    body_json::json_equals,
     broker::BrokerClient,
-    core_string_reads::{CoreString, expect_core_string},
+    core_string_reads::{CoreString, expect_core_string_in},
+    feature_reads::expect_value_in_features,
     json_literal_probes::{OBSERVED_AT, Probe},
-    json_literal_reads::{Call, Form, Reading, read},
+    json_literal_reads::{Call, Form, Reading},
     namespace::Namespace,
     problem::answered,
 };
-use googletest::{matcher::MatcherResult, prelude::*};
+use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::{UncheckedDocument, operation::CreateEntity},
@@ -94,15 +94,59 @@ pub async fn create_with_geometry(writer: &BrokerClient, probe: &Probe, attribut
     Ok(())
 }
 
+/// The reads of an Entity, not of its temporal evolution: Retrieve Entity, and Query Entities by GET and by POST, in the
+/// normalized, concise and simplified representations.
+const ENTITY_READINGS: [Reading; 9] = [
+    Reading {
+        call: Call::Retrieve,
+        form: Form::Normalized,
+    },
+    Reading {
+        call: Call::Retrieve,
+        form: Form::Concise,
+    },
+    Reading {
+        call: Call::Retrieve,
+        form: Form::KeyValues,
+    },
+    Reading {
+        call: Call::Query,
+        form: Form::Normalized,
+    },
+    Reading {
+        call: Call::Query,
+        form: Form::Concise,
+    },
+    Reading {
+        call: Call::Query,
+        form: Form::KeyValues,
+    },
+    Reading {
+        call: Call::QueryPosted,
+        form: Form::Normalized,
+    },
+    Reading {
+        call: Call::QueryPosted,
+        form: Form::Concise,
+    },
+    Reading {
+        call: Call::QueryPosted,
+        form: Form::KeyValues,
+    },
+];
+
 /// Reads `probe` through `client` with Retrieve Entity, Query Entities, Retrieve Temporal Evolution and Query Temporal
-/// Evolution in every representation each offers, and records a failure for each answer whose `attribute` does not hold
-/// `expected` as its value; `label` names the case in the message.
+/// Evolution in every representation each offers, each query by GET and by POST, and with Retrieve Entity and Query
+/// Entities in the `GeoJSON` representation naming `attribute` as `geometryProperty`, and records a failure for each
+/// answer whose `attribute` does not hold `expected` as its value; `label` names the case in the message.
 ///
 /// # Errors
 ///
 /// Fails when a read does not answer 200.
 pub async fn expect_geometry_everywhere(client: &BrokerClient, probe: &Probe, attribute: &str, expected: &Value, label: &str) -> Result<()> {
-    expect_core_string(client, probe, CoreString::GeoValue(attribute), expected, label).await
+    let readings = Reading::ALL.into_iter().chain(Reading::POSTED);
+    expect_core_string_in(client, probe, CoreString::GeoValue(attribute), expected, label, readings).await?;
+    expect_value_in_features(client, probe, attribute, expected, label).await
 }
 
 /// The `GeoProperty` member holding the JSON string `text` as its value, whatever the text encodes.
@@ -114,28 +158,15 @@ pub fn string_member(text: &str) -> Result<RawJson> {
     Ok(json!({"type": "GeoProperty", "value": text}).to_string().parse::<RawJson>()?)
 }
 
-/// Reads `probe` through `client` with Retrieve Entity and Query Entities in the normalized, concise and simplified
-/// representations, and records a failure for each answer whose `attribute` does not hold `expected` as its value;
-/// `label` names the case in the message. The temporal evolution is left out: it holds every instance a write recorded.
+/// Reads `probe` through `client` with Retrieve Entity, and Query Entities by GET and by POST, in the normalized,
+/// concise, simplified and `GeoJSON` representations, the last naming `attribute` as `geometryProperty`, and records a
+/// failure for each answer whose `attribute` does not hold `expected` as its value; `label` names the case in the
+/// message. The temporal evolution is left out: it holds every instance a write recorded.
 ///
 /// # Errors
 ///
 /// Fails when a read does not answer 200.
 pub async fn expect_geometry_in_entity(client: &BrokerClient, probe: &Probe, attribute: &str, expected: &Value, label: &str) -> Result<()> {
-    for call in [Call::Retrieve, Call::Query] {
-        for form in [Form::Normalized, Form::Concise, Form::KeyValues] {
-            let reading = Reading { call, form };
-            let Some(path) = CoreString::GeoValue(attribute).path(reading) else {
-                continue;
-            };
-            let body = read(client, probe, reading).await?;
-            expect_that!(
-                matches!(json_equals(&path, expected.clone()).matches(&body), MatcherResult::Match),
-                eq(true),
-                "{label}, {reading:?}: {expected} is not at {path} in {}",
-                String::from_utf8_lossy(&body)
-            );
-        }
-    }
-    Ok(())
+    expect_core_string_in(client, probe, CoreString::GeoValue(attribute), expected, label, ENTITY_READINGS).await?;
+    expect_value_in_features(client, probe, attribute, expected, label).await
 }
