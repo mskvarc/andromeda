@@ -120,9 +120,9 @@ fn golden_simplified_pairs_and_their_refusals_read_alike_from_text_and_as_reques
     let expected = [
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"Property","value":1,"observedAt":"2022-08-09T18:25:02Z"}]}"#,
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"Property","value":{"@value":"urn:ngsi-ld:null"},"observedAt":"2022-08-09T18:25:02Z"},{"type":"Property","value":{"@value":"urn:ngsi-ld:null"},"observedAt":"2022-08-09T18:25:03Z"},{"type":"Property","value":"urn:ngsi-ld:null","observedAt":"2022-08-09T18:25:04Z"},{"type":"Property","value":{"@value":"5","@type":"ex:T"},"observedAt":"2022-08-09T18:25:05Z"}]}"#,
-        r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"ListProperty","valueList":[{"@value":"urn:ngsi-ld:null"},[1,{"a":"~u00e9"}]],"observedAt":"2022-08-09T18:25:02Z"}]}"#,
+        r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"ListProperty","valueList":[{"@value":"urn:ngsi-ld:null"},[1,{"a":"é"}]],"observedAt":"2022-08-09T18:25:02Z"}]}"#,
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"GeoProperty","value":{"type":"Point","coordinates":[1,2]},"observedAt":"2022-08-09T18:25:02Z"}]}"#,
-        r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"JsonProperty","json":{"a":"\/x","b":[1,0]},"observedAt":"2022-08-09T18:25:02Z"}]}"#,
+        r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"JsonProperty","json":{"a":"/x","b":[1,0]},"observedAt":"2022-08-09T18:25:02Z"}]}"#,
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"Relationship","object":"urn:ngsi-ld:Device:1","observedAt":"2022-08-09T18:25:02Z"}]}"#,
         "/attribute/0/0/values: Property 'attribute': the second element of a pair is not an observedAt date-time",
         "/attribute/0/0/values: Property 'attribute': the second element of a pair is not an observedAt date-time",
@@ -174,10 +174,10 @@ fn golden_simplified_pairs_of_every_family_unfold_to_one_instance_each() {
     ];
     let expected = [
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"Property","value":1.5,"observedAt":"2022-08-09T18:25:02Z"},{"type":"Property","value":100,"observedAt":"2022-08-09T18:25:03.123Z"},{"type":"Property","value":0,"observedAt":"2022-08-09T18:25:04Z"}]}"#,
-        r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"Property","value":"a~u00e9\"b\/c","observedAt":"2022-08-09T18:25:02Z"},{"type":"Property","value":{"b":1,"ab":[true,null,1]},"observedAt":"2022-08-09T18:25:02Z"},{"type":"Property","value":[1,2.5],"observedAt":"2022-08-09T18:25:02Z"}]}"#,
+        r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"Property","value":"aé\"b/c","observedAt":"2022-08-09T18:25:02Z"},{"type":"Property","value":{"b":1,"ab":[true,null,1]},"observedAt":"2022-08-09T18:25:02Z"},{"type":"Property","value":[1,2.5],"observedAt":"2022-08-09T18:25:02Z"}]}"#,
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"Relationship","object":"urn:ngsi-ld:Device:1","observedAt":"2022-08-09T18:25:02Z"},{"type":"Relationship","object":["urn:ngsi-ld:Device:1","urn:ngsi-ld:Device:2"],"observedAt":"2022-08-09T18:25:02Z"}]}"#,
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"LanguageProperty","languageMap":{"en":"yes","fr":"oui"},"observedAt":"2022-08-09T18:25:02Z"}]}"#,
-        r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"JsonProperty","json":{"z":[1,{"y":"~u0041"}],"a":10},"observedAt":"2022-08-09T18:25:02Z"},{"type":"JsonProperty","json":0.5,"observedAt":"2022-08-09T18:25:02Z"}]}"#,
+        r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"JsonProperty","json":{"z":[1,{"y":"A"}],"a":10},"observedAt":"2022-08-09T18:25:02Z"},{"type":"JsonProperty","json":0.5,"observedAt":"2022-08-09T18:25:02Z"}]}"#,
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"VocabProperty","vocab":["Male","Female"],"observedAt":"2022-08-09T18:25:02Z"}]}"#,
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"ListProperty","valueList":["First",2,{"k":10}],"observedAt":"2022-08-09T18:25:02Z"}]}"#,
         r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","attribute":[{"type":"ListRelationship","objectList":[{"object":"urn:ngsi-ld:Person:Alice"}],"observedAt":"2022-08-09T18:25:02Z"}]}"#,

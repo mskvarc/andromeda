@@ -49,8 +49,11 @@ const FRACTIONAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [42, 44];
 /// ordinates.
 const INTEGRAL_POLYGON_BODY_ALLOCATIONS: [u64; 2] = [42, 44];
 
-/// Allocations reading the `JsonProperty` of 1,000 and of 2,000 values.
-const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [21, 22];
+/// Allocations reading the `JsonProperty` of 1,000 and of 2,000 values, among
+/// them the text its literal is written into: the strings it writes with
+/// escapes are spelled again, so the literal's text differs from the text
+/// read.
+const JSON_PROPERTY_BODY_ALLOCATIONS: [u64; 2] = [22, 23];
 
 /// Allocations reading the Entity body of 50 and of 100 multi-attributes of
 /// two instances each.

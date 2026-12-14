@@ -1,7 +1,6 @@
 //! The allocations of admitting a JSON literal from its text, and of reading
-//! one through the JSON reader, which lends the text as written and admits it
-//! with its strings written again (clause 4.5.24 carries a `JsonProperty`
-//! value as such a literal).
+//! one through the JSON reader, which lends the text as written (clause 4.5.24
+//! carries a `JsonProperty` value as such a literal).
 //!
 //! The literal nests four levels deep and holds N and 2N numbers and strings,
 //! some strings written with escapes, so the cost per value is pinned along
@@ -24,8 +23,10 @@ use andromeda_json_literal::{
 const VALUES: usize = 1_000;
 
 /// Allocations admitting the literal of 1,000 and of 2,000 values from its
-/// text.
-const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [9, 10];
+/// text, among them the text it is written into: its strings written with
+/// escapes are spelled again, so its canonical text differs from the text
+/// read.
+const LITERAL_ADMISSION_ALLOCATIONS: [u64; 2] = [10, 11];
 
 /// Allocations reading the literal of 1,000 and of 2,000 values through
 /// the JSON reader and admission together.
@@ -190,6 +191,34 @@ fn an_object_of_many_members_costs_no_allocation_of_its_own() {
     assert_eq!(
         [1_200, 2_400].map(|count| admission_allocations(&many_named_members(count))),
         MANY_MEMBER_NAME_ALLOCATIONS
+    );
+}
+
+/// Allocations admitting a literal of 1,000 and of 2,000 strings, four to an
+/// object, each written with an escape IETF RFC 8785 section 3.2.2.2 does not
+/// use and so spelled again: the literal's fixed cost, the text it is written
+/// into once it differs from the text read and the JSON reader's room for
+/// unescaping a string, the same for either count.
+const ESCAPED_STRING_ALLOCATIONS: [u64; 2] = [6, 6];
+
+/// The text of an array of objects holding `count` member names, four to an
+/// object, each naming the string `xé` with `é` written as its escape.
+fn escaped_strings(count: usize) -> String {
+    let value = format!("\"x\\u{:04x}\"", 0xE9);
+    let objects = (0..count / 4)
+        .map(|_| format!(r#"{{"speed":{value},"heading":{value},"level":{value},"count":{value}}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{objects}]")
+}
+
+#[test]
+fn a_string_written_with_an_escape_costs_no_allocation_of_its_own() {
+    let admitted = JsonLiteral::admit(&escaped_strings(4)).expect("the literal is admitted");
+    assert_eq!(admitted.text(), r#"[{"speed":"xé","heading":"xé","level":"xé","count":"xé"}]"#);
+    assert_eq!(
+        [VALUES, 2 * VALUES].map(|count| admission_allocations(&escaped_strings(count))),
+        ESCAPED_STRING_ALLOCATIONS
     );
 }
 

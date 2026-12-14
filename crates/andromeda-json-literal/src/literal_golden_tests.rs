@@ -2,12 +2,15 @@
 
 use crate::{
     JsonLiteral,
+    admission::JsonLiteralError,
     literal_fixture::{Flattened, JsonMember},
+    raw_json::RawJson,
 };
 use andromeda_ngsi_ld_number::{json_value::JSON_NESTING_LIMIT, spelled_number::SpelledNumber};
 use jstrict::{Value, parse::parse_str_value};
 use pretty_assertions::assert_eq;
 use serde::{Serialize, Serializer};
+use std::collections::BTreeMap;
 
 /// The text of the literal `made`, or `refused` with the refusal.
 fn shown(made: Result<JsonLiteral, String>) -> String {
@@ -109,12 +112,7 @@ fn golden_json_literal_strings_and_escapes() {
         .map(observed),
         [
             [r#""plain""#; 4],
-            [
-                r#""a\"b\\c\/d\n\t\r\b\f\u00e9\u0001\u001f é😀 \ud83d\ude00""#,
-                r#""a\"b\\c/d\n\t\r\b\fé\u0001\u001f é😀 😀""#,
-                r#""a\"b\\c\/d\n\t\r\b\f\u00e9\u0001\u001f é😀 \ud83d\ude00""#,
-                r#""a\"b\\c\/d\n\t\r\b\f\u00e9\u0001\u001f é😀 \ud83d\ude00""#,
-            ],
+            [r#""a\"b\\c/d\n\t\r\b\fé\u0001\u001f é😀 😀""#; 4],
             [r#"{"b\n\"k":1,"é":2}"#; 4],
         ]
     );
@@ -462,4 +460,119 @@ fn golden_json_literal_refusals_deep_inside_arrays_and_objects() {
             )),
         ]
     );
+}
+
+/// The text of the literal each route that reads JSON text makes of `text`:
+/// admission, the JSON reader, serde's buffer for a flattened struct,
+/// `admit_value` handed the text as a raw value, and the JSON-LD processor's
+/// value of it; each or `refused`.
+fn made_from_text(text: &str) -> [String; 5] {
+    [
+        shown(JsonLiteral::admit(text).map_err(|refusal| refusal.to_string())),
+        shown(sonic_rs::from_str::<JsonLiteral>(text).map_err(|error| error.to_string())),
+        shown(
+            sonic_rs::from_str::<Flattened<JsonLiteral>>(&format!(r#"{{"json":{text}}}"#))
+                .map(|outer| outer.inner.json)
+                .map_err(|error| error.to_string()),
+        ),
+        shown(JsonLiteral::admit_value(&RawJson::trusted(text)).map_err(|refusal| refusal.to_string())),
+        shown(
+            parse_str_value(text)
+                .map_err(|error| error.to_string())
+                .and_then(|value| JsonLiteral::from_processor_json(&value).map_err(|refusal| refusal.to_string())),
+        ),
+    ]
+}
+
+/// The JSON `\u` escape of the UTF-16 code unit `unit`, its hex digits in
+/// lowercase.
+fn escape(unit: u16) -> String {
+    format!("\\u{unit:04x}")
+}
+
+/// The JSON `\u` escape of the UTF-16 code unit `unit`, its hex digits in
+/// uppercase.
+fn escape_in_uppercase(unit: u16) -> String {
+    format!("\\u{unit:04X}")
+}
+
+/// The spellings JSON allows of `character` inside a string: escaped with
+/// lowercase and with uppercase hex digits, one escape per UTF-16 code unit,
+/// and written as itself unless the grammar reserves it.
+fn spellings(character: char) -> Vec<String> {
+    let mut units = [0; 2];
+    let units = character.encode_utf16(&mut units);
+    let lowercase: String = units.iter().map(|unit| escape(*unit)).collect();
+    let uppercase: String = units.iter().map(|unit| escape_in_uppercase(*unit)).collect();
+    let mut spelled = vec![lowercase, uppercase];
+    if character >= ' ' && character != '"' && character != '\\' {
+        spelled.push(character.to_string());
+    }
+    spelled
+}
+
+/// IETF RFC 8785 section 3.2.2.2 spells a string one way, whatever escapes
+/// its text used: every ASCII character, and beyond it a letter, the two
+/// separators JavaScript reads as line ends, the byte order mark and a
+/// character outside the Basic Multilingual Plane, alone and between two
+/// letters, as a string value and as a member name. Every route that makes a
+/// literal gives the text an implementation of that section gives.
+#[test]
+fn golden_json_literal_strings_are_spelled_as_rfc_8785_spells_them() {
+    let characters = (0x00_u8..=0x7F)
+        .map(char::from)
+        .chain(['\u{E9}', '\u{2028}', '\u{2029}', '\u{FEFF}', '\u{1F600}']);
+    for character in characters {
+        for (before, after) in [("", ""), ("a", "b")] {
+            let string = format!("{before}{character}{after}");
+            let canonical = serde_json_canonicalizer::to_string(&string).expect("the string is spelled");
+            let named = format!("{{{canonical}:1}}");
+            assert_eq!(JsonLiteral::string(&string).text(), canonical, "{string:?}");
+            assert_eq!(
+                shown(JsonLiteral::admit_value(&string).map_err(|refusal| refusal.to_string())),
+                canonical,
+                "{string:?}"
+            );
+            let members = BTreeMap::from([(string.as_str(), 1)]);
+            assert_eq!(
+                shown(JsonLiteral::admit_value(&members).map_err(|refusal| refusal.to_string())),
+                named,
+                "{string:?}"
+            );
+            for spelled in spellings(character) {
+                let value = format!("\"{before}{spelled}{after}\"");
+                assert_eq!(made_from_text(&value), [canonical.as_str(); 5].map(str::to_owned), "{value}");
+                let name = format!("{{{value}:1}}");
+                assert_eq!(made_from_text(&name), [named.as_str(); 5].map(str::to_owned), "{name}");
+            }
+        }
+    }
+}
+
+/// A lone surrogate is no character (IETF RFC 8259 section 8.2 leaves its
+/// meaning unpredictable), so a text escaping one is refused for its syntax
+/// by every route that reads text, as a value and as a member name: by
+/// admission, by the JSON reader with the refusal admission gives, and by
+/// serde's buffer with the reader's own syntax error.
+#[test]
+fn a_lone_surrogate_is_refused_on_every_route() {
+    let [high, low, letter] = [0xD800, 0xDC00, 0x0041].map(escape);
+    let strings = [
+        format!("\"{high}\""),
+        format!("\"{low}\""),
+        format!("\"x{high}y\""),
+        format!("\"{high}{letter}\""),
+    ];
+    for text in strings.iter().flat_map(|string| [string.clone(), format!("{{{string}:1}}")]) {
+        let Err(JsonLiteralError::Syntax { source }) = JsonLiteral::admit(&text) else {
+            panic!("{text} is admitted or refused for another fault than its syntax");
+        };
+        assert!(source.is_syntax(), "{text}");
+        let read = sonic_rs::from_str::<JsonLiteral>(&text).expect_err("refused");
+        assert_eq!(read.to_string(), JsonLiteralError::Syntax { source }.to_string(), "{text}");
+        let Err(buffered) = sonic_rs::from_str::<Flattened<JsonLiteral>>(&format!(r#"{{"json":{text}}}"#)) else {
+            panic!("{text} is read through serde's buffer");
+        };
+        assert!(buffered.is_syntax(), "{text}");
+    }
 }

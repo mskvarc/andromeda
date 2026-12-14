@@ -4,14 +4,17 @@
 //! kept on a stack of its own rather than on the call stack, so a value
 //! nesting as deep as the broker admits is written in a pass over its text
 //! and in as little stack as a flat one. Whitespace goes, each number takes
-//! the canonical spelling [`CanonicalSpelling`] gives it, strings are written
-//! as the text writes them or again from their characters, member names are
-//! quoted again, members keep their written order, and the first member named
-//! twice in one object, number outside the supported range or container past
-//! the nesting the broker admits is refused where it stands.
+//! the canonical spelling [`CanonicalSpelling`] gives it, every string and
+//! member name takes the spelling IETF RFC 8785 section 3.2.2.2 gives it,
+//! members keep their written order, and the first member named twice in one
+//! object, number outside the supported range or container past the nesting
+//! the broker admits is refused where it stands. A string the reader lends
+//! from the text was written without an escape, so it is in that spelling
+//! already and is written as it stands; one written with an escape is quoted
+//! again from its characters, as every member name is.
 
 use crate::{
-    admission::{Located, Refusal, StringSpelling},
+    admission::{Located, Refusal},
     canonical_sink::CanonicalSink,
     json_text::quoting,
     piece::JsonPiece,
@@ -21,7 +24,7 @@ use andromeda_ngsi_ld_number::{
     json_value::{
         JSON_NESTING_LIMIT,
         json_pointer::JsonPointerSegment,
-        json_tokens::{JsonToken, JsonTokens},
+        json_tokens::{JsonToken, JsonTokens, TokenText},
         open_member_names::{ObjectNames, OpenMemberNames, Remembered},
     },
 };
@@ -45,14 +48,13 @@ enum Open<'a> {
 /// member named twice in one object, a number outside the supported range, a
 /// container nesting past [`JSON_NESTING_LIMIT`] counted from the root of the
 /// document the piece stands in, or text that is no JSON value.
-pub(crate) fn write_canonical<S: CanonicalSink>(piece: JsonPiece<'_>, written: &mut S, depth: usize, strings: StringSpelling) -> Result<(), Located> {
+pub(crate) fn write_canonical<S: CanonicalSink>(piece: JsonPiece<'_>, written: &mut S, depth: usize) -> Result<(), Located> {
     let text = piece.text();
     let mut walk = LiteralWalk {
         tokens: JsonTokens::of_text(text),
         open: Vec::new(),
         names: OpenMemberNames::default(),
         enclosing: depth,
-        strings,
     };
     walk.write(written)
 }
@@ -67,8 +69,6 @@ struct LiteralWalk<'a> {
     names: OpenMemberNames<'a>,
     /// How many containers enclose the piece in its document.
     enclosing: usize,
-    /// How strings are written.
-    strings: StringSpelling,
 }
 
 /// What one token asks the walk to write, read off the token before the
@@ -78,10 +78,11 @@ enum Step<'a> {
     Literal(&'static str),
     /// A number, by its spelling.
     Number(&'a str),
-    /// A string to be written as the text writes it.
+    /// A string written without an escape, to be written as the text writes
+    /// it.
     StringAsWritten,
-    /// A string written again from its characters, and the formatter's
-    /// failure if the writing failed.
+    /// A string written with an escape, quoted again from its characters, and
+    /// the formatter's failure if the quoting failed.
     StringRewritten(fmt::Result),
     /// A container opens.
     Open(Container),
@@ -101,20 +102,17 @@ enum Container {
 }
 
 impl<'a> Step<'a> {
-    /// What `token` asks the walk to write when strings are spelled as
-    /// `strings` says. A string written again from its characters is written
-    /// into `written` at once, since its characters last only until the next
-    /// token is read.
-    fn of<S: CanonicalSink>(token: JsonToken<'a, '_>, strings: StringSpelling, written: &mut S) -> Step<'a> {
+    /// What `token` asks the walk to write. A string written with an escape is
+    /// quoted again into `written` at once, since its characters last only
+    /// until the next token is read.
+    fn of<S: CanonicalSink>(token: JsonToken<'a, '_>, written: &mut S) -> Step<'a> {
         match token {
             JsonToken::Null => Step::Literal("null"),
             JsonToken::Boolean(true) => Step::Literal("true"),
             JsonToken::Boolean(false) => Step::Literal("false"),
             JsonToken::Number(spelling) => Step::Number(spelling),
-            JsonToken::String(text) => match strings {
-                StringSpelling::AsWritten => Step::StringAsWritten,
-                StringSpelling::Rewritten => Step::StringRewritten(written.push_display(quoting(text.as_str()))),
-            },
+            JsonToken::String(TokenText::Borrowed(_)) => Step::StringAsWritten,
+            JsonToken::String(TokenText::Unescaped(text)) => Step::StringRewritten(written.push_display(quoting(text))),
             JsonToken::MemberName(name) => Step::Name(name.to_cow()),
             JsonToken::ArrayStart => Step::Open(Container::Array),
             JsonToken::ObjectStart => Step::Open(Container::Object),
@@ -128,14 +126,13 @@ impl<'a> LiteralWalk<'a> {
     /// Write every token of the piece.
     fn write<S: CanonicalSink>(&mut self, written: &mut S) -> Result<(), Located> {
         loop {
-            let strings = self.strings;
             let open = &mut self.open;
             let read = self.tokens.next_token().map(|token| {
                 token.map(|token| {
                     if token.begins_value() {
                         separate(open, written);
                     }
-                    Step::of(token, strings, written)
+                    Step::of(token, written)
                 })
             });
             let step = match read {

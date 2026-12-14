@@ -69,3 +69,4 @@ mod o_ntf_pay_4002;
 mod o_ntf_pay_9002;
 mod o_ntf_pay_9024;
 mod o_ntf_pay_9040;
+mod o_ntf_pay_9602;

@@ -5,19 +5,22 @@
 //! a newtype's content over (the JSON reader, serde's buffer for a flattened
 //! struct or a tagged enum, a parsed tree, every wrapper of one) answers with
 //! itself, and is then asked for the value as written. The JSON reader lends
-//! the text as written, so every number keeps its exact value; its canonical
-//! text is written with every string written again from its characters. Any
-//! other deserializer delivers values, and a deserializer that reads every
-//! newtype as the value it wraps (one over a map or an array a visitor already
-//! opened, one over a single string or number) delivers the value at once.
+//! the text as written, so every number keeps its exact value, and its
+//! canonical text is written as admission writes it. Any other deserializer
+//! delivers values, and a deserializer that reads every newtype as the value
+//! it wraps (one over a map or an array a visitor already opened, one over a
+//! single string or number) delivers the value at once.
 //! Delivered values are written as text while they are visited, one level at a
 //! time, each member and element asked for as written again, and the text is
 //! admitted afterwards like any other; no tree is built. A number delivered as
-//! a double is written with the shortest decimal that reads back to it.
+//! a double is written with the shortest decimal that reads back to it, and a
+//! string or member name delivered as characters is quoted in the spelling
+//! IETF RFC 8785 section 3.2.2.2 gives it, the spelling admission gives every
+//! string, so a value reaches the same text by every route.
 
 use crate::{
     LITERAL_CAPTURE,
-    admission::{StringSpelling, canonical_text},
+    admission::canonical_text,
     canonical_sink::CanonicalSink,
     canonical_writer::push_shortest,
     json_text::quoting,
@@ -137,7 +140,7 @@ impl<'de> Visitor<'de> for AsWritten<'_> {
     }
 
     fn visit_str<E: Error>(self, written: &str) -> Result<Reached, E> {
-        let canonical = canonical_text(JsonPiece::new(written), StringSpelling::Rewritten).map_err(E::custom)?;
+        let canonical = canonical_text(JsonPiece::new(written)).map_err(E::custom)?;
         let Transcriber { written: text, depth } = self.transcriber;
         if depth == 0 && text.is_empty() {
             return Ok(Reached::AsWritten(Some(RawJson::trusted(canonical))));

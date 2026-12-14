@@ -436,18 +436,15 @@ fn a_literal_round_trips_through_the_json_reader_and_writer_alone_and_as_a_field
     }
 }
 
-/// A string written with an escape the JSON grammar does not need is admitted
-/// as written, and read through the JSON reader it is written again from its
-/// characters, as a transcription of the value writes it: both are the same
-/// literal.
+/// A string written with an escape the JSON grammar does not need is spelled
+/// again from its characters, admitted and read through the JSON reader
+/// alike, as IETF RFC 8785 section 3.2.2.2 spells it.
 #[test]
-fn a_string_read_through_the_json_reader_is_written_again_from_its_characters() {
+fn a_string_written_with_an_escape_the_grammar_does_not_need_is_spelled_again() {
     let text = r#"{"s":"a\/b\tc"}"#;
-    let admitted = literal(text);
-    pretty_assertions::assert_eq!(admitted.text(), text);
-    let read = sonic_rs::from_str::<JsonLiteral>(text).expect("a literal");
-    pretty_assertions::assert_eq!(read.text(), r#"{"s":"a/b\tc"}"#);
-    pretty_assertions::assert_eq!(read, admitted);
+    let canonical = r#"{"s":"a/b\tc"}"#;
+    pretty_assertions::assert_eq!(literal(text).text(), canonical);
+    pretty_assertions::assert_eq!(sonic_rs::from_str::<JsonLiteral>(text).expect("a literal").text(), canonical);
 }
 
 /// The processor's own JSON type is built from the text and read back into
