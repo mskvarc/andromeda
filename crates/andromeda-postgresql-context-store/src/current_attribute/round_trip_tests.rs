@@ -525,6 +525,44 @@ fn a_declared_decimal_is_held_as_a_number_and_read_back_as_its_canonical_string(
     pretty_assertions::assert_eq!(only_value(&rows).kind(), ValueKind::DeclaredNumber);
 }
 
+/// The literal held under `name` of `state`, its one value.
+fn only_literal<'a>(state: &'a EntityState, name: &str) -> &'a Literal {
+    let FamilyValue::Property { values, .. } = held(state.attributes(), name, None).value() else {
+        panic!("a Property")
+    };
+    let [ExpandedValue::Literal(literal)] = values.as_slice() else {
+        panic!("one literal expected, got {values:?}")
+    };
+    literal
+}
+
+/// XML Schema Definition Language 1.1 Part 2 section 3.3.3: the literal's own
+/// `xsd:decimal` decides its spelling before a `valueType` of `xsd:double`,
+/// so it is held as a number and read back in plain decimal notation.
+#[test]
+fn a_decimal_beside_a_double_value_type_reads_back_in_plain_decimal_notation() {
+    let state = committed(&document(&json!({ex("ratio"): [with(
+        property(&json!([{"@type": "http://www.w3.org/2001/XMLSchema#decimal", "@value": "0.0000001"}])),
+        &json!({ngsi("hasValueType"): [{"@id": "http://www.w3.org/2001/XMLSchema#double"}]})
+    )]})));
+    let rows = round_trip(&state);
+    pretty_assertions::assert_eq!(only_value(&rows).kind(), ValueKind::DeclaredNumber);
+    pretty_assertions::assert_eq!(only_literal(&state, ex("ratio")).value(), &LiteralValue::String("0.0000001".into()));
+}
+
+/// RDF 1.1 Concepts section 3.3: a `valueType` the broker does not recognise
+/// leaves the literal its own `xsd:integer`, so it is held as a number.
+#[test]
+fn an_integer_beside_an_unrecognised_value_type_is_held_as_a_number() {
+    let state = committed(&document(&json!({ex("count"): [with(
+        property(&json!([{"@type": "http://www.w3.org/2001/XMLSchema#integer", "@value": "04"}])),
+        &json!({ngsi("hasValueType"): [{"@id": "https://example.org/Count"}]})
+    )]})));
+    let rows = round_trip(&state);
+    pretty_assertions::assert_eq!(only_value(&rows).kind(), ValueKind::DeclaredNumber);
+    pretty_assertions::assert_eq!(only_literal(&state, ex("count")).value(), &LiteralValue::String("4".into()));
+}
+
 #[test]
 fn a_typed_number_keeps_its_datatype_beside_the_number() {
     let state = committed(&document(

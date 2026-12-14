@@ -14,7 +14,7 @@ use andromeda_ngsi_ld_entity::{
 };
 use andromeda_ngsi_ld_lexicon::{
     attribute_type::AttributeType,
-    datatype::declared_value::NumberSpelling,
+    datatype::{declaration::LiteralDeclaration, declared_value::NumberSpelling},
     identifier::Identifier,
     ngsi_ld_urn::NgsiLdUrnError,
     reference::{NgsiLdReference, NgsiLdReferenceError},
@@ -59,8 +59,8 @@ pub enum HistoryRowRenderError {
     /// A stored observation or deletion instant lies below the storable floor.
     #[error("a stored instant is not an NGSI-LD DateTime: {0}")]
     Instant(#[source] NgsiLdDateTimeError),
-    /// A stored declared number carries no numeric datatype and no numeric
-    /// `valueType`.
+    /// The deciding declaration of a stored declared number, its own datatype
+    /// or else its `valueType`, is no numeric datatype.
     #[error("a stored declared number names no numeric datatype")]
     UndeclaredNumber,
 }
@@ -182,10 +182,8 @@ fn rendered_value(value: TemporalValue, attribute_type: AttributeType, value_typ
         },
         TemporalValue::Boolean { flag, datatype } => literal(LiteralValue::Boolean(flag), datatype),
         TemporalValue::DeclaredNumber { number, datatype } => {
-            let spelling = value_type
-                .or(datatype.as_ref())
-                .and_then(NumberSpelling::named_by)
-                .ok_or(HistoryRowRenderError::UndeclaredNumber)?;
+            let spelling =
+                NumberSpelling::declared_by(LiteralDeclaration::new(datatype.as_ref(), value_type)).ok_or(HistoryRowRenderError::UndeclaredNumber)?;
             literal(LiteralValue::String(spelling.spell(&number).into()), datatype)
         }
         TemporalValue::DeclaredBoolean { flag, datatype } => literal(LiteralValue::String(flag.to_string().into()), datatype),

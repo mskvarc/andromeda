@@ -5,15 +5,17 @@
 //! types: a JSON string declared as an XSD number is a number, one declared
 //! as `xsd:boolean` a Boolean, one declared as a clause 4.6.3 time value that
 //! time value, and every other JSON string a String. A member is declared by
-//! the `valueType` of a Property or a `ListProperty` when it has one, which
-//! declares every primitive member of its value (clause 4.5.2), and by its own
-//! `@type` otherwise. A member that is a JSON literal holds opaque JSON no
+//! its own `@type` when the broker recognises it, and otherwise by the
+//! `valueType` of a Property or a `ListProperty`, which declares every
+//! primitive member of its value (clause 4.5.2), when it has one. A member
+//! that is a JSON literal holds opaque JSON no
 //! datatype declares (clause 4.5.24.2), so it is read as the JSON it holds. A
 //! containment probe that matches a JSON string therefore only narrows the
 //! candidates, and each member of a candidate is read the way one JSON value
 //! is read ([`lift_comparison`]) to decide it.
 
 use crate::{
+    declared_operand::deciding_datatype,
     jsonb::{LiftedComparison, lift_comparison},
     operator::compare,
     q_predicate::json_literal_target::declares_json,
@@ -40,6 +42,13 @@ const MEMBER_VALUE: &str = "value";
 /// under.
 const VALUE_TYPE: &str = "dmt";
 
+/// The alias the datatype declaring one member is read under, computed once
+/// for every reading of the member.
+const DECLARATION: &str = "dmd";
+
+/// The column of [`DECLARATION`] holding the datatype.
+const DATATYPE: &str = "datatype";
+
 /// Whether some member of the structured value in `column` equals `operand`,
 /// `value_type` being the `valueType` key that declares the members, NULL
 /// when none does.
@@ -52,6 +61,8 @@ const VALUE_TYPE: &str = "dmt";
 #[must_use]
 pub fn some_member_equals(column: &SimpleExpr, value_type: &SimpleExpr, operand: &Operand) -> SimpleExpr {
     let lifted = member_comparison(operand);
+    let mut declaration = Query::select();
+    declaration.expr_as(member_datatype(), Alias::new(DATATYPE));
     let mut scan = Query::select();
     scan.expr(int_literal(1))
         .from_function(jsonb_array_elements(member_array(column)), Alias::new(MEMBER))
@@ -62,6 +73,7 @@ pub fn some_member_equals(column: &SimpleExpr, value_type: &SimpleExpr, operand:
             // clone: sea-query owns every operand, and one key is read by several tests
             SeaExpr::col((Alias::new(VALUE_TYPE), EntityTypeNames::EntityTypeNameKey)).eq(value_type.clone()),
         )
+        .join_lateral(JoinType::Join, declaration, Alias::new(DECLARATION), SimpleExpr::from(true))
         .and_where(compare(lifted.stored, Comparator::Equal, lifted.operand));
     SeaExpr::exists(scan)
 }
@@ -72,23 +84,33 @@ fn member_array(column: &SimpleExpr) -> SimpleExpr {
     spliced_case(CaseStatement::new().case(jsonb_type_is(column.clone(), JsonType::Array), column.clone()))
 }
 
+/// The member the scan reads.
+fn member() -> SimpleExpr {
+    SimpleExpr::from(SeaExpr::col((Alias::new(MEMBER), Alias::new(MEMBER_VALUE))))
+}
+
+/// The datatype that declares the member the scan reads: its own `@type`
+/// before the instance's `valueType` ([`deciding_datatype`]), and neither when
+/// it is a JSON literal.
+fn member_datatype() -> SimpleExpr {
+    let declared_by_value_type = SimpleExpr::from(SeaExpr::col((Alias::new(VALUE_TYPE), EntityTypeNames::Name)));
+    let declared = deciding_datatype(member().json_get_text(text_literal(keyword::TYPE)), declared_by_value_type);
+    spliced_case(CaseStatement::new().case(declares_json(member()).not(), declared))
+}
+
 /// The member the scan reads and `operand`, lifted into the domain the
 /// operand's kind is ordered in: the member's `@value` when it is a value node
-/// and the member itself otherwise, declared by the instance's `valueType`
-/// before its own `@type`, and by neither when it is a JSON literal.
+/// and the member itself otherwise, under the datatype [`DECLARATION`] holds.
 fn member_comparison(operand: &Operand) -> LiftedComparison {
-    let member = || SimpleExpr::from(SeaExpr::col((Alias::new(MEMBER), Alias::new(MEMBER_VALUE))));
     let stored = SimpleExpr::from(Func::coalesce([member().json_get(text_literal(keyword::VALUE)), member()]));
-    let declared_by_value_type = SimpleExpr::from(SeaExpr::col((Alias::new(VALUE_TYPE), EntityTypeNames::Name)));
-    let declared = SimpleExpr::from(Func::coalesce([declared_by_value_type, member().json_get_text(text_literal(keyword::TYPE))]));
-    let datatype = spliced_case(CaseStatement::new().case(declares_json(member()).not(), declared));
+    let datatype = SimpleExpr::from(SeaExpr::col((Alias::new(DECLARATION), Alias::new(DATATYPE))));
     lift_comparison(operand, stored, datatype)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::q_predicate::{
-        declared_member::{member_array, member_comparison, some_member_equals},
+        declared_member::{member_array, member_comparison, member_datatype, some_member_equals},
         instance_row::InstanceRow,
         value_column::ValueColumn,
     };
@@ -117,12 +139,16 @@ mod tests {
         assert_statement_snapshot!("declared-member-only-an-array-is-unnested", statement);
     }
 
-    /// Clause 4.5.2: the `valueType` declares each member before its own
-    /// `@type` does.
+    /// Clause 4.5.2 and RDF 1.1 Concepts section 3.3: a member's own `@type`
+    /// declares it when the broker recognises it, and the `valueType`
+    /// otherwise.
     #[test]
-    fn a_member_is_declared_by_the_value_type_before_its_own_type() {
+    fn a_member_is_declared_by_its_own_recognised_type_before_the_value_type() {
         let statement = render(some_member_equals(&column(), &value_type(), &Operand::Number(JsonNumber::from(4))));
-        assert_statement_snapshot!("declared-member-a-member-is-declared-by-the-value-type-before-its-own-type", statement);
+        assert_statement_snapshot!(
+            "declared-member-a-member-is-declared-by-its-own-recognised-type-before-the-value-type",
+            statement
+        );
     }
 
     #[test]
@@ -153,6 +179,12 @@ mod tests {
             let stored = member_comparison(&operand).stored;
             assert!(matches!(stored, SimpleExpr::Keyword(_)), "{operand:?}: {stored:?}");
         }
+    }
+
+    #[test]
+    fn the_datatype_declaring_a_member_is_spliced() {
+        let datatype = member_datatype();
+        assert!(matches!(datatype, SimpleExpr::Keyword(_)), "{datatype:?}");
     }
 
     #[test]

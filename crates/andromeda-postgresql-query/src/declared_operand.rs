@@ -23,7 +23,10 @@
 //! and inline literals that bind none.
 
 use crate::temporal_operand::declares_time_value;
-use andromeda_ngsi_ld_lexicon::datatype::declared_value::{BOOLEAN_DATATYPE, NUMERIC_DATATYPES};
+use andromeda_ngsi_ld_lexicon::datatype::{
+    declared_value::{BOOLEAN_DATATYPE, NUMERIC_DATATYPES},
+    recognised::recognised_datatypes,
+};
 use andromeda_postgresql_seaquery::{
     cast::cast_compound,
     datetime::pg_input_is_valid,
@@ -33,7 +36,19 @@ use andromeda_postgresql_seaquery::{
     pg_type::PostgresType,
     spliced_case::spliced_case,
 };
-use sea_query::{CaseStatement, ExprTrait, SimpleExpr};
+use sea_query::{CaseStatement, ExprTrait, Func, SimpleExpr};
+
+/// The datatype that decides the data type of a value whose own datatype is
+/// `own` beside the `valueType` `value_type`: `own` when the broker recognises
+/// it, else `value_type`, else `own` (ETSI GS CIM 009 v1.9.1 clause 4.5.2,
+/// RDF 1.1 Concepts section 3.3). Either may be `NULL`.
+#[must_use]
+pub fn deciding_datatype(own: SimpleExpr, value_type: SimpleExpr) -> SimpleExpr {
+    let recognised = recognised_datatypes().map(|iri| text_literal(iri.as_str()));
+    // clone: the test and each arm read the one datatype
+    let own_when_recognised = spliced_case(CaseStatement::new().case(own.clone().is_in(recognised), own.clone()));
+    Func::coalesce([own_when_recognised, value_type, own]).into()
+}
 
 /// Whether `datatype` names an XSD numeric datatype; `NULL` when `datatype` is
 /// `NULL`.
@@ -118,7 +133,7 @@ pub fn string_reading(stored: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr {
 
 #[cfg(test)]
 mod tests {
-    use crate::declared_operand::{boolean_reading, number_order_reading, number_reading, string_reading};
+    use crate::declared_operand::{boolean_reading, deciding_datatype, number_order_reading, number_reading, string_reading};
     use andromeda_ngsi_ld_vocabulary::keyword;
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, literal::text_literal, pg_operator::PgBinaryOperator};
     use sea_query::{Alias, Expr, Func, Query, SelectStatement, SimpleExpr};
@@ -137,10 +152,10 @@ mod tests {
         Func::coalesce([stored().json_get(text_literal(keyword::VALUE)), stored()]).into()
     }
 
-    /// The datatype a probe reads a member under: the `valueType`, or the
-    /// member's own `@type`.
+    /// The datatype a probe reads a member under: the member's own `@type`
+    /// when the broker recognises it, else the `valueType`.
     fn member_datatype() -> SimpleExpr {
-        Func::coalesce([datatype(), stored().json_get_text(text_literal(keyword::TYPE))]).into()
+        deciding_datatype(stored().json_get_text(text_literal(keyword::TYPE)), datatype())
     }
 
     fn render(expr: SimpleExpr) -> SelectStatement {

@@ -16,8 +16,112 @@ use crate::{
 use andromeda_ngsi_ld_number::JsonNumberError;
 use iri_rs::Iri;
 use rdfx::{RDF_JSON, RDF_LANG_STRING};
+use strum::IntoEnumIterator;
 use thiserror::Error;
-use xsd_rs::{Datatype, NCNameDatatype, NameDatatype, NormalizedStringDatatype, StringDatatype, TokenDatatype};
+use xsd_rs::{
+    Datatype,
+    NCNameDatatype,
+    NameDatatype,
+    NormalizedStringDatatype,
+    StringDatatype,
+    TokenDatatype,
+    XSD_ANY_URI,
+    XSD_BASE64_BINARY,
+    XSD_BOOLEAN,
+    XSD_BYTE,
+    XSD_DATE,
+    XSD_DATE_TIME,
+    XSD_DATE_TIME_STAMP,
+    XSD_DAY_TIME_DURATION,
+    XSD_DECIMAL,
+    XSD_DOUBLE,
+    XSD_DURATION,
+    XSD_FLOAT,
+    XSD_G_DAY,
+    XSD_G_MONTH,
+    XSD_G_MONTH_DAY,
+    XSD_G_YEAR,
+    XSD_G_YEAR_MONTH,
+    XSD_HEX_BINARY,
+    XSD_INT,
+    XSD_INTEGER,
+    XSD_LANGUAGE,
+    XSD_LONG,
+    XSD_NAME,
+    XSD_NC_NAME,
+    XSD_NEGATIVE_INTEGER,
+    XSD_NMTOKEN,
+    XSD_NON_NEGATIVE_INTEGER,
+    XSD_NON_POSITIVE_INTEGER,
+    XSD_NORMALIZED_STRING,
+    XSD_POSITIVE_INTEGER,
+    XSD_SHORT,
+    XSD_STRING,
+    XSD_TIME,
+    XSD_TOKEN,
+    XSD_UNSIGNED_BYTE,
+    XSD_UNSIGNED_INT,
+    XSD_UNSIGNED_LONG,
+    XSD_UNSIGNED_SHORT,
+    XSD_YEAR_MONTH_DURATION,
+};
+
+/// The IRI of every XSD datatype the broker recognises: the XSD 1.1 built-in
+/// datatypes RDF 1.1 Concepts section 5.1 lists as compatible.
+pub const RECOGNISED_XSD_DATATYPES: [Iri<&'static str>; 39] = [
+    XSD_STRING,
+    XSD_BOOLEAN,
+    XSD_DECIMAL,
+    XSD_INTEGER,
+    XSD_DOUBLE,
+    XSD_FLOAT,
+    XSD_DATE,
+    XSD_TIME,
+    XSD_DATE_TIME,
+    XSD_DATE_TIME_STAMP,
+    XSD_G_YEAR,
+    XSD_G_MONTH,
+    XSD_G_DAY,
+    XSD_G_YEAR_MONTH,
+    XSD_G_MONTH_DAY,
+    XSD_DURATION,
+    XSD_YEAR_MONTH_DURATION,
+    XSD_DAY_TIME_DURATION,
+    XSD_BYTE,
+    XSD_SHORT,
+    XSD_INT,
+    XSD_LONG,
+    XSD_UNSIGNED_BYTE,
+    XSD_UNSIGNED_SHORT,
+    XSD_UNSIGNED_INT,
+    XSD_UNSIGNED_LONG,
+    XSD_POSITIVE_INTEGER,
+    XSD_NON_NEGATIVE_INTEGER,
+    XSD_NEGATIVE_INTEGER,
+    XSD_NON_POSITIVE_INTEGER,
+    XSD_HEX_BINARY,
+    XSD_BASE64_BINARY,
+    XSD_ANY_URI,
+    XSD_LANGUAGE,
+    XSD_NORMALIZED_STRING,
+    XSD_TOKEN,
+    XSD_NMTOKEN,
+    XSD_NAME,
+    XSD_NC_NAME,
+];
+
+/// The IRI of every datatype the broker recognises: the three NGSI-LD time
+/// value data types, the recognised XSD datatypes, `rdf:langString` and
+/// `rdf:JSON`.
+///
+/// A store that decides which of two datatypes held beside a value decides
+/// its data type names them all.
+pub fn recognised_datatypes() -> impl Iterator<Item = Iri<&'static str>> {
+    TimeValueForm::iter()
+        .map(TimeValueForm::iri)
+        .chain(RECOGNISED_XSD_DATATYPES)
+        .chain([RDF_LANG_STRING, RDF_JSON])
+}
 
 /// A datatype whose values the broker can tell from other literals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +283,15 @@ pub enum DatatypeError {
     /// A `LanguageProperty` declares a `valueType` other than `rdf:langString`.
     #[error("the valueType of a LanguageProperty is langString, not '{0}'")]
     NotLangString(NgsiLdReference),
+    /// The literal's own datatype and the attribute's `valueType` are both
+    /// recognised and give the literal two data types.
+    #[error("the value's datatype '{datatype}' and the attribute's valueType '{value_type}' give the value two data types")]
+    ConflictingDeclarations {
+        /// The literal's own datatype.
+        datatype: NgsiLdReference,
+        /// The attribute's `valueType`.
+        value_type: NgsiLdReference,
+    },
 }
 
 #[cfg(test)]
@@ -186,7 +299,7 @@ mod tests {
     use crate::{
         datatype::{
             primitive_literal::PrimitiveLiteral,
-            recognised::{DatatypeError, RecognisedDatatype, admit_language_map_value_type},
+            recognised::{DatatypeError, RECOGNISED_XSD_DATATYPES, RecognisedDatatype, admit_language_map_value_type, recognised_datatypes},
         },
         reference::NgsiLdReference,
         time::value::TimeValueForm,
@@ -281,6 +394,72 @@ mod tests {
             "http://www.w3.org/2001/XMLSchema#QName",
         ] {
             assert!(RecognisedDatatype::of(&reference(iri)).expect("an IRI").is_none(), "{iri}");
+        }
+    }
+
+    /// RDF 1.1 Concepts section 5.1: every XSD 1.1 built-in datatype is
+    /// compatible except `xsd:QName`, `xsd:ID`, `xsd:IDREF` and the list and
+    /// union datatypes.
+    #[test]
+    fn the_recognised_xsd_datatypes_are_every_xsd_datatype_the_broker_recognises() {
+        for iri in [
+            xsd_rs::XSD_DURATION,
+            xsd_rs::XSD_DAY_TIME_DURATION,
+            xsd_rs::XSD_YEAR_MONTH_DURATION,
+            xsd_rs::XSD_DATE_TIME,
+            xsd_rs::XSD_DATE_TIME_STAMP,
+            xsd_rs::XSD_TIME,
+            xsd_rs::XSD_DATE,
+            xsd_rs::XSD_G_YEAR_MONTH,
+            xsd_rs::XSD_G_YEAR,
+            xsd_rs::XSD_G_MONTH_DAY,
+            xsd_rs::XSD_G_DAY,
+            xsd_rs::XSD_G_MONTH,
+            xsd_rs::XSD_STRING,
+            xsd_rs::XSD_BOOLEAN,
+            xsd_rs::XSD_BASE64_BINARY,
+            xsd_rs::XSD_HEX_BINARY,
+            xsd_rs::XSD_FLOAT,
+            xsd_rs::XSD_DECIMAL,
+            xsd_rs::XSD_DOUBLE,
+            xsd_rs::XSD_ANY_URI,
+            xsd_rs::XSD_Q_NAME,
+            xsd_rs::XSD_NOTATION,
+            xsd_rs::XSD_NORMALIZED_STRING,
+            xsd_rs::XSD_TOKEN,
+            xsd_rs::XSD_LANGUAGE,
+            xsd_rs::XSD_NAME,
+            xsd_rs::XSD_NMTOKEN,
+            xsd_rs::XSD_NC_NAME,
+            xsd_rs::XSD_NMTOKENS,
+            xsd_rs::XSD_ID,
+            xsd_rs::XSD_IDREF,
+            xsd_rs::XSD_ENTITY,
+            xsd_rs::XSD_IDREFS,
+            xsd_rs::XSD_ENTITIES,
+            xsd_rs::XSD_INTEGER,
+            xsd_rs::XSD_NON_POSITIVE_INTEGER,
+            xsd_rs::XSD_NEGATIVE_INTEGER,
+            xsd_rs::XSD_LONG,
+            xsd_rs::XSD_INT,
+            xsd_rs::XSD_SHORT,
+            xsd_rs::XSD_BYTE,
+            xsd_rs::XSD_NON_NEGATIVE_INTEGER,
+            xsd_rs::XSD_UNSIGNED_LONG,
+            xsd_rs::XSD_UNSIGNED_INT,
+            xsd_rs::XSD_UNSIGNED_SHORT,
+            xsd_rs::XSD_UNSIGNED_BYTE,
+            xsd_rs::XSD_POSITIVE_INTEGER,
+        ] {
+            let recognised = RecognisedDatatype::of(&reference(iri.as_str())).expect("an IRI").is_some();
+            pretty_assertions::assert_eq!(RECOGNISED_XSD_DATATYPES.contains(&iri), recognised, "{iri}");
+        }
+    }
+
+    #[test]
+    fn every_recognised_datatype_iri_names_a_recognised_datatype() {
+        for iri in recognised_datatypes() {
+            assert!(RecognisedDatatype::of(&reference(iri.as_str())).expect("an IRI").is_some(), "{iri}");
         }
     }
 

@@ -171,18 +171,65 @@ mod tests {
     use crate::{
         document::{
             instance_document::InstanceDocument,
+            slot::Slot,
             value_carrier::ValueCarrier,
             written_value::{ValueSlot, WrittenValue},
         },
+        expanded_value::ExpandedValue,
+        literal::{Literal, LiteralValue},
         non_empty::NonEmpty,
         operation::{
-            instance_patch::{new_instance, written_family},
+            instance_patch::{InstancePatchDepth, new_instance, patch_instance, written_family},
             mutation_error::MutationError,
-            speed_entity::{name, number},
+            speed_entity::{name, number, property},
         },
         refusal::EntityRefusal,
     };
-    use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
+    use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, datatype::recognised::DatatypeError, reference::NgsiLdReference};
+
+    fn xsd(local: &str) -> NgsiLdReference {
+        format!("http://www.w3.org/2001/XMLSchema#{local}").parse().expect("a datatype IRI")
+    }
+
+    /// A Partial Attribute Update can put a `valueType` beside a held literal,
+    /// which neither the fragment nor the held instance shows alone, and the
+    /// two then give the literal two data types (clause 4.5.2).
+    #[test]
+    fn a_value_type_written_beside_a_held_literal_of_another_data_type_is_refused() {
+        let mut held = property(ExpandedValue::Literal(Literal::typed(LiteralValue::String("4".into()), xsd("integer"))));
+        let fragment = InstanceDocument::builder().value_type(Some(Slot::Set(xsd("string")))).build();
+        let refused = patch_instance(
+            &name("https://example.org/count"),
+            &mut held,
+            &fragment,
+            InstancePatchDepth::PartialUpdate,
+            None,
+        )
+        .expect_err("two data types");
+        assert!(
+            matches!(
+                refused,
+                MutationError::Refused(ref refusal)
+                    if matches!(**refusal, EntityRefusal::Datatype { source: DatatypeError::ConflictingDeclarations { .. }, .. })
+            ),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_value_type_written_beside_a_held_literal_of_its_data_type_is_admitted() {
+        let mut held = property(ExpandedValue::Literal(Literal::typed(LiteralValue::String("4".into()), xsd("integer"))));
+        let fragment = InstanceDocument::builder().value_type(Some(Slot::Set(xsd("decimal")))).build();
+        patch_instance(
+            &name("https://example.org/count"),
+            &mut held,
+            &fragment,
+            InstancePatchDepth::PartialUpdate,
+            None,
+        )
+        .expect("one data type");
+        pretty_assertions::assert_eq!(held.value().value_type(), Some(&xsd("decimal")));
+    }
 
     /// A typeless `value` keeps a held `GeoProperty` a `GeoProperty`, names a
     /// Property where nothing is held, and the member a typeless fragment

@@ -201,10 +201,6 @@ pub enum TimeValueError {
     /// writes each of the three as a string.
     #[error("an NGSI-LD time value is a string")]
     NotAString,
-    /// The literal's datatype and the attribute's `valueType` name two
-    /// different datatypes.
-    #[error("the value's datatype and the attribute's valueType disagree")]
-    ConflictingDeclarations,
 }
 
 #[cfg(test)]

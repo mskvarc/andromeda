@@ -2,10 +2,11 @@
 //! broker holds and serves a declared value in.
 //!
 //! ETSI GS CIM 009 v1.9.1 clause 4.9 compares a target only with an operand of
-//! its own data type. A value's data type is its declared datatype when it has
-//! one, and its JSON type when it has none; the attribute's `valueType`
-//! decides before the literal's own `@type`. A JSON string declared as one of
-//! the XSD numeric datatypes (`xsd:decimal`, every datatype derived from it,
+//! its own data type. A value's data type is the one its deciding datatype
+//! gives it ([`LiteralDeclaration::deciding`]), the literal's own `@type`
+//! before the attribute's `valueType`, and its JSON type when neither is a
+//! datatype the broker recognises. A JSON string declared as one of the XSD
+//! numeric datatypes (`xsd:decimal`, every datatype derived from it,
 //! `xsd:float` and `xsd:double`) is a number, one declared as `xsd:boolean` a
 //! Boolean, and one declared as a clause 4.6.3 time value that time value.
 //! Every other declaration leaves it a String.
@@ -25,7 +26,6 @@ use crate::{
         primitive_literal::PrimitiveLiteral,
         recognised::{DatatypeError, RecognisedDatatype},
     },
-    reference::NgsiLdReference,
     time::value::{TimeValue, TimeValueError},
 };
 use andromeda_ngsi_ld_number::declared_number::DeclaredNumber;
@@ -92,11 +92,12 @@ pub enum NumberSpelling {
 }
 
 impl NumberSpelling {
-    /// The spelling of the numeric datatype `datatype` names, `None` when it
-    /// names no numeric datatype.
+    /// The spelling of a number `declaration` declares: that of its deciding
+    /// datatype ([`LiteralDeclaration::deciding`]), `None` when that is no
+    /// numeric datatype.
     #[must_use]
-    pub fn named_by(datatype: &NgsiLdReference) -> Option<NumberSpelling> {
-        match RecognisedDatatype::of(datatype) {
+    pub fn declared_by(declaration: LiteralDeclaration<'_>) -> Option<NumberSpelling> {
+        match declaration.deciding() {
             Ok(Some(RecognisedDatatype::Xsd(xsd))) => NumberSpelling::of_xsd(xsd),
             Ok(Some(RecognisedDatatype::Time(_) | RecognisedDatatype::LangString | RecognisedDatatype::Json) | None) | Err(_) => None,
         }
@@ -161,32 +162,27 @@ impl DeclaredValue {
     /// The value `literal` is under `declaration`, `None` when the declaration
     /// gives it no data type of its own and it is the plain JSON value it is.
     ///
-    /// A time value form is declared by either declaration, which must then
-    /// agree. A number or a Boolean is declared by the deciding datatype
-    /// ([`LiteralDeclaration::deciding`]) on a JSON string only: a JSON number
-    /// or boolean already is one.
+    /// The deciding datatype ([`LiteralDeclaration::deciding`]) declares it. A
+    /// time value form is declared on a JSON string, and a number or a Boolean
+    /// on a JSON string only: a JSON number or boolean already is one.
     ///
     /// A declared datatype is what the client said the value is, so a literal
     /// it reads no value from is an error, never a string.
     #[must_use]
     pub fn of(declaration: LiteralDeclaration<'_>, literal: PrimitiveLiteral<'_>) -> Option<Result<DeclaredValue, DatatypeError>> {
-        match declaration.time_form() {
-            Ok(Some(form)) => {
+        let xsd = match declaration.deciding() {
+            Ok(Some(RecognisedDatatype::Xsd(xsd))) => xsd,
+            Ok(Some(RecognisedDatatype::Time(form))) => {
                 return Some(match literal {
                     PrimitiveLiteral::String(text) => form.parse(text).map(DeclaredValue::Time).map_err(DatatypeError::Time),
                     PrimitiveLiteral::Number(_) | PrimitiveLiteral::Boolean(_) => Err(DatatypeError::Time(TimeValueError::NotAString)),
                 });
             }
-            Ok(None) => {}
-            Err(conflict) => return Some(Err(DatatypeError::Time(conflict))),
-        }
+            Ok(Some(RecognisedDatatype::LangString | RecognisedDatatype::Json) | None) => return None,
+            Err(refusal) => return Some(Err(refusal)),
+        };
         let PrimitiveLiteral::String(text) = literal else {
             return None;
-        };
-        let xsd = match RecognisedDatatype::of(declaration.deciding()?) {
-            Ok(Some(RecognisedDatatype::Xsd(xsd))) => xsd,
-            Ok(Some(RecognisedDatatype::Time(_) | RecognisedDatatype::LangString | RecognisedDatatype::Json) | None) => return None,
-            Err(refusal) => return Some(Err(refusal)),
         };
         if let Some(spelling) = NumberSpelling::of_xsd(xsd) {
             return Some(numeric(xsd, text).map(|number| DeclaredValue::Number { number, spelling }));
@@ -302,9 +298,9 @@ mod tests {
     }
 
     #[test]
-    fn a_value_type_declares_a_number_before_the_literal_datatype() {
+    fn the_literal_datatype_declares_a_number_before_the_value_type() {
         let (string, integer) = (xsd("string"), xsd("integer"));
-        let value = declared(Some(&string), Some(&integer), "4").expect("declared").expect("a number");
+        let value = declared(Some(&integer), Some(&string), "4").expect("declared").expect("a number");
         pretty_assertions::assert_eq!(
             value,
             DeclaredValue::Number {
@@ -312,7 +308,52 @@ mod tests {
                 spelling: NumberSpelling::Decimal,
             }
         );
-        assert!(declared(Some(&integer), Some(&string), "4").is_none(), "the valueType makes it a String");
+        assert!(declared(Some(&string), Some(&integer), "4").is_none(), "its own datatype makes it a String");
+    }
+
+    #[test]
+    fn a_literal_datatype_beside_an_unrecognised_value_type_declares_its_value() {
+        let count = reference("https://uri.etsi.org/ngsi-ld/default-context/Count");
+        let value = declared(Some(&xsd("integer")), Some(&count), "04").expect("declared").expect("a number");
+        pretty_assertions::assert_eq!(value.to_string(), "4");
+        let flag = declared(Some(&xsd("boolean")), Some(&count), "1").expect("declared").expect("a Boolean");
+        pretty_assertions::assert_eq!(flag, DeclaredValue::Boolean(true));
+    }
+
+    /// A `valueType` the broker does not recognise contradicts no literal, so
+    /// the literal's own `DateTime` decides (annex C.6).
+    #[test]
+    fn a_date_time_beside_an_unrecognised_value_type_is_a_date_time() {
+        let (date_time, timestamp) = (
+            reference(TimeValueForm::DateTime.iri().as_str()),
+            reference("https://uri.etsi.org/ngsi-ld/default-context/Timestamp"),
+        );
+        let value = declared(Some(&date_time), Some(&timestamp), "2024-01-01T00:00:00Z")
+            .expect("declared")
+            .expect("a DateTime");
+        assert!(matches!(value, DeclaredValue::Time(TimeValue::DateTime(_))), "{value:?}");
+    }
+
+    #[test]
+    fn a_time_value_type_declares_a_literal_whose_datatype_is_unrecognised() {
+        let (timestamp, date) = (
+            reference("https://uri.etsi.org/ngsi-ld/default-context/Timestamp"),
+            reference(TimeValueForm::Date.iri().as_str()),
+        );
+        let value = declared(Some(&timestamp), Some(&date), "2024-01-01").expect("declared").expect("a Date");
+        assert!(matches!(value, DeclaredValue::Time(TimeValue::Date(_))), "{value:?}");
+    }
+
+    /// XML Schema Definition Language 1.1 Part 2 section 3.3.3: the lexical
+    /// space of `xsd:decimal` has no exponent, so the literal's own decimal
+    /// spells it, beside a `valueType` of `xsd:double` as anywhere.
+    #[test]
+    fn the_literal_datatype_decides_the_spelling_of_a_number() {
+        let (decimal, double) = (xsd("decimal"), xsd("double"));
+        let plain = declared(Some(&decimal), Some(&double), "0.0000001").expect("declared").expect("a number");
+        pretty_assertions::assert_eq!(plain.to_string(), "0.0000001");
+        let floating = declared(Some(&double), Some(&decimal), "0.0000001").expect("declared").expect("a number");
+        pretty_assertions::assert_eq!(floating.to_string(), "1E-7");
     }
 
     #[test]
@@ -384,22 +425,35 @@ mod tests {
         }
     }
 
+    fn spelling(datatype: Option<&NgsiLdReference>, value_type: Option<&NgsiLdReference>) -> Option<NumberSpelling> {
+        NumberSpelling::declared_by(LiteralDeclaration::new(datatype, value_type))
+    }
+
     #[test]
-    fn a_numeric_datatype_names_its_spelling() {
-        pretty_assertions::assert_eq!(NumberSpelling::named_by(&xsd("int")), Some(NumberSpelling::Decimal));
-        pretty_assertions::assert_eq!(NumberSpelling::named_by(&xsd("double")), Some(NumberSpelling::Floating));
-        pretty_assertions::assert_eq!(NumberSpelling::named_by(&xsd("boolean")), None);
-        pretty_assertions::assert_eq!(NumberSpelling::named_by(&reference("http://example.org/Integer")), None);
+    fn a_numeric_datatype_declares_its_spelling() {
+        pretty_assertions::assert_eq!(spelling(Some(&xsd("int")), None), Some(NumberSpelling::Decimal));
+        pretty_assertions::assert_eq!(spelling(None, Some(&xsd("double"))), Some(NumberSpelling::Floating));
+        pretty_assertions::assert_eq!(spelling(Some(&xsd("boolean")), None), None);
+        pretty_assertions::assert_eq!(spelling(Some(&reference("http://example.org/Integer")), None), None);
+    }
+
+    #[test]
+    fn the_literal_datatype_declares_the_spelling_before_the_value_type() {
+        let (decimal, double, count) = (xsd("decimal"), xsd("double"), reference("http://example.org/Count"));
+        pretty_assertions::assert_eq!(spelling(Some(&decimal), Some(&double)), Some(NumberSpelling::Decimal));
+        pretty_assertions::assert_eq!(spelling(Some(&double), Some(&decimal)), Some(NumberSpelling::Floating));
+        pretty_assertions::assert_eq!(spelling(Some(&count), Some(&double)), Some(NumberSpelling::Floating));
+        pretty_assertions::assert_eq!(spelling(Some(&xsd("string")), Some(&double)), None);
     }
 
     /// XML Schema Definition Language 1.1 Part 2, section 3.4: the datatypes
     /// derived from `xsd:decimal` are the thirteen integer datatypes.
     #[test]
-    fn every_numeric_datatype_iri_names_a_number_spelling() {
+    fn every_numeric_datatype_iri_declares_a_number_spelling() {
         for iri in NUMERIC_DATATYPES {
-            assert!(NumberSpelling::named_by(&reference(iri.as_str())).is_some(), "{iri}");
+            assert!(spelling(Some(&reference(iri.as_str())), None).is_some(), "{iri}");
         }
-        assert!(NumberSpelling::named_by(&reference(BOOLEAN_DATATYPE.as_str())).is_none());
+        assert!(spelling(Some(&reference(BOOLEAN_DATATYPE.as_str())), None).is_none());
     }
 
     #[test]

@@ -5,9 +5,11 @@
 //! the datatype of every primitive member of the value it sits beside: the
 //! single value, each value of a multi-valued Property, each `ListProperty`
 //! item. Inside a structured value only a member's own `@type` declares
-//! anything. A literal outside a recognised datatype, a `valueType` that is no
-//! absolute IRI and a `LanguageProperty` whose `valueType` is not
-//! `langString` (Table 5.2.32-1) are refused. A sub-attribute is an attribute
+//! anything. A literal outside a recognised datatype it is declared as, a
+//! literal whose own datatype and `valueType` are both recognised and give it
+//! two data types, a `valueType` that is no absolute IRI and a
+//! `LanguageProperty` whose `valueType` is not `langString` (Table 5.2.32-1)
+//! are refused. A sub-attribute is an attribute
 //! of its instance (clause 4.5.2.2), so the rule holds at every depth, on the
 //! Core API and the Temporal API alike.
 
@@ -156,13 +158,13 @@ fn admit_value<M: ValueMode>(value: &ExpandedValue<M>, value_type: Option<&NgsiL
     }
 }
 
-/// One literal against its own datatype and the `valueType` beside it, and
-/// the value the deciding one reads from it, which the broker must hold: a
-/// declared number past the range of the store is refused here, not at the
-/// write.
+/// One literal against its own datatype and the `valueType` beside it, which
+/// must give it one data type, and the value the deciding one reads from it,
+/// which the broker must hold: a declared number past the range of the store
+/// is refused here, not at the write.
 fn admit_literal(literal: &Literal, value_type: Option<&NgsiLdReference>) -> Result<(), DatatypeError> {
     let declaration = LiteralDeclaration::new(literal.datatype(), value_type);
-    declaration.time_form()?;
+    declaration.agree()?;
     let primitive = literal.value().primitive();
     let declared = match (literal.datatype(), value_type) {
         (Some(datatype), Some(value_type)) if datatype == value_type => [Some(datatype), None],
