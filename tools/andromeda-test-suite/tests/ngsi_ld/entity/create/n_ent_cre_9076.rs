@@ -18,10 +18,12 @@ use sonic_rs::json;
 /// Pins: three Entities whose `GeoProperty` holds a Polygon with a `bbox`, a string, an object and an array foreign
 /// member and an `id`, written as the object, as its clause 4.7.2 string and as that string in a value object, each
 /// observed, answer 201; Retrieve Entity and Query Entities in the normalized, concise and simplified representations,
-/// and Retrieve and Query Temporal Evolution in the normalized and `temporalValues` ones, answer the value of each as
-/// the object written, members and `id` included and never as a string; and the `GeoJSON` representation answers it as
-/// the Feature's `geometry` with its `bbox` and foreign members
-/// Clause: 4.7.1, 4.7.2, 4.5.7, 4.5.16, Table 5.2.7-1
+/// and Retrieve and Query Temporal Evolution in the normalized and `temporalValues` ones, each query by GET and by
+/// POST, answer the value of each as the object written, members and `id` included and never as a string; and
+/// Retrieve Entity and Query Entities by GET and by POST in the `GeoJSON` representation, naming the `GeoProperty` as
+/// `geometryProperty` and holding the normalized, concise or simplified Entity, answer it as the Feature's `geometry`
+/// and as the `GeoProperty` among its `properties`, members and `id` included
+/// Clause: 4.7.1, 4.7.2, 4.5.7, 4.5.16, 4.5.17, Table 5.2.7-1, 6.23.3.1, 6.24.3.1
 #[gtest]
 #[tokio::test]
 async fn n_ent_cre_9076_a_geometry_written_as_a_json_string_reads_back_as_its_object_in_every_representation() -> Result<()> {

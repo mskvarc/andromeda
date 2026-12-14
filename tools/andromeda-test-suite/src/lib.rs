@@ -84,6 +84,7 @@ pub mod exact_length;
 pub mod example_prefix;
 pub mod exchange_log;
 pub mod far_circle_fleet;
+pub mod feature_reads;
 pub mod federation_ops_source;
 mod filter_parity;
 pub mod flat_geo_json;

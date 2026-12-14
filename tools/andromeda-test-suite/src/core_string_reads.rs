@@ -66,7 +66,7 @@ impl CoreString<'_> {
     pub fn path(self, reading: Reading) -> Option<String> {
         let root = match reading.call {
             Call::Retrieve => "$",
-            Call::Query => "$[0]",
+            Call::Query | Call::QueryPosted => "$[0]",
         };
         match (self, reading.form) {
             (CoreString::UnitCode(attribute), Form::Normalized | Form::Concise) => Some(format!("{root}.{attribute}.unitCode")),
@@ -199,7 +199,24 @@ pub async fn create_core_strings(broker: &BrokerClient, namespace: &Namespace, p
 ///
 /// Fails when a read does not answer 200.
 pub async fn expect_core_string(client: &BrokerClient, probe: &Probe, string: CoreString<'_>, expected: &sonic_rs::Value, label: &str) -> Result<()> {
-    for reading in Reading::ALL {
+    expect_core_string_in(client, probe, string, expected, label, Reading::ALL).await
+}
+
+/// Reads `probe` through `client` with every one of `readings` that answers `string`, and records a failure for each
+/// answer that does not hold `expected` there; `label` names the context in the message.
+///
+/// # Errors
+///
+/// Fails when a read does not answer 200.
+pub async fn expect_core_string_in(
+    client: &BrokerClient,
+    probe: &Probe,
+    string: CoreString<'_>,
+    expected: &sonic_rs::Value,
+    label: &str,
+    readings: impl IntoIterator<Item = Reading>,
+) -> Result<()> {
+    for reading in readings {
         let Some(path) = string.path(reading) else {
             continue;
         };
