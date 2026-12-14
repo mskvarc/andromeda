@@ -118,7 +118,8 @@ fn flatten_failure(error: &FlattenError) -> CommitError {
         | FlattenError::UncommittedValue(_)
         | FlattenError::SeveralJsonLiterals(_)
         | FlattenError::TooManyInstances(_)
-        | FlattenError::Json(_) => CommitError::Persistence(PersistenceFailure::Unencodable.record(error)),
+        | FlattenError::Json(_)
+        | FlattenError::SubAttributeKeys(_) => CommitError::Persistence(PersistenceFailure::Unencodable.record(error)),
     }
 }
 

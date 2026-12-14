@@ -19,7 +19,11 @@ use andromeda_entity::{port::spatial_catch_up_signal::SpatialCatchUpSignal, spat
 use andromeda_extensions::enabled::EnabledExtensions;
 use andromeda_http_context_registry::hosted_context_reference::TenantHostedContexts;
 use andromeda_jsonld::{configured_engine::build_engine, context_cache::ContextCache, engine::processor::JsonLdEngine};
-use andromeda_postgresql_context_store::{context_space::resolve_live_target, jsonld_context::repo::JsonLdContextRepository};
+use andromeda_postgresql_context_store::{
+    context_space::resolve_live_target,
+    current_attribute::sub_attribute_rekey::TreeNames,
+    jsonld_context::repo::JsonLdContextRepository,
+};
 use andromeda_postgresql_pool::{planned_sessions::PlannedSessions, pool_share::PoolShare};
 use andromeda_registration::registration_census::RegistrationCensus;
 use andromeda_subscription::cache::SubscriptionCache;
@@ -168,7 +172,12 @@ pub(super) async fn initialize_storage(
     match opening {
         TenantOpening::Verified(_) => {}
         TenantOpening::Checked(_) => {
-            rekey_listed_sub_attribute_rows(&background_pool, background_names.entity_type_names().as_ref()).await?;
+            let (attribute_names, entity_type_names) = (background_names.attribute_names(), background_names.entity_type_names());
+            let names = TreeNames {
+                attribute_names: attribute_names.as_ref(),
+                entity_type_names: entity_type_names.as_ref(),
+            };
+            rekey_listed_sub_attribute_rows(&background_pool, names).await?;
             reconcile_temporal_storage(&background.temporal_repo, &config.temporal.storage).await?;
         }
     }

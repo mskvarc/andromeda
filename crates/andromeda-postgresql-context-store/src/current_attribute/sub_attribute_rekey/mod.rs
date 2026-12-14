@@ -6,8 +6,9 @@
 //! affects, and a pass the broker runs when it opens the tenant, before it
 //! serves it. The pass visits the live branch and every Snapshot branch, and
 //! takes each branch's list in batches, each in a transaction of its own: the
-//! listed rows are locked, their trees read and keyed as a write keys them,
-//! their keys written and the batch removed from the list. A row a write
+//! listed rows are locked, their trees read, every structured value decoded
+//! through the structured value codec and keyed as a write keys the value it
+//! flattens, their keys written and the batch removed from the list. A row a write
 //! replaced since the migration holds keys this code computed, and keying it
 //! again gives the same keys; a listed row a write deleted is only removed
 //! from the list. A pass cut short leaves the rest of the list to the next
@@ -27,13 +28,18 @@ use crate::{
     lockstep_migration::survey::snapshot_branches_of,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::IdentifierParseError};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    entity_type_name::EntityTypeName,
+    identifier::IdentifierParseError,
+    reference::NgsiLdReference,
+};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_attribute_instance::{
-    name_keys::{HeldKeys, NameKeys},
+    name_keys::{HeldKeys, KeyNames},
     stored_members::StoredInstanceError,
     sub_attribute::{SubAttributeElement, SubAttributeRecord},
-    sub_attribute_keys::{SubAttributeKeyError, sub_attribute_keys},
+    sub_attribute_keys::{SubAttributeKeyError, stored_tree_keys},
 };
 use andromeda_postgresql_branch::BranchSchema;
 use andromeda_postgresql_name_dictionary::name_lookup::{NameLookup, NameLookupError};
@@ -45,7 +51,7 @@ use andromeda_postgresql_seaquery::{
     statement::Statement,
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
-use andromeda_postgresql_stored_values::{entity_key::EntityKeyOutOfRange, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
+use andromeda_postgresql_stored_values::entity_key::EntityKeyOutOfRange;
 use sea_query::{DeleteStatement, Expr, ExprTrait, Iden, IntoIden, LockBehavior, LockType, Order, Query, SelectStatement, TableRef, UpdateStatement};
 use sqlx::{PgConnection, PgPool};
 use thiserror::Error;
@@ -65,9 +71,10 @@ pub enum SubAttributeRekeyError {
     /// The keys of the row's sub-attribute tree cannot be computed.
     #[error("the keys of a listed sub-attribute tree cannot be computed: {0}")]
     Keys(#[from] SubAttributeKeyError),
-    /// The names of the `valueType` keys the tree holds cannot be read.
-    #[error("the valueType names of a listed sub-attribute tree cannot be read: {0}")]
-    TypeNames(#[from] NameLookupError),
+    /// The names of the attribute and `valueType` keys the tree holds cannot
+    /// be read.
+    #[error("the names a listed sub-attribute tree holds cannot be read: {0}")]
+    Names(#[from] NameLookupError),
     /// A listed row's Entity key is outside the range the database assigns.
     #[error("a listed row's entity key does not read back: {0}")]
     EntityKey(#[from] EntityKeyOutOfRange),
@@ -86,7 +93,7 @@ impl SubAttributeRekeyError {
             | SubAttributeRekeyError::Keys(_)
             | SubAttributeRekeyError::EntityKey(_)
             | SubAttributeRekeyError::DatasetId(_) => PersistenceFailure::Undecodable,
-            SubAttributeRekeyError::TypeNames(error) => error.failure_class(),
+            SubAttributeRekeyError::Names(error) => error.failure_class(),
         }
     }
 }
@@ -106,9 +113,18 @@ struct HeldTree {
 #[iden = "f"]
 struct Rekeyed;
 
+/// The dictionaries naming the keys a listed tree holds.
+#[derive(Clone, Copy)]
+pub struct TreeNames<'a> {
+    /// Names the attribute keys of the elements.
+    pub attribute_names: &'a dyn NameLookup<AttributeName>,
+    /// Names the `valueType` keys of the elements.
+    pub entity_type_names: &'a dyn NameLookup<EntityTypeName>,
+}
+
 /// Write again the equality keys of every row each branch lists, returning
-/// how many listed rows were taken off the lists. `entity_type_names` names
-/// the `valueType` keys the trees hold.
+/// how many listed rows were taken off the lists. `names` names the attribute
+/// and `valueType` keys the trees hold.
 ///
 /// Every [`BATCHES_PER_REPORT`] batches of a branch, and when a branch's list
 /// is empty, the pass reports how many rows of that branch it has taken.
@@ -118,7 +134,7 @@ struct Rekeyed;
 /// Returns [`ContextStoreError::Database`] when a statement fails, and
 /// [`ContextStoreError::SubAttributeRekey`] when a listed tree does not read
 /// back or its keys cannot be computed.
-pub async fn rekey_listed_sub_attributes(pool: &PgPool, entity_type_names: &dyn NameLookup<EntityTypeName>) -> Result<usize, ContextStoreError> {
+pub async fn rekey_listed_sub_attributes(pool: &PgPool, names: TreeNames<'_>) -> Result<usize, ContextStoreError> {
     let snapshots = snapshot_branches_of(&mut *pool.acquire().await?).await?;
     let mut rekeyed = 0;
     for target in [ContextTarget::Live].into_iter().chain(snapshots.into_iter().map(ContextTarget::Snapshot)) {
@@ -126,7 +142,7 @@ pub async fn rekey_listed_sub_attributes(pool: &PgPool, entity_type_names: &dyn 
         let mut taken_here = 0;
         for batch in 1.. {
             let mut transaction = pool.begin().await?;
-            let taken = rekey_batch(&mut transaction, &branch, entity_type_names).await?;
+            let taken = rekey_batch(&mut transaction, &branch, names).await?;
             transaction.commit().await?;
             taken_here += taken;
             if taken == 0 {
@@ -146,11 +162,7 @@ pub async fn rekey_listed_sub_attributes(pool: &PgPool, entity_type_names: &dyn 
 
 /// Re-key one batch of the rows `branch` lists, in the caller's transaction,
 /// returning how many listed rows it took off the list.
-async fn rekey_batch(
-    connection: &mut PgConnection,
-    branch: &BranchSchema,
-    entity_type_names: &dyn NameLookup<EntityTypeName>,
-) -> Result<usize, ContextStoreError> {
+async fn rekey_batch(connection: &mut PgConnection, branch: &BranchSchema, names: TreeNames<'_>) -> Result<usize, ContextStoreError> {
     let listed = listed_statement(branch)
         .to_query_as::<GrainColumns>()
         .fetch_all(&mut *connection)
@@ -163,15 +175,18 @@ async fn rekey_batch(
     }
     let held: Vec<HeldTree> = held_trees_statement(branch, &listed).to_query_as().fetch_all(&mut *connection).await?;
     let trees = read_trees(held)?;
-    let types = held_type_keys(&trees);
-    let type_names = entity_type_names
-        .names_of_on(&mut *connection, &types)
+    let held = held_keys(&trees);
+    let attribute_names = names
+        .attribute_names
+        .names_of_on(&mut *connection, &held.attributes)
         .await
         .map_err(SubAttributeRekeyError::from)?;
-    let names = NameKeys::new(
-        ResolvedNames::default(),
-        ResolvedNames::from_pairs(type_names.into_iter().map(|(key, name)| (name, key))),
-    );
+    let type_names = names
+        .entity_type_names
+        .names_of_on(&mut *connection, &held.types)
+        .await
+        .map_err(SubAttributeRekeyError::from)?;
+    let names = KeyNames::from_pairs(attribute_names, type_names.into_iter().map(|(key, name)| (key, NgsiLdReference::from(&name))));
     let keyed = rekeyed(trees, &names)?;
     if !keyed.is_empty() {
         keys_update_statement(branch, keyed).to_query().execute(&mut *connection).await?;
@@ -195,23 +210,23 @@ fn read_trees(held: Vec<HeldTree>) -> Result<Vec<(ListedGrain, Vec<SubAttributeE
         .collect()
 }
 
-/// The `entity_type_names` keys the elements of `trees` hold, each once.
-fn held_type_keys(trees: &[(ListedGrain, Vec<SubAttributeElement>)]) -> Vec<EntityTypeNameKey> {
+/// The attribute and type keys the elements of `trees` hold, each once.
+fn held_keys(trees: &[(ListedGrain, Vec<SubAttributeElement>)]) -> HeldKeys {
     let mut held = HeldKeys::default();
     for (_, elements) in trees {
         held.collect_elements(elements);
     }
-    held.distinct().types
+    held.distinct()
 }
 
 /// The equality keys of each tree of `trees`, as the array literal
 /// `sub_eq_keys` holds, `None` where the tree holds no keyed value; `names`
-/// names the `valueType` keys the trees hold.
-fn rekeyed(trees: Vec<(ListedGrain, Vec<SubAttributeElement>)>, names: &NameKeys) -> Result<Vec<(ListedGrain, Option<String>)>, SubAttributeRekeyError> {
+/// names the attribute and `valueType` keys the trees hold.
+fn rekeyed(trees: Vec<(ListedGrain, Vec<SubAttributeElement>)>, names: &KeyNames) -> Result<Vec<(ListedGrain, Option<String>)>, SubAttributeRekeyError> {
     trees
         .into_iter()
         .map(|(grain, elements)| {
-            let keys = sub_attribute_keys(grain.attribute, &elements, names)?;
+            let keys = stored_tree_keys(grain.attribute, &elements, names)?;
             Ok((grain, keys.map(|keys| keys.as_str().to_owned())))
         })
         .collect()
@@ -320,13 +335,14 @@ mod tests {
     };
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
     use andromeda_json_literal::raw_json::RawJson;
+    use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_postgresql_attribute_instance::{
-        name_keys::NameKeys,
+        name_keys::KeyNames,
         stored_json::StoredJson,
         stored_members::InstanceMembers,
         stored_value::StoredValue,
         sub_attribute::{SubAttributeElement, SubAttributeRecord},
-        sub_attribute_keys::sub_attribute_keys,
+        sub_attribute_keys::stored_tree_keys,
     };
     use andromeda_postgresql_branch::BranchSchema;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
@@ -432,7 +448,9 @@ mod tests {
     #[test]
     fn a_stored_tree_is_keyed_as_a_write_keys_it() {
         let literal = || element(r#"{"@value":5,"@type":"@json"}"#);
-        let expected = sub_attribute_keys(AttributeNameKey::from(2), &[literal()], &NameKeys::default())
+        let reading = "https://example.org/reading".parse::<AttributeName>().expect("an attribute name");
+        let names = KeyNames::from_pairs([(AttributeNameKey::from(5), reading)], []);
+        let expected = stored_tree_keys(AttributeNameKey::from(2), &[literal()], &names)
             .expect("the keys compute")
             .map(|keys| keys.as_str().to_owned());
         assert!(expected.is_some(), "a JSON literal holding 5 has the key of the number 5");
@@ -446,7 +464,7 @@ mod tests {
                 sub_attributes: None,
             },
         ];
-        let keyed = rekeyed(read_trees(held).expect("the trees read back"), &NameKeys::default()).expect("the trees key");
+        let keyed = rekeyed(read_trees(held).expect("the trees read back"), &names).expect("the trees key");
         assert_eq!(keyed, vec![(grain(11, ""), expected), (grain(12, ""), None)]);
     }
 }
