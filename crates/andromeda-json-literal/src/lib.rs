@@ -28,7 +28,7 @@ pub mod raw_json;
 mod transcription;
 
 use crate::{
-    admission::{JsonLiteralError, StringSpelling, canonical_text},
+    admission::{JsonLiteralError, canonical_text},
     canonical_writer::{CanonicalWriter, copied_names::CopiedNames},
     equality::same_value,
     json_text::quoted,
@@ -44,22 +44,25 @@ use std::{borrow::Cow, fmt, str::FromStr};
 /// a `GeoJSON` foreign member.
 ///
 /// The text is admitted once: every number is spelled the canonical way
-/// [`JsonNumber`](andromeda_ngsi_ld_number::JsonNumber) spells it, an object
-/// never names a member twice, nothing nests deeper than the broker admits,
-/// and members keep the order they were written in. Equality is the JSON data
+/// [`JsonNumber`](andromeda_ngsi_ld_number::JsonNumber) spells it, every
+/// string and member name the way IETF RFC 8785 section 3.2.2.2 spells it, an
+/// object never names a member twice, nothing nests deeper than the broker
+/// admits, and members keep the order they were written in. Every route that
+/// makes a literal gives one value the same text. Equality is the JSON data
 /// model's: member order is ignored and numbers compare by value. A clone
 /// shares the text.
 #[derive(Clone, Debug)]
 pub struct JsonLiteral(RawJson);
 
 impl JsonLiteral {
-    /// Admit one JSON text.
+    /// Admit one JSON text, its strings spelled again where the text escapes a
+    /// character IETF RFC 8785 section 3.2.2.2 writes as itself.
     ///
     /// # Errors
     ///
     /// Returns [`JsonLiteralError`] when the text is not one well-formed JSON
-    /// value, names a member twice in one object, carries a number outside the
-    /// supported range, or nests too deep.
+    /// value (a lone surrogate included), names a member twice in one object,
+    /// carries a number outside the supported range, or nests too deep.
     pub fn admit(text: &str) -> Result<JsonLiteral, JsonLiteralError> {
         // The canonical walk reads every token and is stricter than the JSON
         // reader's skip in what it refuses, so a text it writes is one JSON
@@ -78,7 +81,7 @@ impl JsonLiteral {
     ///
     /// As [`JsonLiteral::admit`], for text that is one JSON value already.
     pub fn admit_raw(piece: JsonPiece<'_>) -> Result<JsonLiteral, JsonLiteralError> {
-        canonical_text(piece, StringSpelling::AsWritten).map(JsonLiteral::from_canonical_text)
+        canonical_text(piece).map(JsonLiteral::from_canonical_text)
     }
 
     /// Admit the value `value` serializes as. The canonical text is written

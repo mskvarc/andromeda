@@ -193,6 +193,7 @@ pub mod raw_temporal;
 pub mod readiness_probe;
 pub mod received_status;
 pub mod received_subscription;
+pub mod received_text;
 pub mod recording_relay;
 pub mod rectangle_polygon;
 pub mod refused_body;

@@ -4,10 +4,16 @@
 //! ([`literal_walk`](crate::literal_walk)): whitespace goes, each number takes
 //! the canonical spelling
 //! [`JsonNumber`](andromeda_ngsi_ld_number::JsonNumber) gives it (clause 4.6.3 keeps the mathematical value, not
-//! the spelling), each object keeps its members in written order, and an
-//! object naming a member twice is refused, because IETF RFC 8259 section 4
-//! leaves the meaning of a repeated name undefined and a literal could not
-//! give it back.
+//! the spelling), each string and member name takes the one spelling IETF RFC
+//! 8785 section 3.2.2.2 gives it, each object keeps its members in written
+//! order, and an object naming a member twice is refused, because IETF RFC
+//! 8259 section 4 leaves the meaning of a repeated name undefined and a
+//! literal could not give it back. In that spelling only the quotation mark,
+//! the reverse solidus and the control characters are escaped, each in its
+//! short form where JSON has one and as a lowercase `\u00xx` otherwise, and
+//! every other character is written as itself; a string written without an
+//! escape is in it already. A lone surrogate is no character, and the text
+//! holding one is refused for its syntax.
 
 use crate::{canonical_sink::RewrittenText, literal_walk::write_canonical, piece::JsonPiece};
 use andromeda_ngsi_ld_number::{
@@ -145,16 +151,6 @@ impl From<Located> for JsonLiteralError {
     }
 }
 
-/// How the strings of a text are written in its canonical text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StringSpelling {
-    /// As the text writes them, escapes kept.
-    AsWritten,
-    /// Written again from their characters, escaped only where JSON requires,
-    /// as a transcription of the value writes them.
-    Rewritten,
-}
-
 /// The canonical text of one JSON value read in place, a slice of the text
 /// read when it is that text already.
 ///
@@ -162,8 +158,8 @@ pub(crate) enum StringSpelling {
 ///
 /// Returns [`JsonLiteralError`] for a repeated member name, a number outside
 /// the supported range, or nesting deeper than [`JSON_NESTING_LIMIT`].
-pub(crate) fn canonical_text(piece: JsonPiece<'_>, strings: StringSpelling) -> Result<Cow<'_, str>, JsonLiteralError> {
+pub(crate) fn canonical_text(piece: JsonPiece<'_>) -> Result<Cow<'_, str>, JsonLiteralError> {
     let mut written = RewrittenText::new(piece.text());
-    write_canonical(piece, &mut written, 0, strings)?;
+    write_canonical(piece, &mut written, 0)?;
     Ok(written.into_text())
 }

@@ -33,6 +33,7 @@ zmij = "1.0.23"
 allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
+serde_json_canonicalizer = "0.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 toml = "1.2.3"
 

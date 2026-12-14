@@ -21,7 +21,7 @@ mod borrowed_names;
 pub(crate) mod copied_names;
 
 use crate::{
-    admission::{JsonLiteralError, StringSpelling, UnwritableValue},
+    admission::{JsonLiteralError, UnwritableValue},
     canonical_sink::CanonicalSink,
     canonical_writer::copied_names::CopiedNames,
     json_text::quoting,
@@ -291,7 +291,7 @@ impl<N: MemberNames> CanonicalWriter<N> {
             Err(source) => return Err(self.refuse(|_| JsonLiteralError::Syntax { source })),
         };
         let start = self.text.len();
-        match write_canonical(piece, &mut self.text, self.open.len(), StringSpelling::AsWritten) {
+        match write_canonical(piece, &mut self.text, self.open.len()) {
             Ok(()) => Ok(()),
             Err(located) => {
                 self.text.truncate(start);
