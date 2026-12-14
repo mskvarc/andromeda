@@ -42,7 +42,12 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_geometry::{foreign_members::ForeignMembers, geojson_members::GeoJsonMembers};
 use andromeda_ngsi_ld_number::json_value::json_pointer::{JsonPointer, JsonPointerSegment};
 use andromeda_ngsi_ld_representation::{
-    compact_key_admission::{NameStanding, compact_key_error::CompactKeyError, screen_keys_in_nested_value, screen_keys_under_term, screen_member_name},
+    compact_key_admission::{
+        compact_key_error::CompactKeyError,
+        member_name::{NameStanding, screen_member_name},
+        screen_keys_in_nested_value,
+        screen_keys_under_term,
+    },
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
     redefined_members::{RedefinedMember, RedefinedMembers},
@@ -258,16 +263,29 @@ pub(crate) fn screen_keys_in_geometry(geometry: &GeoPropertyValue, at: &[JsonPoi
     };
     foreign.into_iter().flat_map(ForeignMembers::iter).try_for_each(|(name, value)| {
         let at = extended(at, member_segment(name.as_ref()));
-        screen_name(name.as_ref(), &at, terms)?;
+        screen_foreign_name(name.as_ref(), &at, terms)?;
         screen_keys_under(name.as_ref(), value, &at, terms)
     })
 }
 
-/// The name rule over a member standing below the top level at `at`, its
-/// name last.
+/// The name rule over a sub-attribute, or an attribute of an inline entity,
+/// standing at `at`, its name last.
 pub(crate) fn screen_name(name: &str, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
+    screen_name_standing(name, NameStanding::Attribute, at, terms)
+}
+
+/// The name rule over a foreign member of a geometry standing at `at`, its
+/// name last: part of a Property value, so a name the context maps to null
+/// is refused as a key inside the value is.
+fn screen_foreign_name(name: &str, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
+    screen_name_standing(name, NameStanding::ForeignMember, at, terms)
+}
+
+/// The name rule over a member standing where `standing` says, at `at`, its
+/// name last.
+fn screen_name_standing(name: &str, standing: NameStanding, at: &[JsonPointerSegment], terms: &ExpansionKeyTerms) -> Result<(), CompactKeyError> {
     let parent = at.split_last().map_or(at, |(_, parent)| parent);
-    screen_member_name(name, NameStanding::Attribute, terms).map_err(|error| error.relocated(|path| located(parent, path)))
+    screen_member_name(name, standing, terms).map_err(|error| error.relocated(|path| located(parent, path)))
 }
 
 /// The key rule over one client-written value.

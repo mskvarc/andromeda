@@ -23,6 +23,7 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::{
     attribute::{member_reading::MemberReading, merge_member::MergeMember},
     entity::{Entity, EntityPatch},
+    request_body::RequestBody,
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_representation::{compact_node::produced_node::ProducedNode, payload_budget::PayloadBudgetExceeded};
@@ -104,6 +105,20 @@ async fn expand_entity(body: Value, values: Option<usize>) -> Result<(), Expansi
     let expansion = EntityExpansion::from_context(&engine, context);
     let expansion = values.map_or(expansion.clone(), |values| expansion.bounded_by(limit(values)));
     expansion.entity(&entity, Normalization::Entity).await.map(|_document| ())
+}
+
+/// Expand the entity `body` read as the transport reads it, its member names
+/// read through the terms of its context, bounded by `values` values.
+async fn expand_read_entity(body: Value, values: usize) -> Result<(), ExpansionError> {
+    let (body, spec) = admitted(body);
+    let engine = engine();
+    let context = engine.expansion_context(&spec).await.expect("the context processes");
+    let entity = <Entity>::from_request_text(body.to_string().as_bytes(), context.terms().reading()).expect("the entity reads");
+    EntityExpansion::from_context(&engine, context)
+        .bounded_by(limit(values))
+        .entity(&entity, Normalization::Entity)
+        .await
+        .map(|_document| ())
 }
 
 /// Assert that `body` is admitted at `values` values and refused at one fewer.
@@ -333,4 +348,31 @@ async fn a_merge_fragment_counts_an_attribute_the_walk_reads_as_the_walk_counts_
             .await,
         values - 1,
     );
+}
+
+/// ETSI GS CIM 009 clause 5.5.7: the transport reads the body without an
+/// attribute the context maps to null, so a write the walk declines, whose
+/// type declares a scoped context and is counted from its written form, counts
+/// none of that attribute's values; the same attribute under a term the
+/// context keeps counts every one.
+#[tokio::test]
+async fn an_attribute_the_context_maps_to_null_counts_nothing_against_the_entity_value_limit() {
+    let written = |name: &str| {
+        let mut body = json!({
+            "id": "urn:ngsi-ld:Car:1",
+            "type": "Car",
+            "@context": [{
+                "speed": {"@id": "https://example.org/declined/speed", "@context": {"@propagate": false}},
+                "dropped": null,
+                "Car": {"@id": "https://example.org/Car", "@context": {"x": "https://example.org/x"}}
+            }],
+            "speed": {"type": "Property", "value": 1}
+        });
+        body.as_object_mut()
+            .expect("an object")
+            .insert(name, json!({"type": "Property", "value": numbers(20)}));
+        body
+    };
+    expand_read_entity(written("dropped"), 5).await.expect("the dropped attribute counts nothing");
+    assert_refused(expand_read_entity(written("held"), 5).await, 5);
 }

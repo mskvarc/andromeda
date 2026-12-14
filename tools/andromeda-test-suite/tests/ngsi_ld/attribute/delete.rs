@@ -21,3 +21,4 @@ mod o_att_del_9002;
 mod o_att_del_9003;
 mod o_att_del_9004;
 mod o_att_del_9005;
+mod o_att_del_9006;

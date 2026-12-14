@@ -9,7 +9,9 @@
 //!
 //! The reading is the compact model's one reading of a node
 //! ([`CompactNode`]), so a temporal entity a peer answered with, one the walk
-//! of compaction wrote and one a client wrote are read by the same rules.
+//! of compaction wrote and one a client wrote are read by the same rules. An
+//! Attribute whose name the context maps to null is left unread, as expansion
+//! drops it (clause 5.5.7).
 
 use crate::{
     attribute::{instance::AttributeValue, member_decoding::refusal, member_value_reading::optional_instant_member},
@@ -24,6 +26,7 @@ use crate::{
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, reference::NgsiLdReferenceError};
 use andromeda_ngsi_ld_representation::{
+    compact_key_admission::member_name::{NameStanding, member_name_reading},
     compact_node::{CompactNode, NodeShape},
     redefined_members::RedefinedMembers,
 };
@@ -89,6 +92,9 @@ impl TemporalEntity {
                 compact_properties::DELETED_AT => system_times.deleted_at = optional_instant_member(Some(member), RefusedMember::DeletedAt).map_err(at)?,
                 attribute => {
                     let attribute_name = AttributeName::from_str(attribute).map_err(|source| at(NodeRefusal::AttributeName(source).into()))?;
+                    if member_name_reading(attribute, NameStanding::DocumentTop, member.key_terms()).is_dropped() {
+                        continue;
+                    }
                     if let Some(read) = TemporalAttribute::from_node(attribute, member).map_err(at)? {
                         attrs.shift_remove(&attribute_name);
                         attrs.insert(attribute_name, read);

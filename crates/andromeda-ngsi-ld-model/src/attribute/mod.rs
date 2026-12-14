@@ -5,6 +5,8 @@ mod array_member;
 mod budgeted_member_tests;
 pub mod common_fields;
 #[cfg(test)]
+mod dropped_name_tests;
+#[cfg(test)]
 mod family_member_prohibition_tests;
 pub mod geo_property;
 pub mod geo_property_value;

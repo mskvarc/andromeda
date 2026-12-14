@@ -968,21 +968,13 @@ async fn an_entity_attribute_held_under_a_redefining_term_is_screened_as_an_attr
 }
 
 /// JSON-LD 1.1 API, Expansion Algorithm step 13.3: a key whose term the
-/// context maps to null expands to nothing and is dropped with its value, as
-/// an attribute name, a sub-attribute name, a key of a value or the name of a
-/// geometry's foreign member.
+/// context maps to null expands to nothing and is dropped with its value. A
+/// key of a value and a geometry's foreign member are value content, which
+/// clause 4.6.4 has the broker preserve, so the screening refuses them.
 #[tokio::test]
-async fn a_name_or_a_key_the_context_maps_to_null_is_refused() {
+async fn a_key_of_a_value_or_a_foreign_member_the_context_maps_to_null_is_refused() {
     let context = json!({"dropped": null});
     for (payload, expected) in [
-        (
-            entity(&json!({"dropped": {"type": "Property", "value": 1}})),
-            null_mapped_at(&[PathSegment::Member("dropped")]),
-        ),
-        (
-            entity(&json!({"p": {"type": "Property", "value": 1, "dropped": {"type": "Property", "value": 2}}})),
-            null_mapped_at(&[PathSegment::Member("p"), PathSegment::Member("dropped")]),
-        ),
         (
             entity(&json!({"p": {"type": "Property", "value": {"dropped": 1, "name": "y"}}})),
             null_mapped_at(&[PathSegment::Member("p"), PathSegment::Member("value"), PathSegment::Member("dropped")]),
@@ -991,9 +983,36 @@ async fn a_name_or_a_key_the_context_maps_to_null_is_refused() {
             entity(&json!({"location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [1.0, 2.0], "dropped": 1}}})),
             null_mapped_at(&[PathSegment::Member("location"), PathSegment::Member("value"), PathSegment::Member("dropped")]),
         ),
+        (
+            entity(&json!({"p": {"type": "Property", "value": 1, "s": {"type": "Property", "value": {"a": {"dropped": 1}}}}})),
+            null_mapped_at(&[
+                PathSegment::Member("p"),
+                PathSegment::Member("s"),
+                PathSegment::Member("value"),
+                PathSegment::Member("a"),
+                PathSegment::Member("dropped"),
+            ]),
+        ),
     ] {
         assert_eq!(outcome_under_context(&context, &payload).await, expected, "{payload}");
         assert_eq!(outcome(&payload), Outcome::Admitted, "{payload}");
+    }
+}
+
+/// ETSI GS CIM 009 clause 5.5.7: the name of an attribute or a sub-attribute
+/// the context maps to null, by a `null` definition or a `null` `@id`, is no
+/// value content, and the decode drops its member unread as expansion does,
+/// so nothing is left for the screening to refuse.
+#[tokio::test]
+async fn an_attribute_or_sub_attribute_name_the_context_maps_to_null_is_dropped_before_the_screening() {
+    let context = json!({"dropped": null, "nulled": {"@id": null}});
+    for payload in [
+        entity(&json!({"dropped": {"type": "Property", "value": 1}})),
+        entity(&json!({"nulled": {"type": "Bogus", "value": {"@foo": null}}})),
+        entity(&json!({"p": {"type": "Property", "value": 1, "dropped": {"type": "Property", "value": {"@none": 2}}}})),
+        entity(&json!({"p": {"type": "Property", "value": 1, "s": {"type": "Property", "value": 2, "nulled": {"type": "Property"}}}})),
+    ] {
+        assert_eq!(outcome_under_context(&context, &payload).await, Outcome::Admitted, "{payload}");
     }
 }
 

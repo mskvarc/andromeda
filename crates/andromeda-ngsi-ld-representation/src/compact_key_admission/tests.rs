@@ -1,5 +1,9 @@
 use crate::{
-    compact_key_admission::{self, NameStanding, compact_key_error::CompactKeyError, screen_member_name},
+    compact_key_admission::{
+        self,
+        compact_key_error::CompactKeyError,
+        member_name::{MemberNameReading, NameStanding, member_name_reading, screen_member_name},
+    },
     expansion_key_terms::{ExpansionKeyTerms, TermReading},
     written_json::WrittenJson,
 };
@@ -357,6 +361,48 @@ fn a_member_name_a_context_aliases_to_a_dropped_keyword_is_refused() {
     assert!(screen_member_name("speed", NameStanding::DocumentTop, &terms).is_ok());
 }
 
+/// A keyword alias reads by the keyword alone: `@none` is dropped from a node
+/// wherever the node stands, and `@list` only at the top level of a document.
+#[test]
+fn a_keyword_alias_reads_alike_at_every_standing() {
+    let terms = core_and(&[("nada", TermReading::Keyword(Keyword::None)), ("l", TermReading::Keyword(Keyword::List))]);
+    for standing in [NameStanding::DocumentTop, NameStanding::Attribute, NameStanding::ForeignMember] {
+        let reading = member_name_reading("nada", standing, &terms);
+        assert!(
+            matches!(
+                &reading,
+                MemberNameReading::Refused(CompactKeyError::DroppedKeyword { keyword: Keyword::None, .. })
+            ),
+            "{standing:?}: {reading:?}"
+        );
+    }
+    assert!(matches!(
+        member_name_reading("l", NameStanding::DocumentTop, &terms),
+        MemberNameReading::Refused(CompactKeyError::DroppedTopLevelList { .. })
+    ));
+    for standing in [NameStanding::Attribute, NameStanding::ForeignMember] {
+        pretty_assertions::assert_eq!(member_name_reading("l", standing, &terms), MemberNameReading::Kept, "{standing:?}");
+    }
+}
+
+/// A name of keyword form and the empty name are refused by what they are
+/// written as, wherever they stand.
+#[test]
+fn a_name_of_keyword_form_and_the_empty_name_are_refused_at_every_standing() {
+    for standing in [NameStanding::DocumentTop, NameStanding::Attribute, NameStanding::ForeignMember] {
+        let reading = member_name_reading("@foo", standing, ExpansionKeyTerms::core());
+        assert!(
+            matches!(&reading, MemberNameReading::Refused(CompactKeyError::KeywordFormKey { .. })),
+            "{standing:?}: {reading:?}"
+        );
+        let reading = member_name_reading("", standing, ExpansionKeyTerms::core());
+        assert!(
+            matches!(&reading, MemberNameReading::Refused(CompactKeyError::EmptyKey { .. })),
+            "{standing:?}: {reading:?}"
+        );
+    }
+}
+
 /// JSON-LD 1.1 API, Expansion Algorithm step 13.3: a key whose term maps to
 /// null expands to nothing and is dropped with its value, whatever object
 /// holds it, before the object is read as a value, list, set or node object.
@@ -378,16 +424,30 @@ fn a_key_a_context_maps_to_null_is_refused_in_every_object() {
     assert!(screen_keys_in_nested_value(&json!({"dropped": 1, "name": "y"})).is_ok());
 }
 
-/// A term mapped to null names nothing, as a member name at the top level of
-/// a document or below it.
+/// ETSI GS CIM 009 clause 5.5.7 and JSON-LD 1.1 API, Expansion Algorithm step
+/// 13.3: the name of an attribute or of a sub-attribute whose term maps to
+/// null is dropped with its member, which is no value content.
 #[test]
-fn a_member_name_a_context_maps_to_null_is_refused() {
+fn an_attribute_name_a_context_maps_to_null_reads_as_dropped() {
     let terms = core_and(&[("dropped", TermReading::NullMapped)]);
     for standing in [NameStanding::DocumentTop, NameStanding::Attribute] {
-        let error = screen_member_name("dropped", standing, &terms).expect_err("a null-mapped name is refused");
-        assert!(matches!(error, CompactKeyError::NullMappedTerm { .. }), "{standing:?}: {error:?}");
-        pretty_assertions::assert_eq!(refused_path(&error), "/dropped", "{standing:?}");
+        pretty_assertions::assert_eq!(member_name_reading("dropped", standing, &terms), MemberNameReading::Dropped, "{standing:?}");
+        assert!(screen_member_name("dropped", standing, &terms).is_ok(), "{standing:?}");
     }
+}
+
+/// ETSI GS CIM 009 clause 4.6.4: a foreign member is part of the Property
+/// value the geometry is, so expansion dropping it would change the value.
+#[test]
+fn a_foreign_member_a_context_maps_to_null_is_refused() {
+    let terms = core_and(&[("dropped", TermReading::NullMapped)]);
+    let reading = member_name_reading("dropped", NameStanding::ForeignMember, &terms);
+    let MemberNameReading::Refused(error) = reading else {
+        panic!("a null-mapped foreign member is refused: {reading:?}");
+    };
+    assert!(matches!(error, CompactKeyError::NullMappedTerm { .. }), "{error:?}");
+    pretty_assertions::assert_eq!(refused_path(&error), "/dropped");
+    assert!(screen_member_name("dropped", NameStanding::ForeignMember, &terms).is_err());
 }
 
 #[test]

@@ -9,6 +9,14 @@
 //! request's own, or, below a root term that declares one, that term's
 //! property-scoped context (step 8). A scoped context nested in another is not
 //! processed here, so the outer one stays in force below it.
+//!
+//! A member name the context maps to null is dropped by both paths with its
+//! member, as clause 5.5.7 has expansion drop it, so it passes. A member name
+//! that expands to a blank node identifier or to text that is no IRI would be
+//! dropped as well, or kept as a name that reads back as another, so clause
+//! 4.6.2 refuses it. A name in a request path addresses an attribute, which
+//! only an IRI names, so it is refused whenever it expands to no IRI, a term
+//! mapped to null included.
 
 use crate::written_member::{WrittenMember, WrittenMemberRef};
 use andromeda_jsonld::engine::{
@@ -35,7 +43,8 @@ use rdfx::BlankIdBuf;
 /// Returns [`NameRefusal::PrefixedEntityType`] or
 /// [`NameRefusal::PrefixedAttributeName`] for the first name that breaks the
 /// grammar, and [`NameRefusal::UnexpandedAttributeName`] for the first
-/// attribute name that expands to no IRI.
+/// attribute name that expands to a blank node identifier or to text that is
+/// no IRI.
 pub(crate) fn entity<M: WrittenMember>(context: &ExpansionContext, entity: &Entity<M>) -> Result<(), EntityRefusal> {
     types(context, &entity.type_)?;
     let geo_members = [
@@ -69,10 +78,11 @@ pub(crate) fn patch<M: WrittenMember>(context: &ExpansionContext, patch: &Entity
 /// # Errors
 ///
 /// Returns [`NameRefusal::PrefixedAttributeName`] for the first name that
-/// breaks the grammar, and [`NameRefusal::UnexpandedAttributeName`] for the
-/// first that expands to no IRI.
+/// breaks the grammar, and [`NameRefusal::UnexpandedAttributeName`] for a path
+/// name that expands to no IRI, null included, or a sub-attribute name that
+/// expands to a blank node identifier or to text that is no IRI.
 pub(crate) fn attribute<M: WrittenMember>(context: &ExpansionContext, name: &AttributeName, member: &M) -> Result<(), EntityRefusal> {
-    attribute_name(context.active(), name)?;
+    path_attribute_name(context.active(), name)?;
     let active = member_scope(context, name.as_str());
     object_types(active, name, member.written())?;
     sub_attributes(active, member.written()).map_err(|refusal| EntityRefusal::from(*refusal))
@@ -85,9 +95,9 @@ pub(crate) fn attribute<M: WrittenMember>(context: &ExpansionContext, name: &Att
 ///
 /// Returns [`NameRefusal::PrefixedAttributeName`] for a name that breaks the
 /// grammar, and [`NameRefusal::UnexpandedAttributeName`] for one that expands
-/// to no IRI.
+/// to no IRI, a term the context maps to null included.
 pub fn path_attribute(context: &ExpansionContext, name: &AttributeName) -> Result<(), EntityRefusal> {
-    Ok(attribute_name(context.active(), name)?)
+    Ok(path_attribute_name(context.active(), name)?)
 }
 
 /// Check every type of an entity.
@@ -112,7 +122,7 @@ fn members<'a, M: WrittenMember + 'a>(
         }
     }
     others.into_iter().try_for_each(|(name, member)| {
-        attribute_name(context.active(), name)?;
+        member_attribute_name(context.active(), name)?;
         let active = member_scope(context, name.as_str());
         object_types(active, name, member.written())?;
         sub_attributes(active, member.written()).map_err(|refusal| EntityRefusal::from(*refusal))
@@ -195,20 +205,42 @@ fn sub_attribute_tree(active: &Context<IriBuf, BlankIdBuf>, name: &AttributeName
 
 /// Check the name of one sub-attribute and the `objectType`s it writes.
 fn sub_attribute_level(active: &Context<IriBuf, BlankIdBuf>, name: &AttributeName, member: WrittenMemberRef<'_>) -> Result<(), NameRefusal> {
-    attribute_name(active, name)?;
+    member_attribute_name(active, name)?;
     object_types(active, name, member)
 }
 
-/// Check one attribute name: its spelling after a prefix, then the IRI it
-/// expands to.
-fn attribute_name(active: &Context<IriBuf, BlankIdBuf>, name: &AttributeName) -> Result<(), NameRefusal> {
+/// Check the name of an attribute or a sub-attribute a body writes as a
+/// member: its spelling after a prefix, then the IRI it expands to. A name
+/// mapped to null passes, since expansion drops its member.
+fn member_attribute_name(active: &Context<IriBuf, BlankIdBuf>, name: &AttributeName) -> Result<(), NameRefusal> {
+    match expanded_attribute_name(active, name)? {
+        KeyExpansion::Iri(_) | KeyExpansion::Keyword | KeyExpansion::Null => Ok(()),
+        KeyExpansion::NoIri => Err(unexpanded(name)),
+    }
+}
+
+/// Check the attribute name a request path writes: its spelling after a
+/// prefix, then the IRI it expands to, which it needs to address an
+/// attribute.
+fn path_attribute_name(active: &Context<IriBuf, BlankIdBuf>, name: &AttributeName) -> Result<(), NameRefusal> {
+    match expanded_attribute_name(active, name)? {
+        KeyExpansion::Iri(_) | KeyExpansion::Keyword => Ok(()),
+        KeyExpansion::Null | KeyExpansion::NoIri => Err(unexpanded(name)),
+    }
+}
+
+/// What an attribute name expands to under `active`, once its spelling after
+/// a prefix is checked.
+fn expanded_attribute_name(active: &Context<IriBuf, BlankIdBuf>, name: &AttributeName) -> Result<KeyExpansion, NameRefusal> {
     check_prefixed_name(active, name.as_str()).map_err(|_| NameRefusal::PrefixedAttributeName {
         attribute: name.clone(), // clone: the refusal outlives the borrowed name, so it owns a copy
     })?;
-    match expand_key(active, name.as_str()) {
-        KeyExpansion::Iri(_) | KeyExpansion::Keyword => Ok(()),
-        KeyExpansion::NoIri => Err(NameRefusal::UnexpandedAttributeName {
-            attribute: name.clone(), // clone: the refusal outlives the borrowed name, so it owns a copy
-        }),
+    Ok(expand_key(active, name.as_str()))
+}
+
+/// The refusal of an attribute name that expands to no IRI.
+fn unexpanded(name: &AttributeName) -> NameRefusal {
+    NameRefusal::UnexpandedAttributeName {
+        attribute: name.clone(), // clone: the refusal outlives the borrowed name, so it owns a copy
     }
 }

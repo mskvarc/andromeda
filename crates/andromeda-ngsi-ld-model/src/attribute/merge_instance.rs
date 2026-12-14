@@ -13,7 +13,9 @@
 //! the inline entities of a join, and the system timestamps of clause 4.8)
 //! are not read. A member written under a term that redefines its core term,
 //! and a typed value member holding one, are held as written for the JSON-LD
-//! processor.
+//! processor. A sub-attribute whose name the context maps to null is left
+//! unread, as expansion drops it (clause 5.5.7), so the merge removes nothing
+//! for it.
 
 use crate::{
     attribute::{
@@ -44,6 +46,7 @@ use andromeda_ngsi_ld_lexicon::{
     time::rendering::instant_text,
 };
 use andromeda_ngsi_ld_representation::{
+    compact_key_admission::member_name::{NameStanding, member_name_reading},
     compact_node::{CompactNode, NodeMembers, compact_member_name::CompactMemberName},
     redefined_members::RedefinedMembers,
     string_literal::is_null_string,
@@ -150,10 +153,13 @@ impl MergeInstance {
             if structure_budget::is_spent(*node) {
                 break;
             }
-            structure_budget::spend(*node);
             let attribute_name = CompactMemberName::of_parts(Cow::Borrowed(&**member), *checked)
                 .attribute_name()
                 .map_err(|source| NodeReadError::from(NodeRefusal::AttributeName(source)).within_member(member))?;
+            if member_name_reading(member, NameStanding::Attribute, node.key_terms()).is_dropped() {
+                continue;
+            }
+            structure_budget::spend(*node);
             let value = MergeMember::from_node(member, *node).map_err(|error| error.within_member(member))?;
             sub_attributes.insert(attribute_name, value);
         }
