@@ -105,6 +105,18 @@ pub enum BrokerRole {
     /// The andromeda stack broker with the waker broker's places and wake timings, only the test of a broker stopped
     /// while it holds a tenant loaded for its due work uses, since it stops the broker and starts it again.
     Restarted,
+    /// The andromeda stack broker delivering notifications durably with a five-second notification request timeout, a
+    /// ten-second delivery lease and six-second history and side-effect leases, only the test of a broker killed with a
+    /// delivery in flight uses, since it kills the broker and starts it again.
+    Crashed,
+    /// The andromeda stack broker delivering notifications live with six-second history and side-effect leases, only
+    /// the test of a broker killed with a batch's history and notifications still queued uses, since it kills the
+    /// broker and starts it again.
+    CrashedLive,
+    /// The andromeda stack broker delivering notifications live with a six-second side-effect lease and serving its
+    /// Prometheus metrics, only the test of a side-effect claim held past its lease uses, since it holds every job
+    /// claim of its default tenant.
+    Replayed,
     /// The andromeda stack broker retiring a provisional tenant untouched for 31 seconds and unloading a tenant idle
     /// for two, swept every second, only the test of a provisional tenant whose database an unfinished drop left
     /// invalid uses, since a tenant unloaded that soon would be loaded again between the requests of any other test.

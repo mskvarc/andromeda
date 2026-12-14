@@ -14,7 +14,7 @@ workspace = true
 
 [dependencies]
 andromeda-postgresql-schema.workspace = true
-andromeda-postgresql-seaquery.workspace = true
+andromeda-postgresql-seaquery = { workspace = true, features = ["test-support"] }
 andromeda-q-corpus.workspace = true
 bytes = "1.12.2"
 cefact-units = "1.0.0"

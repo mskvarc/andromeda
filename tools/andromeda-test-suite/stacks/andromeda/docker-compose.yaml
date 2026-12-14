@@ -643,6 +643,79 @@ services:
       ANDROMEDA__TENANCY__RESIDENCY__MIN_WAKE_INTERVAL: "5s"
       ANDROMEDA__TENANCY__RESIDENCY__WOKEN_LIFETIME: "1s"
 
+  postgres-crashed:
+    <<: *postgres
+
+  # Delivers notifications durably with a five-second notification request timeout, a ten-second delivery lease and
+  # six-second history and side-effect leases, each the least its timeout allows. The test of a broker killed with a
+  # delivery in flight kills it and starts it again, which every other test on it would see.
+  broker-crashed:
+    extends:
+      <<: *template
+      service: broker
+    depends_on:
+      postgres-crashed:
+        condition: service_healthy
+    environment:
+      ANDROMEDA__SERVER__PORT: "1095"
+      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@postgres-crashed:5432/andromeda"
+      ANDROMEDA__DATABASE__ACQUIRE_TIMEOUT: "1s"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-crashed"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-crashed"
+      ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-crashed:1095"
+      ANDROMEDA__NOTIFICATIONS__DELIVERY__MODE: "durable"
+      ANDROMEDA__NOTIFICATIONS__DELIVERY__REQUEST_TIMEOUT: "5s"
+      ANDROMEDA__NOTIFICATIONS__DELIVERY__QUEUE__LEASE_TIMEOUT: "10s"
+      ANDROMEDA__TEMPORAL__HISTORY__QUEUE__LEASE_TIMEOUT: "6s"
+      ANDROMEDA__ENTITY__SIDE_EFFECTS__QUEUE__LEASE_TIMEOUT: "6s"
+
+  postgres-crashed-live:
+    <<: *postgres
+
+  # Delivers notifications live with six-second history and side-effect leases, the least the one-second acquire
+  # timeout allows. The test of a broker killed with a batch's history and notifications still queued kills it and
+  # starts it again, which every other test on it would see.
+  broker-crashed-live:
+    extends:
+      <<: *template
+      service: broker
+    depends_on:
+      postgres-crashed-live:
+        condition: service_healthy
+    environment:
+      ANDROMEDA__SERVER__PORT: "1096"
+      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@postgres-crashed-live:5432/andromeda"
+      ANDROMEDA__DATABASE__ACQUIRE_TIMEOUT: "1s"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-crashed-live"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-crashed-live"
+      ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-crashed-live:1096"
+      ANDROMEDA__TEMPORAL__HISTORY__QUEUE__LEASE_TIMEOUT: "6s"
+      ANDROMEDA__ENTITY__SIDE_EFFECTS__QUEUE__LEASE_TIMEOUT: "6s"
+
+  postgres-replayed:
+    <<: *postgres
+
+  # Delivers notifications live with a six-second side-effect lease and serves its Prometheus metrics. The test of a
+  # side-effect claim held past its lease holds every job claim of its default tenant, which would hold back the
+  # notifications of any other test's batch answered early.
+  broker-replayed:
+    extends:
+      <<: *template
+      service: broker
+    depends_on:
+      postgres-replayed:
+        condition: service_healthy
+    environment:
+      ANDROMEDA__SERVER__PORT: "1097"
+      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@postgres-replayed:5432/andromeda"
+      ANDROMEDA__DATABASE__ACQUIRE_TIMEOUT: "1s"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-replayed"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-replayed"
+      ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-replayed:1097"
+      ANDROMEDA__TEMPORAL__HISTORY__QUEUE__LEASE_TIMEOUT: "6s"
+      ANDROMEDA__ENTITY__SIDE_EFFECTS__QUEUE__LEASE_TIMEOUT: "6s"
+      ANDROMEDA__OBSERVABILITY__METRICS__PROMETHEUS__MODE: "enabled"
+
   postgres-retiring:
     <<: *postgres
 
@@ -668,13 +741,13 @@ services:
       ANDROMEDA__TENANCY__RESIDENCY__WOKEN_LIFETIME: "1s"
       ANDROMEDA__TENANCY__RESIDENCY__SWEEP_INTERVAL: "1s"
 
-  # Sends SIGTERM to broker-restarted and starts it again.
+  # Sends SIGTERM to broker-restarted and starts it again, and SIGKILL to broker-crashed and broker-crashed-live.
   signaller:
     extends:
       <<: *template
       service: signaller
     environment:
-      SIGNALLED: "restarted"
+      SIGNALLED: "restarted crashed crashed-live"
 
   runner:
     extends:
@@ -722,6 +795,12 @@ services:
       broker-outage:
         condition: service_healthy
       broker-deadline:
+        condition: service_healthy
+      broker-crashed:
+        condition: service_healthy
+      broker-crashed-live:
+        condition: service_healthy
+      broker-replayed:
         condition: service_healthy
       broker-restarted:
         condition: service_healthy

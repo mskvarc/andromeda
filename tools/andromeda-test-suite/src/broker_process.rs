@@ -1,7 +1,8 @@
 //! Stopping, starting and upgrading a broker's process from a test, through the stack's signaller.
 //!
 //! The signaller is a service of the stack holding the container runtime's socket; it sends SIGTERM to a broker's
-//! process, as an orchestrator does when it stops the broker, and starts the container again. On the upgrade stack it
+//! process, as an orchestrator does when it stops the broker, or SIGKILL, as a crash or an out-of-memory kill ends it,
+//! and starts the container again. On the upgrade stack it
 //! stops the broker of the release the stack starts from and starts the broker of the working tree over the same
 //! database. Only the brokers whose tests stop or upgrade them are named, and nothing else uses them.
 
@@ -48,6 +49,8 @@ pub enum BrokerProcessError {
 pub enum SignalAction {
     /// Send SIGTERM.
     Terminate,
+    /// Send SIGKILL.
+    Kill,
     /// Start the stopped container.
     Start,
     /// Stop the broker of the release and start the broker of the working tree over its database.
@@ -91,6 +94,16 @@ impl BrokerProcess {
     /// Returns [`BrokerProcessError`] when the signaller cannot be reached or refuses.
     pub async fn terminate(&self) -> Result<(), BrokerProcessError> {
         self.signal(SignalAction::Terminate).await
+    }
+
+    /// Sends SIGKILL to the broker's process, which ends it at once: nothing it holds in memory is drained, and nothing
+    /// it has open in its database is committed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BrokerProcessError`] when the signaller cannot be reached or refuses.
+    pub async fn kill(&self) -> Result<(), BrokerProcessError> {
+        self.signal(SignalAction::Kill).await
     }
 
     /// Starts the broker again and waits until it answers requests.
