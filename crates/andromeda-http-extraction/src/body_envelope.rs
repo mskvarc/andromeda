@@ -87,23 +87,14 @@ pub(crate) enum BodyEnvelope {
 }
 
 impl BodyEnvelope {
-    /// Read the top level of the JSON text `text`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the streaming reader's failure for a text that is not one JSON
-    /// value, trailing content included.
-    pub(crate) fn read(text: &str) -> Result<BodyEnvelope, sonic_rs::Error> {
-        BodyEnvelope::read_under(text, ContextReading::keyword_spellings())
-    }
-
     /// Read the top level of the JSON text `text`, finding the `id` of an
     /// object under every term `reading` reads as `id`, wherever its
     /// containers put it.
     ///
     /// # Errors
     ///
-    /// As [`BodyEnvelope::read`].
+    /// Returns the streaming reader's failure for a text that is not one JSON
+    /// value, trailing content included.
     pub(crate) fn read_under(text: &str, reading: ContextReading<'_>) -> Result<BodyEnvelope, sonic_rs::Error> {
         // A scalar is only validated: its first byte names it, and a number
         // read as a double would refuse one spelled past the double range.
@@ -317,7 +308,7 @@ mod tests {
     }
 
     fn envelope(text: &str) -> BodyEnvelope {
-        BodyEnvelope::read(text).expect("valid JSON")
+        BodyEnvelope::read_under(text, ContextReading::keyword_spellings()).expect("valid JSON")
     }
 
     #[test]
@@ -349,7 +340,7 @@ mod tests {
         let mut aliases = CoreTermAliases::keyword_spellings().clone();
         aliases.alias("eid", "id");
         for (read, expected) in [
-            (BodyEnvelope::read(text), None),
+            (BodyEnvelope::read_under(text, ContextReading::keyword_spellings()), None),
             (
                 BodyEnvelope::read_under(text, ContextReading::new(&aliases, &ContainerTerms::none())),
                 Some("urn:ngsi-ld:T:1"),
@@ -372,7 +363,7 @@ mod tests {
         containers.contain("n", TermContainer::Nest);
         let aliases = CoreTermAliases::keyword_spellings();
         for (read, expected) in [
-            (BodyEnvelope::read(text), None),
+            (BodyEnvelope::read_under(text, ContextReading::keyword_spellings()), None),
             (
                 BodyEnvelope::read_under(text, ContextReading::new(aliases, &containers)),
                 Some("urn:ngsi-ld:T:1"),
@@ -507,7 +498,7 @@ mod tests {
             write!(text, r#""member{index}":{{"type":"Property","value":{index}}},"#).expect("a string is written");
         }
         text.push_str(r#""@context":"x"}"#);
-        let read = || BodyEnvelope::read(&text).expect("valid JSON");
+        let read = || BodyEnvelope::read_under(&text, ContextReading::keyword_spellings()).expect("valid JSON");
         drop(read());
         let mut envelope = None;
         let counted = allocation_counter::measure(|| envelope = Some(read()));

@@ -8,7 +8,9 @@
 //! `@context` embedded below it (clause 5.5.7). The captured members are read
 //! into the [`BodyEnvelope`] once the walk has admitted the text, so a
 //! `@context` the admission refuses is refused for what it holds before it is
-//! read as a literal.
+//! read as a literal. Each item of a batch body is read so too, by a reading
+//! of its own in the one walk over the batch, which hands over the proof of
+//! each item it admitted.
 
 use crate::{
     body_envelope::{BodyEnvelope, ObjectEnvelope},
@@ -28,7 +30,7 @@ use andromeda_ngsi_ld_representation::{
 use serde::de::Error as DeserializeError;
 
 /// The walk reached no value: a text the admission refuses for its syntax.
-const NO_VALUE: &str = "the request body holds no JSON value";
+pub(crate) const NO_VALUE: &str = "the request body holds no JSON value";
 
 /// The members at the top of one object of a body, as written.
 #[derive(Debug, Default)]
@@ -83,11 +85,25 @@ impl WrittenTopLevel<'_> {
 }
 
 /// The walk over a text accepted it: handed out only by the walks of
-/// [`BodyText`], and taken by the payload that holds the text.
+/// [`BodyText`] and of the batch whose items they read, and taken by the
+/// payload that holds the text.
 #[derive(Debug)]
 pub(crate) struct TextAdmitted {
     /// Keeps the proof from being made anywhere but here.
     _accepted: (),
+}
+
+impl TextAdmitted {
+    /// The proof of a batch item, from the `outcome` the walk over its batch
+    /// told of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first refusal inside the item, which the walk located
+    /// within it.
+    pub(crate) fn of_item(outcome: Result<(), JsonTextRefusal>) -> Result<TextAdmitted, JsonTextRefusal> {
+        outcome.map(|()| TextAdmitted { _accepted: () })
+    }
 }
 
 /// What one walk over a body's text learned of it.
@@ -112,8 +128,8 @@ impl<'t> BodyText<'t> {
         (read, admitted.map(|()| TextAdmitted { _accepted: () }))
     }
 
-    /// Admit the text of one batch item, read as [`BodyText::admit`] reads a
-    /// body; the batch as a whole was counted against the limit.
+    /// Admit `text` as one document read alone, as [`BodyText::admit`] reads
+    /// a body, its values not counted.
     pub(crate) fn admit_item(text: &'t [u8]) -> (BodyText<'t>, Result<TextAdmitted, JsonTextRefusal>) {
         let mut read = BodyText::default();
         let admitted = admit_observed_json_text(text, &mut read);
@@ -192,9 +208,29 @@ impl<'t> TextObserver<'t> for BodyText<'t> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::{body_envelope::BodyEnvelope, body_text::BodyText};
     use andromeda_ngsi_ld_number::json_value::text_admission::{JsonTextRefusal, LimitedTextRefusal};
+    use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
+
+    /// Bodies of every shape a top level can take, with and without the
+    /// members the body rules ask about.
+    pub(crate) const TOP_LEVEL_TEXTS: [&str; 14] = [
+        r#"{"id":"urn:ngsi-ld:T:1","n":{"value":[1,2,3]},"@context":["https://example.org/a"]}"#,
+        r#"{"@id":"urn:ngsi-ld:T:1","@context":"x"}"#,
+        r#"{"id":5,"@context":"x"}"#,
+        r#"{"id":{"a":[1,{"b":null}]},"@context":"x"}"#,
+        r#"{"eid":"urn:ngsi-ld:T:1","@context":{"eid":"@id"}}"#,
+        r#"[{"@context":"https://example.org/a","id":"urn:ngsi-ld:T:1"},{"@context":"https://example.org/b"},7,null,{}]"#,
+        r#"{"@context":[null,{},"x"]}"#,
+        r#"{"@context":42}"#,
+        "[]",
+        "null",
+        "\"text\"",
+        "0.5",
+        r#"{"$number":"5"}"#,
+        "{}",
+    ];
 
     /// The envelope one walk reads of `text`, and the location of the first
     /// embedded `@context`.
@@ -208,23 +244,8 @@ mod tests {
     /// The walk reads the top level exactly as the envelope's own scan does.
     #[test]
     fn the_walk_reads_the_top_level_as_the_envelope_scan_does() {
-        for text in [
-            r#"{"id":"urn:ngsi-ld:T:1","n":{"value":[1,2,3]},"@context":["https://example.org/a"]}"#,
-            r#"{"@id":"urn:ngsi-ld:T:1","@context":"x"}"#,
-            r#"{"id":5,"@context":"x"}"#,
-            r#"{"id":{"a":[1,{"b":null}]},"@context":"x"}"#,
-            r#"{"eid":"urn:ngsi-ld:T:1","@context":{"eid":"@id"}}"#,
-            r#"[{"@context":"https://example.org/a","id":"urn:ngsi-ld:T:1"},{"@context":"https://example.org/b"},7,null,{}]"#,
-            r#"{"@context":[null,{},"x"]}"#,
-            r#"{"@context":42}"#,
-            "[]",
-            "null",
-            "\"text\"",
-            "0.5",
-            r#"{"$number":"5"}"#,
-            "{}",
-        ] {
-            let scanned = BodyEnvelope::read(text).expect("valid JSON");
+        for text in TOP_LEVEL_TEXTS {
+            let scanned = BodyEnvelope::read_under(text, ContextReading::keyword_spellings()).expect("valid JSON");
             pretty_assertions::assert_eq!(format!("{:?}", walked(text).0), format!("{scanned:?}"), "{text}");
         }
     }

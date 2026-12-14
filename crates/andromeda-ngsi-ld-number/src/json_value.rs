@@ -8,6 +8,7 @@ pub mod json_tokens;
 pub mod json_whitespace;
 pub mod open_member_names;
 pub mod reader_tokens;
+mod refusal_scope;
 pub mod text_admission;
 pub mod text_observer;
 pub mod value_census;

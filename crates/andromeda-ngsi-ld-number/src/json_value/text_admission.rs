@@ -36,15 +36,22 @@
 //!
 //! The walk reads the whole text even after a refusal, so a text that is not
 //! JSON at all is refused for its syntax, which a parse of it refuses first.
+//!
+//! A text whose root is an array of documents, each refused on its own (the
+//! body of a batch), is admitted item by item in the same one walk
+//! ([`admit_json_items_within`]): the first refusal inside each item is kept
+//! for that item and located within it, as a walk over the item alone locates
+//! it, while its syntax, its nesting and its values are judged over the whole
+//! text.
 
 use crate::{
     JsonNumberError,
     held_text::UnholdableCharacter,
     json_value::{
-        admission_walk::walk_text,
+        admission_walk::{walk_items, walk_text},
         json_error_text::JsonErrorText,
         json_pointer::JsonPointer,
-        text_observer::TextObserver,
+        text_observer::{ItemsObserver, TextObserver},
         value_census::{JsonValueLimit, ValueLimitExceeded, ValueTally},
     },
 };
@@ -115,6 +122,19 @@ pub enum LimitedTextRefusal {
     Refused(#[from] JsonTextRefusal),
 }
 
+/// Why a text admitted item by item is refused as a whole.
+#[derive(Debug, Error)]
+pub enum ItemsTextRefusal {
+    /// The text holds more JSON values than the limit admits; the walk stopped
+    /// at the first value past it.
+    #[error(transparent)]
+    OverLimit(#[from] ValueLimitExceeded),
+    /// The text is not one well-formed JSON value, or nests more containers
+    /// than the broker admits.
+    #[error("{}", JsonErrorText::new(.0))]
+    Syntax(#[from] sonic_rs::Error),
+}
+
 /// Admit a JSON text: refuse one holding a number outside the supported range,
 /// a string or member name the broker cannot hold, or an object that names one
 /// member twice.
@@ -158,6 +178,30 @@ pub fn admit_json_text_within<'de, O: TextObserver<'de>>(text: &'de [u8], limit:
         admitted => Ok(admitted?),
     }
 }
+
+/// Admit a JSON text item by item, its values counted against `limit` when
+/// one is given: tell `observer` of its root and, when the root is an array,
+/// hand it each item with the first refusal [`admit_json_text`] gives the item
+/// alone, located within the item.
+///
+/// # Errors
+///
+/// Returns [`ItemsTextRefusal::OverLimit`] once the text is found to hold more
+/// than `limit` values, before a later syntax error and whatever the walk
+/// refused inside an item before, and [`ItemsTextRefusal::Syntax`] for a text
+/// the token reader refuses, trailing content and nesting past the broker's
+/// limit counted from the root of the text included. An item refused for
+/// anything else is told as refused, and the text is admitted.
+pub fn admit_json_items_within<'de, O: ItemsObserver<'de>>(text: &'de [u8], limit: Option<JsonValueLimit>, observer: &mut O) -> Result<(), ItemsTextRefusal> {
+    let tally = limit.map(ValueTally::new);
+    walk_items(text, tally.as_ref(), observer).map_err(|aborted| match (limit, tally.as_ref().is_some_and(ValueTally::exceeded)) {
+        (Some(limit), true) => ItemsTextRefusal::OverLimit(ValueLimitExceeded { limit }),
+        (Some(_) | None, false) | (None, true) => ItemsTextRefusal::Syntax(aborted),
+    })
+}
+
+#[cfg(test)]
+mod item_tests;
 
 #[cfg(test)]
 mod tests {
@@ -447,7 +491,7 @@ mod tests {
     }
 
     /// A limit of `values`.
-    fn limit(values: usize) -> JsonValueLimit {
+    pub(super) fn limit(values: usize) -> JsonValueLimit {
         JsonValueLimit::new(NonZeroUsize::new(values).expect("a positive test limit"))
     }
 
@@ -493,12 +537,12 @@ mod tests {
     }
 
     /// What one walk told an observer, in order.
-    #[derive(Default)]
-    struct Told<'t> {
+    #[derive(Debug, Default, PartialEq, Eq)]
+    pub(super) struct Told<'t> {
         /// One line per value, member and capture.
-        lines: Vec<String>,
+        pub(super) lines: Vec<String>,
         /// The members whose values are asked for as written.
-        capture: &'t [&'t str],
+        pub(super) capture: &'t [&'t str],
     }
 
     impl<'de> TextObserver<'de> for Told<'_> {
