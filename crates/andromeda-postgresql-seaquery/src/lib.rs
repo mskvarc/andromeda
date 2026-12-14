@@ -111,6 +111,8 @@ pub mod temporary_table;
 pub mod test_extension;
 #[cfg(feature = "test-support")]
 pub mod test_role;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_trigger;
 pub mod time_bin;
 pub mod timescale;
 pub mod timescale_job;

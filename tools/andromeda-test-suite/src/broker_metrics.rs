@@ -13,6 +13,9 @@ pub enum BrokerMetric {
     /// The tenant runtimes the broker built, over every outcome.
     #[strum(serialize = "andromeda_tenant_cold_builds_total")]
     ColdBuilds,
+    /// What happened to the items claimed from the tenant databases' work queues, by queue and outcome.
+    #[strum(serialize = "andromeda_queue_outcomes_total")]
+    QueueOutcomes,
     /// The tenant runtimes the broker keeps resident.
     #[strum(serialize = "andromeda_tenant_runtimes_cached")]
     RuntimesCached,
@@ -69,9 +72,13 @@ pub enum MetricLabel {
     Limit,
     /// The maintenance action a series counts: `reindex`, `vacuum`, `analyze`, `recovery`, `recompress` or `repack`.
     Action,
-    /// How a tenant wake resolved: `already-cached`, `loaded`, `nothing-due`, `deferred`, `build-failed` or
-    /// `unregistered`.
+    /// How a counted event resolved. For a tenant wake: `already-cached`, `loaded`, `nothing-due`, `deferred`,
+    /// `build-failed` or `unregistered`. For an item claimed from a work queue: `completed`, `retried`, `exhausted`,
+    /// `lease-lost`, `held-back` or `stuck`.
     Outcome,
+    /// The work queue a series counts the items of: `notification-deliveries`, `pending-side-effects` or
+    /// `temporal-append-intents`.
+    Queue,
 }
 
 /// The `tenant` label value of the default tenant's series.
@@ -141,8 +148,19 @@ impl MetricsReading {
     /// the exposition holds none.
     #[must_use]
     pub fn sum_labelled(&self, metric: BrokerMetric, label: MetricLabel, value: &str) -> Option<f64> {
-        let label: &'static str = label.into();
-        self.sum_where(metric, |sample| sample.labels.get(label) == Some(value))
+        self.sum_labelled_by(metric, &[(label, value)])
+    }
+
+    /// The sum of the samples of `metric` whose every label of `labels` reads its value, as the exposition spells it,
+    /// or `None` when the exposition holds none.
+    #[must_use]
+    pub fn sum_labelled_by(&self, metric: BrokerMetric, labels: &[(MetricLabel, &str)]) -> Option<f64> {
+        self.sum_where(metric, |sample| {
+            labels.iter().all(|&(label, value)| {
+                let label: &'static str = label.into();
+                sample.labels.get(label) == Some(value)
+            })
+        })
     }
 
     /// The sum of the samples of `metric` that `selected` keeps, or `None` when it keeps none.
@@ -200,6 +218,36 @@ mod tests {
         expect_that!(reading.sum_labelled(BrokerMetric::TableBytes, MetricLabel::Tenant, "other"), none());
         expect_that!(reading.sum_labelled(BrokerMetric::TableBytes, MetricLabel::Endpoint, "acme"), none());
         expect_that!(reading.sum_labelled(BrokerMetric::TableIndexBytes, MetricLabel::Tenant, "acme"), none());
+        Ok(())
+    }
+
+    #[gtest]
+    fn a_sum_by_several_labels_counts_only_the_samples_matching_every_one() -> Result<()> {
+        let reading = MetricsReading::parse(
+            "# TYPE andromeda_queue_outcomes_total counter
+             andromeda_queue_outcomes_total{queue=\"pending-side-effects\",outcome=\"completed\"} 2
+             andromeda_queue_outcomes_total{queue=\"pending-side-effects\",outcome=\"lease-lost\"} 1
+             andromeda_queue_outcomes_total{queue=\"temporal-append-intents\",outcome=\"lease-lost\"} 4
+",
+        )?;
+        expect_that!(
+            reading.sum_labelled_by(
+                BrokerMetric::QueueOutcomes,
+                &[(MetricLabel::Queue, "pending-side-effects"), (MetricLabel::Outcome, "lease-lost")]
+            ),
+            some(approx_eq(1.0))
+        );
+        expect_that!(
+            reading.sum_labelled_by(BrokerMetric::QueueOutcomes, &[(MetricLabel::Outcome, "lease-lost")]),
+            some(approx_eq(5.0))
+        );
+        expect_that!(
+            reading.sum_labelled_by(
+                BrokerMetric::QueueOutcomes,
+                &[(MetricLabel::Queue, "notification-deliveries"), (MetricLabel::Outcome, "completed")]
+            ),
+            none()
+        );
         Ok(())
     }
 }
