@@ -8,8 +8,16 @@
 //! [`TextObserver`] is told of every value the walk reaches and of every member
 //! name, and may ask for the value of a member as written, which the walk
 //! walks like any other and then hands over as the text it was written as.
+//!
+//! A text whose root is an array of documents (the body of a batch) is walked
+//! once for all of them: an [`ItemsObserver`] hands each item to a
+//! [`TextObserver`] of its own, which learns of the item what a walk over the
+//! item alone would tell it.
 
-use crate::json_value::json_pointer::{JsonPointer, PathSegment};
+use crate::json_value::{
+    json_pointer::{JsonPointer, PathSegment},
+    text_admission::JsonTextRefusal,
+};
 use std::borrow::Cow;
 
 /// What kind of JSON value a walk reached.
@@ -98,6 +106,32 @@ pub trait TextObserver<'de> {
     /// told once the walk has read the value and everything it holds, and
     /// the value is one well-formed JSON value however the text goes on.
     fn captured(&mut self, object: TextLocation<'_, 'de>, name: &str, written: &'de str);
+}
+
+/// A reader of the items of a text whose root is an array, which learns of
+/// each item what a [`TextObserver`] of the item alone would learn, from the
+/// one walk that admits the whole text.
+///
+/// The walk tells it of the root, then, for each item in document order,
+/// hands what it reads of the item to an observer of that item, located from
+/// the item's own root, and tells it once the item is read to its end of the
+/// item's text and of the first refusal inside it. A root that is no array
+/// has no item, and nothing below it is told.
+pub trait ItemsObserver<'de> {
+    /// The observer of one item.
+    type Item: TextObserver<'de>;
+
+    /// The root of the text is a value of `kind`.
+    fn root(&mut self, kind: JsonValueKind);
+
+    /// The next item of the root array begins: the observer told of it.
+    fn item(&mut self) -> Self::Item;
+
+    /// The item `item` observed is read to its end. `written` is its text as
+    /// written, without the whitespace around it, borrowed from the text, and
+    /// `outcome` the first refusal inside it, located within it, which is
+    /// never [`JsonTextRefusal::Syntax`].
+    fn closed(&mut self, item: Self::Item, written: &'de str, outcome: Result<(), JsonTextRefusal>);
 }
 
 /// No observer: the walk admits the text and nothing more.

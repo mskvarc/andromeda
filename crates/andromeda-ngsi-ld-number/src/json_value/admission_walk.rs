@@ -2,7 +2,9 @@
 //!
 //! The walk reads the text token by token ([`JsonTokens`]): it counts each
 //! value against the limit the text is held to, checks every number, string
-//! and member name, and tells its observer what it reads. Member names and
+//! and member name, and tells its scope what it reads and what it refuses
+//! ([`refusal_scope`](crate::json_value::refusal_scope)), the whole text or
+//! each item of a root array. Member names and
 //! number spellings are borrowed from the text, so a text that is admitted
 //! costs an allocation only where it spells a name with an escape, and for the
 //! room the names of its objects are checked for repeats in, which the whole
@@ -16,25 +18,15 @@ use crate::{
         json_pointer::{JsonPointer, PathSegment},
         json_tokens::{JsonToken, JsonTokens},
         open_member_names::{ObjectNames, OpenMemberNames, Remembered},
+        refusal_scope::{ItemScope, Refusal, RefusalScope, TextScope},
         text_admission::{JsonNumberPathError, JsonTextRefusal, TextSite},
-        text_observer::{JsonValueKind, MemberValue, TextLocation, TextObserver, WalkStep},
+        text_observer::{ItemsObserver, JsonValueKind, MemberValue, TextObserver, WalkStep},
         value_census::ValueTally,
     },
     number_token::NumberToken,
 };
 use serde::de::Error as DeserializeError;
 use std::{borrow::Cow, mem};
-
-/// The first refusal one walk met.
-#[derive(Debug)]
-enum Refusal {
-    /// A number outside the supported range.
-    Number(JsonNumberPathError),
-    /// A string the broker cannot hold, at this location.
-    Unholdable(JsonPointer, TextSite, UnholdableCharacter),
-    /// A member named twice in its object, at this location.
-    DuplicateMember(JsonPointer),
-}
 
 /// What one token tells the walk, read off the token before the next one is.
 enum Read<'de> {
@@ -94,6 +86,31 @@ struct Capture {
 /// `tally` passes its limit, and otherwise the first refusal in document
 /// order.
 pub(crate) fn walk_text<'de, O: TextObserver<'de>>(text: &'de [u8], tally: Option<&ValueTally>, observer: &mut O) -> Result<(), JsonTextRefusal> {
+    let mut scope = TextScope::new(observer);
+    walk(text, tally, &mut scope)?;
+    scope.outcome()
+}
+
+/// Walk `text` item by item, counting its values into `tally` when it is held
+/// to a limit, telling `observer` of its root and handing each item of a root
+/// array, with the first refusal inside it, to an observer of its own.
+///
+/// # Errors
+///
+/// Returns the token reader's error for a text it refuses, trailing content
+/// and nesting past the broker's limit included, or once `tally` passes its
+/// limit.
+pub(crate) fn walk_items<'de, O: ItemsObserver<'de>>(text: &'de [u8], tally: Option<&ValueTally>, observer: &mut O) -> Result<(), sonic_rs::Error> {
+    walk(text, tally, &mut ItemScope::new(observer))
+}
+
+/// Walk `text` in `scope`, counting its values into `tally` when it is held
+/// to a limit.
+///
+/// # Errors
+///
+/// As [`walk_items`].
+fn walk<'de, S: RefusalScope<'de>>(text: &'de [u8], tally: Option<&ValueTally>, scope: &mut S) -> Result<(), sonic_rs::Error> {
     let mut tokens = JsonTokens::new(text);
     let mut walk = AdmissionWalk {
         path: Vec::new(),
@@ -101,20 +118,14 @@ pub(crate) fn walk_text<'de, O: TextObserver<'de>>(text: &'de [u8], tally: Optio
         frames: Vec::new(),
         captures: Vec::new(),
         captured_next: false,
-        refused: None,
         tally,
-        observer,
+        scope,
     };
     while let Some(token) = tokens.next_token()? {
         let read = Read::of(token);
         walk.read(read, &tokens)?;
     }
-    match walk.refused {
-        None => Ok(()),
-        Some(Refusal::Number(refused)) => Err(JsonTextRefusal::OutOfRange(refused)),
-        Some(Refusal::Unholdable(path, site, source)) => Err(JsonTextRefusal::Unholdable { path, site, source }),
-        Some(Refusal::DuplicateMember(path)) => Err(JsonTextRefusal::DuplicateMember { path }),
-    }
+    Ok(())
 }
 
 impl<'de> Read<'de> {
@@ -133,9 +144,9 @@ impl<'de> Read<'de> {
     }
 }
 
-/// The state of one walk: where it stands, the first refusal it met, the
-/// count it keeps and the observer it tells.
-struct AdmissionWalk<'t, 'o, 'de, O> {
+/// The state of one walk: where it stands, the count it keeps and the scope
+/// it tells.
+struct AdmissionWalk<'t, 's, 'de, S> {
     /// The location of the value being read, root first.
     path: Vec<WalkStep<'de>>,
     /// The member names of the open objects.
@@ -147,15 +158,13 @@ struct AdmissionWalk<'t, 'o, 'de, O> {
     captures: Vec<Capture>,
     /// Whether the next value begun is a member value asked for as written.
     captured_next: bool,
-    /// The first refusal met.
-    refused: Option<Refusal>,
     /// The count of the values read, when the text is held to a limit.
     tally: Option<&'t ValueTally>,
-    /// The reader told of what the walk reads.
-    observer: &'o mut O,
+    /// Where the walk keeps its refusals and whom it tells what it reads.
+    scope: &'s mut S,
 }
 
-impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
+impl<'de, S: RefusalScope<'de>> AdmissionWalk<'_, '_, 'de, S> {
     /// Take what one token tells.
     ///
     /// # Errors
@@ -198,7 +207,7 @@ impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
     }
 
     /// A value of `kind` begins at the current location: step into it, count
-    /// it, and tell the observer of it.
+    /// it, and tell the scope of it.
     ///
     /// # Errors
     ///
@@ -217,12 +226,12 @@ impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
         if let Some(tally) = self.tally {
             tally.admit_one().map_err(<sonic_rs::Error as DeserializeError>::custom)?;
         }
-        self.observer.value(TextLocation::new(&self.path), kind);
+        self.scope.value(&self.path, kind, tokens.value_start());
         Ok(())
     }
 
     /// The value at the current location is read to its end: hand it over
-    /// when it was asked for as written, and step out of it.
+    /// when it was asked for as written, tell the scope, and step out of it.
     ///
     /// # Errors
     ///
@@ -232,9 +241,10 @@ impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
         if let Some(capture) = self.captures.pop_if(|capture| capture.depth == self.path.len()) {
             let written = tokens.written_since(capture.start)?;
             if let Some((WalkStep::Member(name), object)) = self.path.split_last() {
-                self.observer.captured(TextLocation::new(object), name, written);
+                self.scope.captured(object, name, written);
             }
         }
+        self.scope.completed(&self.path, tokens)?;
         if !self.frames.is_empty() {
             self.path.pop();
         }
@@ -242,7 +252,7 @@ impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
     }
 
     /// The innermost object names its next member `name`: check the name,
-    /// ask the observer how its value is read, and step into it.
+    /// ask the scope how its value is read, and step into it.
     fn name(&mut self, name: Cow<'de, str>) {
         self.check_name(&name);
         // clone: the walk keeps the name after moving it into its location
@@ -251,7 +261,7 @@ impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
         {
             self.refuse_repeat(&name);
         }
-        let read = self.observer.member(TextLocation::new(&self.path), &name);
+        let read = self.scope.member(&self.path, &name);
         self.captured_next = read == MemberValue::Captured;
         self.path.push(WalkStep::Member(name));
     }
@@ -262,7 +272,7 @@ impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
     /// without building its decimal, so a text of millions of ordinates is
     /// checked without an allocation per number.
     fn check_number(&mut self, spelling: &str) {
-        if self.refused.is_some() || NumberToken::parse(spelling).is_some_and(|token| token.is_plainly_within_range()) {
+        if self.scope.refused() || NumberToken::parse(spelling).is_some_and(|token| token.is_plainly_within_range()) {
             return;
         }
         if let Err(source) = checked_decimal_from_json(spelling) {
@@ -273,48 +283,48 @@ impl<'de, O: TextObserver<'de>> AdmissionWalk<'_, '_, 'de, O> {
     /// Record `source` as the refusal of the number at the current location.
     fn refuse_number(&mut self, source: JsonNumberError) {
         let path = self.location();
-        self.refused = Some(Refusal::Number(JsonNumberPathError { path, source }));
+        self.scope.refuse(Refusal::Number(JsonNumberPathError { path, source }));
     }
 
     /// Refuse the member `name` of the object at the current location if it
     /// holds a character the broker cannot hold, unless an earlier refusal
     /// stands.
     fn check_name(&mut self, name: &str) {
-        if self.refused.is_none()
+        if !self.scope.refused()
             && let Err(source) = admit_held_text(name)
         {
-            self.refused = Some(Refusal::Unholdable(self.member_location(name), TextSite::MemberName, source));
+            self.scope.refuse(Refusal::Unholdable(self.member_location(name), TextSite::MemberName, source));
         }
     }
 
     /// Refuse the string at the current location if `held` found a character
     /// the broker cannot hold in it, unless an earlier refusal stands.
     fn check_text(&mut self, held: Result<(), UnholdableCharacter>) {
-        if self.refused.is_none()
+        if !self.scope.refused()
             && let Err(source) = held
         {
-            self.refused = Some(Refusal::Unholdable(self.location(), TextSite::Value, source));
+            self.scope.refuse(Refusal::Unholdable(self.location(), TextSite::Value, source));
         }
     }
 
     /// Refuse the member `name` of the object at the current location, which
     /// the object named before, unless an earlier refusal stands.
     fn refuse_repeat(&mut self, name: &str) {
-        if self.refused.is_none() {
-            self.refused = Some(Refusal::DuplicateMember(self.member_location(name)));
+        if !self.scope.refused() {
+            self.scope.refuse(Refusal::DuplicateMember(self.member_location(name)));
         }
     }
 
     /// The location of the member `name` of the object at the current
-    /// location.
+    /// location, as the scope locates it.
     fn member_location(&self, name: &str) -> JsonPointer {
-        let location = TextLocation::new(&self.path);
+        let location = self.scope.located(&self.path);
         let segments: Vec<_> = location.segments().chain([PathSegment::Member(name)]).collect();
         JsonPointer::from_walk(&segments)
     }
 
-    /// The location of the value being read.
+    /// The location of the value being read, as the scope locates it.
     fn location(&self) -> JsonPointer {
-        TextLocation::new(&self.path).pointer()
+        self.scope.located(&self.path).pointer()
     }
 }

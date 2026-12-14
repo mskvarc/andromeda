@@ -10,17 +10,16 @@
 use crate::{
     addressed_uri::addressed_request_uri,
     admitted_payload::AdmittedPayload,
-    batch_array::batch_pieces,
-    batch_body_refusal::{BatchBodyRefusal, BatchMembers},
+    batch_body_refusal::BatchBodyRefusal,
     batch_item_decoding::{BatchItem, ItemIdentifier, ItemText, written_identifier},
     batch_item_refusal::BatchItemRefusal,
+    batch_text::{BatchText, BatchTextItem},
     blocking_decode::{BlockingDecodePolicy, decode_payload},
     body_envelope::BodyEnvelope,
-    body_text::{BodyText, TextAdmitted},
+    body_text::TextAdmitted,
     classification::classify_context_link_error,
     content_kind::{ContentKind, admit_content_kind},
     content_length_precondition::{ContentLengthPreconditionError, declared_body_length},
-    json_value_budget::refuse_values_past_budget,
     not_json_document::NotJsonDocument,
     request_decode_bounds::RequestDecodeBounds,
     request_json_value_limit::RequestJsonValueLimit,
@@ -28,7 +27,7 @@ use crate::{
     request_payload::buffer_payload,
 };
 use andromeda_http_response::{problem_response::ProblemResponse, request_refusal::RequestRefusal};
-use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
+use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{
     batch_contexts::{BatchContext, BatchContexts},
     context_spec::ContextSpec,
@@ -178,39 +177,31 @@ pub struct ParsedBatch {
 /// One batch array item: the slice of text it is, the members at its top the
 /// batch rules ask about, and what the admission of its text found.
 struct BatchArrayItem<'b> {
-    /// The item as written.
-    text: JsonPiece<'b>,
+    /// The item as written, a slice of the body.
+    text: &'b str,
     /// The item at its top level.
     envelope: BodyEnvelope,
     /// The admission of the item's text and the first `@context` the item
-    /// embedded below its own top level, or the refusal of its text.
+    /// embedded below its own top level, or the first refusal inside it.
     admitted: Result<(TextAdmitted, Option<EmbeddedContext>), JsonTextRefusal>,
 }
 
 impl<'b> BatchArrayItem<'b> {
-    /// Admit the item `text` and read its top level, in one walk over it.
+    /// The item the walk over the batch read, its top level read whole.
     ///
     /// # Errors
     ///
-    /// Returns the [`BatchBodyRefusal`] of an item that is no JSON, which an
-    /// item of a body read as a JSON array never is.
-    fn read(text: JsonPiece<'b>) -> Result<BatchArrayItem<'b>, BatchBodyRefusal> {
-        let not_json = |source| BatchBodyRefusal::NotJson(NotJsonDocument(source));
-        let (read, admitted) = BodyText::admit_item(text.text().as_bytes());
-        let (envelope, admitted) = match admitted {
-            // The walk stopped inside the item, at a container nested past the
-            // broker's limit, so the top level is read whole on its own.
-            Err(refused @ JsonTextRefusal::Syntax(_)) => (BodyEnvelope::read(text.text()).map_err(not_json)?, Err(refused)),
-            Ok(admitted) => {
-                let (envelope, embedded) = read.into_parts().map_err(not_json)?;
-                (envelope, Ok((admitted, embedded)))
-            }
-            Err(refused @ (JsonTextRefusal::OutOfRange(_) | JsonTextRefusal::Unholdable { .. } | JsonTextRefusal::DuplicateMember { .. })) => {
-                let (envelope, _) = read.into_parts().map_err(not_json)?;
-                (envelope, Err(refused))
-            }
-        };
-        Ok(BatchArrayItem { text, envelope, admitted })
+    /// Returns [`BatchBodyRefusal::NotJson`] for an item whose top-level
+    /// `@context` is no admissible literal, which only an item the walk
+    /// refused can hold.
+    fn from_walk(item: BatchTextItem<'b>) -> Result<BatchArrayItem<'b>, BatchBodyRefusal> {
+        let BatchTextItem { text, read, admitted } = item;
+        let (envelope, embedded) = read.into_parts().map_err(|source| BatchBodyRefusal::NotJson(NotJsonDocument(source)))?;
+        Ok(BatchArrayItem {
+            text,
+            envelope,
+            admitted: admitted.map(|admitted| (admitted, embedded)),
+        })
     }
 
     /// Admit the item and read the `@context` member it carried.
@@ -283,10 +274,9 @@ fn decode_batch(
     value_limit: Option<RequestJsonValueLimit>,
     decode_bounds: Option<RequestDecodeBounds>,
 ) -> Result<ParsedBatch, BatchBodyRefusal> {
-    // Counted before anything is built, so a body of too many values costs
-    // its bytes and nothing more.
-    refuse_values_past_budget(body, value_limit)?;
-    let items = batch_pieces(body, BatchMembers::Entities)?;
+    // Counted, split and admitted in one walk before anything is built, so a
+    // body of too many values costs its bytes and nothing more.
+    let items = BatchText::read(body, value_limit)?;
 
     let shared_context = match content_kind {
         ContentKind::Json | ContentKind::MergePatchJson => Some(BatchContext::shared(link_context)),
@@ -297,9 +287,9 @@ fn decode_batch(
     let mut errors = Vec::new();
 
     for (index, item) in items.into_iter().enumerate() {
-        let item = BatchArrayItem::read(item)?;
+        let item = BatchArrayItem::from_walk(item)?;
         let written = written_identifier(&item.envelope, index)?;
-        let text = body.slice_ref(item.text.text().as_bytes());
+        let text = body.slice_ref(item.text.as_bytes());
         let ItemAdmission { own_context, outcome } = item.admit(content_kind);
         let (identifier, text, embedded) = match written {
             Some(entity_id) => match IdentifierTooLong::check(entity_id.as_str()).map_err(BatchItemRefusal::from).and(outcome) {
@@ -351,6 +341,7 @@ mod tests {
         batch_item_decoding::{BatchItem, ItemIdentifier, ItemText, entity_of},
         batch_item_refusal::BatchItemRefusal,
         blocking_decode::BlockingDecodePolicy,
+        body_admission_refusal::BodyAdmissionRefusal,
         entity_batch::{BatchBody, ParsedBatch, parse_batch_entities},
         request_json_value_limit::RequestJsonValueLimit,
     };
@@ -362,7 +353,7 @@ mod tests {
         uri::{Uri as EntityUri, UriParseError},
     };
     use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity};
-    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
+    use andromeda_ngsi_ld_number::json_value::{text_admission::admit_json_text, value_census::JsonValueLimit};
     use andromeda_ngsi_ld_problem_details::{
         batch_operation::{BatchEntityError, BatchErrorKind},
         error_type::NgsiLdErrorType,
@@ -1124,6 +1115,67 @@ mod tests {
                 .into_iter()
                 .map(|(status, detail)| (too_large.clone(), (status, detail.to_owned())))
                 .collect::<Vec<_>>()
+        );
+    }
+
+    /// Clause 6.3.2 judges the whole input: a batch over the limit is too
+    /// large even when its first item writes an `id` the batch would keep
+    /// until its context reads it.
+    #[tokio::test]
+    async fn a_batch_over_the_limit_whose_first_item_writes_no_uri_id_is_too_large() {
+        let body = r#"[{"id":7,"type":"T"},{"id":"urn:ngsi-ld:T:2","type":"T","n":[1,2,3,4,5,6]}]"#;
+        let (status, detail) = refused_whole(body, 10).await;
+        pretty_assertions::assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(detail.contains("more than the 10 JSON values"), "{detail}");
+        let ParsedBatch { items, errors, .. } = parse_batch_entities(&json_batch(body).await, &batch_uri()).await.expect("batch parses");
+        pretty_assertions::assert_eq!((items.len(), errors.len()), (2, 0));
+    }
+
+    /// Clause 5.5.4: a batch body that is no JSON document is refused with
+    /// the words a single body of the same text is refused with, whether or
+    /// not a limit was published.
+    #[tokio::test]
+    async fn a_batch_that_is_no_json_is_refused_as_a_single_body_of_its_text_is() {
+        for body in [r#"[{"id":"urn:ngsi-ld:T:1""#, "[1,]", r#"[{"a":1}]x"#] {
+            let single = BodyAdmissionRefusal::from(admit_json_text(body.as_bytes()).expect_err("no JSON document")).to_string();
+            for refusal in [request_refusal(body).await, refusal_under_limit(body, 1_000).await] {
+                pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::InvalidRequest, "{body}");
+                pretty_assertions::assert_eq!(refusal.problem().detail(), single, "{body}");
+            }
+        }
+    }
+
+    /// The batch of one Entity whose Property `p` holds `objects` nested
+    /// objects.
+    fn nested_batch(objects: usize) -> String {
+        format!(
+            r#"[{{"id":"urn:ngsi-ld:T:1","type":"T","p":{{"type":"Property","value":{}1{}}}}}]"#,
+            r#"{"a":"#.repeat(objects),
+            "}".repeat(objects)
+        )
+    }
+
+    /// The reader takes 127 nested containers, counted from the root of the
+    /// body, so the array around the entities is one of them: 125 objects in
+    /// a value are 128 containers and fail the body as no JSON document the
+    /// broker reads (clause 5.5.4), and 124 are admitted.
+    #[tokio::test]
+    async fn an_item_nesting_past_the_reader_fails_the_batch() {
+        let refusal = request_refusal(&nested_batch(125)).await;
+        pretty_assertions::assert_eq!(refusal.problem().error_type(), NgsiLdErrorType::InvalidRequest);
+        let ParsedBatch { items, errors, .. } = parse_batch_entities(&json_batch(&nested_batch(124)).await, &batch_uri())
+            .await
+            .expect("batch parses");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(
+            matches!(
+                items.as_slice(),
+                [BatchItem {
+                    text: ItemText::Admitted(_),
+                    ..
+                }]
+            ),
+            "{items:?}"
         );
     }
 

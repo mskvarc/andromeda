@@ -13,6 +13,7 @@ mod batch_array;
 pub mod batch_body_refusal;
 pub mod batch_item_decoding;
 pub mod batch_item_refusal;
+mod batch_text;
 pub mod blocking_decode;
 mod body_admission;
 mod body_admission_refusal;
