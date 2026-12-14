@@ -106,7 +106,7 @@ impl MqttTransportHandle {
         let (allowed, lost) = match completes_on {
             AckKind::Written => (self.pool.request_timeout(), ConnectionFailure::PublishNotWritten),
             AckKind::PubAck | AckKind::PubComp => (
-                delivery_deadline(request.timeout, self.pool.request_timeout()),
+                delivery_deadline(request.timeout.as_ref(), self.pool.request_timeout()),
                 ConnectionFailure::AcknowledgementLost,
             ),
         };
@@ -508,7 +508,7 @@ mod tests {
 
     /// `request` as an endpoint whose `timeout` is `milliseconds` sends it.
     fn with_endpoint_timeout(mut request: DeliveryRequest, milliseconds: i64) -> DeliveryRequest {
-        request.timeout = Some(PositiveMilliseconds::try_from(milliseconds).expect("a positive millisecond count"));
+        request.timeout = Some(sonic_rs::from_str::<PositiveMilliseconds>(&milliseconds.to_string()).expect("a positive millisecond count"));
         request
     }
 

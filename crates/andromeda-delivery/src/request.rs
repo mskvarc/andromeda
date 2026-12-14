@@ -102,7 +102,7 @@ pub struct NotificationDelivery<'a> {
     context: &'a NotificationContext,
     /// The subscription's `notification.endpoint.timeout`, if it set one.
     #[builder(default = None)]
-    timeout: Option<PositiveMilliseconds>,
+    timeout: Option<&'a PositiveMilliseconds>,
     /// The tenant the subscription belongs to.
     #[builder(default = None)]
     tenant: Option<&'a TenantName>,
@@ -220,7 +220,7 @@ impl<'a> NotificationDelivery<'a> {
             // clone: `NgsiLdSnapshot` owns its URI and the request outlives this borrow
             snapshot: self.snapshot.map(|id| NgsiLdSnapshot::new(id.clone())),
             receiver_info: self.receiver_info.unwrap_or_default().to_vec(),
-            timeout: self.timeout,
+            timeout: self.timeout.cloned(),                // clone: the request outlives this borrow of the subscription
             subscription_id: self.subscription_id.clone(), // clone: the request outlives this borrow of the subscription
         }
     }
@@ -503,12 +503,12 @@ mod tests {
     fn an_endpoint_timeout_reaches_the_assembled_request() {
         let endpoint_url = endpoint();
         let subscription = subscription();
-        let timeout = PositiveMilliseconds::try_from(750).expect("a positive millisecond count");
+        let timeout = sonic_rs::from_str::<PositiveMilliseconds>("750").expect("a positive millisecond count");
         let context = context_of(None);
         let request = NotificationDelivery::builder()
             .endpoint_uri(&endpoint_url)
             .context(&context)
-            .timeout(Some(timeout))
+            .timeout(Some(&timeout))
             .subscription_id(&subscription)
             .build()
             .assemble(body());

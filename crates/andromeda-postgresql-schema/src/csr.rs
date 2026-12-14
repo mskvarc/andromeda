@@ -93,12 +93,12 @@ pub enum Csr {
     IsManagementDeclared,
     /// `management.cacheDuration`, the ISO 8601 duration text.
     ManagementCacheDuration,
-    /// `management.cooldown`, in milliseconds.
-    ManagementCooldown,
+    /// `management.cooldown`, the exact number of milliseconds.
+    ManagementCooldownMilliseconds,
     /// `management.localOnly`.
     ManagementLocalOnly,
-    /// `management.timeout`, in milliseconds.
-    ManagementTimeout,
+    /// `management.timeout`, the exact number of milliseconds.
+    ManagementTimeoutMilliseconds,
     /// The `contextSourceInfo` keys, in written order.
     ContextSourceInfoKeys,
     /// The `contextSourceInfo` values, parallel to the keys.

@@ -65,7 +65,6 @@ pub struct RegistrationManagementInfo {
 #[cfg(test)]
 mod tests {
     use crate::registration_management::{LocalScope, RegistrationManagementInfo};
-    use andromeda_ngsi_ld_lexicon::positive_milliseconds::PositiveMilliseconds;
     use sonic_rs::json;
 
     #[test]
@@ -73,14 +72,22 @@ mod tests {
         let wire = json!({"cacheDuration": "PT10S", "cooldown": 500, "localOnly": true, "timeout": 3000});
         let parsed: RegistrationManagementInfo = sonic_rs::from_value(&wire).expect("management parses");
         pretty_assertions::assert_eq!(parsed.local_only, Some(LocalScope::LocalOnly));
-        pretty_assertions::assert_eq!(parsed.cooldown.map(PositiveMilliseconds::get), Some(500));
-        pretty_assertions::assert_eq!(parsed.timeout.map(PositiveMilliseconds::get), Some(3000));
+        pretty_assertions::assert_eq!(parsed.cooldown.as_ref().map(ToString::to_string).as_deref(), Some("500"));
+        pretty_assertions::assert_eq!(parsed.timeout.as_ref().map(ToString::to_string).as_deref(), Some("3000"));
         pretty_assertions::assert_eq!(
             sonic_rs::to_string(&parsed)
                 .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
                 .expect("serialises"),
             wire
         );
+    }
+
+    /// Table 5.2.34-1 gives `cooldown` and `timeout` the data type Number, so
+    /// a fraction and an exponent are written back as the number they spell.
+    #[test]
+    fn a_cooldown_or_timeout_with_a_fraction_or_an_exponent_is_written_back_as_its_number() {
+        let parsed: RegistrationManagementInfo = sonic_rs::from_str(r#"{"cooldown":250.25,"timeout":1e3}"#).expect("management parses");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&parsed).expect("serialises"), r#"{"cooldown":250.25,"timeout":1000}"#);
     }
 
     #[test]
@@ -96,9 +103,12 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_or_negative_cooldown_or_timeout_is_rejected() {
-        for wire in [json!({"cooldown": 0}), json!({"cooldown": -5}), json!({"timeout": 0}), json!({"timeout": -1})] {
-            assert!(sonic_rs::from_value::<RegistrationManagementInfo>(&wire).is_err(), "{wire} must be rejected");
+    fn a_zero_or_negative_cooldown_or_timeout_or_a_string_is_rejected() {
+        for member in ["cooldown", "timeout"] {
+            for value in ["0", "0.0", "-5", "-0.5", r#""500""#] {
+                let wire = format!(r#"{{"{member}":{value}}}"#);
+                assert!(sonic_rs::from_str::<RegistrationManagementInfo>(&wire).is_err(), "{wire} must be rejected");
+            }
         }
     }
 

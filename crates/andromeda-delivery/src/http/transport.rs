@@ -181,7 +181,7 @@ impl HttpTransport {
         // value", which the broker-wide bound below does, in the one direction
         // an override runs. The row also confines the member to a binding whose
         // "protocol always returns a response".
-        let deadline = delivery_deadline(req.timeout, self.config.timeout);
+        let deadline = delivery_deadline(req.timeout.as_ref(), self.config.timeout);
         let request = self
             .client
             // clone: `reqwest` takes the `Url` by value, and cloning a parsed URL is cheaper than reparsing the string

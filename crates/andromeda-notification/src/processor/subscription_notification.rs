@@ -83,7 +83,7 @@ impl NotificationProcessor {
         if !compiled_sub.standing.notifies_at(generated_at) {
             return SubscriptionNotified::NotOwed;
         }
-        let gate = NotificationSlotGate::at(generated_at, compiled_sub.cadence(), compiled_sub.endpoint_cooldown);
+        let gate = NotificationSlotGate::at(generated_at, compiled_sub.cadence(), compiled_sub.endpoint_cooldown.as_ref());
         // Clause 5.5.6: a `jsonldContext` that cannot be loaded names no context
         // this notification can be rendered under. It is resolved before the
         // slot is claimed so that failure takes no throttling slot.
@@ -124,7 +124,7 @@ impl NotificationProcessor {
             .context(&context)
             .tenant(self.tenant.tenant_name())
             .snapshot(change.target.snapshot().map(SnapshotTarget::snapshot_id))
-            .timeout(compiled_sub.endpoint_timeout)
+            .timeout(compiled_sub.endpoint_timeout.as_ref())
             .subscription_id(subscription_id)
             .build();
         let event = change.event;

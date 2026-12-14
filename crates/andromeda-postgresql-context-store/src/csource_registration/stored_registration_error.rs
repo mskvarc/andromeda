@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_lexicon::{
     scope::path::ScopePathError,
     tenant::InvalidTenantName,
 };
-use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
+use andromeda_ngsi_ld_number::{JsonNumberError, json_value::json_error_text::JsonErrorText};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelectorError;
 use andromeda_postgresql_encoding::ewkb::EwkbError;
 use andromeda_postgresql_stored_values::registry::UnknownCompactCode;
@@ -100,12 +100,14 @@ pub enum StoredRegistrationError {
     /// The `management_cache_duration` column is not an ISO 8601 duration.
     #[error("a stored registration management cacheDuration does not parse: {0}")]
     ManagementCacheDuration(#[source] Iso8601DurationError),
-    /// The `management_cooldown` column is not a positive millisecond count.
-    #[error("a stored registration management cooldown is not a positive millisecond count: {0}")]
-    ManagementCooldown(#[source] PositiveMillisecondsError),
-    /// The `management_timeout` column is not a positive millisecond count.
-    #[error("a stored registration management timeout is not a positive millisecond count: {0}")]
-    ManagementTimeout(#[source] PositiveMillisecondsError),
+    /// The `management_cooldown_milliseconds` column is not a positive number
+    /// of milliseconds.
+    #[error("a stored registration management cooldown is not a positive number of milliseconds: {0}")]
+    ManagementCooldown(#[source] StoredMillisecondsError),
+    /// The `management_timeout_milliseconds` column is not a positive number
+    /// of milliseconds.
+    #[error("a stored registration management timeout is not a positive number of milliseconds: {0}")]
+    ManagementTimeout(#[source] StoredMillisecondsError),
     /// The `context_source_info_*` columns are not two arrays of one length,
     /// or one is present without the other.
     #[error("a stored registration contextSourceInfo does not pair each key with one value")]
@@ -121,6 +123,17 @@ pub enum StoredRegistrationError {
     /// The `status` column holds a code the status registry never assigned.
     #[error("a stored registration status is not a known code: {0}")]
     Status(#[source] UnknownCompactCode),
+}
+
+/// Why a stored decimal is not a period in milliseconds (Table 5.2.34-1).
+#[derive(Debug, Error)]
+pub enum StoredMillisecondsError {
+    /// The decimal lies past the range of a JSON number the broker holds.
+    #[error(transparent)]
+    Range(#[from] JsonNumberError),
+    /// The number is zero or negative.
+    #[error(transparent)]
+    NotPositive(#[from] PositiveMillisecondsError),
 }
 
 /// Why a pair of stored interval columns is not a clause 5.2.11 interval.

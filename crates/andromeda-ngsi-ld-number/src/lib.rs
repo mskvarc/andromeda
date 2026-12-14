@@ -8,7 +8,7 @@
 //! it with the number range in one pass.
 
 use crate::{number_token::NumberToken, spelled_number::SpelledNumber};
-use bigdecimal::{BigDecimal, ParseBigDecimalError, RoundingMode, Zero, num_bigint::BigInt};
+use bigdecimal::{BigDecimal, ParseBigDecimalError, RoundingMode, ToPrimitive, Zero, num_bigint::BigInt};
 use serde::{Serialize, Serializer};
 use std::{
     num::{NonZeroU8, NonZeroU64},
@@ -129,7 +129,30 @@ impl JsonNumber {
     pub fn nearest_f64(&self) -> Option<f64> {
         self.to_string().parse::<f64>().ok().filter(|value| value.is_finite())
     }
+
+    /// The least whole number at or above this number times ten to the power
+    /// `power_of_ten`; `None` when that whole number is negative or above
+    /// `u128::MAX`.
+    ///
+    /// A number with more integral digits than `u128::MAX` once scaled is
+    /// refused from its digit count, before any digit is moved.
+    #[must_use]
+    pub fn scaled_ceiling(&self, power_of_ten: u8) -> Option<u128> {
+        let power_of_ten = i64::from(power_of_ten);
+        let digits = i64::try_from(self.0.digits()).unwrap_or(i64::MAX);
+        let integral_digits = digits.saturating_sub(self.0.fractional_digit_count()).saturating_add(power_of_ten);
+        if integral_digits > U128_DIGITS {
+            return None;
+        }
+        let (mantissa, scale) = self.0.as_bigint_and_scale();
+        BigDecimal::new(mantissa.into_owned(), scale.saturating_sub(power_of_ten))
+            .with_scale_round(0, RoundingMode::Ceiling)
+            .to_u128()
+    }
 }
+
+/// The decimal digits of `u128::MAX`.
+const U128_DIGITS: i64 = 39;
 
 // Hand-written: the written spelling is handed over verbatim as a JSON
 // number, which no derive expresses.
@@ -417,6 +440,27 @@ mod tests {
         }
         assert!(matches!(JsonNumber::try_from(f64::NAN), Err(JsonNumberError::NotFinite { .. })));
         assert!(matches!(JsonNumber::try_from(f64::INFINITY), Err(JsonNumberError::NotFinite { .. })));
+    }
+
+    /// A fraction left once the number is scaled rounds up, whatever its
+    /// length, and a scaled number past `u128` or a ceiling below zero has no
+    /// result.
+    #[test]
+    fn the_scaled_ceiling_rounds_a_fraction_up_and_stays_inside_u128() {
+        let ceiling = |text: &str, power: u8| JsonNumber::from_str(text).expect("a number").scaled_ceiling(power);
+        pretty_assertions::assert_eq!(ceiling("1.5", 6), Some(1_500_000));
+        pretty_assertions::assert_eq!(ceiling("1e3", 6), Some(1_000_000_000));
+        pretty_assertions::assert_eq!(ceiling("0.001", 6), Some(1_000));
+        pretty_assertions::assert_eq!(ceiling("1000.0000001", 6), Some(1_000_000_001));
+        pretty_assertions::assert_eq!(ceiling("1e-16383", 6), Some(1));
+        pretty_assertions::assert_eq!(ceiling("0", 6), Some(0));
+        pretty_assertions::assert_eq!(ceiling("-0.5", 0), Some(0));
+        pretty_assertions::assert_eq!(ceiling("-1.5", 0), None);
+        pretty_assertions::assert_eq!(ceiling("340282366920938463463374607431768211455", 0), Some(u128::MAX));
+        pretty_assertions::assert_eq!(ceiling("340282366920938463463374607431768211454.5", 0), Some(u128::MAX));
+        pretty_assertions::assert_eq!(ceiling("340282366920938463463374607431768211455.5", 0), None);
+        pretty_assertions::assert_eq!(ceiling("1e33", 6), None);
+        pretty_assertions::assert_eq!(ceiling("1e131071", 6), None);
     }
 
     #[test]

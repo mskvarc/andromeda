@@ -22,9 +22,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 /// `None` only when the endpoint names no cooldown, in which case no prior
 /// failure holds a notification back.
 #[must_use]
-pub fn ceiling_for_cooldown(now: DateTime<Utc>, cooldown: Option<PositiveMilliseconds>) -> Option<DateTime<Utc>> {
+pub fn ceiling_for_cooldown(now: DateTime<Utc>, cooldown: Option<&PositiveMilliseconds>) -> Option<DateTime<Utc>> {
     let cooldown = cooldown?;
-    Some(window_ceiling(now, TimeDelta::try_milliseconds(i64::from(cooldown))))
+    Some(window_ceiling(now, TimeDelta::from_std(cooldown.as_duration()).ok()))
 }
 
 #[cfg(test)]
@@ -34,8 +34,8 @@ mod tests {
     use chrono::{DateTime, Duration, TimeZone, Utc};
     use pretty_assertions::assert_eq;
 
-    fn milliseconds(value: i64) -> PositiveMilliseconds {
-        PositiveMilliseconds::try_from(value).expect("a positive millisecond count")
+    fn milliseconds(text: &str) -> PositiveMilliseconds {
+        sonic_rs::from_str(text).expect("a positive millisecond count")
     }
 
     #[test]
@@ -48,7 +48,24 @@ mod tests {
     #[test]
     fn the_ceiling_is_the_cooldown_subtracted_from_the_current_instant() -> Result<(), &'static str> {
         let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
-        assert_eq!(ceiling_for_cooldown(now, Some(milliseconds(1_500))), Some(now - Duration::milliseconds(1_500)));
+        assert_eq!(
+            ceiling_for_cooldown(now, Some(&milliseconds("1500"))),
+            Some(now - Duration::milliseconds(1_500))
+        );
+        Ok(())
+    }
+
+    /// A fractional cooldown holds back for its length rounded up to the next
+    /// nanosecond, so it never admits a notification early.
+    #[test]
+    fn a_fractional_cooldown_is_rounded_up_to_the_next_nanosecond() -> Result<(), &'static str> {
+        let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
+        assert_eq!(ceiling_for_cooldown(now, Some(&milliseconds("1.5"))), Some(now - Duration::microseconds(1_500)));
+        assert_eq!(
+            ceiling_for_cooldown(now, Some(&milliseconds("0.0000001"))),
+            Some(now - Duration::nanoseconds(1))
+        );
+        assert_eq!(ceiling_for_cooldown(now, Some(&milliseconds("1e3"))), Some(now - Duration::seconds(1)));
         Ok(())
     }
 
@@ -57,7 +74,10 @@ mod tests {
     #[test]
     fn a_cooldown_beyond_the_calendar_suppresses_after_any_failure() -> Result<(), &'static str> {
         let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
-        assert_eq!(ceiling_for_cooldown(now, Some(milliseconds(i64::MAX))), Some(DateTime::<Utc>::MIN_UTC));
+        assert_eq!(
+            ceiling_for_cooldown(now, Some(&milliseconds("9223372036854775807"))),
+            Some(DateTime::<Utc>::MIN_UTC)
+        );
         Ok(())
     }
 
@@ -66,7 +86,7 @@ mod tests {
     #[test]
     fn a_failure_inside_the_window_is_after_the_ceiling_and_one_outside_it_is_not() -> Result<(), &'static str> {
         let now = Utc.timestamp_opt(1_000, 0).single().ok_or("the fixture timestamp must be valid")?;
-        let ceiling = ceiling_for_cooldown(now, Some(milliseconds(2_000))).ok_or("a cooldown yields a ceiling")?;
+        let ceiling = ceiling_for_cooldown(now, Some(&milliseconds("2000"))).ok_or("a cooldown yields a ceiling")?;
         assert!(now - Duration::milliseconds(500) > ceiling, "a recent failure still suppresses");
         assert!(now - Duration::milliseconds(5_000) <= ceiling, "an elapsed window stops suppressing");
         Ok(())

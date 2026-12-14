@@ -11,7 +11,7 @@ use std::time::Duration;
 /// override runs one way: `system` is the broker's own bound, so a subscriber
 /// may shorten the wait but never lengthen it. Without that ceiling any
 /// subscription could hold a delivery worker for the whole range
-/// [`PositiveMilliseconds`] admits, which reaches millions of years.
+/// [`PositiveMilliseconds`] admits, which reaches past the longest duration.
 ///
 /// An endpoint that named no timeout runs under the system bound alone.
 ///
@@ -19,7 +19,7 @@ use std::time::Duration;
 /// response", which is the condition the row attaches to the member: the HTTP
 /// POST, and an MQTT publish at a quality of service the broker acknowledges.
 #[must_use]
-pub fn delivery_deadline(endpoint_timeout: Option<PositiveMilliseconds>, system: Duration) -> Duration {
+pub fn delivery_deadline(endpoint_timeout: Option<&PositiveMilliseconds>, system: Duration) -> Duration {
     match endpoint_timeout {
         Some(timeout) => timeout.as_duration().min(system),
         None => system,
@@ -32,8 +32,8 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::positive_milliseconds::PositiveMilliseconds;
     use std::time::Duration;
 
-    fn milliseconds(value: i64) -> PositiveMilliseconds {
-        PositiveMilliseconds::try_from(value).expect("a positive millisecond count")
+    fn milliseconds(text: &str) -> PositiveMilliseconds {
+        sonic_rs::from_str(text).expect("a positive millisecond count")
     }
 
     /// Table 5.2.15-1: the endpoint's own `timeout` bounds the attempt, and the
@@ -41,8 +41,18 @@ mod tests {
     #[test]
     fn an_endpoint_timeout_shortens_the_system_bound() {
         let system = Duration::from_secs(10);
-        pretty_assertions::assert_eq!(delivery_deadline(Some(milliseconds(250)), system), Duration::from_millis(250));
+        pretty_assertions::assert_eq!(delivery_deadline(Some(&milliseconds("250")), system), Duration::from_millis(250));
         pretty_assertions::assert_eq!(delivery_deadline(None, system), system);
+    }
+
+    /// A fractional `timeout` limits the attempt to its length rounded up to the
+    /// next nanosecond, so the attempt is never cut short of it.
+    #[test]
+    fn a_fractional_endpoint_timeout_is_rounded_up_to_the_next_nanosecond() {
+        let system = Duration::from_secs(10);
+        pretty_assertions::assert_eq!(delivery_deadline(Some(&milliseconds("1.5")), system), Duration::from_micros(1_500));
+        pretty_assertions::assert_eq!(delivery_deadline(Some(&milliseconds("250.0000001")), system), Duration::from_nanos(250_000_001));
+        pretty_assertions::assert_eq!(delivery_deadline(Some(&milliseconds("1e3")), system), Duration::from_secs(1));
     }
 
     /// Table 5.2.15-1: "the NGSI-LD system can override this value", meaning the
@@ -51,14 +61,14 @@ mod tests {
     #[test]
     fn an_endpoint_timeout_cannot_lengthen_the_system_bound() {
         let system = Duration::from_secs(10);
-        pretty_assertions::assert_eq!(delivery_deadline(Some(milliseconds(60_000)), system), system);
+        pretty_assertions::assert_eq!(delivery_deadline(Some(&milliseconds("60000")), system), system);
     }
 
-    /// The widest value the member admits is millions of years, which is
-    /// exactly the hold on a delivery worker the ceiling exists to prevent.
+    /// The member admits periods past the longest duration, which is exactly
+    /// the hold on a delivery worker the ceiling exists to prevent.
     #[test]
     fn the_widest_endpoint_timeout_is_still_held_to_the_system_bound() {
         let system = Duration::from_secs(10);
-        pretty_assertions::assert_eq!(delivery_deadline(Some(milliseconds(i64::MAX)), system), system);
+        pretty_assertions::assert_eq!(delivery_deadline(Some(&milliseconds("1e30")), system), system);
     }
 }
