@@ -68,7 +68,6 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_seaquery::{
     external_arguments::{ExternalArguments, ExternallyBound},
-    generic_plan_stretch::GenericPlanStretch,
     statement::Statement,
     unnest::UnnestAliased,
 };
@@ -177,6 +176,10 @@ struct Step {
     need: Option<TemporalIntentReach>,
     /// What of the entries it reads.
     reads: EntryReads,
+    /// What the source must not hold for it to run, because another statement
+    /// writes what it writes when the source holds that; `None` when nothing
+    /// stops it.
+    unless: Option<TemporalIntentReach>,
     /// The statement it runs.
     build: StepBuilder,
 }
@@ -185,7 +188,24 @@ impl Step {
     /// `build` in `role`, reading `reads` of the entries and changing
     /// something only where the source meets `need`.
     const fn of(role: StepRole, need: Option<TemporalIntentReach>, reads: EntryReads, build: StepBuilder) -> Step {
-        Step { role, need, reads, build }
+        Step {
+            role,
+            need,
+            reads,
+            unless: None,
+            build,
+        }
+    }
+
+    /// The same step, skipped for a source that meets `reach`.
+    const fn unless(mut self, reach: TemporalIntentReach) -> Step {
+        self.unless = Some(reach);
+        self
+    }
+
+    /// Whether the step runs for `source`.
+    fn runs_for(&self, source: &IntentSource<'_>) -> bool {
+        self.need.is_none_or(|need| source.may_meet(need)) && self.unless.is_none_or(|reach| !source.may_meet(reach))
     }
 }
 
@@ -202,6 +222,10 @@ impl Step {
 /// one refuses the whole application: clause 4.5.1 makes at least one type
 /// part of an Entity, and nothing may invent one.
 ///
+/// Every step reads the intents through `UNNEST` of one bound array, so the
+/// caller begins its transaction planned as `StatementPlanning::GenericSerial`
+/// sets out, and each step is planned once per connection.
+///
 /// # Errors
 ///
 /// Returns [`TemporalStoreError::NotFound`] naming the Entity of the first such
@@ -211,18 +235,15 @@ impl Step {
 /// one fails.
 pub async fn apply_intents_in_tx(connection: &mut PgConnection, source: &IntentSource<'_>, target: &ContextTarget) -> Result<(), TemporalStoreError> {
     let schema = schema_iden(target);
-    // Every step reads the intents through `UNNEST` of one bound array.
-    let stretch = GenericPlanStretch::begin(&mut *connection).await?;
     let mut created = Vec::new();
     for step in ApplicationPlan::of(source).steps() {
-        if step.need.is_none_or(|need| source.may_meet(need))
+        if step.runs_for(source)
             && let Some(evolutions) = run(connection, source, schema.as_ref(), &created, step).await?
         {
             count_gained_types(connection, schema.as_ref(), &evolutions.gained).await?;
             created = evolutions.created;
         }
     }
-    stretch.end(connection).await?;
     Ok(())
 }
 
@@ -242,7 +263,9 @@ async fn count_gained_types(connection: &mut PgConnection, schema: Option<&DynId
 
 /// Record the attribute history of `source` alone in the relations of
 /// `schema`, whose evolutions and streams the caller has written, so the
-/// application creates none.
+/// application creates none. The relations of `schema` are the transaction's
+/// temporary copies, which every transaction plans anew, so the statement
+/// runs under the planning the transaction already has.
 ///
 /// # Errors
 ///
@@ -255,9 +278,7 @@ pub(crate) async fn record_history_in_tx(connection: &mut PgConnection, source: 
         EntryReads::Everything,
         |source, schema| history_statement(source, schema).map(StepStatement::from),
     );
-    let stretch = GenericPlanStretch::begin(&mut *connection).await?;
     run(connection, source, Some(schema), &[], step).await?;
-    stretch.end(connection).await?;
     Ok(())
 }
 

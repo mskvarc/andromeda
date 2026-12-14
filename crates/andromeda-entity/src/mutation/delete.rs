@@ -94,9 +94,16 @@ impl EntityService {
     /// One attempt at the deletion: outline the entity, decide whether its
     /// removed state is needed, and delete it unless it changed since, stamped
     /// at the instant `instant` gives once the entity is read.
+    ///
+    /// The store's watcher probe depends on nothing the outline reads, so the
+    /// two reads are sent together and cost the deletion one round trip.
     async fn delete_attempt(&self, target: &ContextTarget, entity: WriteTarget<'_>, instant: AttemptInstant) -> Result<AfterAttempt, EntityError> {
         let id = entity.id;
-        let Some(outline) = self.deletion_outline.deletion_outline(target, id).await? else {
+        let (outline, stored_watchers) = futures::join!(
+            self.deletion_outline.deletion_outline(target, id),
+            self.deletion_outline.deletion_watchers(target)
+        );
+        let Some(outline) = outline? else {
             return Ok(AfterAttempt::Vanished);
         };
         // Clause 5.6.6.4: an entity outside the request's type selector is not
@@ -113,16 +120,16 @@ impl EntityService {
             id,
             types: &outline.types,
         };
-        match self.deletion_watchers(deleted, &change).await {
+        match self.deletion_watchers(stored_watchers, deleted, &change) {
             DeletionWatchers::Possible => self.delete_removed_state(target, entity, instant).await,
             DeletionWatchers::None => self.delete_outline(target, id, outline, change, instant).await,
         }
     }
 
     /// Whether a subscription may be owed the deletion `change` describes,
-    /// asked of the shared store and of this process's cache.
-    async fn deletion_watchers(&self, deleted: ChangedEntity<'_>, change: &EntityChange) -> DeletionWatchers {
-        match self.deletion_outline.deletion_watchers(deleted.target).await {
+    /// from the shared store's answer `stored` and this process's cache.
+    fn deletion_watchers(&self, stored: Result<DeletionWatchers, EntityError>, deleted: ChangedEntity<'_>, change: &EntityChange) -> DeletionWatchers {
+        match stored {
             Ok(DeletionWatchers::None) => self.notifier.cached_deletion_watchers(deleted, change),
             Ok(DeletionWatchers::Possible) => DeletionWatchers::Possible,
             Err(error) => {

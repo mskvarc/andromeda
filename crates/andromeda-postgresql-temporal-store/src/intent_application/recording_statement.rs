@@ -13,6 +13,7 @@
 use crate::{
     horizon_raise::{horizon_raise_statement, project_horizon},
     intent_application::{
+        history_statements::with_scope_history,
         intent_source::StagedSource,
         recorded_entries::{LatestInstant, recorded_rows},
         stream_growth::stream_growth_statement,
@@ -147,7 +148,8 @@ pub(crate) fn history_insert(schema: Option<&DynIden>, mut rows: SelectStatement
 
 /// Record every attribute entry of the source whose evolution and stream the
 /// statements before it wrote, in one statement over one materialized
-/// relation of the history rows they become ([`recorded_rows`]).
+/// relation of the history rows they become ([`recorded_rows`]), with the
+/// Scope rows of the source ([`with_scope_history`]).
 ///
 /// # Errors
 ///
@@ -162,6 +164,7 @@ pub(crate) fn recording_statement(source: &StagedSource<'_>, schema: Option<&Dyn
             .to_owned(),
     );
     with_recording_writes(&mut with, Recorded, schema)?;
+    with_scope_history(&mut with, source, schema)?;
     Ok(with.query(history_insert(schema, rows_of(Recorded))?))
 }
 

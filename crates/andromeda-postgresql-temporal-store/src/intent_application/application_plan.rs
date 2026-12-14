@@ -5,8 +5,8 @@
 //! attribute entries, and that holds no untyped observation, no attribute
 //! entry of an intent stating no type and no client-supplied `instanceId`,
 //! needs none of the statements between the evolutions and the history. One
-//! statement writes its evolutions, its missing streams and its attribute
-//! history, and its Scope rows follow.
+//! statement writes its evolutions, its missing streams, its attribute history
+//! and its Scope rows.
 //!
 //! Every other source runs the sequence. A source proposing evolutions has
 //! the upsert's conflict action rewrite their identity rows, and PostgreSQL
@@ -28,8 +28,8 @@ use andromeda_postgresql_stored_values::temporal_intent_reach::TemporalIntentRea
 /// How an application runs its statements.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ApplicationPlan {
-    /// The evolutions, the missing streams and the attribute history in one
-    /// statement, then the Scope rows.
+    /// The evolutions, the missing streams, the attribute history and the
+    /// Scope rows in one statement.
     Fused,
     /// One statement for each step.
     Sequenced,
@@ -56,15 +56,12 @@ impl ApplicationPlan {
     /// The statements the plan runs, in order.
     pub(crate) fn steps(self) -> Vec<Step> {
         match self {
-            ApplicationPlan::Fused => vec![
-                Step::of(
-                    StepRole::Evolve,
-                    Some(TemporalIntentReach::TypedIntent),
-                    EntryReads::Everything,
-                    |source, schema| fused_statement(source, schema).map(StepStatement::from),
-                ),
-                scope_step(),
-            ],
+            ApplicationPlan::Fused => vec![Step::of(
+                StepRole::Evolve,
+                Some(TemporalIntentReach::TypedIntent),
+                EntryReads::Everything,
+                |source, schema| fused_statement(source, schema).map(StepStatement::from),
+            )],
             ApplicationPlan::Sequenced => sequenced_steps(),
         }
     }
@@ -76,7 +73,8 @@ impl ApplicationPlan {
 /// observation after the evolutions the source itself creates, the streams of
 /// the intents stating no type after that refusal, the instance replacements
 /// before the claims and rows that take their place, then the recording of
-/// the attribute entries and the Scope rows. Every statement reading
+/// the attribute entries with the Scope rows, which a statement of their own
+/// records only for a source recording no attribute entry. Every statement reading
 /// attribute entries after the evolutions are written reads the keys of the
 /// ones the application created, which decide the ends of an instance it
 /// records.
@@ -110,16 +108,12 @@ fn sequenced_steps() -> Vec<Step> {
         Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
             recording_statement(source, schema).map(StepStatement::from)
         }),
-        scope_step(),
+        Step::of(
+            StepRole::Write,
+            Some(TemporalIntentReach::ScopeEntry),
+            EntryReads::Everything,
+            |source, schema| scope_history_statement(source, schema).map(StepStatement::from),
+        )
+        .unless(TemporalIntentReach::AttributeEntry),
     ]
-}
-
-/// The Scope rows of the source, after every other statement.
-fn scope_step() -> Step {
-    Step::of(
-        StepRole::Write,
-        Some(TemporalIntentReach::ScopeEntry),
-        EntryReads::Everything,
-        |source, schema| scope_history_statement(source, schema).map(StepStatement::from),
-    )
 }

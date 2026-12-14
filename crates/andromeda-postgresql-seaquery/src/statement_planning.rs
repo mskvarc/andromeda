@@ -42,8 +42,13 @@ pub enum StatementPlanning {
     /// whatever values are bound, so a plan made with them would cost its
     /// planning on every execution and buy nothing, and which a worker would
     /// only slow. That is a `UNION ALL` of gated branches, a walk of the
-    /// identifiers an in-memory index named, or a lookup of the few rows an
-    /// index finds.
+    /// identifiers an in-memory index named, a lookup of the few rows an
+    /// index finds, or a statement of a write reaching its rows by key or
+    /// through `UNNEST` of bound arrays. A custom plan costs `UNNEST` from the
+    /// array it is given, one element mostly, and a generic plan as ten
+    /// elements, so under `auto` the generic plan never looks as cheap as the
+    /// custom plans before it and the write is planned again on every
+    /// execution.
     GenericSerial,
     /// Any plan the plan cache chooses serves it, run without parallel
     /// workers: a merge of streams each read in order up to a bound. The
@@ -135,6 +140,16 @@ mod tests {
         assert_eq!(
             StatementPlanning::GenericSerial.transaction_at(Isolation::RepeatableRead).rendered(),
             "BEGIN ISOLATION LEVEL REPEATABLE READ; SET LOCAL plan_cache_mode = 'force_generic_plan'; SET LOCAL max_parallel_workers_per_gather = '0'"
+        );
+    }
+
+    /// The settings travel in the message that begins the write, so they cost
+    /// the write no exchange of their own.
+    #[test]
+    fn a_write_begins_planned_generically_in_its_begin_command() {
+        assert_eq!(
+            StatementPlanning::GenericSerial.transaction_at(Isolation::ReadCommitted).rendered(),
+            "BEGIN; SET LOCAL plan_cache_mode = 'force_generic_plan'; SET LOCAL max_parallel_workers_per_gather = '0'"
         );
     }
 
