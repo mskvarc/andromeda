@@ -15,6 +15,7 @@ mod canonical_writer;
 mod captured_text;
 pub mod configured_extras;
 pub mod equality;
+pub mod held_scalars;
 pub mod json_text;
 #[cfg(any(test, feature = "test-support"))]
 pub mod literal_fixture;

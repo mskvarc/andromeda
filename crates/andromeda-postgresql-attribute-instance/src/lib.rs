@@ -14,6 +14,8 @@
 
 /// Assembling one stored instance and its sub-attribute tree.
 pub mod assemble;
+/// The equality keys of the values one sub-attribute element holds.
+mod element_keys;
 /// Flattening one instance and its sub-attribute tree.
 pub mod flatten;
 /// The dictionary keys stored instances hold names as.
@@ -23,8 +25,6 @@ pub mod name_keys;
 pub mod name_resolution;
 /// A stored value split into the one place its value kind is held in.
 pub mod placed_value;
-/// The scalar members of a stored array value.
-pub mod stored_array_members;
 /// The family value an instance's stored columns hold.
 mod stored_family;
 /// A JSON piece held as its codec wrote it.

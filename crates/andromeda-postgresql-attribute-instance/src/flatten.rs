@@ -15,6 +15,10 @@
 //! as the Boolean. A string declared as none of them is a String, held as
 //! written. The instance must be one a write commits (its
 //! values in their committed spelling), since storage keeps nothing else.
+//!
+//! Each element is handed back beside the structured value its `value_object`
+//! was written from, so what is derived from the value, the equality keys of
+//! the tree, reads the typed value and never the text it was written as.
 
 use crate::{
     name_keys::NameKeys,
@@ -23,6 +27,7 @@ use crate::{
     stored_proof::StoredProof,
     stored_value::{LiteralAnnotation, StoredValue},
     sub_attribute::SubAttributeElement,
+    sub_attribute_keys::SubAttributeKeyError,
 };
 use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_entity::{
@@ -78,27 +83,60 @@ pub enum FlattenError {
     /// could not be written as JSON, which the model never produces.
     #[error("a stored JSON piece could not be written: {}", JsonErrorText::new(.0))]
     Json(#[from] sonic_rs::Error),
+    /// The equality keys of a sub-attribute tree cannot be computed.
+    #[error(transparent)]
+    SubAttributeKeys(#[from] SubAttributeKeyError),
 }
 
+/// One element a flattening wrote, beside what it was written from.
+#[derive(Clone, Copy, Debug)]
+pub struct WrittenElement<'a> {
+    /// The element.
+    pub element: &'a SubAttributeElement,
+    /// The structured value its `value_object` was written from; `None` when
+    /// its value sits in a typed column or field.
+    pub structured: Option<&'a StructuredValue>,
+    /// The `valueType` of the instance it was flattened from.
+    pub value_type: Option<&'a NgsiLdReference>,
+}
+
+/// A value as flattening stores it, beside the structured value its
+/// `value_object` was written from.
+type FlattenedValue = (StoredValue, Option<StructuredValue>);
+
 /// Append the instances of `attributes`, sub-attributes of the element at
-/// `parent`, and their descendants to `elements` in pre-order.
+/// `parent`, and their descendants to `elements` in pre-order, handing each to
+/// `written` beside what it was written from before it is appended.
 ///
 /// # Errors
 ///
-/// Returns [`FlattenError`] when a name has no key in `keys`, or when an
-/// instance is not one a write commits.
-pub fn push_elements(attributes: &Attributes, parent: i32, keys: &NameKeys, elements: &mut Vec<SubAttributeElement>) -> Result<(), FlattenError> {
+/// Returns [`FlattenError`] when a name has no key in `keys`, when an
+/// instance is not one a write commits, or when `written` refuses an element.
+pub fn push_elements(
+    attributes: &Attributes,
+    parent: i32,
+    keys: &NameKeys,
+    elements: &mut Vec<SubAttributeElement>,
+    written: &mut impl FnMut(WrittenElement<'_>) -> Result<(), FlattenError>,
+) -> Result<(), FlattenError> {
     for (name, instances) in attributes.iter() {
         for (dataset_id, instance) in instances.iter() {
-            elements.push(SubAttributeElement {
+            let (members, structured) = flattened_members(name, dataset_id, instance, keys)?;
+            let element = SubAttributeElement {
                 parent,
-                members: members(name, dataset_id, instance, keys)?,
+                members,
                 created_at: instance.created_at().map(SystemInstant::get),
                 modified_at: instance.modified_at().map(SystemInstant::get),
-            });
+            };
+            written(WrittenElement {
+                element: &element,
+                structured: structured.as_ref(),
+                value_type: instance.value().value_type(),
+            })?;
+            elements.push(element);
             // clone: the error outlives the borrowed attribute name it reports.
             let position = i32::try_from(elements.len()).map_err(|_| FlattenError::TooManyInstances(name.clone()))?;
-            push_elements(instance.sub_attributes(), position, keys, elements)?;
+            push_elements(instance.sub_attributes(), position, keys, elements, written)?;
         }
     }
     Ok(())
@@ -111,32 +149,46 @@ pub fn push_elements(attributes: &Attributes, parent: i32, keys: &NameKeys, elem
 /// Returns [`FlattenError`] when a name has no key in `keys`, or when the
 /// instance is not one a write commits.
 pub fn members(name: &AttributeName, dataset_id: Option<&Identifier>, instance: &Instance, keys: &NameKeys) -> Result<InstanceMembers, FlattenError> {
+    flattened_members(name, dataset_id, instance, keys).map(|(members, _)| members)
+}
+
+/// The members of one instance of `name`, beside the structured value its
+/// `value_object` is written from.
+fn flattened_members(
+    name: &AttributeName,
+    dataset_id: Option<&Identifier>,
+    instance: &Instance,
+    keys: &NameKeys,
+) -> Result<(InstanceMembers, Option<StructuredValue>), FlattenError> {
     let family = instance.value();
     // clone: the error outlives the borrowed type reference it reports.
     let type_key = |reference: &NgsiLdReference| keys.type_name(reference).ok_or_else(|| FlattenError::UnresolvedType(reference.clone()));
-    Ok(InstanceMembers {
+    let (value, structured) = stored_value(name, family, keys)?;
+    let members = InstanceMembers {
         // clone: the error outlives the borrowed attribute name it reports.
         attribute_name_key: keys.attribute(name).ok_or_else(|| FlattenError::UnresolvedAttribute(name.clone()))?,
         dataset_id: dataset_id.cloned(),
         attribute_kind: stored_attribute_kind(instance.family()),
-        value: stored_value(name, family, keys)?,
+        value,
         value_type_key: family.value_type().map(type_key).transpose()?,
         object_type_keys: family.object_types().iter().map(type_key).collect::<Result<_, _>>()?,
         unit_code: family.unit_code(),
         observed_at: instance.observed_at().map(NgsiLdDateTime::get),
         expires_at: instance.expires_at().map(NgsiLdDateTime::get),
-    })
+    };
+    Ok((members, structured))
 }
 
-/// The value of one instance of `name`, in the column its shape names.
-fn stored_value(name: &AttributeName, family: &FamilyValue, keys: &NameKeys) -> Result<StoredValue, FlattenError> {
+/// The value of one instance of `name`, in the column its shape names,
+/// beside the structured value `value_object` is written from.
+fn stored_value(name: &AttributeName, family: &FamilyValue, keys: &NameKeys) -> Result<FlattenedValue, FlattenError> {
     match family {
         FamilyValue::Property { values, value_type, .. } => match scalar_literal(values) {
-            Some(literal) => literal_value(name, literal, value_type.as_ref(), keys),
-            None => object(&StructuredValue::Values(values.iter().map(ExpandedValue::to_fragment).collect())),
+            Some(literal) => literal_value(name, literal, value_type.as_ref(), keys).map(column),
+            None => object(StructuredValue::Values(values.iter().map(ExpandedValue::to_fragment).collect())),
         },
-        FamilyValue::Proof(proof) => sealed(proof, keys),
-        FamilyValue::GeoProperty { geometry, .. } => Ok(match geometry {
+        FamilyValue::Proof(proof) => sealed(proof, keys).map(column),
+        FamilyValue::GeoProperty { geometry, .. } => Ok(column(match geometry {
             GeoValue::Geometry(geometry) => StoredValue::Geometry {
                 form: geometry.form().clone(),
                 members: geometry.members().map(stored_json).transpose()?,
@@ -145,24 +197,24 @@ fn stored_value(name: &AttributeName, family: &FamilyValue, keys: &NameKeys) -> 
                 text: encoded.as_str().to_owned(),
                 annotation: LiteralAnnotation::Plain,
             },
-        }),
+        })),
         FamilyValue::Relationship { objects, .. } => match objects.as_slice() {
-            [object] => Ok(StoredValue::Uri(object.clone())),
-            _ => object(&StructuredValue::Objects(objects.clone())),
+            [object] => Ok(column(StoredValue::Uri(object.clone()))),
+            _ => object(StructuredValue::Objects(objects.clone())),
         },
-        FamilyValue::LanguageProperty { entries, .. } => object(&StructuredValue::LanguageMap(entries.to_fragment())),
+        FamilyValue::LanguageProperty { entries, .. } => object(StructuredValue::LanguageMap(entries.to_fragment())),
         FamilyValue::VocabProperty { vocab, .. } => match vocab.as_slice() {
-            [term] => Ok(StoredValue::String {
+            [term] => Ok(column(StoredValue::String {
                 text: term.as_str().to_owned(),
                 annotation: LiteralAnnotation::Plain,
-            }),
-            _ => object(&StructuredValue::Vocabs(vocab.clone())),
+            })),
+            _ => object(StructuredValue::Vocabs(vocab.clone())),
         },
         FamilyValue::JsonProperty { json, .. } => match json.as_slice() {
-            [literal] => object(&StructuredValue::Json(literal.clone())),
+            [literal] => object(StructuredValue::Json(literal.clone())),
             _ => Err(FlattenError::SeveralJsonLiterals(name.clone())),
         },
-        FamilyValue::ListProperty { items, .. } => object(&StructuredValue::List(items.iter().map(ExpandedValue::to_fragment).collect())),
+        FamilyValue::ListProperty { items, .. } => object(StructuredValue::List(items.iter().map(ExpandedValue::to_fragment).collect())),
         FamilyValue::ListRelationship { objects, .. } => objects
             .iter()
             .map(|object| match object {
@@ -171,7 +223,7 @@ fn stored_value(name: &AttributeName, family: &FamilyValue, keys: &NameKeys) -> 
                 ListObject::Bare(_) | ListObject::Literal(_) => Err(FlattenError::UncommittedValue(name.clone())),
             })
             .collect::<Result<Vec<_>, _>>()
-            .and_then(|targets| object(&StructuredValue::ObjectList(targets))),
+            .and_then(|targets| object(StructuredValue::ObjectList(targets))),
     }
 }
 
@@ -271,9 +323,14 @@ fn string_annotation(literal: &Literal, datatype: Option<EntityTypeNameKey>) -> 
     }
 }
 
-/// A structured value in `value_object`.
-fn object(value: &StructuredValue) -> Result<StoredValue, FlattenError> {
-    Ok(StoredValue::Object(StoredJson::new(value.to_stored_json()?)))
+/// A value in its typed column or field, written from no structured value.
+const fn column(value: StoredValue) -> FlattenedValue {
+    (value, None)
+}
+
+/// A structured value in `value_object`, beside the value it is written from.
+fn object(value: StructuredValue) -> Result<FlattenedValue, FlattenError> {
+    Ok((StoredValue::Object(StoredJson::new(value.to_stored_json()?)), Some(value)))
 }
 
 /// A piece in the JSON its codec writes.

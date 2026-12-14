@@ -4,16 +4,16 @@
 //!
 //! Everything that turns a row into a column happens on the way in here: the
 //! length split a String or a URI makes, the EWKB of a geometry in the column
-//! its row holds it in, the array literals of the `objectType` keys and of the
-//! sub-attribute equality keys, the `sub_attribute_tree` each row's elements
-//! travel in, and the placement columns a row's placement sets. The geometry
-//! a hoisted row keeps is not encoded at all.
+//! its row holds it in, the array literal of the `objectType` keys, the
+//! `sub_attribute_tree` each row's elements travel in beside the equality keys
+//! its flattening derived, and the placement columns a row's placement sets.
+//! The geometry a hoisted row keeps is not encoded at all.
 
 use crate::{
     current_attribute::{
         hoisted_grain::{HeldGeometry, HoistedGeometry, HoistedGrain},
         placement::{KeyedGrain, Placement, StagedOrdinal},
-        row::{CurrentAttributeRow, RowSystemTimes},
+        row::{CurrentAttributeRow, RowSystemTimes, WrittenTree},
         text_columns::TextColumns,
     },
     entity::staged_geometry::StagedGeometry,
@@ -28,7 +28,6 @@ use andromeda_postgresql_attribute_instance::{
     stored_number::StoredNumber,
     stored_value::StoredValue,
     sub_attribute::{SubAttributeRecord, SubAttributeTree},
-    sub_attribute_keys::{SubAttributeKeyError, sub_attribute_keys},
 };
 use andromeda_postgresql_encoding::{
     array_literal::IntegerArrayLiteral,
@@ -57,9 +56,6 @@ pub enum StagedRowError {
     /// A geometry, of a row or of an element, has no EWKB encoding.
     #[error(transparent)]
     Geometry(#[from] EwkbError),
-    /// The equality keys of a row's sub-attribute tree cannot be computed.
-    #[error(transparent)]
-    SubAttributeKeys(#[from] SubAttributeKeyError),
     /// A row would hold a data-integrity seal, which is stored only as a
     /// sub-attribute (clause 4.5.2.2).
     #[error("a data-integrity seal is stored only as a sub-attribute")]
@@ -197,12 +193,11 @@ impl<'a> StagedRows<'a> {
     /// # Errors
     ///
     /// Returns [`StagedRowError`] when a geometry, of a row or of an element,
-    /// cannot be encoded as EWKB, or the equality keys of a sub-attribute tree
-    /// cannot be computed.
+    /// cannot be encoded as EWKB, or a row holds a data-integrity seal.
     pub fn push(
         &mut self,
         entity: &'a Identifier,
-        rows: Vec<CurrentAttributeRow<RowSystemTimes, Placement<KeyedGrain<'a>>>>,
+        rows: Vec<CurrentAttributeRow<RowSystemTimes, Placement<KeyedGrain<'a>>, WrittenTree>>,
         names: &NameKeys,
         hoisted: HoistedGeometry,
     ) -> Result<(), StagedRowError> {
@@ -212,7 +207,7 @@ impl<'a> StagedRows<'a> {
                 ordinal: placement,
                 members,
                 system_times: RowSystemTimes { created_at, modified_at },
-                sub_attributes,
+                sub_attributes: WrittenTree { elements, keys: sub_eq_keys },
             } = row;
             let InstanceMembers {
                 attribute_name_key,
@@ -229,11 +224,7 @@ impl<'a> StagedRows<'a> {
             let language = value.language().map(|language| language.as_str().to_owned());
             let kind = ValueKind::code(value.kind());
             let values = ValueColumns::of(value)?;
-            let sub_eq_keys = sub_attribute_keys(attribute_name_key, &sub_attributes, names)?;
-            let elements = sub_attributes
-                .into_iter()
-                .map(SubAttributeRecord::try_from)
-                .collect::<Result<Vec<_>, EwkbError>>()?;
+            let elements = elements.into_iter().map(SubAttributeRecord::try_from).collect::<Result<Vec<_>, EwkbError>>()?;
             self.entity_ids.push(entity.as_str());
             self.attribute_name_keys.push(attribute_name_key.get());
             self.dataset_keys.push(DatasetKey::of(dataset_id.as_ref()).as_str().to_owned());
@@ -384,8 +375,13 @@ mod tests {
         entity::staged_geometry::StagedGeometry,
     };
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
-    use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
-    use andromeda_postgresql_encoding::ewkb_binding::geometry_bytes;
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::system_instant::SystemInstant};
+    use andromeda_ngsi_ld_number::JsonNumber;
+    use andromeda_postgresql_encoding::{array_literal::IntegerArrayLiteral, ewkb_binding::geometry_bytes};
+    use andromeda_postgresql_stored_values::sub_attribute_key::{
+        key::{KeyedValue, SubAttributeKey, TextKind},
+        path_hash::PathHash,
+    };
     use chrono::{TimeZone, Utc};
     use sonic_rs::{Value, json};
 
@@ -483,6 +479,30 @@ mod tests {
             Some(r#"["urn:b","urn:a"]"#),
             "the objects of a multi-object Relationship stay in written order"
         );
+    }
+
+    /// The keys the flattening derives from a structured sub-attribute's
+    /// values stage beside its row's tree, one per scalar member.
+    #[test]
+    fn the_keys_of_a_structured_sub_attribute_reach_the_staged_row() {
+        let state = committed(&document(&json!({
+            ex("a"): [holding(1, &json!({ex("reading"): [property(&json!([{"@value": 1}, {"@value": "x"}]))]}))]
+        })));
+        let (keys, _) = dictionary(&state);
+        let id = entity_id();
+        let rows = staged(&id, &state);
+        let key = |name: &str| {
+            keys.attribute(&name.parse::<AttributeName>().expect("an attribute name"))
+                .expect("a dictionary key")
+        };
+        let path = PathHash::ROOT.child(key(ex("a"))).child(key(ex("reading")));
+        let one = "1".parse::<JsonNumber>().expect("a number");
+        let expected = format!(
+            "{{{},{}}}",
+            SubAttributeKey::of(path, KeyedValue::Number(one.decimal())).get(),
+            SubAttributeKey::of(path, KeyedValue::Text("x", TextKind::String)).get()
+        );
+        pretty_assertions::assert_eq!(rows.sub_eq_keys[0].as_ref().map(IntegerArrayLiteral::as_str), Some(expected.as_str()));
     }
 
     /// A String or a URI past its B-tree bound stages in its overflow column,

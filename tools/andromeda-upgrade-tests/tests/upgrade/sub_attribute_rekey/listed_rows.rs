@@ -12,19 +12,18 @@ use crate::fixtures::{
 };
 use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
 use andromeda_context_space::snapshot_branch::SnapshotBranch;
-use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, reference::NgsiLdReference};
 use andromeda_postgresql_attribute_instance::{
-    name_keys::NameKeys,
+    name_keys::KeyNames,
     sub_attribute::{SubAttributeElement, SubAttributeRecord},
-    sub_attribute_keys::sub_attribute_keys,
+    sub_attribute_keys::stored_tree_keys,
 };
-use andromeda_postgresql_context_store::current_attribute::sub_attribute_rekey::rekey_listed_sub_attributes;
+use andromeda_postgresql_context_store::current_attribute::sub_attribute_rekey::{TreeNames, rekey_listed_sub_attributes};
 use andromeda_postgresql_name_dictionary::{name_cache::NameCache, name_lookup::NameLookup};
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_postgresql_stored_values::{
     attribute_name_key::AttributeNameKey,
     entity_type_name_key::EntityTypeNameKey,
-    resolved_names::ResolvedNames,
     sub_attribute_key::{
         key::{KeyedValue, SubAttributeKey, TextKind},
         path_hash::PathHash,
@@ -81,26 +80,27 @@ async fn listed(pool: &PgPool) -> Result<Vec<(i64, i32, String)>, UpgradeTestErr
     Ok(select.to_query_as().fetch_all(pool).await?)
 }
 
-/// The names of the `valueType` keys `keys`, read from the dictionary as the
-/// broker reads them.
-async fn type_names(pool: &PgPool, keys: &[i32]) -> Result<NameKeys, UpgradeTestError> {
-    let dictionary = NameCache::<EntityTypeName>::new(pool, &NameCacheConfig::default());
-    let keys: Vec<EntityTypeNameKey> = keys.iter().copied().map(EntityTypeNameKey::from).collect();
-    let named = dictionary.names_of(&keys).await?;
-    Ok(NameKeys::new(
-        ResolvedNames::default(),
-        ResolvedNames::from_pairs(named.into_iter().map(|(key, name)| (name, key))),
+/// The names of the attribute keys `attributes` and of the `valueType` keys
+/// `types`, read from the dictionaries as the broker reads them.
+async fn tree_names(pool: &PgPool, attributes: &[i32], types: &[i32]) -> Result<KeyNames, UpgradeTestError> {
+    let attributes: Vec<AttributeNameKey> = attributes.iter().copied().map(AttributeNameKey::from).collect();
+    let types: Vec<EntityTypeNameKey> = types.iter().copied().map(EntityTypeNameKey::from).collect();
+    let attribute_names = NameCache::<AttributeName>::new(pool, &NameCacheConfig::default()).names_of(&attributes).await?;
+    let type_names = NameCache::<EntityTypeName>::new(pool, &NameCacheConfig::default()).names_of(&types).await?;
+    Ok(KeyNames::from_pairs(
+        attribute_names,
+        type_names.into_iter().map(|(key, name)| (key, NgsiLdReference::from(&name))),
     ))
 }
 
-/// The keys the row of `entity_key` stores, and the keys a write computes for
-/// the tree it holds under `names`, both as the array literal `sub_eq_keys`
-/// holds.
+/// The keys the row of `entity_key` stores, and the keys this build computes
+/// for the tree it holds, its keys named by `names`, both as the array literal
+/// `sub_eq_keys` holds.
 async fn stored_and_computed(
     pool: &PgPool,
     entity_key: i64,
     attribute_key: i32,
-    names: &NameKeys,
+    names: &KeyNames,
 ) -> Result<(Option<String>, Option<String>), UpgradeTestError> {
     let select = Query::select()
         .expr(Expr::col(name("sub_eq_keys")).cast_as(name("text")))
@@ -114,7 +114,7 @@ async fn stored_and_computed(
         .into_iter()
         .map(SubAttributeElement::try_from)
         .collect::<Result<Vec<_>, _>>()?;
-    let computed = sub_attribute_keys(AttributeNameKey::from(attribute_key), &elements, names)
+    let computed = stored_tree_keys(AttributeNameKey::from(attribute_key), &elements, names)
         .expect("the keys compute")
         .map(|keys| keys.as_str().to_owned());
     Ok((stored, computed))
@@ -175,15 +175,20 @@ async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_bran
     assert_eq!(stored_keys(database.pool(), declared).await?, vec![number(4), number(7)]);
     let branch = database.branch_pool(snapshot, SnapshotBranch::Published).await?;
     assert_eq!(listed(&branch).await?, vec![(captured, keys.temperature, String::new())]);
-    let names = type_names(database.pool(), &[integer]).await?;
+    let names = tree_names(database.pool(), &[reading], &[integer]).await?;
     let (stale, computed) = stored_and_computed(database.pool(), literal, keys.temperature, &names).await?;
     assert!(computed.is_some(), "a JSON literal holding 5 has the key of the number 5");
     assert_ne!(stale, computed, "the sealed release stored no key for the literal");
     let (stale, computed) = stored_and_computed(database.pool(), declared, keys.temperature, &names).await?;
     assert_ne!(stale, computed, "the sealed release keyed the literal \"4\" as the number 4");
 
+    let attribute_names = NameCache::<AttributeName>::new(database.pool(), &NameCacheConfig::default());
     let entity_type_names = NameCache::<EntityTypeName>::new(database.pool(), &NameCacheConfig::default());
-    assert_eq!(rekey_listed_sub_attributes(database.pool(), &entity_type_names).await?, 3);
+    let dictionaries = TreeNames {
+        attribute_names: &attribute_names,
+        entity_type_names: &entity_type_names,
+    };
+    assert_eq!(rekey_listed_sub_attributes(database.pool(), dictionaries).await?, 3);
 
     for (pool, entity_key) in [(database.pool(), literal), (database.pool(), declared), (&branch, captured)] {
         let (stored, computed) = stored_and_computed(pool, entity_key, keys.temperature, &names).await?;
@@ -198,7 +203,7 @@ async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_bran
     assert_eq!(stored, None, "the unlisted row keeps what the sealed release stored");
     assert!(computed.is_some());
     branch.close().await;
-    assert_eq!(rekey_listed_sub_attributes(database.pool(), &entity_type_names).await?, 0);
+    assert_eq!(rekey_listed_sub_attributes(database.pool(), dictionaries).await?, 0);
     database.drop_database().await?;
     Ok(())
 }

@@ -86,7 +86,7 @@ impl HistoryMembers {
         let members = metadata.members();
         let type_key = |reference: &NgsiLdReference| keys.type_name(reference).ok_or_else(|| HistoryMembersError::UnresolvedType(reference.clone())); // clone: the error outlives the borrowed type reference it names.
         let mut sub_attributes = Vec::new();
-        push_elements(&members.sub_attributes, 0, keys, &mut sub_attributes)?;
+        push_elements(&members.sub_attributes, 0, keys, &mut sub_attributes, &mut |_| Ok(()))?;
         Ok(HistoryMembers {
             value_type_key: members.value_type.as_ref().map(type_key).transpose()?,
             object_type_keys: members.object_types.iter().map(type_key).collect::<Result<_, _>>()?,

@@ -28,7 +28,7 @@
 use crate::current_attribute::{
     flatten::{flatten_instance, ordinal},
     placement::{KeyedGrain, Placement, RowOrdinal},
-    row::{CurrentAttributeRow, RowSystemTimes},
+    row::{CurrentAttributeRow, RowSystemTimes, WrittenTree},
 };
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, instance::Instance};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
@@ -139,14 +139,15 @@ impl<'a> RowEdit<'a> {
         Ok(edit)
     }
 
-    /// The rows of the instances written whole, each at its placement, the
-    /// kept row a new instance follows named by its keys.
+    /// The rows of the instances written whole, each at its placement and
+    /// its tree keyed, the kept row a new instance follows named by its keys.
     ///
     /// # Errors
     ///
-    /// Returns [`FlattenError`] when a name has no key in `keys`, or when an
-    /// instance is not one a write commits.
-    pub fn rows(&self, keys: &NameKeys) -> Result<Vec<CurrentAttributeRow<RowSystemTimes, Placement<KeyedGrain<'a>>>>, FlattenError> {
+    /// Returns [`FlattenError`] when a name has no key in `keys`, when an
+    /// instance is not one a write commits, or when the keys of its tree
+    /// cannot be computed.
+    pub fn rows(&self, keys: &NameKeys) -> Result<Vec<CurrentAttributeRow<RowSystemTimes, Placement<KeyedGrain<'a>>, WrittenTree>>, FlattenError> {
         self.written
             .iter()
             .map(|written| {
@@ -428,8 +429,8 @@ mod tests {
         let rows = edit.rows(&keys).expect("the written instances flatten");
         pretty_assertions::assert_eq!(rows.len(), 1);
         pretty_assertions::assert_eq!(edit.written[0].grain.name.as_str(), ex("temperature"));
-        pretty_assertions::assert_eq!(rows[0].sub_attributes.len(), 1, "the accuracy element travels with its row");
-        assert!(rows[0].sub_attributes[0].modified_at.is_some_and(|instant| instant == later().get()));
+        pretty_assertions::assert_eq!(rows[0].sub_attributes.elements.len(), 1, "the accuracy element travels with its row");
+        assert!(rows[0].sub_attributes.elements[0].modified_at.is_some_and(|instant| instant == later().get()));
     }
 
     /// Clause 4.8: an instance restated with the content it had keeps its

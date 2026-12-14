@@ -2,46 +2,58 @@
 //! its `current_attributes` row stores in `sub_eq_keys`.
 //!
 //! Each element is keyed at its own name path, the top-level attribute first,
-//! which it reaches through `parent`. An element holding one scalar has its
-//! value's key; one holding an array has the key of every scalar member
-//! ([`stored_array_members`]); one holding a JSON literal the key of the
-//! scalar it holds or of each scalar of the array it holds
-//! ([`stored_literal_members`]); one holding a geometry or another structured
-//! object has none, and so does a `JsonProperty`, whose value is one JSON
-//! literal that equals no scalar operand. An array member of a Property or a
-//! `ListProperty` is read under the element's `valueType`, which declares it
-//! (clause 4.5.2). A value declared as a time value is keyed under its kind, a
-//! String under its own. A declared number keys as the number it names and a
-//! declared Boolean as the Boolean, so an equality operand probes one key for
-//! either; a number beyond the decimals equals no operand and has none.
+//! which it reaches through `parent`. The keys come from the typed value
+//! alone: a write keys an element from the value it flattens, and a stored
+//! tree is decoded through the structured value codec first, so one
+//! derivation, over the codec's stored form of each family, decides what an
+//! element's members are.
+//!
+//! An element holding one scalar in its typed column has its value's key. A
+//! structured value keys what its family's stored form writes as a member:
+//!
+//! - a Property of several values and a `ListProperty` key each member that
+//!   is a scalar, a string under the element's `valueType`, which declares
+//!   every primitive member (clause 4.5.2), and under its own datatype; a JSON
+//!   literal member keys the scalar it is, which no datatype declares
+//!   (JSON-LD 1.1 expansion algorithm step 13.6); a node or a list keys
+//!   nothing;
+//! - a Property of one structured value keys nothing unless it is a JSON
+//!   literal, which keys the scalar it holds or each scalar of the array it
+//!   holds;
+//! - a Relationship, a `ListRelationship` and a `VocabProperty` key each
+//!   target or term, and a `LanguageProperty` each text, as a String;
+//! - a `JsonProperty`, whose value is one JSON literal that equals no scalar
+//!   operand, and a geometry key nothing.
+//!
+//! A value declared as a time value is keyed under its kind, a String under
+//! its own. A declared number keys as the number it names and a declared
+//! Boolean as the Boolean, so an equality operand probes one key for either; a
+//! number beyond the decimals equals no operand and has none.
 
 use crate::{
-    name_keys::NameKeys,
-    stored_array_members::{ArrayMember, StoredArrayMemberError, stored_array_members, stored_literal_members},
+    element_keys::ElementKeys,
+    flatten::WrittenElement,
+    name_keys::KeyNames,
+    stored_json::StoredJson,
     stored_members::InstanceMembers,
     stored_value::StoredValue,
     sub_attribute::SubAttributeElement,
 };
-use andromeda_ngsi_ld_lexicon::{reference::NgsiLdReference, time::value::TimeValue};
-use andromeda_ngsi_ld_number::declared_number::DeclaredNumber;
+use andromeda_json_literal::held_scalars::HeldScalarError;
+use andromeda_ngsi_ld_entity::codec::structured_value_codec::{StoredValueError, StructuredForm};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, datatype::recognised::DatatypeError, reference::NgsiLdReference};
 use andromeda_postgresql_encoding::array_literal::IntegerArrayLiteral;
 use andromeda_postgresql_stored_values::{
     attribute_kind::AttributeKind,
+    attribute_kind_code::attribute_type_of,
     attribute_name_key::AttributeNameKey,
-    entity_type_name_key::EntityTypeNameKey,
-    sub_attribute_key::{
-        key::{KeyedValue, SubAttributeKey, TextKind},
-        path_hash::PathHash,
-    },
+    sub_attribute_key::{key::SubAttributeKey, path_hash::PathHash},
 };
 use thiserror::Error;
 
 /// A sub-attribute tree whose keys cannot be computed.
 #[derive(Debug, Error)]
 pub enum SubAttributeKeyError {
-    /// An element's array value does not read back.
-    #[error(transparent)]
-    Member(#[from] StoredArrayMemberError),
     /// An element names a parent that does not precede it.
     #[error("sub-attribute element {position} names parent {parent}, which does not precede it")]
     Parent {
@@ -50,7 +62,22 @@ pub enum SubAttributeKeyError {
         /// The parent it names.
         parent: i32,
     },
-    /// An element's `valueType` key names no type the write resolved.
+    /// An element holds a structured value given without its stored form.
+    #[error("sub-attribute element {position} holds a structured value given without its stored form")]
+    Unformed {
+        /// The 1-based array position of the element.
+        position: usize,
+    },
+    /// A stored element's attribute name key names no attribute the read
+    /// resolved.
+    #[error("sub-attribute element {position} holds the attribute name key {key}, which names no resolved attribute")]
+    Attribute {
+        /// The 1-based array position of the element.
+        position: usize,
+        /// The key it holds.
+        key: i32,
+    },
+    /// A stored element's `valueType` key names no type the read resolved.
     #[error("sub-attribute element {position} holds the valueType key {key}, which names no resolved type")]
     ValueType {
         /// The 1-based array position of the element.
@@ -58,137 +85,234 @@ pub enum SubAttributeKeyError {
         /// The key it holds.
         key: i32,
     },
+    /// A stored structured value does not read as the value of its family.
+    #[error("the stored value of the sub-attribute '{attribute}' does not read back: {source}")]
+    Stored {
+        /// The sub-attribute.
+        attribute: AttributeName,
+        /// Why the stored value does not read.
+        source: Box<StoredValueError>,
+    },
+    /// A JSON literal's scalars do not read back.
+    #[error(transparent)]
+    Literal(#[from] HeldScalarError),
+    /// A member is no value of the datatype it is declared as.
+    #[error("a sub-attribute member is no value of its declared datatype: {0}")]
+    Declared(#[from] DatatypeError),
 }
 
-/// The equality keys of `elements`, the sub-attribute tree of an instance of
-/// `attribute`, as the array literal `sub_eq_keys` is staged in; `None` when
-/// no element holds a keyed value. `names` are the keys the write resolved,
-/// which name each element's `valueType`.
+/// The equality keys of one sub-attribute tree, taken element by element in
+/// pre-order.
+#[derive(Debug)]
+pub struct TreeKeys {
+    /// The name path of the top-level attribute.
+    root: PathHash,
+    /// The name path of each element taken, by array position.
+    paths: Vec<PathHash>,
+    /// The keys of the values taken.
+    keys: Vec<SubAttributeKey>,
+}
+
+impl TreeKeys {
+    /// No element taken yet of the tree of an instance of `attribute`.
+    #[must_use]
+    pub fn of(attribute: AttributeNameKey) -> TreeKeys {
+        TreeKeys {
+            root: PathHash::ROOT.child(attribute),
+            paths: Vec::new(),
+            keys: Vec::new(),
+        }
+    }
+
+    /// Take the next element of the tree a write flattens, keyed from the
+    /// value it was written from.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubAttributeKeyError`] when the element names a parent that
+    /// does not precede it, holds a structured value without the value it was
+    /// written from, or a member is no value of its declared datatype.
+    pub fn push_written(&mut self, written: WrittenElement<'_>) -> Result<(), SubAttributeKeyError> {
+        let position = self.paths.len() + 1;
+        let content = Content::of(
+            &written.element.members,
+            |_| written.structured.map(StructuredForm::from).ok_or(SubAttributeKeyError::Unformed { position }),
+            || Ok(written.value_type),
+        )?;
+        self.push(written.element, &content)
+    }
+
+    /// Take the next element of a stored tree, its structured value decoded
+    /// through the structured value codec, its keys named by `names`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubAttributeKeyError`] when the element names a parent that
+    /// does not precede it or a key `names` does not hold, its stored value
+    /// does not read as the value of its family, or a member is no value of its
+    /// declared datatype.
+    pub fn push_stored(&mut self, element: &SubAttributeElement, names: &KeyNames) -> Result<(), SubAttributeKeyError> {
+        let position = self.paths.len() + 1;
+        let members = &element.members;
+        let content = Content::of(
+            members,
+            |json| {
+                let key = members.attribute_name_key;
+                let attribute = names.attribute(key).ok_or(SubAttributeKeyError::Attribute { position, key: key.get() })?;
+                StructuredForm::from_stored(attribute_type_of(members.attribute_kind), attribute, json.get()).map_err(|source| {
+                    SubAttributeKeyError::Stored {
+                        attribute: attribute.clone(), // clone: the error outlives the borrowed name dictionary.
+                        source: Box::new(source),
+                    }
+                })
+            },
+            || {
+                members
+                    .value_type_key
+                    .map(|key| names.type_name(key).ok_or(SubAttributeKeyError::ValueType { position, key: key.get() }))
+                    .transpose()
+            },
+        )?;
+        self.push(element, &content)
+    }
+
+    /// Take `element`, which holds `content`.
+    fn push(&mut self, element: &SubAttributeElement, content: &Content<'_>) -> Result<(), SubAttributeKeyError> {
+        let position = self.paths.len() + 1;
+        let parent = match element.parent {
+            0 => Some(self.root),
+            parent => usize::try_from(parent)
+                .ok()
+                .and_then(|parent| parent.checked_sub(1))
+                .and_then(|parent_index| self.paths.get(parent_index).copied()),
+        }
+        .ok_or(SubAttributeKeyError::Parent {
+            position,
+            parent: element.parent,
+        })?;
+        let path = parent.child(element.members.attribute_name_key);
+        self.paths.push(path);
+        content.push_keys(&mut ElementKeys::at(path, &mut self.keys))
+    }
+
+    /// The keys taken, as the array literal `sub_eq_keys` is staged in;
+    /// `None` when no element holds a keyed value.
+    #[must_use]
+    pub fn into_literal(self) -> Option<IntegerArrayLiteral> {
+        (!self.keys.is_empty()).then(|| IntegerArrayLiteral::of(self.keys.into_iter().map(SubAttributeKey::get)))
+    }
+}
+
+/// The equality keys of `elements`, the stored sub-attribute tree of an
+/// instance of `attribute`, every structured value decoded through the
+/// structured value codec and every key named by `names`; `None` when no
+/// element holds a keyed value.
 ///
 /// # Errors
 ///
 /// Returns [`SubAttributeKeyError`] when an element names a parent that does
-/// not precede it or a `valueType` key `names` does not hold, or its array
-/// value does not read back.
-pub fn sub_attribute_keys(
+/// not precede it or a key `names` does not hold, its stored value does not
+/// read as the value of its family, or a member is no value of its declared
+/// datatype.
+pub fn stored_tree_keys(
     attribute: AttributeNameKey,
     elements: &[SubAttributeElement],
-    names: &NameKeys,
+    names: &KeyNames,
 ) -> Result<Option<IntegerArrayLiteral>, SubAttributeKeyError> {
-    let root = PathHash::ROOT.child(attribute);
-    let mut paths = Vec::with_capacity(elements.len());
-    let mut keys = Vec::new();
-    for (index, element) in elements.iter().enumerate() {
-        let parent = match element.parent {
-            0 => Some(root),
-            parent => usize::try_from(parent)
-                .ok()
-                .and_then(|position| position.checked_sub(1))
-                .and_then(|parent_index| paths.get(parent_index).copied()),
-        }
-        .ok_or(SubAttributeKeyError::Parent {
-            position: index + 1,
-            parent: element.parent,
-        })?;
-        let path = parent.child(element.members.attribute_name_key);
-        paths.push(path);
-        if matches!(element.members.attribute_kind, AttributeKind::JsonProperty) {
-            continue;
-        }
-        let value_type = member_declaration(&element.members)
-            .map(|key| {
-                names.type_reference(key).ok_or(SubAttributeKeyError::ValueType {
-                    position: index + 1,
-                    key: key.get(),
-                })
-            })
-            .transpose()?;
-        push_value_keys(path, &element.members.value, value_type, &mut keys)?;
+    let mut tree = TreeKeys::of(attribute);
+    for element in elements {
+        tree.push_stored(element, names)?;
     }
-    Ok((!keys.is_empty()).then(|| IntegerArrayLiteral::of(keys.into_iter().map(SubAttributeKey::get))))
+    Ok(tree.into_literal())
 }
 
-/// The `valueType` key that declares the array members `members` holds: the
-/// `valueType` of a Property or a `ListProperty` holding an array (clause
-/// 4.5.2), none for a scalar, which carries its declaration already, and none
-/// for any other family.
-const fn member_declaration(members: &InstanceMembers) -> Option<EntityTypeNameKey> {
-    let StoredValue::Object(_) = members.value else {
-        return None;
-    };
-    match members.attribute_kind {
-        AttributeKind::Property | AttributeKind::ListProperty => members.value_type_key,
-        AttributeKind::Relationship
-        | AttributeKind::GeoProperty
-        | AttributeKind::VocabProperty
-        | AttributeKind::LanguageProperty
-        | AttributeKind::JsonProperty
-        | AttributeKind::ListRelationship => None,
-    }
+/// What an element is keyed by. A value `value_object` holds is held only as
+/// its family's stored form, so no element is keyed by the text it is stored
+/// as.
+enum Content<'v> {
+    /// A `JsonProperty`, which keys nothing.
+    Unkeyed,
+    /// A value in its typed column or field, never `value_object`.
+    Column(&'v StoredValue),
+    /// A structured value in its family's stored form.
+    Structured {
+        /// The form.
+        form: StructuredForm<'v>,
+        /// The `valueType` declaring its members: the element's own on a
+        /// Property and a `ListProperty`, none on any other family (clause
+        /// 4.5.2).
+        declaration: Option<&'v NgsiLdReference>,
+    },
 }
 
-/// Push the keys `value`, beside the `valueType` `value_type`, has at `path`
-/// onto `keys`.
-fn push_value_keys(
-    path: PathHash,
-    value: &StoredValue,
-    value_type: Option<&NgsiLdReference>,
-    keys: &mut Vec<SubAttributeKey>,
-) -> Result<(), StoredArrayMemberError> {
-    let key = |value: KeyedValue<'_>| SubAttributeKey::of(path, value);
-    match value {
-        StoredValue::Number { number, .. }
-        | StoredValue::DeclaredNumber {
-            number: DeclaredNumber::Finite(number),
-            ..
-        } => keys.push(key(KeyedValue::Number(number.decimal()))),
-        StoredValue::String { text, .. } => keys.push(key(KeyedValue::Text(text, TextKind::String))),
-        StoredValue::Boolean { flag, .. } | StoredValue::DeclaredBoolean { flag, .. } => keys.push(key(KeyedValue::Boolean(*flag))),
-        StoredValue::DateTime { instant, .. } => keys.push(key(KeyedValue::Instant(*instant))),
-        StoredValue::Date { date, .. } => keys.push(key(KeyedValue::Text(&date.to_string(), TextKind::Date))),
-        StoredValue::Time { time, .. } => keys.push(key(KeyedValue::Text(&time.to_string(), TextKind::Time))),
-        StoredValue::Uri(uri) => keys.push(key(KeyedValue::Text(uri.as_str(), TextKind::Uri))),
-        StoredValue::Object(json) => {
-            for member in stored_array_members(json, value_type)?.into_iter().chain(stored_literal_members(json)?) {
-                match member {
-                    ArrayMember::Number(number) => keys.push(key(KeyedValue::Number(number.decimal()))),
-                    ArrayMember::Text(text) => keys.push(key(KeyedValue::Text(&text, TextKind::String))),
-                    ArrayMember::Boolean(flag) => keys.push(key(KeyedValue::Boolean(flag))),
-                    ArrayMember::Time(TimeValue::DateTime(instant)) => keys.push(key(KeyedValue::Instant(instant.get()))),
-                    ArrayMember::Time(TimeValue::Date(date)) => keys.push(key(KeyedValue::Text(&date.to_string(), TextKind::Date))),
-                    ArrayMember::Time(TimeValue::Time(time)) => keys.push(key(KeyedValue::Text(&time.to_string(), TextKind::Time))),
-                }
-            }
-        }
-        StoredValue::Geometry { .. }
-        | StoredValue::Proof(_)
-        | StoredValue::DeclaredNumber {
-            number: DeclaredNumber::NonFinite(_),
-            ..
-        } => {}
+impl<'v> Content<'v> {
+    /// What `members` is keyed by, its structured value read by `form` and
+    /// its `valueType` by `value_type`, each only where the keys need it.
+    fn of(
+        members: &'v InstanceMembers,
+        form: impl FnOnce(&'v StoredJson) -> Result<StructuredForm<'v>, SubAttributeKeyError>,
+        value_type: impl FnOnce() -> Result<Option<&'v NgsiLdReference>, SubAttributeKeyError>,
+    ) -> Result<Content<'v>, SubAttributeKeyError> {
+        let StoredValue::Object(json) = &members.value else {
+            return Ok(match members.attribute_kind {
+                AttributeKind::JsonProperty => Content::Unkeyed,
+                AttributeKind::Property
+                | AttributeKind::Relationship
+                | AttributeKind::GeoProperty
+                | AttributeKind::VocabProperty
+                | AttributeKind::LanguageProperty
+                | AttributeKind::ListProperty
+                | AttributeKind::ListRelationship => Content::Column(&members.value),
+            });
+        };
+        Ok(match members.attribute_kind {
+            AttributeKind::JsonProperty => Content::Unkeyed,
+            AttributeKind::Property | AttributeKind::ListProperty => Content::Structured {
+                form: form(json)?,
+                declaration: value_type()?,
+            },
+            AttributeKind::Relationship
+            | AttributeKind::GeoProperty
+            | AttributeKind::VocabProperty
+            | AttributeKind::LanguageProperty
+            | AttributeKind::ListRelationship => Content::Structured {
+                form: form(json)?,
+                declaration: None,
+            },
+        })
     }
-    Ok(())
+
+    /// Push the keys of the content onto `keying`.
+    fn push_keys(&self, keys: &mut ElementKeys<'_>) -> Result<(), SubAttributeKeyError> {
+        match self {
+            Content::Unkeyed => {}
+            Content::Column(value) => keys.column(value),
+            Content::Structured { form, declaration } => keys.form(form, *declaration)?,
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        name_keys::NameKeys,
+        flatten::WrittenElement,
+        name_keys::KeyNames,
         stored_json::StoredJson,
         stored_members::InstanceMembers,
         stored_value::{LiteralAnnotation, StoredValue},
         sub_attribute::SubAttributeElement,
-        sub_attribute_keys::{SubAttributeKeyError, sub_attribute_keys},
+        sub_attribute_keys::{SubAttributeKeyError, TreeKeys, stored_tree_keys},
     };
     use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_geometry::geometry::Geometry;
-    use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, reference::NgsiLdReference};
+    use andromeda_ngsi_ld_model::temporal::structured_value::StructuredValue;
     use andromeda_ngsi_ld_number::JsonNumber;
     use andromeda_postgresql_stored_values::{
         attribute_kind::AttributeKind,
         attribute_name_key::AttributeNameKey,
         entity_type_name_key::EntityTypeNameKey,
-        resolved_names::ResolvedNames,
         sub_attribute_key::{
             key::{KeyedValue, SubAttributeKey, TextKind},
             path_hash::PathHash,
@@ -201,6 +325,34 @@ mod tests {
 
     /// The `attribute_names` key of the top-level attribute.
     const ATTRIBUTE: i32 = 2;
+
+    /// The `entity_type_names` key of `xsd:integer` in [`names`].
+    const INTEGER: i32 = 11;
+
+    /// The `entity_type_names` key of `DateTime` in [`names`].
+    const DATE_TIME: i32 = 12;
+
+    /// The `entity_type_names` key of `xsd:boolean` in [`names`].
+    const BOOLEAN: i32 = 13;
+
+    /// The attribute name the key `key` stands for in [`names`].
+    fn attribute(key: i32) -> AttributeName {
+        format!("https://example.org/a{key}").parse().expect("an attribute name")
+    }
+
+    /// The names behind the attribute keys 1 to 20 and the `valueType` keys
+    /// the tests declare.
+    fn names() -> KeyNames {
+        let typed = |key: i32, iri: &str| (EntityTypeNameKey::from(key), iri.parse::<NgsiLdReference>().expect("a type IRI"));
+        KeyNames::from_pairs(
+            (1..=20).map(|key| (AttributeNameKey::from(key), attribute(key))),
+            [
+                typed(INTEGER, "http://www.w3.org/2001/XMLSchema#integer"),
+                typed(DATE_TIME, "https://uri.etsi.org/ngsi-ld/DateTime"),
+                typed(BOOLEAN, "http://www.w3.org/2001/XMLSchema#boolean"),
+            ],
+        )
+    }
 
     fn element(parent: i32, name: i32, value: StoredValue) -> SubAttributeElement {
         SubAttributeElement {
@@ -249,28 +401,6 @@ mod tests {
         Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).single().expect("a valid instant")
     }
 
-    /// The `entity_type_names` key of `xsd:integer` in [`names`].
-    const INTEGER: i32 = 11;
-
-    /// The `entity_type_names` key of `DateTime` in [`names`].
-    const DATE_TIME: i32 = 12;
-
-    /// The `entity_type_names` key of `xsd:boolean` in [`names`].
-    const BOOLEAN: i32 = 13;
-
-    /// The keys a write resolved for the `valueType` IRIs the tests declare.
-    fn names() -> NameKeys {
-        let typed = |iri: &str, key: i32| (iri.parse::<EntityTypeName>().expect("a type name"), EntityTypeNameKey::from(key));
-        NameKeys::new(
-            ResolvedNames::default(),
-            ResolvedNames::from_pairs([
-                typed("http://www.w3.org/2001/XMLSchema#integer", INTEGER),
-                typed("https://uri.etsi.org/ngsi-ld/DateTime", DATE_TIME),
-                typed("http://www.w3.org/2001/XMLSchema#boolean", BOOLEAN),
-            ]),
-        )
-    }
-
     /// An element holding `value` beside the `valueType` keyed `value_type`.
     fn declared(name: i32, value: StoredValue, value_type: i32) -> SubAttributeElement {
         let mut declared = element(0, name, value);
@@ -278,18 +408,22 @@ mod tests {
         declared
     }
 
-    /// The keys of `elements`, read back from their array literal.
+    /// `element` as an instance of the attribute family `kind`.
+    fn of_kind(kind: AttributeKind, mut element: SubAttributeElement) -> SubAttributeElement {
+        element.members.attribute_kind = kind;
+        element
+    }
+
+    /// The keys an array literal holds.
+    fn parsed(literal: &str) -> Vec<i64> {
+        literal.trim_matches(['{', '}']).split(',').map(|key| key.parse().expect("a bigint")).collect()
+    }
+
+    /// The keys of the stored `elements`, read back from their array literal.
     fn keys(elements: &[SubAttributeElement]) -> Option<Vec<i64>> {
-        sub_attribute_keys(AttributeNameKey::from(ATTRIBUTE), elements, &names())
+        stored_tree_keys(AttributeNameKey::from(ATTRIBUTE), elements, &names())
             .expect("the keys compute")
-            .map(|literal| {
-                literal
-                    .as_str()
-                    .trim_matches(['{', '}'])
-                    .split(',')
-                    .map(|key| key.parse().expect("a bigint"))
-                    .collect()
-            })
+            .map(|literal| parsed(literal.as_str()))
     }
 
     /// The key `value` has at the name path `names` under the attribute.
@@ -417,16 +551,24 @@ mod tests {
     fn an_array_member_typed_as_a_number_carries_its_number_key() {
         let four = BigDecimal::from(4);
         assert_eq!(
-            keys(&[element(0, 5, object(r#"[{"@value":"4","@type":"http://www.w3.org/2001/XMLSchema#integer"}]"#))]),
-            Some(vec![key_at(&[5], KeyedValue::Number(&four))])
+            keys(&[element(
+                0,
+                5,
+                object(r#"[{"@value":"4","@type":"http://www.w3.org/2001/XMLSchema#integer"},"x"]"#)
+            )]),
+            Some(vec![
+                key_at(&[5], KeyedValue::Number(&four)),
+                key_at(&[5], KeyedValue::Text("x", TextKind::String))
+            ])
         );
     }
 
     #[test]
     fn an_array_member_declared_a_time_value_by_the_value_type_carries_its_instant_key() {
+        let next_day = Utc.with_ymd_and_hms(2024, 1, 2, 0, 0, 0).single().expect("a valid instant");
         assert_eq!(
-            keys(&[declared(5, object(r#"["2024-01-01T00:00:00Z"]"#), DATE_TIME)]),
-            Some(vec![key_at(&[5], KeyedValue::Instant(midnight()))])
+            keys(&[declared(5, object(r#"["2024-01-01T00:00:00Z","2024-01-02T00:00:00Z"]"#), DATE_TIME)]),
+            Some(vec![key_at(&[5], KeyedValue::Instant(midnight())), key_at(&[5], KeyedValue::Instant(next_day))])
         );
     }
 
@@ -438,12 +580,7 @@ mod tests {
         );
     }
 
-    /// `element` as an instance of the attribute family `kind`.
-    fn of_kind(kind: AttributeKind, mut element: SubAttributeElement) -> SubAttributeElement {
-        element.members.attribute_kind = kind;
-        element
-    }
-
+    /// A `ListProperty` stores its items as an array whatever their number.
     #[test]
     fn a_list_property_item_declared_a_number_by_the_value_type_carries_its_number_key() {
         let four = BigDecimal::from(4);
@@ -451,6 +588,18 @@ mod tests {
             keys(&[of_kind(AttributeKind::ListProperty, declared(5, object(r#"[{"@value":"4"}]"#), INTEGER))]),
             Some(vec![key_at(&[5], KeyedValue::Number(&four))])
         );
+    }
+
+    /// A Property of one structured value stores it as itself, so a value
+    /// written as a one-member array holds no member of an array.
+    #[test]
+    fn a_property_of_one_structured_value_has_no_key_unless_it_is_a_json_literal() {
+        assert_eq!(
+            keys(&[element(0, 5, object(r#"[{"@value":"4","@type":"http://www.w3.org/2001/XMLSchema#integer"}]"#))]),
+            None
+        );
+        assert_eq!(keys(&[element(0, 5, object(r#"{"@value":"x","@direction":"ltr"}"#))]), None);
+        assert_eq!(keys(&[element(0, 5, object(r#"{"@list":[{"@value":1}]}"#))]), None);
     }
 
     /// A `JsonProperty`'s value is one JSON literal, which its `valueType`
@@ -467,19 +616,47 @@ mod tests {
     }
 
     /// Clause 4.5.2: only a Property's and a `ListProperty`'s `valueType`
-    /// declares their members.
+    /// declares their members, so a term no number is keyed as a String under
+    /// a `valueType` naming `xsd:integer`.
     #[test]
     fn a_vocab_property_value_type_declares_no_member() {
         assert_eq!(
-            keys(&[of_kind(AttributeKind::VocabProperty, declared(5, object(r#"["4"]"#), INTEGER))]),
-            Some(vec![key_at(&[5], KeyedValue::Text("4", TextKind::String))])
+            keys(&[of_kind(
+                AttributeKind::VocabProperty,
+                declared(5, object(r#"["https://example.org/v1","https://example.org/v2"]"#), INTEGER)
+            )]),
+            Some(vec![
+                key_at(&[5], KeyedValue::Text("https://example.org/v1", TextKind::String)),
+                key_at(&[5], KeyedValue::Text("https://example.org/v2", TextKind::String))
+            ])
         );
     }
 
     #[test]
     fn a_value_type_key_no_resolved_type_names_is_refused() {
-        let refusal = sub_attribute_keys(AttributeNameKey::from(ATTRIBUTE), &[declared(5, object(r#"["4"]"#), 99)], &names());
+        let refusal = stored_tree_keys(AttributeNameKey::from(ATTRIBUTE), &[declared(5, object(r#"["4",5]"#), 99)], &names());
         assert!(matches!(refusal, Err(SubAttributeKeyError::ValueType { position: 1, key: 99 })), "{refusal:?}");
+    }
+
+    #[test]
+    fn an_attribute_key_no_resolved_name_names_is_refused() {
+        let refusal = stored_tree_keys(AttributeNameKey::from(ATTRIBUTE), &[element(0, 99, object(r#"["4",5]"#))], &names());
+        assert!(matches!(refusal, Err(SubAttributeKeyError::Attribute { position: 1, key: 99 })), "{refusal:?}");
+    }
+
+    /// The stored value is read as the value of its family, so a refusal
+    /// names the sub-attribute it was stored under.
+    #[test]
+    fn a_stored_value_its_family_does_not_hold_is_refused_naming_the_sub_attribute() {
+        let refusal = stored_tree_keys(
+            AttributeNameKey::from(ATTRIBUTE),
+            &[of_kind(AttributeKind::Relationship, element(0, 5, object("[5]")))],
+            &names(),
+        );
+        assert!(
+            matches!(&refusal, Err(SubAttributeKeyError::Stored { attribute: refused, .. }) if *refused == attribute(5)),
+            "{refusal:?}"
+        );
     }
 
     #[test]
@@ -529,7 +706,7 @@ mod tests {
     fn an_element_holding_a_typed_node_object_has_no_key() {
         let node = r#"{"@id":"urn:ngsi-ld:N:1","@type":["https://example.org/T"],"https://example.org/a":[{"@value":"x"}]}"#;
         assert_eq!(keys(&[element(0, 5, object(node))]), None);
-        assert_eq!(keys(&[declared(5, object(&format!("[{node}]")), INTEGER)]), None);
+        assert_eq!(keys(&[declared(5, object(&format!("[{node},{node}]")), INTEGER)]), None);
     }
 
     /// The keys of a tree holding every structured family, written as
@@ -550,7 +727,10 @@ mod tests {
                 6,
                 object(r#"[{"@value": "Hallo", "@language": "de"}, {"@value": "line\nbreak", "@language": "en"}]"#),
             ),
-            of_kind(AttributeKind::ListProperty, declared(7, object(r#"[{"@value": "4"}, "8"]"#), INTEGER)),
+            of_kind(
+                AttributeKind::ListProperty,
+                declared(7, object(r#"[{"@value": "4"}, {"@value": "8"}]"#), INTEGER),
+            ),
             of_kind(
                 AttributeKind::VocabProperty,
                 element(0, 8, object(r#"["https://example.org/v1", "https://example.org/v2"]"#)),
@@ -605,9 +785,9 @@ mod tests {
     #[test]
     fn an_escape_keys_as_the_character_it_names() {
         for (escape, character) in [
-            (r#"["caf~u00e9"]"#, r#"["café"]"#),
-            (r#"["~ud834~udd1e"]"#, r#"["𝄞"]"#),
-            (r#"["a~u0022b"]"#, r#"["a\"b"]"#),
+            (r#"["caf~u00e9",1]"#, r#"["café",1]"#),
+            (r#"["~ud834~udd1e",1]"#, r#"["𝄞",1]"#),
+            (r#"["a~u0022b",1]"#, r#"["a\"b",1]"#),
         ] {
             let escaped_key = keys(&[element(0, 5, object(&escaped(escape)))]);
             assert!(escaped_key.is_some(), "{escape}");
@@ -622,7 +802,36 @@ mod tests {
 
     #[test]
     fn an_element_whose_parent_does_not_precede_it_is_refused() {
-        let refusal = sub_attribute_keys(AttributeNameKey::from(ATTRIBUTE), &[element(1, 5, number("1"))], &names());
+        let refusal = stored_tree_keys(AttributeNameKey::from(ATTRIBUTE), &[element(1, 5, number("1"))], &names());
         assert!(matches!(refusal, Err(SubAttributeKeyError::Parent { position: 1, parent: 1 })), "{refusal:?}");
+    }
+
+    /// A written element is keyed from the value it was written from, as the
+    /// stored text of that value is keyed once decoded.
+    #[test]
+    fn a_written_element_is_keyed_as_its_stored_value_is() {
+        let text = r#"[1,"x",{"@value":"2024-01-01T00:00:00Z","@type":"https://uri.etsi.org/ngsi-ld/DateTime"}]"#;
+        let structured = StructuredValue::from_stored(AttributeType::Property, &attribute(5), text).expect("a stored value");
+        let written = element(0, 5, object(text));
+        let mut tree = TreeKeys::of(AttributeNameKey::from(ATTRIBUTE));
+        tree.push_written(WrittenElement {
+            element: &written,
+            structured: Some(&structured),
+            value_type: None,
+        })
+        .expect("the element keys");
+        assert_eq!(tree.into_literal().map(|literal| parsed(literal.as_str())), keys(&[written]));
+    }
+
+    #[test]
+    fn a_written_structured_element_without_its_value_is_refused() {
+        let written = element(0, 5, object("[1,2]"));
+        let mut tree = TreeKeys::of(AttributeNameKey::from(ATTRIBUTE));
+        let refusal = tree.push_written(WrittenElement {
+            element: &written,
+            structured: None,
+            value_type: None,
+        });
+        assert!(matches!(refusal, Err(SubAttributeKeyError::Unformed { position: 1 })), "{refusal:?}");
     }
 }

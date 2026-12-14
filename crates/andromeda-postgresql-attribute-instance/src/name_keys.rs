@@ -13,7 +13,6 @@ use crate::{flatten::scalar_literal, stored_members::InstanceMembers, stored_val
 use andromeda_ngsi_ld_entity::{attributes::Attributes, family_value::FamilyValue};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, reference::NgsiLdReference};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
-use std::{collections::HashMap, sync::OnceLock};
 
 /// The keys of the names an Entity's attributes mention.
 #[derive(Debug, Default)]
@@ -22,30 +21,13 @@ pub struct NameKeys {
     attributes: ResolvedNames<AttributeName>,
     /// `entity_type_names` keys.
     types: ResolvedNames<EntityTypeName>,
-    /// The type IRI behind each key of `types`, which the equality keys of a
-    /// sub-attribute read an element's `valueType` from. Built on the first
-    /// such read: most writes hold no element whose `valueType` declares the
-    /// members of an array.
-    type_names: OnceLock<HashMap<EntityTypeNameKey, NgsiLdReference>>,
 }
 
 impl NameKeys {
     /// The keys of the given attribute names and type IRIs.
     #[must_use]
     pub const fn new(attributes: ResolvedNames<AttributeName>, types: ResolvedNames<EntityTypeName>) -> NameKeys {
-        NameKeys {
-            attributes,
-            types,
-            type_names: OnceLock::new(),
-        }
-    }
-
-    /// The type IRI behind the `entity_type_names` key `key`.
-    #[must_use]
-    pub fn type_reference(&self, key: EntityTypeNameKey) -> Option<&NgsiLdReference> {
-        self.type_names
-            .get_or_init(|| self.types.iter().map(|(name, key)| (key, NgsiLdReference::from(name))).collect())
-            .get(&key)
+        NameKeys { attributes, types }
     }
 
     /// The `attribute_names` key of `name`.
@@ -209,9 +191,9 @@ fn named<K: Copy, N>(pairs: &[(K, N)], wanted: i32, code: impl Fn(K) -> i32) -> 
 
 #[cfg(test)]
 mod tests {
-    use crate::name_keys::{KeyNames, NameKeys};
-    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, reference::NgsiLdReference};
-    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
+    use crate::name_keys::KeyNames;
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReference};
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey};
 
     #[test]
     fn a_key_names_the_name_it_was_given_and_no_other() {
@@ -230,15 +212,5 @@ mod tests {
         pretty_assertions::assert_eq!(names.attribute(AttributeNameKey::from(3)), None);
         pretty_assertions::assert_eq!(names.type_name(EntityTypeNameKey::from(9)), None);
         pretty_assertions::assert_eq!(KeyNames::default().attribute(AttributeNameKey::from(9)), None);
-    }
-
-    #[test]
-    fn a_resolved_type_key_names_its_type_iri() {
-        let iri = "http://www.w3.org/2001/XMLSchema#integer";
-        let name = iri.parse::<EntityTypeName>().expect("a type name");
-        let keys = NameKeys::new(ResolvedNames::default(), ResolvedNames::from_pairs([(name, EntityTypeNameKey::from(7))]));
-        let expected = iri.parse::<NgsiLdReference>().expect("a reference");
-        pretty_assertions::assert_eq!(keys.type_reference(EntityTypeNameKey::from(7)), Some(&expected));
-        pretty_assertions::assert_eq!(keys.type_reference(EntityTypeNameKey::from(8)), None);
     }
 }

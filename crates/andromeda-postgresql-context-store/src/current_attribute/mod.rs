@@ -38,6 +38,8 @@ pub mod staged_removals;
 pub mod staged_rows;
 /// The `instances` staging every statement writing rows reads them from.
 pub mod staging;
+#[cfg(test)]
+mod sub_attribute_key_parity_tests;
 /// Writing again the sub-attribute equality keys of the rows a migration
 /// listed.
 pub mod sub_attribute_rekey;
