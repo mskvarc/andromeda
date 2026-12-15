@@ -116,7 +116,7 @@ fn a_typeless_object_with_value_reads_as_a_property_or_geo_property() {
     let Attribute::Property(property) = single(&json!({"value": 21, "unitCode": "CEL"})) else {
         panic!("a Property");
     };
-    assert_eq!(property.unit_code.map(|code| code.value().as_str().to_owned()).as_deref(), Some("CEL"));
+    assert_eq!(property.unit_code.map(|code| code.as_str().to_owned()).as_deref(), Some("CEL"));
     let geo = single(&json!({"value": {"type": "Point", "coordinates": [1, 2]}, "accuracy": 3}));
     let Attribute::GeoProperty(geo) = geo else {
         panic!("a GeoProperty: {geo:?}");
@@ -623,6 +623,38 @@ fn the_seals_of_ngsildproof_are_members_of_the_property() {
             "{member}: {refusal}"
         );
         assert_eq!(refusal.path.to_string(), at, "{member}");
+    }
+}
+
+/// Clause 4.5.2.2 with annex C.11: `entityIdSealed` is the identifier of the
+/// sealed Entity, a String, so one written as a value object, as a client may
+/// under a default `@language` or `@direction` (JSON-LD 1.1 API section
+/// 6.3.2), is held and written back as the bare string, in an instance and in
+/// a merge fragment alike. A value object holding no string is held as
+/// written, for the expansion to refuse.
+#[test]
+fn an_identifier_seal_written_as_a_value_object_is_held_as_the_bare_string() {
+    let proof = |seal: Value| json!({"type": "Property", "value": {"proofValue": "z"}, "entityIdSealed": seal, "entityTypeSealed": "Store"});
+    for (seal, held) in [
+        (json!({"@value": "urn:ngsi-ld:Store:2"}), r#""urn:ngsi-ld:Store:2""#),
+        (json!({"@value": "urn:ngsi-ld:Store:2", "@language": "fr"}), r#""urn:ngsi-ld:Store:2""#),
+        (json!({"@value": "urn:ngsi-ld:Store:2", "@direction": "rtl"}), r#""urn:ngsi-ld:Store:2""#),
+        (json!("urn:ngsi-ld:Store:2"), r#""urn:ngsi-ld:Store:2""#),
+        (json!({"@value": 2}), r#"{"@value":2}"#),
+    ] {
+        let written = proof(seal.clone());
+        let Ok(AttributeValue::Single(instance)) = read("ngsildproof", &written) else {
+            panic!("one instance: {written}");
+        };
+        let Attribute::Property(property) = *instance else {
+            panic!("a Property: {written}");
+        };
+        assert_eq!(property.entity_id_sealed, Some(literal(held)), "{seal}");
+        let text = RawJson::validated(written.to_string()).expect("the member is JSON");
+        let MergeMember::Single(merged) = <MergeMember as MemberReading>::from_node("ngsildproof", text.piece()).expect("the merge member reads") else {
+            panic!("one merged instance: {written}");
+        };
+        assert_eq!(merged.entity_id_sealed, Some(literal(held)), "{seal}");
     }
 }
 

@@ -254,7 +254,7 @@ async fn every_member_under_a_user_term_for_a_core_term_reads_back_as_an_answer_
         }
     }
     assert!(alias_failures.is_empty(), "{}", alias_failures.join("\n"));
-    pretty_assertions::assert_eq!(stored_rows, 217);
+    pretty_assertions::assert_eq!(stored_rows, 219);
     assert!(core_failures.is_empty(), "{}", core_failures.join("\n"));
 }
 

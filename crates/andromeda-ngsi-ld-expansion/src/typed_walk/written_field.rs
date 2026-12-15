@@ -170,6 +170,7 @@ mod tests {
         scope_member::ScopeMember,
     };
     use andromeda_ngsi_ld_representation::string_literal::StringForm;
+    use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
     use cefact_units::UnitCode;
     use chrono::{DateTime, TimeZone, Utc};
     use serde::Serialize;
@@ -234,9 +235,8 @@ mod tests {
     /// object, an array or a map is the JSON text it serializes to.
     #[test]
     fn a_field_written_bare_is_its_string_and_any_other_form_its_json_text() {
-        let unit = UnitCode::from_code("CEL").expect("a unit code");
-        let bare = FormedString::new(unit, StringForm::Bare);
-        let value_object = FormedString::new(unit, StringForm::ValueObject);
+        let bare = FormedString::new(NULL_URI.as_str(), StringForm::Bare);
+        let value_object = FormedString::new(NULL_URI.as_str(), StringForm::ValueObject);
         let one = OneOrMany::One(uri("urn:ngsi-ld:Vehicle:1"));
         let many = OneOrMany::Many(vec![uri("urn:ngsi-ld:Vehicle:1"), uri("urn:ngsi-ld:Vehicle:2")]);
         let single = EntityTypeValue::Single("Vehicle".parse().expect("a type name"));

@@ -1,13 +1,14 @@
-//! An NGSI-LD String member held as the value it reads as, beside the form it
-//! is written in.
+//! A string value held as the value it reads as, beside the form it is
+//! written in.
 //!
-//! A core term with no type mapping (`unitCode`, `scope`, a `GeoProperty`
-//! `value`) holds its string bare or as a value object, as the context it is
-//! written under has JSON-LD compaction write it (JSON-LD 1.1 API section
-//! 6.3.2). Either form holds the same String (Table 5.2.5-1), which carries no
-//! language or direction. The member keeps its form so that it is written back,
-//! and expanded, as it was written: the bare string under a default language
-//! expands tagged, the value object untagged.
+//! A `GeoProperty` `value` (`ngsi-ld:hasValue`, a core term with no type
+//! mapping) written as a string, the clause 4.7.2 geometry string or the
+//! NGSI-LD Null, is bare or a value object, as the context it is written under
+//! has JSON-LD compaction write it (JSON-LD 1.1 API section 6.3.2). A value is
+//! data, so it keeps its form and is written back, and expanded, as it was
+//! written. The bare string under a default language expands tagged, and the
+//! value object untagged. The Strings the data types define (`unitCode`,
+//! `scope`) hold no form and are written bare.
 
 use andromeda_ngsi_ld_representation::string_literal::StringForm;
 use serde::Serialize;

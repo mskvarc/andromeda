@@ -124,6 +124,10 @@ pub(crate) fn system_instant(elements: Vec<Decoded>, attribute: &AttributeName, 
 }
 
 /// `unitCode`: a UN/CEFACT common code (Table 5.2.5-1), or its deletion.
+///
+/// The code is an NGSI-LD String, which holds no language or direction, so
+/// the tag a default `@language` or `@direction` gives a bare code, or the
+/// Null, on expansion is no part of what is read.
 pub(crate) fn unit_code(elements: Vec<Decoded>, attribute: &AttributeName) -> Result<Slot<UnitCode>, EntityRefusal> {
     let unusable = |source: UnitCodeRefusal| EntityRefusal::UnitCodeUnusable {
         attribute: attribute.clone(),
@@ -131,16 +135,16 @@ pub(crate) fn unit_code(elements: Vec<Decoded>, attribute: &AttributeName) -> Re
     };
     let element = single(elements, Some(attribute), MemberShape::UnitCode).map_err(|_| unusable(UnitCodeRefusal::Malformed))?;
     match element {
-        Decoded::Null => Ok(Slot::Remove),
-        Decoded::Value(ExpandedValue::Literal(literal)) if literal.datatype().is_none() && literal.language().is_none() && literal.direction().is_none() => {
+        Decoded::Null | Decoded::TaggedNull(_) => Ok(Slot::Remove),
+        Decoded::Value(ExpandedValue::Literal(literal)) if literal.datatype().is_none() => {
             let LiteralValue::String(code) = literal.value() else {
                 return Err(unusable(UnitCodeRefusal::Malformed));
             };
             resolve_unit_code(code).map(Slot::Set).map_err(unusable)
         }
-        Decoded::Value(ExpandedValue::Literal(_) | ExpandedValue::Node(_) | ExpandedValue::Json(_) | ExpandedValue::List(_))
-        | Decoded::TaggedNull(_)
-        | Decoded::NullList => Err(unusable(UnitCodeRefusal::Malformed)),
+        Decoded::Value(ExpandedValue::Literal(_) | ExpandedValue::Node(_) | ExpandedValue::Json(_) | ExpandedValue::List(_)) | Decoded::NullList => {
+            Err(unusable(UnitCodeRefusal::Malformed))
+        }
     }
 }
 
@@ -194,16 +198,18 @@ pub(crate) fn value_type(elements: Vec<Decoded>, attribute: &AttributeName) -> R
 }
 
 /// The entity `scope` (clause 4.18): its paths, or its deletion.
+///
+/// A Scope is an NGSI-LD String, which holds no language or direction, so
+/// the tag a default `@language` or `@direction` gives a bare Scope, or the
+/// Null, on expansion is no part of what is read.
 pub(crate) fn scope(elements: &[Decoded]) -> Result<Slot<Scopes>, EntityRefusal> {
     scope_slot(elements.iter().map(|element| match element {
-        Decoded::Null => ScopeItem::Null,
+        Decoded::Null | Decoded::TaggedNull(_) => ScopeItem::Null,
         Decoded::Value(ExpandedValue::Literal(literal)) => match literal.value() {
             LiteralValue::String(text) => ScopeItem::Text(text),
             LiteralValue::Number(_) | LiteralValue::Boolean(_) => ScopeItem::NotAString,
         },
-        Decoded::Value(ExpandedValue::Node(_) | ExpandedValue::Json(_) | ExpandedValue::List(_)) | Decoded::TaggedNull(_) | Decoded::NullList => {
-            ScopeItem::NotAString
-        }
+        Decoded::Value(ExpandedValue::Node(_) | ExpandedValue::Json(_) | ExpandedValue::List(_)) | Decoded::NullList => ScopeItem::NotAString,
     }))
     .map_err(EntityRefusal::Scope)
 }

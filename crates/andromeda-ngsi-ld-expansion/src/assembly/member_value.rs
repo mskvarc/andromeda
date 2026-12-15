@@ -156,8 +156,8 @@ pub(crate) fn instance_id(items: &[ExpandedItem], attribute: &AttributeName) -> 
 /// Table 5.2.5-1 makes the code an NGSI-LD String, which holds no language or
 /// direction. Under a default `@language` or `@direction` expansion tags a
 /// bare code with it, a tag the client never gave the String, so the code is
-/// stored untagged whatever tag it expanded with; a read under such a context
-/// compacts it to the value object `{"@value": <code>}`.
+/// stored untagged whatever tag it expanded with, and read back as the bare
+/// code under every context.
 ///
 /// # Errors
 ///

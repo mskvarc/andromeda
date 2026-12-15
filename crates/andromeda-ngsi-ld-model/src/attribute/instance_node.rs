@@ -39,10 +39,12 @@ use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, uri::Uri};
 use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, NodeShape, compact_member_name::CompactMemberName, redefined_scan::holds_redefined_member},
     redefined_members::RedefinedMembers,
+    string_literal::string_literal,
     value_budget::ValueBudget,
 };
+use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use serde::de::{DeserializeOwned, DeserializeSeed};
-use std::mem;
+use std::{borrow::Cow, mem};
 
 impl Attribute {
     /// The instance of `family` the members `members` of a compact object
@@ -72,12 +74,12 @@ impl Attribute {
         let unit_code = unit_code_member(name, members.unit_code)?;
         Ok(match family {
             AttributeType::Property => Attribute::Property(Property {
-                value: value_member_read(value?, |value| ngsi_ld_value(value, value_member))?,
+                value: value_member_read(value?, |value| property_value(name, value, value_member))?,
                 unit_code,
                 value_type,
                 previous_value: optional_present(members.previous, previous_member, |previous| ngsi_ld_value(previous, previous_member))?,
                 entity_id_sealed: optional_present(members.entity_id_sealed, RefusedMember::EntityIdSealed, |seal| {
-                    json(seal, RefusedMember::EntityIdSealed)
+                    string_member(seal, RefusedMember::EntityIdSealed)
                 })?,
                 entity_type_sealed: optional_present(members.entity_type_sealed, RefusedMember::EntityTypeSealed, |seal| {
                     json(seal, RefusedMember::EntityTypeSealed)
@@ -291,6 +293,51 @@ pub(crate) fn geo_refusal(member: RefusedMember, refusal: GeoValueRefusal) -> No
         GeoValueRefusal::EncodedText(source) => NodeRefusal::EncodedText { member, source },
         GeoValueRefusal::EmbeddedContext(source) => NodeRefusal::EmbeddedContext { member, source },
     }
+}
+
+/// The value of a Property written under the attribute name `attribute`.
+///
+/// The Property written under `scope` is an instance of the Scope history of
+/// a temporal representation (clause 4.5.6), since an Entity holds its Scopes
+/// in its own `scope` member and no attribute instance holds one (clause 4.18).
+/// Its value is the Scope or the Scopes in force, which Table 5.2.4-1 types as
+/// String or String[], so it is read as [`string_member`] reads one. Any other
+/// value is data, held as written (clause 4.6.4).
+fn property_value<'n, N: CompactNode<'n>>(attribute: &str, node: N, name: RefusedMember) -> Result<NgsiLdValue, NodeReadError> {
+    if attribute == compact_properties::SCOPE {
+        return string_member(node, name).map(NgsiLdValue::from);
+    }
+    ngsi_ld_value(node, name)
+}
+
+/// A member the data types type as a String or String[], such as
+/// `entityIdSealed` (clause 4.5.2.2). A string, or an array of strings, each
+/// written bare or as a value object, as a client may write one under a
+/// context with a default `@language` or `@direction` (JSON-LD 1.1 API section
+/// 6.3.2), is held as the bare string or strings, which carry no language or
+/// direction. Anything else is held as written, for the expansion to admit or
+/// refuse.
+pub(crate) fn string_member<'n, N: CompactNode<'n>>(node: N, name: RefusedMember) -> Result<JsonLiteral, NodeReadError> {
+    let bare = match node.shape() {
+        NodeShape::Array(items) => items
+            .into_iter()
+            .map(string_text)
+            .collect::<Option<Vec<_>>>()
+            .map(|texts| JsonLiteral::admit_value(&texts)),
+        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => {
+            string_text(node).map(|text| JsonLiteral::admit_value(text.as_ref()))
+        }
+    };
+    match bare {
+        Some(admitted) => admitted.map_err(|source| refused_member(name, NodeRefusal::Literal { member: name, source })),
+        None => json(node, name),
+    }
+}
+
+/// The string `node` is, bare or as a value object, `None` for any other
+/// node.
+fn string_text<'n, N: CompactNode<'n>>(node: N) -> Option<Cow<'n, str>> {
+    string_literal(node).ok().flatten().map(|literal| literal.text)
 }
 
 /// A Property's value or previous value.

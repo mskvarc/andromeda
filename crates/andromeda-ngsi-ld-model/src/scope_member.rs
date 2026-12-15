@@ -8,13 +8,11 @@
 //! rule and de-duplication every other reader applies.
 //!
 //! The core `scope` term has no type mapping, so under a context with a
-//! default `@language` or `@direction` JSON-LD compaction writes each Scope as
-//! a value object (JSON-LD 1.1 API section 6.3.2), and a client may write any
-//! item so. Each item is read as the string it holds, and the member keeps the
-//! form each distinct Scope was first written in: written back, and expanded,
-//! item by item as it was written, a mixed array expands as written too.
+//! default `@language` or `@direction` a client may write any item as a value
+//! object (JSON-LD 1.1 API section 6.3.2). Each item is read as the string it
+//! holds. Table 5.2.4-1 types the member as String or String[], so it is
+//! written back as bare strings whatever context it is written under.
 
-use crate::formed_string::FormedString;
 use andromeda_ngsi_ld_entity::{
     document::slot::Slot,
     scope_refusal::ScopeRefusal,
@@ -22,12 +20,8 @@ use andromeda_ngsi_ld_entity::{
     scopes::Scopes,
 };
 use andromeda_ngsi_ld_lexicon::scope::path::ScopePath;
-use andromeda_ngsi_ld_representation::{
-    compact_node::CompactNode,
-    string_literal::{StringForm, ValueObjectReading},
-    value_budget::ValueBudget,
-};
-use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::{NULL_URI, is_ngsi_ld_null};
+use andromeda_ngsi_ld_representation::{compact_node::CompactNode, string_literal::ValueObjectReading, value_budget::ValueBudget};
+use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use serde::{
     Deserialize,
     Deserializer,
@@ -38,14 +32,11 @@ use serde::{
 use std::{borrow::Cow, fmt};
 
 /// The `scope` member as a compact request or response writes it: the Scopes
-/// it states, or their deletion, each in the form it is written in.
+/// it states, or their deletion.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScopeMember {
     /// The Scopes the member states, or the deletion.
     slot: Slot<Scopes>,
-    /// The form of each distinct Scope in order, or of the Null, as first
-    /// written; empty when every one is a bare string.
-    forms: Vec<StringForm>,
 }
 
 impl ScopeMember {
@@ -53,12 +44,6 @@ impl ScopeMember {
     #[must_use]
     pub const fn slot(&self) -> &Slot<Scopes> {
         &self.slot
-    }
-
-    /// The form the Scope at `index`, or the Null, is written in.
-    #[must_use]
-    pub fn form(&self, index: usize) -> StringForm {
-        self.forms.get(index).copied().unwrap_or_default()
     }
 
     /// Read a `scope` member, its distinct Scopes recorded against `budget`
@@ -90,47 +75,23 @@ impl<'de> Deserialize<'de> for ScopeMember {
     }
 }
 
-/// The items of a `scope` member read so far, beside the form each distinct
-/// Scope, or the Null, was first written in.
+/// The items of a `scope` member read so far.
 #[derive(Debug, Default)]
-struct FormedScopeReading {
+struct StringScopeReading {
     /// The items read.
     reading: ScopeReading,
-    /// The form of each distinct Scope read, in order; empty while every one
-    /// is bare.
-    forms: Vec<StringForm>,
-    /// The form the Null was written in.
-    null: StringForm,
 }
 
-impl FormedScopeReading {
-    /// Read one more item, the string `text` written in `form`.
-    fn read(&mut self, text: &str, form: StringForm) -> Result<(), ScopeRefusal> {
-        let held = self.reading.path_count();
-        self.reading.read(ScopeItem::Text(text))?;
-        if is_ngsi_ld_null(text) {
-            self.null = form;
-        } else if self.reading.path_count() > held {
-            match (self.forms.is_empty(), form) {
-                (true, StringForm::Bare) => {}
-                (true, StringForm::ValueObject) => {
-                    self.forms.resize(held, StringForm::Bare);
-                    self.forms.push(form);
-                }
-                (false, form) => self.forms.push(form),
-            }
-        }
-        Ok(())
+impl StringScopeReading {
+    /// Read one more item, the string `text`, bare or the text of a value
+    /// object.
+    fn read(&mut self, text: &str) -> Result<(), ScopeRefusal> {
+        self.reading.read(ScopeItem::Text(text))
     }
 
     /// The member the items make.
     fn finish(self) -> Result<ScopeMember, ScopeRefusal> {
-        let slot = self.reading.finish()?;
-        let forms = match (&slot, self.null) {
-            (Slot::Set(_), _) | (Slot::Remove, StringForm::Bare) => self.forms,
-            (Slot::Remove, StringForm::ValueObject) => vec![StringForm::ValueObject],
-        };
-        Ok(ScopeMember { slot, forms })
+        Ok(ScopeMember { slot: self.reading.finish()? })
     }
 }
 
@@ -158,16 +119,16 @@ impl<'de> Visitor<'de> for ScopeMemberWithin<'_> {
     }
 
     fn visit_str<E: DeserializeError>(self, text: &str) -> Result<ScopeMember, E> {
-        self.only(text, StringForm::Bare)
+        self.only(text)
     }
 
     fn visit_map<A: MapAccess<'de>>(self, entries: A) -> Result<ScopeMember, A::Error> {
         let text = value_object_item(entries)?;
-        self.only(&text, StringForm::ValueObject)
+        self.only(&text)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<ScopeMember, A::Error> {
-        let mut reading = FormedScopeReading::default();
+        let mut reading = StringScopeReading::default();
         while self.0.is_none_or(|budget| !budget.is_spent()) {
             let held = reading.reading.path_count();
             if items.next_element_seed(ScopeElement(&mut reading))?.is_none() {
@@ -184,19 +145,19 @@ impl<'de> Visitor<'de> for ScopeMemberWithin<'_> {
 }
 
 impl ScopeMemberWithin<'_> {
-    /// The member of the one item `text`, written in `form`.
-    fn only<E: DeserializeError>(self, text: &str, form: StringForm) -> Result<ScopeMember, E> {
+    /// The member of the one item `text`.
+    fn only<E: DeserializeError>(self, text: &str) -> Result<ScopeMember, E> {
         if let Some(budget) = self.0 {
             budget.spend();
         }
-        let mut reading = FormedScopeReading::default();
-        reading.read(text, form).map_err(E::custom)?;
+        let mut reading = StringScopeReading::default();
+        reading.read(text).map_err(E::custom)?;
         reading.finish().map_err(E::custom)
     }
 }
 
 /// One item of a `scope` array, read into the member as it is met.
-struct ScopeElement<'r>(&'r mut FormedScopeReading);
+struct ScopeElement<'r>(&'r mut StringScopeReading);
 
 impl<'de> DeserializeSeed<'de> for ScopeElement<'_> {
     type Value = ();
@@ -214,12 +175,12 @@ impl<'de> Visitor<'de> for ScopeElement<'_> {
     }
 
     fn visit_str<E: DeserializeError>(self, text: &str) -> Result<(), E> {
-        self.0.read(text, StringForm::Bare).map_err(E::custom)
+        self.0.read(text).map_err(E::custom)
     }
 
     fn visit_map<A: MapAccess<'de>>(self, entries: A) -> Result<(), A::Error> {
         let text = value_object_item(entries)?;
-        self.0.read(&text, StringForm::ValueObject).map_err(A::Error::custom)
+        self.0.read(&text).map_err(A::Error::custom)
     }
 }
 
@@ -307,21 +268,15 @@ fn value_object_item<'de, A: MapAccess<'de>>(mut entries: A) -> Result<String, A
 
 // Hand-written because the shape depends on the value: one Scope is written
 // bare and several as an array (clause 4.18), and the deletion is the NGSI-LD
-// Null; no derive chooses a representation by element count. Each string is
-// written in the form it was read in.
+// Null; no derive chooses a representation by element count.
 impl Serialize for ScopeMember {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match &self.slot {
             Slot::Set(scopes) => match scopes.as_slice() {
-                [only] => FormedString::new(only.as_str(), self.form(0)).serialize(serializer),
-                several => serializer.collect_seq(
-                    several
-                        .iter()
-                        .enumerate()
-                        .map(|(index, path)| FormedString::new(ScopePath::as_str(path), self.form(index))),
-                ),
+                [only] => serializer.serialize_str(only.as_str()),
+                several => serializer.collect_seq(several.iter().map(ScopePath::as_str)),
             },
-            Slot::Remove => FormedString::new(NULL_URI.as_str(), self.form(0)).serialize(serializer),
+            Slot::Remove => serializer.serialize_str(NULL_URI.as_str()),
         }
     }
 }
@@ -336,7 +291,6 @@ mod tests {
         compact_node::context_reading::ContextReading,
         container_terms::ContainerTerms,
         core_term_aliases::CoreTermAliases,
-        string_literal::StringForm,
     };
     use sonic_rs::{Value, json};
 
@@ -410,60 +364,44 @@ mod tests {
         }
     }
 
-    /// JSON-LD 1.1 API section 6.3.2: under a default language compaction
-    /// writes each Scope as a value object, which holds the same Scope and is
-    /// written back in that form.
-    #[test]
-    fn scopes_written_as_value_objects_read_as_their_paths_and_write_back_as_read() {
-        for (value, paths) in [
-            (json!({"@value": "/Madrid"}), vec!["/Madrid"]),
-            (json!([{"@value": "/A"}, {"@value": "/B", "@language": "fr"}]), vec!["/A", "/B"]),
-        ] {
-            let read = member(&value);
-            pretty_assertions::assert_eq!(read.slot(), &Slot::Set(scopes(&paths)), "{value}");
-            pretty_assertions::assert_eq!(read.form(0), StringForm::ValueObject);
-        }
-        let written = json!([{"@value": "/A"}, {"@value": "/B"}]);
-        pretty_assertions::assert_eq!(
-            sonic_rs::to_string(&member(&written))
-                .and_then(|text| sonic_rs::from_str::<Value>(&text))
-                .expect("serializes"),
-            written
-        );
+    /// The member as it serializes.
+    fn written(member: &ScopeMember) -> Value {
+        sonic_rs::to_string(member)
+            .and_then(|text| sonic_rs::from_str::<Value>(&text))
+            .expect("serializes")
     }
 
-    /// A Scope array may mix the two forms, and each item keeps its own, so
-    /// the member expands item by item as written.
+    /// JSON-LD 1.1 API section 6.3.2 lets a client write each Scope as a value
+    /// object under a default language; Table 5.2.4-1 types the member as
+    /// String or String[], so it is written back bare.
     #[test]
-    fn a_scope_array_mixing_forms_keeps_the_form_of_each_scope() {
-        let written = json!(["/A", {"@value": "/B"}, "/C", {"@value": "/A"}]);
-        let read = member(&written);
+    fn scopes_written_as_value_objects_read_as_their_paths_and_write_back_bare() {
+        for (value, bare) in [
+            (json!({"@value": "/Madrid"}), json!("/Madrid")),
+            (json!([{"@value": "/A"}, {"@value": "/B", "@language": "fr"}]), json!(["/A", "/B"])),
+            (json!([{"@value": "/A", "@direction": "rtl"}]), json!("/A")),
+        ] {
+            let read = member(&value);
+            pretty_assertions::assert_eq!(written(&read), bare, "{value}");
+            pretty_assertions::assert_eq!(read, member(&bare), "{value}");
+        }
+    }
+
+    /// A Scope array may mix the two forms; every Scope is written back bare.
+    #[test]
+    fn a_scope_array_mixing_forms_is_written_back_bare() {
+        let read = member(&json!(["/A", {"@value": "/B"}, "/C", {"@value": "/A"}]));
         pretty_assertions::assert_eq!(read.slot(), &Slot::Set(scopes(&["/A", "/B", "/C"])));
-        pretty_assertions::assert_eq!(
-            [read.form(0), read.form(1), read.form(2)],
-            [StringForm::Bare, StringForm::ValueObject, StringForm::Bare]
-        );
-        pretty_assertions::assert_eq!(
-            sonic_rs::to_string(&read)
-                .and_then(|text| sonic_rs::from_str::<Value>(&text))
-                .expect("serializes"),
-            json!(["/A", {"@value": "/B"}, "/C"])
-        );
+        pretty_assertions::assert_eq!(written(&read), json!(["/A", "/B", "/C"]));
     }
 
     /// Clause 4.18 with JSON-LD 1.1 API section 6.3.2: the deleted Scope's
-    /// Null is a string, in either form.
+    /// Null is a string in either form, written back bare.
     #[test]
-    fn the_null_as_a_value_object_reads_as_the_deletion_in_that_form() {
-        let written = json!({"@value": "urn:ngsi-ld:null"});
-        let read = member(&written);
+    fn the_null_as_a_value_object_reads_as_the_deletion() {
+        let read = member(&json!({"@value": "urn:ngsi-ld:null"}));
         pretty_assertions::assert_eq!(read.slot(), &Slot::Remove);
-        pretty_assertions::assert_eq!(
-            sonic_rs::to_string(&read)
-                .and_then(|text| sonic_rs::from_str::<Value>(&text))
-                .expect("serializes"),
-            written
-        );
+        pretty_assertions::assert_eq!(written(&read), json!("urn:ngsi-ld:null"));
     }
 
     /// JSON-LD 1.1 section 4.1.6: a value object written under an alias of
@@ -476,6 +414,6 @@ mod tests {
         let text = RawJson::validated(json!([{"val": "/A"}, "/B"]).to_string()).expect("JSON");
         let read = ScopeMember::from_node(ContextReading::new(&aliases, &none).read(text.piece())).expect("the member reads");
         pretty_assertions::assert_eq!(read.slot(), &Slot::Set(scopes(&["/A", "/B"])));
-        pretty_assertions::assert_eq!([read.form(0), read.form(1)], [StringForm::ValueObject, StringForm::Bare]);
+        pretty_assertions::assert_eq!(written(&read), json!(["/A", "/B"]));
     }
 }
