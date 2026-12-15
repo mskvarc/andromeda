@@ -230,6 +230,12 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
             sub_attributes: IndexMap::default(),
             redefined: RedefinedMembers::default(),
         };
+        // `common` reads the sub-attributes in this order until the
+        // structure budget is spent, which it is by the time it reaches one
+        // name more than the budget admits, read and not dropped: no name
+        // held after that one is ever read, so none is held.
+        let mut room = None;
+        let mut read_names = 0_usize;
         for (name, member) in members {
             if let Some(term) = name.redefining_term() {
                 hold_under(&mut sorted.redefined, term, member)?;
@@ -268,7 +274,14 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
                 InstanceMember::ObservedAt => &mut sorted.system.observed_at,
                 InstanceMember::SubAttribute => {
                     let (text, checked) = name.into_parts();
-                    sorted.sub_attributes.shift_remove(&text);
+                    if sorted.sub_attributes.shift_remove(&text).is_none() {
+                        if read_names > *room.get_or_insert_with(|| structure_budget::structure_left(member).unwrap_or(usize::MAX)) {
+                            continue;
+                        }
+                        if !member_name_reading(&text, NameStanding::Attribute, member.key_terms()).is_dropped() {
+                            read_names += 1;
+                        }
+                    }
                     sorted.sub_attributes.insert(text, (checked, member));
                     continue;
                 }

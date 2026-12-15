@@ -1,8 +1,13 @@
 //! An array written where an attribute member stands (clause 4.5.2.3): the
-//! instances of a multi-attribute, or the value of a concise Property. An
-//! array of instances opens with an object, so its elements are shaped once
-//! and each instance is read from its shape; an array opening with anything
-//! else holds no instance, and its elements are only checked.
+//! instances of a multi-attribute, or the value of a concise Property.
+//!
+//! The elements are walked once to read what the array is, each shaped as it
+//! is taken. An array of instances opens with an object; of such an array,
+//! the shapes of the elements the structure budget can still record are kept
+//! and each instance is read from its shape, and the elements past the budget
+//! are checked and dropped, so an array of more instances than the entity
+//! value limit admits holds no more than the limit admits. An array opening
+//! with anything else holds no instance, and its elements are only checked.
 
 use crate::{
     attribute::structure_budget,
@@ -10,9 +15,19 @@ use crate::{
 };
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
-    compact_node::{CompactNode, NodeKind, NodeMembers, NodeShape},
-    concise_reading::{ArrayReading, ArrayRefusal, read_array},
+    compact_node::{CompactNode, NodeKind, NodeShape},
+    concise_reading::{ArrayReading, ArrayRefusal, ArrayTally},
+    reading_members::{ReadingMembers, element_shape},
 };
+
+/// The shape of a node written where an attribute member stands, as the
+/// reading of the member takes it.
+pub(crate) type ElementShape<'n, N> = NodeShape<'n, <N as CompactNode<'n>>::Elements, ReadingMembers<'n, N>>;
+
+/// The shape of one element of an array of instances as it is kept for the
+/// reading of its instance, which reads no element of an element and walks
+/// an object's members again.
+pub(crate) type KeptShape<'n, N> = NodeShape<'n, (), ReadingMembers<'n, N>>;
 
 /// What an array written where an attribute member stands is.
 pub(crate) enum ArrayMember<I> {
@@ -31,18 +46,25 @@ pub(crate) enum ArrayMember<I> {
 /// at fault when one is, and the first refusal of `instance`, located at its
 /// element.
 pub(crate) fn read_member_array<'n, N: CompactNode<'n>, I>(
-    items: Vec<N>,
-    instance: impl FnMut(N, NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> Result<I, NodeReadError>,
+    items: N::Elements,
+    instance: impl FnMut(N, KeptShape<'n, N>) -> Result<I, NodeReadError>,
 ) -> Result<ArrayMember<I>, NodeReadError> {
-    if items.first().is_some_and(|item| item.node_kind() == NodeKind::Object) {
-        let shaped: Vec<_> = items.into_iter().map(|item| (item, item.shape())).collect();
-        return match read_array(shaped.iter().map(|(_, shape)| shape)).map_err(array_refusal)? {
-            ArrayReading::Instances => instances(shaped, instance),
-            ArrayReading::PropertyValue => Ok(ArrayMember::PropertyValue),
-        };
+    let mut tally = ArrayTally::default();
+    let mut kept = Vec::new();
+    let mut room = None;
+    for item in items {
+        let shape = element_shape(item);
+        tally.read(&shape).map_err(array_refusal)?;
+        let room = *room.get_or_insert_with(|| match item.node_kind() {
+            NodeKind::Object => structure_budget::structure_left(item).unwrap_or(usize::MAX),
+            NodeKind::Leaf | NodeKind::Array => 0,
+        });
+        if kept.len() < room {
+            kept.push((item, shape.map_children(drop, |members| members)));
+        }
     }
-    match read_array(items.iter().map(|item| item.shape())).map_err(array_refusal)? {
-        ArrayReading::Instances => instances(items.into_iter().map(|item| (item, item.shape())), instance),
+    match tally.reading().map_err(array_refusal)? {
+        ArrayReading::Instances => instances(kept, instance),
         ArrayReading::PropertyValue => Ok(ArrayMember::PropertyValue),
     }
 }
@@ -50,8 +72,8 @@ pub(crate) fn read_member_array<'n, N: CompactNode<'n>, I>(
 /// The instances the shaped elements `shaped` are, read by `instance` up to
 /// the structure budget.
 fn instances<'n, N: CompactNode<'n>, I>(
-    shaped: impl IntoIterator<Item = (N, NodeShape<'n, Vec<N>, NodeMembers<'n, N>>)>,
-    mut instance: impl FnMut(N, NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> Result<I, NodeReadError>,
+    shaped: Vec<(N, KeptShape<'n, N>)>,
+    mut instance: impl FnMut(N, KeptShape<'n, N>) -> Result<I, NodeReadError>,
 ) -> Result<ArrayMember<I>, NodeReadError> {
     shaped
         .into_iter()

@@ -7,7 +7,7 @@
 
 use crate::{
     attribute::{
-        array_member::{ArrayMember, read_member_array},
+        array_member::{ArrayMember, ElementShape, read_member_array},
         member_reading::MemberReading,
         merge_instance::MergeInstance,
     },
@@ -16,8 +16,9 @@ use crate::{
 use andromeda_native_stack::on_sufficient_stack;
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
-    compact_node::{CompactNode, NodeMembers, NodeShape, null_spelling::is_member_ngsi_ld_null},
-    concise_reading::{ObjectReading, read_object},
+    compact_node::{CompactNode, NodeShape, null_spelling::is_member_ngsi_ld_null},
+    concise_reading::{ObjectReading, ShapedMembers, read_object},
+    reading_members::{ReadingMembers, reading_shape},
 };
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use serde::{Serialize, Serializer};
@@ -64,7 +65,7 @@ impl MemberReading for MergeMember {
 
     fn from_fragment_node<'n, N: CompactNode<'n>>(name: &str, fragment: N) -> Result<MergeMember, NodeReadError> {
         on_sufficient_stack(|| {
-            let members = match fragment.shape() {
+            let members = match reading_shape(fragment) {
                 NodeShape::Object(members) => members,
                 shape @ (NodeShape::Null
                 | NodeShape::Boolean(_)
@@ -75,7 +76,7 @@ impl MemberReading for MergeMember {
                     return shaped_member_value(name, fragment, shape);
                 }
             };
-            match read_object(&members).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
+            match read_object(members.shaped()).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
                 ObjectReading::Instance(family) => MergeInstance::from_members(name, Some(family), fragment, members).map(single),
                 ObjectReading::GeoPropertyValue => MergeInstance::concise_geo_property(fragment).map(single),
                 // The fragment is the instance it updates, whatever it names.
@@ -99,16 +100,16 @@ impl Serialize for MergeMember {
 
 /// Read one merge member on the stack the caller left.
 fn member_value<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<MergeMember, NodeReadError> {
-    shaped_member_value(name, member, member.shape())
+    shaped_member_value(name, member, reading_shape(member))
 }
 
 /// Read one merge member shaped as `shape` on the stack the caller left.
-fn shaped_member_value<'n, N: CompactNode<'n>>(name: &str, member: N, shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> Result<MergeMember, NodeReadError> {
+fn shaped_member_value<'n, N: CompactNode<'n>>(name: &str, member: N, shape: ElementShape<'n, N>) -> Result<MergeMember, NodeReadError> {
     if is_member_ngsi_ld_null(member, &shape, name) {
         return Ok(MergeMember::NgsiLdNull);
     }
     match shape {
-        NodeShape::Array(items) => match read_member_array(items, |item, shape| shaped_instance(name, item, shape))? {
+        NodeShape::Array(items) => match read_member_array::<N, _>(items, |item, shape| shaped_instance(name, item, shape))? {
             ArrayMember::Instances(instances) => Ok(MergeMember::Multiple(instances)),
             ArrayMember::PropertyValue => MergeInstance::concise_property(member).map(single),
         },
@@ -119,13 +120,13 @@ fn shaped_member_value<'n, N: CompactNode<'n>>(name: &str, member: N, shape: Nod
 }
 
 /// Read one node written where one instance stands, shaped as `shape`.
-fn shaped_instance<'n, N: CompactNode<'n>>(name: &str, node: N, shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> Result<MergeInstance, NodeReadError> {
+fn shaped_instance<'n, N: CompactNode<'n>, E>(name: &str, node: N, shape: NodeShape<'n, E, ReadingMembers<'n, N>>) -> Result<MergeInstance, NodeReadError> {
     match shape {
         NodeShape::Null => Err(NodeRefusal::Null.into()),
         NodeShape::Geometry(_) => MergeInstance::concise_geo_property(node),
         NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) => MergeInstance::concise_property(node),
         NodeShape::Object(members) => {
-            match read_object(&members).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
+            match read_object(members.shaped()).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
                 ObjectReading::Instance(family) => MergeInstance::from_members(name, Some(family), node, members),
                 ObjectReading::GeoPropertyValue => MergeInstance::concise_geo_property(node),
                 ObjectReading::PropertyValue => MergeInstance::concise_property(node),

@@ -24,6 +24,7 @@ pub mod merge_patch;
 mod named_members;
 pub mod null_sentinel;
 pub mod piece;
+pub mod piece_walk;
 pub mod processor_json;
 pub mod raw_json;
 mod transcription;

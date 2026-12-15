@@ -19,6 +19,12 @@ pub(crate) fn is_spent<'n, N: CompactNode<'n>>(node: N) -> bool {
     node.value_budget().is_some_and(ValueBudget::is_structure_spent)
 }
 
+/// How many attributes, instances and sub-attributes the entity `node`
+/// belongs to may still record, when it is held to a limit.
+pub(crate) fn structure_left<'n, N: CompactNode<'n>>(node: N) -> Option<usize> {
+    node.value_budget().map(ValueBudget::structure_left)
+}
+
 /// Record one attribute, instance or sub-attribute of the entity `node`
 /// belongs to.
 pub(crate) fn spend<'n, N: CompactNode<'n>>(node: N) {

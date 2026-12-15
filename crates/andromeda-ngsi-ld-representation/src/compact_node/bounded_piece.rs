@@ -52,7 +52,7 @@ impl<'n> BoundedPiece<'n> {
 /// The elements of a bounded array, each bounded as the array is.
 #[derive(Debug)]
 pub struct BoundedElements<'n> {
-    /// The elements as the text reader read them.
+    /// The elements as the text reader reads them.
     items: <JsonPiece<'n> as CompactNode<'n>>::Elements,
     /// The array they are elements of.
     array: BoundedPiece<'n>,
@@ -79,7 +79,7 @@ impl WalkedChildren for BoundedElements<'_> {
 /// The members of a bounded object, each bounded as the object is.
 #[derive(Debug)]
 pub struct BoundedMembers<'n> {
-    /// The members as the text reader read them.
+    /// The members as the text reader reads them.
     members: <JsonPiece<'n> as CompactNode<'n>>::Members,
     /// The object they are members of.
     object: BoundedPiece<'n>,

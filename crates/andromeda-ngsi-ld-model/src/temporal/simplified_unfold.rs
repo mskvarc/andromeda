@@ -33,7 +33,10 @@ use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::{AttributeType, SimplifiedValueEncoding},
 };
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeMembers, NodeShape, compact_member_name::CompactMemberName};
+use andromeda_ngsi_ld_representation::{
+    compact_node::{CompactNode, NodeMembers, NodeShape, compact_member_name::CompactMemberName},
+    reading_members::ReadingMembers,
+};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use std::{borrow::Cow, str::FromStr};
 
@@ -191,9 +194,11 @@ fn listed_item<'n, N: CompactNode<'n>>(
     let instance = match shape {
         NodeShape::Object(members) => match plural_family(&members) {
             Some(family) => return unfold(name, family, members, instances),
-            None => NodeShape::Object(members),
+            None => NodeShape::Object(ReadingMembers::Whole(members)),
         },
-        shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_)) => shape,
+        shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_)) => {
+            shape.map_children(|items| items, ReadingMembers::Whole)
+        }
     };
     instances.push(Attribute::from_shape(name, item, instance)?);
     Ok(())

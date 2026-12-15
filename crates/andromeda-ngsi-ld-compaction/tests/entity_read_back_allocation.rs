@@ -58,11 +58,11 @@ const ATTRIBUTES: usize = 50;
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the Core @context.
-const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [767, 1_519];
+const CORE_READ_BACK_ALLOCATIONS: [u64; 2] = [766, 1_518];
 
 /// Allocations reading back the stored Entity of 50 and of 100 Attributes
 /// under the user @context that gives `a0` a container.
-const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [768, 1_520];
+const USER_CONTEXT_READ_BACK_ALLOCATIONS: [u64; 2] = [767, 1_519];
 
 /// The stored document of an Entity holding `attributes` Properties
 /// `https://example.org/a0`, `https://example.org/a1`, and so on, each with
@@ -95,7 +95,7 @@ const JSON_MEMBERS: usize = 100;
 
 /// Allocations reading back the stored Entity whose one `JsonProperty` holds
 /// a literal of 100 and of 200 members, under the Core @context.
-const JSON_PROPERTY_READ_BACK_ALLOCATIONS: [u64; 2] = [747, 1_451];
+const JSON_PROPERTY_READ_BACK_ALLOCATIONS: [u64; 2] = [746, 1_450];
 
 /// The stored document of an Entity whose one `JsonProperty` holds an object
 /// of `members` members, each an object of a number, a string and an array.

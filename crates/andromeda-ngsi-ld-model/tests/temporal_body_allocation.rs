@@ -21,15 +21,15 @@ const INSTANCES: usize = 1_000;
 /// Allocations decoding the body of 1,000 and of 2,000 instances an
 /// attribute: a fixed number for each instance, its own typed members, and
 /// none for any JSON node of the text it was read from.
-const TEMPORAL_BODY_ALLOCATIONS: [u64; 2] = [15_043, 30_046];
+const TEMPORAL_BODY_ALLOCATIONS: [u64; 2] = [12_039, 24_042];
 
 /// Allocations decoding the body of 1,000 and of 2,000 `[value, instant]`
 /// pairs an attribute, written in the simplified temporal representation: a
-/// fixed number for each pair (the elements of the pair, the vector they are
-/// collected into, the value's literal), and none for any text of the
+/// fixed number for each pair (the value's literal among them), and none for
+/// the elements of the pair or any text of the
 /// instance it stands for, a second literal of its value, a literal of its
 /// instant or a vector of its members.
-const SIMPLIFIED_BODY_ALLOCATIONS: [u64; 2] = [9_077, 18_083];
+const SIMPLIFIED_BODY_ALLOCATIONS: [u64; 2] = [6_070, 12_076];
 
 /// The allocations of decoding a second time the body `text`, which holds
 /// `ATTRIBUTES` attributes of `instances` instances each.

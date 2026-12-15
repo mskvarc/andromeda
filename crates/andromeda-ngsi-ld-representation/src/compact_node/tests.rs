@@ -12,6 +12,7 @@ use crate::{
     container_terms::{ContainerTerms, TermContainer},
     core_term_aliases::CoreTermAliases,
     expansion_key_terms::{ExpansionKeyTerms, TermReading},
+    reading_members::reading_shape,
     value_budget::ValueBudget,
 };
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
@@ -138,10 +139,12 @@ fn every_stack_reads_a_document_four_levels_deep_as_written() {
     read([summary(received), walked(received)], "received with containers");
 }
 
-/// Every stack without a `@nest` term tells how many children it hands up at
-/// most, so the outermost shape reserves its one vector once.
+/// Every stack without a `@nest` term bounds the children it hands up as the
+/// node below it does, so the outermost shape reserves its one vector once
+/// over a node that counts its children; text reads them as they are taken
+/// and counts none.
 #[test]
-fn every_stack_bounds_the_children_it_hands_up_without_nest_terms() {
+fn every_stack_without_nest_terms_bounds_the_children_as_the_node_below_does() {
     let text = written(DEEP);
     let piece = JsonPiece::new(&text);
     let budget = values();
@@ -149,7 +152,7 @@ fn every_stack_bounds_the_children_it_hands_up_without_nest_terms() {
     let aliases = CoreTermAliases::keyword_spellings();
     let none = ContainerTerms::none();
     let unused = unused_container();
-    let expected = (Some(3), Some(2));
+    let expected = (None, None);
     pretty_assertions::assert_eq!(upper_bounds(piece), expected, "text");
     pretty_assertions::assert_eq!(upper_bounds(bounded), expected, "bounded");
     let keys = ExpansionKeyTerms::core();
@@ -168,9 +171,10 @@ fn every_stack_bounds_the_children_it_hands_up_without_nest_terms() {
 }
 
 /// A `@nest` alias leaves the count of members unbounded, so every stack over
-/// the container layer reserves room for the members written below it.
+/// the container layer reserves room for the members the node below reserves,
+/// none for text, which counts none.
 #[test]
-fn every_stack_reserves_the_members_written_under_a_nest_term() {
+fn every_stack_under_a_nest_term_reserves_what_the_node_below_reserves() {
     let text = written(DEEP);
     let piece = JsonPiece::new(&text);
     let budget = values();
@@ -182,11 +186,11 @@ fn every_stack_reserves_the_members_written_under_a_nest_term() {
     let NodeShape::Object(received) = reading.read(piece).walk() else {
         panic!("an object");
     };
-    pretty_assertions::assert_eq!((received.size_hint(), received.reservation()), ((0, None), 3));
+    pretty_assertions::assert_eq!((received.size_hint(), received.reservation()), ((0, None), 0));
     let NodeShape::Object(request) = ProducedNode::new(reading.read(bounded)).walk() else {
         panic!("an object");
     };
-    pretty_assertions::assert_eq!((request.size_hint(), request.reservation()), ((0, None), 3));
+    pretty_assertions::assert_eq!((request.size_hint(), request.reservation()), ((0, None), 0));
 }
 
 /// A member written twice counts as written last, as a parsed tree keeps it.
@@ -263,7 +267,7 @@ fn a_geometry_is_read_from_its_text() {
 fn is_member_null(value: &Value) -> bool {
     let text = raw(value);
     let member = JsonPiece::new(&text);
-    is_member_ngsi_ld_null(member, &member.shape(), "owner")
+    is_member_ngsi_ld_null(member, &reading_shape(member), "owner")
 }
 
 /// Clause 4.5.0 with JSON-LD 1.1 expansion: an array of one element expands
@@ -324,7 +328,7 @@ fn under_a_term_typed_json_only_the_bare_string_is_a_member_null() {
     let member_null = |value: &Value, term: &str| {
         let text = raw(value);
         let member = reading.read(JsonPiece::new(&text));
-        is_member_ngsi_ld_null(member, &member.shape(), term)
+        is_member_ngsi_ld_null(member, &reading_shape(member), term)
     };
     assert!(member_null(&json!("urn:ngsi-ld:null"), "settings"));
     for spelling in [

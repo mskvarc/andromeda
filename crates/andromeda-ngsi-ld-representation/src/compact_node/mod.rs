@@ -13,26 +13,25 @@
 //! handles of its elements or members, in the order they were written. A node
 //! read through layers (aliases, containers, members the broker generates)
 //! hands its children up one at a time: each layer adapts the children of the
-//! layer below as they are taken, so reading an array or an object through any
-//! number of layers allocates no more than what holds the document and the one
-//! vector the outermost [`CompactNode::shape`] collects, reserved once, under
-//! any context. A member under a container term is told apart by its
+//! layer below as they are taken, and a node of text reads each child from the
+//! text as it is taken, so walking an array or an object through any number
+//! of layers allocates nothing beyond what holds the document, under any
+//! context, and [`CompactNode::shape`] allocates the one vector it collects,
+//! reserved once when the node below counts its children and grown as it
+//! fills when it cannot. A member under a container term is told apart by its
 //! [`NodeKind`], and walked only when it is the array or the object its
-//! container reshapes, so three shapes add to that, each by the vector the
-//! text reader fills with the children of the member:
+//! container reshapes, so three shapes read some children twice:
 //!
 //! - A member under a `@nest` alias that holds an object: its members are
-//!   read from that object, the collected vector grows when the members
-//!   lifted out of such objects outnumber the members written, and a `@nest`
-//!   object nested in more than two enclosing ones holds the members still to
-//!   be read of the enclosing objects on the heap.
-//! - A member under a `@set` term that holds an array of several elements: the
-//!   array is walked to count them and handed up as written, to be walked
-//!   again by whoever reads it.
-//! - A member under a map term that holds an object of several keys: the
-//!   object is walked to count them and handed up as the array of its values,
-//!   to be walked again when that array is read; that array reserves one
-//!   element for each key and grows when a key holds an array of several.
+//!   read from that object, and a `@nest` object nested in more than two
+//!   enclosing ones holds the members still to be read of the enclosing
+//!   objects on the heap.
+//! - A member under a `@set` term that holds an array: the array is walked as
+//!   far as its second element to tell one from several, and handed up as
+//!   written, to be walked again by whoever reads it.
+//! - A member under a map term that holds an object: the object is walked as
+//!   far as its second key, and one of several keys is handed up as the array
+//!   of its values, to be walked again when that array is read.
 
 pub mod aliased_node;
 pub mod bounded_piece;

@@ -107,18 +107,63 @@ pub fn read_object<'n, N: CompactNode<'n>>(object: &NodeMembers<'n, N>) -> Resul
 ///
 /// Returns the [`ArrayRefusal`] of an array holding a refused element or
 /// mixing instances with values.
-pub fn read_array<'n, N: CompactNode<'n>, S: Borrow<NodeShape<'n, Vec<N>, NodeMembers<'n, N>>>>(
+pub fn read_array<'n, N: CompactNode<'n>, E, S: Borrow<NodeShape<'n, E, NodeMembers<'n, N>>>>(
     items: impl IntoIterator<Item = S>,
 ) -> Result<ArrayReading, ArrayRefusal> {
-    let (elements, instances) = items.into_iter().enumerate().try_fold((0_usize, 0_usize), |(_, instances), (index, item)| {
-        is_instance(item.borrow())
-            .map(|instance| (index + 1, instances + usize::from(instance)))
-            .map_err(|refusal| ArrayRefusal::Element { index, refusal })
-    })?;
-    match instances {
-        0 => Ok(ArrayReading::PropertyValue),
-        all if all == elements => Ok(ArrayReading::Instances),
-        _ => Err(ArrayRefusal::MixedInstancesAndValues),
+    let mut tally = ArrayTally::default();
+    items.into_iter().try_for_each(|item| tally.read(item.borrow()))?;
+    tally.reading()
+}
+
+/// The members of an object as the reading of its shape looks at them.
+pub trait ShapedMembers<'n, N> {
+    /// The members the object's shape is read from.
+    fn shaped(&self) -> &NodeMembers<'n, N>;
+}
+
+impl<'n, N> ShapedMembers<'n, N> for NodeMembers<'n, N> {
+    fn shaped(&self) -> &NodeMembers<'n, N> {
+        self
+    }
+}
+
+/// The reading of an array written where an attribute stands, taken one
+/// element at a time, so the elements need not be held together to be read.
+#[derive(Debug, Default)]
+pub struct ArrayTally {
+    /// The elements read.
+    elements: usize,
+    /// The elements read that are instances.
+    instances: usize,
+}
+
+impl ArrayTally {
+    /// Read the next element, shaped as `item`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ArrayRefusal::Element`] for an element the clauses do not
+    /// admit, located at its place in the array.
+    pub fn read<'n, N: CompactNode<'n>, E, M: ShapedMembers<'n, N>>(&mut self, item: &NodeShape<'n, E, M>) -> Result<(), ArrayRefusal> {
+        let index = self.elements;
+        let instance = is_instance(item).map_err(|refusal| ArrayRefusal::Element { index, refusal })?;
+        self.elements += 1;
+        self.instances += usize::from(instance);
+        Ok(())
+    }
+
+    /// What the elements read make the array.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ArrayRefusal::MixedInstancesAndValues`] when some of them are
+    /// instances and some are not.
+    pub const fn reading(&self) -> Result<ArrayReading, ArrayRefusal> {
+        match self.instances {
+            0 => Ok(ArrayReading::PropertyValue),
+            all if all == self.elements => Ok(ArrayReading::Instances),
+            _ => Err(ArrayRefusal::MixedInstancesAndValues),
+        }
     }
 }
 
@@ -206,9 +251,9 @@ fn read_typeless<'n, N: CompactNode<'n>>(object: &NodeMembers<'n, N>) -> Result<
 
 /// Whether one element of an array, shaped as `item`, reads as an attribute
 /// instance.
-fn is_instance<'n, N: CompactNode<'n>>(item: &NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> Result<bool, ObjectRefusal> {
+fn is_instance<'n, N: CompactNode<'n>, E, M: ShapedMembers<'n, N>>(item: &NodeShape<'n, E, M>) -> Result<bool, ObjectRefusal> {
     match item {
-        NodeShape::Object(object) => read_object(object).map(|reading| matches!(reading, ObjectReading::Instance(_))),
+        NodeShape::Object(object) => read_object(object.shaped()).map(|reading| matches!(reading, ObjectReading::Instance(_))),
         NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_) => Ok(false),
     }
 }
