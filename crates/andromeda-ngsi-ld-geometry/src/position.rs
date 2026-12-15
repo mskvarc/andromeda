@@ -18,6 +18,14 @@
 //! silently wraps or reflects it for `near`, and the in-memory distance turns
 //! a latitude past a pole into a wrong or NaN distance. Altitude is height
 //! above or below the ellipsoid and has no such bound.
+//!
+//! A zero ordinate is held as the positive zero, whichever sign it was
+//! written with. `-0` and `0` are one value, so a ring that opens on `0` and
+//! closes on `-0` holds "identical values" at both ends (RFC 7946 section
+//! 3.1.6, which asks only that their representation SHOULD be identical).
+//! With one zero, two equal positions are equal bit for bit, so a reader that
+//! compares ordinates by their bytes, as `PostGIS`'s ring closure check may,
+//! finds equal exactly the positions the broker does.
 
 use crate::dimension::GeometryDimension;
 use geojson::Position as GeoJsonPosition;
@@ -91,6 +99,11 @@ pub enum PositionError {
     },
 }
 
+/// `ordinate`, with a zero of either sign as the positive zero.
+const fn positive_zero(ordinate: f64) -> f64 {
+    if ordinate == 0.0 { 0.0 } else { ordinate }
+}
+
 /// A WGS84 / CRS84 position: longitude, latitude and an optional altitude.
 ///
 /// Every `Position` lies on the CRS84 axes: the only constructors check the
@@ -98,9 +111,10 @@ pub enum PositionError {
 /// an ordinate RFC 7946 section 4 gives no meaning.
 ///
 /// Equality is structural over the ordinates, altitude included, so two
-/// positions that differ only in altitude are different positions. There is
-/// deliberately no `Eq`/`Hash`: the ordinates are `f64`, over which neither is
-/// meaningful.
+/// positions that differ only in altitude are different positions. No ordinate
+/// is a NaN or a negative zero, so two positions are equal exactly when their
+/// ordinates are the same bits. There is deliberately no `Eq`/`Hash`: the
+/// ordinates are `f64`, over which neither is meaningful.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Position {
     /// Easting in decimal degrees, the first ordinate of the `GeoJSON` array.
@@ -112,7 +126,8 @@ pub struct Position {
 }
 
 impl Position {
-    /// Build a position from its ordinates.
+    /// Build a position from its ordinates, a zero of either sign held as the
+    /// positive zero.
     ///
     /// # Errors
     ///
@@ -130,7 +145,11 @@ impl Position {
         }
         match altitude {
             Some(altitude) if !altitude.is_finite() => Err(PositionError::NonFiniteAltitude { altitude }),
-            Some(_) | None => Ok(Position { longitude, latitude, altitude }),
+            Some(_) | None => Ok(Position {
+                longitude: positive_zero(longitude),
+                latitude: positive_zero(latitude),
+                altitude: altitude.map(positive_zero),
+            }),
         }
     }
 
@@ -258,6 +277,28 @@ mod tests {
             let position = Position::try_from(&ordinates[..]).expect("an axis end is a position");
             pretty_assertions::assert_eq!(position.to_geojson().as_slice(), &ordinates);
         }
+    }
+
+    #[test]
+    fn a_zero_ordinate_of_either_sign_is_held_as_the_positive_zero() {
+        let position = Position::try_new(-0.0, -0.0, Some(-0.0)).expect("zero lies on both axes");
+        let altitude = position.altitude().expect("a three-ordinate position carries an altitude");
+        pretty_assertions::assert_eq!([position.longitude(), position.latitude(), altitude].map(f64::to_bits), [0.0_f64.to_bits(); 3]);
+    }
+
+    #[test]
+    fn positions_equal_as_numbers_are_equal_bit_for_bit() {
+        let opening = Position::try_from(&[0.0, 0.0][..]).expect("a position");
+        let closing = Position::try_from(&[-0.0, 0.0][..]).expect("a position");
+        pretty_assertions::assert_eq!(closing, opening);
+        pretty_assertions::assert_eq!(closing.longitude().to_bits(), opening.longitude().to_bits());
+    }
+
+    #[test]
+    fn a_negative_ordinate_keeps_its_sign() {
+        let position = Position::try_new(-0.000_001, -5e-324, None).expect("a position");
+        assert!(position.longitude().is_sign_negative(), "{}", position.longitude());
+        assert!(position.latitude().is_sign_negative(), "{}", position.latitude());
     }
 
     #[test]

@@ -8,6 +8,10 @@
 //! closing position a client meant, and what a client reads back is exactly
 //! what it wrote.
 //!
+//! The ends are compared as numbers, so a ring that opens on `0` and closes on
+//! `-0` is closed. A [`Position`] holds no negative zero, so ends that compare
+//! equal are also the same bits.
+//!
 //! Winding order is deliberately not checked. Section 3.1.6 asks for the
 //! right-hand rule but says parsers "SHOULD NOT reject Polygons that do not
 //! follow" it, and clause 4.10 evaluates every predicate the same way either
@@ -98,6 +102,24 @@ mod tests {
     fn a_ring_whose_last_position_differs_from_its_first_is_open() {
         pretty_assertions::assert_eq!(
             LinearRing::try_new(vec![flat(0.0, 0.0), flat(1.0, 0.0), flat(1.0, 1.0), flat(0.0, 1.0)]),
+            Err(LinearRingError::Open)
+        );
+    }
+
+    #[test]
+    fn a_ring_closing_on_a_negative_zero_ends_on_the_bits_it_opens_with() {
+        let ring =
+            LinearRing::try_new(vec![flat(0.0, 0.0), flat(10.0, 0.0), flat(10.0, 10.0), flat(0.0, 10.0), flat(-0.0, 0.0)]).expect("-0 and 0 are one value");
+        let [first, .., last] = ring.positions() else {
+            panic!("a ring of five positions: {ring:?}");
+        };
+        pretty_assertions::assert_eq!(last.longitude().to_bits(), first.longitude().to_bits());
+    }
+
+    #[test]
+    fn a_ring_closing_a_millionth_of_a_degree_from_its_opening_is_open() {
+        pretty_assertions::assert_eq!(
+            LinearRing::try_new(vec![flat(0.0, 0.0), flat(10.0, 0.0), flat(10.0, 10.0), flat(0.0, 10.0), flat(0.000_001, 0.0)]),
             Err(LinearRingError::Open)
         );
     }

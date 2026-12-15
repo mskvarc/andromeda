@@ -109,6 +109,8 @@ mod n_ent_cre_9075;
 mod n_ent_cre_9076;
 mod n_ent_cre_9077;
 mod n_ent_cre_9078;
+mod n_ent_cre_9079;
+mod n_ent_cre_9080;
 mod n_ent_cre_9750;
 mod n_ent_cre_9751;
 mod n_ent_cre_9752;

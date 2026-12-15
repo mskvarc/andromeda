@@ -11,11 +11,12 @@
 //! WKB buffer has one type word for the whole geometry and `PostGIS` would fill
 //! the gaps of a partly-elevated geometry with a fabricated zero.
 //!
-//! Every ring is emitted exactly as held. `PostGIS`'s WKB parser does not
-//! enforce ring closure the way its WKT parser does, so an open ring would be
-//! stored as an *invalid* polygon, but a [`LinearRing`] is closed by
-//! construction (RFC 7946 section 3.1.6): no geometry that reaches this walk
-//! has one to emit.
+//! Every ring is emitted exactly as held. `ST_GeomFromEWKB` refuses a Polygon
+//! ring whose first and last points differ, and may compare their longitude
+//! and latitude byte for byte, where `-0` differs from `0`. A [`LinearRing`] is
+//! closed by construction (RFC 7946 section 3.1.6) and a [`Position`] holds no
+//! negative zero, so the ends of every ring this walk emits are the same
+//! bytes.
 
 use andromeda_ngsi_ld_geometry::{
     dimension::GeometryDimension,
