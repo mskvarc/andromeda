@@ -7,6 +7,7 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use futures::future::BoxFuture;
+use std::collections::HashMap;
 
 /// Reads what a deletion needs short of the removed payload.
 ///
@@ -16,12 +17,13 @@ use futures::future::BoxFuture;
 /// payload on such a cache's word would leave a matched subscription without
 /// the state it is notified with.
 pub trait DeletionOutlineReader: Send + Sync + 'static {
-    /// The outline of the entity `id` names, or `None` when there is none.
-    fn deletion_outline<'life0, 'life1, 'life2, 'async_trait>(
+    /// The outline of every entity `ids` names, keyed by identifier: an
+    /// identifier that names no entity has no entry.
+    fn deletion_outlines<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         target: &'life1 ContextTarget,
-        id: &'life2 Identifier,
-    ) -> BoxFuture<'async_trait, Result<Option<DeletionOutline>, EntityError>>
+        ids: &'life2 [Identifier],
+    ) -> BoxFuture<'async_trait, Result<HashMap<Identifier, DeletionOutline>, EntityError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

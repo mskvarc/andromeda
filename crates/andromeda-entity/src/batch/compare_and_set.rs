@@ -41,10 +41,7 @@ use andromeda_ngsi_ld_entity::operation::selection::OverwritePolicy;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
-use std::{
-    slice::from_ref,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 /// The branch every test writes.
 const LIVE: ContextTarget = ContextTarget::Live;
@@ -317,27 +314,6 @@ async fn an_entity_deleted_by_another_writer_is_reported_not_found() {
         result.errors
     );
     assert_eq!(contended.store.submitted_for(&id).len(), 1, "the re-read finds nothing to write");
-    assert!(contended.store.stored(&id).is_none());
-}
-
-/// Clause 5.6.10.4 runs Delete Entity per entity, which ends every instance
-/// the entity held when it was deleted: the one another writer added after the
-/// read is ended too.
-#[tokio::test]
-async fn a_batch_delete_superseded_by_another_writer_ends_the_instance_it_added() {
-    let (contended, id, _) = seeded().await;
-    another_writer_adds_other(&contended, &id);
-
-    let result = contended
-        .service
-        .batch_delete(SideEffectPlacement::Inline(&LIVE), from_ref(&id))
-        .await
-        .expect("the batch completes");
-
-    assert_eq!(result.success, vec![id.clone()]);
-    let writes = contended.store.submitted_for(&id);
-    assert_eq!(writes.len(), 2);
-    assert_eq!(tombstoned_terms(&writes[1]), terms(&["other", "seed"]));
     assert!(contended.store.stored(&id).is_none());
 }
 

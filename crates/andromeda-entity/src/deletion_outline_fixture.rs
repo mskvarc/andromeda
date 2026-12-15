@@ -1,4 +1,5 @@
-//! A deletion-outline reader for tests, answering from a fixture state.
+//! A deletion-outline reader for tests, outlining one fixture state under
+//! every identifier it is asked for.
 
 use crate::{
     deletion_outline::{DeletionOutline, DeletionWatchers},
@@ -10,7 +11,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, reads::attribute_instance_key::AttributeInstanceKey};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use async_trait::async_trait;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// What the deletion-watcher probe answers.
 #[derive(Clone, Copy, Debug)]
@@ -56,8 +57,8 @@ pub(crate) fn outline_of(state: &EntityState, version: EntityVersion) -> Deletio
 
 #[async_trait]
 impl DeletionOutlineReader for PayloadOutline {
-    async fn deletion_outline(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<DeletionOutline>, EntityError> {
-        Ok(Some(outline_of(&self.state, self.version)))
+    async fn deletion_outlines(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, DeletionOutline>, EntityError> {
+        Ok(ids.iter().map(|id| (id.clone(), outline_of(&self.state, self.version))).collect())
     }
 
     async fn deletion_watchers(&self, _target: &ContextTarget) -> Result<DeletionWatchers, EntityError> {

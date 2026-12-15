@@ -1,12 +1,14 @@
 //! Batch entity deletion (clause 5.6.10).
 //!
-//! A deleted entity's payload and system attributes are unreadable once the row
-//! is gone, and the clause 5.6.10 notifications carry both, so both are read,
-//! in one snapshot, before the delete, which the tombstones of clause 5.6.6
-//! need as well. The
-//! tombstones and the notification are only true of the state they were read
-//! from, so each delete holds only while the entity is unchanged since that
-//! read and is rebuilt from a fresh one when it is not (see
+//! Clause 5.6.10.4 runs Delete Entity (clause 5.6.6) per entity, and each is
+//! read as that deletion reads it: from its outline when no subscription can
+//! be owed the deletion, whole when one may be. The tombstones clause 5.6.6
+//! leaves need only the outline. A notification carries the removed state and
+//! its system attributes, which are unreadable once the row is gone, so a
+//! watched entity is read whole, in one snapshot, before the delete. The
+//! tombstones and the notification are only true of what they were read from,
+//! so each delete holds only while the entity is unchanged since that read and
+//! is rebuilt from a fresh one when it is not (see
 //! [`crate::batch::chunk_read_modify_write`]): an instance a concurrent append
 //! added is ended in the Temporal Evolution like every other.
 
@@ -14,9 +16,10 @@ use crate::{
     EntityService,
     batch::{
         chunk::ChunkWrite,
-        chunk_read_modify_write::{ChunkRead, ChunkRewrite, PlannedWrite},
+        chunk_read_modify_write::{ChunkRewrite, PlannedWrite},
+        deletion_read::DeletionRead,
     },
-    entity_snapshot::EntitySnapshot,
+    deletion_outline::DeletionOutline,
     error::EntityError,
     notification_fanout::{ChangedEntity, MutationSnapshots},
     notification_plan::{NotificationPlan, deletion},
@@ -26,13 +29,16 @@ use crate::{
 use andromeda_context_commit::{
     change_event::ChangeEvent,
     entity_mutation::EntityMutation,
-    history_record::deletion_history,
+    history_record::{deletion_history, deletion_tombstones},
     subscription_match::SubscriptionMatch,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
-use andromeda_ngsi_ld_model::notification::{ChangeOrigin, SysAttrsSnapshot};
+use andromeda_ngsi_ld_model::{
+    entity_change::EntityChange,
+    notification::{ChangeOrigin, SysAttrsSnapshot},
+};
 use chrono::Utc;
 use std::sync::Arc;
 
@@ -51,40 +57,62 @@ struct DeleteRewrite<'a> {
 impl ChunkRewrite for DeleteRewrite<'_> {
     type Entry = Identifier;
 
-    const READ: ChunkRead = ChunkRead::Snapshots;
+    type Read = DeletionRead;
 
     fn id(entry: &Identifier) -> &Identifier {
         entry
     }
 
-    fn build(
-        &self,
-        entry: Identifier,
-        snapshot: Option<&EntitySnapshot>,
-        _now: SystemInstant,
-    ) -> Result<PlannedWrite<Identifier>, Box<(Identifier, EntityError)>> {
-        let Some(snapshot) = snapshot else {
-            let error = EntityError::not_found(&entry);
-            return Err(Box::new((entry, error)));
+    fn build(&self, entry: Identifier, read: Option<DeletionRead>, _now: SystemInstant) -> Result<PlannedWrite<Identifier>, Box<(Identifier, EntityError)>> {
+        let write = match read {
+            None => {
+                let error = EntityError::not_found(&entry);
+                return Err(Box::new((entry, error)));
+            }
+            Some(DeletionRead::Outline { outline, change }) => outline_write(&entry, outline, change),
+            Some(DeletionRead::Removed(snapshot)) => {
+                let removed = &snapshot.state;
+                let sys_attrs = &snapshot.sys_attrs;
+                ChunkWrite {
+                    id: entry.clone(), // clone: the entry is kept to rebuild the write if the store refuses it
+                    entity: EntityMutation::Delete,
+                    // Clause 5.6.6 removes current state and leaves the Temporal
+                    // Evolution standing, so every instance the entity still held is
+                    // recorded as ended rather than being deleted with it.
+                    history: deletion_history(removed),
+                    plan: NotificationPlan {
+                        matches: self.service.delete_subscription_matches(self.target, &entry, removed, sys_attrs),
+                        events: deletion_events(&entry, removed, sys_attrs),
+                    },
+                }
+            }
         };
-        let removed = &snapshot.state;
-        let sys_attrs = &snapshot.sys_attrs;
-        let plan = NotificationPlan {
-            matches: self.service.delete_subscription_matches(self.target, &entry, removed, sys_attrs),
-            events: deletion_events(&entry, removed, sys_attrs),
-        };
-        Ok(PlannedWrite {
-            write: Some(ChunkWrite {
-                id: entry.clone(), // clone: the entry is kept to rebuild the write if the store refuses it
-                entity: EntityMutation::Delete,
-                // Clause 5.6.6 removes current state and leaves the Temporal
-                // Evolution standing, so every instance the entity still held is
-                // recorded as ended rather than being deleted with it.
-                history: deletion_history(removed),
-                plan,
-            }),
-            entry,
-        })
+        Ok(PlannedWrite { write: Some(write), entry })
+    }
+}
+
+/// The write deleting the entity `id` names, which no subscription can be
+/// owed a notification for, from its outline alone: the tombstones of every
+/// instance it held and of its Scope, and the change published without the
+/// removed state, which no subscriber renders.
+fn outline_write(id: &Identifier, outline: DeletionOutline, change: EntityChange) -> ChunkWrite {
+    let DeletionOutline { types, instances, scope, .. } = outline;
+    ChunkWrite {
+        id: id.clone(), // clone: the entry is kept to rebuild the write if the store refuses it
+        entity: EntityMutation::Delete,
+        history: deletion_tombstones(instances, scope),
+        plan: NotificationPlan {
+            matches: Vec::new(),
+            events: vec![
+                ChangeEvent::builder()
+                    .entity_id(id.clone()) // clone: the event owns its identifier
+                    .entity_types(types)
+                    .change(change)
+                    .occurred_at(Utc::now())
+                    .origin(ChangeOrigin::Local)
+                    .build(),
+            ],
+        },
     }
 }
 

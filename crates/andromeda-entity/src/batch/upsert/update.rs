@@ -7,7 +7,7 @@ use crate::{
         BatchResult,
         admitted_batch::{AdmittedBatchEntity, prepared_chunk},
         chunk::{ChunkWrite, UpdatedStates},
-        chunk_read_modify_write::{ChunkRead, ChunkRewrite, PlannedWrite},
+        chunk_read_modify_write::{ChunkRewrite, PlannedWrite},
         prepare::PreparedEntity,
         requested_state::stored_state,
         upsert::UpsertOutcome,
@@ -50,7 +50,7 @@ struct UpdateRewrite<'a> {
 impl ChunkRewrite for UpdateRewrite<'_> {
     type Entry = UpsertFragment;
 
-    const READ: ChunkRead = ChunkRead::Snapshots;
+    type Read = EntitySnapshot;
 
     fn id(entry: &UpsertFragment) -> &Identifier {
         match entry {
@@ -62,13 +62,13 @@ impl ChunkRewrite for UpdateRewrite<'_> {
     fn build(
         &self,
         entry: UpsertFragment,
-        snapshot: Option<&EntitySnapshot>,
+        snapshot: Option<EntitySnapshot>,
         now: SystemInstant,
     ) -> Result<PlannedWrite<UpsertFragment>, Box<(Identifier, EntityError)>> {
         let (target, service) = (self.target, self.service);
         match (entry, snapshot) {
             (UpsertFragment::Requested(prepared), Some(snapshot)) => {
-                let write = service.upsert_update_write(target, prepared.id.clone(), &prepared.document, snapshot, now)?; // clone: the entry is kept to rebuild the write if the store refuses it
+                let write = service.upsert_update_write(target, prepared.id.clone(), &prepared.document, &snapshot, now)?; // clone: the entry is kept to rebuild the write if the store refuses it
                 Ok(PlannedWrite {
                     entry: UpsertFragment::Requested(prepared),
                     write,
@@ -76,7 +76,7 @@ impl ChunkRewrite for UpdateRewrite<'_> {
             }
             (UpsertFragment::Inserted { id, stored }, Some(snapshot)) => {
                 let document = EntityDocument::from(&*stored);
-                let write = service.upsert_update_write(target, id.clone(), &document, snapshot, now)?; // clone: the entry is kept to rebuild the write if the store refuses it
+                let write = service.upsert_update_write(target, id.clone(), &document, &snapshot, now)?; // clone: the entry is kept to rebuild the write if the store refuses it
                 Ok(PlannedWrite {
                     entry: UpsertFragment::Requested(Box::new(PreparedEntity { id, document })),
                     write,

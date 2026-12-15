@@ -37,6 +37,15 @@ mod context_groups;
 mod create;
 /// Batch entity deletion.
 mod delete;
+/// Compare-and-set tests for the batch deletion, on both of its reads.
+#[cfg(test)]
+mod deletion_compare_and_set;
+/// What a batch deletion reads of each entity.
+mod deletion_read;
+/// Tests that a batch deletion reads the state it removes only for a
+/// subscription that may be owed it.
+#[cfg(test)]
+mod deletion_reads;
 /// Durable-match recording tests for the batch operations.
 #[cfg(test)]
 mod durable_match_recording;

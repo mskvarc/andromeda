@@ -37,25 +37,83 @@ use crate::{
     error::EntityError,
     side_effect::SideEffectPlacement,
 };
-use andromeda_context_commit::{attempt_instant::AttemptInstant, precondition::Precondition, write_retry::WRITE_ATTEMPTS};
+use andromeda_context_commit::{attempt_instant::AttemptInstant, entity_version::EntityVersion, precondition::Precondition, write_retry::WRITE_ATTEMPTS};
+use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_retry::retry_policy::RetryAttempt;
 use std::{
     collections::{HashMap, HashSet},
+    future,
     mem::take,
     ops::ControlFlow,
 };
 
-/// What a batch path reads before it builds its writes.
+/// What an attempt of a batch path reads of each entity it writes, and builds
+/// the entity's write against.
+pub(super) trait ChunkRead: Sized + Send {
+    /// What an attempt does with a write the store refused because the entity
+    /// moved on since the read, or appeared after the read found it absent.
+    const STALE: StaleWrite;
+
+    /// Read the entities `ids` names in the branch `target` names, keyed by
+    /// identifier: an entity the read found absent has no entry.
+    fn read_chunk<'a>(
+        service: &'a EntityService,
+        target: &'a ContextTarget,
+        ids: &'a [Identifier],
+    ) -> impl Future<Output = Result<HashMap<Identifier, Self>, EntityError>> + Send + 'a;
+
+    /// The version the entity stood at when it was read, which its write
+    /// holds against.
+    fn version(&self) -> EntityVersion;
+}
+
+/// What an attempt does with a write the store refused as stale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ChunkRead {
-    /// Every attempt reads the entities it writes, and a refusal a fresh read
-    /// can fix is attempted again.
-    Snapshots,
-    /// No attempt reads: every write creates its entity (clause 5.6.7), so an
-    /// entity that exists is a conflict no read can fix, and only a write the
-    /// store refused as predated is attempted again.
-    Nothing,
+pub(super) enum StaleWrite {
+    /// The entity is read again and its write rebuilt.
+    Reread,
+    /// The refusal is the entity's outcome: a read could not change it.
+    Settle,
+}
+
+/// What a path that only creates reads: nothing. Every write creates its
+/// entity (clause 5.6.7), so an entity that exists is a conflict no read can
+/// fix, and only a write the store refused as predated is attempted again.
+#[derive(Debug)]
+pub(super) enum Unread {}
+
+impl ChunkRead for Unread {
+    const STALE: StaleWrite = StaleWrite::Settle;
+
+    fn read_chunk<'a>(
+        _service: &'a EntityService,
+        _target: &'a ContextTarget,
+        _ids: &'a [Identifier],
+    ) -> impl Future<Output = Result<HashMap<Identifier, Unread>, EntityError>> + Send + 'a {
+        future::ready(Ok(HashMap::new()))
+    }
+
+    fn version(&self) -> EntityVersion {
+        match *self {}
+    }
+}
+
+/// A path that modifies what it reads reads each entity whole.
+impl ChunkRead for EntitySnapshot {
+    const STALE: StaleWrite = StaleWrite::Reread;
+
+    fn read_chunk<'a>(
+        service: &'a EntityService,
+        target: &'a ContextTarget,
+        ids: &'a [Identifier],
+    ) -> impl Future<Output = Result<HashMap<Identifier, EntitySnapshot>, EntityError>> + Send + 'a {
+        service.reader.get_snapshot_batch(target, ids)
+    }
+
+    fn version(&self) -> EntityVersion {
+        self.version
+    }
 }
 
 /// One batch path's part in a chunk read-modify-write: the write it builds for
@@ -65,15 +123,14 @@ pub(super) trait ChunkRewrite: Sync {
     /// every write, because a write the store refuses is rebuilt from it.
     type Entry: Send;
 
-    /// What the path reads before it builds its writes.
-    const READ: ChunkRead;
+    /// What the path reads of each entity before it builds its write.
+    type Read: ChunkRead;
 
     /// The entity `entry` writes.
     fn id(entry: &Self::Entry) -> &Identifier;
 
-    /// Build the write of `entry` against `snapshot`, the entity as this
-    /// attempt read it, or `None` when the attempt found it absent or read
-    /// nothing.
+    /// Build the write of `entry` against `read`, the entity as this attempt
+    /// read it, or `None` when the attempt found it absent or read nothing.
     ///
     /// The write's precondition is the driver's to state: the build only
     /// says what to write.
@@ -82,12 +139,7 @@ pub(super) trait ChunkRewrite: Sync {
     ///
     /// Answers the entity's identifier with the failure that settles it
     /// without a write, boxed because a failure is the rare outcome.
-    fn build(
-        &self,
-        entry: Self::Entry,
-        snapshot: Option<&EntitySnapshot>,
-        now: SystemInstant,
-    ) -> Result<PlannedWrite<Self::Entry>, Box<(Identifier, EntityError)>>;
+    fn build(&self, entry: Self::Entry, read: Option<Self::Read>, now: SystemInstant) -> Result<PlannedWrite<Self::Entry>, Box<(Identifier, EntityError)>>;
 }
 
 /// What the attempts of one chunk carry from one to the next.
@@ -189,18 +241,17 @@ impl EntityService {
         progress: &mut ChunkProgress,
     ) -> Result<Vec<R::Entry>, EntityError> {
         let ChunkProgress { settled, instant } = progress;
-        let mut snapshots = match R::READ {
-            ChunkRead::Snapshots => self.reader.get_snapshot_batch(placement.target(), ids).await?,
-            ChunkRead::Nothing => HashMap::new(),
-        };
+        let mut reads = R::Read::read_chunk(self, placement.target(), ids).await?;
 
         let mut writes = Vec::with_capacity(pending.len());
         let mut built = Vec::with_capacity(pending.len());
         for entry in pending {
-            let snapshot = snapshots.remove(R::id(&entry));
-            match rewrite.build(entry, snapshot.as_ref(), now) {
+            let read = reads.remove(R::id(&entry));
+            let precondition = read
+                .as_ref()
+                .map_or(Precondition::MustNotExist, |read| Precondition::UnchangedSince(read.version()));
+            match rewrite.build(entry, read, now) {
                 Ok(PlannedWrite { entry, write: Some(write) }) => {
-                    let precondition = snapshot.map_or(Precondition::MustNotExist, |snapshot| Precondition::UnchangedSince(snapshot.version));
                     writes.push(GuardedWrite { write, precondition });
                     built.push(entry);
                 }
@@ -231,9 +282,9 @@ impl EntityService {
                 id
             })
             .collect();
-        match R::READ {
-            ChunkRead::Snapshots => refused.extend(retryable.into_iter().map(|(id, _)| id)),
-            ChunkRead::Nothing => settled.errors.extend(retryable),
+        match R::Read::STALE {
+            StaleWrite::Reread => refused.extend(retryable.into_iter().map(|(id, _)| id)),
+            StaleWrite::Settle => settled.errors.extend(retryable),
         }
         Ok(built.into_iter().filter(|entry| refused.contains(R::id(entry))).collect())
     }
