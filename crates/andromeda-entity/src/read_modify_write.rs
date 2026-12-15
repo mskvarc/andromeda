@@ -30,7 +30,7 @@ use andromeda_context_commit::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
-use std::{ops::ControlFlow, slice::from_ref};
+use std::ops::ControlFlow;
 
 /// What one attempt of a computed write asked the store to do.
 #[derive(Clone, Copy)]
@@ -93,7 +93,7 @@ impl EntityService {
     where
         B: FnMut(&EntitySnapshot, SystemInstant) -> Result<Option<AtomicWrite>, EntityError>,
     {
-        let _id_guard = self.acquire_id_locks(target, from_ref(id)).await;
+        let _id_guard = self.id_locks.lock(target, id).await;
 
         let mut instant = AttemptInstant::default();
         let mut run = self.contended_run();

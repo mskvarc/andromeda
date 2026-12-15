@@ -59,8 +59,13 @@ andromeda-architecture-checks.workspace = true
 andromeda-ngsi-ld-compaction = { workspace = true, features = ["test-support"] }
 andromeda-retry = { workspace = true, features = ["test-support"] }
 async-trait = "0.1.92"
+criterion = "0.8.2"
 pretty_assertions = "1.4.1"
 serde_urlencoded = "0.7.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt", "time"] }
 uuid = "1.29.3"
+
+[[bench]]
+name = "id_locks"
+harness = false
