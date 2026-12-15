@@ -3,17 +3,24 @@
 //!
 //! The conflict check of a proxied registration reads the local Entities and
 //! the claims of the other proxied registrations inside the write, so what it
-//! reads is what the write commits against: [`RegistrationStore::begin_write`]
-//! keeps every other write that may claim, and the local part of every
-//! distributed Entity write, from going on until this one ends, and the check
-//! reads every claim and every Entity committed before it.
+//! reads is what the write commits against: once the write makes its claim,
+//! in [`RegistrationStore::begin_write`] or [`RegistrationWrite::claim`], every
+//! other write that may claim, and the local part of every distributed Entity
+//! write, waits until this one ends, and the check reads every claim and every
+//! Entity committed before it.
 //!
 //! [`RegistrationStore::begin_write`]: crate::store::RegistrationStore::begin_write
 
 use crate::{
     error::RegistrationError,
     resolved_update::ResolvedCsrUpdate,
-    store::{create_params::CreateCsrParams, entity_presence::EntityPresence, mutation::RegistrationMutation, written_registration::WrittenRegistration},
+    store::{
+        create_params::CreateCsrParams,
+        entity_presence::EntityPresence,
+        mutation::RegistrationMutation,
+        registration_claim::RegistrationClaim,
+        written_registration::WrittenRegistration,
+    },
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
@@ -26,6 +33,19 @@ use futures::future::BoxFuture;
 /// [`RegistrationWrite::update`], it writes nothing and lets the next write
 /// that may claim begin.
 pub trait RegistrationWrite: Send {
+    /// Make `claim` from now until the write ends, as a write
+    /// [`RegistrationStore::begin_write`] began to make it would: a
+    /// [`RegistrationClaim::Proxied`] claim waits here until the claiming
+    /// write before it and every local part of a distributed Entity write
+    /// committing have ended. A claim the write already makes, and a
+    /// [`RegistrationClaim::Additive`] one, wait on nothing.
+    ///
+    /// [`RegistrationStore::begin_write`]: crate::store::RegistrationStore::begin_write
+    fn claim<'life0, 'async_trait>(&'life0 mut self, claim: RegistrationClaim) -> BoxFuture<'async_trait, Result<(), RegistrationError>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait;
+
     /// Whether an Entity of the tenant's live branch answers `question`, an
     /// identifier query, as the write reads the Entities.
     ///

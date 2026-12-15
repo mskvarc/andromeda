@@ -35,7 +35,7 @@ impl RegistrationService {
             }
             None => generate_registration_id()?,
         };
-        let write = begin_conflict_free_write(self.repo.as_ref(), self.engine(), params.mode, &params.information, None).await?;
+        let write = begin_conflict_free_write(self.repo.as_ref(), self.engine(), params.mode, &params.information).await?;
         // Counted before the write is sent, so a registration is never held
         // uncounted. A duplicate is refused before anything is written, so its
         // count is given back; any other failure may have committed.

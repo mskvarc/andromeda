@@ -185,6 +185,7 @@ package(andromeda-test-suite) & binary(~andromeda_) & (
   | test(/(^|::)(a_csr_cre_9015)_/)
   | test(/(^|::)(a_csr_cre_9010|a_csr_cre_9011|a_csr_cre_9012|a_csr_upd_9001|a_csr_upd_9002)_/)
   | test(/(^|::)(a_csr_cre_9013|a_csr_cre_9014|a_csr_upd_9003)_/)
+  | test(/(^|::)(a_csr_upd_9004|a_csr_upd_9005)_/)
 )'''
 test-group = 'private-tenants'
 

@@ -20,6 +20,7 @@ use andromeda_registration::{
         RegistrationStore,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
+        held_registration::HeldRegistration,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
@@ -175,6 +176,17 @@ impl RegistrationStore for FixedRegistrationStore {
     ) -> BoxFuture<'async_trait, Result<Box<dyn RegistrationWrite + 'life0>, RegistrationError>>
     where
         'life0: 'async_trait,
+    {
+        Box::pin(async { Err(RegistrationError::StoreUnavailable) })
+    }
+
+    fn begin_update<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _id: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Option<HeldRegistration<'life0>>, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
     {
         Box::pin(async { Err(RegistrationError::StoreUnavailable) })
     }

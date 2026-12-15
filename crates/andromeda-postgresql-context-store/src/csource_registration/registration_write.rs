@@ -3,18 +3,19 @@
 //! its registration row.
 //!
 //! A creation or a replacement runs in the transaction of a
-//! [`PostgresRegistrationWrite`], which a write that may make a proxied claim
-//! begins by taking the tenant's claim lock, and in which it asks the local
-//! Entities and reads the claims of the other proxied registrations before it
-//! writes.
+//! [`PostgresRegistrationWrite`], in which a write that makes a proxied claim
+//! takes the tenant's claim lock, a creation as it begins and an update once it
+//! holds its registration, and asks the local Entities and reads the claims of
+//! the other proxied registrations before it writes.
 
 use crate::{
     context_source_change_clock::advance_and_commit,
     csource_registration::{
-        claim_lock::write_start,
+        claim_lock::{claim_statement, update_start, write_start},
         information_write::{prepare_information, replace_registration_information},
         local_presence::local_presence,
         registration_columns::{RegistrationFields, registration_columns},
+        registration_hold::hold,
         registration_lookup::overlap_select,
         registration_read::{expired_select, registrations_on, written},
         registration_statements::{csr_create_statement, csr_update_statement, delivery_state_insert, health_update},
@@ -42,6 +43,7 @@ use andromeda_registration::{
         entity_presence::EntityPresence,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
+        held_registration::HeldRegistration,
         mutation::RegistrationMutation,
         registration_claim::RegistrationClaim,
         registration_write::RegistrationWrite,
@@ -65,27 +67,77 @@ pub(super) struct PostgresRegistrationWrite<'store> {
     /// The tenant's entity-type-name dictionary, which a question to the local
     /// Entities reads registered types through.
     entity_type_names: &'store dyn NameLookup<EntityTypeName>,
+    /// The claim the write makes, a proxied one holding the claim lock alone.
+    claim: RegistrationClaim,
 }
 
 impl PostgresRegistrationWrite<'_> {
-    /// Begin a write of `store` that may make `claim`, holding the tenant's
-    /// claim lock alone when the claim is proxied.
-    pub(super) async fn begin(store: &PostgresRegistrationStore, claim: RegistrationClaim) -> Result<PostgresRegistrationWrite<'_>, RegistrationError> {
+    /// Begin a write of `store` as `start` says, making `claim`.
+    async fn begin_as<'store>(
+        store: &'store PostgresRegistrationStore,
+        start: &TransactionStart,
+        claim: RegistrationClaim,
+    ) -> Result<PostgresRegistrationWrite<'store>, RegistrationError> {
         let transaction = store
             .clock_writers
-            .begin(&write_start(claim))
+            .begin(start)
             .await
             .map_err(|error| persistence_error::<RegistrationError>(error))?;
         Ok(PostgresRegistrationWrite {
             transaction,
             attribute_names: store.attribute_names.as_ref(),
             entity_type_names: store.entity_type_names.as_ref(),
+            claim,
         })
+    }
+
+    /// Begin a write of `store` that may make `claim`, holding the tenant's
+    /// claim lock alone when the claim is proxied.
+    pub(super) async fn begin(store: &PostgresRegistrationStore, claim: RegistrationClaim) -> Result<PostgresRegistrationWrite<'_>, RegistrationError> {
+        PostgresRegistrationWrite::begin_as(store, &write_start(claim), claim).await
+    }
+
+    /// Begin the update of the registration `id` of `store`, holding it, and
+    /// read it under the hold: `None`, the transaction rolled back, when no
+    /// unexpired registration carries `id`.
+    pub(super) async fn begin_update<'store>(
+        store: &'store PostgresRegistrationStore,
+        id: &Identifier,
+    ) -> Result<Option<HeldRegistration<'store>>, RegistrationError> {
+        let mut write = PostgresRegistrationWrite::begin_as(store, &update_start(), RegistrationClaim::Additive).await?;
+        let Some(registration) = hold(&mut write.transaction, write.attribute_names, id).await? else {
+            write
+                .transaction
+                .rollback()
+                .await
+                .map_err(|error| persistence_error::<RegistrationError>(error))?;
+            return Ok(None);
+        };
+        Ok(Some(HeldRegistration {
+            registration,
+            write: Box::new(write),
+        }))
     }
 }
 
 #[async_trait]
 impl RegistrationWrite for PostgresRegistrationWrite<'_> {
+    async fn claim(&mut self, claim: RegistrationClaim) -> Result<(), RegistrationError> {
+        match (self.claim, claim) {
+            (RegistrationClaim::Additive, RegistrationClaim::Proxied) => {
+                claim_statement()
+                    .to_query()
+                    .execute(&mut *self.transaction)
+                    .await
+                    .map_err(|error| persistence_error::<RegistrationError>(error))?;
+                self.claim = RegistrationClaim::Proxied;
+                Ok(())
+            }
+            (RegistrationClaim::Proxied, RegistrationClaim::Additive | RegistrationClaim::Proxied)
+            | (RegistrationClaim::Additive, RegistrationClaim::Additive) => Ok(()),
+        }
+    }
+
     async fn local_presence(&mut self, question: &CompiledEntityQuery) -> Result<EntityPresence, RegistrationError> {
         local_presence(&mut self.transaction, question, self.attribute_names, self.entity_type_names)
             .await

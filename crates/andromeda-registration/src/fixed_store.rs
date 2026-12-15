@@ -1,29 +1,30 @@
 //! A fixed in-memory [`RegistrationStore`] for policy unit tests.
 
+/// The write the store begins.
+mod fixed_write;
+
 use crate::{
     error::RegistrationError,
-    resolved_update::ResolvedCsrUpdate,
+    fixed_store::fixed_write::FixedWrite,
     store::{
         RegistrationStore,
-        create_params::CreateCsrParams,
         entity_presence::EntityPresence,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
+        held_registration::HeldRegistration,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
         registration_claim::RegistrationClaim,
         registration_write::RegistrationWrite,
-        written_registration::WrittenRegistration,
     },
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     csource_change_revision::CsourceChangeRevision,
     registration::{ContextSourceRegistration, info::RegistrationInfo},
 };
-use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, entity::compiled::CompiledEntityQuery, page_window::PageWindow};
-use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
+use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use sonic_rs::json;
@@ -36,14 +37,16 @@ use std::sync::Mutex;
 /// identifier order, as a superset preselect is allowed to, leaving the
 /// clause 5.10.2.5 trim to the policy layer;
 /// `get` answers the registration carrying the requested identifier;
-/// `begin_write` records the claim the write makes, and the write it begins
-/// records each question it asks of the local Entities, answered with the
-/// presence the store was given, and each read of the claims, which return
-/// every registration, as a superset preselect is allowed to; that write's
-/// `create` answers the
+/// `begin_write` records the claim the write makes, `begin_update` that it
+/// holds the registration, answering the one it holds, and the write either
+/// begins records each claim it makes later, each question it asks of the
+/// local Entities, answered with the presence the store was given, and each
+/// read of the claims, which return every registration, as a superset
+/// preselect is allowed to; that write's `create` answers the
 /// registration it was handed as written, and its `update` records the
 /// resolved `information` it received so a test can assert what the policy
-/// layer would have written, and answers the held registration carrying it;
+/// layer would have written, and answers the held registration carrying it
+/// with its new name, description, mode and `information`;
 /// `delete` records
 /// the identifier it was asked to remove, so a test can tell what happened
 /// before the row went from what happened after; `delete_expired` answers the
@@ -51,6 +54,9 @@ use std::sync::Mutex;
 pub(crate) struct FixedStore {
     /// The registrations the store holds.
     registrations: Vec<ContextSourceRegistration>,
+    /// The registrations an update holds, when they are no longer those a read
+    /// outside a write answered.
+    current: Option<Vec<ContextSourceRegistration>>,
     /// How the store answers a creation.
     creation: CreationAnswer,
     /// How a write answers every question it asks of the local Entities.
@@ -70,16 +76,14 @@ pub(crate) struct FixedStore {
 pub(crate) enum WriteStep {
     /// A write that may make the claim began.
     Begun(RegistrationClaim),
+    /// An update began, holding the registration.
+    Held,
+    /// The write made the claim after it began.
+    Claimed(RegistrationClaim),
     /// The write asked the local Entities a question.
     EntitiesAsked,
     /// The write read the claims of the other proxied registrations.
     ClaimsRead,
-}
-
-/// A write a [`FixedStore`] began.
-struct FixedWrite<'store> {
-    /// The store the write writes to.
-    store: &'store FixedStore,
 }
 
 /// How a [`FixedStore`] answers a creation.
@@ -98,6 +102,7 @@ impl FixedStore {
     pub(crate) fn new(registrations: Vec<ContextSourceRegistration>) -> FixedStore {
         FixedStore {
             registrations,
+            current: None,
             creation: CreationAnswer::Written,
             presence: EntityPresence::Absent,
             expired: Vec::new(),
@@ -117,6 +122,14 @@ impl FixedStore {
     /// Entities with `presence`.
     pub(crate) fn answering_presence(mut self, presence: EntityPresence) -> FixedStore {
         self.presence = presence;
+        self
+    }
+
+    /// The same store, its updates holding `current` in place of the
+    /// registrations a read outside a write answers, as after another update
+    /// committed since that read.
+    pub(crate) fn changed_meanwhile(mut self, current: Vec<ContextSourceRegistration>) -> FixedStore {
+        self.current = Some(current);
         self
     }
 
@@ -144,6 +157,15 @@ impl FixedStore {
     /// Record `step` of a write.
     fn record(&self, step: WriteStep) {
         self.steps.lock().expect("write log").push(step);
+    }
+
+    /// The registration carrying `id` as an update holds it.
+    fn held(&self, id: &Identifier) -> Option<&ContextSourceRegistration> {
+        self.current
+            .as_deref()
+            .unwrap_or(&self.registrations)
+            .iter()
+            .find(|registration| registration.id == *id)
     }
 }
 
@@ -187,6 +209,22 @@ impl RegistrationStore for FixedStore {
         self.record(WriteStep::Begun(claim));
         let write: Box<dyn RegistrationWrite + 'life0> = Box::new(FixedWrite { store: self });
         Box::pin(async move { Ok(write) })
+    }
+
+    fn begin_update<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        id: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Option<HeldRegistration<'life0>>, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        self.record(WriteStep::Held);
+        let held = self.held(id).cloned().map(|registration| HeldRegistration {
+            registration,
+            write: Box::new(FixedWrite { store: self }),
+        });
+        Box::pin(async move { Ok(held) })
     }
 
     fn committed_revision<'life0, 'async_trait>(&'life0 self) -> BoxFuture<'async_trait, Result<CsourceChangeRevision, RegistrationError>>
@@ -277,83 +315,6 @@ impl RegistrationStore for FixedStore {
         'life1: 'async_trait,
     {
         Box::pin(async { Ok(()) })
-    }
-}
-
-impl RegistrationWrite for FixedWrite<'_> {
-    fn local_presence<'life0, 'life1, 'async_trait>(
-        &'life0 mut self,
-        _question: &'life1 CompiledEntityQuery,
-    ) -> BoxFuture<'async_trait, Result<EntityPresence, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-    {
-        self.store.record(WriteStep::EntitiesAsked);
-        let presence = self.store.presence;
-        Box::pin(async move { Ok(presence) })
-    }
-
-    fn find_overlapping<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 mut self,
-        _entity_id: Option<&'life1 Identifier>,
-        _attributes: &'life2 [AttributeName],
-    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-    {
-        self.store.record(WriteStep::ClaimsRead);
-        let held = self.store.registrations.clone();
-        Box::pin(async { Ok(held) })
-    }
-
-    fn create<'life0, 'life1, 'async_trait>(
-        self: Box<Self>,
-        id: &'life0 Identifier,
-        params: &'life1 CreateCsrParams,
-    ) -> BoxFuture<'async_trait, Result<WrittenRegistration, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-    {
-        let mut created = registration(id.as_str(), "inclusive", &json!(params.information));
-        created.access.mode = Some(params.mode);
-        let answer = match self.store.creation {
-            CreationAnswer::Written => Ok(WrittenRegistration {
-                revision: CsourceChangeRevision::from(1),
-                registration: created,
-            }),
-            CreationAnswer::Duplicate => Err(RegistrationError::already_exists(id)),
-            CreationAnswer::Unavailable => Err(RegistrationError::from(PersistenceFailure::Unavailable)),
-        };
-        Box::pin(async move { answer })
-    }
-
-    fn update<'life0, 'life1, 'async_trait>(
-        self: Box<Self>,
-        id: &'life0 Identifier,
-        values: &'life1 ResolvedCsrUpdate,
-    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<WrittenRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-    {
-        self.store.updated_information.lock().expect("update log").push(values.information.clone());
-        let mutation = match self.store.registrations.iter().find(|registration| registration.id == *id) {
-            Some(held) => {
-                let mut updated = held.clone();
-                updated.coverage.information = values.information.clone();
-                updated.access.mode = Some(values.mode);
-                RegistrationMutation::Applied(WrittenRegistration {
-                    revision: CsourceChangeRevision::from(1),
-                    registration: updated,
-                })
-            }
-            None => RegistrationMutation::Missing,
-        };
-        Box::pin(async move { Ok(mutation) })
     }
 }
 

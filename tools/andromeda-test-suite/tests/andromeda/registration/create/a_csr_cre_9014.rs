@@ -5,11 +5,12 @@ use andromeda_test_suite::{
     answered_status::AnsweredStatus,
     broker,
     broker_role::BrokerRole,
-    claim_race::{ClaimedSpeed, sent_while_uncommitted},
+    claimed_speed::ClaimedSpeed,
     cleanup::Cleanup,
     namespace::Namespace,
     problem::{answered, problem, service_unavailable},
     tenant_management::database_of,
+    uncommitted_race::sent_while_uncommitted,
 };
 use googletest::prelude::*;
 use http::StatusCode;

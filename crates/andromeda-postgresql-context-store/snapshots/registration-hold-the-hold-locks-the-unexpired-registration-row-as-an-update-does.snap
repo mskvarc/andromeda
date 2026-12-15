@@ -1,0 +1,15 @@
+---
+source: crates/andromeda-postgresql-context-store/src/csource_registration/registration_hold.rs
+---
+SELECT
+  1
+FROM
+  "context_source_registrations"
+WHERE
+  "id" = $1
+  AND (
+    "expires_at" IS NULL
+    OR "expires_at" > NOW()
+  )
+FOR NO KEY UPDATE
+1: String 'urn:ngsi-ld:ContextSourceRegistration:held'

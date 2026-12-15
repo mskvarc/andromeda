@@ -12,6 +12,7 @@ use andromeda_registration::{
         RegistrationStore,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
+        held_registration::HeldRegistration,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
@@ -99,6 +100,10 @@ impl RegistrationStore for ScriptedRegistrations {
     }
 
     async fn begin_write(&self, _claim: RegistrationClaim) -> Result<Box<dyn RegistrationWrite + '_>, RegistrationError> {
+        Err(RegistrationError::StoreUnavailable)
+    }
+
+    async fn begin_update(&self, _id: &Identifier) -> Result<Option<HeldRegistration<'_>>, RegistrationError> {
         Err(RegistrationError::StoreUnavailable)
     }
 
