@@ -21,7 +21,7 @@ use crate::{
     attribute::{
         geo_property_value::GeoPropertyValue,
         instance_member::{InstanceMembers, SortedValue},
-        instance_node::{geo_refusal, json, required, typed_value_member, value_refusal},
+        instance_node::{geo_refusal, json, required, string_member, typed_value_member, value_refusal},
         member_reading::MemberReading,
         member_value_reading::{optional_dataset_member, optional_instance_id_member},
         merge_member::MergeMember,
@@ -34,7 +34,6 @@ use crate::{
         value::NgsiLdValue,
         value_member::ValueMember,
     },
-    formed_string::FormedString,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember, RefusedNode},
 };
 use andromeda_json_literal::JsonLiteral;
@@ -89,8 +88,8 @@ pub struct MergeInstance {
     pub declaration: Declaration,
     /// The family's value member, when written.
     pub value: Option<Patched<MergeValue>>,
-    /// `unitCode`, a Property's own, in the form it is written in.
-    pub unit_code: Option<Patched<FormedString<UnitCode>>>,
+    /// `unitCode`, a Property's own.
+    pub unit_code: Option<Patched<UnitCode>>,
     /// `valueType`, the property families' own.
     pub value_type: Option<Patched<CoercedTerm>>,
     /// `objectType`, the relationship families' own.
@@ -177,7 +176,10 @@ impl MergeInstance {
             unit_code: patched_unit_code_member(name, members.unit_code)?,
             value_type: patched_member(members.value_type, RefusedMember::ValueType)?,
             object_type: patched_member(members.object_type, RefusedMember::ObjectType)?,
-            entity_id_sealed: members.entity_id_sealed.map(|seal| json(seal, RefusedMember::EntityIdSealed)).transpose()?,
+            entity_id_sealed: members
+                .entity_id_sealed
+                .map(|seal| string_member(seal, RefusedMember::EntityIdSealed))
+                .transpose()?,
             entity_type_sealed: members.entity_type_sealed.map(|seal| json(seal, RefusedMember::EntityTypeSealed)).transpose()?,
             dataset_id: optional_dataset_member(system.dataset_id)?,
             expires_at: patched_instant_member(system.expires_at, RefusedMember::ExpiresAt)?,

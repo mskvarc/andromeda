@@ -1,10 +1,11 @@
 //! Reading the `unitCode` of a compact attribute instance or merge fragment.
 //!
 //! Table 5.2.5-1 types `unitCode` as a String holding a UN/CEFACT common code.
-//! The core term has no type mapping, so a context with a default `@language`
-//! or `@direction` has JSON-LD compaction write the code as a value object
-//! (JSON-LD 1.1 API section 6.3.2), and a client may write it so: either form
-//! names the same code, and the member keeps the form it is written in.
+//! The core term has no type mapping, so under a context with a default
+//! `@language` or `@direction` a client may write the code as a value object
+//! (JSON-LD 1.1 API section 6.3.2). Either form names the same code, and the
+//! member holds the code alone, written as the String the table types it as
+//! whatever context it is written under.
 //!
 //! Absent is no unit, and a JSON `null` is no value of any member (clause
 //! 5.2.1). In a merge fragment the NGSI-LD Null removes the unit held (clause
@@ -16,7 +17,6 @@ use crate::{
         member_value_reading::{attribute_name, refused_member},
         patched::Patched,
     },
-    formed_string::FormedString,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
 };
 use andromeda_ngsi_ld_lexicon::unit_code_resolution::{UnitCodeRefusal, resolve_unit_code};
@@ -47,7 +47,7 @@ pub enum UnitCodeFault {
 ///
 /// Returns [`NodeRefusal::Null`] for a JSON `null` member and
 /// [`NodeRefusal::UnitCodeUnusable`] for a member naming no common code.
-pub(crate) fn unit_code_member<'n, N: CompactNode<'n>>(attribute: &str, member: Option<N>) -> Result<Option<FormedString<UnitCode>>, NodeReadError> {
+pub(crate) fn unit_code_member<'n, N: CompactNode<'n>>(attribute: &str, member: Option<N>) -> Result<Option<UnitCode>, NodeReadError> {
     member.map(|member| unit_code(attribute, member)).transpose()
 }
 
@@ -58,10 +58,7 @@ pub(crate) fn unit_code_member<'n, N: CompactNode<'n>>(attribute: &str, member: 
 /// # Errors
 ///
 /// As [`unit_code_member`].
-pub(crate) fn patched_unit_code_member<'n, N: CompactNode<'n>>(
-    attribute: &str,
-    member: Option<N>,
-) -> Result<Option<Patched<FormedString<UnitCode>>>, NodeReadError> {
+pub(crate) fn patched_unit_code_member<'n, N: CompactNode<'n>>(attribute: &str, member: Option<N>) -> Result<Option<Patched<UnitCode>>, NodeReadError> {
     match member {
         None => Ok(None),
         Some(member) if is_null_string(member) => Ok(Some(Patched::Null)),
@@ -70,7 +67,7 @@ pub(crate) fn patched_unit_code_member<'n, N: CompactNode<'n>>(
 }
 
 /// The code a present `unitCode` member names, located at the member.
-fn unit_code<'n, N: CompactNode<'n>>(attribute: &str, member: N) -> Result<FormedString<UnitCode>, NodeReadError> {
+fn unit_code<'n, N: CompactNode<'n>>(attribute: &str, member: N) -> Result<UnitCode, NodeReadError> {
     let member = required(member, RefusedMember::UnitCode)?;
     match formed_unit_code(member) {
         Ok(code) => Ok(code),
@@ -85,20 +82,19 @@ fn unit_code<'n, N: CompactNode<'n>>(attribute: &str, member: N) -> Result<Forme
 }
 
 /// The code `node` names, bare or as a value object.
-fn formed_unit_code<'n, N: CompactNode<'n>>(node: N) -> Result<FormedString<UnitCode>, UnitCodeFault> {
+fn formed_unit_code<'n, N: CompactNode<'n>>(node: N) -> Result<UnitCode, UnitCodeFault> {
     let literal = string_literal(node)?.ok_or(UnitCodeFault::NotAString)?;
-    Ok(FormedString::new(resolve_unit_code(&literal.text)?, literal.form))
+    Ok(resolve_unit_code(&literal.text)?)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
         attribute::{instance::Attribute, member_reading::MemberReading, merge_member::MergeMember, patched::Patched, unit_code_member::UnitCodeFault},
-        formed_string::FormedString,
         node_refusal::{NodeReadError, NodeRefusal},
     };
     use andromeda_json_literal::raw_json::RawJson;
-    use andromeda_ngsi_ld_representation::string_literal::{StringForm, ValueObjectFault};
+    use andromeda_ngsi_ld_representation::string_literal::ValueObjectFault;
     use cefact_units::UnitCode;
     use sonic_rs::{Value, json};
 
@@ -109,7 +105,7 @@ mod tests {
     }
 
     /// The `unitCode` of the instance `value` reads as.
-    fn unit_code(value: &Value) -> Option<FormedString<UnitCode>> {
+    fn unit_code(value: &Value) -> Option<UnitCode> {
         match instance(value).expect("the instance reads") {
             Attribute::Property(property) => property.unit_code,
             Attribute::GeoProperty(geo_property) => geo_property.unit_code,
@@ -142,24 +138,25 @@ mod tests {
             ("GeoProperty", json!({"value": {"type": "Point", "coordinates": [1, 2]}})),
             ("ListProperty", json!({"valueList": [1, 2]})),
         ] {
-            for (written, form) in [(json!("CEL"), StringForm::Bare), (json!({"@value": "CEL"}), StringForm::ValueObject)] {
+            for written in [json!("CEL"), json!({"@value": "CEL"}), json!({"@value": "CEL", "@language": "fr"})] {
                 let mut instance = value.clone();
                 instance["type"] = json!(family);
                 instance["unitCode"] = written;
-                pretty_assertions::assert_eq!(unit_code(&instance), Some(FormedString::new(UnitCode::Cel, form)), "{instance}");
+                pretty_assertions::assert_eq!(unit_code(&instance), Some(UnitCode::Cel), "{instance}");
             }
         }
     }
 
-    /// The member keeps its form, so it is written back as it was read.
+    /// Table 5.2.5-1: the member is a String, so it is written as the bare
+    /// code whichever form it was read in.
     #[test]
-    fn a_unit_code_is_written_back_in_the_form_it_was_read_in() {
-        for written in [json!("CEL"), json!({"@value": "CEL"})] {
+    fn a_unit_code_is_written_back_as_the_bare_code_whichever_form_it_was_read_in() {
+        for written in [json!("CEL"), json!({"@value": "CEL"}), json!({"@value": "CEL", "@direction": "rtl"})] {
             let property = json!({"type": "Property", "value": 21, "unitCode": written});
             let read = sonic_rs::to_string(&instance(&property).expect("the instance reads"))
                 .and_then(|text| sonic_rs::from_str::<Value>(&text))
                 .expect("serialises");
-            pretty_assertions::assert_eq!(read, property);
+            pretty_assertions::assert_eq!(read, json!({"type": "Property", "value": 21, "unitCode": "CEL"}), "{written}");
         }
     }
 
@@ -187,11 +184,8 @@ mod tests {
     #[test]
     fn a_merge_fragment_reads_a_unit_code_in_either_form() {
         for (written, expected) in [
-            (json!("CEL"), Patched::Set(FormedString::new(UnitCode::Cel, StringForm::Bare))),
-            (
-                json!({"@value": "CEL"}),
-                Patched::Set(FormedString::new(UnitCode::Cel, StringForm::ValueObject)),
-            ),
+            (json!("CEL"), Patched::Set(UnitCode::Cel)),
+            (json!({"@value": "CEL"}), Patched::Set(UnitCode::Cel)),
             (json!("urn:ngsi-ld:null"), Patched::Null),
             (json!({"@value": "urn:ngsi-ld:null"}), Patched::Null),
         ] {

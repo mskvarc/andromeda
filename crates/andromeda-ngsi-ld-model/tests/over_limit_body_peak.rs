@@ -41,7 +41,7 @@ const PEAK_GROWTH: u64 = 1_024;
 
 /// The peak bytes of reading, within the limit, a body of 200 concise
 /// attributes, one of 100 instances and one of 200 sub-attributes.
-const WITHIN_LIMIT_PEAKS: [u64; 3] = [206_175, 199_431, 223_543];
+const WITHIN_LIMIT_PEAKS: [u64; 3] = [201_375, 194_823, 218_743];
 
 /// The decode bounds of the default geometry position limit and an entity
 /// value limit of `ENTITY_VALUES`.

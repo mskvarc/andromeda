@@ -13,11 +13,11 @@ use sonic_rs::json;
 
 /// Pins: an Entity created under a stored @context setting `"@language": "fr"` with the `scope` `["/Madrid",
 /// {"@value": "/Fleet"}]` answers 201, and reads back with the `scope` `["/Madrid", "/Fleet"]` under the Core
-/// @context and `[{"@value": "/Madrid"}, {"@value": "/Fleet"}]` under the same @context
-/// Clause: 4.18, 5.5.7, JSON-LD 1.1 API section 6.3.2
-///
-/// The array is valid JSON-LD: the bare Scope expands tagged with the default language and the value object untagged.
-/// A Scope is an NGSI-LD String, which carries no language, so both are stored as the untagged Scopes.
+/// @context and under the same @context
+/// Clause: 4.18, 5.5.7, Table 5.2.4-1, JSON-LD 1.1 API section 6.3.2
+/// Recorded: the array is valid JSON-LD, the bare Scope expanding tagged with the default language and the value
+/// object untagged. A Scope is an NGSI-LD String, which carries no language (Table 5.2.4-1), so Andromeda stores both
+/// as the untagged Scopes and answers each as a JSON string under every @context.
 #[gtest]
 #[tokio::test]
 async fn n_ctx_exp_9601_a_scope_mixing_bare_scopes_and_value_objects_is_admitted() -> Result<()> {
@@ -30,8 +30,6 @@ async fn n_ctx_exp_9601_a_scope_mixing_bare_scopes_and_value_objects_is_admitted
     let core = reader(&broker, &namespace, Route::Core, Terms::None).await?;
     expect_core_string(&core, &probe, CoreString::Scope, &json!(SCOPES), "Core").await?;
     let under_french = reader(&broker, &namespace, Route::Walk, Terms::Language).await?;
-    let [first, second] = SCOPES;
-    let expected = json!([{"@value": first}, {"@value": second}]);
-    expect_core_string(&under_french, &probe, CoreString::Scope, &expected, "fr").await?;
+    expect_core_string(&under_french, &probe, CoreString::Scope, &json!(SCOPES), "fr").await?;
     Ok(())
 }

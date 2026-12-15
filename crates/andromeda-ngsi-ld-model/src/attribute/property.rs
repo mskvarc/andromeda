@@ -1,9 +1,6 @@
 //! The Property attribute family (ETSI GS CIM 009 clause 5.2.5).
 
-use crate::{
-    attribute::{common_fields::CommonAttributeFields, value::NgsiLdValue, value_member::ValueMember},
-    formed_string::FormedString,
-};
+use crate::attribute::{common_fields::CommonAttributeFields, value::NgsiLdValue, value_member::ValueMember};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 use cefact_units::UnitCode;
@@ -18,14 +15,16 @@ pub struct Property {
     /// Property value.
     #[serde(skip_serializing_if = "ValueMember::is_redefined")]
     pub value: ValueMember<NgsiLdValue>,
-    /// Measurement unit code, in the form it is written in.
-    pub unit_code: Option<FormedString<UnitCode>>,
+    /// Measurement unit code, a String (Table 5.2.5-1) written bare under
+    /// every context.
+    pub unit_code: Option<UnitCode>,
     /// Optional JSON-LD datatype for `value`, as written (Table 5.2.5-1).
     pub value_type: Option<CoercedTerm>,
     /// Previous value emitted in notifications when `showChanges` is active.
     pub previous_value: Option<NgsiLdValue>,
     /// The non-reified `entityIdSealed` subproperty of the `ngsildproof`
-    /// Property, as written (clause 4.5.2.2).
+    /// Property (clause 4.5.2.2). A string written as a value object is held
+    /// as the bare string, anything else as written.
     pub entity_id_sealed: Option<JsonLiteral>,
     /// The non-reified `entityTypeSealed` subproperty of the `ngsildproof`
     /// Property, as written (clause 4.5.2.2).
@@ -37,10 +36,7 @@ pub struct Property {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        attribute::{instance::Attribute, value::NgsiLdValue, value_member::ValueMember},
-        formed_string::FormedString,
-    };
+    use crate::attribute::{instance::Attribute, value::NgsiLdValue, value_member::ValueMember};
     use andromeda_json_literal::JsonLiteral;
     use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
     use cefact_units::UnitCode;
@@ -95,7 +91,7 @@ mod tests {
         let Attribute::Property(property) = attr else {
             panic!("expected Property");
         };
-        pretty_assertions::assert_eq!(property.unit_code, Some(FormedString::Bare(UnitCode::Kgm)));
+        pretty_assertions::assert_eq!(property.unit_code, Some(UnitCode::Kgm));
         pretty_assertions::assert_eq!(
             sonic_rs::to_string(&property)
                 .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))

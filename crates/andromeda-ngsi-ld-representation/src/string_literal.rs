@@ -8,8 +8,9 @@
 //! API Value Compaction (section 6.3.2) writes an untagged string as a value
 //! object, `{"@value": "CEL"}`, and a client may write either form. Both forms
 //! hold the same NGSI-LD String (Table 5.2.5-1): a language or a direction is
-//! no part of it. A reader takes the text alike from either form and keeps the
-//! form it met, so the member is written back, and expanded, as it was written.
+//! no part of it. A reader takes the text alike from either form and reports
+//! the form it met, for a reader of a value, which keeps it, to tell them
+//! apart.
 //!
 //! A value object is an object holding `@value` (JSON-LD 1.1 section 9.5).
 //! One standing for a string holds a string there, and may hold a `@language`

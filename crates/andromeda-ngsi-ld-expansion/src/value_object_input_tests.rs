@@ -61,3 +61,30 @@ async fn core_strings_written_as_value_objects_under_a_default_language_store_as
     pretty_assertions::assert_eq!(members.id().map(NodeId::as_str), Some("urn:ngsi-ld:Geometry:1"));
     pretty_assertions::assert_eq!(members.bbox().map(|bbox| bbox.ordinates().collect::<Vec<_>>()), Some(vec![1.0, 2.0, 1.0, 2.0]));
 }
+
+/// Tables 5.2.4-1 and 5.2.5-1: the broker answers each String bare under any
+/// context, so a client writing an answer back under the same context writes
+/// the bare Strings under its default `@language` or `@direction`. Expansion
+/// tags each with the default, a tag no String holds, so the entity is stored
+/// as the one written bare under the Core @context.
+#[tokio::test]
+async fn bare_core_strings_written_under_a_default_language_or_direction_store_as_under_the_core_context() {
+    let engine = engine();
+    let bare = entity(&engine, written(|text| json!(text)), Normalization::Entity)
+        .await
+        .expect("the fixture expands")
+        .agreed();
+    for defaults in [
+        json!({"@language": "fr"}),
+        json!({"@direction": "rtl"}),
+        json!({"@language": "en", "@direction": "ltr"}),
+    ] {
+        let mut under_defaults = written(|text| json!(text));
+        under_defaults["@context"] = defaults.clone();
+        let stored = entity(&engine, under_defaults, Normalization::Entity)
+            .await
+            .expect("the fixture expands")
+            .agreed();
+        pretty_assertions::assert_eq!(stored, bare, "{defaults}");
+    }
+}

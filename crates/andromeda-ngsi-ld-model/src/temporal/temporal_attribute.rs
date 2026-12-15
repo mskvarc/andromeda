@@ -114,6 +114,7 @@ impl TemporalAttribute {
 #[cfg(test)]
 mod tests {
     use crate::{
+        attribute::instance::Attribute,
         node_refusal::{NodeReadError, NodeRefusal, RefusedNode},
         temporal::temporal_attribute::TemporalAttribute,
     };
@@ -143,6 +144,71 @@ mod tests {
         .expect("the object reads")
         .expect("it holds a Scope history");
         pretty_assertions::assert_eq!(history.instances().len(), 2);
+    }
+
+    /// The JSON each instance of the Scope history of the object `body` holds
+    /// as its value.
+    fn history_values(body: &Value) -> Vec<String> {
+        history_of(body)
+            .expect("the object reads")
+            .expect("it holds a Scope history")
+            .instances()
+            .iter()
+            .map(|instance| match instance {
+                Attribute::Property(property) => property.value.read().expect("a read value").literal().text().to_owned(),
+                other @ (Attribute::Relationship(_)
+                | Attribute::VocabProperty(_)
+                | Attribute::GeoProperty(_)
+                | Attribute::LanguageProperty(_)
+                | Attribute::JsonProperty(_)
+                | Attribute::ListProperty(_)
+                | Attribute::ListRelationship(_)) => panic!("a Property: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// Clause 4.5.6 with Table 5.2.4-1: each value of the Scope history is the
+    /// Scope or the Scopes in force, String or String[], so a string written as
+    /// a value object, as a client may under a default `@language` or
+    /// `@direction` (JSON-LD 1.1 API section 6.3.2), is held as the bare string,
+    /// in the normalized and the simplified temporal representations alike, the
+    /// Null of a deleted Scope included.
+    #[test]
+    fn the_scope_history_holds_each_scope_as_the_bare_string() {
+        let normalized = history_values(&json!({
+            "scope": [
+                {"type": "Property", "value": {"@value": "/Madrid"}, "createdAt": "2025-01-01T00:00:01Z"},
+                {"type": "Property", "value": {"@value": "/Fleet", "@language": "fr"}, "createdAt": "2025-01-01T00:00:02Z"},
+                {"type": "Property", "value": "/Bare", "createdAt": "2025-01-01T00:00:03Z"},
+                {"type": "Property", "value": [{"@value": "/A"}, "/B", {"@value": "/C", "@direction": "rtl"}], "createdAt": "2025-01-01T00:00:04Z"},
+                {"type": "Property", "value": {"@value": "urn:ngsi-ld:null"}, "deletedAt": "2025-01-02T00:00:00Z"}
+            ]
+        }));
+        pretty_assertions::assert_eq!(
+            normalized,
+            [r#""/Madrid""#, r#""/Fleet""#, r#""/Bare""#, r#"["/A","/B","/C"]"#, r#""urn:ngsi-ld:null""#]
+        );
+        let simplified = history_values(&json!({
+            "scope": {"type": "Property", "values": [
+                [{"@value": "/Madrid", "@direction": "rtl"}, "2025-01-01T00:00:01Z"],
+                [[{"@value": "/A"}, {"@value": "/B"}], "2025-01-01T00:00:02Z"]
+            ]}
+        }));
+        pretty_assertions::assert_eq!(simplified, [r#""/Madrid""#, r#"["/A","/B"]"#]);
+    }
+
+    /// The value of an Attribute other than the Scope history is data, which
+    /// keeps the value object it is written as (clause 4.6.4).
+    #[test]
+    fn the_value_of_an_attribute_keeps_its_value_object() {
+        let raw = RawJson::validated(json!([{"type": "Property", "value": {"@value": "/Madrid"}}]).to_string()).expect("raw JSON");
+        let attribute = TemporalAttribute::from_node("speed", raw.piece())
+            .expect("the attribute reads")
+            .expect("it holds an instance");
+        let [Attribute::Property(property)] = attribute.instances() else {
+            panic!("one Property: {attribute:?}");
+        };
+        pretty_assertions::assert_eq!(property.value.read().expect("a read value").literal().text(), r#"{"@value":"/Madrid"}"#);
     }
 
     #[test]
