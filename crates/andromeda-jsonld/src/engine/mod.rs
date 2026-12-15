@@ -35,5 +35,6 @@ pub(crate) mod processed_context_cache;
 pub(crate) mod processing_warning;
 pub mod processor;
 pub mod processor_text;
+pub(crate) mod rolled_back_context;
 pub mod term_lookup;
 pub(crate) mod user_context_scan;

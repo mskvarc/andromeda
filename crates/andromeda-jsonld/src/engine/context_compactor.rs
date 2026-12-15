@@ -310,6 +310,7 @@ mod tests {
         engine::{
             expanded_text::ExpandedText,
             options::{CompactOptions, ContextStripping},
+            preloaded_engine::engine_preloading,
             processor::JsonLdEngine,
         },
         error::JsonLdError,
@@ -415,6 +416,48 @@ mod tests {
                 HostedReference::Unrelated
             }
         }
+    }
+
+    /// Clause 5.5.7: the core context keeps absolute precedence when a
+    /// document is compacted, so every node object JSON-LD 1.1 compacts under
+    /// the context in force before one that does not propagate (Compaction
+    /// algorithm step 2), the entity among them, writes the core terms. The
+    /// request's own `speed` is rolled back with that context, and its IRI is
+    /// written whole, as clause 5.5.7 has it where no term matches.
+    #[tokio::test]
+    async fn the_core_context_compacts_every_node_object_under_a_context_that_does_not_propagate() {
+        let engine = engine_preloading(&[(
+            "https://example.org/unpropagated.jsonld".to_owned(),
+            json!({ "@context": { "@propagate": false, "speed": "https://example.org/speed" } }),
+        )]);
+        let spec = ContextSpec::from_body(literal(&json!("https://example.org/unpropagated.jsonld")));
+        let expanded = json!([{
+            "@id": "urn:ngsi-ld:Car:1",
+            "@type": ["https://uri.etsi.org/ngsi-ld/default-context/Car"],
+            "https://example.org/speed": [{
+                "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
+                "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}]
+            }]
+        }]);
+
+        let compacted: Value = sonic_rs::from_str(
+            engine
+                .compactor(&spec)
+                .compact(ExpandedText::Assembled(expanded.to_string().as_bytes()), STRIP)
+                .await
+                .expect("the entity compacts")
+                .text(),
+        )
+        .expect("JSON");
+
+        pretty_assertions::assert_eq!(
+            compacted,
+            json!({
+                "id": "urn:ngsi-ld:Car:1",
+                "type": "Car",
+                "https://example.org/speed": {"type": "Property", "value": 1}
+            })
+        );
     }
 
     /// RFC 8259 section 8.1: JSON text is UTF-8; bytes inside a string that

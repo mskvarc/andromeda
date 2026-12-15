@@ -17,7 +17,13 @@ use crate::{
     context_spec::ContextSpec,
     context_terms::context_terms,
     document_context::processed_context,
-    engine::{context_syntax::context_syntax, core_iri_terms::without_core_iri_terms, document_base::without_base_iri, processing_warning::LoggedWarnings},
+    engine::{
+        context_syntax::context_syntax,
+        core_iri_terms::without_core_iri_terms,
+        document_base::without_base_iri,
+        processing_warning::LoggedWarnings,
+        rolled_back_context::{RolledBackContextError, with_core_in_rolled_back_contexts},
+    },
     error::JsonLdError,
     loader::{error::LoaderError, http::HttpContextLoader},
 };
@@ -67,7 +73,9 @@ impl CompactionContext {
     /// base IRI: an NGSI-LD document has none, so compaction writes every
     /// `@id` it does not shorten to a term or a compact IRI as the IRI it is.
     /// Nor does it hold a term the request defines for a Core term's IRI
-    /// ([`without_core_iri_terms`]): the Core term compacts that IRI.
+    /// ([`without_core_iri_terms`]): the Core term compacts that IRI. Every
+    /// context it rolls back to for a context that does not propagate holds
+    /// the Core context too, and is held the same way.
     ///
     /// # Errors
     ///
@@ -82,20 +90,21 @@ impl CompactionContext {
         let resolved = processed_context(spec, loader.hosted_contexts());
         check_context_graph(loader, &resolved).await.map_err(CompactionContextError::Invalid)?;
         let unprocessed = context_syntax(&resolved).map_err(CompactionContextError::Invalid)?;
-        let processed = without_core_iri_terms(without_base_iri(
+        let options = Options::<IriBuf>::default().context_processing_options();
+        let finish = |context| without_core_iri_terms(without_base_iri(context));
+        let processed = finish(
             unprocessed
-                .process_full(
-                    no_vocabulary_mut(),
-                    &ActiveContext::new(None),
-                    loader,
-                    None,
-                    Options::<IriBuf>::default().context_processing_options(),
-                    LoggedWarnings,
-                )
+                .process_full(no_vocabulary_mut(), &ActiveContext::new(None), loader, None, options, LoggedWarnings)
                 .await
                 .map_err(|error| CompactionContextError::Processing(Box::new(CompactError::ContextProcessing(error))))?
                 .into_processed(),
-        ));
+        );
+        let processed = with_core_in_rolled_back_contexts(processed, loader, options, finish)
+            .await
+            .map_err(|error| match error {
+                RolledBackContextError::CoreSyntax(error) => CompactionContextError::Invalid(*error),
+                RolledBackContextError::Processing(error) => CompactionContextError::Processing(Box::new(CompactError::ContextProcessing(*error))),
+            })?;
         let terms = context_terms(&processed);
         Ok(CompactionContext { unprocessed, processed, terms })
     }
