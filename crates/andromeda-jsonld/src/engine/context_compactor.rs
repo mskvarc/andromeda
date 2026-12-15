@@ -10,7 +10,7 @@ use crate::{
     context_graph::check_document_contexts,
     context_spec::ContextSpec,
     engine::{
-        compaction_context::{CompactionContext, CompactionContextError, ContextEmbedding},
+        compaction_context::{CompactionContext, CompactionContextError, ContextEmbedding, ContextScope},
         expanded_text::ExpandedText,
         member_order::sort_members,
         options::{CompactOptions, ContextStripping},
@@ -182,6 +182,22 @@ impl ContextCompactor<'_> {
     /// process.
     pub async fn processed_context(&self) -> Result<Arc<CompactionContext>, JsonLdError> {
         self.prepared().await.map(Arc::clone)
+    }
+
+    /// The context the scoped `@context` of `term` makes of `base`, a context
+    /// this compactor processed, as compaction processes it below a property
+    /// or a type of that term; `None` when the term carries no scoped context.
+    ///
+    /// # Errors
+    ///
+    /// Returns a context-loading variant when the scoped context did not
+    /// resolve, or [`JsonLdError::Compaction`] when it did not process.
+    pub async fn scoped_context(&self, base: &CompactionContext, term: &str, scope: ContextScope) -> Result<Option<Arc<CompactionContext>>, JsonLdError> {
+        match base.scoped(term, scope, self.engine.loader()).await {
+            Ok(scoped) => Ok(scoped.map(Arc::new)),
+            Err(CompactionContextError::Processing(error)) => Err(JsonLdError::from(*error)),
+            Err(CompactionContextError::Invalid(error)) => Err(error),
+        }
     }
 
     /// The processed request context, processing it on first use.

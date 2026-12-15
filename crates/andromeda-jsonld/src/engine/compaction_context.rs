@@ -30,7 +30,7 @@ use jsonld::{
     ErrorChain,
     ExpandedDocument,
     Options,
-    context_processing::{Process, ProcessedRef},
+    context_processing::{Options as ProcessingOptions, Process, ProcessedRef},
     syntax::Context as JsonLdContext,
 };
 use rdfx::{BlankIdBuf, vocabulary::no_vocabulary_mut};
@@ -100,6 +100,52 @@ impl CompactionContext {
         Ok(CompactionContext { unprocessed, processed, terms })
     }
 
+    /// The context the scoped `@context` of `term` makes of this one, processed
+    /// as compaction processes it below a property or a type of that term
+    /// (JSON-LD 1.1 API section 6.1.2), with the base URL of the term's
+    /// definition; `None` when the term carries no scoped context.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CompactionContextError::Processing`] when the scoped context
+    /// does not resolve or does not process.
+    pub(crate) async fn scoped(
+        &self,
+        term: &str,
+        scope: ContextScope,
+        loader: &HttpContextLoader,
+    ) -> Result<Option<CompactionContext>, CompactionContextError> {
+        let Some(definition) = self.processed.get(term) else {
+            return Ok(None);
+        };
+        let Some(local) = definition.context() else {
+            return Ok(None);
+        };
+        let options = ProcessingOptions::from(Options::<IriBuf>::default().compaction_options());
+        let options = match scope {
+            ContextScope::Property => options.with_override(),
+            ContextScope::Type => options.without_propagation(),
+        };
+        let processed = local
+            .process_full(
+                no_vocabulary_mut(),
+                &self.processed,
+                loader,
+                definition.base_url().cloned(),
+                options,
+                LoggedWarnings,
+            )
+            .await
+            .map_err(|error| CompactionContextError::Processing(Box::new(CompactError::ContextProcessing(error))))?
+            .into_processed();
+        let terms = context_terms(&processed);
+        Ok(Some(CompactionContext {
+            unprocessed: self.unprocessed.clone(), // clone: a scoped context is never embedded, but every context holds the one it stands under
+            processed,
+            terms,
+        }))
+    }
+
     /// The active context: the term definitions and the inverse context IRI
     /// compaction selects terms from (JSON-LD 1.1 API section 6.2).
     #[must_use]
@@ -148,6 +194,20 @@ impl CompactionContext {
             .await
             .map_err(|error| Box::new(CompactError::Compaction(error)))
     }
+}
+
+/// The kind of term a scoped `@context` belongs to, which decides how
+/// compaction processes it over the active context (JSON-LD 1.1 API section
+/// 6.1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContextScope {
+    /// The context of a property term, in force for the value compacted under
+    /// the term and processed so it may redefine a protected term.
+    Property,
+    /// The context of a type term, in force for the members of a node of that
+    /// type and processed so it does not propagate to the node objects below
+    /// them.
+    Type,
 }
 
 /// Whether a compacted document carries the `@context` it was compacted with.

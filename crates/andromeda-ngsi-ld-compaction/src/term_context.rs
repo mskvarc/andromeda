@@ -19,6 +19,8 @@
 
 #![expect(clippy::absolute_paths, reason = "clippy reads a nested item of a grouped import as an inline path")]
 
+mod scoped_contexts;
+
 use crate::{
     array_form::ArrayForm,
     compacted::{Compacted, ProcessorCompacted},
@@ -31,6 +33,7 @@ use crate::{
     reserved_terms::{IriTerm, reserved},
     selected_for::{Property, TypeName},
     selection::{SelectedTerm, Selection, TypeValue},
+    term_context::scoped_contexts::ScopedContexts,
     undecidable::Undecidable,
     value_rule::ValueRule,
     value_shape::{NodeIdentity, ShapeClass, ValueShape},
@@ -81,6 +84,8 @@ pub(crate) struct TermContext {
     reserved: Box<ReservedSelections>,
     /// The answers for the names the model holds as text.
     names: NamedTerms,
+    /// The contexts the scoped contexts of its terms make of it.
+    scopes: ScopedContexts,
 }
 
 impl TermContext {
@@ -93,6 +98,7 @@ impl TermContext {
             options,
             reserved: ReservedSelections::boxed(),
             names: NamedTerms::new(),
+            scopes: ScopedContexts::default(),
         }
     }
 
@@ -202,6 +208,22 @@ impl TermContext {
     ///
     /// As [`TermContext::select`].
     pub(crate) fn property_key(&self, property: &IriTerm, hint: ValueHint<'_, IriBuf, BlankIdBuf>) -> Result<Option<Arc<str>>, Undecidable> {
+        let key = self.walked_property_key(property, hint)?;
+        if key.as_deref().is_some_and(|key| self.carries_scoped_context(key)) {
+            return Err(Undecidable::PropertyScopedContext);
+        }
+        Ok(key)
+    }
+
+    /// The key `property` is written under for a value of the shape `hint`
+    /// describes, as [`TermContext::property_key`] selects it, its term
+    /// admitted when it carries a scoped context: the walk compacts the value
+    /// in the context that makes of this one.
+    ///
+    /// # Errors
+    ///
+    /// As [`TermContext::property_key`], save the scoped context.
+    fn walked_property_key(&self, property: &IriTerm, hint: ValueHint<'_, IriBuf, BlankIdBuf>) -> Result<Option<Arc<str>>, Undecidable> {
         let key = compact_iri_with_hint(no_vocabulary(), self.context(), property, hint, true, false, self.options).map_err(confused)?;
         if let Some(key) = &key {
             self.admit_property_term(key)?;
@@ -276,13 +298,14 @@ impl TermContext {
     /// The key `property` is written under for `value`, with what its term
     /// definition says of the values placed under it.
     fn selected(&self, property: &IriTerm, value: ValueShape<'_>) -> Selection {
-        let Some(key) = self.property_key(property, value.hint()?)? else {
+        let Some(key) = self.walked_property_key(property, value.hint()?)? else {
             return Ok(None);
         };
         let container = self.container(&key);
         let form = ArrayForm::from(values_as_array(container, &key, self.options.compact_arrays));
         let values = ValueRule::of(self.context(), &key);
-        Ok(Some(SelectedTerm::new(CompactedKey::checked(key), container, form, values)))
+        let scope = self.key_scope(&key);
+        Ok(Some(SelectedTerm::new(CompactedKey::checked(key), container, form, values, scope)))
     }
 
     /// What term selection reads off a node's `@id`, or `None` when only the
@@ -338,14 +361,11 @@ impl TermContext {
     }
 
     /// Refuse a selected property term whose definition makes compaction
-    /// depend on more than the term.
+    /// depend on more than the term and its scoped context.
     fn admit_property_term(&self, key: &str) -> Result<(), Undecidable> {
         let Some(definition) = self.context().get(key) else {
             return Ok(());
         };
-        if definition.context().is_some() {
-            return Err(Undecidable::PropertyScopedContext);
-        }
         if definition.nest().is_some() {
             return Err(Undecidable::NestedTerm);
         }
@@ -369,6 +389,6 @@ fn if_property(name: &IriTerm, select: impl FnOnce() -> Selection) -> Selection 
 }
 
 /// The walk's reading of an IRI the library cannot write.
-const fn confused(_: IriConfusedWithPrefix) -> Undecidable {
+pub(crate) const fn confused(_: IriConfusedWithPrefix) -> Undecidable {
     Undecidable::ConfusedIri
 }

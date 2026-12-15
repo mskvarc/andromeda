@@ -5,9 +5,11 @@
 //! [`ContextCompactor`]: the request context is processed once, the first time
 //! an entity needs it, and every entity of the operation is compacted against
 //! it by the term walk, each key and type the walk selected being remembered
-//! for the next entity. An entity the walk leaves to the processor (one under a
-//! context with scoped contexts, `@nest` or map containers) is compacted by
-//! the processor from its canonical expanded form, so either way the result is
+//! for the next entity. A walk that meets a scoped context not processed yet
+//! (the `ngsildproof` term's, and those below it) asks for it, and is walked
+//! again once it is processed. An entity the walk leaves to the processor (one
+//! under a context with `@nest` or map containers) is compacted by the
+//! processor from its canonical expanded form, so either way the result is
 //! what the processor gives.
 
 use crate::{
@@ -24,6 +26,7 @@ use crate::{
     },
     state_reading::{WalkError, walk_entity},
     term_context::TermContext,
+    undecidable::Undecidable,
     walk::Walk,
 };
 use andromeda_jsonld::engine::context_compactor::ContextCompactor;
@@ -88,7 +91,7 @@ impl<'a> EntityCompactor<'a> {
     /// compacted entity.
     pub async fn entity(&self, state: &EntityState, read: &EntityRead<'_>) -> Result<Entity, CompactionError> {
         let terms = self.terms().await?;
-        let mut entity = match walk_entity(terms, state, read.id_override, read.sys_attrs) {
+        let mut entity = match self.walked(terms, || walk_entity(terms, state, read.id_override, read.sys_attrs)).await {
             Ok(entity) => entity,
             Err(WalkError::Refused(refusal)) => return Err(refusal),
             Err(WalkError::Undecidable(reason)) => {
@@ -117,7 +120,7 @@ impl<'a> EntityCompactor<'a> {
     /// refuses the compacted entity.
     pub async fn document_entity(&self, document: &EntityDocument) -> Result<Entity, CompactionError> {
         let terms = self.terms().await?;
-        let walked = Walk::new(terms).compact_document(document).map(Compacted::Object);
+        let walked = self.walked(terms, || Walk::new(terms).compact_document(document).map(Compacted::Object)).await;
         match walked {
             Ok(tree) => <Entity>::from_node(terms.read(&tree)).map_err(|error| match error {
                 NodeReadError::Refused(refused) => CompactionError::Refused(refused),
@@ -158,7 +161,7 @@ impl<'a> EntityCompactor<'a> {
     /// as `reading` says.
     async fn read_patch<M: MemberReading>(&self, document: &EntityDocument, reading: PatchReading) -> Result<EntityPatch<M>, CompactionError> {
         let terms = self.terms().await?;
-        let walked = Walk::new(terms).compact_document(document).map(Compacted::Object);
+        let walked = self.walked(terms, || Walk::new(terms).compact_document(document).map(Compacted::Object)).await;
         match walked {
             Ok(tree) => reading.read(terms.read(&tree)).map_err(|error| match error {
                 NodeReadError::Refused(refused) => CompactionError::Refused(refused),
@@ -192,7 +195,9 @@ impl<'a> EntityCompactor<'a> {
         }
         let document = document;
         let terms = self.terms().await?;
-        let walked = Walk::new(terms).compact_document(document.entity()).map(Compacted::Object);
+        let walked = self
+            .walked(terms, || Walk::new(terms).compact_document(document.entity()).map(Compacted::Object))
+            .await;
         let mut entity = match walked {
             Ok(tree) => TemporalEntity::from_node(terms.read(&tree)).map_err(|error| match error {
                 NodeReadError::Refused(refused) => CompactionError::Refused(refused),
@@ -229,7 +234,7 @@ impl<'a> EntityCompactor<'a> {
     /// As [`EntityCompactor::temporal`].
     pub async fn scope_history(&self, document: &EntityDocument) -> Result<Option<TemporalAttribute>, CompactionError> {
         let terms = self.terms().await?;
-        let walked = Walk::new(terms).compact_document(document).map(Compacted::Object);
+        let walked = self.walked(terms, || Walk::new(terms).compact_document(document).map(Compacted::Object)).await;
         match walked {
             Ok(tree) => TemporalAttribute::scope_history_of(terms.read(&tree)).map_err(|error| match error {
                 NodeReadError::Refused(refused) => CompactionError::Refused(refused),
@@ -256,6 +261,26 @@ impl<'a> EntityCompactor<'a> {
         Ok(self.names.get_or_init(|| NameCompaction::new(context)))
     }
 
+    /// What `walk` answers over `terms`, walked again each time it asked for
+    /// scoped contexts not processed yet, once they are, up to
+    /// [`SCOPED_CONTEXT_ROUNDS`] times: the first walk through a scoped
+    /// context of the operation finds it unprocessed, and every later one
+    /// finds it ready.
+    async fn walked<T, E: AsksForScope>(&self, terms: &TermContext, walk: impl Fn() -> Result<T, E>) -> Result<T, E> {
+        let mut walked = walk();
+        for _ in 0..SCOPED_CONTEXT_ROUNDS {
+            if !walked.as_ref().is_err_and(AsksForScope::asks_for_scope) {
+                break;
+            }
+            if let Err(error) = terms.prepare_wanted(self.compactor).await {
+                tracing::debug!(%error, "a scoped context did not process");
+                break;
+            }
+            walked = walk();
+        }
+        walked
+    }
+
     /// The processed request context, processed on first use.
     ///
     /// Two entities compacted at once may both find it unset; both then ask
@@ -267,5 +292,32 @@ impl<'a> EntityCompactor<'a> {
         }
         let context = self.compactor.processed_context().await?;
         Ok(self.terms.get_or_init(|| TermContext::new(context)))
+    }
+}
+
+/// How many times a walk is walked again for the scoped contexts it asked
+/// for: one for each scoped context it can meet below another, the
+/// property-scoped context of `ngsildproof` holding a proof type's
+/// type-scoped context, which holds the property-scoped context of
+/// `proofPurpose`, and one to spare.
+const SCOPED_CONTEXT_ROUNDS: usize = 4;
+
+/// A reason a walk gave no answer that may be that it asked for a scoped
+/// context.
+trait AsksForScope {
+    /// Whether the walk stopped to ask for a scoped context not processed
+    /// yet.
+    fn asks_for_scope(&self) -> bool;
+}
+
+impl AsksForScope for Undecidable {
+    fn asks_for_scope(&self) -> bool {
+        *self == Undecidable::UnpreparedScope
+    }
+}
+
+impl AsksForScope for WalkError {
+    fn asks_for_scope(&self) -> bool {
+        matches!(self, WalkError::Undecidable(Undecidable::UnpreparedScope))
     }
 }

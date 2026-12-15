@@ -11,6 +11,7 @@ use crate::{
     carrier_items,
     compacted::Compacted,
     compacted_object_builder::CompactedObjectBuilder,
+    compacted_type::CompactedType,
     expanded_item::{ExpandedItem, StoredInstance},
     reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
@@ -57,10 +58,16 @@ impl Walk<'_> {
 
     /// Compact one stored instance node.
     pub(crate) fn compact_stored_instance<'a>(&mut self, stored: &StoredInstance<'a>) -> Result<Compacted<'a>, Undecidable> {
+        let family = self.types.type_value(TypeName::Family(stored.instance.value().family()))?;
+        self.members().compact_stored_members(stored, family)
+    }
+
+    /// Compact one stored instance node of the type `family` compacted to, in
+    /// the active context.
+    fn compact_stored_members<'a>(&mut self, stored: &StoredInstance<'a>, family: Option<CompactedType>) -> Result<Compacted<'a>, Undecidable> {
         let instance = stored.instance;
         let value = instance.value();
         let mut result = CompactedObjectBuilder::with_capacity(stored_instance_members(stored));
-        let family = self.terms.type_value(TypeName::Family(value.family()))?;
         self.write_identity(&mut result, None, &[family])?;
         self.compact_family_value(&mut result, value)?;
         let observed_at = instance.observed_at().map(|instant| instant.to_string());
