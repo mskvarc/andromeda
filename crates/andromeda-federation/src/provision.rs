@@ -37,20 +37,26 @@ struct WriteCoverage<'a> {
 }
 
 impl FederationService {
-    /// Forward a single NGSI-LD provision operation carrying `content`.
+    /// Forward a single NGSI-LD provision operation whose local part stores
+    /// nothing, a deletion, carrying `content`.
+    ///
+    /// An operation whose local part stores current Entity data plans with
+    /// [`FederationService::plan_provision`], whose fence its local part is
+    /// committed under, and runs the plan with
+    /// [`FederationService::execute_provision`].
     ///
     /// # Errors
     ///
     /// As [`FederationService::plan_provision`]. A source that rejects the
     /// write does not fail the call: its rejection is reported as one of the
     /// returned [`ForwardedWriteResult`]s.
-    pub async fn forward_provision(
+    pub async fn forward_removal(
         &self,
         target: &ContextTarget,
         request: ForwardProvisionRequest<'_>,
         content: Option<ForwardedContent<'_>>,
     ) -> Result<Vec<ForwardedWriteResult>, FederationError> {
-        let plan = self.plan_provision(target, &request).await?;
+        let plan = self.plan_removal(target, &request).await?;
         self.execute_provision(plan, &request, content).await
     }
 
@@ -68,7 +74,7 @@ impl FederationService {
         request: &ForwardProvisionRequest<'_>,
         content: Option<ForwardedContent<'_>>,
     ) -> Result<Vec<ForwardedWriteResult>, FederationError> {
-        let ProvisionPlan { timer, selection } = plan;
+        let ProvisionPlan { timer, selection, .. } = plan;
         let result = self.send_provision(selection, request, content).await;
         timer.finish_result(&result);
         result
@@ -359,24 +365,22 @@ mod tests {
     async fn forward_create(service: &FederationService, document: &EntityDocument, via: Option<&Via>) -> Vec<ForwardedWriteResult> {
         let entity_id: Identifier = ENTITY_ID.parse().expect("valid identifier");
         let context = ContextSpec::none();
+        let request = ForwardProvisionRequest {
+            resource: ProvisionResource::Entities,
+            entity_id: &entity_id,
+            entity_type_selector: None,
+            attribute_name: None,
+            dataset: None,
+            method: reqwest::Method::POST,
+            context: &context,
+            operation: ForwardingOperation::CreateEntity,
+            path_suffix: None,
+            query_string: None,
+            triggering: TriggeringRequest { via, headers: None },
+        };
+        let plan = service.plan_provision(&ContextTarget::Live, &request).await.expect("the plan is made");
         service
-            .forward_provision(
-                &ContextTarget::Live,
-                ForwardProvisionRequest {
-                    resource: ProvisionResource::Entities,
-                    entity_id: &entity_id,
-                    entity_type_selector: None,
-                    attribute_name: None,
-                    dataset: None,
-                    method: reqwest::Method::POST,
-                    context: &context,
-                    operation: ForwardingOperation::CreateEntity,
-                    path_suffix: None,
-                    query_string: None,
-                    triggering: TriggeringRequest { via, headers: None },
-                },
-                Some(ForwardedContent::Entity(document)),
-            )
+            .execute_provision(plan, &request, Some(ForwardedContent::Entity(document)))
             .await
             .expect("the forwarding completes")
     }

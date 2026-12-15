@@ -29,6 +29,7 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{side_effect::SideEffectPlacement, write_kind::BatchCreate};
+use andromeda_federation::provision_batch::BatchForwarding;
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
 use andromeda_http_extraction::context_target::ExistingTargetedTenantState;
 use andromeda_ngsi_ld_request::{local::LocalOnlyParams, query_narrowing::ExecutionScope};
@@ -111,7 +112,7 @@ pub(crate) async fn batch_create(
         via: incoming_via.as_ref(),
         headers: Some(batch_body.headers()),
     };
-    let forwarded = forward_entities(
+    let BatchForwarding { results: forwarded, fence } = forward_entities(
         &state,
         &target,
         ForwardedBatch {
@@ -128,7 +129,7 @@ pub(crate) async fn batch_create(
     // Clause 5.6.7.4: the local phase creates what proxied registrations left.
     local_remainder(&mut admitted, &forwarded);
     let placement = service.side_effect_placement(&target, async_preference(prefer), admitted.len());
-    let batch = service.batch_create(placement, admitted).await.with_entity_instance(&uri)?;
+    let batch = service.batch_create(placement, admitted, fence).await.with_entity_instance(&uri)?;
     let mut result: BatchOperationResult = batch_operation_result(batch.success, batch.errors, classify_entity_error);
     result.errors.append(&mut entity_errors);
     merge_forwarded(&mut result, &forwarded);

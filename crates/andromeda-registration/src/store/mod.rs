@@ -3,8 +3,8 @@
 //! A registration is created or replaced through a
 //! [`RegistrationWrite`](crate::store::registration_write::RegistrationWrite)
 //! that [`RegistrationStore::begin_write`] begins before the conflict check
-//! the write must pass, so the check reads the claims of other proxied
-//! registrations inside the write it admits.
+//! the write must pass, so the check reads the local Entities and the claims
+//! of other proxied registrations inside the write it admits.
 //!
 //! `update` takes a fully resolved value set rather than a fragment: clause
 //! 5.10.4 defines a registration update as a merge against the stored
@@ -51,6 +51,7 @@
 //! typed `information` they are handed, and own its encoding.
 
 pub mod create_params;
+pub mod entity_presence;
 pub mod expired_deletion;
 pub mod forwarding_outcome;
 pub mod mutation;
@@ -123,17 +124,30 @@ pub trait RegistrationStore: Send + Sync + 'static {
     /// [`RegistrationWrite::create`] or [`RegistrationWrite::update`] ends.
     ///
     /// A write that may make a [`RegistrationClaim::Proxied`] claim runs alone
-    /// among the tenant's other such writes, those of every broker sharing the
-    /// store included, from the moment it is answered until it ends: it waits
-    /// here until the one before it has ended, so its
-    /// [`RegistrationWrite::find_overlapping`] reads every claim committed
-    /// before it, and no other claim commits until it ends (clauses 4.3.6.3,
-    /// 5.9.2.4 and 5.9.3.4). A [`RegistrationClaim::Additive`] write waits on
-    /// none.
+    /// among the tenant's other such writes and beside no local part of a
+    /// distributed Entity write, those of every broker sharing the store
+    /// included, from the moment it is answered until it ends: it waits here
+    /// until the claiming write before it and every local part committing have
+    /// ended, so its [`RegistrationWrite::local_presence`] and
+    /// [`RegistrationWrite::find_overlapping`] read every Entity and every
+    /// claim committed before it, and neither another claim nor a local part
+    /// commits until it ends (clauses 4.3.6.3, 5.9.2.4 and 5.9.3.4). A
+    /// [`RegistrationClaim::Additive`] write waits on none.
     fn begin_write<'life0, 'async_trait>(
         &'life0 self,
         claim: RegistrationClaim,
     ) -> BoxFuture<'async_trait, Result<Box<dyn RegistrationWrite + 'life0>, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait;
+
+    /// The change revision the latest committed write of a registration or of
+    /// a context source subscription drew.
+    ///
+    /// A distributed Entity write reads it before it chooses the registrations
+    /// it is forwarded to, so its local part can tell, once nothing can commit
+    /// a claim beside it, whether a registration changed since.
+    fn committed_revision<'life0, 'async_trait>(&'life0 self) -> BoxFuture<'async_trait, Result<CsourceChangeRevision, RegistrationError>>
     where
         'life0: 'async_trait,
         Self: 'async_trait;

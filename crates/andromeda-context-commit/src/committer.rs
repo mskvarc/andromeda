@@ -1,6 +1,6 @@
 //! The atomic commit port and the semantics shared by its implementations.
 
-use crate::{atomic_write::AtomicWrite, commit_replay::CommitReplay, error::CommitError, write_outcome::WriteOutcome};
+use crate::{atomic_write::AtomicWrite, commit_replay::CommitReplay, error::CommitError, registration_fence::RegistrationFence, write_outcome::WriteOutcome};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
 use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
@@ -33,7 +33,14 @@ pub trait ContextCommitter: Send + Sync + 'static {
     /// fails the whole call with
     /// [`CommitError::Submission`](crate::error::CommitError::Submission), and
     /// nothing lands.
-    fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_>;
+    ///
+    /// The writes are the local part of a distributed write when `fence` says
+    /// which registrations their forwarding chose. The commit then runs beside
+    /// no registration write that may claim, and when a registration written
+    /// since the choice claims part of what the writes store it fails with
+    /// [`CommitError::RegistrationsChanged`] and nothing lands (clause
+    /// 4.3.6.3).
+    fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_>;
 
     /// Commit writes on the live branch for a client that asked to be answered
     /// before their consequences are produced (RFC 7240 section 4.1,
@@ -42,7 +49,7 @@ pub trait ContextCommitter: Send + Sync + 'static {
     /// The writes' temporal history is committed as queued intents, so the
     /// drain, not the commit, writes it to the history tables; a read of the
     /// Temporal API answers it at once all the same. Each write's side-effect job is queued beside it.
-    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_>;
+    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_>;
 
     /// Commit writes as the replay of a previously enqueued, partially durable
     /// commit.

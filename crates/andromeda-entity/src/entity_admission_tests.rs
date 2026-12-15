@@ -11,6 +11,7 @@ use crate::{
     write_kind::{BatchCreate, BatchMerge, CreateEntity, MergeEntity},
     write_target::WriteTarget,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::{
     admission::{null_sentinel_admission::NullSentinelAdmission, written_families::WrittenFamilies},
@@ -178,7 +179,7 @@ async fn a_batch_merge_admits_the_deletion_sentinel() {
     let entities = vec![written_entity("category", &json!({"type": "Property", "value": "urn:ngsi-ld:null"}))];
     let admitted = admitted_batch(&service, BatchMerge, entities, &ContextSpec::core_only()).await;
     let batch = service
-        .batch_merge(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_merge(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch itself completes");
     assert!(

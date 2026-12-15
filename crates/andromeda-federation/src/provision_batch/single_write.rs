@@ -1,12 +1,27 @@
-//! The request a single-entity fallback write sends for one narrowed entity
-//! (clauses 6.4 and 6.5).
+//! The single-entity fallback write for one narrowed entity: the request it
+//! sends (clauses 6.4 and 6.5) and, for a create a source answers with a
+//! conflict, the clause 5.6.8.4 follow-up.
 
 use crate::{
+    FederationService,
     error::FederationError,
+    forwarded_content::ForwardedContent,
+    forwarded_payload::ItemReading,
+    forwarded_write::{ForwardWrite, WritePayload},
     forwarding_url::forwarding_url,
-    provision_batch::{fallback_plan::SingleWrite, narrowing::NarrowedEntity},
+    multi_status_body::MultiStatusBody,
+    outcome::ForwardedWriteOutcome,
+    provision_batch::{
+        BatchProvisionOperation,
+        ForwardBatchRequest,
+        fallback_plan::{SingleWrite, follow_up_write},
+        narrowing::NarrowedEntity,
+    },
 };
+use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::document::EntityDocument;
+use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_ngsi_ld_render::version::adapted_payload::AdaptedPayload;
 use std::borrow::Cow;
 use url::Url;
 
@@ -47,6 +62,69 @@ fn without_identifier(document: &EntityDocument) -> EntityDocument {
     let mut parts = document.clone().into_parts(); // clone: the fragment is a new document
     parts.id = None;
     EntityDocument::new(parts.id, parts.types, parts.scope, parts.expires_at, parts.attributes)
+}
+
+impl FederationService {
+    /// Send one single-entity fallback write, with the clause 5.6.8.4
+    /// follow-up when a create is answered `AlreadyExists`.
+    pub(super) async fn single_write(
+        &self,
+        write: SingleWrite,
+        csr: &ContextSourceRegistration,
+        entity: &NarrowedEntity<'_>,
+        request: &ForwardBatchRequest<'_>,
+    ) -> ForwardedWriteOutcome {
+        let SingleWriteRequest { url, method, body } = single_write_request(write, csr.access.endpoint.url(), entity);
+        let outcome = self
+            .forward_write(ForwardWrite {
+                registration: csr,
+                url,
+                method,
+                payload: entity_payload(body.as_deref(), entity.context.spec(), request.operation),
+                triggering: request.triggering,
+                linked_map: None,
+                acted_on: write.acted_on_answer(),
+                multi_status: MultiStatusBody::of(write.operation()),
+            })
+            .await;
+        let SingleWrite::CreateThenOnConflict(follow_up) = write else {
+            return outcome;
+        };
+        if !matches!(outcome, ForwardedWriteOutcome::RemoteHttpFailure { status: 409, .. }) {
+            return outcome;
+        }
+        let Some(follow_up) = follow_up_write(follow_up) else {
+            return ForwardedWriteOutcome::UpsertFollowUpNotAdvertised;
+        };
+        let SingleWriteRequest { url, method, body } = single_write_request(follow_up, csr.access.endpoint.url(), entity);
+        self.forward_write(ForwardWrite {
+            registration: csr,
+            url,
+            method,
+            payload: entity_payload(body.as_deref(), entity.context.spec(), request.operation),
+            triggering: request.triggering,
+            linked_map: None,
+            acted_on: follow_up.acted_on_answer(),
+            multi_status: MultiStatusBody::of(follow_up.operation()),
+        })
+        .await
+    }
+}
+
+/// What one single-entity fallback write carries: the entity's document, or
+/// nothing for a deletion, under the context the entity was submitted with.
+const fn entity_payload<'a>(body: Option<&'a EntityDocument>, context: &'a ContextSpec, operation: BatchProvisionOperation) -> WritePayload<'a> {
+    match body {
+        Some(document) => WritePayload::Document {
+            content: match operation.item_reading() {
+                ItemReading::Merge => ForwardedContent::Merge(document),
+                ItemReading::Attributes => ForwardedContent::Entity(document),
+            },
+            element: AdaptedPayload::Entity,
+            context,
+        },
+        None => WritePayload::Empty(context),
+    }
 }
 
 #[cfg(test)]

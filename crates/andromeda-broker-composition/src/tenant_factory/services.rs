@@ -5,7 +5,6 @@ use crate::{
     linked_forwarding::LinkedForwarding,
     local_entity_type::EntityStoreTypeResolver,
     query_admission::{geo_query_admission, near_distance_band, subscription_filter_admission},
-    registered_entity_probe::EntityStoreRegistrationProbe,
     tenant_factory::{
         TenantFactoryConfig,
         assembly_invariant::AssemblyInvariant,
@@ -39,7 +38,7 @@ use andromeda_linked_retrieval::admission::TemporalJoin;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::filter::compilation::FilterAdmission;
 use andromeda_posted_query::{retention::PostedQueryRetention, service::PostedQueryService};
-use andromeda_registration::{RegistrationService, entity_probe::RegisteredEntityProbe, removal_hook::RegistrationRemovalHook, store::RegistrationStore};
+use andromeda_registration::{RegistrationService, removal_hook::RegistrationRemovalHook, store::RegistrationStore};
 use andromeda_retry::tokio_retry_delay::TokioRetryDelay;
 use andromeda_snapshot::{
     executor::{SnapshotPreparation, capture_sources::SnapshotCaptureSources},
@@ -313,10 +312,8 @@ fn compose_entity_query_service(config: &TenantFactoryConfig, storage: &TenantSt
     )
 }
 
-/// Compose registration policy with the admission probe clauses 5.9.2.4 and
-/// 5.9.3.4 require (a proxied registration is refused when this broker
-/// already holds the context data it claims), and, when subscriptions are
-/// forwarded, the teardown of the copies a removed registration's source holds.
+/// Compose registration policy and, when subscriptions are forwarded, the
+/// teardown of the copies a removed registration's source holds.
 fn compose_registration_service(
     config: &TenantFactoryConfig,
     storage: &TenantStorage,
@@ -324,15 +321,9 @@ fn compose_registration_service(
     forwarding: Option<&Arc<SubscriptionForwardingService>>,
     filter_admission: FilterAdmission,
 ) -> Arc<RegistrationService> {
-    let probe = Arc::new(EntityStoreRegistrationProbe::new(
-        Arc::clone(&storage.serving.entity_ports.query),
-        storage.serving.engine.clone(),
-        storage.live_target.clone(),
-    )) as Arc<dyn RegisteredEntityProbe>;
     let service = RegistrationService::new(
         Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationStore>,
         storage.registration_census.clone(),
-        probe,
         registration_admission(storage.serving.engine.clone(), &config.request_limits),
         Some(Arc::new(signals.registration.clone())),
         geo_query_admission(&config.request_limits, &config.extensions),

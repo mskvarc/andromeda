@@ -106,6 +106,10 @@ pub mod notification_plan;
 mod notification_recording_harness;
 /// Caller-shaped ports consumed by entity policy.
 pub mod port;
+/// Tests that a single-entity write whose clock reads earlier than an
+/// instant the entity holds lands after that instant.
+#[cfg(test)]
+mod predated_entity_writes;
 /// Purging attributes from a set of entities.
 pub mod purge;
 /// Entity query and retrieval operations.
@@ -115,6 +119,10 @@ pub mod read_modify_write;
 /// The ports a recording entity service is wired to.
 #[cfg(test)]
 mod recording_ports;
+/// Tests that each write commits under the fence of the registrations its
+/// forwarding chose.
+#[cfg(test)]
+mod registration_fence_recording;
 /// Work a batch write produces but need not finish before answering.
 pub mod side_effect;
 /// Bounded at-least-once drain for durable entity side effects.

@@ -1,14 +1,16 @@
 //! Persistence layer for context source registrations.
 
-/// The lock a registration write that may make a proxied claim takes, and
-/// how such a write begins.
-mod claim_lock;
+/// The tenant's claim lock, and how the writes that take it begin.
+pub mod claim_lock;
 /// Reading the information rows of a set of registrations.
 pub mod information_read;
 /// A registration's `information` as its rows, and back.
 pub mod information_rows;
 /// Writing a registration's `information` as its rows.
 pub mod information_write;
+/// Asking the live Entities a registration admission question inside a
+/// registration write.
+mod local_presence;
 /// Row-to-domain mapping for context source registrations.
 pub mod mapper;
 /// The number the `mode` column stores a forwarding mode as.
@@ -18,6 +20,9 @@ pub mod operation_code;
 /// Rendering stored identifier-pattern restatements again after a rendering
 /// change.
 pub mod pattern_forms_refresh;
+/// The exclusive and redirect registrations that may claim what a local write
+/// stores, read in the write's own transaction.
+pub mod proxied_claims;
 /// The columns of a registration row as the values a write binds.
 mod registration_columns;
 /// The lookups of the registrations a request may reach, and how they are

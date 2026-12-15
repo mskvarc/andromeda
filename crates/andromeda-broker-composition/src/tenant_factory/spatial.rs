@@ -97,6 +97,7 @@ mod tests {
         atomic_write::AtomicWrite,
         commit_replay::CommitReplay,
         committer::{CommitFuture, ContextCommitter},
+        registration_fence::RegistrationFence,
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_entity::{
@@ -152,11 +153,11 @@ mod tests {
     struct UnusedCommitter;
 
     impl ContextCommitter for UnusedCommitter {
-        fn commit(&self, _target: &ContextTarget, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+        fn commit(&self, _target: &ContextTarget, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
             Box::pin(async { Ok(Vec::new()) })
         }
 
-        fn commit_enqueued(&self, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+        fn commit_enqueued(&self, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
             Box::pin(async { Ok(Vec::new()) })
         }
 

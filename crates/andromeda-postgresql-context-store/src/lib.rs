@@ -8,7 +8,7 @@
 pub mod component_report;
 /// The tenant-wide order context source registration and subscription writes
 /// commit in.
-mod context_source_change_clock;
+pub mod context_source_change_clock;
 /// Resolution of persisted live and Snapshot context branches.
 pub mod context_space;
 /// Persistence layer for context source registrations.

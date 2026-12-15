@@ -21,6 +21,7 @@ use andromeda_context_commit::{
     entity_mutation::EntityMutation,
     entity_record::EntityRecord,
     error::CommitError,
+    registration_fence::RegistrationFence,
     submission_refusal::SubmissionRefusal,
     write_outcome::WriteOutcome,
     write_retry::WRITE_ATTEMPTS,
@@ -63,7 +64,7 @@ impl SnapshotExecutor {
                     return Ok(failure_detail(ExecutionFailure::ReadResults { cause: &error }.problem()));
                 }
             };
-            let outcomes = match self.writes.commit(target, instant.next(), writes).await {
+            let outcomes = match self.writes.commit(target, instant.next(), writes, RegistrationFence::Unfenced).await {
                 Ok(outcomes) => outcomes,
                 Err(error) => {
                     error!(snapshot_id = %snapshot_id, query_index = index, error = %error, "Failed to materialize current Snapshot results");
@@ -145,7 +146,7 @@ pub(super) fn entity_query_failure(error: EntityError) -> Result<ExecutionResult
 /// store failure the preparation restarts on, or the query's own failure.
 fn branch_commit_failure(error: CommitError) -> Result<ExecutionResultDetails, SnapshotError> {
     match error {
-        CommitError::TransactionContended => Err(SnapshotError::Contended),
+        CommitError::TransactionContended | CommitError::RegistrationsChanged => Err(SnapshotError::Contended),
         CommitError::StoreSaturated => Err(SnapshotError::StoreSaturated),
         CommitError::StoreUnavailable => Err(SnapshotError::StoreUnavailable),
         failure @ (CommitError::Submission { .. }

@@ -28,6 +28,7 @@ use andromeda_context_commit::{
     committer::{CommitFuture, ContextCommitter},
     entity_mutation::EntityMutation,
     error::CommitError,
+    registration_fence::RegistrationFence,
     write_outcome::WriteOutcome,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -83,8 +84,8 @@ impl SpatialIndexingCommitter {
     /// Forward one commit to the wrapped port.
     async fn commit_inner(&self, target: &ContextTarget, writes: Vec<AtomicWrite>, kind: CommitKind) -> Result<Vec<WriteOutcome>, CommitError> {
         match kind {
-            CommitKind::Fresh(accepted_at) => self.inner.commit(target, accepted_at, writes).await,
-            CommitKind::Enqueued(accepted_at) => self.inner.commit_enqueued(accepted_at, writes).await,
+            CommitKind::Fresh(accepted_at, fence) => self.inner.commit(target, accepted_at, writes, fence).await,
+            CommitKind::Enqueued(accepted_at, fence) => self.inner.commit_enqueued(accepted_at, writes, fence).await,
             CommitKind::Replayed(replay) => self.inner.commit_replayed(target, replay, writes).await,
         }
     }
@@ -92,23 +93,24 @@ impl SpatialIndexingCommitter {
 
 /// Which commit of the wrapped port one forwarded commit is.
 enum CommitKind {
-    /// [`ContextCommitter::commit`] of writes accepted at this instant.
-    Fresh(SystemInstant),
+    /// [`ContextCommitter::commit`] of writes accepted at this instant, under
+    /// this fence.
+    Fresh(SystemInstant, RegistrationFence),
     /// [`ContextCommitter::commit_enqueued`] of writes accepted at this
-    /// instant, on the live branch.
-    Enqueued(SystemInstant),
+    /// instant, on the live branch, under this fence.
+    Enqueued(SystemInstant, RegistrationFence),
     /// [`ContextCommitter::commit_replayed`] of this replay.
     Replayed(CommitReplay),
 }
 
 impl ContextCommitter for SpatialIndexingCommitter {
-    fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         let target = target.clone(); // clone: the owned future outlives the borrowed target
-        Box::pin(async move { self.forward(&target, writes, CommitKind::Fresh(accepted_at)).await })
+        Box::pin(async move { self.forward(&target, writes, CommitKind::Fresh(accepted_at, fence)).await })
     }
 
-    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
-        Box::pin(async move { self.forward(&ContextTarget::Live, writes, CommitKind::Enqueued(accepted_at)).await })
+    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
+        Box::pin(async move { self.forward(&ContextTarget::Live, writes, CommitKind::Enqueued(accepted_at, fence)).await })
     }
 
     fn commit_replayed(&self, target: &ContextTarget, replay: CommitReplay, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
@@ -215,6 +217,7 @@ mod tests {
         deleted_entity::DeletedEntity,
         entity_mutation::EntityMutation,
         entity_record::{EntityRecord, SearchProjection},
+        registration_fence::RegistrationFence,
         store_instant::StoreInstant,
         write_outcome::WriteOutcome,
     };
@@ -343,7 +346,7 @@ mod tests {
         let index = seeded_index();
         let committer = committer(&index, Script::Answer(|| WriteOutcome::Updated(StoreInstant::new(Utc::now()))));
         committer
-            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))])
+            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))], RegistrationFence::Unfenced)
             .await
             .expect("the write lands");
         assert_eq!(around(&index, 0.0), Some(HashSet::from([indexed_vehicle()])));
@@ -354,11 +357,11 @@ mod tests {
         let index = seeded_index();
         let committer = committer(&index, Script::Answer(|| WriteOutcome::Updated(StoreInstant::new(Utc::now()))));
         committer
-            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))])
+            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))], RegistrationFence::Unfenced)
             .await
             .expect("the write lands");
         committer
-            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(20.0))])
+            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(20.0))], RegistrationFence::Unfenced)
             .await
             .expect("the move lands");
         assert_eq!(around(&index, 0.0), Some(HashSet::new()));
@@ -369,11 +372,11 @@ mod tests {
     async fn a_superseded_write_keeps_the_entity_where_the_store_still_has_it() {
         let index = seeded_index();
         committer(&index, Script::Answer(|| WriteOutcome::Updated(StoreInstant::new(Utc::now()))))
-            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))])
+            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))], RegistrationFence::Unfenced)
             .await
             .expect("the write lands");
         committer(&index, Script::Answer(|| WriteOutcome::Superseded))
-            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(20.0))])
+            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(20.0))], RegistrationFence::Unfenced)
             .await
             .expect("the commit answers");
         assert_eq!(around(&index, 0.0), Some(HashSet::from([indexed_vehicle()])));
@@ -383,13 +386,13 @@ mod tests {
     async fn a_commit_dropped_before_its_outcome_leaves_the_entity_reachable_at_its_new_location() {
         let index = seeded_index();
         committer(&index, Script::Answer(|| WriteOutcome::Updated(StoreInstant::new(Utc::now()))))
-            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))])
+            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))], RegistrationFence::Unfenced)
             .await
             .expect("the write lands");
         let hanging = committer(&index, Script::Hang);
         assert!(
             hanging
-                .commit(&ContextTarget::Live, accepted(), vec![write(located_at(20.0))])
+                .commit(&ContextTarget::Live, accepted(), vec![write(located_at(20.0))], RegistrationFence::Unfenced)
                 .now_or_never()
                 .is_none()
         );
@@ -401,16 +404,26 @@ mod tests {
     async fn a_landed_deletion_removes_the_entity_and_a_refused_one_keeps_it() {
         let index = seeded_index();
         committer(&index, Script::Answer(|| WriteOutcome::Updated(StoreInstant::new(Utc::now()))))
-            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))])
+            .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))], RegistrationFence::Unfenced)
             .await
             .expect("the write lands");
         committer(&index, Script::Answer(|| WriteOutcome::NotFound))
-            .commit(&ContextTarget::Live, accepted(), vec![write(EntityMutation::Delete)])
+            .commit(
+                &ContextTarget::Live,
+                accepted(),
+                vec![write(EntityMutation::Delete)],
+                RegistrationFence::Unfenced,
+            )
             .await
             .expect("the commit answers");
         assert_eq!(around(&index, 0.0), Some(HashSet::from([indexed_vehicle()])));
         committer(&index, Script::Answer(deleted))
-            .commit(&ContextTarget::Live, accepted(), vec![write(EntityMutation::Delete)])
+            .commit(
+                &ContextTarget::Live,
+                accepted(),
+                vec![write(EntityMutation::Delete)],
+                RegistrationFence::Unfenced,
+            )
             .await
             .expect("the deletion lands");
         assert_eq!(around(&index, 0.0), Some(HashSet::new()));
@@ -424,7 +437,7 @@ mod tests {
             "urn:ngsi-ld:Snapshot:a".parse().expect("a well-formed URI"),
         ));
         committer(&index, Script::Answer(|| WriteOutcome::Updated(StoreInstant::new(Utc::now()))))
-            .commit(&snapshot, accepted(), vec![write(located_at(0.0))])
+            .commit(&snapshot, accepted(), vec![write(located_at(0.0))], RegistrationFence::Unfenced)
             .await
             .expect("the write lands");
         assert_eq!(around(&index, 0.0), Some(HashSet::new()));
@@ -435,7 +448,7 @@ mod tests {
         let index = seeded_index();
         assert!(
             committer(&index, Script::Fail)
-                .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))])
+                .commit(&ContextTarget::Live, accepted(), vec![write(located_at(0.0))], RegistrationFence::Unfenced)
                 .await
                 .is_err()
         );

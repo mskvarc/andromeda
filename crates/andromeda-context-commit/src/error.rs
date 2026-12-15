@@ -53,6 +53,18 @@ pub enum CommitError {
     /// malfunction earns.
     #[error("{}", RetryCause::Contended)]
     TransactionContended,
+    /// An exclusive or redirect registration written after the distributed
+    /// write chose the registrations it is forwarded to claims part of what
+    /// the local part would store, and the commit of the local part committed
+    /// nothing.
+    ///
+    /// Not a fault of the write: the broker may not hold what the registration
+    /// claims (clause 4.3.6.3), and the write sent again chooses again and is
+    /// forwarded there. A committer never re-runs it unchanged, since the
+    /// write would stand on the same choice; it is answered 503 with
+    /// `Retry-After`.
+    #[error("a registration written after the write chose the registrations it is forwarded to claims part of what it stores, and the write committed nothing")]
+    RegistrationsChanged,
     /// A replayed commit found the side-effect job it settles no longer leased
     /// to the replaying worker, and committed nothing.
     ///

@@ -224,6 +224,7 @@ mod tests {
         side_effect::SideEffectPlacement,
         write_kind::BatchCreate,
     };
+    use andromeda_context_commit::registration_fence::RegistrationFence;
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{
@@ -394,7 +395,11 @@ mod tests {
             runtime.block_on(async {
                 let (service, _recorded) = recording_service().await;
                 service
-                    .batch_create(SideEffectPlacement::Inline(&ContextTarget::Live), AdmittedBatch::empty(BatchCreate))
+                    .batch_create(
+                        SideEffectPlacement::Inline(&ContextTarget::Live),
+                        AdmittedBatch::empty(BatchCreate),
+                        RegistrationFence::Unfenced,
+                    )
                     .await
                     .expect("an empty batch is written");
             });

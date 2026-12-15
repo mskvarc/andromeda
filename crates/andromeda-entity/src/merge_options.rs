@@ -1,5 +1,6 @@
 //! The Table 6.5.3.4-1 parameters a clause 5.6.17 merge is performed under.
 
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_representation::merge_representation::MergeRepresentation;
 use langtag::LangTagBuf;
@@ -8,7 +9,7 @@ use langtag::LangTagBuf;
 ///
 /// Every member is optional on the wire, so the default is the plain merge of
 /// clause 5.6.17: a normalized fragment, no language key, no fallback
-/// `observedAt`.
+/// `observedAt`, and a merge that chose no registration.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MergeOptions<'a> {
     /// The representation the fragment is written in. A simplified fragment
@@ -25,6 +26,10 @@ pub struct MergeOptions<'a> {
     /// the fragment (clause 4.3.6.3), which a rewritten fragment must not
     /// bring back into the local merge.
     pub claimed: &'a [AttributeName],
+    /// What the registrations stood at when the merge's forwarding chose
+    /// them, which the local merge commits only while they stand (clause
+    /// 4.3.6.3).
+    pub fence: RegistrationFence,
 }
 
 impl MergeOptions<'_> {

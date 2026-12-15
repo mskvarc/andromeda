@@ -4,7 +4,7 @@
 //! to one with `hashtext`. sea-query has no constructor for either function, so
 //! the call is built here rather than as a hand-written fragment at the store.
 
-use sea_query::{Expr, Func, Iden, SimpleExpr};
+use sea_query::{Expr, Func, Iden, PostgresQueryBuilder, Query, SimpleExpr};
 
 /// The lock and hashing functions an advisory lock is built from.
 #[derive(Iden, Clone, Copy)]
@@ -12,6 +12,9 @@ enum LockFunction {
     /// `pg_advisory_xact_lock(key)`.
     #[iden = "pg_advisory_xact_lock"]
     AdvisoryXactLock,
+    /// `pg_advisory_xact_lock_shared(key)`.
+    #[iden = "pg_advisory_xact_lock_shared"]
+    AdvisoryXactLockShared,
     /// `pg_try_advisory_xact_lock(key)`.
     #[iden = "pg_try_advisory_xact_lock"]
     TryAdvisoryXactLock,
@@ -76,6 +79,59 @@ pub fn advisory_xact_lock(key: SimpleExpr) -> SimpleExpr {
     Func::cust(LockFunction::AdvisoryXactLock).args([hashed]).into()
 }
 
+/// `pg_advisory_xact_lock_shared(hashtext(key))` - take a transaction
+/// advisory lock keyed on the hash of `key` beside other shared holders,
+/// waiting while one holds it exclusively, released when the transaction
+/// ends.
+#[must_use]
+pub fn advisory_xact_lock_shared(key: SimpleExpr) -> SimpleExpr {
+    let hashed = SimpleExpr::from(Func::cust(LockFunction::Hashtext).args([key]));
+    Func::cust(LockFunction::AdvisoryXactLockShared).args([hashed]).into()
+}
+
+/// How a transaction holds an advisory lock beside other transactions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LockSharing {
+    /// Alone: no other transaction holds the lock in either mode meanwhile.
+    Exclusive,
+    /// Beside other shared holders, and beside no exclusive one.
+    Shared,
+}
+
+/// A transaction advisory lock keyed on a fixed text, which a transaction
+/// takes in the message that carries its `BEGIN`.
+///
+/// That message travels in the simple protocol, which binds nothing, so the
+/// key is written into the statement; it is fixed text the broker names,
+/// never a value a request carries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TransactionLock {
+    /// The text the lock is keyed on.
+    key: &'static str,
+    /// How the transaction holds it.
+    sharing: LockSharing,
+}
+
+impl TransactionLock {
+    /// The lock keyed on `key`, held as `sharing` says.
+    #[must_use]
+    pub const fn new(key: &'static str, sharing: LockSharing) -> TransactionLock {
+        TransactionLock { key, sharing }
+    }
+
+    /// The statement that waits for the lock and then holds it until the
+    /// transaction ends.
+    #[must_use]
+    pub fn rendered(self) -> String {
+        let key = Expr::val(self.key);
+        let call = match self.sharing {
+            LockSharing::Exclusive => advisory_xact_lock(key),
+            LockSharing::Shared => advisory_xact_lock_shared(key),
+        };
+        Query::select().expr(call).to_string(PostgresQueryBuilder)
+    }
+}
+
 /// `pg_try_advisory_xact_lock(hashtext(key))` - take a transaction advisory
 /// lock without waiting, released when the transaction ends.
 #[must_use]
@@ -115,6 +171,8 @@ pub fn advisory_unlock_shared(key: i64) -> SimpleExpr {
 #[cfg(test)]
 mod tests {
     use crate::advisory_lock::{
+        LockSharing,
+        TransactionLock,
         advisory_lock_exclusive,
         advisory_lock_shared,
         advisory_unlock,
@@ -165,6 +223,20 @@ mod tests {
             assert!(sql.contains("hashtext($1)"), "{sql}");
             assert_eq!(values.0.len(), 1, "{sql}");
         }
+    }
+
+    /// The statement travels with a `BEGIN` in the simple protocol, so the
+    /// key is written into it as a quoted literal.
+    #[test]
+    fn a_transaction_lock_writes_its_key_into_the_statement_in_either_mode() {
+        assert_eq!(
+            TransactionLock::new("tenant.claims", LockSharing::Exclusive).rendered(),
+            "SELECT pg_advisory_xact_lock(hashtext('tenant.claims'))"
+        );
+        assert_eq!(
+            TransactionLock::new("tenant.claims", LockSharing::Shared).rendered(),
+            "SELECT pg_advisory_xact_lock_shared(hashtext('tenant.claims'))"
+        );
     }
 
     #[test]

@@ -3,11 +3,12 @@
 //! how the forwarded answers merge into the clause 5.2.16 result.
 
 use crate::{error::EntityResultExt, state::EntityRouteServices};
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{batch::admitted_batch::AdmittedBatch, error::EntityError, write_kind::BatchWriteKind};
 use andromeda_federation::{
     outcome::ForwardedWriteOutcome,
-    provision_batch::{BatchEntity, BatchForwardedResult, BatchProvisionOperation, ForwardBatchRequest},
+    provision_batch::{BatchEntity, BatchForwardedResult, BatchForwarding, BatchProvisionOperation, ForwardBatchRequest},
     request::TriggeringRequest,
 };
 use andromeda_http_response::{batch_projection::forwarded_write_error, problem_response::ProblemResponse};
@@ -44,14 +45,16 @@ pub(crate) struct ForwardedBatch<'a> {
 ///
 /// Each entity is the document its admission expanded, compacted only for a
 /// registration it matches, so a batch no registration covers compacts
-/// nothing.
+/// nothing. The forwarding comes back with the fence the batch's local phase
+/// is committed under; a local batch considers no registration and stands on
+/// none.
 pub(crate) async fn forward_entities<W: BatchWriteKind>(
     services: &EntityRouteServices,
     target: &ContextTarget,
     request: ForwardedBatch<'_>,
     admitted: &AdmittedBatch<W>,
     instance: &HttpUri,
-) -> Result<Vec<BatchForwardedResult>, ProblemResponse> {
+) -> Result<BatchForwarding, ProblemResponse> {
     let ForwardedBatch {
         scope,
         operation,
@@ -59,7 +62,12 @@ pub(crate) async fn forward_entities<W: BatchWriteKind>(
         triggering,
     } = request;
     match scope {
-        ExecutionScope::Local => return Ok(Vec::new()),
+        ExecutionScope::Local => {
+            return Ok(BatchForwarding {
+                results: Vec::new(),
+                fence: RegistrationFence::Unfenced,
+            });
+        }
         ExecutionScope::Distributed => {}
     }
     let batch = admitted
@@ -121,6 +129,7 @@ pub(crate) async fn forward_identifiers(
             },
         )
         .await
+        .map(|forwarding| forwarding.results)
         .with_entity_instance(instance)
 }
 

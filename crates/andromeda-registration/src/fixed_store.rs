@@ -6,6 +6,7 @@ use crate::{
     store::{
         RegistrationStore,
         create_params::CreateCsrParams,
+        entity_presence::EntityPresence,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
@@ -21,7 +22,7 @@ use andromeda_ngsi_ld_model::{
     csource_change_revision::CsourceChangeRevision,
     registration::{ContextSourceRegistration, info::RegistrationInfo},
 };
-use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
+use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, entity::compiled::CompiledEntityQuery, page_window::PageWindow};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
@@ -36,8 +37,10 @@ use std::sync::Mutex;
 /// clause 5.10.2.5 trim to the policy layer;
 /// `get` answers the registration carrying the requested identifier;
 /// `begin_write` records the claim the write makes, and the write it begins
-/// records each read of the claims, which return every registration, as a
-/// superset preselect is allowed to; that write's `create` answers the
+/// records each question it asks of the local Entities, answered with the
+/// presence the store was given, and each read of the claims, which return
+/// every registration, as a superset preselect is allowed to; that write's
+/// `create` answers the
 /// registration it was handed as written, and its `update` records the
 /// resolved `information` it received so a test can assert what the policy
 /// layer would have written, and answers the held registration carrying it;
@@ -50,6 +53,8 @@ pub(crate) struct FixedStore {
     registrations: Vec<ContextSourceRegistration>,
     /// How the store answers a creation.
     creation: CreationAnswer,
+    /// How a write answers every question it asks of the local Entities.
+    presence: EntityPresence,
     /// The registrations the expiry sweep deletes.
     expired: Vec<ContextSourceRegistration>,
     /// The `information` of every update applied, in order.
@@ -65,6 +70,8 @@ pub(crate) struct FixedStore {
 pub(crate) enum WriteStep {
     /// A write that may make the claim began.
     Begun(RegistrationClaim),
+    /// The write asked the local Entities a question.
+    EntitiesAsked,
     /// The write read the claims of the other proxied registrations.
     ClaimsRead,
 }
@@ -92,6 +99,7 @@ impl FixedStore {
         FixedStore {
             registrations,
             creation: CreationAnswer::Written,
+            presence: EntityPresence::Absent,
             expired: Vec::new(),
             updated_information: Mutex::new(Vec::new()),
             deleted: Mutex::new(Vec::new()),
@@ -102,6 +110,13 @@ impl FixedStore {
     /// The same store, answering every creation as `creation` says.
     pub(crate) fn answering_creations(mut self, creation: CreationAnswer) -> FixedStore {
         self.creation = creation;
+        self
+    }
+
+    /// The same store, its writes answering every question of the local
+    /// Entities with `presence`.
+    pub(crate) fn answering_presence(mut self, presence: EntityPresence) -> FixedStore {
+        self.presence = presence;
         self
     }
 
@@ -172,6 +187,13 @@ impl RegistrationStore for FixedStore {
         self.record(WriteStep::Begun(claim));
         let write: Box<dyn RegistrationWrite + 'life0> = Box::new(FixedWrite { store: self });
         Box::pin(async move { Ok(write) })
+    }
+
+    fn committed_revision<'life0, 'async_trait>(&'life0 self) -> BoxFuture<'async_trait, Result<CsourceChangeRevision, RegistrationError>>
+    where
+        'life0: 'async_trait,
+    {
+        Box::pin(async { Ok(CsourceChangeRevision::from(1)) })
     }
 
     fn get<'life0, 'life1, 'async_trait>(
@@ -259,6 +281,19 @@ impl RegistrationStore for FixedStore {
 }
 
 impl RegistrationWrite for FixedWrite<'_> {
+    fn local_presence<'life0, 'life1, 'async_trait>(
+        &'life0 mut self,
+        _question: &'life1 CompiledEntityQuery,
+    ) -> BoxFuture<'async_trait, Result<EntityPresence, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        self.store.record(WriteStep::EntitiesAsked);
+        let presence = self.store.presence;
+        Box::pin(async move { Ok(presence) })
+    }
+
     fn find_overlapping<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 mut self,
         _entity_id: Option<&'life1 Identifier>,

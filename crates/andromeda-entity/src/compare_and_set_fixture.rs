@@ -28,6 +28,7 @@ use andromeda_context_commit::{
     entity_version::EntityVersion,
     history_record::HistoryRecord,
     precondition::Precondition,
+    registration_fence::RegistrationFence,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -37,6 +38,7 @@ use andromeda_ngsi_ld_model::{
     attribute::{instance::AttributeValue, member_reading::MemberReading, merge_member::MergeMember},
     entity::Entity,
 };
+use chrono::{DateTime, TimeDelta, Utc};
 use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Object, Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -169,7 +171,7 @@ pub(crate) async fn batch_merge(contended: &ContendedService, entities: Vec<Enti
     let admitted = admitted_batch(&contended.service, BatchMerge, entities, &ContextSpec::core_only()).await;
     contended
         .service
-        .batch_merge(SideEffectPlacement::Inline(&ContextTarget::Live), admitted)
+        .batch_merge(SideEffectPlacement::Inline(&ContextTarget::Live), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch completes")
 }
@@ -179,7 +181,7 @@ pub(crate) async fn upsert_update(contended: &ContendedService, entities: Vec<En
     let admitted = admitted_batch(&contended.service, BatchUpsert(UpsertPolicy::Update), entities, &ContextSpec::core_only()).await;
     contended
         .service
-        .batch_upsert(SideEffectPlacement::Inline(&ContextTarget::Live), admitted)
+        .batch_upsert(SideEffectPlacement::Inline(&ContextTarget::Live), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch completes")
 }
@@ -229,4 +231,29 @@ pub(crate) async fn contended_service(watchers: Watchers) -> ContendedService {
     let notifier = ChangeNotifier::new(Some(Arc::new(sink) as Arc<dyn EntityChangeSink>), matching);
     let service = in_memory_service(&store, Arc::clone(&store) as Arc<dyn ContextCommitter>, notifier);
     ContendedService { store, service, published }
+}
+
+/// The instant another writer landed its write, once it has run.
+pub(crate) type Landed = Arc<Mutex<Option<DateTime<Utc>>>>;
+
+/// A new `level` and `alarm` "off", each a change of what a stored Building
+/// holds.
+pub(crate) fn level_and_alarm() -> Value {
+    json!({"level": {"type": "Property", "value": 7}, "alarm": {"type": "Property", "value": "off"}})
+}
+
+/// The microsecond the store keeps of `seconds` from now, later when
+/// positive.
+pub(crate) fn from_now(seconds: i64) -> DateTime<Utc> {
+    SystemInstant::new(Utc::now() + TimeDelta::seconds(seconds)).get()
+}
+
+/// One microsecond past `instant`.
+pub(crate) fn just_after(instant: DateTime<Utc>) -> DateTime<Utc> {
+    instant + TimeDelta::microseconds(1)
+}
+
+/// The instant the other writer landed its write at.
+pub(crate) fn landed_at(landed: &Landed) -> DateTime<Utc> {
+    landed.lock().expect("the instant lock is not poisoned").expect("the other writer ran")
 }

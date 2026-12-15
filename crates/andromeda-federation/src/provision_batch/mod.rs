@@ -34,7 +34,6 @@ use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
     error::FederationError,
-    forwarded_content::ForwardedContent,
     forwarded_payload::{ItemBody, ItemReading},
     forwarded_write::{ForwardWrite, WritePayload},
     forwarding_url::forwarding_url,
@@ -44,20 +43,19 @@ use crate::{
     provision::{is_proxied, proxied_mode},
     provision_batch::{
         batch_answer::batch_outcomes,
-        fallback_plan::{FallbackPlan, SingleWrite, follow_up_write, plan_for},
+        fallback_plan::{FallbackPlan, plan_for},
         footprint::BatchFootprint,
         narrowing::{NarrowedEntity, narrow_input},
-        single_write::{SingleWriteRequest, single_write_request},
     },
     request::TriggeringRequest,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_fan_out::bounded::fan_out_unordered;
-use andromeda_jsonld::{batch_contexts::BatchContext, context_spec::ContextSpec};
+use andromeda_jsonld::batch_contexts::BatchContext;
 use andromeda_ngsi_ld_entity::{document::EntityDocument, operation::selection::OverwritePolicy};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode};
-use andromeda_ngsi_ld_render::version::adapted_payload::AdaptedPayload;
 use andromeda_ngsi_ld_request::options::UpsertMode;
 use andromeda_registration::store::preselect::RegistrationPreselect;
 use futures::StreamExt;
@@ -148,6 +146,17 @@ pub struct ForwardBatchRequest<'a> {
     pub triggering: TriggeringRequest<'a>,
 }
 
+/// What a forwarded batch was sent to, and what the registrations stood at
+/// before they were read, which the batch's local part is committed under
+/// (clause 4.3.6.3).
+pub struct BatchForwarding {
+    /// What each registration did with each entity it was sent.
+    pub results: Vec<BatchForwardedResult>,
+    /// What the registrations stood at before the batch chose them; a
+    /// deletion, whose local part stores nothing, records none.
+    pub fence: RegistrationFence,
+}
+
 /// What one registration did with one entity of a forwarded batch.
 pub struct BatchForwardedResult {
     /// The registration the entity was forwarded to.
@@ -164,15 +173,28 @@ pub struct BatchForwardedResult {
 }
 
 impl FederationService {
-    /// Forward a batch provision operation to every matching context source.
+    /// Forward a batch provision operation to every matching context source,
+    /// having read what the registrations stand at first.
     ///
     /// # Errors
     ///
     /// Returns [`FederationError::Registration`] when the candidate
-    /// registrations cannot be read. A source that rejects part of the array
-    /// does not fail the call: its rejections are reported per entity in the
-    /// returned [`BatchForwardedResult`]s.
-    pub async fn forward_batch(&self, target: &ContextTarget, request: ForwardBatchRequest<'_>) -> Result<Vec<BatchForwardedResult>, FederationError> {
+    /// registrations or their change revision cannot be read. A source that
+    /// rejects part of the array does not fail the call: its rejections are
+    /// reported per entity in the returned [`BatchForwardedResult`]s.
+    pub async fn forward_batch(&self, target: &ContextTarget, request: ForwardBatchRequest<'_>) -> Result<BatchForwarding, FederationError> {
+        let fence = match request.operation {
+            BatchProvisionOperation::Delete => RegistrationFence::Unfenced,
+            BatchProvisionOperation::Create | BatchProvisionOperation::Upsert(_) | BatchProvisionOperation::Update(_) | BatchProvisionOperation::Merge => {
+                self.registration_fence(target).await?
+            }
+        };
+        let results = self.send_batch(target, request).await?;
+        Ok(BatchForwarding { results, fence })
+    }
+
+    /// Send a batch provision operation to every matching context source.
+    async fn send_batch(&self, target: &ContextTarget, request: ForwardBatchRequest<'_>) -> Result<Vec<BatchForwardedResult>, FederationError> {
         if !target.permits_federation() || request.entities.is_empty() {
             return Ok(Vec::new());
         }
@@ -304,51 +326,6 @@ impl FederationService {
             }
         }
     }
-
-    /// Send one single-entity fallback write, with the clause 5.6.8.4
-    /// follow-up when a create is answered `AlreadyExists`.
-    async fn single_write(
-        &self,
-        write: SingleWrite,
-        csr: &ContextSourceRegistration,
-        entity: &NarrowedEntity<'_>,
-        request: &ForwardBatchRequest<'_>,
-    ) -> ForwardedWriteOutcome {
-        let SingleWriteRequest { url, method, body } = single_write_request(write, csr.access.endpoint.url(), entity);
-        let outcome = self
-            .forward_write(ForwardWrite {
-                registration: csr,
-                url,
-                method,
-                payload: entity_payload(body.as_deref(), entity.context.spec(), request.operation),
-                triggering: request.triggering,
-                linked_map: None,
-                acted_on: write.acted_on_answer(),
-                multi_status: MultiStatusBody::of(write.operation()),
-            })
-            .await;
-        let SingleWrite::CreateThenOnConflict(follow_up) = write else {
-            return outcome;
-        };
-        if !matches!(outcome, ForwardedWriteOutcome::RemoteHttpFailure { status: 409, .. }) {
-            return outcome;
-        }
-        let Some(follow_up) = follow_up_write(follow_up) else {
-            return ForwardedWriteOutcome::UpsertFollowUpNotAdvertised;
-        };
-        let SingleWriteRequest { url, method, body } = single_write_request(follow_up, csr.access.endpoint.url(), entity);
-        self.forward_write(ForwardWrite {
-            registration: csr,
-            url,
-            method,
-            payload: entity_payload(body.as_deref(), entity.context.spec(), request.operation),
-            triggering: request.triggering,
-            linked_map: None,
-            acted_on: follow_up.acted_on_answer(),
-            multi_status: MultiStatusBody::of(follow_up.operation()),
-        })
-        .await
-    }
 }
 
 /// The results of a looped-back batch for one registration it matches: none
@@ -370,22 +347,6 @@ fn looped_back(csr: &ContextSourceRegistration, narrowed: Vec<NarrowedEntity<'_>
             proxied_attrs: entity.proxied_attrs,
         })
         .collect()
-}
-
-/// What one single-entity fallback write carries: the entity's document, or
-/// nothing for a deletion, under the context the entity was submitted with.
-const fn entity_payload<'a>(body: Option<&'a EntityDocument>, context: &'a ContextSpec, operation: BatchProvisionOperation) -> WritePayload<'a> {
-    match body {
-        Some(document) => WritePayload::Document {
-            content: match operation.item_reading() {
-                ItemReading::Merge => ForwardedContent::Merge(document),
-                ItemReading::Attributes => ForwardedContent::Entity(document),
-            },
-            element: AdaptedPayload::Entity,
-            context,
-        },
-        None => WritePayload::Empty(context),
-    }
 }
 
 #[cfg(test)]

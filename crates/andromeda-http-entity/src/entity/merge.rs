@@ -26,6 +26,7 @@ use crate::{
     },
     written_payload_admission::admit_written_entity,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_entity::{write_kind::MergeEntity, write_target::WriteTarget};
 use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest};
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
@@ -65,6 +66,7 @@ pub(crate) async fn merge(
         lang: params.lang.as_ref(),
         observed_at: params.observed_at,
         claimed: &[],
+        fence: RegistrationFence::Unfenced,
     };
     let selector = service
         .expand_write_selector(params.entity_type.as_ref(), &context)
@@ -86,28 +88,30 @@ pub(crate) async fn merge(
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
+    let request = ForwardProvisionRequest {
+        resource: ProvisionResource::Entities,
+        entity_id: &id,
+        entity_type_selector: params.entity_type.as_ref(),
+        attribute_name: None,
+        dataset: None,
+        method: Method::PATCH,
+        context: &context,
+        operation: ForwardingOperation::MergeEntity,
+        path_suffix: None,
+        query_string: uri.query(),
+        triggering: TriggeringRequest {
+            via: incoming_via.as_ref(),
+            headers: Some(&headers),
+        },
+    };
+    let plan = state.forwarding.plan_provision(&target, &request).await.with_entity_instance(&uri)?;
+    let options = MergeOptions {
+        fence: plan.fence(),
+        ..options
+    };
     let forwarded = state
         .forwarding
-        .forward_provision(
-            &target,
-            ForwardProvisionRequest {
-                resource: ProvisionResource::Entities,
-                entity_id: &id,
-                entity_type_selector: params.entity_type.as_ref(),
-                attribute_name: None,
-                dataset: None,
-                method: Method::PATCH,
-                context: &context,
-                operation: ForwardingOperation::MergeEntity,
-                path_suffix: None,
-                query_string: uri.query(),
-                triggering: TriggeringRequest {
-                    via: incoming_via.as_ref(),
-                    headers: Some(&headers),
-                },
-            },
-            Some(ForwardedContent::Merge(admitted.document())),
-        )
+        .execute_provision(plan, &request, Some(ForwardedContent::Merge(admitted.document())))
         .await
         .with_entity_instance(&uri)?;
 

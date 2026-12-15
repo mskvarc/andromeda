@@ -31,11 +31,13 @@
 
 use crate::{
     EntityService,
-    batch::chunk::{ChunkOutcome, ChunkWrite, GuardedWrite},
+    batch::{
+        chunk::{ChunkOutcome, ChunkWrite, GuardedWrite},
+        chunk_terms::ChunkTerms,
+    },
     contended_attempt::ContendedAttempt,
     entity_snapshot::EntitySnapshot,
     error::EntityError,
-    side_effect::SideEffectPlacement,
 };
 use andromeda_context_commit::{attempt_instant::AttemptInstant, entity_version::EntityVersion, precondition::Precondition, write_retry::WRITE_ATTEMPTS};
 use andromeda_context_space::context_target::ContextTarget;
@@ -177,7 +179,7 @@ impl EntityService {
     /// [`EntityError::Contention`].
     pub(super) async fn commit_chunk_read_modify_write<R: ChunkRewrite>(
         &self,
-        placement: SideEffectPlacement<'_>,
+        terms: ChunkTerms<'_>,
         rewrite: &R,
         entries: Vec<R::Entry>,
         now: SystemInstant,
@@ -187,18 +189,18 @@ impl EntityService {
             return Ok(progress.settled);
         }
         let chunk_ids: Vec<Identifier> = entries.iter().map(|entry| R::id(entry).clone()).collect(); // clone: the first read names the identifiers after the entries move into it
-        let _id_guards = self.id_locks.lock_all(placement.target(), chunk_ids.iter().collect()).await;
+        let _id_guards = self.id_locks.lock_all(terms.target(), chunk_ids.iter().collect()).await;
 
         let mut pending = entries;
         let mut run = self.contended_run();
         let contended = loop {
             let entries = take(&mut pending);
             let remaining = match run.attempt() {
-                RetryAttempt::First => self.rewrite_attempt(placement, rewrite, entries, &chunk_ids, now, &mut progress).await,
+                RetryAttempt::First => self.rewrite_attempt(terms, rewrite, entries, &chunk_ids, now, &mut progress).await,
                 RetryAttempt::Retry(_) => {
                     let pending_ids: Vec<Identifier> = entries.iter().map(|entry| R::id(entry).clone()).collect(); // clone: the re-read owns the identifiers
                     let now = progress.instant.next();
-                    self.rewrite_attempt(placement, rewrite, entries, &pending_ids, now, &mut progress).await
+                    self.rewrite_attempt(terms, rewrite, entries, &pending_ids, now, &mut progress).await
                 }
             };
             let outcome = match remaining {
@@ -233,7 +235,7 @@ impl EntityService {
     /// because the entity moved on or holds a later instant.
     async fn rewrite_attempt<R: ChunkRewrite>(
         &self,
-        placement: SideEffectPlacement<'_>,
+        terms: ChunkTerms<'_>,
         rewrite: &R,
         pending: Vec<R::Entry>,
         ids: &[Identifier],
@@ -241,7 +243,7 @@ impl EntityService {
         progress: &mut ChunkProgress,
     ) -> Result<Vec<R::Entry>, EntityError> {
         let ChunkProgress { settled, instant } = progress;
-        let mut reads = R::Read::read_chunk(self, placement.target(), ids).await?;
+        let mut reads = R::Read::read_chunk(self, terms.target(), ids).await?;
 
         let mut writes = Vec::with_capacity(pending.len());
         let mut built = Vec::with_capacity(pending.len());
@@ -263,7 +265,7 @@ impl EntityService {
             }
         }
 
-        let outcome = self.commit_chunk(placement, now, writes).await?;
+        let outcome = self.commit_chunk(terms, now, writes).await?;
         let ChunkOutcome {
             success,
             created,

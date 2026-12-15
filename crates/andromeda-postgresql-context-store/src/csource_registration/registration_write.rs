@@ -4,14 +4,16 @@
 //!
 //! A creation or a replacement runs in the transaction of a
 //! [`PostgresRegistrationWrite`], which a write that may make a proxied claim
-//! begins by taking the tenant's claim lock, and in which it reads the claims
-//! of the other proxied registrations before it writes.
+//! begins by taking the tenant's claim lock, and in which it asks the local
+//! Entities and reads the claims of the other proxied registrations before it
+//! writes.
 
 use crate::{
     context_source_change_clock::advance_and_commit,
     csource_registration::{
-        claim_lock::{claim_lock, write_start},
+        claim_lock::write_start,
         information_write::{prepare_information, replace_registration_information},
+        local_presence::local_presence,
         registration_columns::{RegistrationFields, registration_columns},
         registration_lookup::overlap_select,
         registration_read::{expired_select, registrations_on, written},
@@ -20,8 +22,9 @@ use crate::{
     },
     store_fault::persistence_error,
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
+use andromeda_ngsi_ld_query::entity::compiled::CompiledEntityQuery;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::pool_share::SharedTransaction;
 use andromeda_postgresql_schema::csr::{Csr, RegistrationInformation};
@@ -36,6 +39,7 @@ use andromeda_registration::{
     resolved_update::ResolvedCsrUpdate,
     store::{
         create_params::CreateCsrParams,
+        entity_presence::EntityPresence,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
@@ -48,9 +52,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sea_query::{Expr as SeaExpr, ExprTrait, LockType, Query, SelectStatement};
 
-/// A registration write in progress, held as the transaction that reads the
-/// claims of the other proxied registrations and then creates or replaces the
-/// registration.
+/// A registration write in progress, held as the transaction that asks the
+/// local Entities and reads the claims of the other proxied registrations and
+/// then creates or replaces the registration.
 pub(super) struct PostgresRegistrationWrite<'store> {
     /// The transaction, begun through the tenant's clock-writer share, which
     /// the write's last statement advances the change clock in and commits.
@@ -58,36 +62,36 @@ pub(super) struct PostgresRegistrationWrite<'store> {
     /// The tenant's attribute-name dictionary, which the information rows
     /// intern registered property and relationship names through.
     attribute_names: &'store dyn NameLookup<AttributeName>,
+    /// The tenant's entity-type-name dictionary, which a question to the local
+    /// Entities reads registered types through.
+    entity_type_names: &'store dyn NameLookup<EntityTypeName>,
 }
 
 impl PostgresRegistrationWrite<'_> {
     /// Begin a write of `store` that may make `claim`, holding the tenant's
-    /// claim lock when the claim is proxied.
+    /// claim lock alone when the claim is proxied.
     pub(super) async fn begin(store: &PostgresRegistrationStore, claim: RegistrationClaim) -> Result<PostgresRegistrationWrite<'_>, RegistrationError> {
-        let mut transaction = store
+        let transaction = store
             .clock_writers
             .begin(&write_start(claim))
             .await
             .map_err(|error| persistence_error::<RegistrationError>(error))?;
-        match claim {
-            RegistrationClaim::Proxied => {
-                claim_lock()
-                    .to_query()
-                    .execute(&mut *transaction)
-                    .await
-                    .map_err(|error| persistence_error::<RegistrationError>(error))?;
-            }
-            RegistrationClaim::Additive => {}
-        }
         Ok(PostgresRegistrationWrite {
             transaction,
             attribute_names: store.attribute_names.as_ref(),
+            entity_type_names: store.entity_type_names.as_ref(),
         })
     }
 }
 
 #[async_trait]
 impl RegistrationWrite for PostgresRegistrationWrite<'_> {
+    async fn local_presence(&mut self, question: &CompiledEntityQuery) -> Result<EntityPresence, RegistrationError> {
+        local_presence(&mut self.transaction, question, self.attribute_names, self.entity_type_names)
+            .await
+            .map_err(|error| persistence_error::<RegistrationError>(error))
+    }
+
     async fn find_overlapping(
         &mut self,
         entity_id: Option<&Identifier>,

@@ -8,7 +8,7 @@ use crate::{
     error::ContextStoreError,
     store_fault::persistence_error,
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
@@ -56,18 +56,28 @@ pub struct PostgresRegistrationStore {
     /// The tenant's attribute-name dictionary, which the information rows
     /// intern registered property and relationship names through.
     pub(super) attribute_names: Arc<dyn NameLookup<AttributeName>>,
+    /// The tenant's entity-type-name dictionary, which a write's question to
+    /// the local Entities reads registered types through.
+    pub(super) entity_type_names: Arc<dyn NameLookup<EntityTypeName>>,
 }
 
 impl PostgresRegistrationStore {
     /// Create a registration store backed by the supplied tenant pool, the
     /// tenant's read and clock-writer shares of it and the tenant's shared
-    /// attribute-name dictionary.
-    pub fn new(pool: &PgPool, reads: PoolShare, clock_writers: PoolShare, attribute_names: Arc<dyn NameLookup<AttributeName>>) -> PostgresRegistrationStore {
+    /// attribute-name and entity-type-name dictionaries.
+    pub fn new(
+        pool: &PgPool,
+        reads: PoolShare,
+        clock_writers: PoolShare,
+        attribute_names: Arc<dyn NameLookup<AttributeName>>,
+        entity_type_names: Arc<dyn NameLookup<EntityTypeName>>,
+    ) -> PostgresRegistrationStore {
         PostgresRegistrationStore {
             pool: pool.clone(),
             reads,
             clock_writers,
             attribute_names,
+            entity_type_names,
         }
     }
 
@@ -119,6 +129,10 @@ impl RegistrationStore for PostgresRegistrationStore {
 
     async fn begin_write(&self, claim: RegistrationClaim) -> Result<Box<dyn RegistrationWrite + '_>, RegistrationError> {
         Ok(Box::new(PostgresRegistrationWrite::begin(self, claim).await?))
+    }
+
+    async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {
+        registration_read::committed_revision(self).await
     }
 
     async fn get(&self, id: &Identifier) -> Result<Option<ContextSourceRegistration>, RegistrationError> {

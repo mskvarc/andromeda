@@ -27,6 +27,7 @@ use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     commit_replay::CommitReplay,
     committer::{CommitFuture, ContextCommitter},
+    registration_fence::RegistrationFence,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
@@ -360,11 +361,11 @@ impl TemporalMutator for StubBroker {
 }
 
 impl ContextCommitter for StubBroker {
-    fn commit(&self, _target: &ContextTarget, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit(&self, _target: &ContextTarget, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
         Box::pin(async { panic!("commit is not exercised by the traversal harness") })
     }
 
-    fn commit_enqueued(&self, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit_enqueued(&self, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
         Box::pin(async { panic!("commit_enqueued is not exercised by the traversal harness") })
     }
 

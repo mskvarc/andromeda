@@ -14,7 +14,7 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::port::page_heads::{PageHead, PageHeads, StoredRow};
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
@@ -28,6 +28,7 @@ use andromeda_postgresql_context_query::{
     entity_page::{GATED_STEP_COLUMN, GatedStep, TOTAL_COUNT_COLUMN, WITHIN_HORIZON_COLUMN},
     entity_total::EntityTotal,
 };
+use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::pool_share::PoolLane;
 use andromeda_postgresql_query::{
     ordering::ordering_reach::OrderingReach,
@@ -37,7 +38,7 @@ use andromeda_postgresql_query::{
 };
 use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
 use iri_rs::IriBuf;
-use sqlx::{Row, postgres::PgRow};
+use sqlx::{PgConnection, Row, postgres::PgRow};
 
 impl EntityRepository {
     /// Execute a compiled entity query and return the heads of the matching
@@ -163,54 +164,23 @@ impl EntityRepository {
     }
 
     /// Resolve the attribute and entity type IRIs a compiled query reads by
-    /// dictionary key.
-    ///
-    /// A clause 5.5.9 `attrs` term is answered by the search row's interned
-    /// attribute names, so every term resolves, and so is every name a clause
-    /// 4.21 projection keeps an entity alive by or returns, which the rows of
-    /// the page are read by. A clause 4.9 linked-entity
-    /// traversal contributes more than one name per predicate: the Relationship
-    /// each hop descends through is probed by dictionary key just as the
-    /// terminal attribute is, and both come back from the same collection walk.
-    /// A geo-query and a distance ordering each contribute their target
-    /// `GeoProperty`, which is read from the same projection (clauses 4.10 and
-    /// 4.23). The type selection of every selector
-    /// (clause 4.17) and the type guard of every traversal hop are tested
-    /// against the interned `entity_type_name_keys` column, so they resolve through the type
-    /// dictionary.
+    /// dictionary key, as [`wanted_names`] lists them.
     ///
     /// The lookups need no barrier in front of them. Dictionary rows and the
     /// rows keyed on them are written in the entity's own transaction, so a
     /// name that resolves to nothing is a name nothing has ever written, not
     /// one written moments ago.
     pub(super) async fn resolve_names(&self, compiled: &CompiledEntityQuery) -> Result<QueryNames, ContextStoreError> {
-        let returned = match ReturnedAttributes::of(&compiled.projection, &compiled.selection.attrs) {
-            ReturnedAttributes::Every => Vec::new(),
-            ReturnedAttributes::Named(iris) | ReturnedAttributes::AllBut(iris) => iris,
-        };
-        let members = compiled
-            .selection
-            .attrs
-            .iter()
-            .chain(returned)
-            .map(IriBuf::as_str)
-            .chain(compiled.selection.projected_members.names());
-        let attribute_names = projected_attribute_names(
-            members,
-            compiled.selection.q.as_ref().map(CompiledFilter::reading),
-            compiled.selection.geo.as_ref(),
-            &compiled.ordering.terms,
-        );
-        let attributes = if attribute_names.is_empty() {
+        let WantedNames { attributes, types } = wanted_names(compiled);
+        let attributes = if attributes.is_empty() {
             ResolvedNames::default()
         } else {
-            self.attribute_names.lookup(&attribute_names).await?
+            self.attribute_names.lookup(&attributes).await?
         };
-        let type_names = projected_type_names(&compiled.selection);
-        let types = if type_names.is_empty() {
+        let types = if types.is_empty() {
             ResolvedNames::default()
         } else {
-            self.entity_type_names.lookup(&type_names).await?
+            self.entity_type_names.lookup(&types).await?
         };
         Ok(QueryNames {
             attributes,
@@ -218,6 +188,87 @@ impl EntityRepository {
             ..QueryNames::default()
         })
     }
+}
+
+/// The attribute and entity type names a compiled query reads by dictionary
+/// key.
+struct WantedNames {
+    /// The attribute names.
+    attributes: Vec<AttributeName>,
+    /// The entity type names.
+    types: Vec<EntityTypeName>,
+}
+
+/// The attribute and entity type IRIs `compiled` reads by dictionary key.
+///
+/// A clause 5.5.9 `attrs` term is answered by the search row's interned
+/// attribute names, so every term resolves, and so is every name a clause
+/// 4.21 projection keeps an entity alive by or returns, which the rows of
+/// the page are read by. A clause 4.9 linked-entity
+/// traversal contributes more than one name per predicate: the Relationship
+/// each hop descends through is probed by dictionary key just as the
+/// terminal attribute is, and both come back from the same collection walk.
+/// A geo-query and a distance ordering each contribute their target
+/// `GeoProperty`, which is read from the same projection (clauses 4.10 and
+/// 4.23). The type selection of every selector
+/// (clause 4.17) and the type guard of every traversal hop are tested
+/// against the interned `entity_type_name_keys` column, so they resolve through the type
+/// dictionary.
+fn wanted_names(compiled: &CompiledEntityQuery) -> WantedNames {
+    let returned = match ReturnedAttributes::of(&compiled.projection, &compiled.selection.attrs) {
+        ReturnedAttributes::Every => Vec::new(),
+        ReturnedAttributes::Named(iris) | ReturnedAttributes::AllBut(iris) => iris,
+    };
+    let members = compiled
+        .selection
+        .attrs
+        .iter()
+        .chain(returned)
+        .map(IriBuf::as_str)
+        .chain(compiled.selection.projected_members.names());
+    WantedNames {
+        attributes: projected_attribute_names(
+            members,
+            compiled.selection.q.as_ref().map(CompiledFilter::reading),
+            compiled.selection.geo.as_ref(),
+            &compiled.ordering.terms,
+        ),
+        types: projected_type_names(&compiled.selection),
+    }
+}
+
+/// The names `compiled` reads by dictionary key, resolved in the transaction
+/// open on `connection` through `attribute_names` and `entity_type_names`, as
+/// [`EntityRepository::resolve_names`] resolves them through the pool.
+///
+/// A transaction that holds a connection resolves on it, so it never waits for
+/// a second connection of the pool.
+///
+/// # Errors
+///
+/// Returns [`ContextStoreError`] when a dictionary read fails.
+pub(crate) async fn query_names_on(
+    connection: &mut PgConnection,
+    compiled: &CompiledEntityQuery,
+    attribute_names: &dyn NameLookup<AttributeName>,
+    entity_type_names: &dyn NameLookup<EntityTypeName>,
+) -> Result<QueryNames, ContextStoreError> {
+    let WantedNames { attributes, types } = wanted_names(compiled);
+    let attributes = if attributes.is_empty() {
+        ResolvedNames::default()
+    } else {
+        attribute_names.lookup_on(&mut *connection, &attributes).await?
+    };
+    let types = if types.is_empty() {
+        ResolvedNames::default()
+    } else {
+        entity_type_names.lookup_on(&mut *connection, &types).await?
+    };
+    Ok(QueryNames {
+        attributes,
+        types,
+        ..QueryNames::default()
+    })
 }
 
 /// Whether `rows`, the rows a page statement read, are the page the query

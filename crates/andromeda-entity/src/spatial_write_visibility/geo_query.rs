@@ -8,6 +8,7 @@ use crate::{
     spatial_placement::LocationPlacement,
     write_kind::CreateEntity,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, geo_rel::GeoRel, geometry::Geometry, position::Position, positive_distance::PositiveDistance};
@@ -149,5 +150,8 @@ pub(super) async fn narrowed_ids(spatial: SpatialAcceleration, query: &Arc<Compi
 pub(super) async fn create(service: &EntityService, payload: Value) {
     let id = uri(payload["id"].as_str().expect("the payload names its entity"));
     let admitted = admitted_written::<CreateEntity>(service, payload, &ContextSpec::core_only()).await;
-    service.create(&ContextTarget::Live, &id, admitted).await.expect("the create lands");
+    service
+        .create(&ContextTarget::Live, &id, admitted, RegistrationFence::Unfenced)
+        .await
+        .expect("the create lands");
 }

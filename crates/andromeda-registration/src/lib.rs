@@ -1,7 +1,6 @@
 //! Context-source registration policy (ETSI GS CIM 009 clause 5.9).
 
 use crate::{
-    entity_probe::RegisteredEntityProbe,
     registration_admission::RegistrationAdmission,
     registration_census::RegistrationCensus,
     removal_hook::RegistrationRemovalHook,
@@ -19,13 +18,9 @@ mod create;
 /// The members of a `ContextSourceRegistration` payload.
 pub mod csr_member;
 mod delete;
-/// The entity-store questions proxied-registration admission asks.
-pub mod entity_probe;
 /// Registration policy failures.
 pub mod error;
 pub mod expiry;
-#[cfg(test)]
-mod fixed_probe;
 #[cfg(test)]
 mod fixed_store;
 mod forwarding_context;
@@ -33,6 +28,7 @@ mod geometry;
 mod identifier;
 pub mod information_compaction;
 mod information_expansion;
+mod local_entity_question;
 mod member_presence;
 mod mode_rules;
 pub mod query;
@@ -70,8 +66,6 @@ pub struct RegistrationService {
     /// How many registrations the tenant holds, counted as they are created
     /// and deleted.
     census: RegistrationCensus,
-    /// Looks into the local entity store when a proxied registration is admitted.
-    entity_probe: Arc<dyn RegisteredEntityProbe>,
     /// The store-free validation of a create, which also bounds the geometry
     /// and checks the forwarding `@context` an update writes, and whose
     /// JSON-LD processor every registration operation uses.
@@ -101,15 +95,13 @@ pub trait RegistrationChangeSink: Send + Sync + 'static {
 
 impl RegistrationService {
     /// Create a context-source registration service backed by the supplied
-    /// store and the census of what it holds, the local-entity probe
-    /// proxied-registration admission consults, and the store-free validation
+    /// store and the census of what it holds, and the store-free validation
     /// `admission`, whose JSON-LD processor every operation uses, a discovery
     /// query admitted under `geo_admission` and `filter_admission`.
     #[must_use]
     pub fn new(
         repo: Arc<dyn RegistrationStore>,
         census: RegistrationCensus,
-        entity_probe: Arc<dyn RegisteredEntityProbe>,
         admission: RegistrationAdmission,
         change_sink: Option<Arc<dyn RegistrationChangeSink>>,
         geo_admission: GeoQueryAdmission,
@@ -118,7 +110,6 @@ impl RegistrationService {
         RegistrationService {
             repo,
             census,
-            entity_probe,
             admission,
             change_sink,
             removal_hook: None,

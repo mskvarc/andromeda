@@ -480,6 +480,10 @@ pub(crate) mod tests {
             Ok(ResolvedNames::default())
         }
 
+        async fn lookup_on(&self, _connection: &mut PgConnection, names: &[N]) -> Result<ResolvedNames<N>, NameLookupError> {
+            self.lookup(names).await
+        }
+
         async fn resolve_or_create(&self, _connection: &mut PgConnection, _names: &[N]) -> Result<HashMap<N, N::Key>, NameLookupError> {
             Ok(HashMap::new())
         }

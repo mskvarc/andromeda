@@ -8,12 +8,12 @@ use crate::{
         admitted_batch::{AdmittedBatchEntity, prepared_chunk},
         chunk::UpdatedStates,
         chunk_read_modify_write::{ChunkRewrite, PlannedWrite},
+        chunk_terms::ChunkTerms,
         requested_state::{RequestedState, built},
         upsert::UpsertOutcome,
     },
     entity_snapshot::EntitySnapshot,
     error::EntityError,
-    side_effect::SideEffectPlacement,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -55,7 +55,7 @@ impl EntityService {
     /// apart. Fails only on a store failure that concerns the whole chunk.
     pub(in crate::batch) async fn batch_upsert_replace_chunk(
         &self,
-        placement: SideEffectPlacement<'_>,
+        terms: ChunkTerms<'_>,
         chunk: Vec<AdmittedBatchEntity>,
         errors: &mut Vec<(Identifier, EntityError)>,
         now: SystemInstant,
@@ -70,10 +70,10 @@ impl EntityService {
         let prepared = prepared_chunk(chunk);
         let rewrite = ReplaceRewrite {
             service: self,
-            target: placement.target(),
+            target: terms.target(),
         };
         let entries = prepared.into_iter().map(|prepared| RequestedState::Requested(Box::new(prepared))).collect();
-        let outcome = self.commit_chunk_read_modify_write(placement, &rewrite, entries, now).await?;
+        let outcome = self.commit_chunk_read_modify_write(terms, &rewrite, entries, now).await?;
         errors.extend(outcome.errors);
         Ok((
             BatchResult {

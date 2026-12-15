@@ -30,6 +30,7 @@ use crate::{
     },
     written_evolution_admission::admit_written_evolution,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_http_extraction::{
     context_target::ExistingTargetedTenantState,
     resource_location::{ResourceCollection, ResourceLocator},
@@ -140,7 +141,7 @@ pub(crate) async fn create_or_update(
     } = admitted_write(service.write_admission(), body, context, scope, &uri).await?;
 
     let ExecutionScope::Distributed = scope else {
-        let result = service.create_or_update(&target, evolution).await;
+        let result = service.create_or_update(&target, evolution, RegistrationFence::Unfenced).await;
         let success = success_response(&locator, &result);
         result.with_instance(&uri)?;
         return Ok(success);
@@ -165,6 +166,7 @@ pub(crate) async fn create_or_update(
         },
     };
     let plan = state.forwarding.plan_provision(&target, &request).await.with_instance(&uri)?;
+    let fence = plan.fence();
     // The registrations the plan sends the evolution to read the expansion the
     // screening made; a write no registration covers hands them nothing.
     let document = plan.reads_payload().then(|| evolution.forwardable());
@@ -181,7 +183,7 @@ pub(crate) async fn create_or_update(
     // evolution; whatever remains creates or updates it here.
     let remainder = evolution.without_claimed(&collect_proxied_attrs(&forwarded));
     let (local, success) = if forwarded.is_empty() || remainder.has_attributes() {
-        let result = service.create_or_update(&target, remainder).await;
+        let result = service.create_or_update(&target, remainder, fence).await;
         let success = success_response(&locator, &result);
         (LocalOutcome::processed(result, classify_temporal_error), success)
     } else {

@@ -15,6 +15,7 @@ use crate::{
     request::TriggeringRequest,
 };
 use andromeda_configuration::schema::federation::FederationConfig;
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::{batch_contexts::BatchContext, context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_lexicon::context_source_alias::ContextSourceAlias;
@@ -114,7 +115,7 @@ async fn a_batch_in_a_tenant_holding_no_registration_reads_none() {
 async fn an_empty_batch_reads_no_registration() {
     let store = store();
     let census = store.census();
-    let results = service(&store, census)
+    let forwarding = service(&store, census)
         .forward_batch(
             &ContextTarget::Live,
             ForwardBatchRequest {
@@ -126,6 +127,7 @@ async fn an_empty_batch_reads_no_registration() {
         )
         .await
         .expect("nothing is read");
-    assert!(results.is_empty());
+    assert!(forwarding.results.is_empty());
+    pretty_assertions::assert_eq!(forwarding.fence, RegistrationFence::Unfenced);
     assert_eq!(store.asked_specifications(), Vec::<Vec<String>>::new());
 }

@@ -3,8 +3,6 @@
 use crate::{
     RegistrationChangeSink,
     RegistrationService,
-    entity_probe::EntityPresence,
-    fixed_probe::FixedProbe,
     registration_admission::RegistrationAdmission,
     registration_census::RegistrationCensus,
     store::RegistrationStore,
@@ -32,8 +30,7 @@ pub(crate) fn geometry_limits() -> GeometryCensusLimits {
     }
 }
 
-/// A service over `store` reading contexts through `engine`, probing no
-/// entity and publishing its change events to `sink`, under the broker's
+/// A service over `store` reading contexts through `engine`, publishing its change events to `sink`, under the broker's
 /// default `q` limits (1000 comparisons, 16 levels) and the specification's
 /// target languages, with geometry limits no
 /// fixture reaches, counting none of the store's registrations.
@@ -51,7 +48,6 @@ pub(crate) fn service_counting(
     RegistrationService::new(
         store,
         census,
-        Arc::new(FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent)),
         RegistrationAdmission::new(engine, geometry_limits()),
         sink,
         GeoQueryAdmission::new(geometry_limits(), NearDistanceBand::Refused),

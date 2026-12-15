@@ -51,6 +51,8 @@ pub mod lease_holder;
 pub mod precondition;
 /// The attributes a payload carries, with the family of every instance.
 pub mod projected_attributes;
+/// The registrations the local part of a distributed write stands on.
+pub mod registration_fence;
 /// The identity of one durable side-effect job.
 pub mod side_effect_job_id;
 /// An instant read from the store's own clock.

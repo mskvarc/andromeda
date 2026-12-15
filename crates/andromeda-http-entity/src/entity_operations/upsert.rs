@@ -35,6 +35,7 @@ use crate::{
     },
 };
 use andromeda_entity::write_kind::BatchUpsert;
+use andromeda_federation::provision_batch::BatchForwarding;
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
 use andromeda_http_extraction::context_target;
 use andromeda_ngsi_ld_request::query_narrowing::ExecutionScope;
@@ -80,7 +81,7 @@ pub(crate) async fn batch_upsert(
         via: incoming_via.as_ref(),
         headers: Some(batch_body.headers()),
     };
-    let forwarded = forward_entities(
+    let BatchForwarding { results: forwarded, fence } = forward_entities(
         &state,
         &target,
         ForwardedBatch {
@@ -98,7 +99,7 @@ pub(crate) async fn batch_upsert(
     // registrations left.
     local_remainder(&mut admitted, &forwarded);
     let placement = service.side_effect_placement(&target, async_preference(prefer), admitted.len());
-    let (batch, mut created) = service.batch_upsert(placement, admitted).await.with_entity_instance(&uri)?;
+    let (batch, mut created) = service.batch_upsert(placement, admitted, fence).await.with_entity_instance(&uri)?;
     let mut result: BatchOperationResult = batch_operation_result(batch.success, batch.errors, classify_entity_error);
     result.errors.append(&mut entity_errors);
     merge_forwarded(&mut result, &forwarded);

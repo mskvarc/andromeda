@@ -14,6 +14,7 @@ use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     commit_replay::CommitReplay,
     committer::{CommitFuture, ContextCommitter},
+    registration_fence::RegistrationFence,
     write_outcome::WriteOutcome,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -68,18 +69,18 @@ const fn restates_an_entity(outcome: &WriteOutcome) -> bool {
 }
 
 impl ContextCommitter for SpatialCatchUpCommitter {
-    fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         let target = target.clone(); // clone: the owned future outlives the borrowed target
         Box::pin(async move {
-            let outcomes = self.inner.commit(&target, accepted_at, writes).await?;
+            let outcomes = self.inner.commit(&target, accepted_at, writes, fence).await?;
             self.count(&target, &outcomes);
             Ok(outcomes)
         })
     }
 
-    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         Box::pin(async move {
-            let outcomes = self.inner.commit_enqueued(accepted_at, writes).await?;
+            let outcomes = self.inner.commit_enqueued(accepted_at, writes, fence).await?;
             self.count(&ContextTarget::Live, &outcomes);
             Ok(outcomes)
         })
@@ -112,6 +113,7 @@ mod tests {
         committer::ContextCommitter,
         deleted_entity::DeletedEntity,
         entity_mutation::EntityMutation,
+        registration_fence::RegistrationFence,
         store_instant::StoreInstant,
         submission_refusal::SubmissionRefusal,
         write_outcome::WriteOutcome,
@@ -164,7 +166,7 @@ mod tests {
         }] {
             let (committer, signal) = counting(Script::Answer(landed));
             committer
-                .commit(&ContextTarget::Live, accepted(), thousand_writes())
+                .commit(&ContextTarget::Live, accepted(), thousand_writes(), RegistrationFence::Unfenced)
                 .await
                 .expect("the writes land");
             assert_eq!(signal.wakes(), 1);
@@ -174,7 +176,10 @@ mod tests {
     #[tokio::test]
     async fn a_respond_async_write_counts_toward_a_catch_up() {
         let (committer, signal) = counting(Script::Answer(|| WriteOutcome::Updated(StoreInstant::new(Utc::now()))));
-        committer.commit_enqueued(accepted(), thousand_writes()).await.expect("the writes land");
+        committer
+            .commit_enqueued(accepted(), thousand_writes(), RegistrationFence::Unfenced)
+            .await
+            .expect("the writes land");
         assert_eq!(signal.wakes(), 1);
     }
 
@@ -185,7 +190,10 @@ mod tests {
             SnapshotKey::try_from(3).expect("positive key"),
             "urn:ngsi-ld:Snapshot:a".parse().expect("a well-formed URI"),
         ));
-        committer.commit(&snapshot, accepted(), thousand_writes()).await.expect("the writes land");
+        committer
+            .commit(&snapshot, accepted(), thousand_writes(), RegistrationFence::Unfenced)
+            .await
+            .expect("the writes land");
         assert_eq!(signal.wakes(), 0);
     }
 
@@ -213,7 +221,7 @@ mod tests {
         ] {
             let (committer, signal) = counting(Script::Answer(unwritten));
             committer
-                .commit(&ContextTarget::Live, accepted(), thousand_writes())
+                .commit(&ContextTarget::Live, accepted(), thousand_writes(), RegistrationFence::Unfenced)
                 .await
                 .expect("the commit answers");
             assert_eq!(signal.wakes(), 0, "{:?}", unwritten());
@@ -223,7 +231,12 @@ mod tests {
     #[tokio::test]
     async fn a_failed_commit_reports_its_error_and_counts_nothing() {
         let (committer, signal) = counting(Script::Fail);
-        assert!(committer.commit(&ContextTarget::Live, accepted(), thousand_writes()).await.is_err());
+        assert!(
+            committer
+                .commit(&ContextTarget::Live, accepted(), thousand_writes(), RegistrationFence::Unfenced)
+                .await
+                .is_err()
+        );
         assert_eq!(signal.wakes(), 0);
     }
 }

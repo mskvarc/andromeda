@@ -15,8 +15,10 @@
 use crate::{
     EntityService,
     batch::{
+        BatchResult,
         chunk::ChunkWrite,
         chunk_read_modify_write::{ChunkRewrite, PlannedWrite},
+        chunk_terms::ChunkTerms,
         deletion_read::DeletionRead,
     },
     deletion_outline::DeletionOutline,
@@ -30,20 +32,24 @@ use andromeda_context_commit::{
     change_event::ChangeEvent,
     entity_mutation::EntityMutation,
     history_record::{deletion_history, deletion_tombstones},
+    registration_fence::RegistrationFence,
     subscription_match::SubscriptionMatch,
 };
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_fan_out::bounded::fan_out_ordered;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_ngsi_ld_model::{
     entity_change::EntityChange,
     notification::{ChangeOrigin, SysAttrsSnapshot},
 };
+use andromeda_telemetry::entity::{self, EntityOperation};
 use chrono::Utc;
-use std::sync::Arc;
+use futures::StreamExt;
+use std::{collections::HashSet, sync::Arc};
 
 /// One chunk's successfully deleted identifiers and its per-entity failures.
-pub(super) type DeleteChunkOutcome = (Vec<Identifier>, Vec<(Identifier, EntityError)>);
+type DeleteChunkOutcome = (Vec<Identifier>, Vec<(Identifier, EntityError)>);
 
 /// Deleting each entity of a chunk as an attempt read it (clause 5.6.10.4 runs
 /// the behaviour of clause 5.6.6 per entity).
@@ -117,6 +123,61 @@ fn outline_write(id: &Identifier, outline: DeletionOutline, change: EntityChange
 }
 
 impl EntityService {
+    /// Delete multiple entities by ID in a single batch operation (NGSI-LD 5.6.10).
+    ///
+    /// The batch writes the branch `placement` names and runs its side effects
+    /// where `placement` puts them. A deletion stores nothing a registration
+    /// could claim, so it stands on no choice of registrations.
+    ///
+    /// # Errors
+    ///
+    /// Reports [`EntityError::Persistence`] when the store could not read or
+    /// commit a chunk. An identifier that names no entity, or that the batch
+    /// repeats, is carried in [`BatchResult::errors`] instead, because clause
+    /// 5.6.10 reports batch results per entity.
+    pub async fn batch_delete(&self, placement: SideEffectPlacement<'_>, entity_ids: &[Identifier]) -> Result<BatchResult, EntityError> {
+        let terms = ChunkTerms {
+            placement,
+            fence: RegistrationFence::Unfenced,
+        };
+        let timer = entity::start(EntityOperation::BatchDelete);
+        let result: Result<BatchResult, EntityError> = async {
+            let now = SystemInstant::new(Utc::now());
+            // Clause 5.5.11.4: the first occurrence deletes, every later one is
+            // answered as an entity that does not exist.
+            let mut seen = HashSet::new();
+            let mut unique_ids = Vec::new();
+            let mut errors = Vec::new();
+            for id in entity_ids {
+                if seen.insert(id.as_str()) {
+                    unique_ids.push(id.clone());
+                } else {
+                    errors.push((id.clone(), EntityError::not_found(id)));
+                }
+            }
+
+            let chunk_len = self.batch_chunk_len(unique_ids.len());
+            let chunk_results: Vec<Result<DeleteChunkOutcome, EntityError>> =
+                fan_out_ordered(unique_ids.chunks(chunk_len), self.batch_execution.chunk_write_concurrency, |chunk| async move {
+                    self.batch_delete_chunk(terms, chunk, now).await
+                })
+                .collect()
+                .await;
+
+            let mut success = Vec::new();
+            for result in chunk_results {
+                let (chunk_success, chunk_errors) = result?;
+                success.extend(chunk_success);
+                errors.extend(chunk_errors);
+            }
+
+            Ok(BatchResult { success, errors })
+        }
+        .await;
+        timer.finish_result(&result);
+        result
+    }
+
     /// The durable notification records one deletion owes, mirroring the single
     /// delete (clause 5.6.6): one per subscription the deletion is owed to,
     /// carrying the removed state as its entity and previous image.
@@ -147,17 +208,12 @@ impl EntityService {
 
     /// Delete the entities `chunk` names at `now`, returning the deleted identifiers
     /// and the per-entity failures. Fails only on a store failure that concerns the whole chunk.
-    pub(super) async fn batch_delete_chunk(
-        &self,
-        placement: SideEffectPlacement<'_>,
-        chunk: &[Identifier],
-        now: SystemInstant,
-    ) -> Result<DeleteChunkOutcome, EntityError> {
+    async fn batch_delete_chunk(&self, terms: ChunkTerms<'_>, chunk: &[Identifier], now: SystemInstant) -> Result<DeleteChunkOutcome, EntityError> {
         let rewrite = DeleteRewrite {
             service: self,
-            target: placement.target(),
+            target: terms.target(),
         };
-        let outcome = self.commit_chunk_read_modify_write(placement, &rewrite, chunk.to_vec(), now).await?;
+        let outcome = self.commit_chunk_read_modify_write(terms, &rewrite, chunk.to_vec(), now).await?;
         Ok((outcome.success, outcome.errors))
     }
 }

@@ -12,20 +12,17 @@
 
 use crate::{
     bounded_keys::{bounded_keys, bounded_names, preload_row_limit},
-    committed_read::{committed_rows, committed_schema_epoch},
     dictionary_relation::DictionaryRelation,
-    dictionary_rows::{CachePublication, decode, held_publication},
-    dictionary_statements::{held_select_query, key_select_query, name_insert_query, name_select_query, preload_query},
-    name_batch::{distinct_text, names_not_yet_held},
-    name_lookup::{NameLookup, NameLookupError},
-    schema_epoch::{EPOCH_CHECK_INTERVAL, UNKNOWN_EPOCH, now_millis, read_schema_epoch},
+    dictionary_rows::{CachePublication, decode},
+    dictionary_statements::preload_query,
+    name_lookup::NameLookupError,
+    schema_epoch::{EPOCH_CHECK_INTERVAL, UNKNOWN_EPOCH, now_millis},
 };
 use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
 use andromeda_postgresql_seaquery::statement::Statement;
-use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
-use andromeda_telemetry::name_dictionary::{DictionaryEntries, record_inserted, record_lookups};
+use andromeda_telemetry::name_dictionary::{DictionaryEntries, record_lookups};
 use moka::sync::Cache;
-use sqlx::{PgConnection, postgres::PgPool};
+use sqlx::postgres::PgPool;
 use std::{
     collections::HashMap,
     fmt::Debug,
@@ -36,6 +33,9 @@ use std::{
     },
     time::Duration,
 };
+
+/// The dictionary reads behind each lookup the cache cannot answer from memory.
+mod lookup;
 
 /// Cache of expanded IRI to dictionary key, and back, for one dictionary.
 ///
@@ -78,7 +78,7 @@ pub struct NameCache<N: DictionaryRelation> {
     /// [`NameCache::revalidate_epoch`]. One stamp for the memory, whichever
     /// pool probed it.
     schema_epoch: Arc<AtomicI64>,
-    /// Milliseconds since [`EPOCH`] at the last schema-stamp probe through any
+    /// The [`now_millis`] reading at the last schema-stamp probe through any
     /// pool, throttling the staleness check to at most once per
     /// [`EPOCH_CHECK_INTERVAL`].
     epoch_checked_at: Arc<AtomicU64>,
@@ -263,126 +263,6 @@ impl<N: DictionaryRelation> NameCache<N> {
             self.names.invalidate_all();
         }
         Ok(())
-    }
-}
-
-#[async_trait::async_trait]
-impl<N: DictionaryRelation> NameLookup<N> for NameCache<N> {
-    /// Resolve names that already exist, without creating any.
-    ///
-    /// Misses are re-queried on every call rather than remembered, so a name
-    /// becomes visible to predicates as soon as it is first written.
-    async fn lookup(&self, names: &[N]) -> Result<ResolvedNames<N>, NameLookupError> {
-        // The read path resolves on the pool, so it revalidates there too.
-        self.revalidate_epoch(committed_schema_epoch(&self.pool)).await?;
-        let (mut resolved, missing) = self.probe(names);
-        if missing.is_empty() {
-            return Ok(ResolvedNames::from_pairs(resolved));
-        }
-        let wanted = distinct_text(&missing);
-        // The pool rather than a caller's connection: publication to the cache
-        // is only sound from a committed snapshot, which is what this read sees.
-        let rows = committed_rows(&self.pool, &name_select_query::<N>(&wanted)).await?;
-        let found = decode::<N>(&rows)?;
-        self.absorb(&found, CachePublication::Publish);
-        resolved.extend(found);
-        Ok(ResolvedNames::from_pairs(resolved))
-    }
-
-    /// Resolve every name in the caller's transaction, minting the new ones.
-    ///
-    /// Every statement runs on `connection`, which is the connection the
-    /// caller's transaction holds. Two consequences follow, and both are the
-    /// point of the method taking it: the dictionary rows commit and roll back
-    /// with the write that needed them, and no phase of a commit reaches into
-    /// the pool for a second connection while already holding one.
-    ///
-    /// A cache miss is not evidence that a name is new. The cache only ever
-    /// holds what a *committed* read published, and only as much of that as
-    /// its budget allows, so every name minted inside a transaction, every name
-    /// minted before this process started and every name the cache has since
-    /// dropped misses. The dictionary is therefore asked which of the missing
-    /// names it already holds, and only the rest are minted.
-    async fn resolve_or_create(&self, connection: &mut PgConnection, names: &[N]) -> Result<HashMap<N, N::Key>, NameLookupError> {
-        // On the caller's own connection, never the pool: a minting resolution
-        // must not hold a second connection while its transaction holds one.
-        self.revalidate_epoch(read_schema_epoch(&mut *connection)).await?;
-        let (mut resolved, missing) = self.probe(names);
-        if missing.is_empty() {
-            return Ok(resolved.into_iter().collect());
-        }
-        let wanted = distinct_text(&missing);
-
-        // The caller's connection rather than the pool: a name an earlier phase
-        // of this same transaction minted is uncommitted, and a read that could
-        // not see it would count it as new a second time.
-        let held_rows = held_select_query::<N>(&wanted).to_query().fetch_all(&mut *connection).await?;
-        let held = decode::<N>(&held_rows)?;
-        let unheld = names_not_yet_held(&wanted, &held);
-        // What the dictionary already held may still be rolled back by the
-        // caller's transaction when that transaction wrote it, so by default the
-        // mappings answer this caller and go no further (see
-        // [`CachePublication`]). The one case that is provably safe is a
-        // transaction that has written nothing yet: it holds no transaction id,
-        // so every row its snapshot shows was committed by someone else, and
-        // publishing those is exactly what lets a write path that resolves its
-        // names before its first statement stop asking the dictionary once a
-        // name has been committed by any writer.
-        self.absorb(&held, held_publication(&held_rows)?);
-        resolved.extend(held);
-        if unheld.is_empty() {
-            return Ok(resolved.into_iter().collect());
-        }
-
-        // A name another writer minted since the read above conflicts and
-        // inserts nothing, so only this insert's own rows count as minted.
-        let inserted = name_insert_query::<N>(&unheld)
-            .map_err(NameLookupError::StatementBuild)?
-            .to_query()
-            .execute(&mut *connection)
-            .await?
-            .rows_affected();
-        record_inserted(N::KIND.into(), inserted);
-        let minted = decode::<N>(&name_select_query::<N>(&unheld).to_query().fetch_all(&mut *connection).await?)?;
-        self.absorb(&minted, CachePublication::Withhold);
-        resolved.extend(minted);
-        Ok(resolved.into_iter().collect())
-    }
-
-    /// Read keys back as names, answering cached keys without a statement.
-    ///
-    /// Misses are read on the pool, whose committed snapshot is what makes
-    /// publishing them sound, and a key no committed row holds is not
-    /// remembered as absent.
-    async fn names_of(&self, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError> {
-        self.revalidate_epoch(committed_schema_epoch(&self.pool)).await?;
-        let (mut named, missing) = self.named_in_memory(keys);
-        if missing.is_empty() {
-            return Ok(named);
-        }
-        let rows = committed_rows(&self.pool, &key_select_query::<N>(&missing)).await?;
-        let found = decode::<N>(&rows)?;
-        self.absorb(&found, CachePublication::Publish);
-        named.extend(found.into_iter().map(|(name, key)| (key, name)));
-        Ok(named)
-    }
-
-    /// Read keys back as names on the caller's connection, answering cached
-    /// keys without a statement.
-    ///
-    /// The caller's transaction may have interned a name it has not committed,
-    /// so what the read finds answers this caller and is not published.
-    async fn names_of_on(&self, connection: &mut PgConnection, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError> {
-        self.revalidate_epoch(read_schema_epoch(&mut *connection)).await?;
-        let (mut named, missing) = self.named_in_memory(keys);
-        if missing.is_empty() {
-            return Ok(named);
-        }
-        let rows = key_select_query::<N>(&missing).to_query().fetch_all(&mut *connection).await?;
-        let found = decode::<N>(&rows)?;
-        self.absorb(&found, CachePublication::Withhold);
-        named.extend(found.into_iter().map(|(name, key)| (key, name)));
-        Ok(named)
     }
 }
 

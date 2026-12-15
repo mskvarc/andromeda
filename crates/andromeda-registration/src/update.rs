@@ -64,7 +64,7 @@ impl RegistrationService {
         if !fragment.context_source_info.is_absent() {
             self.admission.admit_forwarding_context(&source_info).await?;
         }
-        let write = begin_conflict_free_write(self.repo.as_ref(), self.entity_probe.as_ref(), resolved.mode, &resolved.information, Some(id)).await?;
+        let write = begin_conflict_free_write(self.repo.as_ref(), self.engine(), resolved.mode, &resolved.information, Some(id)).await?;
         let written = write.update(id, &resolved).await?.require_applied(id)?;
 
         self.emit_csr_change(CsrChangeEvent {

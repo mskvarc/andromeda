@@ -25,6 +25,7 @@ use andromeda_context_commit::{
     entity_mutation::EntityMutation,
     entity_record::EntityRecord,
     precondition::{AfterAttempt, Precondition, after_attempt},
+    registration_fence::RegistrationFence,
     write_outcome::single,
     write_retry::WRITE_RETRY,
 };
@@ -60,7 +61,17 @@ impl TemporalService {
     /// writers superseded the fold on every attempt, and
     /// [`TemporalError::Commit`] or [`TemporalError::Persistence`] when the
     /// write cannot be landed.
-    pub(crate) async fn commit_evolution(&self, target: &ContextTarget, entity_id: &Identifier, evolution: &WrittenEvolution) -> Result<(), TemporalError> {
+    ///
+    /// Every attempt commits only while the registrations stand as `fence`
+    /// says the write's forwarding chose them: current state may come to hold
+    /// what an exclusive or redirect registration claims (clause 4.3.6.3).
+    pub(crate) async fn commit_evolution(
+        &self,
+        target: &ContextTarget,
+        entity_id: &Identifier,
+        evolution: &WrittenEvolution,
+        fence: RegistrationFence,
+    ) -> Result<(), TemporalError> {
         let mut instant = AttemptInstant::default();
         let mut run = WRITE_RETRY.start(&*self.retry_delay);
         let settled = loop {
@@ -80,7 +91,7 @@ impl TemporalService {
                     now,
                     self.write_admission.payload_budget().json_values,
                 )?;
-                let committed = self.writes.commit(target, now, vec![write]).await.map_err(TemporalError::from)?;
+                let committed = self.writes.commit(target, now, vec![write], fence).await.map_err(TemporalError::from)?;
                 let outcome = single(committed).map_err(TemporalError::from)?;
                 match after_attempt(&outcome) {
                     AfterAttempt::Settled => Ok((events, outcome.changed_at())),
@@ -215,7 +226,12 @@ mod tests {
         stub_broker::service_over_entities,
         written_evolution::WrittenEvolution,
     };
-    use andromeda_context_commit::{entity_mutation::EntityMutation, entity_version::EntityVersion, precondition::Precondition};
+    use andromeda_context_commit::{
+        entity_mutation::EntityMutation,
+        entity_version::EntityVersion,
+        precondition::Precondition,
+        registration_fence::RegistrationFence,
+    };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_entity::{
         change_notifier::{ChangeNotifier, SubscriptionMatching},
@@ -523,7 +539,12 @@ mod tests {
         let document = EntityDocument::from_slice(&sonic_rs::to_vec(&evolution).expect("JSON")).expect("a written evolution decodes");
 
         service
-            .commit_evolution(&ContextTarget::Live, &entity_id(), &WrittenEvolution::new(Arc::new(document), None))
+            .commit_evolution(
+                &ContextTarget::Live,
+                &entity_id(),
+                &WrittenEvolution::new(Arc::new(document), None),
+                RegistrationFence::Unfenced,
+            )
             .await
             .expect("the refolded evolution lands");
 

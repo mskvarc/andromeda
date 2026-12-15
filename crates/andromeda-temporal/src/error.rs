@@ -127,7 +127,7 @@ impl From<CommitError> for TemporalError {
             // own category rather than being folded into the internal-fault
             // `Commit` variant.
             CommitError::StoreSaturated => TemporalError::StoreSaturated,
-            CommitError::TransactionContended => TemporalError::TransactionContended,
+            CommitError::TransactionContended | CommitError::RegistrationsChanged => TemporalError::TransactionContended,
             CommitError::StoreUnavailable => TemporalError::StoreUnavailable,
             failure @ (CommitError::DuplicateEntity { .. }
             | CommitError::Persistence(_)

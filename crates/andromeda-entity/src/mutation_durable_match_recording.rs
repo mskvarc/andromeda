@@ -31,6 +31,7 @@ use crate::{
     write_kind::{MergeEntity, ReplaceEntity},
     write_target::WriteTarget,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_ngsi_ld_entity::reads::attribute_change::AttributeChangeKind;
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::EntityPatch};
 use sonic_rs::json;
@@ -95,7 +96,7 @@ async fn replace_entity_records_the_replacement_diff() {
     )
     .await;
     service
-        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the replace lands");
 

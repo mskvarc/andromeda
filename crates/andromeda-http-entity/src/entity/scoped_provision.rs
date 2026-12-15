@@ -8,6 +8,7 @@
 //! stays the same for both.
 
 use crate::error::EntityResultExt;
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{
     FederationService,
@@ -44,11 +45,13 @@ impl ScopedProvision {
         }
     }
 
-    /// Whether a registration reads the write's payload.
-    pub(crate) const fn reads_payload(&self) -> bool {
+    /// What the registrations stood at when the forwarding chose them, which
+    /// the write's local part is committed under; a local write considers no
+    /// registration and stands on none.
+    pub(crate) const fn fence(&self) -> RegistrationFence {
         match &self.0 {
-            Some(plan) => plan.reads_payload(),
-            None => false,
+            Some(plan) => plan.fence(),
+            None => RegistrationFence::Unfenced,
         }
     }
 

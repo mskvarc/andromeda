@@ -25,6 +25,7 @@ use crate::{
     forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
     written_payload_admission::admit_written_entity,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_entity::{write_kind::ReplaceEntity, write_target::WriteTarget};
 use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest};
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
@@ -65,44 +66,46 @@ pub(crate) async fn update(
         .with_entity_instance(&uri)?;
 
     if is_local {
-        service.replace_entity(&target, entity, admitted).await.with_entity_instance(&uri)?;
+        service
+            .replace_entity(&target, entity, admitted, RegistrationFence::Unfenced)
+            .await
+            .with_entity_instance(&uri)?;
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
+    let request = ForwardProvisionRequest {
+        resource: ProvisionResource::Entities,
+        entity_id: &id,
+        entity_type_selector: params.entity_type.as_ref(),
+        attribute_name: None,
+        dataset: None,
+        method: Method::PUT,
+        context: &context,
+        operation: ForwardingOperation::ReplaceEntity,
+        path_suffix: None,
+        query_string: qs.as_deref(),
+        triggering: TriggeringRequest {
+            via: incoming_via.as_ref(),
+            headers: Some(&headers),
+        },
+    };
+    let plan = state.forwarding.plan_provision(&target, &request).await.with_entity_instance(&uri)?;
+    let fence = plan.fence();
     let forwarded = state
         .forwarding
-        .forward_provision(
-            &target,
-            ForwardProvisionRequest {
-                resource: ProvisionResource::Entities,
-                entity_id: &id,
-                entity_type_selector: params.entity_type.as_ref(),
-                attribute_name: None,
-                dataset: None,
-                method: Method::PUT,
-                context: &context,
-                operation: ForwardingOperation::ReplaceEntity,
-                path_suffix: None,
-                query_string: qs.as_deref(),
-                triggering: TriggeringRequest {
-                    via: incoming_via.as_ref(),
-                    headers: Some(&headers),
-                },
-            },
-            Some(ForwardedContent::Entity(admitted.document())),
-        )
+        .execute_provision(plan, &request, Some(ForwardedContent::Entity(admitted.document())))
         .await
         .with_entity_instance(&uri)?;
 
     if forwarded.is_empty() {
-        service.replace_entity(&target, entity, admitted).await.with_entity_instance(&uri)?;
+        service.replace_entity(&target, entity, admitted, fence).await.with_entity_instance(&uri)?;
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
     // Clause 5.6.18.4: the attributes proxied registrations cover leave the
     // fragment; whatever remains replaces the entity here.
     let local = match admitted.local_remainder(&collect_proxied_attrs(&forwarded)) {
-        Some(remainder) => local_entity_outcome(service.replace_entity(&target, entity, remainder).await, &forwarded),
+        Some(remainder) => local_entity_outcome(service.replace_entity(&target, entity, remainder, fence).await, &forwarded),
         None => LocalOutcome::NothingRemained,
     };
     provision_response(&id, &forwarded, &local, StatusCode::NO_CONTENT.into_response(), &uri)

@@ -53,11 +53,11 @@ const ADAPTERS: [Adapter; 7] = [
         rule: Rule::RegisteredIdentifier,
         path: "crates/andromeda-federation/src/forwarded_query/block_footprint.rs",
     },
-    // Compiles a registered entry into the store query that probes for the
-    // entities it selects.
+    // Compiles a registered entry into the identifier query that asks the
+    // local Entities whether one it selects is held.
     Adapter {
         rule: Rule::RegisteredIdentifier,
-        path: "crates/andromeda-broker-composition/src/registered_entity_probe.rs",
+        path: "crates/andromeda-registration/src/local_entity_question.rs",
     },
     // Writes a registered entry's `idPattern` and its portable form to the
     // information rows.

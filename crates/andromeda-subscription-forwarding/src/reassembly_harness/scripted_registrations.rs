@@ -102,6 +102,10 @@ impl RegistrationStore for ScriptedRegistrations {
         Err(RegistrationError::StoreUnavailable)
     }
 
+    async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {
+        Ok(CsourceChangeRevision::from(1))
+    }
+
     async fn get(&self, id: &Identifier) -> Result<Option<ContextSourceRegistration>, RegistrationError> {
         Ok(self
             .registrations

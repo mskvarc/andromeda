@@ -511,6 +511,7 @@ version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "andromeda-configuration",
+ "andromeda-context-commit",
  "andromeda-context-space",
  "andromeda-entity-map",
  "andromeda-fan-out",
@@ -681,6 +682,7 @@ name = "andromeda-http-entity"
 version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
+ "andromeda-context-commit",
  "andromeda-context-space",
  "andromeda-entity",
  "andromeda-entity-map",
@@ -1136,6 +1138,7 @@ name = "andromeda-http-temporal"
 version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
+ "andromeda-context-commit",
  "andromeda-context-space",
  "andromeda-entity-map",
  "andromeda-extensions",
@@ -1834,6 +1837,7 @@ dependencies = [
  "andromeda-postgresql-seaquery",
  "andromeda-postgresql-stored-values",
  "andromeda-postgresql-temporal-store",
+ "andromeda-registration",
  "andromeda-retry",
  "andromeda-telemetry",
  "andromeda-temporal",

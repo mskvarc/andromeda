@@ -53,6 +53,7 @@ impl AttemptFailure {
             | CommitError::StoreSaturated
             | CommitError::StoreUnavailable
             | CommitError::TransactionContended
+            | CommitError::RegistrationsChanged
             | CommitError::ReplayLeaseLost { .. }
             | CommitError::Invariant(_)
             | CommitError::UnexpectedOutcomeCount { .. }) => AttemptFailure::Failed(whole),

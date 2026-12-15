@@ -24,7 +24,6 @@ mod planes;
 mod postgresql_maintenance;
 mod query_admission;
 mod readiness_probe;
-mod registered_entity_probe;
 mod routes;
 mod shutdown_signal;
 mod startup_report;

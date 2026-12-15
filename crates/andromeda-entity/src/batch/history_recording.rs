@@ -24,7 +24,7 @@ use crate::{
     side_effect_replay::replay_writes,
     write_kind::{BatchMerge, BatchUpdate, BatchUpsert},
 };
-use andromeda_context_commit::history_record::HistoryRecord;
+use andromeda_context_commit::{history_record::HistoryRecord, registration_fence::RegistrationFence};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::operation::selection::OverwritePolicy;
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::Entity};
@@ -57,7 +57,7 @@ async fn batch_merge_records_the_merged_instance_keeping_its_untouched_sub_prope
     )
     .await;
     service
-        .batch_merge(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_merge(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch merge lands");
 
@@ -83,7 +83,7 @@ async fn batch_merge_records_the_merged_instance_in_the_enqueued_commit() {
     )
     .await;
     service
-        .batch_merge(SideEffectPlacement::DeferredOnLive, admitted)
+        .batch_merge(SideEffectPlacement::DeferredOnLive, admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch merge lands");
 
@@ -112,7 +112,12 @@ async fn batch_update_enqueued_commits_its_current_state_and_its_replay_leaves_c
     )
     .await;
     service
-        .batch_update(SideEffectPlacement::DeferredOnLive, admitted, OverwritePolicy::Overwrite)
+        .batch_update(
+            SideEffectPlacement::DeferredOnLive,
+            admitted,
+            OverwritePolicy::Overwrite,
+            RegistrationFence::Unfenced,
+        )
         .await
         .expect("the batch update lands");
 
@@ -150,7 +155,12 @@ async fn batch_update_without_overwrite_records_only_the_attributes_it_appended(
     )
     .await;
     service
-        .batch_update(SideEffectPlacement::Inline(&live_target()), admitted, OverwritePolicy::Preserve)
+        .batch_update(
+            SideEffectPlacement::Inline(&live_target()),
+            admitted,
+            OverwritePolicy::Preserve,
+            RegistrationFence::Unfenced,
+        )
         .await
         .expect("the batch update lands");
 
@@ -171,7 +181,12 @@ async fn batch_update_without_overwrite_that_appended_nothing_records_no_observa
     )
     .await;
     service
-        .batch_update(SideEffectPlacement::Inline(&live_target()), admitted, OverwritePolicy::Preserve)
+        .batch_update(
+            SideEffectPlacement::Inline(&live_target()),
+            admitted,
+            OverwritePolicy::Preserve,
+            RegistrationFence::Unfenced,
+        )
         .await
         .expect("the batch update completes");
 
@@ -191,7 +206,12 @@ async fn batch_update_with_overwrite_records_the_stored_instance() {
     )
     .await;
     service
-        .batch_update(SideEffectPlacement::Inline(&live_target()), admitted, OverwritePolicy::Overwrite)
+        .batch_update(
+            SideEffectPlacement::Inline(&live_target()),
+            admitted,
+            OverwritePolicy::Overwrite,
+            RegistrationFence::Unfenced,
+        )
         .await
         .expect("the batch update lands");
 
@@ -211,7 +231,7 @@ async fn batch_upsert_update_records_the_stored_instance() {
     )
     .await;
     service
-        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch upsert lands");
 
@@ -235,7 +255,7 @@ async fn batch_upsert_replace_records_every_stored_attribute_of_the_replacement(
     )
     .await;
     service
-        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch upsert lands");
 

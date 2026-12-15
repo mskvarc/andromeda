@@ -24,7 +24,7 @@ use crate::{
     side_effect::SideEffectPlacement,
     write_kind::{BatchMerge, BatchUpdate, BatchUpsert},
 };
-use andromeda_context_commit::{entity_version::EntityVersion, history_record::HistoryRecord};
+use andromeda_context_commit::{entity_version::EntityVersion, history_record::HistoryRecord, registration_fence::RegistrationFence};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, operation::selection::OverwritePolicy};
@@ -93,7 +93,7 @@ async fn batch_update(contended: &ContendedService, id: &Identifier, fragment: &
     let admitted = admitted_batch(&contended.service, BatchUpdate, vec![request_building(id, fragment)], &ContextSpec::core_only()).await;
     contended
         .service
-        .batch_update(SideEffectPlacement::Inline(&LIVE), admitted, overwrite)
+        .batch_update(SideEffectPlacement::Inline(&LIVE), admitted, overwrite, RegistrationFence::Unfenced)
         .await
         .expect("the batch completes")
 }
@@ -103,7 +103,7 @@ async fn batch_merge(contended: &ContendedService, id: &Identifier, fragment: &V
     let admitted = admitted_batch(&contended.service, BatchMerge, vec![request_building(id, fragment)], &ContextSpec::core_only()).await;
     contended
         .service
-        .batch_merge(SideEffectPlacement::Inline(&LIVE), admitted)
+        .batch_merge(SideEffectPlacement::Inline(&LIVE), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch completes")
 }
@@ -119,7 +119,7 @@ async fn batch_upsert(contended: &ContendedService, id: &Identifier, fragment: &
     .await;
     contended
         .service
-        .batch_upsert(SideEffectPlacement::Inline(&LIVE), admitted)
+        .batch_upsert(SideEffectPlacement::Inline(&LIVE), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch completes")
 }

@@ -19,6 +19,7 @@ mod written_evolution_admission;
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dependencies: [
+        "andromeda-context-commit",
         "andromeda-context-space",
         "andromeda-entity-map",
         "andromeda-extensions",

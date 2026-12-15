@@ -9,7 +9,7 @@ use crate::{
     write_kind::PartialUpdateAttribute,
     write_target::WriteTarget,
 };
-use andromeda_context_commit::history_record::mutation_history;
+use andromeda_context_commit::{history_record::mutation_history, registration_fence::RegistrationFence};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
@@ -30,6 +30,11 @@ impl EntityService {
     /// transaction, so the write states the `modifiedAt` it assumed and is
     /// recomputed against a fresh read if a concurrent writer got in first.
     ///
+    /// The write commits only while the registrations stand as `fence` says
+    /// its forwarding chose them; when one changed since, nothing lands and
+    /// the write is answered as [`EntityError::TransactionContended`] (clause
+    /// 4.3.6.3).
+    ///
     /// # Errors
     ///
     /// Reports [`EntityError::Validation`] when the attribute names `scope`
@@ -45,6 +50,7 @@ impl EntityService {
         target: &ContextTarget,
         entity: WriteTarget<'_>,
         admitted: AdmittedAttribute<'_, PartialUpdateAttribute>,
+        fence: RegistrationFence,
     ) -> Result<(), EntityError> {
         let id = entity.id;
         // Clause 5.6.4.4: `scope` is not an attribute and cannot be a partial
@@ -55,7 +61,7 @@ impl EntityService {
         let (attribute, fragment) = admitted.into_parts();
 
         let ComputedLanding { value: events, committed_at } = self
-            .commit_computed_write(target, entity, |read, now| {
+            .commit_computed_write(target, entity, fence, |read, now| {
                 let previous = &read.state;
                 let mut updated = EntityState::clone(previous);
                 updated.partial_update_attribute(&attribute, &fragment)?;
@@ -86,6 +92,7 @@ mod tests {
         write_kind::PartialUpdateAttribute,
         write_target::WriteTarget,
     };
+    use andromeda_context_commit::registration_fence::RegistrationFence;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use sonic_rs::json;
@@ -99,7 +106,7 @@ mod tests {
         let admitted =
             admitted_attribute::<PartialUpdateAttribute>(&service, &scope, json!({"type": "Property", "value": "/Madrid"}), &ContextSpec::core_only()).await;
         let error = service
-            .partial_update_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+            .partial_update_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
             .await
             .expect_err("scope cannot be partially updated");
         assert!(matches!(error, EntityError::Validation(_)), "{error}");
