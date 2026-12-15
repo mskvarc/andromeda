@@ -12,6 +12,7 @@ use crate::{
     field_section::HeaderSectionPolicy,
     listener_security::ListenerSecurity,
     local_socket_listener::LocalSocketListener,
+    no_delay_tcp_listener::NoDelayTcpListener,
     staged_close_listener::StagedCloseListener,
     tls_tcp_listener::TlsTcpListener,
 };
@@ -57,7 +58,8 @@ where
 /// Serve an already bound TCP `listener` under `config`'s policies until the
 /// supplied shutdown future resolves; `config`'s host and port are not read.
 /// A request whose header section is over `max_header_section` is answered
-/// 431.
+/// 431. Every accepted connection has Nagle's algorithm off, before its TLS
+/// handshake on a TLS listener.
 ///
 /// # Errors
 ///
@@ -85,6 +87,7 @@ where
         limit: max_header_section,
         transport: security.transport(),
     };
+    let listener = NoDelayTcpListener::new(listener);
     match security {
         ListenerSecurity::Plaintext => serve_listener(listener, service, shutdown, policy, bounds, header_section).await,
         ListenerSecurity::Tls { feed, handshake_timeout } => {
