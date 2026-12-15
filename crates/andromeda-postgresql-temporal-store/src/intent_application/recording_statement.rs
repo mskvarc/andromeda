@@ -29,8 +29,8 @@ use crate::{
     intent_application::{
         evolution_upsert::{Evolved, NewTypes, OldTypes},
         history_statements::with_scope_history,
-        intent_source::StagedSource,
         recorded_entries::{FoundStream, LatestInstant, held_rows, recorded_rows},
+        staged_source::StagedSource,
         stream_growth::stream_growth_statement,
         stream_insertion::{inserted_streams, with_missing_streams},
     },
@@ -258,7 +258,7 @@ fn held_evolutions(schema: Option<&DynIden>) -> SelectStatement {
 /// # Errors
 ///
 /// Returns [`SeaQueryError`] when a write cannot be built.
-pub(crate) fn recording_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<WithQuery, SeaQueryError> {
+pub(crate) fn recording_statement(source: &StagedSource, schema: Option<&DynIden>) -> Result<WithQuery, SeaQueryError> {
     let mut with = WithClause::new();
     with.cte(
         CommonTableExpression::new()
@@ -286,6 +286,6 @@ pub(crate) fn recording_statement(source: &StagedSource<'_>, schema: Option<&Dyn
 /// # Errors
 ///
 /// Returns [`SeaQueryError`] when the insert cannot be built.
-pub(crate) fn history_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<InsertStatement, SeaQueryError> {
+pub(crate) fn history_statement(source: &StagedSource, schema: Option<&DynIden>) -> Result<InsertStatement, SeaQueryError> {
     history_insert(schema, Query::select().from_subquery(recorded_rows(source, schema), Ah).take())
 }

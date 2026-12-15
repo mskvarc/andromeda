@@ -1,14 +1,11 @@
 use crate::{
     intent_application::{
-        StepBuilder,
         StepRole,
-        StepStatement,
         application_plan::ApplicationPlan,
-        catalog_statements::evolutions_and_memberships_statement,
         established_evolution::{EstablishedEvolution, EstablishedMemberships},
-        fused_statement::fused_statement,
-        intent_source::{EntryReads, IntentSource, StagedSource, reach_statement},
-        recording_statement::recording_statement,
+        intent_source::{EntryReads, IntentSource, reach_statement},
+        staged_source::StagedSource,
+        step_statement::{StepStatement, positioned},
     },
     temporal_entry_record::{
         TemporalIntentRecord,
@@ -20,7 +17,12 @@ use andromeda_context_commit::{write_id::WriteId, write_record::WriteRecord};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, instance_identity::InstanceIdentity, scope::path::ScopePath};
 use andromeda_ngsi_ld_model::temporal::TemporalValue;
 use andromeda_ngsi_ld_number::JsonNumber;
-use andromeda_postgresql_seaquery::statement_snapshot::laid_out;
+use andromeda_postgresql_seaquery::{
+    externally_bound::ExternallyBound,
+    statement::AnyStatement,
+    statement_arguments::StatementArguments,
+    statement_snapshot::laid_out,
+};
 use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, temporal_intent_reach::TemporalIntentReach};
 use andromeda_temporal::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
@@ -50,7 +52,8 @@ fn inlined(value: sea_query::SimpleExpr) -> String {
 }
 
 /// The intents a commit binds, as every statement names them: the intents
-/// travel as the one external argument, which renders as its marker.
+/// travel as an external value, the third a bound source supplies after its
+/// write identity and instant, which renders as its marker.
 fn bound() -> String {
     let write_id = inlined(Expr::val(COMMIT_RECORD.write_id().as_uuid()));
     let recorded_at = inlined(Expr::val(COMMIT_RECORD.recorded_at()));
@@ -62,7 +65,7 @@ fn bound() -> String {
         ),
         write_id = write_id,
         recorded_at = recorded_at,
-        intents = "\u{0}0\u{0}",
+        intents = "\u{0}x2\u{0}",
     )
 }
 
@@ -73,15 +76,10 @@ const CREATED: [i64; 2] = [7, 9];
 /// them.
 const CREATED_ARRAY: &str = "ARRAY [7,9]";
 
-/// A statement as the text sea-query renders it, its values inline.
-fn text_of(statement: &StepStatement) -> String {
-    match statement {
-        StepStatement::Select(statement) => statement.to_string(PostgresQueryBuilder),
-        StepStatement::Insert(statement) => statement.to_string(PostgresQueryBuilder),
-        StepStatement::Delete(statement) => statement.to_string(PostgresQueryBuilder),
-        StepStatement::Update(statement) => statement.to_string(PostgresQueryBuilder),
-        StepStatement::With(statement) => statement.to_string(PostgresQueryBuilder),
-    }
+/// A statement as the text sea-query renders it, its values and the values
+/// `arguments` supplies inline.
+fn text_of(statement: AnyStatement, arguments: StatementArguments<'_>) -> String {
+    ExternallyBound::new(statement, arguments).inline_text()
 }
 
 /// The statements of an application over `source` in the branch `schema`, in
@@ -97,9 +95,10 @@ fn steps_with_reads(source: &IntentSource<'_>, schema: Option<&DynIden>) -> Vec<
         .steps()
         .into_iter()
         .map(|step| {
-            let staged = StagedSource::new(source, step.reads, &CREATED);
-            let statement = (step.build)(&staged, schema).expect("every statement builds");
-            (step.role, step.reads, text_of(&statement))
+            let mut arguments = StatementArguments::default();
+            let staged = StagedSource::new(source, step.reads, &CREATED, &mut arguments);
+            let statement = step.statement.built(&staged, schema).expect("every statement builds");
+            (step.role, step.reads, text_of(statement, arguments))
         })
         .collect()
 }
@@ -159,11 +158,13 @@ fn cte_text(sql: &str, name: &str) -> String {
     laid_out(&format!("{})", common_table(sql, name)))
 }
 
-/// The statement `build` builds over `source` in the branch `schema` names,
-/// as the driver receives it, laid out.
-fn step_text(source: &IntentSource<'_>, schema: Option<&DynIden>, build: StepBuilder) -> String {
-    let staged = StagedSource::new(source, EntryReads::Everything, &CREATED);
-    let query = build(&staged, schema).expect("the statement builds").into_query(staged.into_external());
+/// The statement `statement` over `source` in the branch `schema` names, as
+/// the driver receives it, laid out.
+fn step_text(source: &IntentSource<'_>, schema: Option<&DynIden>, statement: StepStatement) -> String {
+    let mut arguments = StatementArguments::default();
+    let staged = StagedSource::new(source, EntryReads::Everything, &CREATED, &mut arguments);
+    let built = statement.built(&staged, schema).expect("the statement builds");
+    let query = ExternallyBound::new(positioned(built), arguments).into_query();
     laid_out(query.sql().as_str())
 }
 
@@ -650,11 +651,10 @@ fn an_evolution_statement_over_established_evolutions_alone_is_sent_no_intent() 
         intents: &intents,
         established: &established,
     };
-    let staged = StagedSource::new(&source, EntryReads::IdentitiesAndInstants, &CREATED);
-    let query = evolutions_and_memberships_statement(&staged, None)
-        .map(StepStatement::from)
-        .expect("the statement builds")
-        .into_query(staged.into_external());
+    let mut arguments = StatementArguments::default();
+    let staged = StagedSource::new(&source, EntryReads::IdentitiesAndInstants, &CREATED, &mut arguments);
+    let built = StepStatement::EvolutionsAndMemberships.built(&staged, None).expect("the statement builds");
+    let query = ExternallyBound::new(positioned(built), arguments).into_query();
     let sql = query.sql();
     assert!(!sql.as_str().contains("temporal_intent"), "{}", sql.as_str());
 }
@@ -819,9 +819,7 @@ fn an_evolutions_modification_instant_never_moves_back() {
 /// The evolution statement of an application over `source`, as the driver
 /// receives it, laid out.
 fn evolution_text(source: &IntentSource<'_>) -> String {
-    step_text(source, None, |source, schema| {
-        evolutions_and_memberships_statement(source, schema).map(StepStatement::from)
-    })
+    step_text(source, None, StepStatement::EvolutionsAndMemberships)
 }
 
 /// Clauses 5.6.11.4 and 5.6.12.4 add the types a write states that the
@@ -1366,7 +1364,7 @@ fn an_application_records_its_attribute_entries_in_one_statement() {
     assert!(position(r#"INSERT INTO "attribute_history_instance_claims""#) < position(RECORDING));
     assert_named_snapshot!(
         "intent-application-an-application-records-its-attribute-entries-in-one-statement",
-        step_text(&drain(), None, |source, schema| recording_statement(source, schema).map(StepStatement::from))
+        step_text(&drain(), None, StepStatement::Recording)
     );
 }
 
@@ -1400,8 +1398,7 @@ fn a_snapshot_application_records_in_its_own_relations() {
     let schema = Alias::new("snap_4").into_iden();
     assert_named_snapshot!(
         "intent-application-a-snapshot-application-records-in-its-own-relations",
-        step_text(&drain(), Some(&schema), |source, schema| recording_statement(source, schema)
-            .map(StepStatement::from))
+        step_text(&drain(), Some(&schema), StepStatement::Recording)
     );
 }
 
@@ -1513,10 +1510,11 @@ fn fused_text(layout: bool) -> String {
         established: &established,
     };
     if layout {
-        return step_text(&source, None, |source, schema| fused_statement(source, schema).map(StepStatement::from));
+        return step_text(&source, None, StepStatement::Fused);
     }
-    let staged = StagedSource::new(&source, EntryReads::Everything, &CREATED);
-    text_of(&fused_statement(&staged, None).map(StepStatement::from).expect("the statement builds"))
+    let mut arguments = StatementArguments::default();
+    let staged = StagedSource::new(&source, EntryReads::Everything, &CREATED, &mut arguments);
+    text_of(StepStatement::Fused.built(&staged, None).expect("the statement builds"), arguments)
 }
 
 /// The fused statement writes the evolutions and the streams their entries

@@ -3,9 +3,9 @@
 
 use crate::{
     current_attribute::{
-        staged_grains::{GrainArrays, StagedGrains, grains_cte, with_grains_alias},
+        staged_grains::{GrainArrays, GrainSlots, StagedGrains, grains_cte, with_grains_alias},
         staged_removals::with_removals_alias,
-        staged_rows::StagedRows,
+        staged_rows::{InstanceSlots, StagedRows},
         staging::{instances_cte, with_instances_alias},
         write::{DroppedRows, added_rows, dropped_rows, moved_rows, rewritten_rows, vanished_rows, with_dropped_using},
     },
@@ -19,11 +19,12 @@ use crate::{
             latest_instant::LatestInstant,
             location_row::{first_location, relocated},
             search_image::SearchImage,
-            staging::{ProjectedWrite, entity_arrays, projected, projection_cte, update_staging_columns, with_staged_alias},
-            statement_ctes::{Added, Attrs, Dropped, Ents, Gone, Located, Moved, Proj, Relocated, Srch, Stamped},
+            search_rewrite::search_rewrite,
+            staging::{ProjectedWrite, entity_slots, projection_cte, slot_exprs, update_staging_columns, with_staged_alias},
+            statement_ctes::{Added, Attrs, Dropped, Ents, Gone, Located, Moved, Relocated, Srch, Stamped},
             type_membership::{Mbrs, Strays, Unflagged, added_memberships, dropped_memberships},
             update_anchor::{UpdatedRow, anchor_columns, answered_columns, update_anchor, written_states},
-            version_guard::expectation_arrays,
+            version_guard::expectation_slots,
             write_failure::entity_write_failure,
         },
         written_states::WrittenStates,
@@ -33,21 +34,20 @@ use crate::{
 };
 use andromeda_context_commit::entity_version::EntityVersion;
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::{Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{
     cast::cast,
     clock::now,
     delete_using::DeleteUsing,
-    external_arguments::{ExternalArguments, ExternallyBound},
-    pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
-    returning_image::{New, Old},
+    statement_arguments::StatementArguments,
+    statement_shapes::{ShapedStatement, StatementShapes},
+    statement_slot::Slot,
     unnest::UnnestAliased,
 };
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use chrono::{DateTime, Utc};
-use sea_query::{CommonTableExpression, Cond, Expr, ExprTrait, IntoIden, Query, SimpleExpr, UpdateStatement, WithClause, WithQuery};
+use sea_query::{CommonTableExpression, Expr, ExprTrait, IntoIden, Query, WithClause, WithQuery};
 use sqlx::{Postgres, Transaction};
 
 /// Build the batch update of `entities`, each held to its entry of
@@ -182,36 +182,74 @@ use sqlx::{Postgres, Transaction};
 /// Returns [`ContextStoreError::StatementBuild`] if the membership or row
 /// insert ever stops matching its column list, which their fixed shapes make
 /// unreachable.
-pub(super) fn entity_update_statement<'entities>(
+pub(super) fn entity_update_statement<'run>(
     target: &ContextTarget,
-    entities: &'entities PreparedEntityColumns,
-    rows: StagedRows<'_>,
-    grains: StagedGrains<'_>,
+    entities: &'run PreparedEntityColumns,
+    rows: StagedRows<'run>,
+    grains: StagedGrains<'run>,
     expected: &[Option<EntityVersion>],
     accepted_at: DateTime<Utc>,
-) -> Result<ExternallyBound<'entities, DeleteUsing<UnnestAliased<WithQuery>>>, ContextStoreError> {
+) -> Result<ShapedStatement<'run>, ContextStoreError> {
+    let mut arguments = StatementArguments::default();
+    let mut staged_entities = entity_slots(&mut arguments, entities, &staged_column(&entities.locations));
+    staged_entities.push(arguments.value(kept_column(&entities.locations)));
+    staged_entities.extend(expectation_slots(&mut arguments, expected));
+    staged_entities.push(arguments.value(entities.establishes_evolution.as_slice()));
+    let shape = UpdateShape {
+        target: target.clone(),
+        entities: staged_entities,
+        instances: rows.into_slots(&mut arguments),
+        grains: grains.into_slots(&mut arguments),
+        accepted_at: arguments.value(accepted_at),
+    };
+    UPDATES.try_shaped(&shape, arguments, update_tree)
+}
+
+/// The shape of the update: its branch, and the slots its values are
+/// supplied in.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct UpdateShape {
+    /// The branch written.
+    target: ContextTarget,
+    /// The sixteen entity staging columns, in [`update_staging_columns`]
+    /// order.
+    entities: Vec<Slot>,
+    /// The attribute instance rows.
+    instances: InstanceSlots,
+    /// The grains moved and removed, and the Entities overwritten.
+    grains: GrainSlots,
+    /// The instant the write was accepted at.
+    accepted_at: Slot,
+}
+
+/// The text of the update, one per branch.
+static UPDATES: StatementShapes<UpdateShape> = StatementShapes::new();
+
+/// The update of `shape` ([`entity_update_statement`]).
+fn update_tree(shape: &UpdateShape) -> Result<DeleteUsing<UnnestAliased<WithQuery>>, ContextStoreError> {
+    let UpdateShape {
+        target,
+        entities,
+        instances,
+        grains,
+        accepted_at,
+    } = shape;
     let columns = update_staging_columns();
-    let mut external = ExternalArguments::default();
-    let mut staged_entities = entity_arrays(entities, &staged_column(&entities.locations));
-    staged_entities.push(Expr::val(kept_column(&entities.locations)));
-    staged_entities.extend(expectation_arrays(expected));
-    staged_entities.push(Expr::val(entities.establishes_evolution.clone())); // clone: the bound value owns its array.
-    let instance_arrays = rows.into_arrays(&mut external);
     let GrainArrays {
         moved,
         removed: removals,
         overwritten,
-    } = grains.into_arrays();
+    } = grains.arrays();
 
     let dropped = dropped_memberships(target);
     let DroppedRows { removed, deletion } = dropped_rows(target, Ents, removals);
     let mut with = WithClause::new();
-    with.cte(projection_cte(&columns, staged_entities, ProjectedWrite::Update))
+    with.cte(projection_cte(&columns, slot_exprs(entities), ProjectedWrite::Update))
         .cte(
             CommonTableExpression::new()
                 .table_name(Stamped)
                 .columns(anchor_columns())
-                .query(update_anchor(target, accepted_at))
+                .query(update_anchor(target, *accepted_at))
                 .to_owned(),
         )
         .cte(
@@ -247,7 +285,7 @@ pub(super) fn entity_update_statement<'entities>(
         .cte(CommonTableExpression::new().table_name(Mbrs).query(added_memberships(target)?).to_owned())
         .cte(CommonTableExpression::new().table_name(Relocated).query(relocated(target)).to_owned())
         .cte(CommonTableExpression::new().table_name(Located).query(first_location(target)?).to_owned())
-        .cte(instances_cte(instance_arrays))
+        .cte(instances_cte(instances.arrays()))
         .cte(grains_cte(moved))
         .cte(
             CommonTableExpression::new()
@@ -276,51 +314,8 @@ pub(super) fn entity_update_statement<'entities>(
         UnnestAliased::new(statement),
         &columns,
     )))));
-    Ok(ExternallyBound::new(statement, external))
+    Ok(statement)
 }
-
-/// The rewrite of the search row of each entity the anchor landed, `srch`:
-/// every projected column written where any of them differs from what is
-/// stored, returning both images of each row it rewrote.
-fn search_rewrite(target: &ContextTarget) -> UpdateStatement {
-    let mut search = Query::update();
-    search.table(table_of(target, EntitySearch::Table));
-    for column in SEARCH_COLUMNS {
-        search.value(column, projected(column));
-    }
-    let changed = SEARCH_COLUMNS.into_iter().fold(Cond::any(), |changed, column| {
-        changed.add(SimpleExpr::from(Expr::col((EntitySearch::Table, column))).distinct_from(projected(column)))
-    });
-    search.from(Ents).from(Proj).cond_where(
-        Cond::all()
-            .add(Expr::col((Proj, Entities::Id)).equals((Ents, Entities::Id)))
-            .add(Expr::col((EntitySearch::Table, EntitySearch::EntityKey)).equals((Ents, Entities::EntityKey)))
-            .add(changed),
-    );
-    search.returning(Query::returning().exprs([
-        Expr::col((EntitySearch::Table, EntitySearch::EntityKey)),
-        Expr::col((Ents, Entities::Id)),
-        Expr::col((Old, EntitySearch::EntityTypeNameKeys)),
-        Expr::col((New, EntitySearch::EntityTypeNameKeys)),
-        Expr::col((Old, EntitySearch::AttributeInstanceNameKeys)),
-        Expr::col((New, EntitySearch::AttributeInstanceNameKeys)),
-        Expr::col((Old, EntitySearch::AttributeInstanceKinds)),
-        Expr::col((New, EntitySearch::AttributeInstanceKinds)),
-    ]));
-    search
-}
-
-/// The six `entity_search` columns the update projects, each written and
-/// guarded by the same list so no column can be rewritten without being
-/// compared, or compared without being written.
-const SEARCH_COLUMNS: [EntitySearch; 6] = [
-    EntitySearch::EntityTypeNameKeys,
-    EntitySearch::AttributeNameKeys,
-    EntitySearch::AttributeInstanceNameKeys,
-    EntitySearch::AttributeInstanceKinds,
-    EntitySearch::ScopePaths,
-    EntitySearch::VerbatimScopePaths,
-];
 
 impl EntityRepository {
     /// Write every entity in `entities` whose expectation still holds and that
@@ -383,11 +378,7 @@ mod tests {
         current_attribute::{staged_grains::StagedGrains, staged_rows::StagedRows, staging::staged_columns},
         entity::{
             params::PreparedEntityColumns,
-            write::{
-                placeholders,
-                staging::update_staging_columns,
-                update::{entity_update_statement, search_rewrite},
-            },
+            write::{placeholders, search_rewrite::search_rewrite, staging::update_staging_columns, update::entity_update_statement},
         },
         statement_text::text_of_query,
     };

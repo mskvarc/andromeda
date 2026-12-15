@@ -1,5 +1,5 @@
-//! The text of a statement the broker prepares, and the values its numbered
-//! markers stand for.
+//! The text of a statement the broker prepares, and what its numbered markers
+//! bind.
 //!
 //! Under `plan_cache_mode = auto` PostgreSQL keeps a generic plan, made once
 //! without the parameter values, only when its estimated cost is not above the
@@ -10,19 +10,27 @@
 //! non-NULL boolean are written into the text instead: both are typed integers
 //! and booleans, never text a caller wrote, and the few distinct values keep
 //! the number of statement texts within the connection's statement cache.
-//! Every other value binds to a numbered marker.
+//! Every other value binds to a numbered marker, and so does every slot the
+//! text places in place of a value a run is supplied
+//! ([`crate::statement_slot`]): its marker is numbered where it stands, as the
+//! value would be.
 //!
 //! A read names one marker for every value it binds identically
-//! ([`BindingIdentity`]), so a value it repeats is sent and converted once. A
-//! read's text then depends on which of its values are equal as well as on
-//! its shape, so any two of its values of one type that happen to be equal
-//! give the read a text of its own, which each connection prepares once. A
-//! write binds each value at each of its places, so its text never depends on
-//! which of the values it writes coincide.
+//! ([`BindingIdentity`]), and one for every place of one slot, so a value it
+//! repeats is sent and converted once. A read's text then depends on which of
+//! the values of its tree are equal as well as on its shape, so any two of
+//! them of one type that happen to be equal give the read a text of its own,
+//! which each connection prepares once. A write binds each value and each slot
+//! at each of its places, so its text never depends on which of the values it
+//! writes coincide.
 
-use crate::binding_identity::BindingIdentity;
+use crate::{
+    binding_identity::BindingIdentity,
+    rendered_text::{Binding, RenderedText},
+    statement_slot::{Slot, SlotNumbering},
+};
 use derive_more::Display;
-use sea_query::{QueryBuilder, SqlWriter, Value, Values};
+use sea_query::{QueryBuilder, SqlWriter, Value};
 use std::fmt::{self, Write};
 
 /// Whether a value bound again names the marker of the value it repeats.
@@ -31,19 +39,22 @@ pub(crate) enum MarkerSharing {
     /// Every value takes a marker of its own, wherever an identical one was
     /// bound before.
     PerPlace,
-    /// A value bound identically to one before names that value's marker.
+    /// A value bound identically to one before, or a slot placed before,
+    /// names that marker.
     Shared,
 }
 
-/// Statement text under construction, with the values bound so far.
+/// Statement text under construction, with the bindings of its markers so
+/// far.
 #[derive(Debug, Display)]
 #[display("{text}")]
 pub(crate) struct StatementText {
-    /// The text written so far, markers numbered `$1..` in value order.
+    /// The text written so far, markers numbered `$1..` in binding order.
     text: String,
-    /// The bound values, in marker order.
-    values: Vec<Value>,
-    /// Whether a repeated value names the marker it was first bound to.
+    /// The binding of each marker, in marker order.
+    bindings: Vec<Binding>,
+    /// Whether a repeated value or slot names the marker it was first bound
+    /// to.
     sharing: MarkerSharing,
 }
 
@@ -52,14 +63,17 @@ impl StatementText {
     pub(crate) const fn new(sharing: MarkerSharing) -> StatementText {
         StatementText {
             text: String::new(),
-            values: Vec::new(),
+            bindings: Vec::new(),
             sharing,
         }
     }
 
-    /// The finished text and its bound values, in marker order.
-    pub(crate) fn into_parts(self) -> (String, Values) {
-        (self.text, Values(self.values))
+    /// The finished text and the binding of each marker, in marker order.
+    pub(crate) fn into_rendered(self) -> RenderedText {
+        RenderedText {
+            sql: self.text,
+            bindings: self.bindings,
+        }
     }
 
     /// Whether the next value is the row count of a `LIMIT` or `OFFSET`
@@ -68,30 +82,51 @@ impl StatementText {
         self.text.ends_with(" LIMIT ") || self.text.ends_with(" OFFSET ")
     }
 
-    /// The number of the marker standing for `value`: the marker of the
-    /// identical value bound before when markers are shared, else a new one.
+    /// The number of the marker standing for `binding`: the marker of the
+    /// same binding made before when markers are shared, else a new one.
     ///
-    /// A statement binds at most a few hundred values, so the bound ones are
-    /// searched in turn.
-    fn marker_of(&mut self, value: Value) -> usize {
+    /// A statement binds at most a few hundred values, so the bindings made
+    /// are searched in turn.
+    fn marker_of(&mut self, binding: Binding) -> usize {
         let bound = match self.sharing {
-            MarkerSharing::Shared => {
-                BindingIdentity::of(&value).and_then(|identity| self.values.iter().position(|bound| BindingIdentity::of(bound).as_ref() == Some(&identity)))
-            }
+            MarkerSharing::Shared => self.bindings.iter().position(|bound| same_binding(bound, &binding)),
             MarkerSharing::PerPlace => None,
         };
         if let Some(position) = bound {
             position + 1
         } else {
-            self.values.push(value);
-            self.values.len()
+            self.bindings.push(binding);
+            self.bindings.len()
         }
+    }
+
+    /// Write the marker standing for `binding`.
+    fn write_marker(&mut self, binding: Binding) {
+        let marker = self.marker_of(binding);
+        self.text.push('$');
+        self.text.push_str(&marker.to_string());
+    }
+}
+
+/// Whether `left` and `right` are one parameter: the same slot, or two values
+/// of the tree bound identically.
+fn same_binding(left: &Binding, right: &Binding) -> bool {
+    match (left, right) {
+        (Binding::Slot(left) | Binding::LastSlot(left), Binding::Slot(right) | Binding::LastSlot(right)) => left == right,
+        (Binding::Value(left), Binding::Value(right)) => {
+            BindingIdentity::of(left).is_some_and(|identity| BindingIdentity::of(right).as_ref() == Some(&identity))
+        }
+        (Binding::Slot(_) | Binding::LastSlot(_), Binding::Value(_)) | (Binding::Value(_), Binding::Slot(_) | Binding::LastSlot(_)) => false,
     }
 }
 
 impl Write for StatementText {
     fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.text.write_str(text)
+        match Slot::of_marker(text) {
+            Some(slot) if slot.numbering() == SlotNumbering::InPlace => self.write_marker(Binding::Slot(slot.index())),
+            Some(_) | None => self.text.push_str(text),
+        }
+        Ok(())
     }
 
     fn write_char(&mut self, character: char) -> fmt::Result {
@@ -108,9 +143,7 @@ impl SqlWriter for StatementText {
         {
             self.text.push_str(&count.to_string());
         } else {
-            let marker = self.marker_of(value);
-            self.text.push('$');
-            self.text.push_str(&marker.to_string());
+            self.write_marker(Binding::Value(value));
         }
     }
 
@@ -121,7 +154,11 @@ impl SqlWriter for StatementText {
 
 #[cfg(test)]
 mod tests {
-    use crate::statement_text::{MarkerSharing, StatementText};
+    use crate::{
+        rendered_text::Binding,
+        statement_slot::{Slot, SlotNumbering},
+        statement_text::{MarkerSharing, StatementText},
+    };
     use pretty_assertions::assert_eq;
     use proptest::prelude::{Just, Strategy, prop, prop_oneof, proptest};
     use sea_query::{Alias, ArrayType, Expr, ExprTrait, PostgresQueryBuilder, Query, SelectStatement, Value};
@@ -129,8 +166,7 @@ mod tests {
     fn rendered_as(select: &SelectStatement, sharing: MarkerSharing) -> (String, Vec<Value>) {
         let mut text = StatementText::new(sharing);
         select.build_collect_into(PostgresQueryBuilder, &mut text);
-        let (sql, values) = text.into_parts();
-        (sql, values.0)
+        text.into_rendered().into_sql_and_values()
     }
 
     fn rendered(select: &SelectStatement) -> (String, Vec<Value>) {
@@ -221,6 +257,63 @@ mod tests {
         let (sql, values) = rendered_as(&Query::select().expr(array()).expr(array()).take(), MarkerSharing::Shared);
         assert_eq!(sql, "SELECT $1, $2");
         assert_eq!(values.len(), 2);
+    }
+
+    /// `"id" = <slot 0> OR "key" = 14 OR "id" = <slot 0> OR "other" = <slot 1>`.
+    fn slotted() -> SelectStatement {
+        let first = Slot::new(0, SlotNumbering::InPlace);
+        let second = Slot::new(1, SlotNumbering::InPlace);
+        Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new("entities"))
+            .and_where(
+                Expr::col(Alias::new("id"))
+                    .eq(first.expr())
+                    .or(Expr::col(Alias::new("key")).eq(14))
+                    .or(Expr::col(Alias::new("id")).eq(first.expr()))
+                    .or(Expr::col(Alias::new("other")).eq(second.expr())),
+            )
+            .take()
+    }
+
+    fn slotted_as(sharing: MarkerSharing) -> (String, Vec<Binding>) {
+        let mut text = StatementText::new(sharing);
+        slotted().build_collect_into(PostgresQueryBuilder, &mut text);
+        let rendered = text.into_rendered();
+        (rendered.sql, rendered.bindings)
+    }
+
+    #[test]
+    fn a_slot_is_numbered_where_it_stands_among_the_values_of_the_tree() {
+        let (sql, bindings) = slotted_as(MarkerSharing::PerPlace);
+        assert_eq!(sql, r#"SELECT "id" FROM "entities" WHERE "id" = $1 OR "key" = $2 OR "id" = $3 OR "other" = $4"#);
+        assert!(
+            matches!(
+                bindings[..],
+                [Binding::Slot(0), Binding::Value(Value::Int(Some(14))), Binding::Slot(0), Binding::Slot(1)]
+            ),
+            "{bindings:?}"
+        );
+    }
+
+    #[test]
+    fn a_read_names_one_marker_for_every_place_of_one_slot() {
+        let (sql, bindings) = slotted_as(MarkerSharing::Shared);
+        assert_eq!(sql, r#"SELECT "id" FROM "entities" WHERE "id" = $1 OR "key" = $2 OR "id" = $1 OR "other" = $3"#);
+        assert!(
+            matches!(bindings[..], [Binding::Slot(0), Binding::Value(Value::Int(Some(14))), Binding::Slot(1)]),
+            "{bindings:?}"
+        );
+    }
+
+    #[test]
+    fn a_slot_numbered_after_the_values_stays_a_marker_while_the_text_is_written() {
+        let external = Slot::new(0, SlotNumbering::AfterValues);
+        let mut text = StatementText::new(MarkerSharing::PerPlace);
+        Query::select().expr(external.expr()).take().build_collect_into(PostgresQueryBuilder, &mut text);
+        let rendered = text.into_rendered();
+        assert_eq!(rendered.sql, "SELECT \u{0}x0\u{0}");
+        assert!(rendered.bindings.is_empty());
     }
 
     /// A value from a pool small enough that values repeat.

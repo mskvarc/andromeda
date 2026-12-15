@@ -5,33 +5,99 @@
 //! Boolean and a row count appear written into it, and a snapshot fixes what
 //! PostgreSQL is sent rather than what a plain sea-query render would show.
 //! Laying the text out changes whitespace only, so a change of the statement
-//! shows in a snapshot diff on the line of the clause that changed.
+//! shows in a snapshot diff on the line of the clause that changed. A value a
+//! run is supplied is spelled as the sea-query value it binds as, so a value
+//! moved out of a statement's tree reads in its snapshot as it read before.
 
-use crate::{bound_value_type::BoundValueType, statement::Statement};
-use sea_query::{PostgresQueryBuilder, QueryBuilder};
+use crate::{
+    bound_value_type::BoundValueType,
+    externally_bound::ExternallyBound,
+    rendered_text::Binding,
+    statement::{Statement, rendering::Rendered},
+    statement_shapes::ShapedStatement,
+};
+use sea_query::{PostgresQueryBuilder, QueryBuilder, Value};
 use sqlformat::{Dialect, FormatOptions, Indent, QueryParams};
 use std::iter;
 
+/// A statement a snapshot records.
+pub trait SnapshotStatement {
+    /// The statement's text, and the value of each of its markers in marker
+    /// order, `None` for a value sea-query has no form for.
+    fn snapshot_parts(&self) -> (String, Vec<Option<Value>>);
+}
+
+impl<S: Statement> SnapshotStatement for S {
+    fn snapshot_parts(&self) -> (String, Vec<Option<Value>>) {
+        let rendered = self.rendered();
+        let values = rendered
+            .bindings
+            .into_iter()
+            .map(|binding| match binding {
+                Binding::Value(value) => Some(value),
+                Binding::Slot(_) | Binding::LastSlot(_) => None,
+            })
+            .collect();
+        (rendered.sql, values)
+    }
+}
+
+impl<S: Rendered> SnapshotStatement for ExternallyBound<'_, S> {
+    fn snapshot_parts(&self) -> (String, Vec<Option<Value>>) {
+        self.spelled()
+    }
+}
+
+impl SnapshotStatement for ShapedStatement<'_> {
+    fn snapshot_parts(&self) -> (String, Vec<Option<Value>>) {
+        self.spelled()
+    }
+}
+
 /// The snapshot text of `statement`: its laid-out text, and below it one line
 /// per numbered marker naming the value's type and the value as a SQL
-/// literal.
+/// literal, or saying the value is in an encoding of its own.
 #[must_use]
-pub fn statement_snapshot(statement: &impl Statement) -> String {
-    let (text, values) = statement.rendered();
-    let markers = values.0.iter().enumerate().map(|(position, value)| {
-        format!(
+pub fn statement_snapshot(statement: &impl SnapshotStatement) -> String {
+    let (text, values) = statement.snapshot_parts();
+    let markers = values.iter().enumerate().map(|(position, value)| match value {
+        Some(value) => format!(
             "{}: {} {}",
             position + 1,
             BoundValueType::from(value),
             PostgresQueryBuilder.value_to_string(value)
-        )
+        ),
+        None => format!("{}: external", position + 1),
     });
     iter::once(laid_out(&text)).chain(markers).collect::<Vec<_>>().join("\n")
 }
 
+/// `text` with each marker `$n` written as the literal of `values[n - 1]`, as
+/// sea-query's own inline rendering writes a value; a marker whose value is
+/// `None` stays as it is.
+pub(crate) fn inlined(text: &str, values: &[Option<Value>]) -> String {
+    let mut written = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        written.push_str(&rest[..at]);
+        let digits = rest[at + 1..].bytes().take_while(u8::is_ascii_digit).count();
+        let marker = &rest[at..at + 1 + digits];
+        let literal = marker[1..]
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| values.get(number.checked_sub(1)?))
+            .and_then(Option::as_ref)
+            .map(|value| PostgresQueryBuilder.value_to_string(value));
+        written.push_str(literal.as_deref().unwrap_or(marker));
+        rest = &rest[at + 1 + digits..];
+    }
+    written.push_str(rest);
+    written
+}
+
 /// The statement text `text` laid out over lines as [`statement_snapshot`]
-/// lays it out, for the text of a statement bound with external arguments,
-/// whose values a snapshot cannot spell.
+/// lays it out, for the text of a statement bound with external values, which
+/// a snapshot cannot spell.
 #[must_use]
 pub fn laid_out(text: &str) -> String {
     let options = FormatOptions {

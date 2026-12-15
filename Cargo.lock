@@ -2163,7 +2163,9 @@ version = "1.1.1"
 dependencies = [
  "andromeda-architecture-checks",
  "derive_more",
+ "foldhash",
  "insta",
+ "moka",
  "pretty_assertions",
  "proptest",
  "sea-query",

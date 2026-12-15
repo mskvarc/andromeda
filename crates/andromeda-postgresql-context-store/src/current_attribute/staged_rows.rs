@@ -35,10 +35,7 @@ use andromeda_postgresql_encoding::{
     ewkb_binding::{geometry_bytes, reach_bytes},
 };
 use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
-use andromeda_postgresql_seaquery::{
-    external_arguments::ExternalArguments,
-    pg_array::{nullable_array, text_array},
-};
+use andromeda_postgresql_seaquery::{statement_arguments::StatementArguments, statement_slot::Slot};
 use andromeda_postgresql_stored_values::{
     attribute_kind::AttributeKind,
     dataset_key::DatasetKey,
@@ -47,7 +44,7 @@ use andromeda_postgresql_stored_values::{
     value_kind::ValueKind,
 };
 use chrono::{DateTime, Utc};
-use sea_query::{Expr, SimpleExpr};
+use sea_query::SimpleExpr;
 use thiserror::Error;
 
 /// A row that cannot be staged.
@@ -294,62 +291,74 @@ impl<'a> StagedRows<'a> {
         &self.hoisted_geometries
     }
 
-    /// Every staged column as the array expression standing for it in the
-    /// statement, in the order
-    /// [`instances_cte`](crate::current_attribute::staging::instances_cte)
+    /// Supply every staged column to a run, returning their slots in the
+    /// order [`instances_cte`](crate::current_attribute::staging::instances_cte)
     /// reads them.
     ///
-    /// The numbers, the JSON columns and the sub-attribute trees travel as
-    /// external arguments pushed onto `external`: sea-query has no value for a
-    /// non-finite `numeric` or for an array of `jsonb` or of a composite.
-    pub(crate) fn into_arrays(self, external: &mut ExternalArguments<'_>) -> Vec<SimpleExpr> {
-        let object_type_keys = literal_texts(&self.object_type_keys);
-        let sub_eq_keys = literal_texts(&self.sub_eq_keys);
+    /// Each column binds as the vector it was staged in, without a copy. The
+    /// numbers, the JSON columns and the sub-attribute trees are external
+    /// values: sea-query has no value for a non-finite `numeric` or for an
+    /// array of `jsonb` or of a composite.
+    pub(crate) fn into_slots(self, arguments: &mut StatementArguments<'a>) -> InstanceSlots {
         let hoisted_kept: Vec<bool> = self.hoisted_geometries.iter().map(StagedGeometry::is_kept).collect();
-        vec![
-            text_array(&self.entity_ids),
-            Expr::val(self.attribute_name_keys),
-            Expr::val(self.dataset_keys),
-            Expr::val(self.hoisted),
-            nullable_array(self.ordinals),
-            Expr::val(self.attribute_kinds),
-            Expr::val(self.value_kinds),
-            external.push(self.value_numbers),
-            nullable_array(self.value_strings),
-            nullable_array(self.value_long_texts),
-            nullable_array(self.value_booleans),
-            nullable_array(self.value_date_times),
-            nullable_array(self.value_geometries),
-            nullable_array(self.value_geometry_reaches),
-            external.push(self.value_geometry_members),
-            external.push(self.value_objects),
-            nullable_array(self.value_uris),
-            nullable_array(self.value_long_uris),
-            nullable_array(self.value_datatype_keys),
-            nullable_array(self.value_languages),
-            nullable_array(self.value_type_keys),
-            nullable_array(object_type_keys),
-            nullable_array(self.unit_code_ids),
-            nullable_array(self.observed_ats),
-            Expr::val(self.created_ats),
-            Expr::val(self.modified_ats),
-            nullable_array(self.expires_ats),
-            external.push(self.sub_attributes),
-            nullable_array(sub_eq_keys),
-            nullable_array(self.hoisted_geometries.into_iter().map(StagedGeometry::into_ewkb)),
-            Expr::val(hoisted_kept),
-            nullable_array(self.shifts),
-            nullable_array(self.after_attribute_name_keys),
-            nullable_array(self.after_dataset_keys.into_iter().map(|key| key.map(str::to_owned))),
-            nullable_array(self.ranks),
-        ]
+        InstanceSlots([
+            arguments.value(self.entity_ids),
+            arguments.value(self.attribute_name_keys),
+            arguments.value(self.dataset_keys),
+            arguments.value(self.hoisted),
+            arguments.value(self.ordinals),
+            arguments.value(self.attribute_kinds),
+            arguments.value(self.value_kinds),
+            arguments.external(self.value_numbers),
+            arguments.value(self.value_strings),
+            arguments.value(self.value_long_texts),
+            arguments.value(self.value_booleans),
+            arguments.value(self.value_date_times),
+            arguments.value(self.value_geometries),
+            arguments.value(self.value_geometry_reaches),
+            arguments.external(self.value_geometry_members),
+            arguments.external(self.value_objects),
+            arguments.value(self.value_uris),
+            arguments.value(self.value_long_uris),
+            arguments.value(self.value_datatype_keys),
+            arguments.value(self.value_languages),
+            arguments.value(self.value_type_keys),
+            arguments.value(literal_texts(self.object_type_keys)),
+            arguments.value(self.unit_code_ids),
+            arguments.value(self.observed_ats),
+            arguments.value(self.created_ats),
+            arguments.value(self.modified_ats),
+            arguments.value(self.expires_ats),
+            arguments.external(self.sub_attributes),
+            arguments.value(literal_texts(self.sub_eq_keys)),
+            arguments.value(self.hoisted_geometries.into_iter().map(StagedGeometry::into_ewkb).collect::<Vec<_>>()),
+            arguments.value(hoisted_kept),
+            arguments.value(self.shifts),
+            arguments.value(self.after_attribute_name_keys),
+            arguments.value(self.after_dataset_keys),
+            arguments.value(self.ranks),
+        ])
+    }
+}
+
+/// The slots the staged columns of the attribute instances are supplied in,
+/// in the order [`instances_cte`](crate::current_attribute::staging::instances_cte)
+/// reads them.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct InstanceSlots([Slot; 35]);
+
+impl InstanceSlots {
+    /// The arrays the slots stand for, as the expressions standing for them
+    /// in the statement.
+    pub(crate) fn arrays(&self) -> Vec<SimpleExpr> {
+        self.0.iter().copied().map(Slot::expr).collect()
     }
 }
 
 /// The texts of a column of array literals, as the `text[]` value carries
 /// them.
-fn literal_texts(column: &[Option<IntegerArrayLiteral>]) -> Vec<Option<String>> {
-    column.iter().map(|keys| keys.as_ref().map(|keys| keys.as_str().to_owned())).collect()
+fn literal_texts(column: Vec<Option<IntegerArrayLiteral>>) -> Vec<Option<String>> {
+    column.into_iter().map(|keys| keys.map(IntegerArrayLiteral::into_text)).collect()
 }
 
 /// The `hoisted_geometry` a row stages for the written geometry `held` it

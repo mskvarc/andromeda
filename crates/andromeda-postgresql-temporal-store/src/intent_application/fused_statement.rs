@@ -15,9 +15,9 @@
 use crate::intent_application::{
     evolution_upsert::{changed_evolutions, with_evolutions},
     history_statements::with_scope_history,
-    intent_source::StagedSource,
     recorded_entries::evolved_rows,
     recording_statement::{Recorded, keyed_history_insert, with_keyed_recording},
+    staged_source::StagedSource,
 };
 use sea_query::{CommonTableExpression, DynIden, Iden, WithClause, WithQuery, error::Error as SeaQueryError};
 
@@ -41,7 +41,7 @@ struct RecordedHistory;
 /// # Errors
 ///
 /// Returns [`SeaQueryError`] when a write cannot be built.
-pub(crate) fn fused_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<WithQuery, SeaQueryError> {
+pub(crate) fn fused_statement(source: &StagedSource, schema: Option<&DynIden>) -> Result<WithQuery, SeaQueryError> {
     let mut with = WithClause::new();
     with_evolutions(&mut with, source, schema)?;
     with.cte(

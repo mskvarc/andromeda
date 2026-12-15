@@ -6,7 +6,7 @@ use crate::{
     notification_delivery::{
         change_code::{stored_change_kind, stored_lifecycle},
         delivery_insert::queue_owed_deliveries,
-        event_commit::EventCommit,
+        event_commit::{CommittedAt, EventCommit},
         rows::NewNotificationEvent,
     },
 };
@@ -20,12 +20,13 @@ use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::notification::NotificationEvents;
 use andromeda_postgresql_seaquery::{
     cast::cast,
-    external_arguments::{ExternalArguments, ExternallyBound},
-    pg_array::nullable_array,
     pg_type::PostgresType,
+    statement_arguments::StatementArguments,
+    statement_shapes::{ShapedStatement, StatementShapes},
+    statement_slot::Slot,
 };
 use chrono::{DateTime, Utc};
-use sea_query::{Expr, InsertStatement, Keyword, OnConflict, Query, SimpleExpr};
+use sea_query::{InsertStatement, Keyword, OnConflict, Query, SimpleExpr};
 use sqlx::{Postgres, Transaction};
 
 /// Persist the notification events of one write and the deliveries they owe.
@@ -79,12 +80,13 @@ pub async fn insert_events_in_tx(
     }
 
     let rows = events.iter().map(|event| EventRow::of(event, keys)).collect::<Result<Vec<_>, _>>()?;
-    let mut external = ExternalArguments::default();
-    let insert = insert_events_statement(target, record, commit, rows, &mut external)?;
     // The conflict clause suppresses a replayed event, so a replay reads back
     // only the events this transaction actually inserted; every one of them is
     // then owed its deliveries.
-    let inserted: Vec<(i64, i32)> = ExternallyBound::new(insert, external).into_query_as().fetch_all(&mut **tx).await?;
+    let inserted: Vec<(i64, i32)> = insert_events_statement(target, record, commit, rows)?
+        .into_query_as()
+        .fetch_all(&mut **tx)
+        .await?;
 
     queue_owed_deliveries(tx, target, events, &inserted, commit).await
 }
@@ -152,44 +154,112 @@ impl<'a> EventRow<'a> {
         })
     }
 
-    /// The row's values in column order, `record` stamping the write's
-    /// instant and identity and `commit` the instant of the commit that made
-    /// the change, both shared by every row.
+    /// Supply the row's values to a run, `recorded_at` and `write_id` the
+    /// slots of the write's instant and identity every row shares, and return
+    /// their slots.
     ///
     /// A state is one `entity_state_record`, a composite sea-query cannot
-    /// carry, so it is pushed onto `external`; an absent state is the literal
-    /// `NULL`.
-    fn values(self, record: &WriteRecord, commit: EventCommit, external: &mut ExternalArguments<'a>) -> [SimpleExpr; 14] {
-        let mut state = |state: Option<EntityStateRecord>| match state {
-            Some(state) => cast(external.push(state), PostgresType::EntityStateRecord),
+    /// carry, so it is an external value; an absent state has no slot.
+    fn supplied(self, arguments: &mut StatementArguments<'a>, recorded_at: Slot, write_id: Slot) -> EventRowSlots {
+        EventRowSlots {
+            recorded_at,
+            write_id,
+            event_ordinal: arguments.value(self.event_ordinal),
+            lifecycle: arguments.value(self.lifecycle),
+            entity_id: arguments.value(self.entity_id),
+            change_kinds: arguments.value(self.change_kinds),
+            change_attribute_name_keys: arguments.value(self.change_attribute_name_keys),
+            change_dataset_ids: arguments.value(self.change_dataset_ids),
+            entity_snapshot: self.entity_snapshot.map(|state| arguments.external(state)),
+            previous_snapshot: self.previous_snapshot.map(|state| arguments.external(state)),
+            entity_created_at: arguments.value(self.entity_created_at),
+            entity_modified_at: arguments.value(self.entity_modified_at),
+            entity_expires_at: arguments.value(self.entity_expires_at),
+        }
+    }
+}
+
+/// The slots one event row's values are supplied in.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct EventRowSlots {
+    /// `created_at`, the write's instant.
+    recorded_at: Slot,
+    /// `write_id`.
+    write_id: Slot,
+    /// `event_ordinal`.
+    event_ordinal: Slot,
+    /// `lifecycle`.
+    lifecycle: Slot,
+    /// `entity_id`.
+    entity_id: Slot,
+    /// `change_kinds`.
+    change_kinds: Slot,
+    /// `change_attribute_name_keys`.
+    change_attribute_name_keys: Slot,
+    /// `change_dataset_ids`.
+    change_dataset_ids: Slot,
+    /// `entity_snapshot`, `None` when the row stores none.
+    entity_snapshot: Option<Slot>,
+    /// `previous_snapshot`, `None` when the row stores none.
+    previous_snapshot: Option<Slot>,
+    /// `entity_created_at`.
+    entity_created_at: Slot,
+    /// `entity_modified_at`.
+    entity_modified_at: Slot,
+    /// `entity_expires_at`.
+    entity_expires_at: Slot,
+}
+
+impl EventRowSlots {
+    /// The row's values in column order, `committed_at` the instant of the
+    /// commit that made the change, an absent state the literal `NULL`.
+    fn values(&self, committed_at: CommittedAt) -> [SimpleExpr; 14] {
+        let state = |state: Option<Slot>| match state {
+            Some(state) => cast(state.expr(), PostgresType::EntityStateRecord),
             None => SimpleExpr::Keyword(Keyword::Null),
         };
         [
-            Expr::val(record.recorded_at()),
-            commit.value(),
-            Expr::val(record.write_id().as_uuid()),
-            Expr::val(self.event_ordinal),
-            Expr::val(self.lifecycle),
-            Expr::val(self.entity_id),
-            Expr::val(self.change_kinds),
-            Expr::val(self.change_attribute_name_keys),
-            nullable_array(self.change_dataset_ids.into_iter().map(|dataset| dataset.map(str::to_owned))),
+            self.recorded_at.expr(),
+            committed_at.expr(),
+            self.write_id.expr(),
+            self.event_ordinal.expr(),
+            self.lifecycle.expr(),
+            self.entity_id.expr(),
+            self.change_kinds.expr(),
+            self.change_attribute_name_keys.expr(),
+            self.change_dataset_ids.expr(),
             state(self.entity_snapshot),
             state(self.previous_snapshot),
-            Expr::val(self.entity_created_at),
-            Expr::val(self.entity_modified_at),
-            Expr::val(self.entity_expires_at),
+            self.entity_created_at.expr(),
+            self.entity_modified_at.expr(),
+            self.entity_expires_at.expr(),
         ]
     }
 }
+
+/// The shape of one events insert: its branch, what its rows write
+/// `committed_at` with, and the slots of every row. The slots of a run follow
+/// from how many rows it inserts and which states each stores, which is all
+/// its text depends on.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct EventsShape {
+    /// The branch the events are inserted in.
+    target: ContextTarget,
+    /// What every row writes `committed_at` with.
+    committed_at: CommittedAt,
+    /// The slots of each row, in row order.
+    rows: Vec<EventRowSlots>,
+}
+
+/// The text of the events insert, by shape.
+static EVENT_INSERTS: StatementShapes<EventsShape> = StatementShapes::new();
 
 /// Insert every event of `rows`, the events of the write `record` stamps, in
 /// a single statement, returning the surrogate key and ordinal of each event
 /// actually written.
 ///
 /// A change's `datasetId`s are an array with NULL elements and a state is an
-/// `entity_state_record`; neither is a plain value, so the states travel as
-/// external arguments pushed onto `external`.
+/// `entity_state_record`, which travels as an external value.
 ///
 /// `ON CONFLICT (write_id, event_ordinal) DO NOTHING` is what makes a commit
 /// replayed under its original write identity insert no second copy of an event
@@ -202,10 +272,29 @@ fn insert_events_statement<'a>(
     record: &WriteRecord,
     commit: EventCommit,
     rows: Vec<EventRow<'a>>,
-    external: &mut ExternalArguments<'a>,
-) -> Result<InsertStatement, ContextStoreError> {
+) -> Result<ShapedStatement<'a>, ContextStoreError> {
+    let mut arguments = StatementArguments::default();
+    let committed_at = commit.supplied(&mut arguments);
+    let recorded_at = arguments.value(record.recorded_at());
+    let write_id = arguments.value(record.write_id().as_uuid());
+    let rows = rows.into_iter().map(|row| row.supplied(&mut arguments, recorded_at, write_id)).collect();
+    let shape = EventsShape {
+        target: target.clone(),
+        committed_at,
+        rows,
+    };
+    EVENT_INSERTS.try_shaped(&shape, arguments, events_insert)
+}
+
+/// The insert of the events `shape` describes.
+///
+/// # Errors
+///
+/// Returns [`ContextStoreError::StatementBuild`] if a row ever stops matching
+/// the column list, which its fixed width makes unreachable.
+fn events_insert(shape: &EventsShape) -> Result<InsertStatement, ContextStoreError> {
     let mut statement = Query::insert();
-    statement.into_table(table_of(target, NotificationEvents::Table)).columns([
+    statement.into_table(table_of(&shape.target, NotificationEvents::Table)).columns([
         NotificationEvents::CreatedAt,
         NotificationEvents::CommittedAt,
         NotificationEvents::WriteId,
@@ -221,8 +310,8 @@ fn insert_events_statement<'a>(
         NotificationEvents::EntityModifiedAt,
         NotificationEvents::EntityExpiresAt,
     ]);
-    for row in rows {
-        statement.values(row.values(record, commit, external))?;
+    for row in &shape.rows {
+        statement.values(row.values(shape.committed_at))?;
     }
     statement
         .on_conflict(
@@ -236,10 +325,13 @@ fn insert_events_statement<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::notification_delivery::{
-        event_commit::EventCommit,
-        event_insert::{EventRow, insert_events_statement},
-        rows::NewNotificationEvent,
+    use crate::{
+        notification_delivery::{
+            event_commit::EventCommit,
+            event_insert::{EventRow, insert_events_statement},
+            rows::NewNotificationEvent,
+        },
+        statement_text::text_of_query,
     };
     use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey, write_ordinal::WriteOrdinal, write_record::WriteRecord};
     use andromeda_context_space::context_target::ContextTarget;
@@ -257,10 +349,8 @@ mod tests {
         notification::SysAttrsSnapshot,
     };
     use andromeda_postgresql_attribute_instance::name_keys::NameKeys;
-    use andromeda_postgresql_seaquery::external_arguments::ExternalArguments;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use chrono::{TimeZone, Utc};
-    use sea_query::PostgresQueryBuilder;
 
     const VEHICLE: &str = "https://example.org/Vehicle";
 
@@ -324,15 +414,16 @@ mod tests {
     }
 
     fn statement_of(events: &[NewNotificationEvent<'_>], commit: EventCommit) -> String {
+        let keys = keys();
         let rows = events
             .iter()
-            .map(|event| EventRow::of(event, &keys()).expect("a representable event"))
+            .map(|event| EventRow::of(event, &keys).expect("a representable event"))
             .collect::<Vec<_>>();
-        let mut external = ExternalArguments::default();
-        insert_events_statement(&target(), &WriteRecord::mint(Utc::now()), commit, rows, &mut external)
-            .expect("a valid insert")
-            .build(PostgresQueryBuilder)
-            .0
+        text_of_query(
+            insert_events_statement(&target(), &WriteRecord::mint(Utc::now()), commit, rows)
+                .expect("a valid insert")
+                .into_query(),
+        )
     }
 
     #[test]

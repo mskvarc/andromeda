@@ -32,7 +32,7 @@ use andromeda_ngsi_ld_query::pattern::portable_pattern::RenderingRevision;
 use andromeda_postgresql_encoding::ewkb_binding::{geometry_bytes, reach_bytes};
 use andromeda_postgresql_json::{json_column::JsonColumn, raw_json_column::RawJsonColumn};
 use andromeda_postgresql_schema::csr::Csr;
-use andromeda_postgresql_seaquery::{cast::cast, external_arguments::ExternalArguments, pg_type::PostgresType};
+use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType, statement_arguments::StatementArguments};
 use andromeda_registration::{error::RegistrationError, resolved_update::ResolvedCsrUpdate, store::create_params::CreateCsrParams};
 use indexmap::IndexMap;
 use mediatype::MediaTypeBuf;
@@ -129,8 +129,8 @@ fn owned_texts(texts: Option<Vec<&str>>) -> Option<Vec<String>> {
 /// the registration statements list them.
 ///
 /// `additional_properties` and `context_source_properties` are `jsonb`
-/// sea-query has no value for, so they travel as external arguments pushed
-/// onto `external`.
+/// sea-query has no value for, so they are supplied to `external` as
+/// external values.
 ///
 /// # Errors
 ///
@@ -139,7 +139,7 @@ fn owned_texts(texts: Option<Vec<&str>>) -> Option<Vec<String>> {
 pub(super) fn registration_columns<'a>(
     fields: &RegistrationFields<'a>,
     pattern_forms_revision: Option<RenderingRevision>,
-    external: &mut ExternalArguments<'a>,
+    external: &mut StatementArguments<'a>,
 ) -> Result<Vec<(Csr, SimpleExpr)>, RegistrationError> {
     let members = &fields.members;
     let scopes = stored_scopes(members.scope);
@@ -214,10 +214,10 @@ pub(super) fn registration_columns<'a>(
             Csr::ContextSourceAlias,
             Expr::val(members.context_source_alias.map(ContextSourcePseudonym::as_str)),
         ),
-        (Csr::AdditionalProperties, external.push(stored_properties(members.added))),
+        (Csr::AdditionalProperties, external.external(stored_properties(members.added)).expr()),
         (
             Csr::ContextSourceProperties,
-            external.push(RawJsonColumn(property_document.into_literal().into_raw())),
+            external.external(RawJsonColumn(property_document.into_literal().into_raw())).expr(),
         ),
         (Csr::EntityIdPatternFormsRevision, Expr::val(pattern_forms_revision.map(RenderingRevision::get))),
         (Csr::VerbatimScopePaths, Expr::val(owned_texts(scopes.written))),
@@ -231,7 +231,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use andromeda_postgresql_schema::csr::Csr;
-    use andromeda_postgresql_seaquery::external_arguments::ExternalArguments;
+    use andromeda_postgresql_seaquery::statement_arguments::StatementArguments;
     use andromeda_registration::{
         resolved_update::apply_fragment,
         store::{create_params::CreateCsrParams, update_fragment::CsrUpdateFragment},
@@ -262,7 +262,7 @@ mod tests {
     }
 
     fn binds_the_document(fields: &RegistrationFields<'_>) -> bool {
-        let mut external = ExternalArguments::default();
+        let mut external = StatementArguments::default();
         registration_columns(fields, None, &mut external)
             .expect("the columns build")
             .iter()

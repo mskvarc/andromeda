@@ -50,7 +50,7 @@ pub mod explain;
 pub mod extension_creation;
 pub mod extension_removal;
 pub mod extension_update;
-pub mod external_arguments;
+pub mod externally_bound;
 pub mod fenced_relation;
 pub mod gin_index;
 mod identifier;
@@ -79,6 +79,7 @@ pub mod queue;
 pub mod relation_copy;
 pub mod relation_lock;
 pub mod relation_truncation;
+mod rendered_text;
 pub mod repack;
 pub mod repack_catalog;
 pub mod returning_image;
@@ -94,16 +95,20 @@ pub mod search_path;
 pub mod sequence;
 pub mod session_termination;
 pub mod setting;
+pub mod spelled_value;
 pub mod spherical_distance;
 pub mod spliced_case;
 pub mod statement;
-mod statement_arguments;
+pub mod statement_arguments;
 pub mod statement_planning;
+pub mod statement_shapes;
+pub mod statement_slot;
 #[cfg(any(test, feature = "test-support"))]
 pub mod statement_snapshot;
 mod statement_text;
 pub mod statistics_object;
 pub mod structured_value;
+pub mod supplied_membership;
 pub mod system_catalog;
 pub mod temporary_table;
 #[cfg(feature = "test-support")]
@@ -121,6 +126,7 @@ pub mod transaction_id;
 pub mod trigger_switch;
 pub mod trigram;
 pub mod unnest;
+mod value_binding;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {

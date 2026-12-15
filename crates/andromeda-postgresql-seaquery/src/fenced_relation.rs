@@ -217,7 +217,8 @@ mod tests {
             .cte(CommonTableExpression::new().table_name(Alias::new("gone")).query(delete).to_owned());
         let (sql, values) = DeleteUsing::new(with.query(Query::select().expr(Expr::val(1)).take()))
             .using(target_alias, [Alias::new("staged").into_iden()])
-            .rendered();
+            .rendered()
+            .into_sql_and_values();
         assert_eq!(
             sql,
             concat!(
@@ -226,6 +227,6 @@ mod tests {
                 r#"SELECT $2"#
             )
         );
-        assert_eq!(values.0.len(), 2, "{sql}");
+        assert_eq!(values.len(), 2, "{sql}");
     }
 }

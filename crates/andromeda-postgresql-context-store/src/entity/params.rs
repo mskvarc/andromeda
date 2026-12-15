@@ -81,14 +81,14 @@ impl PreparedEntityColumns {
 
     /// The array literals of the scope label paths, in row order, as the
     /// entity statements bind them into a `text[]` parameter.
-    pub(crate) fn scope_paths_bind(&self) -> Vec<Option<String>> {
-        self.scopes.iter().map(|scopes| scopes.label_paths().map(str::to_owned)).collect()
+    pub(crate) fn scope_paths_bind(&self) -> Vec<Option<&str>> {
+        self.scopes.iter().map(StagedScopes::label_paths).collect()
     }
 
     /// The array literals of the written Scopes, in row order, as the entity
     /// statements bind them into a `text[]` parameter.
-    pub(crate) fn verbatim_scope_paths_bind(&self) -> Vec<Option<String>> {
-        self.scopes.iter().map(|scopes| scopes.written().map(str::to_owned)).collect()
+    pub(crate) fn verbatim_scope_paths_bind(&self) -> Vec<Option<&str>> {
+        self.scopes.iter().map(StagedScopes::written).collect()
     }
 
     /// Append one row's type keys, in declaration order.

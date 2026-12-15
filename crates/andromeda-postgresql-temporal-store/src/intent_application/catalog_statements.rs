@@ -5,7 +5,8 @@
 
 use crate::intent_application::{
     evolution_upsert::{changed_evolutions, with_evolutions},
-    intent_source::{E, I, StagedSource, intent, source_intents},
+    intent_source::{E, I, intent},
+    staged_source::{StagedSource, source_intents},
 };
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents};
 use andromeda_postgresql_seaquery::{branch::qualified, pg_array::has_elements, unnest::unnest_of};
@@ -30,7 +31,7 @@ use sea_query::{Cond, DynIden, Expr, ExprTrait, Order, Query, SelectStatement, W
 /// ([`gained_types_census`](crate::stream_census::gained_types_census)). The
 /// recording runs after that, in a snapshot of its own, so it finds those
 /// streams too and inserts only the ones still missing.
-pub(crate) fn evolutions_and_memberships_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<WithQuery, SeaQueryError> {
+pub(crate) fn evolutions_and_memberships_statement(source: &StagedSource, schema: Option<&DynIden>) -> Result<WithQuery, SeaQueryError> {
     let mut with = WithClause::new();
     with_evolutions(&mut with, source, schema)?;
     Ok(with.query(changed_evolutions()))
@@ -44,7 +45,7 @@ pub(crate) fn evolutions_and_memberships_statement(source: &StagedSource<'_>, sc
 /// observes when it holds no entry or any entry that does not end an
 /// instance: clause 4.5.1 requires only `id` and `type` of an Entity, so a
 /// write observing one with no attribute still extends its evolution.
-pub(crate) fn untyped_observations_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
+pub(crate) fn untyped_observations_statement(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
     let mut ends_nothing = Query::select();
     ends_nothing
         .expr(Expr::val(1))

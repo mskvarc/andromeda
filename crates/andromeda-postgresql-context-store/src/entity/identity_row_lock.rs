@@ -5,7 +5,7 @@ use sea_query::LockType;
 /// The row lock a transaction takes on every identity row it writes before
 /// any of its writes run: a commit of Entity writes, and the application of
 /// queued history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IdentityRowLock {
     /// `FOR NO KEY UPDATE`, the lock an update of a non-key column takes: it
     /// waits for and blocks every write of the row, a Temporal Evolution

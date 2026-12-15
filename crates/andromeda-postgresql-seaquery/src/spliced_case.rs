@@ -14,9 +14,11 @@
 //! spliced as a keyword node, which sea-query writes verbatim and, as it does
 //! a `CASE`, never parenthesises as an operand, so a statement reading the
 //! splice renders byte for byte as it renders the `CASE` itself. A `CASE` that
-//! binds a value stays the `CASE`, its markers numbered by the statement it
-//! stands in.
+//! binds a value, or places a slot numbered where it stands
+//! ([`crate::statement_slot`]), stays the `CASE`, its markers numbered by the
+//! statement it stands in.
 
+use crate::statement_slot::{Slot, SlotNumbering};
 use derive_more::Display;
 use sea_query::{CaseStatement, DynIden, Keyword, PostgresQueryBuilder, QueryBuilder, SimpleExpr, SqlWriter, Value};
 use std::fmt::{self, Write};
@@ -53,6 +55,9 @@ enum ValueFreeText {
 
 impl Write for ValueFreeText {
     fn write_str(&mut self, text: &str) -> fmt::Result {
+        if Slot::of_marker(text).is_some_and(|slot| slot.numbering() == SlotNumbering::InPlace) {
+            *self = ValueFreeText::Binding;
+        }
         match self {
             ValueFreeText::Writing(written) => written.write_str(text),
             ValueFreeText::Binding => Ok(()),
@@ -89,6 +94,7 @@ mod tests {
         pg_type::PostgresType,
         spliced_case::spliced_case,
         statement::rendering::Rendered,
+        statement_slot::{Slot, SlotNumbering},
     };
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, CaseStatement, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, SimpleExpr};
@@ -152,8 +158,8 @@ mod tests {
         let spliced = spliced_case(value_free());
         assert!(matches!(spliced, SimpleExpr::Keyword(_)), "{spliced:?}");
         assert_eq!(
-            read_everywhere(|| spliced.clone()).rendered(),
-            read_everywhere(|| value_free().into()).rendered()
+            read_everywhere(|| spliced.clone()).rendered().into_sql_and_values(),
+            read_everywhere(|| value_free().into()).rendered().into_sql_and_values()
         );
     }
 
@@ -161,7 +167,21 @@ mod tests {
     fn a_case_binding_a_value_stays_the_case() {
         let kept = spliced_case(binding());
         assert_eq!(kept, binding().into());
-        assert_eq!(read_everywhere(|| kept.clone()).rendered(), read_everywhere(|| binding().into()).rendered());
+        assert_eq!(
+            read_everywhere(|| kept.clone()).rendered().into_sql_and_values(),
+            read_everywhere(|| binding().into()).rendered().into_sql_and_values()
+        );
+    }
+
+    #[test]
+    fn a_case_placing_a_slot_stays_the_case() {
+        let slotted = || {
+            CaseStatement::new().case(
+                Expr::col(Alias::new("name")).eq(Slot::new(0, SlotNumbering::InPlace).expr()),
+                Expr::col(Alias::new("value")),
+            )
+        };
+        assert_eq!(spliced_case(slotted()), slotted().into());
     }
 
     #[test]

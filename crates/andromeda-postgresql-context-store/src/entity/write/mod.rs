@@ -22,19 +22,23 @@
 //! outside the transaction and states what it assumed in a precondition, which
 //! the update statement enforces.
 //!
-//! Each statement carries its parallel arrays as bound values placed where the
-//! statement reads them: arrays that may hold NULL elements through
-//! `nullable_array`, and the arrays of `jsonb` and of the
-//! `sub_attribute_tree` composite as external arguments, which the adapter
-//! numbers after the statement's own values.
+//! Each statement is rendered once per branch and run with its parallel arrays
+//! supplied as slots: each array binds straight from the column it was
+//! staged in, numbered where the statement reads it, and the arrays of
+//! `jsonb` and of the `sub_attribute_tree` composite as external values,
+//! which the adapter numbers after the statement's other markers.
 
 #[cfg(test)]
 use std::collections::BTreeSet;
 
 /// The batch delete.
 mod delete;
+/// The candidates the batch delete locks, and what it answers for each.
+mod doomed_candidates;
 /// Taking back the Temporal Evolution a create or update wrote.
 mod evolution_withdrawal;
+/// The identity rows the batch insert mints or revives.
+mod identity_insert;
 /// The batch insert.
 mod insert;
 /// The latest instant an Entity holds, which no write may precede.
@@ -45,6 +49,8 @@ mod location_row;
 mod row_lock;
 /// The images of an `entity_search` row a set-write hands on.
 pub(crate) mod search_image;
+/// The rewrite of the search row of each Entity the batch update wrote.
+mod search_rewrite;
 /// The staging shape every set-write reads its arrays through.
 pub(crate) mod staging;
 /// The common table expressions the set-writes name.

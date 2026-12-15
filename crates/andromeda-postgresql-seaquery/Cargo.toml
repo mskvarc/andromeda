@@ -16,7 +16,9 @@ workspace = true
 test-support = ["dep:sqlformat"]
 
 [dependencies]
-derive_more = { version = "2.1.1", features = ["display"] }
+derive_more = { version = "2.1.1", features = ["display", "from"] }
+foldhash = "0.2.0"
+moka = { version = "0.12.16", features = ["sync"] }
 sea-query = { version = "1.0.2", features = ["backend-postgres", "postgres-array", "thread-safe", "with-bigdecimal", "with-chrono", "with-uuid"] }
 sqlformat = { version = "0.5.1", optional = true }
 sqlx = { version = "0.9.1", default-features = false, features = ["bigdecimal", "chrono", "migrate", "postgres", "runtime-tokio", "uuid"] }

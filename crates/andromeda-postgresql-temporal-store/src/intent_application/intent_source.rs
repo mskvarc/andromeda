@@ -24,16 +24,13 @@ use andromeda_context_commit::write_record::WriteRecord;
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents, temporal_intent::TemporalEntry};
 use andromeda_postgresql_seaquery::{
     branch::qualified,
-    cast::cast,
-    external_arguments::ExternalArguments,
-    pg_array::{has_elements, is_any_of},
-    pg_type::PostgresType,
+    pg_array::is_any_of,
     scalar_subquery::scalar_subquery,
     statement::Statement,
     unnest::{Ordinality, unnest_of},
 };
 use andromeda_postgresql_stored_values::{temporal_entry_kind::TemporalEntryKind, temporal_intent_reach::TemporalIntentReach};
-use sea_query::{Asterisk, CaseStatement, DynIden, Expr, ExprTrait, Func, Iden, IntoIden, Query, SelectStatement, SimpleExpr, WindowStatement};
+use sea_query::{DynIden, Expr, ExprTrait, Func, Iden, Query, SelectStatement, SimpleExpr};
 use sqlx::PgConnection;
 use std::collections::HashSet;
 
@@ -59,15 +56,6 @@ struct IntentEntity;
 #[derive(Iden, Clone, Copy)]
 #[iden = "first_typed_intent"]
 pub(crate) struct FirstTypedIntent;
-
-/// The columns the source relation carries.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum IntentColumns {
-    /// The columns of `temporal_append_intents` alone.
-    Stored,
-    /// Those and [`FirstTypedIntent`].
-    WithFirstTypedIntent,
-}
 
 /// The alias of one bound intent inside the bound source, `input`.
 #[derive(Iden, Clone, Copy)]
@@ -177,155 +165,6 @@ impl<'a> IntentSource<'a> {
             }
         }
     }
-}
-
-/// An [`IntentSource`] staged for the statements of one step: a bound
-/// source's intents carry no more of their entries than the step reads, and
-/// travel as the external argument the statement's source relation names.
-pub(crate) struct StagedSource<'a> {
-    /// The relation the statements read the intents from.
-    relation: StagedRelation<'a>,
-    /// The keys of the Temporal Evolutions the application created so far.
-    created: &'a [i64],
-    /// The source staged.
-    source: &'a IntentSource<'a>,
-    /// The external arguments the statements of the step carry.
-    external: ExternalArguments<'a>,
-}
-
-/// Where the staged statements read their intents from.
-enum StagedRelation<'a> {
-    /// The claimed rows of the queue named by their keys.
-    Queued {
-        /// The claimed intents' keys.
-        keys: &'a [i64],
-    },
-    /// The commit's intents, bound as one array beside its write identity.
-    Bound {
-        /// The write identity and instant every intent shares.
-        record: &'a WriteRecord,
-        /// The expression standing for the bound intents.
-        intents: SimpleExpr,
-    },
-}
-
-impl<'a> StagedSource<'a> {
-    /// `source` staged for a step reading `reads` of the entries, with
-    /// `created` the keys of the evolutions the application created so far.
-    pub(crate) fn new(source: &'a IntentSource<'a>, reads: EntryReads, created: &'a [i64]) -> StagedSource<'a> {
-        let mut external = ExternalArguments::default();
-        let relation = match source {
-            IntentSource::Queued { keys, .. } => StagedRelation::Queued { keys },
-            IntentSource::Bound { record, intents, .. } => StagedRelation::Bound {
-                record,
-                intents: match reads {
-                    EntryReads::Identities => external.push(intents.iter().map(TemporalIntentRecord::identities).collect::<Vec<_>>()),
-                    EntryReads::IdentitiesAndInstants => external.push(intents.iter().map(TemporalIntentRecord::identities_and_instants).collect::<Vec<_>>()),
-                    EntryReads::Everything => external.push(*intents),
-                },
-            },
-        };
-        StagedSource {
-            relation,
-            created,
-            source,
-            external,
-        }
-    }
-
-    /// The external arguments the staged statements carry, to bind with them.
-    pub(crate) fn into_external(self) -> ExternalArguments<'a> {
-        self.external
-    }
-
-    /// The source relation under `i`: the claimed rows named by their keys,
-    /// or the bound intents beside the write identity and its instant, each
-    /// keyed by its position, with `columns` the columns it carries.
-    fn relation(&self, columns: IntentColumns) -> SelectStatement {
-        let mut relation = Query::select();
-        match &self.relation {
-            StagedRelation::Queued { keys } => {
-                relation
-                    .column(Asterisk)
-                    .from(TemporalAppendIntents::Table)
-                    .and_where(is_any_of(Expr::col(TemporalAppendIntents::IntentKey), keys.iter().copied()));
-                if columns == IntentColumns::WithFirstTypedIntent {
-                    relation.expr_window_as(
-                        first_typed_intent(
-                            Expr::col(TemporalAppendIntents::EntityTypeNameKeys),
-                            Expr::col(TemporalAppendIntents::IntentKey),
-                        ),
-                        WindowStatement::partition_by(TemporalAppendIntents::EntityId),
-                        FirstTypedIntent,
-                    );
-                }
-            }
-            StagedRelation::Bound { record, intents, .. } => {
-                relation
-                    .expr_as(cast(Expr::val(record.write_id().as_uuid()), PostgresType::Uuid), TemporalAppendIntents::WriteId)
-                    .expr_as(
-                        cast(Expr::val(record.recorded_at()), PostgresType::Timestamptz),
-                        TemporalAppendIntents::RecordedAt,
-                    )
-                    .exprs(
-                        [
-                            TemporalAppendIntents::EntityId,
-                            TemporalAppendIntents::EntityTypeNameKeys,
-                            TemporalAppendIntents::BaseOrdinal,
-                            TemporalAppendIntents::Entries,
-                        ]
-                        .map(|column| Expr::col((Input, column))),
-                    )
-                    .expr_as(Expr::col((Input, Ordinality)), TemporalAppendIntents::IntentKey)
-                    .from_function(unnest_of(cast(intents.clone(), PostgresType::TemporalIntentArray)), Input);
-                if columns == IntentColumns::WithFirstTypedIntent {
-                    relation.expr_window_as(
-                        first_typed_intent(Expr::col((Input, TemporalAppendIntents::EntityTypeNameKeys)), Expr::col((Input, Ordinality))),
-                        WindowStatement::partition_by((Input, TemporalAppendIntents::EntityId)),
-                        FirstTypedIntent,
-                    );
-                }
-            }
-        }
-        relation
-    }
-
-    /// Whether `key` is the key of a Temporal Evolution the application
-    /// created.
-    pub(crate) fn is_created_evolution(&self, key: SimpleExpr) -> SimpleExpr {
-        is_any_of(key, self.created.iter().copied())
-    }
-
-    /// The source staged.
-    pub(crate) const fn intent_source(&self) -> &'a IntentSource<'a> {
-        self.source
-    }
-}
-
-/// Read the intents of `source` in `select`, under `i`.
-pub(crate) fn source_intents(select: &mut SelectStatement, source: &StagedSource<'_>) {
-    source_intents_as(select, source, I);
-}
-
-/// Read the intents of `source` in `select` under `alias`, beside the ones
-/// under `i`, for a statement that compares one intent with the others.
-pub(crate) fn source_intents_as(select: &mut SelectStatement, source: &StagedSource<'_>, alias: impl IntoIden) {
-    select.from_subquery(source.relation(IntentColumns::Stored), alias);
-}
-
-/// Read every entry of the intents of `source` in `select`: the intents
-/// under `i`, each beside its [`FirstTypedIntent`], each entry under `e`.
-pub(crate) fn source_entries(select: &mut SelectStatement, source: &StagedSource<'_>) {
-    select
-        .from_subquery(source.relation(IntentColumns::WithFirstTypedIntent), I)
-        .from_function(unnest_of(Expr::col((I, TemporalAppendIntents::Entries))), E);
-}
-
-/// The lowest `key` among the intents of one Entity whose `types` are not
-/// empty, as a window aggregate partitioned by the Entity: one sort of the
-/// source, where a search per intent would scan the source once for each.
-fn first_typed_intent(types: SimpleExpr, key: SimpleExpr) -> SimpleExpr {
-    Func::min(CaseStatement::new().case(has_elements(types), key)).into()
 }
 
 /// One field of the entry under `e`.

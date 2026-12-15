@@ -22,9 +22,10 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_schema::current::{Entities, EntityLocation, EntitySearch};
 use andromeda_postgresql_seaquery::{
     cast::cast,
-    pg_array::{nullable_array, text_array},
     pg_type::PostgresType,
     postgis::{st_geom_from_ewkb, validated_geom_from_ewkb},
+    statement_arguments::StatementArguments,
+    statement_slot::Slot,
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
 use sea_query::{CaseStatement, CommonTableExpression, Expr, ExprTrait, FunctionCall, Iden, IntoIden, JoinType, Keyword, Query, SelectStatement, SimpleExpr};
@@ -216,27 +217,36 @@ pub(super) fn delete_staging_columns() -> Vec<UnnestColumn> {
     columns
 }
 
-/// The twelve arrays the entity columns stage in `value_staging_columns`
-/// order, as the expressions standing for them in the statement.
+/// Supply the twelve arrays the entity columns stage to a run, returning their
+/// slots in `value_staging_columns` order.
 ///
 /// `locations` is the hoisted geometry column the write stages: the EWKB of
-/// each row and of its reach, or none.
-pub(super) fn entity_arrays(entities: &PreparedEntityColumns, locations: &[Option<&HoistedEwkb>]) -> Vec<SimpleExpr> {
-    let ids = entities.ids.iter().map(Identifier::as_str).collect::<Vec<_>>();
+/// each row and of its reach, or none. Every array borrows the column it was
+/// staged in.
+pub(super) fn entity_slots<'a>(
+    arguments: &mut StatementArguments<'a>,
+    entities: &'a PreparedEntityColumns,
+    locations: &[Option<&'a HoistedEwkb>],
+) -> Vec<Slot> {
     vec![
-        text_array(&ids),
-        text_array(&literal_texts(&entities.entity_type_name_keys)),
-        text_array(&literal_texts(&entities.attribute_name_keys)),
-        text_array(&literal_texts(&entities.attribute_instance_name_keys)),
-        text_array(&literal_texts(&entities.attribute_instance_kinds)),
-        nullable_array(entities.scope_paths_bind()),
-        nullable_array(entities.verbatim_scope_paths_bind()),
-        nullable_array(locations.iter().map(|ewkb| ewkb.map(|ewkb| ewkb.geometry().to_vec()))),
-        nullable_array(locations.iter().map(|ewkb| ewkb.and_then(HoistedEwkb::reach).map(<[u8]>::to_vec))),
-        nullable_array(entities.location_expires_ats.iter().copied()),
-        nullable_array(entities.expires_ats.iter().copied()),
-        nullable_array(entities.min_attribute_expires_ats.iter().copied()),
+        arguments.value(entities.ids.iter().map(Identifier::as_str).collect::<Vec<_>>()),
+        arguments.value(literal_texts(&entities.entity_type_name_keys)),
+        arguments.value(literal_texts(&entities.attribute_name_keys)),
+        arguments.value(literal_texts(&entities.attribute_instance_name_keys)),
+        arguments.value(literal_texts(&entities.attribute_instance_kinds)),
+        arguments.value(entities.scope_paths_bind()),
+        arguments.value(entities.verbatim_scope_paths_bind()),
+        arguments.value(locations.iter().map(|ewkb| ewkb.map(HoistedEwkb::geometry)).collect::<Vec<_>>()),
+        arguments.value(locations.iter().map(|ewkb| ewkb.and_then(HoistedEwkb::reach)).collect::<Vec<_>>()),
+        arguments.value(entities.location_expires_ats.as_slice()),
+        arguments.value(entities.expires_ats.as_slice()),
+        arguments.value(entities.min_attribute_expires_ats.as_slice()),
     ]
+}
+
+/// The expressions the slots `slots` stand for, in order.
+pub(super) fn slot_exprs(slots: &[Slot]) -> Vec<SimpleExpr> {
+    slots.iter().copied().map(Slot::expr).collect()
 }
 
 /// The `UNNEST(…)` staging source over `columns`, one array expression per

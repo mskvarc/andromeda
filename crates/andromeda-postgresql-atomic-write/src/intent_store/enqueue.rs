@@ -6,9 +6,10 @@ use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents, temporal_intent::TemporalIntent};
 use andromeda_postgresql_seaquery::{
     cast::cast,
-    external_arguments::{ExternalArguments, ExternallyBound},
+    externally_bound::ExternallyBound,
     pg_array::is_any_of,
     pg_type::PostgresType,
+    statement_arguments::StatementArguments,
     unnest::unnest_of,
 };
 use andromeda_postgresql_temporal_store::{error::TemporalStoreError, temporal_entry_record::TemporalIntentRecord};
@@ -60,7 +61,7 @@ struct Raised;
 /// every such row's lock already, so the update waits on nobody. An Entity
 /// whose deletion removed its identity row has none to raise.
 pub(super) fn enqueue_statement(
-    external: &mut ExternalArguments<'_>,
+    external: &mut StatementArguments<'_>,
     write_id: Uuid,
     recorded_at: DateTime<Utc>,
     intents: Vec<TemporalIntentRecord>,
@@ -74,7 +75,7 @@ pub(super) fn enqueue_statement(
         )
         .and_where(is_any_of(Expr::col((Entities::Table, Entities::Id)), entity_ids))
         .to_owned();
-    let intents = external.push(intents);
+    let intents = external.external(intents).expr();
     let source = Query::select()
         .expr(Expr::val(write_id))
         .expr(Expr::val(recorded_at))
@@ -125,7 +126,7 @@ impl PostgresTemporalIntentStore {
         if intents.is_empty() {
             return Ok(());
         }
-        let mut external = ExternalArguments::default();
+        let mut external = StatementArguments::default();
         let statement = enqueue_statement(&mut external, record.write_id().as_uuid(), record.recorded_at(), intents)
             .map_err(|error| TemporalError::from(PersistenceFailure::StatementUnbuildable.record(&error)))?;
         ExternallyBound::new(statement, external)
@@ -142,7 +143,7 @@ impl PostgresTemporalIntentStore {
 #[cfg(test)]
 mod tests {
     use crate::intent_store::enqueue::enqueue_statement;
-    use andromeda_postgresql_seaquery::external_arguments::ExternalArguments;
+    use andromeda_postgresql_seaquery::statement_arguments::StatementArguments;
     use andromeda_postgresql_temporal_store::temporal_entry_record::TemporalIntentRecord;
     use chrono::Utc;
     use pretty_assertions::assert_eq;
@@ -161,7 +162,7 @@ mod tests {
     }
 
     fn enqueue_sql_of(intents: Vec<TemporalIntentRecord>) -> (String, Values) {
-        let mut external = ExternalArguments::default();
+        let mut external = StatementArguments::default();
         enqueue_statement(&mut external, Uuid::nil(), Utc::now(), intents)
             .expect("arity")
             .build(PostgresQueryBuilder)

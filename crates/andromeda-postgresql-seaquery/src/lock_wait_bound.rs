@@ -104,8 +104,8 @@ mod tests {
 
     #[test]
     fn the_stretch_puts_back_the_timeout_it_read() {
-        let (sql, values) = restore_statement("2s").rendered();
+        let (sql, values) = restore_statement("2s").rendered().into_sql_and_values();
         assert_eq!(sql, "SELECT set_config($1, $2, TRUE)");
-        assert_eq!(values.0, vec![Value::from("lock_timeout"), Value::from("2s")]);
+        assert_eq!(values, vec![Value::from("lock_timeout"), Value::from("2s")]);
     }
 }

@@ -17,8 +17,9 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::csource_change_revision::CsourceChangeRevision;
 use andromeda_postgresql_schema::csr::{Csr, RegistrationInformation};
 use andromeda_postgresql_seaquery::{
-    external_arguments::{ExternalArguments, ExternallyBound},
+    externally_bound::ExternallyBound,
     statement::Statement,
+    statement_arguments::StatementArguments,
     transaction::TransactionStart,
 };
 use andromeda_registration::{
@@ -117,7 +118,7 @@ pub(super) async fn create(store: &PostgresRegistrationStore, id: &Identifier, p
     let information = prepare_information(&mut transaction, &params.information, store.attribute_names.as_ref())
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
-    let mut external = ExternalArguments::default();
+    let mut external = StatementArguments::default();
     let columns = registration_columns(&RegistrationFields::from(params), information.pattern_forms_revision(), &mut external)?;
     ExternallyBound::new(csr_create_statement(id, columns)?, external)
         .into_query()
@@ -151,7 +152,7 @@ pub(super) async fn update(
     let information = prepare_information(&mut transaction, &values.information, store.attribute_names.as_ref())
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
-    let mut external = ExternalArguments::default();
+    let mut external = StatementArguments::default();
     let columns = registration_columns(&RegistrationFields::from(values), information.pattern_forms_revision(), &mut external)?;
     let result = ExternallyBound::new(csr_update_statement(id, columns), external)
         .into_query()

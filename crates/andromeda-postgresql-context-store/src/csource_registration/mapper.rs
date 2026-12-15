@@ -371,7 +371,7 @@ mod tests {
         time_interval::TimeInterval,
     };
     use andromeda_postgresql_schema::csr::Csr;
-    use andromeda_postgresql_seaquery::external_arguments::ExternalArguments;
+    use andromeda_postgresql_seaquery::statement_arguments::StatementArguments;
     use andromeda_registration::{
         resolved_update::apply_fragment,
         store::{create_params::CreateCsrParams, update_fragment::CsrUpdateFragment},
@@ -452,7 +452,7 @@ mod tests {
     /// `management_cache_duration` columns, and each reads back as the zero
     /// duration it was written from.
     fn assert_zero_durations_round_trip(fields: &RegistrationFields<'_>) {
-        let mut external = ExternalArguments::default();
+        let mut external = StatementArguments::default();
         let columns = registration_columns(fields, None, &mut external).expect("the columns build");
         let bound = |wanted: fn(&Csr) -> bool| {
             columns.iter().find(|(column, _)| wanted(column)).and_then(|(_, value)| {

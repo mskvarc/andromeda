@@ -17,8 +17,9 @@ use andromeda_postgresql_schema::current::Entities;
 use andromeda_postgresql_seaquery::{
     branch::qualified,
     cast::cast,
-    pg_array::{nullable_array, text_array},
     pg_type::PostgresType,
+    statement_arguments::StatementArguments,
+    statement_slot::Slot,
     unnest::unnest_of,
 };
 use andromeda_postgresql_stored_values::entity_type_name_key::EntityTypeNameKey;
@@ -59,13 +60,50 @@ pub(crate) fn among(id: SimpleExpr, established: SimpleExpr) -> SimpleExpr {
     id.in_subquery(Query::select().expr(unnest_of(established)).take())
 }
 
-/// The identifiers of the Entities of `established`, as a `text[]` value.
-pub(crate) fn established_ids(established: &[EstablishedEvolution]) -> SimpleExpr {
-    let ids: Vec<&str> = established.iter().map(|evolution| evolution.id.as_str()).collect();
-    cast(text_array(&ids), PostgresType::TextArray)
+/// The slots the established evolutions are supplied in: their Entities'
+/// identifiers, the type keys each held before its write, and whether the
+/// application owes the memberships of the types each gained.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct EstablishedSlots {
+    /// The identifiers, as a `text[]`.
+    ids: Slot,
+    /// The held type keys, as array literals in a `text[]`.
+    held: Slot,
+    /// Whether the memberships are owed, as a `boolean[]`.
+    owed: Slot,
 }
 
-/// The evolutions of `established` under the columns of `evolved`: the key
+impl EstablishedSlots {
+    /// Supply the three arrays of `established` to a run.
+    pub(crate) fn supplied<'a>(arguments: &mut StatementArguments<'a>, established: &'a [EstablishedEvolution]) -> EstablishedSlots {
+        EstablishedSlots {
+            ids: arguments.value(established.iter().map(|evolution| evolution.id.as_str()).collect::<Vec<_>>()),
+            held: arguments.value(
+                established
+                    .iter()
+                    .map(|evolution| evolution.held_type_keys.as_deref().map(held_literal))
+                    .collect::<Vec<_>>(),
+            ),
+            owed: arguments.value(
+                established
+                    .iter()
+                    .map(|evolution| match evolution.memberships {
+                        EstablishedMemberships::Landed => false,
+                        EstablishedMemberships::Owed => true,
+                    })
+                    .collect::<Vec<bool>>(),
+            ),
+        }
+    }
+}
+
+/// The identifiers of the Entities of the established evolutions `slots`
+/// names, as a `text[]` value.
+pub(crate) fn established_ids(slots: EstablishedSlots) -> SimpleExpr {
+    cast(slots.ids.expr(), PostgresType::TextArray)
+}
+
+/// The established evolutions `slots` names under the columns of `evolved`: the key
 /// and identifier of the identity row, whether the write brought the
 /// evolution into being, the types the row holds and the types it held
 /// before, and whether the application owes the memberships of the types it
@@ -82,20 +120,12 @@ pub(crate) fn established_ids(established: &[EstablishedEvolution]) -> SimpleExp
 /// The three arrays are of one length, so their unnests in one projection
 /// advance together, one row per evolution. Each finds its identity row
 /// through the unique identifier index.
-pub(crate) fn established_rows(established: &[EstablishedEvolution], schema: Option<&DynIden>) -> SelectStatement {
-    let held = nullable_array(established.iter().map(|evolution| evolution.held_type_keys.as_deref().map(held_literal)));
-    let owed = established
-        .iter()
-        .map(|evolution| match evolution.memberships {
-            EstablishedMemberships::Landed => false,
-            EstablishedMemberships::Owed => true,
-        })
-        .collect::<Vec<bool>>();
+pub(crate) fn established_rows(slots: EstablishedSlots, schema: Option<&DynIden>) -> SelectStatement {
     let mut bound = Query::select();
     bound
-        .expr_as(unnest_of(established_ids(established)), Entities::Id)
-        .expr_as(unnest_of(cast(held, PostgresType::TextArray)), HeldTypeKeys)
-        .expr_as(unnest_of(cast(Expr::val(owed), PostgresType::BooleanArray)), OwesMemberships);
+        .expr_as(unnest_of(established_ids(slots)), Entities::Id)
+        .expr_as(unnest_of(cast(slots.held.expr(), PostgresType::TextArray)), HeldTypeKeys)
+        .expr_as(unnest_of(cast(slots.owed.expr(), PostgresType::BooleanArray)), OwesMemberships);
     let held_keys = || Expr::col((EstablishedBinding, HeldTypeKeys));
     let mut rows = Query::select();
     rows.column((EstablishedRow, Entities::EntityKey))

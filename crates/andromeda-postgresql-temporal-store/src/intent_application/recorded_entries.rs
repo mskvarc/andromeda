@@ -19,7 +19,8 @@
 use crate::intent_application::{
     deletion_judgement::{created_by_application, ended_before_evolution},
     evolution_upsert::{Created, Evolved},
-    intent_source::{E, I, StagedSource, attribute_entry, entry, intent, latest_entry_instant, source_entries, write_ordinal},
+    intent_source::{E, I, attribute_entry, entry, intent, latest_entry_instant, write_ordinal},
+    staged_source::{StagedSource, source_entries},
 };
 use andromeda_postgresql_schema::{
     current::Entities,
@@ -57,7 +58,7 @@ pub(crate) struct FoundStream;
 /// evolution under `te`. An identity row holding a current state alone has
 /// none: its Entity records no history until an intent stating types brings
 /// the Evolution into being.
-pub(crate) fn entries_with_evolution(source: &StagedSource<'_>, schema: Option<&DynIden>, kinds: SimpleExpr) -> SelectStatement {
+pub(crate) fn entries_with_evolution(source: &StagedSource, schema: Option<&DynIden>, kinds: SimpleExpr) -> SelectStatement {
     let mut select = Query::select();
     source_entries(&mut select, source);
     select
@@ -69,7 +70,7 @@ pub(crate) fn entries_with_evolution(source: &StagedSource<'_>, schema: Option<&
 }
 
 /// The attribute entries the application records, the evolution under `te`.
-pub(crate) fn recorded_attribute_entries(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
+pub(crate) fn recorded_attribute_entries(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
     let mut select = entries_with_evolution(source, schema, attribute_entry());
     select.and_where(ended_before_evolution(created_by_application(source)).not());
     select
@@ -124,7 +125,7 @@ fn project_history_row(select: &mut SelectStatement) {
 /// the key of its Entity and the key of the stream it extends, for a source
 /// whose streams the caller wrote: an entry whose grain has no stream records
 /// nothing.
-pub(crate) fn recorded_rows(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
+pub(crate) fn recorded_rows(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
     let mut select = recorded_attribute_entries(source, schema);
     project_history_row(&mut select);
     select
@@ -161,7 +162,7 @@ fn project_recorded_row(select: &mut SelectStatement, entity_key: SimpleExpr, cr
 /// Every intent of such an Entity is read, the ones stating no type among
 /// them, and the end of an instance of an evolution the statement created is
 /// judged by the evolution's own row ([`ended_before_evolution`]).
-pub(crate) fn evolved_rows(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
+pub(crate) fn evolved_rows(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
     let created = || Expr::col((Evolved, Created));
     let mut select = Query::select();
     project_recorded_row(&mut select, Expr::col((Evolved, Entities::EntityKey)), created());
@@ -187,7 +188,7 @@ pub(crate) fn evolved_rows(source: &StagedSource<'_>, schema: Option<&DynIden>) 
 ///
 /// The intents stating no type are read beside the others, so one statement
 /// inserts the stream of every grain any of them extends.
-pub(crate) fn held_rows(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
+pub(crate) fn held_rows(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
     let mut select = recorded_attribute_entries(source, schema);
     project_recorded_row(&mut select, Expr::col((Te, Entities::EntityKey)), created_by_application(source));
     select.join_lateral(

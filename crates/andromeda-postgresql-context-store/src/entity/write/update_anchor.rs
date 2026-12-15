@@ -25,7 +25,10 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::{Entities, EntitySearch};
-use andromeda_postgresql_seaquery::returning_image::{New, Old};
+use andromeda_postgresql_seaquery::{
+    returning_image::{New, Old},
+    statement_slot::Slot,
+};
 use andromeda_postgresql_stored_form::{entity_sides::holds_current_state, evolution_merge::ProposedEvolution};
 use andromeda_postgresql_stored_values::entity_type_name_key::EntityTypeNameKey;
 use chrono::{DateTime, Utc};
@@ -93,8 +96,8 @@ pub(super) type UpdatedRow = (String, DateTime<Utc>, Option<DateTime<Utc>>, bool
 /// keeps its write count, which is how the returned images tell it apart.
 /// The evolution columns it writes are in no index, so the update stays a
 /// heap-only tuple.
-pub(super) fn update_anchor(target: &ContextTarget, accepted_at: DateTime<Utc>) -> UpdateStatement {
-    let refused = predates(latest_instant(Entities::Table), accepted_at);
+pub(super) fn update_anchor(target: &ContextTarget, accepted_at: Slot) -> UpdateStatement {
+    let refused = predates(latest_instant(Entities::Table), accepted_at.expr());
     let kept = |column: Entities| Expr::col((Entities::Table, column));
     let unchanged_count = Expr::col((New, Entities::WriteCount)).equals((Old, Entities::WriteCount));
     let mut anchor = Query::update();
@@ -104,10 +107,7 @@ pub(super) fn update_anchor(target: &ContextTarget, accepted_at: DateTime<Utc>) 
             Entities::WriteCount,
             unless_refused(&refused, kept(Entities::WriteCount), next_write_count(Entities::Table)),
         )
-        .value(
-            Entities::ModifiedAt,
-            unless_refused(&refused, kept(Entities::ModifiedAt), Expr::val(accepted_at)),
-        )
+        .value(Entities::ModifiedAt, unless_refused(&refused, kept(Entities::ModifiedAt), accepted_at.expr()))
         .value(
             Entities::ExpiresAt,
             unless_refused(&refused, kept(Entities::ExpiresAt), projected(Entities::ExpiresAt)),
@@ -118,8 +118,8 @@ pub(super) fn update_anchor(target: &ContextTarget, accepted_at: DateTime<Utc>) 
         );
     let establishing = projected(StagedColumn::EstablishesEvolution).and(refused.not());
     let proposed = ProposedEvolution {
-        created_at: Expr::val(accepted_at),
-        modified_at: Expr::val(accepted_at),
+        created_at: accepted_at.expr(),
+        modified_at: accepted_at.expr(),
         type_keys: projected(EntitySearch::EntityTypeNameKeys),
     };
     for (column, merged) in proposed.merged_into(Entities::Table) {
@@ -208,7 +208,7 @@ mod tests {
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, externally_bound::ExternallyBound, statement_arguments::StatementArguments};
     use andromeda_postgresql_stored_values::entity_type_name_key::EntityTypeNameKey;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
@@ -240,10 +240,11 @@ mod tests {
     /// keeps the evolution it holds.
     #[test]
     fn the_anchor_counts_stamps_refuses_and_merges_the_evolution() {
-        let accepted_at = at("2026-01-01T00:00:00Z");
+        let mut arguments = StatementArguments::default();
+        let accepted_at = arguments.value(at("2026-01-01T00:00:00Z"));
         assert_statement_snapshot!(
             "update-anchor-the-anchor-counts-stamps-refuses-and-merges-the-evolution",
-            update_anchor(&ContextTarget::Live, accepted_at)
+            ExternallyBound::new(update_anchor(&ContextTarget::Live, accepted_at), arguments)
         );
     }
 

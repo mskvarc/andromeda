@@ -17,7 +17,9 @@ use andromeda_postgresql_schema::queue::TemporalAppendIntents;
 use andromeda_postgresql_seaquery::{
     literal::int_literal,
     pg_array::{is_any_of, is_none_of},
-    statement::Statement,
+    statement_arguments::StatementArguments,
+    statement_shapes::{ShapedStatement, StatementShapes},
+    supplied_membership::{SuppliedMembership, is_member_of},
 };
 use andromeda_temporal::error::TemporalError;
 use sea_query::{Cond, Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, SimpleExpr};
@@ -98,15 +100,23 @@ pub(super) fn behind_earlier_statement(intent_keys: &[i64]) -> SelectStatement {
 }
 
 /// The Entities among `entity_ids` with at least one intent queued.
-pub(super) fn queued_entities_statement(entity_ids: &[&Identifier]) -> SelectStatement {
+pub(super) fn queued_entities_statement<'a>(entity_ids: &[&'a Identifier]) -> ShapedStatement<'a> {
+    let mut arguments = StatementArguments::default();
+    let ids = arguments.membership(entity_ids.iter().map(|id| id.as_str()).collect::<Vec<_>>());
+    QUEUED_ENTITIES.shaped(&ids, arguments, queued_entities)
+}
+
+/// The text of the queued-Entities read, by how many Entities it names.
+static QUEUED_ENTITIES: StatementShapes<SuppliedMembership> = StatementShapes::new();
+
+/// The Entities among the identifiers `ids` supplies with at least one intent
+/// queued.
+fn queued_entities(ids: &SuppliedMembership) -> SelectStatement {
     Query::select()
         .distinct()
         .column(TemporalAppendIntents::EntityId)
         .from(TemporalAppendIntents::Table)
-        .and_where(is_any_of(
-            Expr::col(TemporalAppendIntents::EntityId),
-            entity_ids.iter().map(|id| id.as_str().to_owned()),
-        ))
+        .and_where(is_member_of(Expr::col(TemporalAppendIntents::EntityId), *ids))
         .to_owned()
 }
 
@@ -123,7 +133,7 @@ impl PostgresTemporalIntentStore {
             return Ok(HashSet::new());
         }
         let queued: Vec<String> = queued_entities_statement(entity_ids)
-            .to_query_scalar()
+            .into_query_scalar()
             .fetch_all(connection)
             .await
             .map_err(|error| persistence(&error))?;
@@ -165,7 +175,7 @@ mod tests {
     fn the_queued_entities_probe_reads_each_entity_once() {
         let first = vehicle(1);
         let second = vehicle(2);
-        let sql = queued_entities_statement(&[&first, &second]).to_string(PostgresQueryBuilder);
+        let sql = queued_entities_statement(&[&first, &second]).inline_text();
         assert!(sql.starts_with(r#"SELECT DISTINCT "entity_id" FROM "temporal_append_intents""#), "{sql}");
         assert!(
             sql.contains(r#""entity_id" = ANY(ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2'])"#),

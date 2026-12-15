@@ -12,9 +12,10 @@
 
 use crate::{
     identifier::quoted_iden,
+    rendered_text::RenderedText,
     statement::{Statement, rendering::Rendered},
 };
-use sea_query::{DynIden, IntoIden, Values};
+use sea_query::{DynIden, IntoIden};
 
 /// The `USING` list of the `DELETE` whose target the statement renders under
 /// one alias.
@@ -64,10 +65,10 @@ impl<S> DeleteUsing<S> {
 }
 
 impl<S: Rendered> Rendered for DeleteUsing<S> {
-    fn rendered(&self) -> (String, Values) {
-        let (sql, values) = self.statement.rendered();
-        let sql = self.lists.iter().fold(sql, |sql, list| list.apply(&sql));
-        (sql, values)
+    fn rendered(&self) -> RenderedText {
+        self.statement
+            .rendered()
+            .rewritten(|sql| self.lists.iter().fold(sql, |sql, list| list.apply(&sql)))
     }
 }
 
@@ -104,7 +105,7 @@ mod tests {
 
     #[test]
     fn the_delete_joins_its_using_relations_after_the_target_alias() {
-        let (sql, values) = deletion().rendered();
+        let (sql, values) = deletion().rendered().into_sql_and_values();
         assert_eq!(
             sql,
             concat!(
@@ -113,7 +114,7 @@ mod tests {
                 r#"SELECT $3"#
             )
         );
-        assert_eq!(values.0.len(), 3, "{sql}");
+        assert_eq!(values.len(), 3, "{sql}");
     }
 
     /// Several relations are listed in the order given, and a statement with
@@ -128,9 +129,10 @@ mod tests {
         };
         let (listed, _) = DeleteUsing::new(delete())
             .using(Alias::new("doomed"), [Alias::new("a").into_iden(), Alias::new("b").into_iden()])
-            .rendered();
+            .rendered()
+            .into_sql_and_values();
         assert_eq!(listed, r#"DELETE FROM "t" AS "doomed" USING "a", "b" WHERE "doomed"."k" = "a"."k""#);
-        let (plain, _) = DeleteUsing::new(delete()).rendered();
+        let (plain, _) = DeleteUsing::new(delete()).rendered().into_sql_and_values();
         assert_eq!(plain, r#"DELETE FROM "t" AS "doomed" WHERE "doomed"."k" = "a"."k""#);
     }
 }

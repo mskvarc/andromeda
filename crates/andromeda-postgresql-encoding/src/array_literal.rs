@@ -49,6 +49,13 @@ impl IntegerArrayLiteral {
         &self.text
     }
 
+    /// The literal text, taken by value, for a statement that binds it without
+    /// a copy.
+    #[must_use]
+    pub fn into_text(self) -> String {
+        self.text
+    }
+
     /// Whether the literal holds no element.
     #[must_use]
     pub const fn is_empty(&self) -> bool {

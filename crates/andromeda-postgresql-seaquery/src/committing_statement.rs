@@ -54,9 +54,9 @@ impl CommittingStatement {
     ///
     /// Returns [`BoundCommittingStatement`] when `statement` binds a value.
     pub fn new(statement: &impl Statement) -> Result<CommittingStatement, BoundCommittingStatement> {
-        let (text, values) = statement.rendered();
-        match values.0.len() {
-            0 => Ok(CommittingStatement { text }),
+        let text = statement.rendered();
+        match text.bindings.len() {
+            0 => Ok(CommittingStatement { text: text.sql }),
             bound => Err(BoundCommittingStatement { bound }),
         }
     }

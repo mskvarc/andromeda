@@ -11,15 +11,16 @@
 use crate::current_attribute::{
     placement::StagedOrdinal,
     row_edit::{EditReach, InstanceGrain, RowEdit},
-    staged_removals::{RemovalArrays, StagedRemovals},
+    staged_removals::{RemovalArrays, RemovalSlots, StagedRemovals},
     staging::PlacementColumn,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_attribute_instance::{flatten::FlattenError, name_keys::NameKeys};
 use andromeda_postgresql_schema::current::{CurrentAttributes, Entities};
 use andromeda_postgresql_seaquery::{
-    pg_array::{nullable_array, text_array},
     pg_type::PostgresType,
+    statement_arguments::StatementArguments,
+    statement_slot::Slot,
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
 use andromeda_postgresql_stored_values::dataset_key::DatasetKey;
@@ -49,6 +50,30 @@ fn staged_columns() -> [UnnestColumn; 5] {
         UnnestColumn::new(CurrentAttributes::Ordinal, PostgresType::IntegerArray),
         UnnestColumn::new(PlacementColumn::Shift, PostgresType::IntegerArray),
     ]
+}
+
+/// The slots an update's grains are supplied in.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct GrainSlots {
+    /// One slot of the moved grains per grain staging column, in
+    /// [`staged_columns`] order.
+    moved: [Slot; 5],
+    /// The removed grains.
+    removed: RemovalSlots,
+    /// The identifiers of the Entities whose rows are overwritten.
+    overwritten: Slot,
+}
+
+impl GrainSlots {
+    /// The arrays the slots stand for, as the expressions standing for them
+    /// in the statement.
+    pub(crate) fn arrays(&self) -> GrainArrays {
+        GrainArrays {
+            moved: self.moved.map(Slot::expr),
+            removed: self.removed.arrays(),
+            overwritten: self.overwritten.expr(),
+        }
+    }
 }
 
 /// The arrays an update's grains stage, as the expressions standing for them
@@ -147,19 +172,19 @@ impl<'a> StagedGrains<'a> {
         self.entity_ids.is_empty() && self.removed.is_empty()
     }
 
-    /// The grain columns, the removal key sets and the overwritten Entities
-    /// as the expressions standing for them in the statement.
-    pub(crate) fn into_arrays(self) -> GrainArrays {
-        GrainArrays {
+    /// Supply the grain columns, the removal key sets and the overwritten
+    /// Entities to a run, returning their slots.
+    pub(crate) fn into_slots(self, arguments: &mut StatementArguments<'a>) -> GrainSlots {
+        GrainSlots {
             moved: [
-                text_array(&self.entity_ids),
-                Expr::val(self.attribute_name_keys),
-                text_array(&self.dataset_keys),
-                nullable_array(self.ordinals),
-                nullable_array(self.shifts),
+                arguments.value(self.entity_ids),
+                arguments.value(self.attribute_name_keys),
+                arguments.value(self.dataset_keys),
+                arguments.value(self.ordinals),
+                arguments.value(self.shifts),
             ],
-            removed: self.removed.into_arrays(),
-            overwritten: text_array(&self.overwritten),
+            removed: self.removed.into_slots(arguments),
+            overwritten: arguments.value(self.overwritten),
         }
     }
 }
@@ -173,9 +198,15 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_postgresql_attribute_instance::name_keys::NameKeys;
-    use andromeda_postgresql_seaquery::{assert_statement_snapshot, unnest::UnnestAliased};
+    use andromeda_postgresql_seaquery::{
+        assert_statement_snapshot,
+        externally_bound::ExternallyBound,
+        statement_arguments::StatementArguments,
+        statement_snapshot::SnapshotStatement,
+        unnest::UnnestAliased,
+    };
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
-    use sea_query::{PostgresQueryBuilder, Query, WithClause};
+    use sea_query::{Query, WithClause};
 
     fn name(raw: &str) -> AttributeName {
         raw.parse().expect("a valid attribute name")
@@ -272,12 +303,13 @@ mod tests {
 
     #[test]
     fn the_grain_staging_names_one_column_per_array() {
-        let GrainArrays { moved, .. } = StagedGrains::default().into_arrays();
+        let mut arguments = StatementArguments::default();
+        let GrainArrays { moved, .. } = StagedGrains::default().into_slots(&mut arguments).arrays();
         let mut with_clause = WithClause::new();
         with_clause.cte(grains_cte(moved));
         assert_statement_snapshot!(
             "staged-grains-the-grain-staging-names-one-column-per-array",
-            with_grains_alias(UnnestAliased::new(with_clause.query(Query::select().take())))
+            ExternallyBound::new(with_grains_alias(UnnestAliased::new(with_clause.query(Query::select().take()))), arguments)
         );
     }
 
@@ -293,8 +325,10 @@ mod tests {
         let id = entity();
         let mut grains = StagedGrains::default();
         grains.push(&id, &edit, &NameKeys::default()).expect("no grain to resolve");
-        let (sql, values) = Query::select().expr(grains.into_arrays().overwritten).build(PostgresQueryBuilder);
+        let mut arguments = StatementArguments::default();
+        let overwritten = grains.into_slots(&mut arguments).arrays().overwritten;
+        let (sql, values) = ExternallyBound::new(Query::select().expr(overwritten).take(), arguments).snapshot_parts();
         pretty_assertions::assert_eq!(sql, "SELECT $1");
-        pretty_assertions::assert_eq!(values.0.len(), 1);
+        pretty_assertions::assert_eq!(values, vec![Some(sea_query::Value::from(vec!["urn:ngsi-ld:Building:1".to_owned()]))]);
     }
 }

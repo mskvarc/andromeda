@@ -123,10 +123,11 @@ impl GatheredEntities {
         Ok(gathered)
     }
 
-    /// The heads and rows `statement` read, which left-joins each Entity's
-    /// rows to its head, each row's own system times read as the statement
-    /// selected them: an Entity's head is read from the first result row
-    /// that names it, and an Entity without rows contributes its head alone.
+    /// The heads and rows a statement left-joining each Entity's rows to its
+    /// head read, each row's own system times read as `instance_times` says
+    /// the statement selected them: an Entity's head is read from the first
+    /// result row that names it, and an Entity without rows contributes its
+    /// head alone.
     /// The rows are read through `heads` and `attribute_rows`, which a read
     /// of one result in parts lends to every part.
     ///
@@ -137,11 +138,10 @@ impl GatheredEntities {
     /// read back.
     pub fn of_joined(
         rows: &[PgRow],
-        statement: &RowStatement,
+        instance_times: InstanceSystemTimes,
         heads: &mut ContractReader<EntityHead>,
         attribute_rows: &mut ContractReader<RowColumn>,
     ) -> Result<GatheredEntities, ContextStoreError> {
-        let instance_times = statement.instance_times();
         let mut gathered = GatheredEntities::default();
         for row in rows {
             let head = heads.cells(row).map_err(StoreInvariant::from)?;

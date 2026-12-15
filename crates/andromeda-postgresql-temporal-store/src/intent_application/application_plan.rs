@@ -16,12 +16,8 @@
 use crate::intent_application::{
     Step,
     StepRole,
-    StepStatement,
-    catalog_statements::{evolutions_and_memberships_statement, untyped_observations_statement},
-    fused_statement::fused_statement,
-    history_statements::{claims_statement, released_claims_statement, replaced_instances_statement, scope_history_statement},
     intent_source::{EntryReads, IntentSource},
-    recording_statement::recording_statement,
+    step_statement::StepStatement,
 };
 use andromeda_postgresql_stored_values::temporal_intent_reach::TemporalIntentReach;
 
@@ -60,7 +56,7 @@ impl ApplicationPlan {
                 StepRole::Evolve,
                 Some(TemporalIntentReach::TypedIntent),
                 EntryReads::Everything,
-                |source, schema| fused_statement(source, schema).map(StepStatement::from),
+                StepStatement::Fused,
             )],
             ApplicationPlan::Sequenced => sequenced_steps(),
         }
@@ -84,34 +80,38 @@ fn sequenced_steps() -> Vec<Step> {
             StepRole::Evolve,
             Some(TemporalIntentReach::TypedIntent),
             EntryReads::IdentitiesAndInstants,
-            |source, schema| evolutions_and_memberships_statement(source, schema).map(StepStatement::from),
+            StepStatement::EvolutionsAndMemberships,
         ),
         Step::of(
             StepRole::RefuseUntyped,
             Some(TemporalIntentReach::UntypedObservation),
             identities,
-            |source, schema| Ok(untyped_observations_statement(source, schema).into()),
+            StepStatement::UntypedObservations,
         ),
-        Step::of(StepRole::Replace, Some(TemporalIntentReach::VerbatimInstance), identities, |source, schema| {
-            Ok(replaced_instances_statement(source, schema).into())
-        }),
-        Step::of(StepRole::Write, Some(TemporalIntentReach::VerbatimInstance), identities, |source, schema| {
-            Ok(released_claims_statement(source, schema).into())
-        }),
-        Step::of(StepRole::Claim, Some(TemporalIntentReach::VerbatimInstance), identities, |source, schema| {
-            claims_statement(source, schema).map(StepStatement::from)
-        }),
+        Step::of(
+            StepRole::Replace,
+            Some(TemporalIntentReach::VerbatimInstance),
+            identities,
+            StepStatement::ReplacedInstances,
+        ),
+        Step::of(
+            StepRole::Write,
+            Some(TemporalIntentReach::VerbatimInstance),
+            identities,
+            StepStatement::ReleasedClaims,
+        ),
+        Step::of(StepRole::Claim, Some(TemporalIntentReach::VerbatimInstance), identities, StepStatement::Claims),
         Step::of(
             StepRole::Write,
             Some(TemporalIntentReach::AttributeEntry),
             EntryReads::Everything,
-            |source, schema| recording_statement(source, schema).map(StepStatement::from),
+            StepStatement::Recording,
         ),
         Step::of(
             StepRole::Write,
             Some(TemporalIntentReach::ScopeEntry),
             EntryReads::Everything,
-            |source, schema| scope_history_statement(source, schema).map(StepStatement::from),
+            StepStatement::ScopeHistory,
         )
         .unless(TemporalIntentReach::AttributeEntry),
     ]

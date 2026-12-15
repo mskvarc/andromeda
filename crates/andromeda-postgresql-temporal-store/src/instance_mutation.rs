@@ -34,8 +34,9 @@ use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_encoding::ewkb::EwkbError;
 use andromeda_postgresql_pool::idle_checkout::{begin_idle, read_idle};
 use andromeda_postgresql_seaquery::{
-    external_arguments::{ExternalArguments, ExternallyBound},
+    externally_bound::ExternallyBound,
     statement::Statement,
+    statement_arguments::StatementArguments,
     transaction::TransactionStart,
 };
 use andromeda_postgresql_stored_values::{
@@ -147,9 +148,9 @@ impl TemporalRepository {
         let schema = schema_iden(target);
         let stream_keys = attribute_stream_keys(&mut tx, target, entity_id, attribute).await?;
         lock_stream_evolutions(&mut tx, schema.as_ref(), &stream_keys).await?;
-        let mut external = ExternalArguments::default();
-        let sub_attributes = external.push((!elements.is_empty()).then_some(elements));
-        let number = external.push(columns.value_number.as_ref());
+        let mut external = StatementArguments::default();
+        let sub_attributes = external.external((!elements.is_empty()).then_some(elements)).expr();
+        let number = external.external(columns.value_number.as_ref()).expr();
         let replacement = InstanceReplacement {
             value: &columns,
             observed_at: state.observed_at,

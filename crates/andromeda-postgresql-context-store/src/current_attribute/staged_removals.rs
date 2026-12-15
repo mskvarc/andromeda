@@ -20,8 +20,9 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Ident
 use andromeda_postgresql_attribute_instance::{flatten::FlattenError, name_keys::NameKeys};
 use andromeda_postgresql_schema::current::{CurrentAttributes, Entities};
 use andromeda_postgresql_seaquery::{
-    pg_array::text_array,
     pg_type::PostgresType,
+    statement_arguments::StatementArguments,
+    statement_slot::Slot,
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
 use andromeda_postgresql_stored_values::dataset_key::DatasetKey;
@@ -53,6 +54,26 @@ fn staged_columns() -> [UnnestColumn; 4] {
         UnnestColumn::new(KeyBound::FirstKey, PostgresType::IntegerArray),
         UnnestColumn::new(KeyBound::LastKey, PostgresType::IntegerArray),
     ]
+}
+
+/// The slots an update's removals are supplied in.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct RemovalSlots {
+    /// One slot per group staging column, in [`staged_columns`] order.
+    groups: [Slot; 4],
+    /// The dataset keys of every group.
+    keys: Slot,
+}
+
+impl RemovalSlots {
+    /// The arrays the slots stand for, as the expressions standing for them
+    /// in the statement.
+    pub(crate) fn arrays(&self) -> RemovalArrays {
+        RemovalArrays {
+            groups: self.groups.map(Slot::expr),
+            keys: self.keys.expr(),
+        }
+    }
 }
 
 /// The arrays an update's removals stage, as the expressions standing for
@@ -158,17 +179,17 @@ impl<'a> StagedRemovals<'a> {
         self.dataset_keys.is_empty()
     }
 
-    /// The group columns and the key array as the expressions standing for
-    /// them in the statement.
-    pub(crate) fn into_arrays(self) -> RemovalArrays {
-        RemovalArrays {
+    /// Supply the group columns and the key array to a run, returning their
+    /// slots.
+    pub(crate) fn into_slots(self, arguments: &mut StatementArguments<'a>) -> RemovalSlots {
+        RemovalSlots {
             groups: [
-                text_array(&self.entity_ids),
-                Expr::val(self.attribute_name_keys),
-                Expr::val(self.first_keys),
-                Expr::val(self.last_keys),
+                arguments.value(self.entity_ids),
+                arguments.value(self.attribute_name_keys),
+                arguments.value(self.first_keys),
+                arguments.value(self.last_keys),
             ],
-            keys: text_array(&self.dataset_keys),
+            keys: arguments.value(self.dataset_keys),
         }
     }
 }
@@ -190,7 +211,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_postgresql_attribute_instance::name_keys::NameKeys;
-    use andromeda_postgresql_seaquery::unnest::UnnestAliased;
+    use andromeda_postgresql_seaquery::{statement_arguments::StatementArguments, unnest::UnnestAliased};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use sea_query::{Alias, IntoIden};
 
@@ -294,7 +315,7 @@ mod tests {
 
     #[test]
     fn the_group_staging_names_one_column_per_array() {
-        let RemovalArrays { groups, .. } = StagedRemovals::default().into_arrays();
+        let RemovalArrays { groups, .. } = StagedRemovals::default().into_slots(&mut StatementArguments::default()).arrays();
         let select = removal_groups(&Alias::new("ents").into_iden(), groups);
         let sql = text_of(&with_removals_alias(UnnestAliased::new(select)));
         assert!(
