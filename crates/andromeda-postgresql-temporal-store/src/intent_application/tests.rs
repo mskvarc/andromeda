@@ -4,7 +4,7 @@ use crate::{
         StepRole,
         StepStatement,
         application_plan::ApplicationPlan,
-        catalog_statements::evolutions_and_streams_statement,
+        catalog_statements::evolutions_and_memberships_statement,
         established_evolution::{EstablishedEvolution, EstablishedMemberships},
         fused_statement::fused_statement,
         intent_source::{EntryReads, IntentSource, StagedSource, reach_statement},
@@ -130,24 +130,16 @@ fn commit_steps() -> Vec<(StepRole, String)> {
 }
 
 /// The statement among `steps` that writes into `table`: one inserting into
-/// it, a stream insert counting its streams into the census from the common
-/// table it runs in, or a `WITH` query inserting into it.
+/// it, or a `WITH` query inserting into it.
 fn writing_in(steps: Vec<(StepRole, String)>, table: &str) -> String {
     let prefix = format!(r#"INSERT INTO "{table}""#);
-    let counted = format!("{COUNTED_STREAMS}{prefix}");
     let inserting = format!(") {prefix}");
     steps
         .into_iter()
         .map(|(_, sql)| sql)
-        .find(|sql| sql.starts_with(&prefix) || sql.starts_with(&counted) || sql.contains(&inserting))
+        .find(|sql| sql.starts_with(&prefix) || sql.contains(&inserting))
         .unwrap_or_else(|| panic!("no statement writes {table}"))
 }
-
-/// The head of a statement whose stream change the census counts.
-const COUNTED_STREAMS: &str = r#"WITH "changed_streams" AS ("#;
-
-/// The head of the stream insert of the intents stating no type.
-const UNTYPED_STREAMS: &str = r#"WITH "changed_streams" AS (INSERT INTO "temporal_attribute_streams""#;
 
 /// The statement of the drain that writes into `table`.
 fn writing(table: &str) -> String {
@@ -175,8 +167,8 @@ fn step_text(source: &IntentSource<'_>, schema: Option<&DynIden>, build: StepBui
     laid_out(query.sql().as_str())
 }
 
-/// The statement of the drain that writes the Temporal Evolutions and the
-/// streams of the Entities intents state types for.
+/// The statement of the drain that writes the Temporal Evolutions of the
+/// Entities intents state types for.
 fn evolving() -> String {
     rendered_steps()
         .into_iter()
@@ -461,7 +453,7 @@ fn an_assertion_is_judged_without_reading_the_queue_in_any_source() {
 /// recorded nowhere: the drain's join decides it.
 #[test]
 fn a_native_deletion_of_an_entity_without_evolution_records_nothing() {
-    for table in ["attribute_history", "scope_history", "temporal_attribute_streams"] {
+    for table in ["attribute_history", "scope_history"] {
         let sql = writing_in(commit_steps(), table);
         assert!(sql.contains(r#""entities" AS "te""#), "{sql}");
         assert!(sql.contains(r#""te"."id" = "i"."entity_id""#), "{sql}");
@@ -588,13 +580,83 @@ fn each_statement_reads_no_entry_field_beyond_what_it_is_bound() {
         intents: &[],
         established: &[],
     };
+    let instants = identity
+        .iter()
+        .copied()
+        .chain(["observed_at", "created_at", "modified_at", "deleted_at"])
+        .collect::<BTreeSet<_>>();
     for (_, reads, sql) in steps_with_reads(&source, None) {
         let read = entry_fields_read(&sql);
         match reads {
             EntryReads::Identities => assert!(read.is_subset(&identity), "{read:?} in {sql}"),
+            EntryReads::IdentitiesAndInstants => assert!(read.is_subset(&instants), "{read:?} in {sql}"),
             EntryReads::Everything => assert!(!read.is_empty(), "{sql}"),
         }
     }
+}
+
+/// The server decodes every value a statement is sent, so of the statements
+/// a write with a client-supplied `instanceId` and a Scope entry runs, the
+/// recording alone is sent the entries' values: it inserts the streams their
+/// grains lack and records the Scope rows beside the history.
+#[test]
+fn only_the_recording_is_sent_the_values_of_the_entries() {
+    let claimed = record_of(&intent(vec![
+        observation(
+            TemporalValue::Number {
+                number: JsonNumber::from(42),
+                datatype: None,
+            },
+            InstanceIdentity::Verbatim("urn:x".parse().expect("an instance identifier")),
+            None,
+        ),
+        TemporalAppendEntry::Scope {
+            observation: ScopeObservation::Path("/Madrid".parse::<ScopePath>().expect("a scope path")),
+            kind: ScopeEntryKind::Event,
+            observed_at: None,
+        },
+    ]));
+    let intents = [claimed];
+    let source = IntentSource::Bound {
+        record: &COMMIT_RECORD,
+        intents: &intents,
+        established: &[],
+    };
+    let plan = ApplicationPlan::of(&source);
+    assert_eq!(plan, ApplicationPlan::Sequenced);
+    let sent_values: Vec<StepRole> = plan
+        .steps()
+        .into_iter()
+        .filter(|step| step.runs_for(&source) && step.reads == EntryReads::Everything)
+        .map(|step| step.role)
+        .collect();
+    assert_eq!(sent_values, [StepRole::Write]);
+    let recording = writing_in(steps_over(&source, None), "attribute_history");
+    assert!(
+        recording.contains(r#""created_streams" AS (INSERT INTO "temporal_attribute_streams""#),
+        "{recording}"
+    );
+    assert!(recording.contains(r#""recorded_scope" AS (INSERT INTO "scope_history""#), "{recording}");
+}
+
+/// An evolution statement that reads no entry, because every evolution of
+/// the commit was established by its entity writes, is sent no intent.
+#[test]
+fn an_evolution_statement_over_established_evolutions_alone_is_sent_no_intent() {
+    let intents = [vehicle_intent(1), vehicle_intent(3)];
+    let established = established();
+    let source = IntentSource::Bound {
+        record: &COMMIT_RECORD,
+        intents: &intents,
+        established: &established,
+    };
+    let staged = StagedSource::new(&source, EntryReads::IdentitiesAndInstants, &CREATED);
+    let query = evolutions_and_memberships_statement(&staged, None)
+        .map(StepStatement::from)
+        .expect("the statement builds")
+        .into_query(staged.into_external());
+    let sql = query.sql();
+    assert!(!sql.as_str().contains("temporal_intent"), "{}", sql.as_str());
 }
 
 /// The light form a bound source sends keeps what the statements reading it
@@ -639,18 +701,34 @@ fn a_bound_identity_drops_every_value() {
         "the fixture carries a value and an instant"
     );
     assert!(identity.value_number.is_none() && identity.observed_at.is_none() && identity.created_at.is_none() && identity.sub_attributes.is_none());
+    let timed = full.identities_and_instants();
+    let [timed] = timed.entries.as_slice() else {
+        panic!("one entry: {timed:?}");
+    };
+    assert_eq!(
+        (timed.observed_at, timed.created_at, timed.modified_at, timed.deleted_at),
+        (entry.observed_at, entry.created_at, entry.modified_at, entry.deleted_at)
+    );
+    assert_eq!(
+        (timed.entry_kind, timed.attribute_name_key, &timed.dataset_key),
+        (entry.entry_kind, entry.attribute_name_key, &entry.dataset_key)
+    );
+    assert!(timed.value_number.is_none() && timed.sub_attributes.is_none() && timed.value_object.is_none());
 }
 
+/// The evolutions are written before the statement recording the history
+/// that extends them, which inserts the streams the history lacks itself.
 #[test]
-fn missing_evolutions_and_streams_are_created_before_the_history() {
+fn missing_evolutions_are_created_before_the_history_and_its_streams() {
     let evolutions = position(r#"WITH "evolved""#);
-    let untyped_streams = position(UNTYPED_STREAMS);
     let history = position(RECORDING);
     let scopes = position(r#"INSERT INTO "scope_history""#);
+    assert!(evolutions < history && evolutions < scopes, "{:?}", rendered_steps());
+    assert!(!evolving().contains(r#""temporal_attribute_streams""#), "{}", evolving());
     assert!(
-        evolutions < untyped_streams && untyped_streams < history && evolutions < scopes,
-        "{:?}",
-        rendered_steps()
+        recording().contains(r#""created_streams" AS (INSERT INTO "temporal_attribute_streams""#),
+        "{}",
+        recording()
     );
     assert!(role_position(StepRole::Replace) < history, "the replaced instance goes first");
     assert!(position(r#"INSERT INTO "attribute_history_instance_claims""#) < history);
@@ -742,7 +820,7 @@ fn an_evolutions_modification_instant_never_moves_back() {
 /// receives it, laid out.
 fn evolution_text(source: &IntentSource<'_>) -> String {
     step_text(source, None, |source, schema| {
-        evolutions_and_streams_statement(source, schema).map(StepStatement::from)
+        evolutions_and_memberships_statement(source, schema).map(StepStatement::from)
     })
 }
 
@@ -886,7 +964,7 @@ fn entries_are_numbered_from_the_base_ordinal() {
 /// instance can reach an Entity that has none, and is recorded nowhere.
 #[test]
 fn a_deletion_of_an_entity_without_evolution_records_nothing() {
-    for table in ["attribute_history", "scope_history", "temporal_attribute_streams"] {
+    for table in ["attribute_history", "scope_history"] {
         let sql = writing(table);
         assert!(sql.contains(r#""entities" AS "te""#), "{sql}");
         assert!(sql.contains(r#""te"."id" = "i"."entity_id""#), "{sql}");
@@ -947,34 +1025,43 @@ fn an_observation_without_evolution_or_types_is_named_by_the_pre_check() {
     );
     let pre_check = position("SELECT");
     assert!(pre_check > position(r#"WITH "evolved""#), "the source's own evolutions count");
-    assert!(pre_check < position(UNTYPED_STREAMS), "an untyped intent's streams follow its refusal");
+    assert!(pre_check < position(RECORDING), "an untyped intent's streams follow its refusal");
 }
 
-/// An evolution the statement creates is invisible to every other writer
+/// An evolution the application creates is invisible to every other writer
 /// until the commit, so its streams are new and need no arbitration; the
-/// streams of one that existed arbitrate on the grain.
+/// streams of one that existed arbitrate on the grain. The recording reads the
+/// evolutions from their identity rows, which the statements before it wrote.
 #[test]
 fn the_streams_of_an_evolution_the_statement_creates_are_inserted_without_arbitration() {
-    let evolving = evolving();
+    let recording = recording();
     assert_named_snapshot!(
         "intent-application-the-streams-of-an-evolution-the-statement-creates-are-inserted-without-arbitration",
         format!(
             "{}\n{}\n{}",
-            cte_text(&evolving, "evolved"),
-            cte_text(&evolving, "created_streams"),
-            cte_text(&evolving, "existing_streams")
+            cte_text(&recording, "evolved"),
+            cte_text(&recording, "created_streams"),
+            cte_text(&recording, "existing_streams")
         )
     );
 }
 
-/// A stream the evolution statement inserts counts under every type of an
-/// evolution it created, and under the types an existing evolution held
-/// before: the types that one gained are counted afterwards over all its
-/// streams, so no stream it held before is read in the statement's snapshot.
+/// A stream the recording inserts counts under every type its evolution holds
+/// once the evolutions are written: the types an existing evolution gained
+/// were counted over the streams it held before, so the recording reads both
+/// lists from the identity row, and never a stream relation.
 #[test]
-fn the_streams_the_evolution_statement_inserts_count_under_the_types_held_before_the_gain() {
-    let evolving = evolving();
-    let census = common_table(&evolving, "stream_census");
+fn the_streams_the_recording_inserts_count_under_the_types_their_evolution_holds() {
+    let recording = recording();
+    let evolved = common_table(&recording, "evolved");
+    assert!(
+        evolved.contains(concat!(
+            r#"AS (SELECT "te"."entity_key", "te"."evolution_type_name_keys", "te"."evolution_type_name_keys" FROM "entities" AS "te" "#,
+            r#"WHERE "te"."entity_key" IN (SELECT "recorded"."entity_key" FROM "recorded")"#
+        )),
+        "{evolved}"
+    );
+    let census = common_table(&recording, "stream_census");
     assert!(
         census.contains(concat!(
             r#"FROM "created_streams" JOIN "evolved" ON "evolved"."entity_key" = "created_streams"."entity_key" "#,
@@ -1029,7 +1116,6 @@ fn every_statement_reading_attribute_entries_judges_the_ends_of_an_instance_by_t
     for sql in [
         writing("attribute_history"),
         writing("attribute_history_instance_claims"),
-        writing("temporal_attribute_streams"),
         in_role(StepRole::Replace),
     ] {
         assert!(sql.contains(JUDGED), "{sql}");
@@ -1075,11 +1161,12 @@ fn every_statement_reading_attribute_entries_reads_its_source_once() {
 
 /// A stream of an evolution the statement created is not given to an end of
 /// an instance coming before every intent of its Entity stating types, while
-/// one of an evolution that existed is, as the read shows it.
+/// one of an evolution that existed is, as the read shows it: the fused
+/// statement judges each by the evolution's own row.
 #[test]
 fn the_grains_of_a_created_evolution_leave_out_the_ends_of_an_instance_before_its_first_typed_intent() {
-    let evolving = evolving();
-    let grains = common_table(&evolving, "grains");
+    let fused = fused_text(false);
+    let grains = common_table(&fused, "recorded");
     assert!(
         grains.contains(concat!(
             r#"AND (NOT ("e"."entry_kind" = 2 AND "evolved"."created" AND "#,
@@ -1123,7 +1210,6 @@ fn only_the_statements_after_the_evolutions_name_the_created_keys() {
             [
                 (StepRole::Evolve, false),
                 (StepRole::RefuseUntyped, false),
-                (StepRole::Write, true),
                 (StepRole::Replace, true),
                 (StepRole::Write, true),
                 (StepRole::Claim, true),
@@ -1134,36 +1220,34 @@ fn only_the_statements_after_the_evolutions_name_the_created_keys() {
     }
 }
 
-/// The streams of the Entities intents state types for take the evolution's
-/// key from what its insert returned, never from a read of the evolutions,
-/// so an evolution another writer committed while the statement ran still
-/// gets its streams, and every intent of such an Entity is read. Each entry
-/// looks its grain's stream up in the statement's snapshot, and only the
-/// grains holding none are aggregated, one row a grain, so a write extending
-/// streams that exist seeds no value and inserts no stream.
+/// Each recorded entry looks its grain's stream up in the recording's
+/// snapshot, and only the grains holding none are aggregated, one row a
+/// grain, so a write extending streams that exist seeds no value and inserts
+/// no stream.
 #[test]
-fn the_streams_of_a_typed_entity_take_the_key_its_evolution_insert_returned() {
+fn the_grains_the_recording_lacks_a_stream_of_are_aggregated_one_row_a_grain() {
     assert_named_snapshot!(
-        "intent-application-the-streams-of-a-typed-entity-take-the-key-its-evolution-insert-returned",
-        cte_text(&evolving(), "grains")
+        "intent-application-the-grains-the-recording-lacks-a-stream-of-are-aggregated-one-row-a-grain",
+        cte_text(&recording(), "grains")
     );
 }
 
 /// A stream is inserted with the combinations and the box of the instances
-/// its entries record, so the mask and extent growth after the history finds
-/// it complete and writes the row no second time (clause 5.7.4.4).
+/// its entries record, so the mask and extent growth beside the history,
+/// which cannot see it, finds nothing to add and the row is written once
+/// (clause 5.7.4.4).
 #[test]
 fn a_stream_is_inserted_with_the_shapes_and_extent_of_its_entries() {
-    let evolving = evolving();
-    let grains = common_table(&evolving, "grains");
+    let recording = recording();
+    let grains = common_table(&recording, "grains");
     assert!(
         grains.contains(r#"COALESCE(bit_or((B'1'::bit(80) >> ((("ah"."attribute_kind" - 1) * (10))"#),
         "{grains}"
     );
     assert!(grains.contains(r#"ST_Envelope(ST_Collect(ST_Force2D("ah"."extent_geometry")))"#), "{grains}");
     assert!(
-        evolving.contains(r#"SELECT "grains"."entity_key", "grains"."attribute_name_key", "grains"."dataset_key", "grains"."shape_mask", "grains"."value_extent" FROM "grains""#),
-        "{evolving}"
+        recording.contains(r#"SELECT "grains"."entity_key", "grains"."attribute_name_key", "grains"."dataset_key", "grains"."shape_mask", "grains"."value_extent" FROM "grains""#),
+        "{recording}"
     );
 }
 
@@ -1173,34 +1257,26 @@ fn a_stream_is_inserted_with_the_shapes_and_extent_of_its_entries() {
 /// and every index led by it is extended at its right edge.
 #[test]
 fn the_streams_of_a_typed_entity_are_keyed_in_the_order_its_entries_are_recorded() {
-    let evolving = evolving();
+    let recording = recording();
     assert_eq!(
-        evolving
+        recording
             .matches(r#"ORDER BY "grains"."first_intent" ASC, "grains"."first_ordinal" ASC"#)
             .count(),
         2,
-        "{evolving}"
+        "{recording}"
     );
 }
 
 /// The intents that state no type extend only an evolution that exists, so
-/// only they reach the stream insert that reads the evolutions.
+/// only an attribute entry of theirs keeps a commit off the fused statement,
+/// which reads the evolutions its entity writes established alone. The
+/// recording reads every intent of an Entity holding an evolution, stating
+/// types or not, so it inserts their streams too.
 #[test]
-fn only_an_intent_stating_no_type_reaches_the_untyped_stream_insert() {
-    let streams = writing("temporal_attribute_streams");
-    assert!(streams.contains(r#"(NOT cardinality("i"."entity_type_name_keys") > 0)"#), "{streams}");
-    assert!(
-        streams.contains(r#"("entity_key", "attribute_name_key", "dataset_key", "shape_mask", "value_extent") SELECT "ah"."entity_key", "ah"."attribute_name_key", "ah"."dataset_key","#),
-        "{streams}"
-    );
-    assert!(
-        streams.contains(r#"FROM (SELECT "te"."entity_key" AS "entity_key", "e"."attribute_name_key" AS "attribute_name_key""#),
-        "every stream carries its evolution's key: {streams}"
-    );
-    assert!(
-        streams.contains(r#"ON CONFLICT ("entity_key", "attribute_name_key", "dataset_key") DO NOTHING RETURNING "entity_key", "attribute_name_key") "#),
-        "{streams}"
-    );
+fn only_an_intent_stating_no_type_holds_an_untyped_attribute_entry() {
+    let recorded = common_table(&recording(), "recorded").to_owned();
+    assert!(!recorded.contains(r#"cardinality("i"."entity_type_name_keys")"#), "{recorded}");
+    assert!(recorded.contains(r#""te"."evolution_created_at" IS NOT NULL"#), "{recorded}");
     let untyped = |entries: Vec<TemporalAppendEntry>| {
         let mut untyped = intent(entries);
         untyped.entity_types.clear();
@@ -1416,7 +1492,6 @@ fn the_fused_statement_records_exactly_a_source_whose_every_typed_entity_its_com
         [
             StepRole::Evolve,
             StepRole::RefuseUntyped,
-            StepRole::Write,
             StepRole::Replace,
             StepRole::Write,
             StepRole::Claim,
@@ -1426,13 +1501,10 @@ fn the_fused_statement_records_exactly_a_source_whose_every_typed_entity_its_com
     );
 }
 
-/// The fused statement writes the evolutions and the streams their entries
-/// lack as the evolution statement does, reads the recorded rows from the
-/// evolutions it reads, keys each by the stream the snapshot holds, else the
-/// one it inserts, records them as the recording statement does, and returns
-/// what the evolution statement returns.
-#[test]
-fn a_commit_establishing_every_evolution_records_its_attribute_entries_in_one_statement() {
+/// The fused statement of a commit recording the intents of the Vehicles 1
+/// and 3, whose entity writes established both evolutions, as the driver
+/// receives it, laid out when `layout` says so.
+fn fused_text(layout: bool) -> String {
     let intents = [vehicle_intent(1), vehicle_intent(3)];
     let established = established();
     let source = IntentSource::Bound {
@@ -1440,8 +1512,22 @@ fn a_commit_establishing_every_evolution_records_its_attribute_entries_in_one_st
         intents: &intents,
         established: &established,
     };
+    if layout {
+        return step_text(&source, None, |source, schema| fused_statement(source, schema).map(StepStatement::from));
+    }
+    let staged = StagedSource::new(&source, EntryReads::Everything, &CREATED);
+    text_of(&fused_statement(&staged, None).map(StepStatement::from).expect("the statement builds"))
+}
+
+/// The fused statement writes the evolutions and the streams their entries
+/// lack as the evolution statement does, reads the recorded rows from the
+/// evolutions it reads, keys each by the stream the snapshot holds, else the
+/// one it inserts, records them as the recording statement does, and returns
+/// what the evolution statement returns.
+#[test]
+fn a_commit_establishing_every_evolution_records_its_attribute_entries_in_one_statement() {
     assert_named_snapshot!(
         "intent-application-a-commit-establishing-every-evolution-records-its-attribute-entries-in-one-statement",
-        step_text(&source, None, |source, schema| fused_statement(source, schema).map(StepStatement::from))
+        fused_text(true)
     );
 }

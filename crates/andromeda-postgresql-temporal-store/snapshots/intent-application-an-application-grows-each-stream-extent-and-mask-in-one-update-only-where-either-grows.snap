@@ -136,7 +136,7 @@ source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.
           WHERE
             "ah"."value_kind" <> (0)) AS "shape_mask"
       FROM
-        "recorded" AS "ah"
+        "keyed" AS "ah"
       GROUP BY
         "ah"."stream_key"
     ) AS "grown"

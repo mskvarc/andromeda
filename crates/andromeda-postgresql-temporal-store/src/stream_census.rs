@@ -8,14 +8,15 @@
 //! those only grow.
 //!
 //! Every statement that inserts or deletes streams adds its change from its
-//! own `RETURNING`, under the types it reads from the identity rows it locks
-//! `FOR SHARE`, and a type an existing Evolution gains is counted after the
-//! statement giving it, while the evolution upsert holds the row, over the
-//! streams the Evolution then holds ([`gained_types_census`]). The identity
-//! row lock orders the two: a stream change waiting on the upsert reads the
-//! gained type, and an upsert waiting on a stream change counts the streams
-//! that change committed, so a stream and a type written concurrently are
-//! counted together exactly once.
+//! own `RETURNING`: a deletion under the types it reads from the identity rows
+//! it locks `FOR SHARE`, the recording of an application under the types of
+//! the evolutions it reads, whose identity rows the application holds. A type
+//! an existing Evolution gains is counted after the statement giving it,
+//! while the evolution upsert holds the row, over the streams the Evolution
+//! then holds ([`gained_types_census`]). The identity row lock orders the two:
+//! a stream change waiting on the upsert reads the gained type, and an upsert
+//! waiting on a stream change counts the streams that change committed, so a
+//! stream and a type written concurrently are counted together exactly once.
 
 use andromeda_postgresql_schema::{
     current::Entities,
@@ -138,28 +139,6 @@ pub(crate) fn stream_census_change(schema: Option<&DynIden>, rows: SelectStateme
         .columns(keys.into_iter().chain([StreamTypeCensus::StreamDelta]))
         .select_from(counted.take())?;
     Ok(insert)
-}
-
-/// `addition`, an insert of streams, counted into the census of the branch
-/// `schema` names under the types of the identity rows it locks:
-///
-/// ```sql
-/// WITH changed_streams AS (INSERT INTO temporal_attribute_streams … RETURNING entity_key, attribute_name_key),
-///      owners AS (SELECT … FROM entities … FOR SHARE)
-/// INSERT INTO stream_type_census … FROM changed_streams JOIN owners …
-/// ```
-///
-/// # Errors
-///
-/// As [`stream_census_change`].
-pub(crate) fn counted_stream_addition(schema: Option<&DynIden>, mut addition: InsertStatement) -> Result<WithQuery, SeaQueryError> {
-    addition.returning(Query::returning().columns(CHANGED_COLUMNS));
-    let census = stream_census_change(schema, typed_by_owners(), StreamChange::Added)?;
-    Ok(WithClause::new()
-        .cte(CommonTableExpression::new().table_name(ChangedStreams).query(addition).to_owned())
-        .cte(owners(schema))
-        .to_owned()
-        .query(census))
 }
 
 /// `removal`, a delete of streams, counted out of the census of the branch
@@ -289,7 +268,7 @@ pub(crate) fn typed_rows(mut rows: SelectStatement, types: SimpleExpr, attribute
 
 #[cfg(test)]
 mod tests {
-    use crate::stream_census::{GainedType, counted_stream_addition, counted_stream_removal, gained_types_census};
+    use crate::stream_census::{GainedType, counted_stream_removal, gained_types_census};
     use andromeda_postgresql_seaquery::statement::Statement;
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, IntoIden, PostgresQueryBuilder, Query};
@@ -329,27 +308,6 @@ mod tests {
                 r#"GROUP BY "counted"."entity_type_name_key", "counted"."attribute_name_key") "#,
                 r#"SELECT COUNT(*) FROM "changed_streams""#
             )
-        );
-    }
-
-    #[test]
-    fn an_addition_counts_the_streams_it_inserted_into_the_census_under_the_locked_types() {
-        let mut addition = Query::insert();
-        addition
-            .into_table(Alias::new("temporal_attribute_streams"))
-            .columns([Alias::new("entity_key")])
-            .values_panic([1.into()]);
-        let sql = counted_stream_addition(None, addition)
-            .expect("the addition builds")
-            .to_string(PostgresQueryBuilder);
-        assert!(
-            sql.starts_with(r#"WITH "changed_streams" AS (INSERT INTO "temporal_attribute_streams" ("entity_key") VALUES (1) RETURNING "entity_key", "attribute_name_key") , "owners" AS ("#),
-            "{sql}"
-        );
-        assert!(sql.contains(r#"FOR SHARE) INSERT INTO "stream_type_census""#), "{sql}");
-        assert!(
-            sql.contains(r#"SELECT "counted"."entity_type_name_key", "counted"."attribute_name_key", COUNT(*) FROM"#),
-            "{sql}"
         );
     }
 

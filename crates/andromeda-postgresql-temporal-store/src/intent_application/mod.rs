@@ -4,23 +4,24 @@
 //! become (`temporal_entry`), so an application is a short sequence of
 //! statements that read the intents where they are: the claimed rows of the
 //! queue for the drain, the commit's own intents bound as one array for a
-//! commit that records natively. The statements write the Temporal Evolutions
-//! and the streams their entries lack, the instance replacements and claims,
-//! then in one statement the history rows, the activity horizons they reach
-//! and the stream extents, shape masks and buckets of `observedAt` covering
-//! their geometries and values, and last the Scope rows. A commit whose entity
-//! writes established every evolution its intents state types for writes the
-//! evolutions, the streams and the attribute history in one statement.
-//! Nothing is read back into the broker beyond the keys of the evolutions the
-//! application created, which the statements after them are sent, the types
-//! the existing evolutions gained, whose streams the stream census counts
-//! next, and the rows a replacement removes. The drain runs the statements in
-//! the transaction that also removes the intents, so a reader sees each entry
-//! queued or recorded, never both.
+//! commit that records natively. The statements write the Temporal Evolutions,
+//! the instance replacements and claims, then in one statement the streams the
+//! entries lack, the history rows, the activity horizons they reach, the
+//! stream extents, shape masks and buckets of `observedAt` covering their
+//! geometries and values, and the Scope rows. Only that statement reads the
+//! entries' values. A commit whose entity writes established every evolution
+//! its intents state types for writes the evolutions, the streams and the
+//! attribute history in one statement. Nothing is read back into the broker
+//! beyond the keys of the evolutions the application created, which the
+//! statements after them are sent, the types the existing evolutions gained,
+//! whose streams the stream census counts next, and the rows a replacement
+//! removes. The drain runs the statements in the transaction that also removes
+//! the intents, so a reader sees each entry queued or recorded, never both.
 
 /// Which statements an application runs, and in which order.
 mod application_plan;
-/// The catalogue an application establishes first.
+/// The evolutions an application establishes first, and the refusal of an
+/// observation no evolution can carry.
 mod catalog_statements;
 /// Which ends of an instance an application records.
 mod deletion_judgement;
@@ -47,7 +48,7 @@ mod replaced_rows;
 mod scope_judgement;
 /// Growing the extent and the shape mask of streams in one update.
 mod stream_growth;
-/// The streams an application inserts for the grains that hold none.
+/// The streams the recording inserts for the grains that hold none.
 mod stream_insertion;
 
 use crate::{

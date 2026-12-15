@@ -17,7 +17,7 @@ use crate::intent_application::{
     Step,
     StepRole,
     StepStatement,
-    catalog_statements::{evolutions_and_streams_statement, untyped_observations_statement, untyped_streams_statement},
+    catalog_statements::{evolutions_and_memberships_statement, untyped_observations_statement},
     fused_statement::fused_statement,
     history_statements::{claims_statement, released_claims_statement, replaced_instances_statement, scope_history_statement},
     intent_source::{EntryReads, IntentSource},
@@ -68,33 +68,29 @@ impl ApplicationPlan {
 }
 
 /// The statements applying the intents of a source one step at a time, in the
-/// order they run: the Temporal Evolutions and the streams their entries lack
-/// before the history that references them, the refusal of an untyped
-/// observation after the evolutions the source itself creates, the streams of
-/// the intents stating no type after that refusal, the instance replacements
-/// before the claims and rows that take their place, then the recording of
-/// the attribute entries with the Scope rows, which a statement of their own
-/// records only for a source recording no attribute entry. Every statement reading
-/// attribute entries after the evolutions are written reads the keys of the
-/// ones the application created, which decide the ends of an instance it
-/// records.
+/// order they run: the Temporal Evolutions before the history that extends
+/// them, the refusal of an untyped observation after the evolutions the source
+/// itself creates, the instance replacements before the claims and rows that
+/// take their place, then the recording of the attribute entries with the
+/// streams their grains lack and the Scope rows, which a statement of their own
+/// records only for a source recording no attribute entry. Only the recording
+/// reads the entries' values. Every statement reading attribute entries after
+/// the evolutions are written reads the keys of the ones the application
+/// created, which decide the ends of an instance it records.
 fn sequenced_steps() -> Vec<Step> {
-    let (identities, everything) = (EntryReads::Identities, EntryReads::Everything);
+    let identities = EntryReads::Identities;
     vec![
-        Step::of(StepRole::Evolve, Some(TemporalIntentReach::TypedIntent), everything, |source, schema| {
-            evolutions_and_streams_statement(source, schema).map(StepStatement::from)
-        }),
+        Step::of(
+            StepRole::Evolve,
+            Some(TemporalIntentReach::TypedIntent),
+            EntryReads::IdentitiesAndInstants,
+            |source, schema| evolutions_and_memberships_statement(source, schema).map(StepStatement::from),
+        ),
         Step::of(
             StepRole::RefuseUntyped,
             Some(TemporalIntentReach::UntypedObservation),
             identities,
             |source, schema| Ok(untyped_observations_statement(source, schema).into()),
-        ),
-        Step::of(
-            StepRole::Write,
-            Some(TemporalIntentReach::UntypedAttributeEntry),
-            everything,
-            |source, schema| untyped_streams_statement(source, schema).map(StepStatement::from),
         ),
         Step::of(StepRole::Replace, Some(TemporalIntentReach::VerbatimInstance), identities, |source, schema| {
             Ok(replaced_instances_statement(source, schema).into())
@@ -105,9 +101,12 @@ fn sequenced_steps() -> Vec<Step> {
         Step::of(StepRole::Claim, Some(TemporalIntentReach::VerbatimInstance), identities, |source, schema| {
             claims_statement(source, schema).map(StepStatement::from)
         }),
-        Step::of(StepRole::Write, Some(TemporalIntentReach::AttributeEntry), everything, |source, schema| {
-            recording_statement(source, schema).map(StepStatement::from)
-        }),
+        Step::of(
+            StepRole::Write,
+            Some(TemporalIntentReach::AttributeEntry),
+            EntryReads::Everything,
+            |source, schema| recording_statement(source, schema).map(StepStatement::from),
+        ),
         Step::of(
             StepRole::Write,
             Some(TemporalIntentReach::ScopeEntry),

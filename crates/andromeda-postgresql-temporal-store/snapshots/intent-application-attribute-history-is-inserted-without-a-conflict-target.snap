@@ -64,4 +64,4 @@ SELECT
   "ah"."object_type_keys",
   "ah"."sub_attributes"
 FROM
-  "recorded" AS "ah"
+  "keyed" AS "ah"

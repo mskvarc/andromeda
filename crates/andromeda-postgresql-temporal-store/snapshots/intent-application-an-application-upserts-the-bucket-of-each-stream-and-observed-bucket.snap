@@ -150,7 +150,7 @@ source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.
             ) AS "one_box",
             MAX("ah"."recorded_at") AS "recorded_at"
           FROM
-            "recorded" AS "ah"
+            "keyed" AS "ah"
           WHERE
             "ah"."value_geometry" IS NOT NULL
             AND (NOT ST_IsEmpty("ah"."value_geometry"))
