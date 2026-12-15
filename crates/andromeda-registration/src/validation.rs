@@ -36,14 +36,18 @@ pub(super) fn validate_shape(shape: &RegistrationShape<'_>) -> Result<ContextSou
     if !RegistrationLifecycle::expiry_in_force_at(shape.expires_at, Utc::now()) {
         return Err(RegistrationError::Validation(RegistrationValidationReason::ExpiresAtInPast));
     }
-    let info = match shape.context_source_info {
-        Some(pairs) => {
-            ContextSourceInfo::try_from(pairs).map_err(|error| RegistrationError::Validation(RegistrationValidationReason::ContextSourceInfo(error)))?
-        }
-        None => ContextSourceInfo::default(),
-    };
+    let info = context_source_info_of(shape.context_source_info)?;
     validate_structure(shape.mode, shape.information, shape.operations)?;
     Ok(info)
+}
+
+/// The reserved keys `pairs` hold once they meet the clause 4.3.6.6
+/// restrictions, none when there are no pairs.
+pub(super) fn context_source_info_of(pairs: Option<&[KeyValuePair]>) -> Result<ContextSourceInfo, RegistrationError> {
+    pairs.map_or_else(
+        || Ok(ContextSourceInfo::default()),
+        |pairs| ContextSourceInfo::try_from(pairs).map_err(|error| RegistrationError::Validation(RegistrationValidationReason::ContextSourceInfo(error))),
+    )
 }
 
 #[cfg(test)]

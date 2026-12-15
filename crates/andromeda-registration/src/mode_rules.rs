@@ -8,12 +8,15 @@
 //! the broker already holds, and clause 5.9.2.4 makes either a `Conflict`.
 //!
 //! The local Entities and the claims of the other proxied registrations are
-//! both read inside the write that would make the new claim, which runs alone
-//! among the writes that may claim and beside no local part of a distributed
-//! Entity write. Of two registrations written at once, whichever is written
-//! second reads the claim of the first. Of a registration and an Entity write,
-//! either the registration reads the Entity or the Entity write's local part
-//! finds the claim. Clause 4.3.6.3 asks for that whatever order they arrive in.
+//! both read inside the write that would make the new claim, once it runs
+//! alone among the writes that may claim and beside no local part of a
+//! distributed Entity write. Of two registrations written at once, whichever is
+//! written second reads the claim of the first. Of a registration and an Entity
+//! write, either the registration reads the Entity or the Entity write's local
+//! part finds the claim. Clause 4.3.6.3 asks for that whatever order they
+//! arrive in. A creation makes its claim as its write begins; an update makes
+//! it once it has read the registration it holds, since the mode the update
+//! leaves is known only then.
 
 use crate::{
     error::RegistrationError,
@@ -162,32 +165,60 @@ async fn check_claims(
     Ok(())
 }
 
-/// Begin the write of a registration in `mode` with `information`, once its
-/// footprint passes the overlap rules, both read in the write itself: the
-/// local Entities first, then the claims of the other proxied registrations.
-/// The registered types are expanded with `engine` before the write begins.
-/// `self_id` is the registration being updated, which never conflicts with
-/// itself.
+/// Reject the footprint of a registration in `mode` with `information` when a
+/// local Entity answers one of `questions`, then when another proxied
+/// registration claims it, both as `write`, which makes the registration's
+/// claim, reads them. `self_id` is the registration being updated, which never
+/// conflicts with itself.
 ///
 /// An exclusive registration collides with an exclusive or redirect one
 /// (clause 5.9.2.4), and a redirect registration with an exclusive one (clause
 /// 4.3.6.3). An inclusive or auxiliary registration collides with nothing.
+async fn reject_conflicts(
+    write: &mut dyn RegistrationWrite,
+    questions: Vec<LocalQuestion>,
+    mode: ForwardingMode,
+    information: &[RegistrationInfo],
+    self_id: Option<&Identifier>,
+) -> Result<(), RegistrationError> {
+    reject_held_footprint(write, questions).await?;
+    match mode {
+        ForwardingMode::Exclusive => check_claims(write, self_id, information, &[ForwardingMode::Exclusive, ForwardingMode::Redirect]).await,
+        ForwardingMode::Redirect => check_claims(write, self_id, information, &[ForwardingMode::Exclusive]).await,
+        ForwardingMode::Inclusive | ForwardingMode::Auxiliary => Ok(()),
+    }
+}
+
+/// Begin the write of a new registration in `mode` with `information`, once
+/// its footprint passes the overlap rules, read in the write itself. The
+/// registered types are expanded with `engine` before the write begins.
 pub(super) async fn begin_conflict_free_write<'store>(
     repo: &'store dyn RegistrationStore,
     engine: &JsonLdEngine,
     mode: ForwardingMode,
     information: &[RegistrationInfo],
-    self_id: Option<&Identifier>,
 ) -> Result<Box<dyn RegistrationWrite + 'store>, RegistrationError> {
     let questions = local_questions(engine, mode, information).await?;
     let mut write = repo.begin_write(RegistrationClaim::of(mode)).await?;
-    reject_held_footprint(write.as_mut(), questions).await?;
-    match mode {
-        ForwardingMode::Exclusive => check_claims(write.as_mut(), self_id, information, &[ForwardingMode::Exclusive, ForwardingMode::Redirect]).await?,
-        ForwardingMode::Redirect => check_claims(write.as_mut(), self_id, information, &[ForwardingMode::Exclusive]).await?,
-        ForwardingMode::Inclusive | ForwardingMode::Auxiliary => {}
-    }
+    reject_conflicts(write.as_mut(), questions, mode, information, None).await?;
     Ok(write)
+}
+
+/// Make, in the `write` that holds the registration `id`, the claim the update
+/// leaving it in `mode` with `information` makes, once the footprint passes
+/// the overlap rules, read in the write itself. The registered types are
+/// expanded with `engine` before the claim is made, so the write keeps other
+/// claims and local writes waiting no longer than its reads take.
+pub(super) async fn claim_conflict_free(
+    write: &mut dyn RegistrationWrite,
+    engine: &JsonLdEngine,
+    mode: ForwardingMode,
+    information: &[RegistrationInfo],
+    id: &Identifier,
+) -> Result<(), RegistrationError> {
+    let questions = local_questions(engine, mode, information).await?;
+    write.claim(RegistrationClaim::of(mode)).await?;
+    reject_conflicts(write, questions, mode, information, Some(id)).await
 }
 
 #[cfg(test)]
@@ -195,9 +226,9 @@ mod tests {
     use crate::{
         error::RegistrationError,
         fixed_store::{FixedStore, WriteStep, registration},
-        mode_rules::{begin_conflict_free_write, default_operations, validate_structure},
+        mode_rules::{begin_conflict_free_write, claim_conflict_free, default_operations, validate_structure},
         service_fixture::offline_engine,
-        store::{entity_presence::EntityPresence, registration_claim::RegistrationClaim},
+        store::{RegistrationStore, entity_presence::EntityPresence, held_registration::HeldRegistration, registration_claim::RegistrationClaim},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::{forwarding_mode::ForwardingMode, info::RegistrationInfo, operation::CsrOperation};
@@ -205,7 +236,7 @@ mod tests {
     use std::slice;
 
     /// Whether the write of a registration in `mode` with `information`, an
-    /// update of `self_id` when it is one, begins on `store` clear of
+    /// update of `self_id` when it is one, makes its claim on `store` clear of
     /// conflicts.
     async fn conflict_check(
         store: &FixedStore,
@@ -213,7 +244,13 @@ mod tests {
         information: &[RegistrationInfo],
         self_id: Option<&Identifier>,
     ) -> Result<(), RegistrationError> {
-        begin_conflict_free_write(store, &offline_engine(), mode, information, self_id).await.map(drop)
+        match self_id {
+            None => begin_conflict_free_write(store, &offline_engine(), mode, information).await.map(drop),
+            Some(id) => {
+                let HeldRegistration { mut write, .. } = store.begin_update(id).await?.expect("the store holds the registration updated");
+                claim_conflict_free(write.as_mut(), &offline_engine(), mode, information, id).await
+            }
+        }
     }
 
     fn info(value: &sonic_rs::Value) -> RegistrationInfo {
@@ -467,6 +504,43 @@ mod tests {
                 "{mode}"
             );
         }
+    }
+
+    /// Clause 5.9.3.4 applies the mode rules to the registration as updated,
+    /// whose mode is known only once the write holding it has read it: the
+    /// update makes its claim then, and asks the Entities and reads the claims
+    /// only after it.
+    #[tokio::test]
+    async fn an_update_makes_its_claim_once_it_holds_the_registration_and_before_it_reads_the_entities_and_claims() {
+        let self_id: Identifier = "urn:ngsi-ld:csr:self".parse().expect("valid URI");
+        let store = FixedStore::new(vec![registration(self_id.as_str(), "inclusive", &json!([exclusive_info(V1, &[SPEED])]))]);
+        assert!(
+            conflict_check(&store, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], Some(&self_id))
+                .await
+                .is_ok()
+        );
+        assert_eq!(
+            store.steps(),
+            [
+                WriteStep::Held,
+                WriteStep::Claimed(RegistrationClaim::Proxied),
+                WriteStep::EntitiesAsked,
+                WriteStep::ClaimsRead
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_update_leaving_an_inclusive_registration_claims_nothing_and_reads_nothing() {
+        let self_id: Identifier = "urn:ngsi-ld:csr:self".parse().expect("valid URI");
+        let store = FixedStore::new(vec![registration(self_id.as_str(), "exclusive", &json!([exclusive_info(V1, &[SPEED])]))])
+            .answering_presence(EntityPresence::Present);
+        assert!(
+            conflict_check(&store, ForwardingMode::Inclusive, &[info(&exclusive_info(V1, &[SPEED]))], Some(&self_id))
+                .await
+                .is_ok()
+        );
+        assert_eq!(store.steps(), [WriteStep::Held, WriteStep::Claimed(RegistrationClaim::Additive)]);
     }
 
     #[tokio::test]

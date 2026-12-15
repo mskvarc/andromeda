@@ -6,12 +6,13 @@ use andromeda_test_suite::{
     attribute_matcher::any_attribute,
     broker,
     broker_role::BrokerRole,
-    claim_race::{ClaimedSpeed, sent_while_uncommitted},
+    claimed_speed::ClaimedSpeed,
     cleanup::Cleanup,
     entity_matcher::{has_attribute, lacks_attribute},
     namespace::Namespace,
     problem::{no_content, problem, service_unavailable},
     tenant_management::database_of,
+    uncommitted_race::sent_while_uncommitted,
 };
 use googletest::prelude::*;
 use http::StatusCode;

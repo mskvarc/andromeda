@@ -1,14 +1,21 @@
 //! Context-source registration update policy (ETSI GS CIM 009 clause 5.9.3).
+//!
+//! Clause 5.5.8 compares the Fragment against the current content of the
+//! registration, so the Fragment is merged into the registration as the write
+//! that replaces it holds it. An update of the same registration sent
+//! meanwhile waits for this one to end and merges into what it left, so each
+//! keeps the members the other wrote.
 
 use crate::{
     RegistrationService,
     context_source_properties::expand_context_source_properties,
     error::RegistrationError,
     geometry::admit_registration_geometries,
-    mode_rules::begin_conflict_free_write,
+    mode_rules::claim_conflict_free,
     registration_body::RegistrationBody,
     resolved_update::apply_fragment,
-    validation::{RegistrationShape, validate_shape},
+    store::held_registration::HeldRegistration,
+    validation::{RegistrationShape, context_source_info_of, validate_shape},
 };
 use andromeda_jsonld::user_context_admission::AdmittedContext;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -21,16 +28,18 @@ impl RegistrationService {
     /// # Errors
     ///
     /// Returns [`RegistrationError::Validation`] when the fragment nulls a
-    /// member clause 5.5.8 does not allow to be removed, or leaves the merged
+    /// member clause 5.5.8 does not allow to be removed, writes a
+    /// `contextSourceInfo` outside clause 4.3.6.6, or leaves the merged
     /// registration outside Table 5.2.9-1,
     /// [`RegistrationError::GeometryTooLarge`] when a geometry holds more than
-    /// the broker accepts, [`RegistrationError::NotFound`] when no
+    /// the broker accepts, [`RegistrationError::NotFound`] when no unexpired
     /// registration carries `id`, [`RegistrationError::Conflict`] when the
     /// merged footprint overlaps an existing registration or local context
     /// data (clause 5.9.3.4), [`RegistrationError::JsonLd`] when the fragment
     /// cannot be expanded or the `jsonldContext` of the `contextSourceInfo` it
-    /// names cannot be retrieved or processed, and [`RegistrationError::Persistence`] when the
-    /// store rejects the read or the write.
+    /// names cannot be retrieved or processed, and
+    /// [`RegistrationError::Persistence`] when the store rejects the read or
+    /// the write.
     pub async fn update(&self, id: &Identifier, body: RegistrationBody, context: &AdmittedContext) -> Result<(), RegistrationError> {
         // Counted before the fragment is expanded.
         admit_registration_geometries(body.geometries(), self.admission.geometry_limits)?;
@@ -42,35 +51,40 @@ impl RegistrationService {
 
         let mut fragment = body.into_update_fragment()?;
         fragment.additional_properties = properties;
-        let existing = self.repo.get(id).await?.ok_or_else(|| RegistrationError::not_found(id))?;
         // Nothing is modified, so `modifiedAt` stays and no change is announced (clause 4.8).
         if fragment.is_empty() {
-            return Ok(());
+            return self.repo.get(id).await?.map(drop).ok_or_else(|| RegistrationError::not_found(id));
         }
-        let pre_update_snapshot = Box::new(existing.clone());
-        let resolved = apply_fragment(existing, &fragment);
+        // A stored `jsonldContext` the fragment leaves in place was admitted
+        // when it was written; an update touching nothing else is not refused
+        // because that context went away since. One the fragment writes is
+        // admitted before the write holds the registration, since admitting it
+        // may retrieve it.
+        if !fragment.context_source_info.is_absent() {
+            let source_info = context_source_info_of(fragment.context_source_info.as_set().map(Vec::as_slice))?;
+            self.admission.admit_forwarding_context(&source_info).await?;
+        }
+        let HeldRegistration {
+            registration: before,
+            mut write,
+        } = self.repo.begin_update(id).await?.ok_or_else(|| RegistrationError::not_found(id))?;
+        let resolved = apply_fragment(before.clone(), &fragment);
         // Clause 5.9.3.4 evaluates the rules against the registration as it
         // will be after the merge, not against the fragment alone.
-        let source_info = validate_shape(&RegistrationShape {
+        validate_shape(&RegistrationShape {
             mode: resolved.mode,
             information: &resolved.information,
             operations: &resolved.operations,
             context_source_info: resolved.context_source_info.as_deref(),
             expires_at: resolved.expires_at,
         })?;
-        // A stored `jsonldContext` the fragment leaves in place was admitted
-        // when it was written; an update touching nothing else is not refused
-        // because that context went away since.
-        if !fragment.context_source_info.is_absent() {
-            self.admission.admit_forwarding_context(&source_info).await?;
-        }
-        let write = begin_conflict_free_write(self.repo.as_ref(), self.engine(), resolved.mode, &resolved.information, Some(id)).await?;
+        claim_conflict_free(write.as_mut(), self.engine(), resolved.mode, &resolved.information, id).await?;
         let written = write.update(id, &resolved).await?.require_applied(id)?;
 
         self.emit_csr_change(CsrChangeEvent {
             csr_id: id.clone(),
             change: CsrChange::Updated {
-                before: pre_update_snapshot,
+                before: Box::new(before),
                 written: Box::new(written.registration),
             },
             revision: written.revision,
@@ -229,6 +243,37 @@ mod tests {
         };
         pretty_assertions::assert_eq!(covered_type(before), Some("https://example.org/Vehicle".to_owned()));
         pretty_assertions::assert_eq!(covered_type(written), Some("https://example.org/Bus".to_owned()));
+    }
+
+    /// Clause 5.5.8 compares the Fragment against the current content of the
+    /// registration, so an update merges into the registration its write
+    /// holds, which another update may have renamed since a read made before
+    /// the write, and keeps that name beside the description it writes.
+    #[tokio::test]
+    async fn an_update_merges_into_the_registration_its_write_holds() {
+        let read_before = registration(REGISTRATION_ID, "inclusive", &json!([{"entities": [{"type": "https://example.org/Vehicle"}]}]));
+        let mut renamed = read_before.clone();
+        renamed.registration_name = Some("first".parse().expect("a non-empty name"));
+        let store = Arc::new(FixedStore::new(vec![read_before]).changed_meanwhile(vec![renamed]));
+        let sink = Arc::new(RecordingSink::default());
+        let service = service_publishing_to(&store, Some(Arc::clone(&sink) as Arc<dyn RegistrationChangeSink>));
+        let context = admitted(&service, ContextSpec::none()).await;
+
+        service
+            .update(&registration_id(), body_of(&json!({"description": "second"})), &context)
+            .await
+            .expect("the fragment applies");
+
+        let events = sink.0.lock().expect("event log");
+        let [event] = events.as_slice() else {
+            panic!("one change event, got {events:?}");
+        };
+        let CsrChange::Updated { before, written } = &event.change else {
+            panic!("an update event, got {:?}", event.change);
+        };
+        pretty_assertions::assert_eq!(before.registration_name.as_ref().map(ToString::to_string), Some("first".to_owned()));
+        pretty_assertions::assert_eq!(written.registration_name.as_ref().map(ToString::to_string), Some("first".to_owned()));
+        pretty_assertions::assert_eq!(written.description.as_ref().map(ToString::to_string), Some("second".to_owned()));
     }
 
     /// The fragment is expanded before the registration is looked up, so an

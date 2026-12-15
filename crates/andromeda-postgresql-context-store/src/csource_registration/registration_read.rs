@@ -44,7 +44,7 @@ use andromeda_registration::{
     store::{page::RegistrationPage, preselect::RegistrationPreselect},
 };
 use chrono::{DateTime, Utc};
-use sea_query::{Expr as SeaExpr, ExprTrait, Iden, Order, Query, SelectStatement};
+use sea_query::{Condition, Expr as SeaExpr, ExprTrait, Iden, Order, Query, SelectStatement};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::{collections::HashMap, hash::BuildHasher, slice::from_ref};
 
@@ -227,13 +227,17 @@ pub(super) async fn exists(store: &PostgresRegistrationStore, id: &Identifier) -
     Ok(row.0)
 }
 
+/// The registration `id` while it has not expired. Clause 5.9.2.4 reads an
+/// expired registration as deleted even before the expiry sweep removes its
+/// row.
+pub(super) fn live_registration(id: &Identifier) -> Condition {
+    Condition::all().add(SeaExpr::col(Csr::Id).eq(id.as_str())).add(not_expired())
+}
+
 /// Read one registration by identifier.
 pub(super) async fn get(store: &PostgresRegistrationStore, id: &Identifier) -> Result<Option<ContextSourceRegistration>, RegistrationError> {
     let mut select = registration_select();
-    // Clause 5.9.2.4: an expired registration reads as deleted even before
-    // the expiry sweep removes its row.
-    select.cond_where(not_expired());
-    select.and_where(SeaExpr::col(Csr::Id).eq(id.as_str()));
+    select.cond_where(live_registration(id));
     Ok(read_registrations(store, &select).await?.pop())
 }
 

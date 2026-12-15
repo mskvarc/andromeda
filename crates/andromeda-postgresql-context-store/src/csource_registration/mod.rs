@@ -25,6 +25,8 @@ pub mod pattern_forms_refresh;
 pub mod proxied_claims;
 /// The columns of a registration row as the values a write binds.
 mod registration_columns;
+/// The row lock an update holds its registration with, and the read under it.
+mod registration_hold;
 /// The lookups of the registrations a request may reach, and how they are
 /// planned.
 mod registration_lookup;

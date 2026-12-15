@@ -19,6 +19,7 @@ use andromeda_registration::{
         RegistrationStore,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
+        held_registration::HeldRegistration,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
@@ -129,6 +130,10 @@ impl RegistrationStore for PostgresRegistrationStore {
 
     async fn begin_write(&self, claim: RegistrationClaim) -> Result<Box<dyn RegistrationWrite + '_>, RegistrationError> {
         Ok(Box::new(PostgresRegistrationWrite::begin(self, claim).await?))
+    }
+
+    async fn begin_update(&self, id: &Identifier) -> Result<Option<HeldRegistration<'_>>, RegistrationError> {
+        PostgresRegistrationWrite::begin_update(self, id).await
     }
 
     async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {

@@ -4,7 +4,7 @@
 //! to one with `hashtext`. sea-query has no constructor for either function, so
 //! the call is built here rather than as a hand-written fragment at the store.
 
-use sea_query::{Expr, Func, Iden, PostgresQueryBuilder, Query, SimpleExpr};
+use sea_query::{Expr, Func, Iden, PostgresQueryBuilder, Query, SelectStatement, SimpleExpr};
 
 /// The lock and hashing functions an advisory lock is built from.
 #[derive(Iden, Clone, Copy)]
@@ -99,11 +99,12 @@ pub enum LockSharing {
 }
 
 /// A transaction advisory lock keyed on a fixed text, which a transaction
-/// takes in the message that carries its `BEGIN`.
+/// takes in the message that carries its `BEGIN`, or in a statement of its own
+/// once it has begun.
 ///
-/// That message travels in the simple protocol, which binds nothing, so the
-/// key is written into the statement; it is fixed text the broker names,
-/// never a value a request carries.
+/// The message that carries `BEGIN` travels in the simple protocol, which
+/// binds nothing, so the key is written into the statement there; it is fixed
+/// text the broker names, never a value a request carries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionLock {
     /// The text the lock is keyed on.
@@ -120,15 +121,22 @@ impl TransactionLock {
     }
 
     /// The statement that waits for the lock and then holds it until the
-    /// transaction ends.
+    /// transaction ends, its key bound.
     #[must_use]
-    pub fn rendered(self) -> String {
+    pub fn statement(self) -> SelectStatement {
         let key = Expr::val(self.key);
         let call = match self.sharing {
             LockSharing::Exclusive => advisory_xact_lock(key),
             LockSharing::Shared => advisory_xact_lock_shared(key),
         };
-        Query::select().expr(call).to_string(PostgresQueryBuilder)
+        Query::select().expr(call).to_owned()
+    }
+
+    /// The statement that waits for the lock and then holds it until the
+    /// transaction ends, its key written into it.
+    #[must_use]
+    pub fn rendered(self) -> String {
+        self.statement().to_string(PostgresQueryBuilder)
     }
 }
 
@@ -237,6 +245,20 @@ mod tests {
             TransactionLock::new("tenant.claims", LockSharing::Shared).rendered(),
             "SELECT pg_advisory_xact_lock_shared(hashtext('tenant.claims'))"
         );
+    }
+
+    /// A transaction already begun takes the lock in a statement of its own,
+    /// in the extended protocol, which binds the key.
+    #[test]
+    fn a_transaction_lock_taken_in_a_statement_of_its_own_binds_its_key() {
+        for (sharing, function) in [
+            (LockSharing::Exclusive, "pg_advisory_xact_lock"),
+            (LockSharing::Shared, "pg_advisory_xact_lock_shared"),
+        ] {
+            let (sql, values) = TransactionLock::new("tenant.claims", sharing).statement().build(PostgresQueryBuilder);
+            assert_eq!(sql, format!("SELECT {function}(hashtext($1))"));
+            assert_eq!(values.0.len(), 1, "{sql}");
+        }
     }
 
     #[test]

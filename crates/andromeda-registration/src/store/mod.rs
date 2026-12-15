@@ -2,13 +2,16 @@
 //!
 //! A registration is created or replaced through a
 //! [`RegistrationWrite`](crate::store::registration_write::RegistrationWrite)
-//! that [`RegistrationStore::begin_write`] begins before the conflict check
-//! the write must pass, so the check reads the local Entities and the claims
-//! of other proxied registrations inside the write it admits.
+//! that [`RegistrationStore::begin_write`] or
+//! [`RegistrationStore::begin_update`] begins before the conflict check the
+//! write must pass, so the check reads the local Entities and the claims of
+//! other proxied registrations inside the write it admits.
 //!
 //! `update` takes a fully resolved value set rather than a fragment: clause
-//! 5.10.4 defines a registration update as a merge against the stored
-//! registration, and that merge is policy. The store applies a decided row.
+//! 5.5.8 defines a registration update as a merge against the current content
+//! of the registration, and that merge is policy. The write that replaces the
+//! registration holds it from before it is read, so the merge is made against
+//! what the replacement overwrites, and the store applies a decided row.
 //!
 //! # Information a backend can preselect against
 //!
@@ -54,6 +57,7 @@ pub mod create_params;
 pub mod entity_presence;
 pub mod expired_deletion;
 pub mod forwarding_outcome;
+pub mod held_registration;
 pub mod mutation;
 pub mod page;
 pub mod preselect;
@@ -67,6 +71,7 @@ use crate::{
     store::{
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
+        held_registration::HeldRegistration,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
@@ -120,8 +125,8 @@ pub trait RegistrationStore: Send + Sync + 'static {
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Begin a write of a registration that may make `claim`, which
-    /// [`RegistrationWrite::create`] or [`RegistrationWrite::update`] ends.
+    /// Begin the write of a new registration that may make `claim`, which
+    /// [`RegistrationWrite::create`] ends.
     ///
     /// A write that may make a [`RegistrationClaim::Proxied`] claim runs alone
     /// among the tenant's other such writes and beside no local part of a
@@ -139,6 +144,26 @@ pub trait RegistrationStore: Send + Sync + 'static {
     ) -> BoxFuture<'async_trait, Result<Box<dyn RegistrationWrite + 'life0>, RegistrationError>>
     where
         'life0: 'async_trait,
+        Self: 'async_trait;
+
+    /// Begin the write of an update of the registration `id`, which
+    /// [`RegistrationWrite::update`] ends, holding the registration: `None`
+    /// when no unexpired registration carries `id`.
+    ///
+    /// Once it is answered, the write runs beside no other update or deletion
+    /// of the registration, those of every broker sharing the store included,
+    /// until it ends: it waits here until the one before it has ended, and
+    /// reads the registration as that one left it. The write begins claiming
+    /// nothing, since the claim of the registration as updated is known only
+    /// once it is read, and [`RegistrationWrite::claim`] makes it then
+    /// (clauses 5.5.8 and 5.9.3.4).
+    fn begin_update<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        id: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Option<HeldRegistration<'life0>>, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
         Self: 'async_trait;
 
     /// The change revision the latest committed write of a registration or of
