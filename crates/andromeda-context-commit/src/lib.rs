@@ -25,6 +25,8 @@ pub mod committer;
 pub mod context_change_event;
 /// An entity captured immediately before deletion.
 pub mod deleted_entity;
+/// Whether a write changes what discovery counts of an entity.
+pub mod discovery_change;
 /// Entity-row mutations and their semantic payload.
 pub mod entity_mutation;
 /// The current-state row an atomic write stores for one entity.

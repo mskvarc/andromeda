@@ -9,6 +9,7 @@
 
 use crate::{
     entity::{
+        census::counted_members::CountedMembers,
         staged_geometry::{HoistedEwkb, StagedGeometry},
         staged_scopes::StagedScopes,
     },
@@ -57,6 +58,10 @@ pub struct PreparedEntityColumns {
     /// for the Entity, `None` when none declares one. Only the insert reads
     /// it: an update stages only what differs from the state it replaces.
     pub latest_observed_ats: Vec<Option<DateTime<Utc>>>,
+    /// What the batch states about the members the census counts, over every
+    /// Entity in it. Only the update reads it: an insert counts every Entity
+    /// it creates and a delete every Entity it removes.
+    pub counted_members: CountedMembers,
 }
 
 impl PreparedEntityColumns {
@@ -76,6 +81,7 @@ impl PreparedEntityColumns {
             min_attribute_expires_ats: Vec::with_capacity(len),
             establishes_evolution: Vec::with_capacity(len),
             latest_observed_ats: Vec::with_capacity(len),
+            counted_members: CountedMembers::MayChange,
         }
     }
 

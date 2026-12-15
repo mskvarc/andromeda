@@ -10,7 +10,10 @@ use crate::{
         write::{DroppedRows, added_rows, dropped_rows, moved_rows, rewritten_rows, vanished_rows, with_dropped_using},
     },
     entity::{
-        census::delta::{CensusChange, CensusStatements},
+        census::{
+            counted_members::CountedMembers,
+            delta::{CensusChange, CensusStatements},
+        },
         params::PreparedEntityColumns,
         repo::EntityRepository,
         staged_geometry::{kept_column, staged_column},
@@ -175,7 +178,10 @@ use sqlx::{Postgres, Transaction};
 /// derived from the pre- and post-image its write returns (PostgreSQL 18
 /// `RETURNING old.*, new.*`), which is the row the write actually replaced,
 /// found after any concurrent writer it waited on. A value-only write rewrites
-/// no search row, so it moves no membership and counts nothing.
+/// no search row, so it moves no membership and counts nothing. A batch whose
+/// every Entity keeps the types and attribute instances the census counts
+/// ([`CountedMembers::AsStored`]) carries no census part at all, so no ledger
+/// is planned, locked or written.
 ///
 /// # Errors
 ///
@@ -201,6 +207,7 @@ pub(super) fn entity_update_statement<'run>(
         instances: rows.into_slots(&mut arguments),
         grains: grains.into_slots(&mut arguments),
         accepted_at: arguments.value(accepted_at),
+        counted: entities.counted_members,
     };
     UPDATES.try_shaped(&shape, arguments, update_tree)
 }
@@ -220,6 +227,9 @@ struct UpdateShape {
     grains: GrainSlots,
     /// The instant the write was accepted at.
     accepted_at: Slot,
+    /// Whether the batch may change a member the census counts, which decides
+    /// whether the statement carries the census part.
+    counted: CountedMembers,
 }
 
 /// The text of the update, one per branch.
@@ -233,6 +243,7 @@ fn update_tree(shape: &UpdateShape) -> Result<DeleteUsing<UnnestAliased<WithQuer
         instances,
         grains,
         accepted_at,
+        counted,
     } = shape;
     let columns = update_staging_columns();
     let GrainArrays {
@@ -298,8 +309,13 @@ fn update_tree(shape: &UpdateShape) -> Result<DeleteUsing<UnnestAliased<WithQuer
         .cte(CommonTableExpression::new().table_name(Moved).query(moved_rows(target, Ents)).to_owned())
         .cte(CommonTableExpression::new().table_name(Attrs).query(rewritten_rows(target, Ents)).to_owned())
         .cte(CommonTableExpression::new().table_name(Added).query(added_rows(target, Ents)?).to_owned());
-    for census in CensusStatements::of(target, Srch, CensusChange::Replaced)?.ctes() {
-        with.cte(census);
+    match counted {
+        CountedMembers::MayChange => {
+            for census in CensusStatements::of(target, Srch, CensusChange::Replaced)?.ctes() {
+                with.cte(census);
+            }
+        }
+        CountedMembers::AsStored => {}
     }
     let statement = with.query(
         Query::select()
@@ -377,6 +393,7 @@ mod tests {
     use crate::{
         current_attribute::{staged_grains::StagedGrains, staged_rows::StagedRows, staging::staged_columns},
         entity::{
+            census::counted_members::CountedMembers,
             params::PreparedEntityColumns,
             write::{placeholders, search_rewrite::search_rewrite, staging::update_staging_columns, update::entity_update_statement},
         },
@@ -393,9 +410,18 @@ mod tests {
         "2026-01-01T00:00:00Z".parse().expect("a valid instant")
     }
 
-    /// The rendered update of no entity on `target`.
+    /// The rendered update of no entity on `target`, stating nothing of the
+    /// members the census counts.
     fn update_on(target: &ContextTarget) -> String {
-        let entities = PreparedEntityColumns::with_capacity(0);
+        update_stating(target, PreparedEntityColumns::with_capacity(0).counted_members)
+    }
+
+    /// The rendered update of no entity on `target`, its batch stating
+    /// `counted`.
+    fn update_stating(target: &ContextTarget, counted: CountedMembers) -> String {
+        let mut entities = PreparedEntityColumns::with_capacity(0);
+        entities.counted_members = counted;
+        let entities = entities;
         text_of_query(
             entity_update_statement(target, &entities, StagedRows::default(), StagedGrains::default(), &[], accepted_at())
                 .expect("the fixed update builds")
@@ -538,6 +564,18 @@ mod tests {
         ] {
             assert!(sql.contains(&format!(r#"INSERT INTO "{ledger}""#)), "{ledger}: {sql}");
         }
+    }
+
+    /// A batch that keeps every member the census counts carries no census
+    /// part and binds what a counting one binds; the two are rendered and
+    /// cached apart.
+    #[test]
+    fn an_update_keeping_the_counted_members_carries_no_census() {
+        let kept = update_stating(&ContextTarget::Live, CountedMembers::AsStored);
+        assert!(!kept.contains("census"), "{kept}");
+        let counting = update();
+        assert!(counting.contains(r#""census_shapes" AS (SELECT"#), "{counting}");
+        pretty_assertions::assert_eq!(placeholders(&kept), placeholders(&counting));
     }
 
     #[test]

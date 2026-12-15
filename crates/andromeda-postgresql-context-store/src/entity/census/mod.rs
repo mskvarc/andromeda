@@ -13,6 +13,8 @@
 //! count equals what the search rows' type and instance arrays add up to,
 //! which is the invariant the integration suites check the census against.
 
+/// What an update states about the members the census counts.
+pub mod counted_members;
 /// The changes a set-write adds beside its `entity_search` write.
 pub(crate) mod delta;
 /// Replacing each key's rows with their sum.
