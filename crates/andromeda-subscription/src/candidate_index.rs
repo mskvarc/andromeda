@@ -19,29 +19,34 @@
 //! neither, and a change committed under a version is never routed away by a
 //! geometry it did not have (clause 5.8.6).
 //!
+//! A subscription whose `q` orders one attribute against a number, and whose
+//! `geoQ` has no box, is routed by that number rather than by its selectors
+//! (the bound routing): a change reaches it only when a state the change
+//! carries may pass its `q`, and the matcher then checks its selectors.
+//!
 //! A periodic subscription is routed by nothing: Table 5.2.12-1 gives it its
 //! own grid, and the matcher refuses it every change.
 
 use crate::{
+    bound_routing::{BoundRouting, bound_of},
     candidate_funnel::MatchOutcome,
     compiled::CompiledSubscription,
     geo_routing::{GeoRouting, Placed, PlacedGeoQ, Placement},
     indexed_subscription::IndexedSubscription,
     matching::{matches_subscription, selects_change},
-    membership::Membership,
+    membership::{Membership, drop_member, drop_selectors},
     notification_slot::NotificationCadence,
     selector_routing::{SelectorRef, SelectorRouting, SelectorShape},
     superseded_selection::SupersededSelections,
+    trigger_buckets::TriggerBuckets,
 };
 use andromeda_context_commit::{change_event::ChangeEvent, store_instant::StoreInstant, subscription_key::SubscriptionKey};
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_iri::EntityTypeIri, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::notification::NotificationTrigger;
 use andromeda_telemetry::subscription::CandidateFunnel;
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::{collections::HashMap, hash::Hash, mem, ptr, sync::Arc};
-use strum::EnumCount;
+use std::{collections::HashMap, mem, ptr, sync::Arc};
 
 /// The routing buckets, by type, id, trigger, watched attribute and place,
 /// over the active subscriptions of one tenant on one branch.
@@ -63,8 +68,8 @@ pub struct CandidateIndex {
     /// Subscriptions without selectors, or with one no type or id bucket can
     /// route, reached by every change.
     wildcard: FxHashSet<SubscriptionKey>,
-    /// Subscriptions listening to each trigger, indexed by trigger slot.
-    by_trigger: [FxHashSet<SubscriptionKey>; NotificationTrigger::COUNT],
+    /// Subscriptions listening to each trigger.
+    by_trigger: TriggerBuckets,
     /// Subscriptions with `watchedAttributes`, by each attribute they watch.
     by_watched_attribute: HashMap<AttributeIri, FxHashSet<SubscriptionKey>>,
     /// Subscriptions without `watchedAttributes`, which watch every attribute.
@@ -76,18 +81,8 @@ pub struct CandidateIndex {
     superseded: SupersededSelections,
     /// The subscriptions in force routed by the place their `geoQ` names.
     geo: GeoRouting,
-}
-
-/// The slot of a trigger in the per-trigger bucket array.
-const fn trigger_slot(trigger: NotificationTrigger) -> usize {
-    match trigger {
-        NotificationTrigger::EntityCreated => 0,
-        NotificationTrigger::EntityUpdated => 1,
-        NotificationTrigger::EntityDeleted => 2,
-        NotificationTrigger::AttributeCreated => 3,
-        NotificationTrigger::AttributeUpdated => 4,
-        NotificationTrigger::AttributeDeleted => 5,
-    }
+    /// The subscriptions in force routed by the bound of their `q`.
+    bounds: BoundRouting,
 }
 
 impl CandidateIndex {
@@ -100,12 +95,13 @@ impl CandidateIndex {
             by_type: HashMap::new(),
             by_entity_id: HashMap::new(),
             wildcard: FxHashSet::default(),
-            by_trigger: Default::default(),
+            by_trigger: TriggerBuckets::default(),
             by_watched_attribute: HashMap::new(),
             watch_all: FxHashSet::default(),
             membership: FxHashMap::default(),
             superseded: SupersededSelections::default(),
             geo: GeoRouting::new(tenant),
+            bounds: BoundRouting::default(),
         }
     }
 
@@ -158,10 +154,17 @@ impl CandidateIndex {
     }
 
     /// File `compiled` in every bucket its selectors, triggers, watched
-    /// attributes and placed `geoQ` name, and record them.
+    /// attributes and placed `geoQ` name, or the bound of its `q` in place of
+    /// its selectors, and record them.
     fn route(&mut self, compiled: &CompiledSubscription, geo_q: Option<PlacedGeoQ>) -> Membership {
         let key = compiled.key;
-        let mut selectors = SelectorRouting::of(compiled, if geo_q.is_some() { Placed::ByPlace } else { Placed::ByType });
+        let mut selectors = match geo_q.is_none().then(|| bound_of(compiled)).flatten() {
+            Some((comparison, bound)) => {
+                self.bounds.file(key, comparison, bound);
+                SelectorRouting::default()
+            }
+            None => SelectorRouting::of(compiled, if geo_q.is_some() { Placed::ByPlace } else { Placed::ByType }),
+        };
         let places = geo_q.map(|geo_q| self.geo.place(key, geo_q, mem::take(&mut selectors.by_place)));
         if selectors.wildcard {
             self.wildcard.insert(key);
@@ -172,9 +175,7 @@ impl CandidateIndex {
         for (id, selector) in &selectors.by_entity_id {
             self.by_entity_id.entry(id.clone()).or_default().insert(*selector); // clone: the index takes an owned key while the selectors keep theirs
         }
-        for trigger in &compiled.triggers {
-            self.by_trigger[trigger_slot(*trigger)].insert(key);
-        }
+        self.by_trigger.file(key, &compiled.triggers);
         let watched_attributes = if let Some(watched) = &compiled.watched_attrs {
             for name in watched {
                 self.by_watched_attribute.entry(name.clone()).or_default().insert(key); // clone: the index takes an owned key while the compiled subscription keeps its names
@@ -205,52 +206,30 @@ impl CandidateIndex {
     fn unindex(&mut self, id: &Identifier) -> Option<Arc<CompiledSubscription>> {
         let key = self.keys_by_id.remove(id)?;
         let compiled = self.entries.remove(&key);
+        self.bounds.unfile(key);
         if let Some(membership) = self.membership.remove(&key) {
             if let Some(places) = &membership.places {
                 self.geo.unplace(id, key, places);
             }
             self.wildcard.remove(&key);
             for type_name in membership.type_buckets() {
-                Self::drop_selectors(&mut self.by_type, type_name, key);
+                drop_selectors(&mut self.by_type, type_name, key);
             }
             for entity_id in membership.id_buckets() {
-                Self::drop_selectors(&mut self.by_entity_id, entity_id, key);
+                drop_selectors(&mut self.by_entity_id, entity_id, key);
             }
-            for trigger in membership.triggers {
-                self.by_trigger[trigger_slot(trigger)].remove(&key);
-            }
+            self.by_trigger.unfile(key, &membership.triggers);
             for name in &membership.watched_attributes {
-                Self::drop_member(&mut self.by_watched_attribute, name, key);
+                drop_member(&mut self.by_watched_attribute, name, key);
             }
             self.watch_all.remove(&key);
         }
         compiled
     }
 
-    /// Remove the selectors of `key` from `bucket`, dropping the bucket once
-    /// it is empty.
-    fn drop_selectors<K: Hash + Eq>(buckets: &mut HashMap<K, FxHashSet<SelectorRef>>, bucket: &K, key: SubscriptionKey) {
-        if let Some(refs) = buckets.get_mut(bucket) {
-            refs.retain(|selector| selector.subscription != key);
-            if refs.is_empty() {
-                buckets.remove(bucket);
-            }
-        }
-    }
-
-    /// Remove `key` from `bucket`, dropping the bucket once it is empty.
-    fn drop_member<K: Hash + Eq>(buckets: &mut HashMap<K, FxHashSet<SubscriptionKey>>, bucket: &K, key: SubscriptionKey) {
-        if let Some(keys) = buckets.get_mut(bucket) {
-            keys.remove(&key);
-            if keys.is_empty() {
-                buckets.remove(bucket);
-            }
-        }
-    }
-
-    /// Route one event through the funnel, by its selectors and by the place
-    /// `placement` reaches, and evaluate the survivors with the authoritative
-    /// matcher.
+    /// Route one event through the funnel, by its selectors, by the bounds
+    /// the states `placement` carries pass and by the place `placement`
+    /// reaches, and evaluate the survivors with the authoritative matcher.
     ///
     /// The trigger stage keeps a subscription listening to any trigger the
     /// change raises; the matcher then decides whether one of them was raised
@@ -258,16 +237,12 @@ impl CandidateIndex {
     /// whose `geoQ` the caller judges with its other entity filters.
     pub fn find_matching(&self, event: &ChangeEvent, placement: Placement<'_, '_>) -> MatchOutcome {
         let mut routed = self.route_selectors(event);
+        self.bounds.route(&placement, &self.entries, &mut routed);
         let placed = self.geo.route(&event.entity_types, placement, &self.keys_by_id);
         let placed_count = placed.len();
         routed.extend(placed);
         let routed_count = routed.len();
-        let listening: Vec<&FxHashSet<SubscriptionKey>> = event
-            .change
-            .triggers()
-            .into_iter()
-            .map(|trigger| &self.by_trigger[trigger_slot(trigger)])
-            .collect();
+        let listening = self.by_trigger.listening(event.change.triggers());
         let watching = self.watching_changed_attributes(event);
         let watched: Vec<SubscriptionKey> = routed
             .into_iter()
