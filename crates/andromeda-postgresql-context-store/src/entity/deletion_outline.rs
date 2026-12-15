@@ -34,6 +34,7 @@ use andromeda_postgresql_schema::{
 };
 use andromeda_postgresql_seaquery::{
     literal::int_literal,
+    pg_array::among_selected,
     pg_operator::PgBinaryOperator,
     statement::Statement,
     statement_arguments::StatementArguments,
@@ -106,22 +107,27 @@ fn outline_read<'a>(target: &ContextTarget, ids: &'a [Identifier]) -> ShapedStat
 ///   e.entity_key, e.write_count, NULL AS dataset_key, NULL AS attribute_kind
 /// FROM entities e JOIN entity_search s ON s.entity_key = e.entity_key
 /// JOIN entity_type_names n ON n.entity_type_name_key = ANY(s.entity_type_name_keys)
-/// WHERE e.id = $1 | e.id = ANY($1)
+/// WHERE s.entity_key = ANY(ARRAY(SELECT entity_key FROM entities
+///   WHERE id = $1 | id = ANY($1)))
 /// UNION ALL (SELECT an.name, 1, NULL, NULL, ca.entity_key, NULL, ca.dataset_key,
 ///   ca.attribute_kind
-///   FROM entities e JOIN current_attributes ca ON ca.entity_key = e.entity_key
+///   FROM current_attributes ca
 ///   JOIN attribute_names an ON an.attribute_name_key = ca.attribute_name_key
-///   WHERE e.id = $1 | e.id = ANY($1))
+///   WHERE ca.entity_key = ANY(ARRAY(SELECT entity_key FROM entities
+///     WHERE id = $1 | id = ANY($1))))
 /// ```
 ///
 /// One statement reads the version and the instances from one snapshot, so an
 /// instance a concurrent write adds after it moves the version past the one
 /// read and the deletion's compare-and-set refuses it, rather than the deletion
-/// leaving that instance without a tombstone. Nothing is sorted: the rows are
-/// grouped by entity once read, and the types of each listed by name.
+/// leaving that instance without a tombstone. Each part reaches the search and
+/// attribute rows through an index condition on the entities' keys, collected
+/// once, so statistics that count none of those rows never turn the read into
+/// a scan of the whole table. Nothing is sorted: the rows are grouped by entity
+/// once read, and the types of each listed by name.
 fn outline_statement(shape: &OutlineShape) -> SelectStatement {
-    let identified = || is_member_of(Expr::col((E, Entities::Id)), shape.ids);
-    let mut types = types_statement(&shape.target, identified());
+    let outlined = |operand: Expr| among_selected(operand, outlined_keys(&shape.target, shape.ids));
+    let mut types = types_statement(&shape.target, outlined(Expr::col((Search, EntitySearch::EntityKey))));
     types
         .expr_as(int_literal(TYPE_PART.into()), Part)
         .column((E, Entities::Id))
@@ -130,13 +136,25 @@ fn outline_statement(shape: &OutlineShape) -> SelectStatement {
         .column((E, Entities::WriteCount))
         .expr_as(Keyword::Null, CurrentAttributes::DatasetKey)
         .expr_as(Keyword::Null, CurrentAttributes::AttributeKind);
-    types.union(UnionType::All, outline_instances_statement(&shape.target, identified()));
+    types.union(
+        UnionType::All,
+        outline_instances_statement(&shape.target, outlined(Expr::col((Instance, CurrentAttributes::EntityKey)))),
+    );
     types
 }
 
-/// One row per attribute instance each entity `identified` selects holds, its
-/// columns aligned with the type rows of [`outline_statement`].
-fn outline_instances_statement(target: &ContextTarget, identified: SimpleExpr) -> SelectStatement {
+/// The keys of the entities `ids` names in the branch `target` names.
+fn outlined_keys(target: &ContextTarget, ids: SuppliedMembership) -> SelectStatement {
+    Query::select()
+        .column(Entities::EntityKey)
+        .from(table_of(target, Entities::Table))
+        .and_where(is_member_of(Expr::col(Entities::Id), ids))
+        .take()
+}
+
+/// One row per attribute instance `outlined` selects, its columns aligned with
+/// the type rows of [`outline_statement`].
+fn outline_instances_statement(target: &ContextTarget, outlined: SimpleExpr) -> SelectStatement {
     let mut statement = Query::select();
     statement
         .column((AttributeNameRow, AttributeNames::Name))
@@ -147,15 +165,9 @@ fn outline_instances_statement(target: &ContextTarget, identified: SimpleExpr) -
         .expr(Keyword::Null)
         .column((Instance, CurrentAttributes::DatasetKey))
         .column((Instance, CurrentAttributes::AttributeKind))
-        .from_as(table_of(target, Entities::Table), E)
-        .join_as(
-            JoinType::InnerJoin,
-            table_of(target, CurrentAttributes::Table),
-            Instance,
-            Expr::col((Instance, CurrentAttributes::EntityKey)).equals((E, Entities::EntityKey)),
-        );
+        .from_as(table_of(target, CurrentAttributes::Table), Instance);
     join_attribute_name(&mut statement, JoinType::InnerJoin, Expr::col((Instance, CurrentAttributes::AttributeNameKey)));
-    statement.and_where(identified);
+    statement.and_where(outlined);
     statement
 }
 

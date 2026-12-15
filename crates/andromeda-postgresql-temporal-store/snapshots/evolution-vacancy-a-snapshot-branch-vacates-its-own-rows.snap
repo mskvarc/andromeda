@@ -1,0 +1,106 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/evolution_vacancy.rs
+---
+WITH
+"vacated" AS (
+  SELECT
+    "entity_key",
+    "entities"."created_at" IS NOT NULL AS "kept"
+  FROM
+    "snap_3"."entities"
+  WHERE
+    "entity_key" IN (
+      SELECT
+        $1)
+    AND "entities"."evolution_created_at" IS NOT NULL
+),
+"gone" AS (
+  DELETE FROM
+    "snap_3"."entities"
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          NOT "kept"
+      )
+    )
+),
+"retired" AS (
+  UPDATE
+    "snap_3"."entities"
+  SET
+    "evolution_created_at" = NULL,
+    "evolution_modified_at" = NULL,
+    "evolution_active_until" = NULL,
+    "evolution_type_name_keys" = NULL,
+    "deleted_or_queued_at" = NULL
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          "kept"
+      )
+    )
+),
+"released_claims" AS (
+  DELETE FROM
+    "snap_3"."attribute_history_instance_claims"
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          "kept"
+      )
+    )
+),
+"unflagged" AS (
+  UPDATE
+    "snap_3"."entity_type_members"
+  SET
+    "is_evolution_member" = FALSE
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          "kept"
+      )
+    )
+    AND "is_current_member"
+),
+"strays" AS (
+  DELETE FROM
+    "snap_3"."entity_type_members"
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          "kept"
+      )
+    )
+    AND (NOT "is_current_member")
+)
+SELECT
+  COUNT(*)
+FROM
+  "vacated"
+1: Int 7

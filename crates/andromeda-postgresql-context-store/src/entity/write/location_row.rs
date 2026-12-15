@@ -27,7 +27,7 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::{Entities, EntityLocation};
-use andromeda_postgresql_seaquery::{literal::int_literal, pg_operator::PgBinaryOperator, transaction_id::current_transaction_id};
+use andromeda_postgresql_seaquery::{literal::int_literal, pg_array::among_selected, pg_operator::PgBinaryOperator, transaction_id::current_transaction_id};
 use sea_query::{CaseStatement, Cond, DeleteStatement, Expr, ExprTrait, Iden, InsertStatement, JoinType, Query, SelectStatement, SimpleExpr, UpdateStatement};
 
 /// A stored location row a first `location` is tested against, `held`.
@@ -158,11 +158,11 @@ pub(super) fn relocated(target: &ContextTarget) -> UpdateStatement {
 }
 
 /// The location rows of the Entities `keys` selects, deleted:
-/// `DELETE FROM entity_location WHERE entity_key IN (<keys>)`.
+/// `DELETE FROM entity_location WHERE entity_key = ANY(ARRAY(<keys>))`.
 pub(super) fn removed_locations(target: &ContextTarget, keys: SelectStatement) -> DeleteStatement {
     Query::delete()
         .from_table(table_of(target, EntityLocation::Table))
-        .and_where(Expr::col(EntityLocation::EntityKey).in_subquery(keys))
+        .and_where(among_selected(Expr::col(EntityLocation::EntityKey), keys))
         .take()
 }
 

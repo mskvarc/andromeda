@@ -15,7 +15,16 @@ FROM
   INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key"
   INNER JOIN "entity_type_names" AS "n" ON "n"."entity_type_name_key" = ANY("s"."entity_type_name_keys")
 WHERE
-  "e"."id" = ANY($1)
+  "s"."entity_key" = ANY(
+    ARRAY (
+      SELECT
+        "entity_key"
+      FROM
+        "entities"
+      WHERE
+        "id" = ANY($1)
+    )
+  )
 UNION ALL
 (
   SELECT
@@ -28,10 +37,18 @@ UNION ALL
     "ca"."dataset_key",
     "ca"."attribute_kind"
   FROM
-    "entities" AS "e"
-    INNER JOIN "current_attributes" AS "ca" ON "ca"."entity_key" = "e"."entity_key"
+    "current_attributes" AS "ca"
     INNER JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "ca"."attribute_name_key"
   WHERE
-    "e"."id" = ANY($1)
+    "ca"."entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "entities"
+        WHERE
+          "id" = ANY($1)
+      )
+    )
 )
 1: Array ARRAY ['urn:ngsi-ld:T:1','urn:ngsi-ld:T:2']

@@ -1,0 +1,133 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/evolution_vacancy.rs
+---
+WITH
+"vacated" AS (
+  SELECT
+    "entity_key",
+    "entities"."created_at" IS NOT NULL
+    OR EXISTS (
+      SELECT
+        $1
+      FROM
+        "temporal_append_intents"
+      WHERE
+        "temporal_append_intents"."entity_id" = "entities"."id"
+    ) AS "kept"
+  FROM
+    "entities"
+  WHERE
+    "entity_key" IN (
+      SELECT
+        $2)
+    AND (
+      "entities"."evolution_created_at" IS NOT NULL
+      OR "entities"."deleted_or_queued_at" IS NOT NULL
+    )
+),
+"gone" AS (
+  DELETE FROM
+    "entities"
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          NOT "kept"
+      )
+    )
+),
+"retired" AS (
+  UPDATE
+    "entities"
+  SET
+    "evolution_created_at" = NULL,
+    "evolution_modified_at" = NULL,
+    "evolution_active_until" = NULL,
+    "evolution_type_name_keys" = NULL,
+    "deleted_or_queued_at" = (
+      CASE
+        WHEN (
+          EXISTS (
+            SELECT
+              $3
+            FROM
+              "temporal_append_intents"
+            WHERE
+              "temporal_append_intents"."entity_id" = "entities"."id"
+          )
+        ) THEN "entities"."deleted_or_queued_at"
+        ELSE NULL
+      END
+    )
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          "kept"
+      )
+    )
+),
+"released_claims" AS (
+  DELETE FROM
+    "attribute_history_instance_claims"
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          "kept"
+      )
+    )
+),
+"unflagged" AS (
+  UPDATE
+    "entity_type_members"
+  SET
+    "is_evolution_member" = FALSE
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          "kept"
+      )
+    )
+    AND "is_current_member"
+),
+"strays" AS (
+  DELETE FROM
+    "entity_type_members"
+  WHERE
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "vacated"
+        WHERE
+          "kept"
+      )
+    )
+    AND (NOT "is_current_member")
+)
+SELECT
+  COUNT(*)
+FROM
+  "vacated"
+1: Int 1
+2: Int 7
+3: Int 1
