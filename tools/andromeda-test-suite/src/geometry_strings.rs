@@ -41,7 +41,7 @@ pub fn gate(namespace: &Namespace) -> Result<Value> {
     }))
 }
 
-/// How a geometry is written as a `GeoProperty` value.
+/// How a geometry is written, as a `GeoProperty` value or as a registration's geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Written {
     /// As the geometry object.

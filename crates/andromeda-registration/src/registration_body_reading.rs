@@ -7,9 +7,10 @@
 //! read-only members of Table 5.2.9-2 are read and set aside,
 //! and every other member becomes a Context Source Property held as data
 //! (clause 4.9). A Context Source Property is captured as JSON of its own, so
-//! the JSON `null` the body reader refuses everywhere else is refused here. The reading is written by hand rather than derived because the
-//! catch-all a derive offers (`#[serde(flatten)]`) buffers the whole body,
-//! geometries included, before reading any of it.
+//! the JSON `null` the body reader refuses everywhere else is refused here.
+//! The reading is written by hand rather than derived because the catch-all a
+//! derive offers (`#[serde(flatten)]`) buffers the whole body, geometries
+//! included, before reading any of it.
 
 use crate::{
     csr_member::CsrMember,
@@ -19,10 +20,7 @@ use crate::{
 use andromeda_json_literal::{JsonLiteral, piece::JsonKind};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::{
-    clearable::{Clearable, ClearableSeed},
-    clearable_array,
-};
+use andromeda_ngsi_ld_model::{clearable::Clearable, clearable_array};
 use andromeda_ngsi_ld_representation::aliased_deserializer::{geometry_bound_capture::GeometryBoundCapture, typed_member_capture::TypedMemberCapture};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::{
@@ -178,8 +176,8 @@ fn read_geometry<'de, A: MapAccess<'de>>(slot: &mut Clearable<RegistrationGeomet
 
 /// The seed of a geometry member read within `positions`: the NGSI-LD Null or
 /// a geometry, read as a typed member.
-const fn geometry_member(positions: Option<GeometryPositionLimit>) -> TypedMemberCapture<ClearableSeed<RegistrationGeometrySeed>> {
-    TypedMemberCapture::new(ClearableSeed::new(RegistrationGeometry::within(positions)))
+const fn geometry_member(positions: Option<GeometryPositionLimit>) -> TypedMemberCapture<RegistrationGeometrySeed> {
+    TypedMemberCapture::new(RegistrationGeometry::within(positions))
 }
 
 /// Read the value of `member`, whose data type is an array, into `slot`: an
