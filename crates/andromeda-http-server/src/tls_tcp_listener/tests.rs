@@ -7,6 +7,7 @@ use crate::{
     execution::serve_listener,
     field_section::HeaderSectionPolicy,
     listener_security::TCP_HANDSHAKE_POLICY,
+    no_delay_tcp_listener::NoDelayTcpListener,
     tls_tcp_listener::TlsTcpListener,
 };
 use andromeda_configuration::{
@@ -22,7 +23,7 @@ use andromeda_server_tls::{
     server_config_feed::ServerConfigFeed,
     test_identity::{authority::TestAuthority, identity::TestIdentity, identity_files::IdentityFiles},
 };
-use axum::{Router, routing::get};
+use axum::{Router, routing::get, serve::Listener};
 use reqwest::{Certificate, Client, ClientBuilder, Identity, Response, StatusCode, Version, tls};
 use std::{error::Error, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
@@ -40,6 +41,7 @@ type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// How the listener under test treats client certificates.
+#[derive(Clone, Copy)]
 enum ClientPolicy<'authority> {
     /// No client certificate is requested.
     Anonymous,
@@ -67,9 +69,23 @@ struct RunningTlsListener {
     server: JoinHandle<Result<(), HttpServerError>>,
 }
 
-impl RunningTlsListener {
-    /// Serve `router` over TLS under the given version floor and client policy.
-    async fn start(router: Router, minimum_protocol_version: MinimumProtocolVersion, clients: ClientPolicy<'_>) -> TestResult<RunningTlsListener> {
+/// The material of a TLS listener: its authority, the server identity files,
+/// their watch and the feed of the configuration built from them.
+struct TlsMaterial {
+    /// The authority that issued the server's certificate.
+    authority: TestAuthority,
+    /// The server identity files.
+    files: IdentityFiles,
+    /// The watch of the files.
+    watch: TlsMaterialWatch,
+    /// The configuration feed the listener handshakes with.
+    feed: ServerConfigFeed,
+}
+
+impl TlsMaterial {
+    /// Material for a listener under the given version floor and client
+    /// policy.
+    fn issued(minimum_protocol_version: MinimumProtocolVersion, clients: ClientPolicy<'_>) -> TestResult<TlsMaterial> {
         let authority = TestAuthority::generate()?;
         let files = IdentityFiles::write(&authority.issue_server_identity()?)?;
         let (client_authentication, client_ca_path) = match clients {
@@ -90,9 +106,17 @@ impl RunningTlsListener {
         };
         let watch = TlsMaterialWatch::start(&config)?;
         let feed = watch.feed(TCP_HANDSHAKE_POLICY)?;
+        Ok(TlsMaterial { authority, files, watch, feed })
+    }
+}
+
+impl RunningTlsListener {
+    /// Serve `router` over TLS under the given version floor and client policy.
+    async fn start(router: Router, minimum_protocol_version: MinimumProtocolVersion, clients: ClientPolicy<'_>) -> TestResult<RunningTlsListener> {
+        let TlsMaterial { authority, files, watch, feed } = TlsMaterial::issued(minimum_protocol_version, clients)?;
         let socket = TcpListener::bind("127.0.0.1:0").await?;
         let address = socket.local_addr()?;
-        let listener = TlsTcpListener::new(socket, feed.clone(), HANDSHAKE_TIMEOUT);
+        let listener = TlsTcpListener::new(NoDelayTcpListener::new(socket), feed.clone(), HANDSHAKE_TIMEOUT);
         let (shutdown, shutdown_receiver) = oneshot::channel();
         let server = tokio::spawn(serve_listener(
             listener,
@@ -182,6 +206,21 @@ fn presented_leaf(response: &Response) -> Option<Vec<u8>> {
 /// Request `/test` and return the response body.
 async fn fetch(client: &Client, running: &RunningTlsListener) -> TestResult<String> {
     Ok(client.get(running.url("/test")).send().await?.error_for_status()?.text().await?)
+}
+
+#[tokio::test]
+async fn a_connection_the_tls_listener_accepts_has_nagles_algorithm_off() -> TestResult {
+    let material = TlsMaterial::issued(MinimumProtocolVersion::Tls12, ClientPolicy::Anonymous)?;
+    let socket = TcpListener::bind("127.0.0.1:0").await?;
+    let address = socket.local_addr()?;
+    let mut listener = TlsTcpListener::new(NoDelayTcpListener::new(socket), material.feed.clone(), HANDSHAKE_TIMEOUT);
+    let client = trusting(&material.authority)?.build()?;
+    let request = tokio::spawn(async move { client.get(format!("https://localhost:{}/test", address.port())).send().await });
+    let (accepted, _peer) = timeout(Duration::from_secs(5), listener.accept()).await?;
+    assert!(accepted.get_ref().0.nodelay()?);
+    drop(accepted);
+    request.abort();
+    Ok(())
 }
 
 #[tokio::test]
