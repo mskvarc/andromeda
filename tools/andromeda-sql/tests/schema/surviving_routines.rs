@@ -35,11 +35,11 @@ fn only_the_dictionary_triggers_the_attribute_checks_and_the_structured_value_re
         surviving,
         [
             "refuse_dictionary_change",
-            "check_current_attribute_entities",
             "cascade_entity_current_attributes",
-            "check_current_attribute_name_keys",
             "sub_attribute_value_object",
+            "check_current_attribute_inserted_entities",
             "check_current_attribute_new_entities",
+            "check_current_attribute_inserted_name_keys",
             "check_current_attribute_new_name_keys",
         ]
     );

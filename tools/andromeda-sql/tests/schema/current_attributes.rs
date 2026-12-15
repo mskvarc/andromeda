@@ -421,8 +421,12 @@ fn instance_references_are_checked_per_statement() -> Result<(), PinError> {
     // An update keeps its grain, so its check reads both transition tables and
     // locks only the keys the rows reference anew.
     for (what, inserting, updating) in [
-        ("entities", "check_current_attribute_entities", "check_current_attribute_new_entities"),
-        ("name_keys", "check_current_attribute_name_keys", "check_current_attribute_new_name_keys"),
+        ("entities", "check_current_attribute_inserted_entities", "check_current_attribute_new_entities"),
+        (
+            "name_keys",
+            "check_current_attribute_inserted_name_keys",
+            "check_current_attribute_new_name_keys",
+        ),
     ] {
         for (event, tables, checking) in [
             ("insert", "new table as new_rows", inserting),
@@ -438,19 +442,57 @@ fn instance_references_are_checked_per_statement() -> Result<(), PinError> {
         let anew = function_definition(&schema, updating)?;
         assert!(anew.contains("except"), "{updating} locks every key it reads: {anew}");
     }
-    let entities = function_definition(&schema, "check_current_attribute_entities")?;
-    assert!(entities.contains("%I.entities where entity_key = any ($1) for key share"), "{entities}");
-    assert!(entities.contains("raise foreign_key_violation"), "{entities}");
-    let names = function_definition(&schema, "check_current_attribute_name_keys")?;
-    for checked in [
-        "public.attribute_names",
-        "cross join unnest(written.sub_attributes) element",
-        "for key share",
-        "raise foreign_key_violation",
-    ] {
-        assert!(names.contains(checked), "the attribute name check lacks `{checked}`: {names}");
+    for checking in ["check_current_attribute_inserted_entities", "check_current_attribute_new_entities"] {
+        let entities = function_definition(&schema, checking)?;
+        assert!(entities.contains("%I.entities where entity_key = any ($1) for key share"), "{entities}");
+        assert!(entities.contains("raise foreign_key_violation"), "{entities}");
+        assert!(
+            entities.contains("if cardinality(entity_keys) = 0 then return null; end if;"),
+            "{checking} locks without an Entity to lock: {entities}"
+        );
     }
-    assert!(!names.contains("unit_code"), "a unit code references nothing in the database: {names}");
+    // The statement that locks names locks `attribute_names` itself even with
+    // no key left, so each check returns before it when its rows add no name.
+    for (checking, guard) in [
+        (
+            "check_current_attribute_inserted_name_keys",
+            "if not exists (select from new_rows) then return null; end if; with written_names as (",
+        ),
+        (
+            "check_current_attribute_new_name_keys",
+            "cross join unnest(stored.sub_attributes) element)) then return null; end if; with added_names as (",
+        ),
+    ] {
+        let names = function_definition(&schema, checking)?;
+        for checked in [
+            "public.attribute_names",
+            "cross join unnest(written.sub_attributes) element",
+            "for key share",
+            "raise foreign_key_violation",
+            guard,
+        ] {
+            assert!(names.contains(checked), "{checking} lacks `{checked}`: {names}");
+        }
+        assert!(!names.contains("unit_code"), "a unit code references nothing in the database: {names}");
+    }
+    Ok(())
+}
+
+/// PostgreSQL plans a statement that neither binds nor assigns a PL/pgSQL
+/// variable once per session under any plan cache mode, and one that does on
+/// every call under `force_custom_plan`. Each name check reads its keys and
+/// locks them in one statement of the first kind over its transition tables.
+#[test]
+fn the_name_checks_bind_no_variable() -> Result<(), PinError> {
+    let schema = schema()?;
+    for checking in ["check_current_attribute_inserted_name_keys", "check_current_attribute_new_name_keys"] {
+        let names = function_definition(&schema, checking)?;
+        assert!(
+            names.contains("named.attribute_name_key = any (array(select "),
+            "{checking} locks names it read into a variable: {names}"
+        );
+        assert!(!names.contains(":="), "{checking} assigns a variable: {names}");
+    }
     Ok(())
 }
 
