@@ -20,7 +20,7 @@ use andromeda_postgresql_schema::{
     name_dictionary::EntityTypeNames,
 };
 use andromeda_postgresql_seaquery::pg_array::any;
-use sea_query::{Expr, ExprTrait, Iden, JoinType, Order, Query, SelectStatement};
+use sea_query::{Expr, ExprTrait, Iden, JoinType, Order, Query, SelectStatement, SimpleExpr};
 use sqlx::Row;
 
 /// Alias `s` for the entity's search row.
@@ -41,6 +41,14 @@ pub(crate) struct Search;
 /// a set (clause 4.6.3 gives them no order); they are listed by name so every
 /// read of one entity lists them alike.
 pub(crate) fn entity_types_statement(target: &ContextTarget, id: &str) -> SelectStatement {
+    let mut statement = types_statement(target, Expr::col((E, Entities::Id)).eq(id));
+    statement.order_by((TypeName, EntityTypeNames::Name), Order::Asc);
+    statement
+}
+
+/// One row per type each entity `identified` selects carries, in no order,
+/// the entity's search row under the alias [`Search`].
+pub(crate) fn types_statement(target: &ContextTarget, identified: SimpleExpr) -> SelectStatement {
     let mut statement = Query::select();
     statement
         .column((TypeName, EntityTypeNames::Name))
@@ -52,9 +60,7 @@ pub(crate) fn entity_types_statement(target: &ContextTarget, id: &str) -> Select
             Expr::col((Search, EntitySearch::EntityKey)).equals((E, Entities::EntityKey)),
         );
     join_type_name(&mut statement, JoinType::InnerJoin, any(Expr::col((Search, EntitySearch::EntityTypeNameKeys))));
-    statement
-        .and_where(Expr::col((E, Entities::Id)).eq(id))
-        .order_by((TypeName, EntityTypeNames::Name), Order::Asc);
+    statement.and_where(identified);
     statement
 }
 

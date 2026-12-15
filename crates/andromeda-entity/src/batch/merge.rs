@@ -16,7 +16,7 @@ use crate::{
         BatchResult,
         admitted_batch::{AdmittedBatchEntity, prepared_chunk},
         chunk::UpdatedStates,
-        chunk_read_modify_write::{ChunkRead, ChunkRewrite, PlannedWrite},
+        chunk_read_modify_write::{ChunkRewrite, PlannedWrite},
         prepare::PreparedEntity,
     },
     entity_snapshot::EntitySnapshot,
@@ -39,7 +39,7 @@ struct MergeRewrite<'a> {
 impl ChunkRewrite for MergeRewrite<'_> {
     type Entry = PreparedEntity;
 
-    const READ: ChunkRead = ChunkRead::Snapshots;
+    type Read = EntitySnapshot;
 
     fn id(entry: &PreparedEntity) -> &Identifier {
         &entry.id
@@ -48,7 +48,7 @@ impl ChunkRewrite for MergeRewrite<'_> {
     fn build(
         &self,
         entry: PreparedEntity,
-        snapshot: Option<&EntitySnapshot>,
+        snapshot: Option<EntitySnapshot>,
         now: SystemInstant,
     ) -> Result<PlannedWrite<PreparedEntity>, Box<(Identifier, EntityError)>> {
         let Some(snapshot) = snapshot else {
@@ -63,7 +63,7 @@ impl ChunkRewrite for MergeRewrite<'_> {
             self.target,
             entry.id.clone(), // clone: the entry is kept to rebuild the write if the store refuses it
             UpdatedStates {
-                previous: snapshot,
+                previous: &snapshot,
                 current: merged,
             },
             now,

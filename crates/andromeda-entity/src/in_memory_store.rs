@@ -149,12 +149,18 @@ impl InMemoryStore {
     /// The row of the entity `id` names, counted as a state read, after the
     /// writer set to land before it.
     fn read(&self, id: &Identifier) -> Option<StoredRow> {
+        self.land_before_read();
+        self.payload_reads.fetch_add(1, Ordering::Relaxed);
+        self.row(id)
+    }
+
+    /// Let the writer set to land before the next read, if any, change the
+    /// rows: a read of the outline is a read as much as one of the state.
+    fn land_before_read(&self) {
         let before_read = self.before_read.lock().expect("the store lock is not poisoned").take();
         if let Some(write) = before_read {
             write(&mut self.rows.lock().expect("the store lock is not poisoned"));
         }
-        self.payload_reads.fetch_add(1, Ordering::Relaxed);
-        self.row(id)
     }
 
     /// Let the concurrent writer, if any, change the rows before a commit.
@@ -192,8 +198,13 @@ impl ContextCommitter for InMemoryStore {
 
 #[async_trait]
 impl DeletionOutlineReader for InMemoryStore {
-    async fn deletion_outline(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<DeletionOutline>, EntityError> {
-        Ok(self.stored(id).map(|(state, version)| outline_of(&state, version)))
+    async fn deletion_outlines(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, DeletionOutline>, EntityError> {
+        self.land_before_read();
+        Ok(ids
+            .iter()
+            // clone: the answer owns the identifiers it is keyed by
+            .filter_map(|id| self.stored(id).map(|(state, version)| (id.clone(), outline_of(&state, version))))
+            .collect())
     }
 
     async fn deletion_watchers(&self, _target: &ContextTarget) -> Result<DeletionWatchers, EntityError> {

@@ -7,11 +7,12 @@ use andromeda_entity::{
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use async_trait::async_trait;
+use std::collections::HashMap;
 
 #[async_trait]
 impl DeletionOutlineReader for EntityRepository {
-    async fn deletion_outline(&self, target: &ContextTarget, id: &Identifier) -> Result<Option<DeletionOutline>, EntityError> {
-        EntityRepository::deletion_outline(self, target, id).await.map_err(|error| classify(&error))
+    async fn deletion_outlines(&self, target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, DeletionOutline>, EntityError> {
+        EntityRepository::deletion_outlines(self, target, ids).await.map_err(|error| classify(&error))
     }
 
     async fn deletion_watchers(&self, target: &ContextTarget) -> Result<DeletionWatchers, EntityError> {

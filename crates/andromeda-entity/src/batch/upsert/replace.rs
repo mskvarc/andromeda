@@ -7,7 +7,7 @@ use crate::{
         BatchResult,
         admitted_batch::{AdmittedBatchEntity, prepared_chunk},
         chunk::UpdatedStates,
-        chunk_read_modify_write::{ChunkRead, ChunkRewrite, PlannedWrite},
+        chunk_read_modify_write::{ChunkRewrite, PlannedWrite},
         requested_state::{RequestedState, built},
         upsert::UpsertOutcome,
     },
@@ -32,7 +32,7 @@ struct ReplaceRewrite<'a> {
 impl ChunkRewrite for ReplaceRewrite<'_> {
     type Entry = RequestedState;
 
-    const READ: ChunkRead = ChunkRead::Snapshots;
+    type Read = EntitySnapshot;
 
     fn id(entry: &RequestedState) -> &Identifier {
         entry.id()
@@ -41,11 +41,11 @@ impl ChunkRewrite for ReplaceRewrite<'_> {
     fn build(
         &self,
         entry: RequestedState,
-        snapshot: Option<&EntitySnapshot>,
+        snapshot: Option<EntitySnapshot>,
         now: SystemInstant,
     ) -> Result<PlannedWrite<RequestedState>, Box<(Identifier, EntityError)>> {
         let (id, replacement) = entry.into_state()?;
-        self.service.replacement_write(self.target, id, replacement, snapshot, now)
+        self.service.replacement_write(self.target, id, replacement, snapshot.as_ref(), now)
     }
 }
 

@@ -43,14 +43,10 @@ use andromeda_context_commit::{
     write_outcome::single,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_entity::reads::attribute_change::deleted_instances;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::{
-    entity_change::{EntityChange, EntityLifecycle},
-    notification::ChangeOrigin,
-};
+use andromeda_ngsi_ld_model::{entity_change::EntityChange, notification::ChangeOrigin};
 use andromeda_telemetry::entity::{self, EntityOperation};
-use std::{ops::ControlFlow, sync::Arc};
+use std::{ops::ControlFlow, slice, sync::Arc};
 
 impl EntityService {
     /// Delete an entity by its URI (NGSI-LD 5.6.6).
@@ -99,11 +95,11 @@ impl EntityService {
     /// two reads are sent together and cost the deletion one round trip.
     async fn delete_attempt(&self, target: &ContextTarget, entity: WriteTarget<'_>, instant: AttemptInstant) -> Result<AfterAttempt, EntityError> {
         let id = entity.id;
-        let (outline, stored_watchers) = futures::join!(
-            self.deletion_outline.deletion_outline(target, id),
+        let (outlines, stored_watchers) = futures::join!(
+            self.deletion_outline.deletion_outlines(target, slice::from_ref(id)),
             self.deletion_outline.deletion_watchers(target)
         );
-        let Some(outline) = outline? else {
+        let Some(outline) = outlines?.remove(id) else {
             return Ok(AfterAttempt::Vanished);
         };
         // Clause 5.6.6.4: an entity outside the request's type selector is not
@@ -111,31 +107,25 @@ impl EntityService {
         if !entity.selects(&outline.types) {
             return Ok(AfterAttempt::Vanished);
         }
-        let change = EntityChange::new(
-            EntityLifecycle::Deleted,
-            deleted_instances(outline.instances.iter().map(|(key, _)| key.clone())),
-        ); // clone: the change owns the identities the outline lists
+        let change = outline.change();
         let deleted = ChangedEntity {
             target,
             id,
             types: &outline.types,
         };
-        match self.deletion_watchers(stored_watchers, deleted, &change) {
+        match self.deletion_watchers(DeletionWatchers::probed(stored_watchers), deleted, &change) {
             DeletionWatchers::Possible => self.delete_removed_state(target, entity, instant).await,
             DeletionWatchers::None => self.delete_outline(target, id, outline, change, instant).await,
         }
     }
 
     /// Whether a subscription may be owed the deletion `change` describes,
-    /// from the shared store's answer `stored` and this process's cache.
-    fn deletion_watchers(&self, stored: Result<DeletionWatchers, EntityError>, deleted: ChangedEntity<'_>, change: &EntityChange) -> DeletionWatchers {
+    /// from what the shared store's probe answered, `stored`, and this
+    /// process's cache.
+    pub(crate) fn deletion_watchers(&self, stored: DeletionWatchers, deleted: ChangedEntity<'_>, change: &EntityChange) -> DeletionWatchers {
         match stored {
-            Ok(DeletionWatchers::None) => self.notifier.cached_deletion_watchers(deleted, change),
-            Ok(DeletionWatchers::Possible) => DeletionWatchers::Possible,
-            Err(error) => {
-                tracing::warn!(entity = %deleted.id, %error, "the deletion-watcher probe failed; the deletion reads the removed state");
-                DeletionWatchers::Possible
-            }
+            DeletionWatchers::None => self.notifier.cached_deletion_watchers(deleted, change),
+            DeletionWatchers::Possible => DeletionWatchers::Possible,
         }
     }
 

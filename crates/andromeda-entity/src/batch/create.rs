@@ -15,10 +15,9 @@ use crate::{
     batch::{
         BatchResult,
         admitted_batch::{AdmittedBatchEntity, prepared_chunk},
-        chunk_read_modify_write::{ChunkRead, ChunkRewrite, PlannedWrite},
+        chunk_read_modify_write::{ChunkRewrite, PlannedWrite, Unread},
         requested_state::{RequestedState, built},
     },
-    entity_snapshot::EntitySnapshot,
     error::EntityError,
     side_effect::SideEffectPlacement,
 };
@@ -38,18 +37,13 @@ struct CreateRewrite<'a> {
 impl ChunkRewrite for CreateRewrite<'_> {
     type Entry = RequestedState;
 
-    const READ: ChunkRead = ChunkRead::Nothing;
+    type Read = Unread;
 
     fn id(entry: &RequestedState) -> &Identifier {
         entry.id()
     }
 
-    fn build(
-        &self,
-        entry: RequestedState,
-        _snapshot: Option<&EntitySnapshot>,
-        now: SystemInstant,
-    ) -> Result<PlannedWrite<RequestedState>, Box<(Identifier, EntityError)>> {
+    fn build(&self, entry: RequestedState, _read: Option<Unread>, now: SystemInstant) -> Result<PlannedWrite<RequestedState>, Box<(Identifier, EntityError)>> {
         let (id, state) = entry.into_state()?;
         built(self.service.chunk_insert(self.target, id, state, now)?)
     }

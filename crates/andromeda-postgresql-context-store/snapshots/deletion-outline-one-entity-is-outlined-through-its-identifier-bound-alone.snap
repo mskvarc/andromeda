@@ -1,0 +1,37 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/deletion_outline.rs
+---
+SELECT
+  "n"."name",
+  0 AS "part",
+  "e"."id",
+  "s"."scope_paths" IS NOT NULL AS "scoped",
+  "e"."entity_key",
+  "e"."write_count",
+  NULL AS "dataset_key",
+  NULL AS "attribute_kind"
+FROM
+  "entities" AS "e"
+  INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key"
+  INNER JOIN "entity_type_names" AS "n" ON "n"."entity_type_name_key" = ANY("s"."entity_type_name_keys")
+WHERE
+  "e"."id" = $1
+UNION ALL
+(
+  SELECT
+    "an"."name",
+    1,
+    NULL,
+    NULL,
+    "ca"."entity_key",
+    NULL,
+    "ca"."dataset_key",
+    "ca"."attribute_kind"
+  FROM
+    "entities" AS "e"
+    INNER JOIN "current_attributes" AS "ca" ON "ca"."entity_key" = "e"."entity_key"
+    INNER JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "ca"."attribute_name_key"
+  WHERE
+    "e"."id" = $1
+)
+1: String 'urn:ngsi-ld:T:1'
