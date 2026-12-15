@@ -4,9 +4,15 @@
 //! evicting one subscription costs its own fan-out rather than the whole
 //! index size.
 
-use crate::{geo_routing::PlaceSlots, selector_routing::SelectorRouting};
+use crate::{
+    geo_routing::PlaceSlots,
+    selector_routing::{SelectorRef, SelectorRouting},
+};
+use andromeda_context_commit::subscription_key::SubscriptionKey;
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_iri::EntityTypeIri, identifier::Identifier};
 use andromeda_ngsi_ld_model::notification::NotificationTrigger;
+use rustc_hash::FxHashSet;
+use std::{collections::HashMap, hash::Hash};
 
 /// Every bucket one indexed subscription was placed in.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -36,5 +42,26 @@ impl Membership {
     /// The id buckets the subscription occupies, each once.
     pub fn id_buckets(&self) -> impl Iterator<Item = &Identifier> {
         self.selectors.by_entity_id.iter().map(|(id, _)| id)
+    }
+}
+
+/// Remove the selectors of `key` from `bucket`, dropping the bucket once it is
+/// empty.
+pub(crate) fn drop_selectors<K: Hash + Eq>(buckets: &mut HashMap<K, FxHashSet<SelectorRef>>, bucket: &K, key: SubscriptionKey) {
+    if let Some(refs) = buckets.get_mut(bucket) {
+        refs.retain(|selector| selector.subscription != key);
+        if refs.is_empty() {
+            buckets.remove(bucket);
+        }
+    }
+}
+
+/// Remove `key` from `bucket`, dropping the bucket once it is empty.
+pub(crate) fn drop_member<K: Hash + Eq>(buckets: &mut HashMap<K, FxHashSet<SubscriptionKey>>, bucket: &K, key: SubscriptionKey) {
+    if let Some(keys) = buckets.get_mut(bucket) {
+        keys.remove(&key);
+        if keys.is_empty() {
+            buckets.remove(bucket);
+        }
     }
 }

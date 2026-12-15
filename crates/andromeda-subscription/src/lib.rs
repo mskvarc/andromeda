@@ -6,6 +6,9 @@ mod admission_fixture;
 /// A subscription store answering only reads, for tests.
 #[cfg(any(test, feature = "test-support"))]
 pub mod answering_store;
+/// The subscriptions whose `q` orders one attribute against a number, routed by
+/// that number.
+mod bound_routing;
 /// Shared compiled subscription cache.
 pub mod cache;
 /// The outcome of one matching pass.
@@ -92,6 +95,9 @@ pub mod notifying_since;
 pub mod outcome_tally;
 /// Expansion of the projection lists of a subscription's notification.
 mod projection_expansion;
+/// Compiled subscriptions filtering on a `q`, for the tests of the matching passes.
+#[cfg(test)]
+mod q_fixture;
 /// The order in which the reads of one cached subscription take effect.
 mod refresh_order;
 /// Subscription request validation.
@@ -126,6 +132,8 @@ mod suppression_window;
 mod term_expansion;
 /// Throttling-window arithmetic.
 pub mod throttle;
+/// The subscriptions listening to each notification trigger.
+mod trigger_buckets;
 /// Whether an update fragment replaces the stored members the broker cannot read.
 mod unreadable_replacement;
 /// What one kind of subscription does differently from the other.
