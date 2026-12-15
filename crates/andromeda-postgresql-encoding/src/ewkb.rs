@@ -426,6 +426,17 @@ mod tests {
     }
 
     #[test]
+    fn a_ring_closing_on_a_negative_zero_encodes_its_ends_as_the_same_bytes() {
+        let polygon = parse_text(r#"{"type":"Polygon","coordinates":[[[0,0],[1E1,0],[1.0E+1,1.0E1],[0,1e1],[-0,0.0]]]}"#);
+        let ewkb = Ewkb::try_from(polygon.form()).expect("encodes");
+        // Byte order, type word, SRID, ring count and point count take the first
+        // seventeen bytes; each XY point takes sixteen.
+        let points = ewkb.as_bytes().get(17..).expect("a polygon of one ring");
+        pretty_assertions::assert_eq!(points.len(), 5 * 16);
+        pretty_assertions::assert_eq!(points[64..], points[..16]);
+    }
+
+    #[test]
     fn a_polygon_with_a_hole_round_trips_ring_for_ring() {
         let original = parse(&json!({
             "type": "Polygon",

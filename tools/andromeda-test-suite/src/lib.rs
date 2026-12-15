@@ -146,6 +146,7 @@ pub mod mqtt_observer;
 pub mod mqtt_server;
 pub mod mqtt_settings;
 pub mod namespace;
+pub mod negative_zero_ring;
 pub mod nesting;
 pub mod ngsild_date;
 pub mod not_acceptable;

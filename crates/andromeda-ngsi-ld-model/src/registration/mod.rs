@@ -263,8 +263,8 @@ mod tests {
     }
 
     /// Clause 4.7: a registration's geometry is read as the geometry reads
-    /// itself from the same text, a negative zero included, never through a
-    /// buffer that rereads its coordinates.
+    /// itself from the same text, never through a buffer that rereads its
+    /// coordinates, and its negative zero is held as the positive zero.
     #[test]
     fn a_registration_geometry_reads_as_the_geometry_itself_reads() {
         let posted = posted_with(r#""extra":1"#).replace(
@@ -274,10 +274,11 @@ mod tests {
         assert!(posted.contains("[-0,52.5]"), "{posted}");
         let registration: ContextSourceRegistration = sonic_rs::from_str(&posted).expect("registration parses");
         let direct: Geometry = sonic_rs::from_str(r#"{"coordinates":[-0,52.5],"type":"Point"}"#).expect("a geometry");
+        pretty_assertions::assert_eq!(registration.coverage.location.as_ref(), Some(&direct));
         let Some(GeometryForm::Point(position)) = registration.coverage.location.as_ref().map(Geometry::form) else {
             panic!("the location is a Point");
         };
-        assert!(position.longitude() == 0.0 && position.longitude().is_sign_negative(), "the sign of -0 is kept");
+        pretty_assertions::assert_eq!(position.longitude().to_bits(), 0.0_f64.to_bits());
         pretty_assertions::assert_eq!(
             sonic_rs::to_string(&registration.coverage.location).expect("the location writes"),
             sonic_rs::to_string(&Some(direct)).expect("the geometry writes")
