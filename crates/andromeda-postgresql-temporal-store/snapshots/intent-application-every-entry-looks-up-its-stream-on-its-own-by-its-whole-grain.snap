@@ -45,7 +45,10 @@ source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.
     ) AS "latest_instant",
     "e"."attribute_name_key" AS "attribute_name_key",
     "te"."entity_key" AS "entity_key",
-    "s"."stream_key" AS "stream_key"
+    "te"."entity_key" = ANY(ARRAY[7, 9]) AS "created",
+    "e"."dataset_key" AS "dataset_key",
+    "i"."intent_key" AS "intent_key",
+    "s"."stream_key" AS "found_stream"
   FROM
     (
       SELECT
@@ -66,7 +69,7 @@ source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.
     ) AS "i",
     UNNEST("i"."entries") AS "e",
     "entities" AS "te"
-    JOIN LATERAL (
+    LEFT JOIN LATERAL (
       SELECT
         "s"."stream_key"
       FROM

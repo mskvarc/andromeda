@@ -8,6 +8,10 @@
 //! is bound after the statement's own values, in push order, its marker
 //! numbered to match wherever the expression was placed. No caller numbers a
 //! marker or binds in a particular order.
+//!
+//! An argument whose expression the rendered statement never places is not
+//! bound at all: a statement may leave out the part that reads it, and the
+//! server would decode every value it is sent, used or not.
 
 use crate::{statement::rendering::Rendered, statement_arguments::statement_arguments};
 use sea_query::{Expr, SimpleExpr};
@@ -71,16 +75,22 @@ impl<'value, S: Rendered> ExternallyBound<'value, S> {
         ExternallyBound { statement, arguments }
     }
 
-    /// The statement text with every marker numbered after the statement's
-    /// own values, and every argument bound, external ones last.
+    /// The statement text with every marker it holds numbered after the
+    /// statement's own values, and every argument bound, the external ones
+    /// it places last and in push order.
     fn bound(self) -> (String, Result<PgArguments, BoxDynError>) {
         let (mut sql, values) = self.statement.rendered();
-        let own = values.0.len();
-        for index in 0..self.arguments.binders.len() {
-            sql = sql.replace(&marker(index), &format!("${}", own + index + 1));
+        let mut numbered = values.0.len();
+        let mut placed = Vec::with_capacity(self.arguments.binders.len());
+        for (index, bind) in self.arguments.binders.into_iter().enumerate() {
+            let marker = marker(index);
+            if sql.contains(&marker) {
+                numbered += 1;
+                sql = sql.replace(&marker, &format!("${numbered}"));
+                placed.push(bind);
+            }
         }
-        let arguments = statement_arguments(values)
-            .and_then(|mut arguments| self.arguments.binders.into_iter().try_for_each(|bind| bind(&mut arguments)).map(|()| arguments));
+        let arguments = statement_arguments(values).and_then(|mut arguments| placed.into_iter().try_for_each(|bind| bind(&mut arguments)).map(|()| arguments));
         (sql, arguments)
     }
 
@@ -123,6 +133,24 @@ mod tests {
         let records = external.push(vec![1_i64, 2]);
         let statement = Query::select()
             .expr(records)
+            .from(Alias::new("t"))
+            .and_where(Expr::col(Alias::new("id")).eq("a"))
+            .to_owned();
+        let (sql, arguments) = ExternallyBound::new(statement, external).bound();
+        pretty_assertions::assert_eq!(sql, r#"SELECT $2 FROM "t" WHERE "id" = $1"#);
+        pretty_assertions::assert_eq!(sqlx::Arguments::len(&arguments.expect("bindable arguments")), 2);
+    }
+
+    /// The server decodes every value it is sent, so an argument the statement
+    /// does not place is not sent, and the ones after it take the numbers
+    /// next in line.
+    #[test]
+    fn an_external_argument_the_statement_does_not_place_is_not_bound() {
+        let mut external = ExternalArguments::default();
+        external.push(vec![1_i64, 2]);
+        let placed = external.push(vec![3_i64]);
+        let statement = Query::select()
+            .expr(placed)
             .from(Alias::new("t"))
             .and_where(Expr::col(Alias::new("id")).eq("a"))
             .to_owned();

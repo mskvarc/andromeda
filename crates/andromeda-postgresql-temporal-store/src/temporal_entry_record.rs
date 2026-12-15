@@ -210,18 +210,6 @@ impl TemporalIntentRecord {
     pub(crate) fn reaches(&self, need: TemporalIntentReach) -> bool {
         self.entry_needs.contains(&need.code())
     }
-
-    /// The intent as a statement that reads only what identifies each entry
-    /// binds it: its kind, its grain and its instance identifiers.
-    pub(crate) fn identities(&self) -> TemporalIntentRecord {
-        TemporalIntentRecord {
-            entity_id: self.entity_id.clone(),
-            entity_type_name_keys: self.entity_type_name_keys.clone(),
-            base_ordinal: self.base_ordinal,
-            entries: self.entries.iter().map(TemporalEntryRecord::identity).collect(),
-            entry_needs: self.entry_needs.clone(),
-        }
-    }
 }
 
 /// The record one entry waits in, its instants those of the write accepted at
@@ -291,43 +279,6 @@ fn entry_record(entry: &TemporalAppendEntry, recorded_at: DateTime<Utc>, keys: &
 }
 
 impl TemporalEntryRecord {
-    /// The fields that identify the entry, every value and member NULL: its
-    /// kind and value code, its attribute and `datasetId`, and its instance
-    /// identifiers.
-    fn identity(&self) -> TemporalEntryRecord {
-        TemporalEntryRecord {
-            entry_kind: self.entry_kind,
-            attribute_name_key: self.attribute_name_key,
-            dataset_key: self.dataset_key.clone(),
-            attribute_kind: self.attribute_kind,
-            value_kind: self.value_kind,
-            observed_at: None,
-            created_at: None,
-            modified_at: None,
-            deleted_at: None,
-            value_date_time: None,
-            expires_at: None,
-            generated_instance_id: self.generated_instance_id,
-            value_type_key: None,
-            value_datatype_key: None,
-            unit_code_id: None,
-            value_boolean: None,
-            verbatim_instance_id: self.verbatim_instance_id.clone(),
-            value_number: None,
-            value_string: None,
-            value_language: None,
-            value_geometry: None,
-            value_geometry_reach: None,
-            value_geometry_members: None,
-            value_object: None,
-            value_uri: None,
-            object_type_keys: None,
-            sub_attributes: None,
-            scope_path: None,
-            verbatim_scope_path: None,
-        }
-    }
-
     /// The entry an observation a Context Source answered is staged as for
     /// an aggregation, which reads the value and its unit alone (clause
     /// 4.5.19): the rest of its metadata, and the datatype or language of its
@@ -387,5 +338,8 @@ fn observation_record(
 mod entry_fields;
 /// Which application statements an intent's entries reach.
 mod entry_needs;
+/// The lighter forms of an intent a statement reading less than every field
+/// is sent.
+mod staged_forms;
 #[cfg(test)]
 pub(crate) mod tests;

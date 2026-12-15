@@ -108,6 +108,9 @@ pub enum IntentSource<'a> {
 pub(crate) enum EntryReads {
     /// What identifies each entry: its kind, grain and instance identifiers.
     Identities,
+    /// What identifies each entry, and its instant on each clause 4.11 time
+    /// axis.
+    IdentitiesAndInstants,
     /// Every field of every entry.
     Everything,
 }
@@ -217,6 +220,7 @@ impl<'a> StagedSource<'a> {
                 record,
                 intents: match reads {
                     EntryReads::Identities => external.push(intents.iter().map(TemporalIntentRecord::identities).collect::<Vec<_>>()),
+                    EntryReads::IdentitiesAndInstants => external.push(intents.iter().map(TemporalIntentRecord::identities_and_instants).collect::<Vec<_>>()),
                     EntryReads::Everything => external.push(*intents),
                 },
             },

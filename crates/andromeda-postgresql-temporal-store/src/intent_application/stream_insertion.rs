@@ -1,11 +1,12 @@
-//! The streams an application inserts for the attribute grains the entries of
-//! its evolved Entities extend and its statement's snapshot holds none of.
+//! The streams the statement recording an application's attribute entries
+//! inserts for the grains those entries extend and its snapshot holds none of.
 //!
 //! A stream is inserted complete: with the shape mask and the extent of the
-//! instances the entries of its grain record, so the growth that follows the
-//! history leaves it alone, and the row is written once. A grain whose stream
-//! the snapshot holds is left out before anything is aggregated, so a write
-//! extending only streams that exist seeds no value and inserts nothing.
+//! instances the entries of its grain record. The growth in the same statement
+//! reads the catalogue as the snapshot holds it, so it leaves the stream alone,
+//! and the row is written once. A grain whose stream the snapshot holds is left
+//! out before anything is aggregated, so a write extending only streams that
+//! exist seeds no value and inserts nothing.
 
 use crate::{
     intent_application::{
@@ -81,14 +82,14 @@ struct FirstIntent;
 struct FirstOrdinal;
 
 /// The grain a stream is keyed by.
-pub(crate) const GRAIN_COLUMNS: [TemporalAttributeStreams; 3] = [
+const GRAIN_COLUMNS: [TemporalAttributeStreams; 3] = [
     TemporalAttributeStreams::EntityKey,
     TemporalAttributeStreams::AttributeNameKey,
     TemporalAttributeStreams::DatasetKey,
 ];
 
 /// The catalogue columns a stream is inserted with beside its grain.
-pub(crate) const SEEDED_COLUMNS: [TemporalAttributeStreams; 2] = [TemporalAttributeStreams::ShapeMask, TemporalAttributeStreams::ValueExtent];
+const SEEDED_COLUMNS: [TemporalAttributeStreams; 2] = [TemporalAttributeStreams::ShapeMask, TemporalAttributeStreams::ValueExtent];
 
 /// What an insert of streams returns of each: its key and its grain.
 const RETURNED_COLUMNS: [TemporalAttributeStreams; 4] = [
@@ -100,14 +101,14 @@ const RETURNED_COLUMNS: [TemporalAttributeStreams; 4] = [
 
 /// The arbiter of a stream insert: the grain as its unique constraint keys
 /// it, and an insert of a stream already held writes nothing.
-pub(crate) fn existing_grain_kept() -> OnConflict {
+fn existing_grain_kept() -> OnConflict {
     OnConflict::columns(GRAIN_COLUMNS).do_nothing().to_owned()
 }
 
 /// The [`SEEDED_COLUMNS`] of the stream of each grain the rows `ah` are grouped
 /// by: every combination of family and value shape the grain's instances
 /// carry, a deletion carrying none, and the 2D box of every geometry they hold.
-pub(crate) fn seeded_values(grains: &mut SelectStatement) {
+fn seeded_values(grains: &mut SelectStatement) {
     grains
         .expr(Func::coalesce([bit_union_of_rows(recorded_combination()), no_shapes()]))
         .expr(planar_box_of_rows(Expr::col((Ah, ExtentGeometry))));
@@ -118,26 +119,28 @@ pub(crate) fn seeded_values(grains: &mut SelectStatement) {
 /// as `existing_streams` for one that existed, and their census change, as
 /// `stream_census`.
 ///
-/// `rows` names the rows of the evolved Entities' recorded entries `ah` and
-/// selects nothing yet. Each row is a history row beside its Entity's key,
-/// its grain, whether its evolution was created, its intent's key and the
-/// stream the snapshot holds for its grain, NULL where it holds none.
+/// `rows` names the recorded rows `ah` and selects nothing yet. Each row is a
+/// history row beside its Entity's key, its grain, whether the application
+/// created its evolution, its intent's key and the stream the snapshot holds
+/// for its grain, NULL where it holds none.
 ///
-/// An evolution the statement created is invisible to every other
+/// An evolution the application created is invisible to every other
 /// transaction until this one commits, so no other writer can give it a
 /// stream, and its streams are inserted without arbitration; a stream of an
 /// evolution that existed may be another writer's, committed after the
 /// statement's snapshot, so those arbitrate on the grain. The streams are
-/// inserted in the order the history insert later reaches their entries
-/// (intent, then write ordinal), so the keys they are given ascend in that
-/// order and the history rows extend every index led by `stream_key` at its
-/// right edge.
+/// inserted in the order the history insert reaches their entries (intent,
+/// then write ordinal), so the keys they are given ascend in that order and
+/// the history rows extend every index led by `stream_key` at its right edge.
 ///
 /// The streams it inserts are counted into the stream census under the types
-/// their evolution holds: every type of an evolution the statement created,
-/// the types one that existed held before. The types such an evolution gained
-/// are counted over all its streams once the statement has run, the inserted
-/// ones among them.
+/// `evolved` gives their evolution: its `new_types` for one the application
+/// created, its `old_types` for one that existed. The fused statement's
+/// `evolved` holds the types before and after its own writes, and the types an
+/// existing evolution gained there are counted over all its streams once the
+/// statement has run, the inserted ones among them. The sequenced recording's
+/// holds each evolution's present types in both: the types it gained in the
+/// application were counted over the streams it held before the recording.
 ///
 /// # Errors
 ///

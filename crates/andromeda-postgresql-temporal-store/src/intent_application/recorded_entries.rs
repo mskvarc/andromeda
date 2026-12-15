@@ -12,8 +12,9 @@
 //! The recorded attribute entries are read once per statement as the
 //! `attribute_history` rows they become, under the column names of that
 //! table, beside what the other writes of the recording need of each row: its
-//! Entity and attribute, the geometry its stream's extent grows by and the
-//! latest instant its Evolution's horizon has to cover.
+//! Entity, attribute and grain, the stream its grain holds, the geometry its
+//! stream's extent grows by and the latest instant its Evolution's horizon has
+//! to cover.
 
 use crate::intent_application::{
     deletion_judgement::{created_by_application, ended_before_evolution},
@@ -98,7 +99,7 @@ fn stream_lookup(schema: Option<&DynIden>, entity_key: SimpleExpr) -> SelectStat
 
 /// Project, from the entry under `e`, the history columns it records and the
 /// geometry its stream's extent grows by, each under its column's name.
-pub(crate) fn project_entry_values(select: &mut SelectStatement) {
+fn project_entry_values(select: &mut SelectStatement) {
     for (column, value) in attribute_entry_values(entry) {
         select.expr_as(value, column);
     }
@@ -120,8 +121,8 @@ fn project_history_row(select: &mut SelectStatement) {
 }
 
 /// The history row of every attribute entry the application records, beside
-/// the key of its Entity and the key of the stream it extends, which the
-/// statements before it wrote: an entry whose grain has no stream records
+/// the key of its Entity and the key of the stream it extends, for a source
+/// whose streams the caller wrote: an entry whose grain has no stream records
 /// nothing.
 pub(crate) fn recorded_rows(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
     let mut select = recorded_attribute_entries(source, schema);
@@ -138,11 +139,24 @@ pub(crate) fn recorded_rows(source: &StagedSource<'_>, schema: Option<&DynIden>)
     select
 }
 
+/// Project, beside the history row of the entry under `e`
+/// ([`project_history_row`]), what the stream insert of the statement
+/// recording it reads of the row: the key of its Entity, whether the
+/// application created its evolution (`created`), its grain's `datasetId`,
+/// its intent's key, and the key of the stream the statement's snapshot holds
+/// for its grain ([`FoundStream`]), looked up under `s`.
+fn project_recorded_row(select: &mut SelectStatement, entity_key: SimpleExpr, created: SimpleExpr) {
+    project_history_row(select);
+    select
+        .expr_as(entity_key, TemporalAttributeStreams::EntityKey)
+        .expr_as(created, Created)
+        .expr_as(entry(TemporalEntry::DatasetKey), TemporalAttributeStreams::DatasetKey)
+        .expr_as(intent(TemporalAppendIntents::IntentKey), TemporalAppendIntents::IntentKey)
+        .expr_as(Expr::col((S, TemporalAttributeStreams::StreamKey)), FoundStream);
+}
+
 /// The history row of every attribute entry of the Entities under `evolved`
-/// that the application records, beside the key of its Entity, whether the
-/// statement created the evolution, its grain, its intent's key and the key
-/// of the stream the statement's snapshot holds for the grain
-/// ([`FoundStream`]).
+/// that the application records, as [`project_recorded_row`] projects it.
 ///
 /// Every intent of such an Entity is read, the ones stating no type among
 /// them, and the end of an instance of an evolution the statement created is
@@ -150,13 +164,7 @@ pub(crate) fn recorded_rows(source: &StagedSource<'_>, schema: Option<&DynIden>)
 pub(crate) fn evolved_rows(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
     let created = || Expr::col((Evolved, Created));
     let mut select = Query::select();
-    project_history_row(&mut select);
-    select
-        .expr_as(Expr::col((Evolved, Entities::EntityKey)), TemporalAttributeStreams::EntityKey)
-        .expr_as(created(), Created)
-        .expr_as(entry(TemporalEntry::DatasetKey), TemporalAttributeStreams::DatasetKey)
-        .expr_as(intent(TemporalAppendIntents::IntentKey), TemporalAppendIntents::IntentKey)
-        .expr_as(Expr::col((S, TemporalAttributeStreams::StreamKey)), FoundStream);
+    project_recorded_row(&mut select, Expr::col((Evolved, Entities::EntityKey)), created());
     source_entries(&mut select, source);
     select
         .from(Evolved)
@@ -169,5 +177,24 @@ pub(crate) fn evolved_rows(source: &StagedSource<'_>, schema: Option<&DynIden>) 
         .and_where(Expr::col((Evolved, Entities::Id)).equals((I, TemporalAppendIntents::EntityId)))
         .and_where(attribute_entry())
         .and_where(ended_before_evolution(created()).not());
+    select
+}
+
+/// The history row of every attribute entry the application records, of
+/// every Entity whose identity row holds its Temporal Evolution once the
+/// statements before the recording have run, as [`project_recorded_row`]
+/// projects it, the evolution under `te`.
+///
+/// The intents stating no type are read beside the others, so one statement
+/// inserts the stream of every grain any of them extends.
+pub(crate) fn held_rows(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
+    let mut select = recorded_attribute_entries(source, schema);
+    project_recorded_row(&mut select, Expr::col((Te, Entities::EntityKey)), created_by_application(source));
+    select.join_lateral(
+        JoinType::LeftJoin,
+        stream_lookup(schema, Expr::col((Te, Entities::EntityKey))),
+        S,
+        SimpleExpr::from(true),
+    );
     select
 }

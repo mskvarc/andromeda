@@ -10,53 +10,16 @@
 //! history rows are read from the evolutions the statement reads, never from
 //! the identity rows a second time, and each takes the key of the stream the
 //! statement's snapshot holds for its grain, else of the stream the statement
-//! inserts for it.
-//!
-//! That needs every stream the statement does not insert in its snapshot. The
-//! commit holds the identity row of each established evolution from its
-//! entity write to its commit, and every statement inserting a stream into a
-//! branch a commit writes runs in an application holding the identity row of
-//! the stream's Entity, so no other transaction inserts a stream of these
-//! Entities while the statement runs. A stream the snapshot lacked would leave
-//! its history row without a stream, which the history's own constraint
-//! refuses. A stream the statement inserts is seeded complete, so the growth,
-//! which reads the catalogue as the snapshot holds it, leaves it alone.
+//! inserts for it, as the recording statement keys them.
 
 use crate::intent_application::{
     evolution_upsert::{changed_evolutions, with_evolutions},
     history_statements::with_scope_history,
     intent_source::StagedSource,
-    recorded_entries::{FoundStream, evolved_rows},
-    recording_statement::{Recorded, history_insert, rows_of, with_recording_writes},
-    stream_insertion::{inserted_streams, with_missing_streams},
+    recorded_entries::evolved_rows,
+    recording_statement::{Recorded, keyed_history_insert, with_keyed_recording},
 };
-use andromeda_postgresql_schema::temporal::{AttributeHistory, TemporalAttributeStreams};
-use sea_query::{
-    Asterisk,
-    CommonTableExpression,
-    Condition,
-    DynIden,
-    Expr,
-    ExprTrait,
-    Func,
-    Iden,
-    JoinType,
-    Query,
-    SelectStatement,
-    WithClause,
-    WithQuery,
-    error::Error as SeaQueryError,
-};
-
-/// The recorded rows each beside the key of its stream, `keyed`.
-#[derive(Iden, Clone, Copy)]
-#[iden = "keyed"]
-struct Keyed;
-
-/// The streams the statement inserted, as their keys and grains, `inserted`.
-#[derive(Iden, Clone, Copy)]
-#[iden = "inserted"]
-struct Inserted;
+use sea_query::{CommonTableExpression, DynIden, Iden, WithClause, WithQuery, error::Error as SeaQueryError};
 
 /// The history insert, `recorded_history`, whose only purpose is to run.
 #[derive(Iden, Clone, Copy)]
@@ -70,10 +33,9 @@ struct RecordedHistory;
 ///
 /// The evolutions and their memberships ([`with_evolutions`]) come first,
 /// then the recorded rows of the evolved Entities, materialized once
-/// ([`evolved_rows`]), the streams of the grains among them the snapshot
-/// holds none of ([`with_missing_streams`]), the rows keyed by the stream
-/// found or inserted, and the writes of the recording over the keyed rows
-/// ([`with_recording_writes`], [`history_insert`]), and the Scope rows
+/// ([`evolved_rows`]), the streams the grains among them lack, the rows keyed
+/// by stream and the writes of the recording ([`with_keyed_recording`]), the
+/// history insert ([`keyed_history_insert`]), and the Scope rows
 /// ([`with_scope_history`]).
 ///
 /// # Errors
@@ -89,38 +51,13 @@ pub(crate) fn fused_statement(source: &StagedSource<'_>, schema: Option<&DynIden
             .materialized(true)
             .to_owned(),
     );
-    with_missing_streams(&mut with, rows_of(Recorded), schema)?;
-    with.cte(CommonTableExpression::new().table_name(Keyed).query(keyed_rows()).materialized(true).to_owned());
-    with_recording_writes(&mut with, Keyed, schema)?;
+    with_keyed_recording(&mut with, schema)?;
     with.cte(
         CommonTableExpression::new()
             .table_name(RecordedHistory)
-            .query(history_insert(schema, rows_of(Keyed))?)
+            .query(keyed_history_insert(schema)?)
             .to_owned(),
     );
     with_scope_history(&mut with, source, schema)?;
     Ok(with.query(changed_evolutions()))
-}
-
-/// Every recorded row beside the key of the stream of its grain: the one the
-/// snapshot holds, else the one the statement inserted.
-fn keyed_rows() -> SelectStatement {
-    let grain = |column: TemporalAttributeStreams| Expr::col((Inserted, column)).equals((Recorded, column));
-    Query::select()
-        .column((Recorded, Asterisk))
-        .expr_as(
-            Func::coalesce([Expr::col((Recorded, FoundStream)), Expr::col((Inserted, TemporalAttributeStreams::StreamKey))]),
-            AttributeHistory::StreamKey,
-        )
-        .from(Recorded)
-        .join_subquery(
-            JoinType::LeftJoin,
-            inserted_streams(),
-            Inserted,
-            Condition::all()
-                .add(grain(TemporalAttributeStreams::EntityKey))
-                .add(grain(TemporalAttributeStreams::AttributeNameKey))
-                .add(grain(TemporalAttributeStreams::DatasetKey)),
-        )
-        .take()
 }

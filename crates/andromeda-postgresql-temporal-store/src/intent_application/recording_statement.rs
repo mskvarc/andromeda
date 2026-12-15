@@ -1,22 +1,38 @@
-//! The statement recording the attribute entries of an application: their
-//! history rows, the activity horizons of their Evolutions, and the extents,
-//! shape masks and buckets of `observedAt` of the streams they extend.
+//! The statement recording the attribute entries of an application: the
+//! streams their grains lack, their history rows, the activity horizons of
+//! their Evolutions, and the extents, shape masks and buckets of `observedAt`
+//! of the streams they extend.
 //!
 //! The recorded entries are read once, into one materialized relation of the
 //! history rows they become, and every write of the recording reads that
-//! relation: the history insert, the horizon raise, one update growing the
-//! extent and the shape mask of each stream together, and the bucket growth.
-//! The writes run in one statement, so each reads the catalogue as the
-//! statement's snapshot holds it and none sees the rows another inserts,
-//! which none of them needs.
+//! relation or the same rows keyed by their stream: the stream insert, the
+//! history insert, the horizon raise, one update growing the extent and the
+//! shape mask of each stream together, and the bucket growth. Only the
+//! statement recording the entries reads their values, so a bound source sends
+//! them to no other statement of the application. The writes run in one
+//! statement, so each reads the catalogue as the statement's snapshot holds it
+//! and none sees the rows another inserts: a stream the statement inserts is
+//! seeded complete, and the growth, which cannot see it, has nothing to add to
+//! it.
+//!
+//! Each row takes the stream the snapshot holds for its grain, else the one
+//! the statement inserts. That needs every stream the statement does not
+//! insert in its snapshot. The application's caller holds the identity row of
+//! every Entity the source records history for, and every statement inserting
+//! a stream runs in an application holding the identity row of the stream's
+//! Entity, so no other transaction inserts a stream of these Entities while
+//! the statement runs. A stream the snapshot lacked would leave its history
+//! row without a stream, which the history's own constraint refuses.
 
 use crate::{
     horizon_raise::{horizon_raise_statement, project_horizon},
     intent_application::{
+        evolution_upsert::{Evolved, NewTypes, OldTypes},
         history_statements::with_scope_history,
         intent_source::StagedSource,
-        recorded_entries::{LatestInstant, recorded_rows},
+        recorded_entries::{FoundStream, LatestInstant, held_rows, recorded_rows},
         stream_growth::stream_growth_statement,
+        stream_insertion::{inserted_streams, with_missing_streams},
     },
     stream_bucket_growth::bucket_growth_statement,
 };
@@ -26,15 +42,20 @@ use andromeda_postgresql_schema::{
 };
 use andromeda_postgresql_seaquery::branch::qualified;
 use andromeda_postgresql_stored_form::{evolution_horizon::horizon_of, history_entry_values::attribute_value_columns};
-use andromeda_postgresql_temporal_query::alias::Ah;
+use andromeda_postgresql_temporal_query::alias::{Ah, Te};
 use sea_query::{
+    Asterisk,
     CommonTableExpression,
+    Condition,
     DynIden,
     Expr,
+    ExprTrait,
     Func,
     Iden,
     InsertStatement,
+    IntoIden,
     IntoTableRef,
+    JoinType,
     Query,
     SelectStatement,
     WithClause,
@@ -46,6 +67,16 @@ use sea_query::{
 #[derive(Iden, Clone, Copy)]
 #[iden = "recorded"]
 pub(crate) struct Recorded;
+
+/// The recorded rows each beside the key of its stream, `keyed`.
+#[derive(Iden, Clone, Copy)]
+#[iden = "keyed"]
+struct Keyed;
+
+/// The streams the statement inserted, as their keys and grains, `inserted`.
+#[derive(Iden, Clone, Copy)]
+#[iden = "inserted"]
+struct Inserted;
 
 /// The horizon raise of the Evolutions the rows record instances of,
 /// `raised_horizons`, whose only purpose is to run.
@@ -66,8 +97,47 @@ struct GrownStreams;
 struct GrownBuckets;
 
 /// The rows of the relation `rows`, under `ah`, selecting nothing yet.
-pub(crate) fn rows_of(rows: impl IntoTableRef) -> SelectStatement {
+fn rows_of(rows: impl IntoTableRef) -> SelectStatement {
     Query::select().from_as(rows, Ah).take()
+}
+
+/// Add to `with`, over the rows of `recorded` ([`Recorded`]), the streams of
+/// the grains among them the snapshot holds none of ([`with_missing_streams`]),
+/// the rows keyed by the stream found or inserted, and every write of the
+/// recording but the history insert ([`with_recording_writes`]). `with` holds
+/// `recorded` and the evolutions the census counts the inserted streams under,
+/// `evolved`, already.
+///
+/// # Errors
+///
+/// Returns [`SeaQueryError`] when a write cannot be built.
+pub(crate) fn with_keyed_recording(with: &mut WithClause, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
+    with_missing_streams(with, rows_of(Recorded), schema)?;
+    with.cte(CommonTableExpression::new().table_name(Keyed).query(keyed_rows()).materialized(true).to_owned());
+    with_recording_writes(with, Keyed, schema)
+}
+
+/// Every recorded row beside the key of the stream of its grain: the one the
+/// snapshot holds, else the one the statement inserted.
+fn keyed_rows() -> SelectStatement {
+    let grain = |column: TemporalAttributeStreams| Expr::col((Inserted, column)).equals((Recorded, column));
+    Query::select()
+        .column((Recorded, Asterisk))
+        .expr_as(
+            Func::coalesce([Expr::col((Recorded, FoundStream)), Expr::col((Inserted, TemporalAttributeStreams::StreamKey))]),
+            AttributeHistory::StreamKey,
+        )
+        .from(Recorded)
+        .join_subquery(
+            JoinType::LeftJoin,
+            inserted_streams(),
+            Inserted,
+            Condition::all()
+                .add(grain(TemporalAttributeStreams::EntityKey))
+                .add(grain(TemporalAttributeStreams::AttributeNameKey))
+                .add(grain(TemporalAttributeStreams::DatasetKey)),
+        )
+        .take()
 }
 
 /// Add to `with` every write of the recording but the history insert over the
@@ -88,7 +158,7 @@ pub(crate) fn rows_of(rows: impl IntoTableRef) -> SelectStatement {
 /// # Errors
 ///
 /// Returns [`SeaQueryError`] when the bucket growth cannot be built.
-pub(crate) fn with_recording_writes<R: Iden + Copy + 'static>(with: &mut WithClause, rows: R, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
+fn with_recording_writes<R: Iden + Copy + 'static>(with: &mut WithClause, rows: R, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
     let mut reached = rows_of(rows);
     reached.column((Ah, Entities::EntityKey)).group_by_col((Ah, Entities::EntityKey));
     project_horizon(&mut reached, horizon_of(Func::max(Expr::col((Ah, LatestInstant))).into()));
@@ -126,7 +196,7 @@ pub(crate) fn with_recording_writes<R: Iden + Copy + 'static>(with: &mut WithCla
 ///
 /// Returns [`SeaQueryError`] when the insert's columns and its select
 /// disagree.
-pub(crate) fn history_insert(schema: Option<&DynIden>, mut rows: SelectStatement) -> Result<InsertStatement, SeaQueryError> {
+fn history_insert(schema: Option<&DynIden>, mut rows: SelectStatement) -> Result<InsertStatement, SeaQueryError> {
     let columns = || {
         [
             AttributeHistory::RecordedAt,
@@ -146,10 +216,44 @@ pub(crate) fn history_insert(schema: Option<&DynIden>, mut rows: SelectStatement
     Ok(insert)
 }
 
-/// Record every attribute entry of the source whose evolution and stream the
-/// statements before it wrote, in one statement over one materialized
-/// relation of the history rows they become ([`recorded_rows`]), with the
-/// Scope rows of the source ([`with_scope_history`]).
+/// The insert of the history rows [`with_keyed_recording`] keyed.
+///
+/// # Errors
+///
+/// As [`history_insert`].
+pub(crate) fn keyed_history_insert(schema: Option<&DynIden>) -> Result<InsertStatement, SeaQueryError> {
+    history_insert(schema, rows_of(Keyed))
+}
+
+/// The evolutions the recorded rows extend, under the columns of `evolved`
+/// the stream census reads: the key of each identity row, and the types it
+/// holds as both `new_types` and `old_types`.
+///
+/// The statements before the recording wrote the evolutions and counted the
+/// streams an evolution held under each type it gained, so a stream the
+/// recording inserts counts under every type its evolution holds now.
+fn held_evolutions(schema: Option<&DynIden>) -> SelectStatement {
+    let mut recorded = Query::select();
+    recorded.column((Recorded, Entities::EntityKey)).from(Recorded);
+    let types = || Expr::col((Te, Entities::EvolutionTypeNameKeys));
+    Query::select()
+        .column((Te, Entities::EntityKey))
+        .expr(types())
+        .expr(types())
+        .from_as(qualified(schema, Entities::Table), Te)
+        .and_where(Expr::col((Te, Entities::EntityKey)).in_subquery(recorded.take()))
+        .take()
+}
+
+/// Record every attribute entry of the source in one statement over one
+/// materialized relation of the history rows they become ([`held_rows`]):
+/// the streams their grains lack, the history rows and the writes they cause
+/// ([`with_keyed_recording`]), with the Scope rows of the source
+/// ([`with_scope_history`]).
+///
+/// It runs after the statements that wrote the evolutions, so it reads every
+/// evolution from its identity row, and inserts the stream of every grain any
+/// intent of the source extends, whether it states types or not.
 ///
 /// # Errors
 ///
@@ -159,13 +263,20 @@ pub(crate) fn recording_statement(source: &StagedSource<'_>, schema: Option<&Dyn
     with.cte(
         CommonTableExpression::new()
             .table_name(Recorded)
-            .query(recorded_rows(source, schema))
+            .query(held_rows(source, schema))
             .materialized(true)
             .to_owned(),
+    )
+    .cte(
+        CommonTableExpression::new()
+            .table_name(Evolved)
+            .columns([Entities::EntityKey.into_iden(), NewTypes.into_iden(), OldTypes.into_iden()])
+            .query(held_evolutions(schema))
+            .to_owned(),
     );
-    with_recording_writes(&mut with, Recorded, schema)?;
+    with_keyed_recording(&mut with, schema)?;
     with_scope_history(&mut with, source, schema)?;
-    Ok(with.query(history_insert(schema, rows_of(Recorded))?))
+    Ok(with.query(keyed_history_insert(schema)?))
 }
 
 /// The `attribute_history` row of every attribute entry of the source alone,

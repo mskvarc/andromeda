@@ -12,7 +12,7 @@ source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.
         "ah"."entity_key",
         date_trunc('hour', MAX("ah"."latest_instant"), 'UTC') + (make_interval(secs => 3600)) AS "reached"
       FROM
-        "recorded" AS "ah"
+        "keyed" AS "ah"
       GROUP BY
         "ah"."entity_key"
     ) AS "reached"
