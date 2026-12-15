@@ -1,7 +1,13 @@
 //! The current-state row an atomic write stores for one entity, in NGSI-LD
 //! terms rather than backend columns.
 
-use crate::{commit_invariant::CommitInvariant, error::CommitError, hoisted_location::GeometryChange, projected_attributes::ProjectedAttributes};
+use crate::{
+    commit_invariant::CommitInvariant,
+    discovery_change::DiscoveryChange,
+    error::CommitError,
+    hoisted_location::GeometryChange,
+    projected_attributes::ProjectedAttributes,
+};
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, reads::member_name::MemberName};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, scope::path::ScopePath};
 use chrono::{DateTime, Utc};
@@ -92,6 +98,9 @@ pub struct EntityRecord {
     /// Whether the hoisted `location` geometry differs from the state this
     /// record replaces.
     pub location_change: GeometryChange,
+    /// Whether the types and attribute instances clause 5.7 discovery counts
+    /// differ from the state this record replaces.
+    pub discovery_change: DiscoveryChange,
     /// Entity `expiresAt` value from clause 4.22, when present.
     pub expires_at: Option<DateTime<Utc>>,
     /// The earliest `expiresAt` any attribute instance carries, when one does
@@ -101,7 +110,8 @@ pub struct EntityRecord {
 
 impl EntityRecord {
     /// Extract the backend-neutral state required to persist an entity that
-    /// replaces no state the writer read: the hoisted geometry is changed.
+    /// replaces no state the writer read: the hoisted geometry and what
+    /// discovery counts are changed.
     ///
     /// # Errors
     ///
@@ -111,6 +121,7 @@ impl EntityRecord {
         Ok(EntityRecord {
             projection: SearchProjection::from_state(&state)?,
             location_change: GeometryChange::Changed,
+            discovery_change: DiscoveryChange::Changed,
             expires_at: state.entity_expiry(),
             min_attribute_expires_at: state.min_attribute_expiry(),
             state,
@@ -120,7 +131,8 @@ impl EntityRecord {
 
     /// Extract the state required to persist `state` in place of `previous`,
     /// the state the write was computed from, recording whether the write
-    /// leaves the hoisted geometry as `previous` held it.
+    /// leaves the hoisted geometry, and what discovery counts, as `previous`
+    /// held them.
     ///
     /// # Errors
     ///
@@ -129,14 +141,15 @@ impl EntityRecord {
     pub fn replacing(previous: &Arc<EntityState>, state: Arc<EntityState>) -> Result<EntityRecord, CommitError> {
         let mut record = EntityRecord::from_state(state)?;
         record.location_change = GeometryChange::of_location(previous, &record.state);
+        record.discovery_change = DiscoveryChange::between(previous, &record.state);
         record.replaces = Some(Arc::clone(previous));
         Ok(record)
     }
 
     /// Assemble a record from members a preparation pass already extracted,
     /// so a batch that validated the state does not extract them twice. The
-    /// record replaces no state its writer read: the hoisted geometry is
-    /// changed.
+    /// record replaces no state its writer read: the hoisted geometry and what
+    /// discovery counts are changed.
     #[must_use]
     pub const fn from_parts(
         state: Arc<EntityState>,
@@ -149,6 +162,7 @@ impl EntityRecord {
             replaces: None,
             projection,
             location_change: GeometryChange::Changed,
+            discovery_change: DiscoveryChange::Changed,
             expires_at,
             min_attribute_expires_at,
         }
@@ -158,6 +172,7 @@ impl EntityRecord {
 #[cfg(test)]
 mod tests {
     use crate::{
+        discovery_change::DiscoveryChange,
         entity_record::{EntityRecord, SearchProjection},
         hoisted_location::GeometryChange,
     };
@@ -307,11 +322,12 @@ mod tests {
         assert!(Arc::ptr_eq(&entity, &record.state));
         assert_eq!(record.projection.types, [] as [EntityTypeName; 0]);
         assert_eq!(record.location_change, GeometryChange::Changed);
+        assert_eq!(record.discovery_change, DiscoveryChange::Changed);
     }
 
     /// A record replacing the state it was computed from records the geometry
-    /// the two share as unchanged; a record of the state alone replaces
-    /// nothing it read, so its geometry is changed.
+    /// and the counted members the two share as unchanged; a record of the
+    /// state alone replaces nothing it read, so both are changed.
     #[test]
     fn a_record_replacing_a_state_records_the_geometries_it_shares() {
         let previous = Arc::new(state(&json!([{
@@ -328,10 +344,12 @@ mod tests {
         let current = Arc::new(EntityState::clone(&previous));
         let replacing = EntityRecord::replacing(&previous, Arc::clone(&current)).expect("a projection");
         assert_eq!(replacing.location_change, GeometryChange::Unchanged);
+        assert_eq!(replacing.discovery_change, DiscoveryChange::Unchanged);
         assert!(Arc::ptr_eq(&replacing.state, &current));
         assert!(replacing.replaces.as_ref().is_some_and(|replaced| Arc::ptr_eq(replaced, &previous)));
         let fresh = EntityRecord::from_state(current).expect("a projection");
         assert_eq!(fresh.location_change, GeometryChange::Changed);
+        assert_eq!(fresh.discovery_change, DiscoveryChange::Changed);
         assert!(fresh.replaces.is_none());
     }
 }

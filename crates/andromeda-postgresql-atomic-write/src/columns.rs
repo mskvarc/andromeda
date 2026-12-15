@@ -4,6 +4,7 @@ use crate::entity_group::IndexedWrite;
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     commit_invariant::{CommitInvariant, NameDictionary},
+    discovery_change::DiscoveryChange,
     entity_mutation::EntityMutation,
     entity_version::EntityVersion,
     error::CommitError,
@@ -22,7 +23,7 @@ use andromeda_postgresql_context_store::{
         staged_grains::StagedGrains,
         staged_rows::StagedRows,
     },
-    entity::{params::PreparedEntityColumns, staged_geometry::StagedGeometry, staged_scopes::StagedScopes},
+    entity::{census::counted_members::CountedMembers, params::PreparedEntityColumns, staged_geometry::StagedGeometry, staged_scopes::StagedScopes},
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_kind_code::stored_attribute_kind, attribute_name_key::AttributeNameKey};
 use std::collections::HashSet;
@@ -52,7 +53,8 @@ pub(crate) struct EntityBinds<'a> {
 /// each entity it stages the latest `observedAt` of the instances it stages:
 /// the rows of an insert are every instance of the state its history records,
 /// so a created Temporal Evolution is minted with the activity horizon that
-/// history reaches.
+/// history reaches. The batch keeps the members the census counts only when
+/// every write in it does ([`StoredRow::counted`]).
 pub(crate) fn columns_for<'a>(
     writes: &[IndexedWrite<'a>],
     keys: &NameKeys,
@@ -62,6 +64,7 @@ pub(crate) fn columns_for<'a>(
     let mut columns = PreparedEntityColumns::with_capacity(writes.len());
     let mut rows = StagedRows::default();
     let mut grains = StagedGrains::default();
+    let mut counted = CountedMembers::AsStored;
     for &(_, write) in writes {
         let record = write.entity.record().ok_or_else(|| {
             CommitError::from(CommitInvariant::MissingEntityRecord {
@@ -71,6 +74,7 @@ pub(crate) fn columns_for<'a>(
         let projection = &record.projection;
         let state = &record.state;
         let row = StoredRow::of(write);
+        counted = counted.and(row.counted(record.discovery_change));
         columns.ids.push(write.entity_id.as_ref().clone()); // clone: the SQL column set owns identifiers borrowed from the writes.
         columns.push_entity_type_name_keys(key_array(&projection.types, |name| keys.entity_type(name), NameDictionary::EntityType)?);
         let attribute_keys = key_array(projection.attributes.names(), |name| keys.attribute(name), NameDictionary::AttributeName)?;
@@ -99,6 +103,7 @@ pub(crate) fn columns_for<'a>(
         columns.min_attribute_expires_ats.push(record.min_attribute_expires_at);
         columns.establishes_evolution.push(establishing.contains(write.entity_id.as_ref()));
     }
+    columns.counted_members = counted;
     Ok(EntityBinds {
         entities: columns,
         rows,
@@ -154,6 +159,19 @@ impl StoredRow {
             (StoredRow::AsRead, GeometryChange::Unchanged) => StagedGeometry::Kept,
             (StoredRow::AsRead, GeometryChange::Changed) | (StoredRow::Unknown, GeometryChange::Changed | GeometryChange::Unchanged) => {
                 StagedGeometry::Written(geometry)
+            }
+        }
+    }
+
+    /// What the write states about the members the census counts: kept when
+    /// the stored row is the one the write read and the write leaves the
+    /// types and attribute instances discovery counts as the state it read
+    /// held them.
+    const fn counted(self, change: DiscoveryChange) -> CountedMembers {
+        match (self, change) {
+            (StoredRow::AsRead, DiscoveryChange::Unchanged) => CountedMembers::AsStored,
+            (StoredRow::AsRead, DiscoveryChange::Changed) | (StoredRow::Unknown, DiscoveryChange::Changed | DiscoveryChange::Unchanged) => {
+                CountedMembers::MayChange
             }
         }
     }
@@ -224,7 +242,10 @@ mod tests {
         time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
     };
     use andromeda_postgresql_attribute_instance::name_keys::NameKeys;
-    use andromeda_postgresql_context_store::{current_attribute::row_edit::Ordinals, entity::staged_geometry::StagedGeometry};
+    use andromeda_postgresql_context_store::{
+        current_attribute::row_edit::Ordinals,
+        entity::{census::counted_members::CountedMembers, staged_geometry::StagedGeometry},
+    };
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
     use chrono::Utc;
     use sonic_rs::{Value, json};
@@ -695,6 +716,55 @@ mod tests {
             ),
             "{unresolved:?}"
         );
+    }
+
+    /// The census of a batch of `writes`, as its columns state it.
+    fn counted_members(writes: &[AtomicWrite]) -> CountedMembers {
+        let indexed: Vec<_> = writes.iter().enumerate().collect();
+        columns_for(&indexed, &located_names(), &HashSet::new(), Ordinals::Relative)
+            .expect("valid columns")
+            .entities
+            .counted_members
+    }
+
+    /// Clause 5.6.2: an update holding against its read that leaves every
+    /// type and attribute instance as the state it read held them changes
+    /// nothing the census counts.
+    #[test]
+    fn an_update_holding_against_its_read_keeps_the_counted_members() {
+        let writes = [update_sharing_the_location(Precondition::UnchangedSince(EntityVersion::new(1, 1)))];
+        pretty_assertions::assert_eq!(counted_members(&writes), CountedMembers::AsStored);
+    }
+
+    /// An update that overwrites whatever is stored cannot know the stored row
+    /// holds the members it read, so the census counts what it changes.
+    #[test]
+    fn an_unconditional_update_may_change_the_counted_members() {
+        let writes = [update_sharing_the_location(Precondition::None)];
+        pretty_assertions::assert_eq!(counted_members(&writes), CountedMembers::MayChange);
+    }
+
+    /// One write of the batch that removes an attribute instance changes a
+    /// count, so the whole batch is counted.
+    #[test]
+    fn one_counted_change_in_a_batch_counts_the_batch() {
+        let previous = Arc::new(vehicle_state("urn:ngsi-ld:B", Some((13.4, 52.5))));
+        let removing = AtomicWrite::builder()
+            .entity_id(Arc::new("urn:ngsi-ld:B".parse::<Identifier>().expect("valid entity URI")))
+            .entity(EntityMutation::Update(
+                EntityRecord::replacing(&previous, Arc::new(vehicle_state("urn:ngsi-ld:B", None))).expect("a projection"),
+            ))
+            .precondition(Precondition::UnchangedSince(EntityVersion::new(1, 1)))
+            .build();
+        let writes = [update_sharing_the_location(Precondition::UnchangedSince(EntityVersion::new(1, 1))), removing];
+        pretty_assertions::assert_eq!(counted_members(&writes), CountedMembers::MayChange);
+    }
+
+    /// A create counts every Entity it adds.
+    #[test]
+    fn a_create_may_change_the_counted_members() {
+        let document = json!([{"@id": "urn:ngsi-ld:A", "@type": [VEHICLE]}]);
+        pretty_assertions::assert_eq!(counted_members(&[inserted("urn:ngsi-ld:A", &document)]), CountedMembers::MayChange);
     }
 
     #[test]
