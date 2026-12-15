@@ -61,6 +61,7 @@ mod service_fixture;
 pub mod store;
 mod update;
 mod validation;
+mod value_object_watch;
 
 /// Service for managing NGSI-LD context source registrations.
 pub struct RegistrationService {

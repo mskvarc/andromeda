@@ -237,7 +237,8 @@ mod tests {
 
     /// The result of reading `body` as the body of a Create Context Source
     /// Registration request, once the request context was admitted.
-    async fn read(body: &'static str) -> Result<RegistrationBody, String> {
+    async fn read(body: impl Into<String>) -> Result<RegistrationBody, String> {
+        let body = body.into();
         let request = Request::builder()
             .uri("/ngsi-ld/v1/csourceRegistrations")
             .header(CONTENT_TYPE, "application/json")
@@ -364,15 +365,43 @@ mod tests {
 
     /// Clauses 4.4 and 5.5.4: a registration geometry holding a JSON-LD
     /// keyword other than `@type` and `@id` is `BadRequestData`, the detail
-    /// naming the member and the keyword.
+    /// naming the member and the keyword. An object holding `@value` is a
+    /// value object (JSON-LD 1.1 section 9.5), refused as one naming the
+    /// member it holds beside it.
     #[tokio::test]
     async fn a_registration_geometry_holding_another_json_ld_keyword_is_bad_request_data_naming_it() {
-        let detail = read(r#"{"type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{"propertyNames": ["speed"]}], "location": {"type": "Point", "coordinates": [1.5, 2.5], "@value": 1}}"#)
+        let detail = read(r#"{"type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{"propertyNames": ["speed"]}], "location": {"type": "Point", "coordinates": [1.5, 2.5], "@index": "depot"}}"#)
             .await
-            .expect_err("a geometry holding @value is refused");
+            .expect_err("a geometry holding @index is refused");
         assert_eq!(
             detail,
-            "the request body member 'location' does not decode: the geometry holds the JSON-LD keyword '@value'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'"
+            "the request body member 'location' does not decode: the geometry holds the JSON-LD keyword '@index'; a geometry holds GeoJSON members alone, of which 'type' and 'id' may also be written '@type' and '@id'"
         );
+        let detail = read(r#"{"type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{"propertyNames": ["speed"]}], "location": {"type": "Point", "coordinates": [1.5, 2.5], "@value": 1}}"#)
+            .await
+            .expect_err("a value object holding a geometry's members is refused");
+        assert_eq!(
+            detail,
+            "the request body member 'location' does not decode: the value object holds the member 'type', which a value object holding a string does not"
+        );
+    }
+
+    /// Clause 4.7.2: a registration geometry written as the JSON string
+    /// encoding it is admitted, and one encoding no geometry clause 4.7.1
+    /// admits is `BadRequestData` naming the member.
+    #[tokio::test]
+    async fn a_registration_geometry_written_as_a_json_string_is_read_as_the_geometry_it_encodes() {
+        let encoded = r#""{\"type\": \"Point\", \"coordinates\": [1.5, 2.5]}""#;
+        let body = format!(
+            r#"{{"type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{{"propertyNames": ["speed"]}}], "location": {encoded}, "observationSpace": {{"@value": {encoded}}}, "operationSpace": {encoded}}}"#
+        );
+        assert!(read(body.as_str()).await.is_ok(), "{body}");
+        let refused = r#""{\"type\": \"Point\", \"coordinates\": [0.0, 91.0]}""#;
+        let detail = read(&format!(
+            r#"{{"type": "ContextSourceRegistration", "endpoint": "https://source.example.org", "information": [{{"propertyNames": ["speed"]}}], "observationSpace": {refused}}}"#
+        ))
+        .await
+        .expect_err("a latitude past the pole is refused");
+        assert!(detail.contains("observationSpace"), "{detail}");
     }
 }

@@ -4,8 +4,9 @@
 //! Both operations read the same members of Table 5.2.9-1, each as a
 //! [`Clearable`]: a value, the NGSI-LD Null (which clause 5.5.8 lets an update
 //! use to delete the member) or absent. A JSON `null` is no value of any member
-//! (clause 5.2.1) and is refused as the body is read. The body decodes straight from the request text
-//! into the types that own each member's restriction (`NonEmptyText`,
+//! (clause 5.2.1) and is refused as the body is read. The body decodes
+//! straight from the request text into the types that own each member's
+//! restriction (`NonEmptyText`,
 //! `TimeInterval`, `RegistrationManagementInfo`, `DatasetSelector`,
 //! `ContextSourceAlias`, `ContextSourceEndpoint`), so a value
 //! outside Table 5.2.9-1 fails the decoding, naming the member, as
@@ -674,9 +675,9 @@ mod tests {
 
     /// Clauses 4.5.0, 5.2.1 and 5.5.8 with clause 4.4: under the Core
     /// @context and under one aliasing `id` and `type`, a registration
-    /// geometry refuses a JSON `null`, an update reads the NGSI-LD Null as the
-    /// deletion of the member, and an alias of `@id` names the geometry's
-    /// foreign member `id`.
+    /// geometry refuses a JSON `null`, an update reads the NGSI-LD Null, bare
+    /// or as a value object, as the deletion of the member, and an alias of
+    /// `@id` names the geometry's foreign member `id`.
     #[test]
     fn a_registration_geometry_reads_nulls_and_an_alias_of_id_alike_under_an_aliasing_context() {
         let aliasing = aliasing_terms();
@@ -691,15 +692,17 @@ mod tests {
                     RegistrationBody::from_request_text(json!({ member: null }).to_string().as_bytes(), reading).is_err(),
                     "{member} on update"
                 );
-                let fragment = RegistrationBody::from_request_text(json!({ member: "urn:ngsi-ld:null" }).to_string().as_bytes(), reading)
-                    .expect("a body")
-                    .into_update_fragment()
-                    .expect("valid fragment");
-                pretty_assertions::assert_eq!(
-                    [&fragment.location, &fragment.observation_space, &fragment.operation_space].map(Clearable::is_ngsi_ld_null),
-                    members.map(|deleted| deleted == member),
-                    "{member}"
-                );
+                for deletion in [json!("urn:ngsi-ld:null"), json!({"@value": "urn:ngsi-ld:null"})] {
+                    let fragment = RegistrationBody::from_request_text(json!({ member: deletion }).to_string().as_bytes(), reading)
+                        .expect("a body")
+                        .into_update_fragment()
+                        .expect("valid fragment");
+                    pretty_assertions::assert_eq!(
+                        [&fragment.location, &fragment.observation_space, &fragment.operation_space].map(Clearable::is_ngsi_ld_null),
+                        members.map(|deleted| deleted == member),
+                        "{member}: {deletion}"
+                    );
+                }
             }
         }
         for read in location_read(r#"{"type": "Point", "coordinates": [1, 2], "ident": "urn:x"}"#, aliasing.reading()) {
@@ -709,12 +712,14 @@ mod tests {
 
     /// Clauses 4.4 and 5.5.7: a registration geometry holding a JSON-LD
     /// keyword other than `@type` and `@id` is refused naming it, with the
-    /// refusal a geometry of an NGSI-LD document holding it is given.
+    /// refusal a geometry of an NGSI-LD document holding it is given. An
+    /// object holding `@value` is a value object (JSON-LD 1.1 section 9.5),
+    /// refused as one.
     #[test]
     fn a_registration_geometry_holding_another_json_ld_keyword_is_refused_naming_it() {
         let aliasing = aliasing_terms();
         for (geometry, named) in [
-            (r#"{"type": "Point", "coordinates": [1.5, 2.5], "@value": 1}"#, "@value"),
+            (r#"{"type": "Point", "coordinates": [1.5, 2.5], "@index": "a"}"#, "@index"),
             (r#"{"@type": "Point", "coordinates": [1.5, 2.5], "@graph": []}"#, "@graph"),
             (r#"{"type": "Point", "coordinates": [1.5, 2.5], "@list": [1]}"#, "@list"),
         ] {
@@ -772,6 +777,100 @@ mod tests {
             for read in location_read(geometry, reading) {
                 pretty_assertions::assert_eq!(read.as_ref(), Ok(&expected), "{geometry}");
             }
+        }
+    }
+
+    /// The three geometries the string tests write: a Polygon with a `bbox`,
+    /// a string, an object and an array foreign member and an `id`, a Point
+    /// with a `bbox` and a number foreign member, and a `LineString` with an
+    /// `id`.
+    fn written_geometries() -> [Value; 3] {
+        [
+            json!({
+                "type": "Polygon",
+                "coordinates": [[[13.3, 52.4], [13.5, 52.4], [13.5, 52.6], [13.3, 52.6], [13.3, 52.4]]],
+                "bbox": [13.3, 52.4, 13.5, 52.6],
+                "title": "gate",
+                "survey": {"by": "drone"},
+                "tags": ["north", "gate"],
+                "id": "urn:ngsi-ld:Geometry:gate"
+            }),
+            json!({"type": "Point", "coordinates": [1.5, 2.5], "bbox": [1.5, 2.5, 1.5, 2.5], "rank": 7}),
+            json!({"type": "LineString", "coordinates": [[0, 0], [1, 1]], "id": "urn:ngsi-ld:Geometry:track"}),
+        ]
+    }
+
+    /// The geometries a creation body and an update fragment store when they
+    /// write `location`, `observationSpace` and `operationSpace` as `written`,
+    /// each read through `reading`.
+    fn stored_geometries(written: &[Value; 3], reading: ContextReading<'_>) -> [[Option<Geometry>; 3]; 2] {
+        let mut creation = baseline();
+        let mut fragment = json!({});
+        for (member, value) in [CsrMember::Location, CsrMember::ObservationSpace, CsrMember::OperationSpace]
+            .into_iter()
+            .zip(written)
+        {
+            creation[member.key()] = value.clone();
+            fragment[member.key()] = value.clone();
+        }
+        let params = RegistrationBody::from_request_text(creation.to_string().as_bytes(), reading)
+            .expect("a creation body")
+            .into_create_params()
+            .expect("valid registration");
+        let update = RegistrationBody::from_request_text(fragment.to_string().as_bytes(), reading)
+            .expect("an update body")
+            .into_update_fragment()
+            .expect("valid fragment");
+        [
+            [params.location, params.observation_space, params.operation_space],
+            [update.location, update.observation_space, update.operation_space].map(|geometry| geometry.as_set().cloned()),
+        ]
+    }
+
+    /// ETSI GS CIM 009 v1.9.1 clause 4.7.2 with clause 4.7.1 and Table
+    /// 5.2.9-1: each geometry of a registration written as the JSON string
+    /// encoding it, bare or as a value object, is stored on creation and on
+    /// update as the geometry the object is stored as, `bbox`, foreign members
+    /// and `id` included, and as an Entity's `GeoProperty` reads the same
+    /// string, under the Core @context and under one aliasing `type` and `id`.
+    #[test]
+    fn a_registration_geometry_written_as_a_string_is_stored_as_the_object_it_encodes() {
+        let aliasing = aliasing_terms();
+        let objects = written_geometries();
+        for reading in [ContextReading::keyword_spellings(), aliasing.reading()] {
+            let expected = stored_geometries(&objects, reading);
+            for spelled in [
+                |text: String| json!(text),
+                |text: String| json!({"@value": text}),
+                |text: String| json!({"@value": text, "@language": "fr"}),
+            ] {
+                let written = objects.clone().map(|object| spelled(object.to_string()));
+                let stored = stored_geometries(&written, reading);
+                pretty_assertions::assert_eq!(stored, expected, "{written:?}");
+                for (value, geometry) in written.iter().zip(&stored[0]) {
+                    pretty_assertions::assert_eq!(Some(geo_property_geometry(&value.to_string(), reading)), *geometry, "{value}");
+                }
+            }
+        }
+    }
+
+    /// Clause 4.7.2 parses the string as IETF RFC 7946 JSON, inside which no
+    /// @context applies: under a context aliasing `type` and `id`, a string
+    /// spelling its type under the alias encodes no type, and a member under
+    /// the alias of `id` is a foreign member of that name, as in a
+    /// `GeoProperty` value.
+    #[test]
+    fn a_registration_geometry_string_names_its_members_as_written() {
+        let aliasing = aliasing_terms();
+        let aliased_type = json!(json!({"tps": "Point", "coordinates": [1, 2]}).to_string()).to_string();
+        for read in location_read(&aliased_type, aliasing.reading()) {
+            pretty_assertions::assert_eq!(read.expect_err("no type"), GeometryError::MissingType.to_string());
+        }
+        let aliased_id = json!(json!({"type": "Point", "coordinates": [1, 2], "ident": "urn:x"}).to_string()).to_string();
+        let expected = geo_property_geometry(&aliased_id, aliasing.reading());
+        pretty_assertions::assert_eq!(foreign_members(&expected), vec![("ident".to_owned(), r#""urn:x""#.to_owned())]);
+        for read in location_read(&aliased_id, aliasing.reading()) {
+            pretty_assertions::assert_eq!(read.as_ref(), Ok(&expected));
         }
     }
 
@@ -976,8 +1075,10 @@ mod tests {
     }
 
     /// Clause 6.3.2: read within a position limit, each geometry member past
-    /// it is recorded no further than the limit, and its admission refuses it
-    /// as too large naming the member; at the limit it reads as without one.
+    /// it, written as an object or as the clause 4.7.2 string bare or as a
+    /// value object, is recorded no further than the limit, and its admission
+    /// refuses it as too large naming the member; at the limit it reads as
+    /// without one.
     #[test]
     fn a_registration_geometry_past_the_limit_its_body_is_read_within_is_refused_as_too_large() {
         let bounds = |positions: usize| {
@@ -990,8 +1091,13 @@ mod tests {
             positions: GeometryPositionLimit::new(NonZeroUsize::new(10).expect("a positive limit")),
             values: JsonValueLimit::new(NonZeroUsize::new(100).expect("a positive limit")),
         };
-        for member in [CsrMember::Location, CsrMember::ObservationSpace, CsrMember::OperationSpace] {
-            let text = format!(r#"{{"{}": {{"type": "LineString", "coordinates": [[0, 0], [1, 1], [2, 2]]}}}}"#, member.key());
+        let line = json!({"type": "LineString", "coordinates": [[0, 0], [1, 1], [2, 2]]});
+        let spellings = [line.clone(), json!(line.to_string()), json!({"@value": line.to_string()})];
+        for (member, spelled) in [CsrMember::Location, CsrMember::ObservationSpace, CsrMember::OperationSpace]
+            .into_iter()
+            .flat_map(|member| spellings.iter().map(move |spelled| (member, spelled)))
+        {
+            let text = json!({ member.key(): spelled }).to_string();
             let past = read_within_bounds::<RegistrationBody>(text.as_bytes(), ContextReading::keyword_spellings(), bounds(2)).expect("the body reads");
             let refused = admit_registration_geometries(past.geometries(), admitted).expect_err("a geometry past the limit");
             assert!(
@@ -1000,7 +1106,7 @@ mod tests {
                     RegistrationError::GeometryTooLarge { member: refused_member, over: GeometryOverLimit::Positions { limit } }
                         if refused_member == member && limit.get() == 2
                 ),
-                "{refused:?}"
+                "{refused:?}: {spelled}"
             );
             let within = read_within_bounds::<RegistrationBody>(text.as_bytes(), ContextReading::keyword_spellings(), bounds(3)).expect("the body reads");
             let whole = RegistrationBody::from_request_text(text.as_bytes(), ContextReading::keyword_spellings()).expect("the body reads");

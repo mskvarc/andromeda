@@ -39,6 +39,8 @@ mod n_csr_cre_9012;
 mod n_csr_cre_9013;
 mod n_csr_cre_9014;
 mod n_csr_cre_9500;
+mod n_csr_cre_9600;
+mod n_csr_cre_9601;
 mod o_csr_cre_0001;
 mod o_csr_cre_2301;
 mod o_csr_cre_9003;

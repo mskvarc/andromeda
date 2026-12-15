@@ -6,7 +6,9 @@
 //! JSON string, which is one spelling of that geometry: the string is read
 //! here, where the value is admitted, by the reader an object geometry is read
 //! by, and held as the geometry it encodes, its `bbox`, foreign members and
-//! `id` included. Clause 4.5.0 uses the NGSI-LD Null as the value of an
+//! `id` included. Clause 4.7.1 lets a Context Source Registration use the
+//! geometries it defines, so a registration's geometry written as a string is
+//! read here too. Clause 4.5.0 uses the NGSI-LD Null as the value of an
 //! element a notification, a merge or a temporal evolution reports deleted.
 
 use crate::formed_string::FormedString;
@@ -91,9 +93,9 @@ impl GeoPropertyValue {
     /// the NGSI-LD Null are strings, which a context with a default
     /// `@language` or `@direction` has compaction write as value objects
     /// (JSON-LD 1.1 API section 6.3.2): an object holding `@value` is read as
-    /// the string it holds, any other object as a geometry. A string other
-    /// than the Null is read by [`WrittenGeometry::from_encoded`] within the
-    /// node's position limit, and taken as an object geometry is taken.
+    /// the string it holds, any other object as a geometry. A string is read
+    /// as [`GeoPropertyValue::from_string`] reads it, within the node's
+    /// position limit.
     ///
     /// # Errors
     ///
@@ -104,13 +106,31 @@ impl GeoPropertyValue {
         let positions = node.geometry_limit();
         match node.shape() {
             NodeShape::Geometry(form) => Ok(GeoPropertyValue::Geometry(typed(form))),
-            NodeShape::String(text) => string_value(&text, StringForm::Bare, positions),
+            NodeShape::String(text) => GeoPropertyValue::from_string(&text, StringForm::Bare, positions),
             NodeShape::Object(members) => match value_object_text(members)? {
-                Some(text) => string_value(&text, StringForm::ValueObject, positions),
+                Some(text) => GeoPropertyValue::from_string(&text, StringForm::ValueObject, positions),
                 None => node.read_geometry().map_err(GeoValueRefusal::Written).and_then(written_value),
             },
             NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Array(_) => Err(GeoValueRefusal::Geometry(GeometryError::NotAnObject)),
         }
+    }
+
+    /// The value a string written in `form` is: the NGSI-LD Null, or the
+    /// clause 4.7.2 geometry its text spells, read by
+    /// [`WrittenGeometry::from_encoded`] with its `coordinates` read within
+    /// `positions`, and taken as an object geometry is taken.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a text that encodes no geometry clause 4.7.1 admits, and one
+    /// holding what the text of a request may not.
+    pub fn from_string(text: &str, form: StringForm, positions: Option<GeometryPositionLimit>) -> Result<GeoPropertyValue, GeoValueRefusal> {
+        if is_ngsi_ld_null(text) {
+            return Ok(GeoPropertyValue::Null(form));
+        }
+        let written = WrittenGeometry::from_encoded(text, positions)?;
+        admit_encoded_text(text)?;
+        written_value(written)
     }
 
     /// The geometry; none for the NGSI-LD Null.
@@ -121,17 +141,6 @@ impl GeoPropertyValue {
             GeoPropertyValue::Null(_) | GeoPropertyValue::Oversized(_) => None,
         }
     }
-}
-
-/// The value a string written in `form` is: the NGSI-LD Null, or the clause
-/// 4.7.2 geometry its text spells, its `coordinates` read within `positions`.
-fn string_value(text: &str, form: StringForm, positions: Option<GeometryPositionLimit>) -> Result<GeoPropertyValue, GeoValueRefusal> {
-    if is_ngsi_ld_null(text) {
-        return Ok(GeoPropertyValue::Null(form));
-    }
-    let written = WrittenGeometry::from_encoded(text, positions)?;
-    admit_encoded_text(text)?;
-    written_value(written)
 }
 
 /// Admit the text of a clause 4.7.2 string as the text of a request is

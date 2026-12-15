@@ -1,24 +1,26 @@
 //! The workspace rule that one reader reads a geometry written as a JSON
 //! string.
 //!
-//! ETSI GS CIM 009 v1.9.1 clause 4.7.2 lets a `GeoProperty` value be the JSON
-//! string encoding its geometry, which the broker holds as the geometry it
-//! encodes from the moment the value is admitted. `WrittenGeometry::from_encoded`
+//! ETSI GS CIM 009 v1.9.1 clause 4.7.2 lets a geometry of an NGSI-LD document
+//! be the JSON string encoding it, which the broker holds as the geometry it
+//! encodes from the moment the document is admitted. `WrittenGeometry::from_encoded`
 //! reads such a string with the visitor an object geometry is read by, so the
 //! string and the object it encodes are one geometry, refused alike. Its one
-//! caller is the compact reader of a `GeoProperty` value, which every route
-//! admitting a value reads it through before JSON-LD expansion: the
-//! preparation of a value or an attribute held for the JSON-LD processor, and
-//! the reading of a String a fragment naming no `type` writes onto a
-//! `GeoProperty` the target holds, included. A second caller would be a
-//! second reading, which could admit a string the object form refuses or
-//! name its members otherwise.
+//! caller is `GeoPropertyValue::from_string`, the reading of a string beside
+//! the compact reader of a `GeoProperty` value. Every route admitting a
+//! geometry string reads it through that: a `GeoProperty` value before JSON-LD
+//! expansion, the preparation of a value or an attribute held for the JSON-LD
+//! processor and the reading of a String a fragment naming no `type` writes
+//! onto a `GeoProperty` the target holds included, and the `location`,
+//! `observationSpace` and `operationSpace` of a Context Source Registration
+//! (clause 4.7.1). A second caller would be a second reading, which could
+//! admit a string the object form refuses or name its members otherwise.
 //!
 //! The guard reports every use of `from_encoded` in a production source of
-//! the broker outside the compact reader: a call, and a path naming the
-//! function to pass it on, which a later call would read through. Integration
-//! tests, benchmarks, the tooling packages and test-only items are not the
-//! broker and are not inspected.
+//! the broker outside the source of `GeoPropertyValue`: a call, and a path
+//! naming the function to pass it on, which a later call would read through.
+//! Integration tests, benchmarks, the tooling packages and test-only items are
+//! not the broker and are not inspected.
 
 use crate::source_scan::{is_broker_production, item_is_test_only, workspace_sources};
 use std::path::Path;
@@ -31,12 +33,12 @@ use syn::{
 /// The reader of a geometry written as a JSON string.
 const READER: &str = "from_encoded";
 
-/// The one source that may call [`READER`]: the compact reader of a
-/// `GeoProperty` value.
+/// The one source that may call [`READER`]: the source of
+/// `GeoPropertyValue`, whose reading of a string every route reads through.
 const READER_OWNER: &str = "crates/andromeda-ngsi-ld-model/src/attribute/geo_property_value.rs";
 
-/// One production site that reads a geometry string outside the compact
-/// reader.
+/// One production site that reads a geometry string outside the source of
+/// `GeoPropertyValue`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EncodedGeometrySite {
     /// Workspace-relative path of the file the site lives in.
@@ -49,12 +51,12 @@ impl EncodedGeometrySite {
     /// The single-line report for this site, `path:line: what`.
     #[must_use]
     pub fn report(&self) -> String {
-        format!("{}:{}: `{READER}` outside the compact GeoProperty reader", self.path, self.line)
+        format!("{}:{}: `{READER}` outside the GeoPropertyValue string reader", self.path, self.line)
     }
 }
 
-/// Every production site that reads a geometry string outside the compact
-/// reader, sorted by path and line.
+/// Every production site that reads a geometry string outside the source of
+/// `GeoPropertyValue`, sorted by path and line.
 ///
 /// # Panics
 ///
@@ -75,8 +77,8 @@ pub fn encoded_geometry_sites(workspace_root: &str) -> Vec<EncodedGeometrySite> 
     sites
 }
 
-/// Assert that a geometry written as a JSON string is read by the compact
-/// reader alone.
+/// Assert that a geometry written as a JSON string is read by
+/// `GeoPropertyValue::from_string` alone.
 ///
 /// # Panics
 ///
@@ -86,7 +88,7 @@ pub fn assert_encoded_geometry_has_one_reader(workspace_root: &str) {
     let sites: Vec<String> = encoded_geometry_sites(workspace_root).iter().map(EncodedGeometrySite::report).collect();
     assert!(
         sites.is_empty(),
-        "a geometry written as a JSON string is read by `GeoPropertyValue::from_node` alone, where the value is admitted; read the value through it:\n{}",
+        "a geometry written as a JSON string is read by `GeoPropertyValue::from_string` alone, where the document is admitted; read the string through it:\n{}",
         sites.join("\n")
     );
 }
