@@ -21,10 +21,7 @@
 //!   writes of one entity are applied to the index in the order the store
 //!   committed them.
 
-use crate::{
-    id_lock::{IdLockMap, acquire_id_locks_in},
-    spatial_placement::LocationPlacement,
-};
+use crate::{id_lock::IdLocks, spatial_placement::LocationPlacement};
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     commit_replay::CommitReplay,
@@ -37,7 +34,6 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_spelling::IdentifierSpelling, time::system_instant::SystemInstant};
 use andromeda_spatial_index::entity::index::SpatialEntityIndex;
-use dashmap::DashMap;
 use std::sync::Arc;
 
 /// A commit port that updates the live branch's spatial index around every
@@ -50,7 +46,7 @@ pub struct SpatialIndexingCommitter {
     /// Which partitions an entity's location occupies.
     placement: LocationPlacement,
     /// Per-entity locks ordering one entity's commits and index updates.
-    locks: IdLockMap,
+    locks: IdLocks,
 }
 
 impl SpatialIndexingCommitter {
@@ -61,7 +57,7 @@ impl SpatialIndexingCommitter {
             inner,
             index,
             placement,
-            locks: DashMap::new(),
+            locks: IdLocks::default(),
         }
     }
 
@@ -73,8 +69,7 @@ impl SpatialIndexingCommitter {
             return self.commit_inner(target, writes, kind).await;
         }
         let changes: Vec<IndexChange> = writes.iter().map(IndexChange::of).collect();
-        let entities: Vec<Identifier> = changes.iter().filter_map(IndexChange::entity).cloned().collect();
-        let _guards = acquire_id_locks_in(&self.locks, target, &entities).await;
+        let _guards = self.locks.lock_all(target, changes.iter().filter_map(IndexChange::entity).collect()).await;
         for change in &changes {
             change.anticipate(&self.index, &self.placement);
         }

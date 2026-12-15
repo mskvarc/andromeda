@@ -169,18 +169,15 @@ mod written_members;
 use crate::{
     batch::execution::BatchExecutionConfig,
     change_notifier::ChangeNotifier,
-    id_lock::{IdLockMap, acquire_id_locks_in},
+    id_lock::IdLocks,
     port::{attribute_history::AttributeDatasetHistory, deletion_outline::DeletionOutlineReader, reader::EntityReader, service_ports::EntityServicePorts},
     side_effect::{AsyncPreference, SideEffectPlacement, resolve_side_effect_placement},
     write_admission::EntityWriteAdmission,
 };
 use andromeda_context_commit::committer::ContextCommitter;
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_retry::retry_delay::RetryDelay;
 use andromeda_subscription::cache::SubscriptionCache;
-use async_lock::MutexGuardArc;
-use dashmap::DashMap;
 use std::sync::Arc;
 
 /// Configuration for durable notification-event recording at commit time.
@@ -211,7 +208,7 @@ pub struct EntityService {
     /// Reads what a deletion needs short of the payload it removes.
     deletion_outline: Arc<dyn DeletionOutlineReader>,
     /// Per-entity mutexes serialising concurrent writers before they take a pool connection.
-    id_locks: Arc<IdLockMap>,
+    id_locks: IdLocks,
 }
 
 impl EntityService {
@@ -234,7 +231,6 @@ impl EntityService {
             writes,
             deletion_outline,
         } = ports;
-        let id_locks: Arc<IdLockMap> = Arc::new(DashMap::new());
         let batch_execution = batch_config.clamped_to_usable_limits();
 
         EntityService {
@@ -246,7 +242,7 @@ impl EntityService {
             notifier,
             batch_execution,
             deletion_outline,
-            id_locks,
+            id_locks: IdLocks::default(),
         }
     }
 
@@ -255,11 +251,6 @@ impl EntityService {
     #[must_use]
     pub const fn write_admission(&self) -> &EntityWriteAdmission {
         &self.write_admission
-    }
-
-    /// Acquire owned locks for every distinct identifier in sorted order.
-    pub(crate) async fn acquire_id_locks(&self, target: &ContextTarget, ids: &[Identifier]) -> Vec<MutexGuardArc<()>> {
-        acquire_id_locks_in(&self.id_locks, target, ids).await
     }
 
     /// Place one batch of `batch_size` entities against `target`: where it

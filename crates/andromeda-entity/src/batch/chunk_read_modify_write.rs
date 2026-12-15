@@ -134,8 +134,8 @@ impl EntityService {
         if entries.is_empty() {
             return Ok(progress.settled);
         }
-        let chunk_ids: Vec<Identifier> = entries.iter().map(|entry| R::id(entry).clone()).collect(); // clone: the guards and the first read own the identifiers
-        let _id_guards = self.acquire_id_locks(placement.target(), &chunk_ids).await;
+        let chunk_ids: Vec<Identifier> = entries.iter().map(|entry| R::id(entry).clone()).collect(); // clone: the first read names the identifiers after the entries move into it
+        let _id_guards = self.id_locks.lock_all(placement.target(), chunk_ids.iter().collect()).await;
 
         let mut pending = entries;
         let mut run = self.contended_run();

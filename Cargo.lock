@@ -411,6 +411,7 @@ dependencies = [
  "async-lock",
  "async-trait",
  "chrono",
+ "criterion",
  "dashmap",
  "derive_more",
  "futures",
