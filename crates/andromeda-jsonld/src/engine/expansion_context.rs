@@ -3,7 +3,9 @@
 //!
 //! The JSON-LD processor turns the `@context` a [`ContextSpec`] resolves to
 //! (clause 5.5.7: the request's own context first, the core context appended
-//! last) into an active context before it reads a single member of a document.
+//! last, and processed over every context one that does not propagate rolls
+//! back to) into an active context before it reads a single member of a
+//! document.
 //! Nothing of that depends on the document, so [`ExpansionContext`] does it
 //! once and keeps the result: a typed expansion of the request decides every
 //! term against [`ExpansionContext::active`], a single term is expanded
@@ -32,6 +34,7 @@ use crate::{
         processing_warning::LoggedWarnings,
         processor::JsonLdEngine,
         processor_text::ProcessorTextError,
+        rolled_back_context::{RolledBackContextError, with_core_in_rolled_back_contexts},
     },
     error::{JsonLdError, context_error_of_processing},
     loader::http::HttpContextLoader,
@@ -44,7 +47,7 @@ use jsonld::{
     ExpandedDocument,
     context::BindingRef,
     context_processing::{Options as ProcessingOptions, Process},
-    expansion::{Options as ExpansionOptions, SliceExpansionError, expand_slice},
+    expansion::{Options as ExpansionOptions, SliceExpansionError, expand_slice_in_document_context},
 };
 use moka::future::Cache;
 use rdfx::{BlankIdBuf, vocabulary::no_vocabulary_mut};
@@ -136,10 +139,12 @@ impl ExpansionContext {
     /// starting from this active context.
     ///
     /// The document is expected to carry no `@context` of its own: the
-    /// request's context is the one this was processed from. One it does carry
-    /// is processed on top, as the processor always does. The text is parsed by
-    /// the processor's own non-recursive reader and dropped before this
-    /// returns.
+    /// request's context is the one this was processed from, and the document
+    /// is expanded as it would be with that context written in it, so a
+    /// context that does not propagate applies to the entity and is rolled back
+    /// on every node object below it. One it does carry is processed on top, as
+    /// the processor always does. The text is parsed by the processor's own
+    /// non-recursive reader and dropped before this returns.
     ///
     /// # Errors
     ///
@@ -148,7 +153,7 @@ impl ExpansionContext {
     pub async fn expand_text(&self, engine: &JsonLdEngine, text: &[u8]) -> Result<ExpandedDocument<IriBuf, BlankIdBuf>, JsonLdError> {
         #[cfg(test)]
         count_document_expansion();
-        expand_slice(
+        expand_slice_in_document_context(
             text,
             no_vocabulary_mut(),
             self.active.clone(),
@@ -179,7 +184,7 @@ impl ExpansionContext {
         let resolved = processed_context(spec, loader.hosted_contexts());
         check_context_graph(loader, &resolved).await?;
         let unprocessed = context_syntax(&resolved)?;
-        let active = without_base_iri(
+        let processed = without_base_iri(
             unprocessed
                 .process_full(
                     no_vocabulary_mut(),
@@ -193,6 +198,12 @@ impl ExpansionContext {
                 .map_err(|error| context_error_of_processing(&error, FaultyContext::named_by(spec)))?
                 .into_processed(),
         );
+        let active = with_core_in_rolled_back_contexts(processed, loader, processing_options(), without_base_iri)
+            .await
+            .map_err(|error| match error {
+                RolledBackContextError::CoreSyntax(error) => *error,
+                RolledBackContextError::Processing(error) => context_error_of_processing(&error, FaultyContext::named_by(spec)),
+            })?;
         let property_scoped = property_scoped_contexts(&active, loader).await;
         let terms = Arc::new(context_terms(&active));
         Ok(ExpansionContext {
@@ -287,6 +298,7 @@ mod tests {
         operation_hit_scope::run_in_operation_scope,
         test_documents::literal,
     };
+    use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
     use iri_rs::IriBuf;
     use jsonld::{
         Context,
@@ -445,6 +457,59 @@ mod tests {
 
         let counter = engine.hit_counter().expect("a durable cache attaches a hit counter");
         pretty_assertions::assert_eq!(counter.pending(&url), 3);
+    }
+
+    /// The URL of a user context that does not propagate.
+    const UNPROPAGATED: &str = "https://example.org/unpropagated.jsonld";
+
+    /// A Car whose `speed` Property holds a `speed` sub-attribute, expanded
+    /// under a context naming [`UNPROPAGATED`] in `written`, as JSON.
+    async fn expanded_under_unpropagated(written: &sonic_rs::Value) -> sonic_rs::Value {
+        let engine = engine_preloading(&[(
+            UNPROPAGATED.to_owned(),
+            json!({ "@context": { "@propagate": false, "speed": "https://example.org/speed" } }),
+        )]);
+        let context = engine
+            .expansion_context(&ContextSpec::from_body(literal(written)))
+            .await
+            .expect("the context processes");
+        let text = r#"{"id": "urn:ngsi-ld:Car:1", "type": "Car", "speed": {"type": "Property", "value": 1, "speed": {"type": "Property", "value": 2}}}"#;
+        let expanded = context
+            .expand_text(&engine, text.as_bytes())
+            .await
+            .expect("the processor expands")
+            .into_json_with(no_vocabulary())
+            .compact_print()
+            .to_string();
+        sonic_rs::from_str(&expanded).expect("the expanded document is JSON")
+    }
+
+    /// Clauses 4.4 and 5.5.7: the core context is present in every active
+    /// context with absolute precedence, so a node object below the entity,
+    /// which JSON-LD 1.1 expands under the context in force before a
+    /// non-propagated one (Expansion Algorithm step 7), still reads `type`
+    /// and `value` as the core context defines them, while the request's own
+    /// `speed` is rolled back there and the core vocabulary expands it. The
+    /// entity reads its own members under the whole context, wherever the core
+    /// context was named.
+    #[tokio::test]
+    async fn the_core_context_holds_in_every_node_object_below_a_context_that_does_not_propagate() {
+        let expected = json!([{
+            "@id": "urn:ngsi-ld:Car:1",
+            "@type": ["https://uri.etsi.org/ngsi-ld/default-context/Car"],
+            "https://example.org/speed": [{
+                "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
+                "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}],
+                "https://uri.etsi.org/ngsi-ld/default-context/speed": [{
+                    "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
+                    "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 2}]
+                }]
+            }]
+        }]);
+        let core = NGSI_LD_CORE_CONTEXT_URL.as_str();
+        for written in [json!([core, UNPROPAGATED]), json!(UNPROPAGATED), json!([UNPROPAGATED, core])] {
+            pretty_assertions::assert_eq!(expanded_under_unpropagated(&written).await, expected, "{written}");
+        }
     }
 
     /// The base the contexts below set.
