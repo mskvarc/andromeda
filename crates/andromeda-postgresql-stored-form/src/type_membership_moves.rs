@@ -17,7 +17,7 @@ use crate::memberships::Memberships;
 use andromeda_postgresql_schema::{current::EntityTypeMembers, type_membership::MembershipSide};
 use andromeda_postgresql_seaquery::{
     literal::{false_literal, true_literal},
-    pg_array::any,
+    pg_array::{among_selected, any},
     unnest::unnest_of,
 };
 use sea_query::{
@@ -148,12 +148,12 @@ pub fn side_departure(memberships: Memberships<'_>, entity_keys: SelectStatement
             .table(memberships.table())
             .value(side.flag(), false_literal())
             // clone: the keys address both the cleared and the deleted memberships.
-            .and_where(departing().in_subquery(entity_keys.clone()))
+            .and_where(among_selected(departing(), entity_keys.clone()))
             .and_where(other())
             .take(),
         deleted: Query::delete()
             .from_table(memberships.table())
-            .and_where(departing().in_subquery(entity_keys))
+            .and_where(among_selected(departing(), entity_keys))
             .and_where(other().not())
             .take(),
     }

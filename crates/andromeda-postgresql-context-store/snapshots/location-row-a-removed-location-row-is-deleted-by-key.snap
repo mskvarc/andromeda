@@ -4,9 +4,11 @@ source: crates/andromeda-postgresql-context-store/src/entity/write/location_row.
 DELETE FROM
   "entity_location"
 WHERE
-  "entity_key" IN (
-    SELECT
-      "entity_key"
-    FROM
-      "doomed"
+  "entity_key" = ANY(
+    ARRAY (
+      SELECT
+        "entity_key"
+      FROM
+        "doomed"
+    )
   )

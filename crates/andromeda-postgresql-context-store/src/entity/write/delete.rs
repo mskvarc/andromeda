@@ -31,6 +31,7 @@ use andromeda_postgresql_schema::{
     type_membership::MembershipSide,
 };
 use andromeda_postgresql_seaquery::{
+    pg_array::among_selected,
     statement_arguments::StatementArguments,
     statement_shapes::{ShapedStatement, StatementShapes},
     statement_slot::Slot,
@@ -205,7 +206,7 @@ fn delete_tree(shape: &DeleteShape) -> Result<UnnestAliased<WithQuery>, ContextS
     let unkept_keys = || doomed_keys_where(Expr::col(Kept).not());
     let search = Query::delete()
         .from_table(table_of(target, EntitySearch::Table))
-        .and_where(Expr::col(EntitySearch::EntityKey).in_subquery(doomed_keys()))
+        .and_where(among_selected(Expr::col(EntitySearch::EntityKey), doomed_keys()))
         .returning(Query::returning().columns([
             EntitySearch::EntityKey,
             EntitySearch::EntityTypeNameKeys,
@@ -215,7 +216,7 @@ fn delete_tree(shape: &DeleteShape) -> Result<UnnestAliased<WithQuery>, ContextS
         .take();
     let gone = Query::delete()
         .from_table(table_of(target, Entities::Table))
-        .and_where(Expr::col(Entities::EntityKey).in_subquery(unkept_keys()))
+        .and_where(among_selected(Expr::col(Entities::EntityKey), unkept_keys()))
         .take();
     let retired = Query::update()
         .table(table_of(target, Entities::Table))
@@ -230,11 +231,11 @@ fn delete_tree(shape: &DeleteShape) -> Result<UnnestAliased<WithQuery>, ContextS
                 Func::greatest([Expr::col((Entities::Table, Entities::DeletedOrQueuedAt)), accepted_at.expr()]).into(),
             ),
         ])
-        .and_where(Expr::col(Entities::EntityKey).in_subquery(kept_keys()))
+        .and_where(among_selected(Expr::col(Entities::EntityKey), kept_keys()))
         .take();
     let retired_attributes = Query::delete()
         .from_table(table_of(target, CurrentAttributes::Table))
-        .and_where(Expr::col(CurrentAttributes::EntityKey).in_subquery(kept_keys()))
+        .and_where(among_selected(Expr::col(CurrentAttributes::EntityKey), kept_keys()))
         .take();
     let schema = schema_iden(target);
     let memberships = side_departure(

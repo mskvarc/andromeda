@@ -184,6 +184,20 @@ pub fn any(array: SimpleExpr) -> SimpleExpr {
     Func::cust(AnyQuantifier).args([array]).into()
 }
 
+/// `operand = ANY(ARRAY(keys))`: whether `operand` is one of the values the
+/// single-column `keys` selects.
+///
+/// `operand IN (keys)` leaves the planner a semi join, whose plan follows its
+/// estimate of each side: under statistics that count no row in the table
+/// filtered, it reads that whole table and compares each row with each key.
+/// The keys collected into one array are computed once, before the statement
+/// reads the table, and the comparison with the array is an index condition on
+/// `operand` whatever the statistics say.
+#[must_use]
+pub fn among_selected(operand: impl Into<SimpleExpr>, keys: SelectStatement) -> SimpleExpr {
+    operand.into().eq(any(array_of_subquery(keys)))
+}
+
 /// `ALL(array)` - the right operand of `column <> ALL(array)`, bound as one
 /// value for the reason [`any`] binds its array as one.
 #[must_use]

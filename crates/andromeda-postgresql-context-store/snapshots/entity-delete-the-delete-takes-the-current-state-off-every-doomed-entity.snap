@@ -40,13 +40,15 @@ WITH
   DELETE FROM
     "entity_search"
   WHERE
-    "entity_key" IN (
-      SELECT
-        "entity_key"
-      FROM
-        "doomed"
-      WHERE
-        NOT "latest" > $4
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "doomed"
+        WHERE
+          NOT "latest" > $4
+      )
     )
   RETURNING
     "entity_key",
@@ -58,14 +60,16 @@ WITH
   DELETE FROM
     "entities"
   WHERE
-    "entity_key" IN (
-      SELECT
-        "entity_key"
-      FROM
-        "doomed"
-      WHERE
-        (NOT "latest" > $5)
-        AND (NOT "kept")
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "doomed"
+        WHERE
+          (NOT "latest" > $5)
+          AND (NOT "kept")
+      )
     )
 ),
 "retired" AS (
@@ -79,42 +83,48 @@ WITH
     "min_attribute_expires_at" = NULL,
     "deleted_or_queued_at" = GREATEST("entities"."deleted_or_queued_at", $6)
   WHERE
-    "entity_key" IN (
-      SELECT
-        "entity_key"
-      FROM
-        "doomed"
-      WHERE
-        (NOT "latest" > $7)
-        AND "kept"
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "doomed"
+        WHERE
+          (NOT "latest" > $7)
+          AND "kept"
+      )
     )
 ),
 "retired_attributes" AS (
   DELETE FROM
     "current_attributes"
   WHERE
-    "entity_key" IN (
-      SELECT
-        "entity_key"
-      FROM
-        "doomed"
-      WHERE
-        (NOT "latest" > $8)
-        AND "kept"
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "doomed"
+        WHERE
+          (NOT "latest" > $8)
+          AND "kept"
+      )
     )
 ),
 "unlocated" AS (
   DELETE FROM
     "entity_location"
   WHERE
-    "entity_key" IN (
-      SELECT
-        "entity_key"
-      FROM
-        "doomed"
-      WHERE
-        (NOT "latest" > $9)
-        AND "kept"
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "doomed"
+        WHERE
+          (NOT "latest" > $9)
+          AND "kept"
+      )
     )
 ),
 "unflagged" AS (
@@ -123,14 +133,16 @@ WITH
   SET
     "is_current_member" = FALSE
   WHERE
-    "entity_key" IN (
-      SELECT
-        "entity_key"
-      FROM
-        "doomed"
-      WHERE
-        (NOT "latest" > $10)
-        AND "kept"
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "doomed"
+        WHERE
+          (NOT "latest" > $10)
+          AND "kept"
+      )
     )
     AND "is_evolution_member"
 ),
@@ -138,14 +150,16 @@ WITH
   DELETE FROM
     "entity_type_members"
   WHERE
-    "entity_key" IN (
-      SELECT
-        "entity_key"
-      FROM
-        "doomed"
-      WHERE
-        (NOT "latest" > $11)
-        AND "kept"
+    "entity_key" = ANY(
+      ARRAY (
+        SELECT
+          "entity_key"
+        FROM
+          "doomed"
+        WHERE
+          (NOT "latest" > $11)
+          AND "kept"
+      )
     )
     AND (NOT "is_evolution_member")
 ),
