@@ -12,11 +12,13 @@
 //! the compacted document directly from the model instead of first building
 //! the expanded document and handing it to the processor.
 //!
-//! The processor stays the authority: what the walk cannot decide one term at
-//! a time (scoped contexts, `@nest`, map containers) is compacted by the
-//! processor from the model's canonical expanded form, and the walk's output
-//! is pinned to the processor's by differential tests over every attribute
-//! family and the contexts that change term selection.
+//! The processor stays the authority: below a term carrying a scoped context
+//! the walk runs on in the context the library processes it into, and what
+//! the walk cannot decide one term at a time (`@nest`, map containers, a
+//! scoped context below a list or another type-scoped one) is compacted by the
+//! processor from the model's canonical expanded form; the walk's output is
+//! pinned to the processor's by differential tests over every attribute family
+//! and the contexts that change term selection.
 //!
 //! [`entity_compactor::EntityCompactor`] compacts entity state into the compact
 //! `Entity` the read path consumes, and written documents into compact JSON;

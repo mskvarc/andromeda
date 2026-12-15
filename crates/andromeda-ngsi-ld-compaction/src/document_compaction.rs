@@ -11,6 +11,7 @@ use crate::{
     carrier_items,
     compacted::{Compacted, CompactedObject},
     compacted_object_builder::CompactedObjectBuilder,
+    compacted_type::CompactedType,
     expanded_item::ExpandedItem,
     reserved_terms::ReservedMember,
     selected_for::{Property, TypeName},
@@ -62,9 +63,15 @@ impl Walk<'_> {
 
     /// Compact one written instance node.
     pub(crate) fn compact_written_instance<'a>(&mut self, instance: &'a InstanceDocument) -> Result<Compacted<'a>, Undecidable> {
+        let family = instance.family().map(|family| self.types.type_value(TypeName::Family(family))).transpose()?;
+        self.members().compact_written_members(instance, family.as_slice())
+    }
+
+    /// Compact one written instance node of the types `family` compacted to,
+    /// none when it names no family, in the active context.
+    fn compact_written_members<'a>(&mut self, instance: &'a InstanceDocument, family: &[Option<CompactedType>]) -> Result<Compacted<'a>, Undecidable> {
         let mut result = CompactedObjectBuilder::new();
-        let family = instance.family().map(|family| self.terms.type_value(TypeName::Family(family))).transpose()?;
-        self.write_identity(&mut result, None, family.as_slice())?;
+        self.write_identity(&mut result, None, family)?;
         match instance.value() {
             ValueSlot::Absent => {}
             ValueSlot::Set(value) => {

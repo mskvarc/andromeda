@@ -11,7 +11,7 @@ use crate::{
     node_target::{NodeTarget, node_identifier},
     reserved_terms::{IriTerm, ReservedMember},
     selected_for::{Property, TypeName},
-    selection::Selection,
+    selection::{KeyScope, Selection},
     term_context::TermContext,
     undecidable::Undecidable,
     value_shape::ValueShape,
@@ -239,8 +239,12 @@ async fn a_homogeneous_list_selects_as_its_one_item() {
     remembered(&terms, MEMBER, ValueShape::List(&[])).expect("the library answers an empty list");
 }
 
+/// The walk compacts a value under a scoped term in the context the term's
+/// scoped context makes, so it selects the term marked scoped; a name
+/// compacted alone still leaves the term to the processor, and a type whose
+/// term carries a type-scoped context is refused, every time it is asked.
 #[tokio::test]
-async fn a_refused_selection_is_remembered_as_refused() {
+async fn a_scoped_term_is_selected_marked_scoped_and_a_type_scoped_type_is_remembered_as_refused() {
     let address = "https://uri.etsi.org/ngsi-ld/default-context/address";
     let vehicle = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
     let terms = terms_under(&json!({
@@ -249,7 +253,12 @@ async fn a_refused_selection_is_remembered_as_refused() {
     }))
     .await;
     for _ in 0..2 {
-        pretty_assertions::assert_eq!(remembered(&terms, address, ValueShape::Node(None)), Err(Undecidable::PropertyScopedContext));
+        let selected = terms
+            .select(Property::Member(address), ValueShape::Node(None))
+            .expect("the term is selected")
+            .expect("a key");
+        pretty_assertions::assert_eq!((selected.key().to_string(), selected.scope()), ("address".to_owned(), KeyScope::Scoped));
+        pretty_assertions::assert_eq!(direct(&terms, address, ValueShape::Node(None)), Err(Undecidable::PropertyScopedContext));
         pretty_assertions::assert_eq!(terms.type_value(TypeName::Named(vehicle)), Err(Undecidable::TypeScopedContext));
     }
 }

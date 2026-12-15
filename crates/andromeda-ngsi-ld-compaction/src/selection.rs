@@ -19,6 +19,17 @@ pub(crate) type Selection = Result<Option<SelectedTerm>, Undecidable>;
 /// drops, a refusal when the walk leaves the node to the processor.
 pub(crate) type TypeValue = Result<Option<CompactedType>, Undecidable>;
 
+/// Whether the term a key is carries a scoped `@context`, in force for every
+/// value compacted under the key (JSON-LD 1.1 API section 6.1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyScope {
+    /// The values are compacted in the context the key was selected in.
+    Unscoped,
+    /// The values are compacted in the context the term's scoped context
+    /// makes of it.
+    Scoped,
+}
+
 /// The key a property is written under for one shape of value.
 #[derive(Clone, Debug)]
 pub(crate) struct SelectedTerm {
@@ -32,13 +43,26 @@ pub(crate) struct SelectedTerm {
     form: ArrayForm,
     /// What the values written under the key compact to.
     values: ValueRule,
+    /// Whether the key's term carries a scoped context.
+    scope: KeyScope,
 }
 
 impl SelectedTerm {
     /// The key `key`, whose term has `container`, holds its values as `form`
-    /// says and compacts them as `values` says.
-    pub(crate) const fn new(key: CompactedKey, container: Container, form: ArrayForm, values: ValueRule) -> SelectedTerm {
-        SelectedTerm { key, container, form, values }
+    /// says, compacts them as `values` says and in the context `scope` says.
+    pub(crate) const fn new(key: CompactedKey, container: Container, form: ArrayForm, values: ValueRule, scope: KeyScope) -> SelectedTerm {
+        SelectedTerm {
+            key,
+            container,
+            form,
+            values,
+            scope,
+        }
+    }
+
+    /// Whether the key's term carries a scoped context.
+    pub(crate) const fn scope(&self) -> KeyScope {
+        self.scope
     }
 
     /// What the values written under the key compact to.

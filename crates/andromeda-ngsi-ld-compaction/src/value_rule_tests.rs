@@ -10,7 +10,7 @@ use crate::{
     differential_tests::offline_engine,
     node_target::node_identifier,
     reserved_terms::{IriTerm, reserved},
-    selection::SelectedTerm,
+    selection::{KeyScope, SelectedTerm},
     term_context::TermContext,
     value_rule::ValueRule,
 };
@@ -59,6 +59,7 @@ fn selected(terms: &TermContext, key: &str) -> SelectedTerm {
         Container::None,
         ArrayForm::Collapsed,
         ValueRule::of(terms.context(), key),
+        KeyScope::Unscoped,
     )
 }
 

@@ -17,11 +17,12 @@ use crate::{
     member_insertion::add_value,
     node_target::NodeTarget,
     reserved_terms::IriTerm,
-    selection::SelectedTerm,
+    selection::{KeyScope, SelectedTerm},
     term_context::TermContext,
     undecidable::Undecidable,
     value_rule::ValueRule,
 };
+use andromeda_jsonld::engine::compaction_context::ContextScope;
 use andromeda_ngsi_ld_lexicon::uri::Uri;
 use std::sync::Arc;
 
@@ -30,23 +31,92 @@ use std::sync::Arc;
 /// A geometry is written as the typed geometry it is wherever the compact model
 /// reads the compacted object as that geometry, so no position is written only
 /// to be read back.
+///
+/// Below a term carrying a scoped context the walk runs on in the context that
+/// makes of the one it met the term in (JSON-LD 1.1 API section 6.1.2): a
+/// property-scoped context for the value compacted under the term, a
+/// type-scoped one for the members of a node of that type, which a node object
+/// below them leaves again for the context the type's was applied over.
 #[derive(Debug)]
 pub(crate) struct Walk<'t> {
-    /// The processed context every decision is taken in.
+    /// The active context every key and value is decided in.
     pub(crate) terms: &'t TermContext,
+    /// The context the types of the node being compacted are compacted in:
+    /// the active context of the member the node is the value of.
+    pub(crate) types: &'t TermContext,
+    /// The context a type-scoped active context was applied over, which a
+    /// node object below it is compacted in; `None` when no type-scoped
+    /// context is in force.
+    previous: Option<&'t TermContext>,
 }
 
 impl<'t> Walk<'t> {
     /// A walk deciding every term in `terms`.
     pub(crate) const fn new(terms: &'t TermContext) -> Walk<'t> {
-        Walk { terms }
+        Walk {
+            terms,
+            types: terms,
+            previous: None,
+        }
     }
 
-    /// Compact one item that is not a list written under its own key: a
-    /// value object or node reference by value compaction (JSON-LD 1.1 API
-    /// section 6.3), a node by node compaction, a list inside a list as a
-    /// nested list object.
+    /// The walk over the members of the node being compacted: its active
+    /// context also the one the types of the nodes below are compacted in.
+    pub(crate) const fn members(&self) -> Walk<'t> {
+        Walk {
+            terms: self.terms,
+            types: self.terms,
+            previous: self.previous,
+        }
+    }
+
+    /// The walk over the members of a node of a type whose term carries a
+    /// type-scoped context, which makes `scoped` of the active context.
+    pub(crate) const fn type_scoped<'s>(&'s self, scoped: &'s TermContext) -> Walk<'s> {
+        Walk {
+            terms: scoped,
+            types: scoped,
+            previous: Some(self.terms),
+        }
+    }
+
+    /// Whether a type-scoped context is in force, which a node object below
+    /// it leaves.
+    pub(crate) const fn holds_type_scope(&self) -> bool {
+        self.previous.is_some()
+    }
+
+    /// Compact one item that is not a list written under its own key, in the
+    /// context in force for it: the context a node object leaves a type-scoped
+    /// context for, and the one the scoped context of `key` makes, when its
+    /// term carries one (JSON-LD 1.1 API section 6.1.2, its first steps).
     pub(crate) fn compact_item<'a, M: CompactedMode>(&mut self, item: &ExpandedItem<'a, M>, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
+        let reverts = self.previous.filter(|_| opens_node(item));
+        if reverts.is_none() && key.scope() == KeyScope::Unscoped {
+            return self.compact_in_force(item, key);
+        }
+        if !follows_scope(item) {
+            return Err(Undecidable::PropertyScopedContext);
+        }
+        let scoped = match (key.scope(), reverts) {
+            (KeyScope::Unscoped, _) => None,
+            (KeyScope::Scoped, Some(_)) => return Err(Undecidable::PropertyScopedContext),
+            (KeyScope::Scoped, None) => self.terms.scoped(ContextScope::Property, key.key())?,
+        };
+        let active = scoped.as_deref().or(reverts).unwrap_or(self.terms);
+        let key = active.reselected(key);
+        let mut walk = Walk {
+            terms: active,
+            types: self.terms,
+            previous: if reverts.is_some() { None } else { self.previous },
+        };
+        walk.compact_in_force(item, &key)
+    }
+
+    /// Compact one item in the context in force: a value object or node
+    /// reference by value compaction (JSON-LD 1.1 API section 6.3), a node by
+    /// node compaction, a list inside a list as a nested list object.
+    fn compact_in_force<'a, M: CompactedMode>(&mut self, item: &ExpandedItem<'a, M>, key: &SelectedTerm) -> Result<Compacted<'a>, Undecidable> {
         match item {
             ExpandedItem::Value(value) => self.terms.value(value, key),
             ExpandedItem::Json(literal) => self.terms.json_value(literal, key),
@@ -135,4 +205,35 @@ fn optional_type<'a>(compacted: Option<&CompactedType>) -> Compacted<'a> {
 /// nothing.
 fn optional_string<'a>(text: Option<Arc<str>>) -> Compacted<'a> {
     text.map_or(Compacted::Null, Compacted::String)
+}
+
+/// Whether `item` is a node object holding more than an `@id`, which leaves a
+/// type-scoped context in force above it.
+const fn opens_node<M: CompactedMode>(item: &ExpandedItem<'_, M>) -> bool {
+    match item {
+        ExpandedItem::Node(..)
+        | ExpandedItem::List(_)
+        | ExpandedItem::StoredInstance(_)
+        | ExpandedItem::WrittenInstance(_)
+        | ExpandedItem::Geometry(_)
+        | ExpandedItem::WrappedObject(_) => true,
+        ExpandedItem::Value(_) | ExpandedItem::Json(_) | ExpandedItem::DateTime(_) | ExpandedItem::Reference(_) | ExpandedItem::StoredReference(..) => false,
+    }
+}
+
+/// Whether the walk compacts `item` in a context other than the one its key
+/// was selected in; it leaves a list, a geometry and a wrapped object there to
+/// the processor.
+const fn follows_scope<M: CompactedMode>(item: &ExpandedItem<'_, M>) -> bool {
+    match item {
+        ExpandedItem::Value(_)
+        | ExpandedItem::Json(_)
+        | ExpandedItem::DateTime(_)
+        | ExpandedItem::Reference(_)
+        | ExpandedItem::StoredReference(..)
+        | ExpandedItem::Node(..)
+        | ExpandedItem::StoredInstance(_)
+        | ExpandedItem::WrittenInstance(_) => true,
+        ExpandedItem::List(_) | ExpandedItem::Geometry(_) | ExpandedItem::WrappedObject(_) => false,
+    }
 }

@@ -22,6 +22,7 @@ mod member_order;
 mod names;
 mod oracle;
 mod page_corpus;
+mod proof_tests;
 mod remembered_walk;
 mod store_reads;
 mod stored_identifiers;
