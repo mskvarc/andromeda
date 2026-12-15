@@ -182,6 +182,7 @@ package(andromeda-test-suite) & binary(~andromeda_) & (
   | test(/(^|::)(a_ten_prv_9011|a_ten_prv_9012|a_ten_prv_9013|a_ten_prv_9014|a_ten_prv_9015|a_ten_prv_9016|a_ten_prv_9017|a_ten_prv_9018|a_ten_prv_9019|a_ten_prv_9020)_/)
   | test(/(^|::)(a_ten_prv_9021|a_ten_prv_9022|a_ten_prv_9023|a_ten_prv_9024|a_ten_prv_9025|a_ten_prv_9026|a_ten_prv_9027|a_ten_prv_9028|a_ten_prv_9029|a_ten_prv_9030)_/)
   | test(/(^|::)(a_ten_prv_9031|a_ten_prv_9032|a_ten_prv_9033)_/)
+  | test(/(^|::)(a_csr_cre_9010|a_csr_cre_9011|a_csr_cre_9012|a_csr_upd_9001|a_csr_upd_9002)_/)
 )'''
 test-group = 'private-tenants'
 

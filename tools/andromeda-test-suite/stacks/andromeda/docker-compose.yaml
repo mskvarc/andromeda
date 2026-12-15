@@ -219,7 +219,9 @@ services:
   # tenant holds at most three Snapshots and two posted queries, and an operation scoped to a Snapshot still preparing
   # waits two seconds for it; both quotas are counted per tenant, so every Snapshot or posted-query quota test on this
   # broker works in a tenant of its own. Tenant management names each tenant's database, which a quota test holds a
-  # Snapshot's rows in.
+  # Snapshot's rows in. A write reserve of 50 percent keeps two of a named tenant's four connections for the writes
+  # that advance its context source change clock, so the second of two registration writes a race test sends reaches
+  # the database while the first waits on the clock the test holds.
   broker-durable:
     extends:
       <<: *template
@@ -238,6 +240,7 @@ services:
       ANDROMEDA__SNAPSHOT__PREPARATION__SCOPED_OPERATION_TIMEOUT: "2s"
       ANDROMEDA__POSTED_QUERY__QUOTA__MAX_PER_TENANT: "2"
       ANDROMEDA__EXTENSIONS__TENANT_MANAGEMENT__MODE: "enabled"
+      ANDROMEDA__DATABASE__WRITE_RESERVE_PERCENT: "50"
 
   postgres-single-tenant:
     <<: *postgres

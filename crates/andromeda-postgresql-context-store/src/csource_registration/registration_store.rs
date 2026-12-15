@@ -1,7 +1,10 @@
 //! PostgreSQL implementation of the registration persistence port, with the error and outcome translation its reads and writes share.
 
 use crate::{
-    csource_registration::{registration_read, registration_write},
+    csource_registration::{
+        registration_read,
+        registration_write::{self, PostgresRegistrationWrite},
+    },
     error::ContextStoreError,
     store_fault::persistence_error,
 };
@@ -12,16 +15,15 @@ use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::{pool_share::PoolShare, sql_state::violates_unique_constraint};
 use andromeda_registration::{
     error::RegistrationError,
-    resolved_update::ResolvedCsrUpdate,
     store::{
         RegistrationStore,
-        create_params::CreateCsrParams,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
-        written_registration::WrittenRegistration,
+        registration_claim::RegistrationClaim,
+        registration_write::RegistrationWrite,
     },
 };
 use async_trait::async_trait;
@@ -115,8 +117,8 @@ impl RegistrationStore for PostgresRegistrationStore {
         registration_read::exists(self, id).await
     }
 
-    async fn create(&self, id: &Identifier, params: &CreateCsrParams) -> Result<WrittenRegistration, RegistrationError> {
-        registration_write::create(self, id, params).await
+    async fn begin_write(&self, claim: RegistrationClaim) -> Result<Box<dyn RegistrationWrite + '_>, RegistrationError> {
+        Ok(Box::new(PostgresRegistrationWrite::begin(self, claim).await?))
     }
 
     async fn get(&self, id: &Identifier) -> Result<Option<ContextSourceRegistration>, RegistrationError> {
@@ -127,20 +129,8 @@ impl RegistrationStore for PostgresRegistrationStore {
         registration_read::query_compiled(self, compiled, window).await
     }
 
-    async fn update(&self, id: &Identifier, values: &ResolvedCsrUpdate) -> Result<RegistrationMutation<WrittenRegistration>, RegistrationError> {
-        registration_write::update(self, id, values).await
-    }
-
     async fn find_matching(&self, preselect: &RegistrationPreselect<'_>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
         registration_read::find_matching(self, preselect).await
-    }
-
-    async fn find_overlapping(
-        &self,
-        entity_id: Option<&Identifier>,
-        attributes: &[AttributeName],
-    ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-        registration_read::find_overlapping(self, entity_id, attributes).await
     }
 
     async fn find_all_active(&self, after: Option<&Identifier>, limit: u32) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {

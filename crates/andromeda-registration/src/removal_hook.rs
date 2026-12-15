@@ -4,7 +4,7 @@
 //! source (clause 5.8.1.4) is recorded against that registration, and the store
 //! removes the record together with the registration. What the removal must
 //! tear down at the context source is therefore captured as a
-//! [`RegistrationTeardown`] before the registration's row goes, and handed back
+//! [`RegistrationTeardown`](crate::removal_hook::RegistrationTeardown) before the registration's row goes, and handed back
 //! once it has. Registration policy states those two moments here and stays
 //! ignorant of subscriptions, forwarding and transport.
 

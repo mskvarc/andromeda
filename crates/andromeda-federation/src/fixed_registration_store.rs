@@ -1,16 +1,11 @@
-//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationStore::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, and a read by identifier answers the fixed registration of that identifier as stored, expired or not; every other read answers nothing, a creation is refused as an unavailable store, and an update or deletion finds no registration.
+//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationStore::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, and a read by identifier answers the fixed registration of that identifier as stored, expired or not; every other read answers nothing, a write cannot begin, as an unavailable store refuses it, and a deletion finds no registration.
 
 use crate::{FederationService, local_entity_type::LocalEntityTypeResolver, local_source::LocalSource};
 use andromeda_configuration::schema::federation::FederationConfig;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_geometry::geometry_census::{GeometryCensusLimits, GeometryPositionLimit};
-use andromeda_ngsi_ld_lexicon::{
-    attribute_name::AttributeName,
-    context_source_alias::ContextSourceAlias,
-    entity_type_name::EntityTypeName,
-    identifier::Identifier,
-};
+use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_query::{
@@ -21,16 +16,15 @@ use andromeda_ngsi_ld_query::{
 use andromeda_registration::{
     error::RegistrationError,
     registration_census::RegistrationCensus,
-    resolved_update::ResolvedCsrUpdate,
     store::{
         RegistrationStore,
-        create_params::CreateCsrParams,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
-        written_registration::WrittenRegistration,
+        registration_claim::RegistrationClaim,
+        registration_write::RegistrationWrite,
     },
 };
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
@@ -175,15 +169,12 @@ impl RegistrationStore for FixedRegistrationStore {
         Box::pin(async { Ok(false) })
     }
 
-    fn create<'life0, 'life1, 'life2, 'async_trait>(
+    fn begin_write<'life0, 'async_trait>(
         &'life0 self,
-        _id: &'life1 Identifier,
-        _params: &'life2 CreateCsrParams,
-    ) -> BoxFuture<'async_trait, Result<WrittenRegistration, RegistrationError>>
+        _claim: RegistrationClaim,
+    ) -> BoxFuture<'async_trait, Result<Box<dyn RegistrationWrite + 'life0>, RegistrationError>>
     where
         'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
     {
         Box::pin(async { Err(RegistrationError::StoreUnavailable) })
     }
@@ -218,19 +209,6 @@ impl RegistrationStore for FixedRegistrationStore {
         })
     }
 
-    fn update<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        _id: &'life1 Identifier,
-        _values: &'life2 ResolvedCsrUpdate,
-    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<WrittenRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-    {
-        Box::pin(async { Ok(RegistrationMutation::Missing) })
-    }
-
     fn find_matching<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         preselect: &'life1 RegistrationPreselect<'life2>,
@@ -247,19 +225,6 @@ impl RegistrationStore for FixedRegistrationStore {
         self.asked_geo.lock().expect("the record is not poisoned").push(preselect.geo.cloned());
         let registrations = self.registrations.clone(); // clone: every query answers its own copy of the fixed list
         Box::pin(async { Ok(registrations) })
-    }
-
-    fn find_overlapping<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        _entity_id: Option<&'life1 Identifier>,
-        _attributes: &'life2 [AttributeName],
-    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-    {
-        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn find_all_active<'life0, 'life1, 'async_trait>(

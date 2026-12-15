@@ -5,7 +5,7 @@ use crate::{
     context_source_properties::expand_context_source_properties,
     error::RegistrationError,
     geometry::admit_registration_geometries,
-    mode_rules::check_conflicts,
+    mode_rules::begin_conflict_free_write,
     registration_body::RegistrationBody,
     resolved_update::apply_fragment,
     validation::{RegistrationShape, validate_shape},
@@ -64,8 +64,8 @@ impl RegistrationService {
         if !fragment.context_source_info.is_absent() {
             self.admission.admit_forwarding_context(&source_info).await?;
         }
-        check_conflicts(self.repo.as_ref(), self.entity_probe.as_ref(), resolved.mode, &resolved.information, Some(id)).await?;
-        let written = self.repo.update(id, &resolved).await?.require_applied(id)?;
+        let write = begin_conflict_free_write(self.repo.as_ref(), self.entity_probe.as_ref(), resolved.mode, &resolved.information, Some(id)).await?;
+        let written = write.update(id, &resolved).await?.require_applied(id)?;
 
         self.emit_csr_change(CsrChangeEvent {
             csr_id: id.clone(),

@@ -4,7 +4,7 @@ use crate::{
     RegistrationService,
     error::RegistrationError,
     identifier::generate_registration_id,
-    mode_rules::check_conflicts,
+    mode_rules::begin_conflict_free_write,
     registration_admission::AdmittedRegistration,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -35,12 +35,12 @@ impl RegistrationService {
             }
             None => generate_registration_id()?,
         };
-        check_conflicts(self.repo.as_ref(), self.entity_probe.as_ref(), params.mode, &params.information, None).await?;
+        let write = begin_conflict_free_write(self.repo.as_ref(), self.entity_probe.as_ref(), params.mode, &params.information, None).await?;
         // Counted before the write is sent, so a registration is never held
         // uncounted. A duplicate is refused before anything is written, so its
         // count is given back; any other failure may have committed.
         self.census.admit();
-        let written = self.repo.create(&id, &params).await.inspect_err(|error| {
+        let written = write.create(&id, &params).await.inspect_err(|error| {
             if let RegistrationError::AlreadyExists { .. } = error {
                 self.census.release(1);
             }

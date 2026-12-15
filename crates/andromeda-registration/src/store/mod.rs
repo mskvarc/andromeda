@@ -1,5 +1,11 @@
 //! Registration persistence port and commands.
 //!
+//! A registration is created or replaced through a
+//! [`RegistrationWrite`](crate::store::registration_write::RegistrationWrite)
+//! that [`RegistrationStore::begin_write`] begins before the conflict check
+//! the write must pass, so the check reads the claims of other proxied
+//! registrations inside the write it admits.
+//!
 //! `update` takes a fully resolved value set rather than a fragment: clause
 //! 5.10.4 defines a registration update as a merge against the stored
 //! registration, and that merge is policy. The store applies a decided row.
@@ -9,10 +15,10 @@
 //! Registration `information` (clause 5.2.9) is a nested structure: each item
 //! carries entity selectors, property names and relationship names. Held as a
 //! single document it cannot be preselected against, so implementations store
-//! it in a form the matching reads answer from directly, and every mutating
-//! method of [`RegistrationStore`] writes, replaces or removes that form with
-//! the rest of the registration. This is part of the port contract, not an
-//! implementation detail.
+//! it in a form the matching reads answer from directly, and every method that
+//! creates, replaces or removes a registration writes, replaces or removes
+//! that form with the rest of the registration. This is part of the port
+//! contract, not an implementation detail.
 //!
 //! Two invariants define the contract.
 //!
@@ -22,12 +28,12 @@
 //! reader, and a failed mutation leaves both untouched.
 //!
 //! Superset preselection: [`RegistrationStore::find_matching`] and
-//! [`RegistrationStore::find_overlapping`] narrow candidates. The typed
-//! residual evaluation over the returned registrations remains the oracle
-//! deciding final membership, so a preselect may return registrations that do
-//! not ultimately match (that costs residual CPU) but must never omit one that
-//! does. A false negative silently drops a context source from distributed
-//! operations.
+//! [`RegistrationWrite::find_overlapping`](crate::store::registration_write::RegistrationWrite::find_overlapping)
+//! narrow candidates. The typed residual evaluation over the returned
+//! registrations remains the oracle deciding final membership, so a preselect
+//! may return registrations that do not ultimately match (that costs residual
+//! CPU) but must never omit one that does. A false negative silently drops a
+//! context source from distributed operations.
 //!
 //! # Where the stored form is derived
 //!
@@ -36,7 +42,7 @@
 //! store call, so entity types, property names and relationship names reach
 //! this port already expanded to IRIs inside the typed
 //! [`RegistrationInfo`](andromeda_ngsi_ld_model::registration::info::RegistrationInfo)
-//! values carried by [`CreateCsrParams`](crate::store::CreateCsrParams) and
+//! values carried by [`CreateCsrParams`](crate::store::create_params::CreateCsrParams) and
 //! [`ResolvedCsrUpdate`](crate::resolved_update::ResolvedCsrUpdate). Those
 //! values are the complete and authoritative input; deriving a second
 //! domain-side summary type would duplicate them and would force the domain to
@@ -50,23 +56,24 @@ pub mod forwarding_outcome;
 pub mod mutation;
 pub mod page;
 pub mod preselect;
+pub mod registration_claim;
+pub mod registration_write;
 pub mod update_fragment;
 pub mod written_registration;
 
 use crate::{
     error::RegistrationError,
-    resolved_update::ResolvedCsrUpdate,
     store::{
-        create_params::CreateCsrParams,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
-        written_registration::WrittenRegistration,
+        registration_claim::RegistrationClaim,
+        registration_write::RegistrationWrite,
     },
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use chrono::{DateTime, Utc};
@@ -77,11 +84,12 @@ use futures::future::BoxFuture;
 /// Implementations own two representations of the same facts: the registration
 /// payload, which is the authority for every response body, and the routing
 /// projection derived from its `information`, which exists solely to preselect
-/// candidates for [`RegistrationStore::find_matching`]. Every method that
-/// creates, replaces or removes a registration carries the obligation to
-/// rewrite the projection for that registration in the same transaction, and
-/// the module documentation states the atomicity and superset invariants that
-/// obligation has to preserve.
+/// candidates for [`RegistrationStore::find_matching`]. Every method, of the
+/// store or of a [`RegistrationWrite`] it begins, that creates, replaces or
+/// removes a registration carries the obligation to rewrite the projection for
+/// that registration in the same transaction, and the module documentation
+/// states the atomicity and superset invariants that obligation has to
+/// preserve.
 pub trait RegistrationStore: Send + Sync + 'static {
     /// Delete registrations due at or before an explicit cutoff and return their pre-deletion values.
     ///
@@ -111,21 +119,23 @@ pub trait RegistrationStore: Send + Sync + 'static {
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Persist a new registration, returning it as written, read in the same
-    /// transaction, with the change revision the write drew.
+    /// Begin a write of a registration that may make `claim`, which
+    /// [`RegistrationWrite::create`] or [`RegistrationWrite::update`] ends.
     ///
-    /// Writes `params.information` in the same transaction as the rest of the
-    /// registration, so the registration never becomes visible without what
-    /// makes it discoverable.
-    fn create<'life0, 'life1, 'life2, 'async_trait>(
+    /// A write that may make a [`RegistrationClaim::Proxied`] claim runs alone
+    /// among the tenant's other such writes, those of every broker sharing the
+    /// store included, from the moment it is answered until it ends: it waits
+    /// here until the one before it has ended, so its
+    /// [`RegistrationWrite::find_overlapping`] reads every claim committed
+    /// before it, and no other claim commits until it ends (clauses 4.3.6.3,
+    /// 5.9.2.4 and 5.9.3.4). A [`RegistrationClaim::Additive`] write waits on
+    /// none.
+    fn begin_write<'life0, 'async_trait>(
         &'life0 self,
-        id: &'life1 Identifier,
-        params: &'life2 CreateCsrParams,
-    ) -> BoxFuture<'async_trait, Result<WrittenRegistration, RegistrationError>>
+        claim: RegistrationClaim,
+    ) -> BoxFuture<'async_trait, Result<Box<dyn RegistrationWrite + 'life0>, RegistrationError>>
     where
         'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
         Self: 'async_trait;
 
     /// Retrieve a registration by identifier.
@@ -152,26 +162,6 @@ pub trait RegistrationStore: Send + Sync + 'static {
         'life2: 'async_trait,
         Self: 'async_trait;
 
-    /// Replace a registration with a fully resolved value set, returning it
-    /// as written, read in the same transaction, with the change revision the
-    /// write drew.
-    ///
-    /// Replaces the stored `information` with `values.information` in the same
-    /// transaction as the rest of the registration. Because `values` is a
-    /// resolved value set rather than a fragment, the `information` is replaced
-    /// wholesale rather than patched: capabilities the update dropped must not
-    /// survive it.
-    fn update<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        id: &'life1 Identifier,
-        values: &'life2 ResolvedCsrUpdate,
-    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<WrittenRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait;
-
     /// Registrations whose `information` may match some member of
     /// `preselect.entities` by clause 5.12 and whose declared geometry may
     /// hold a location matching `preselect.geo` (clause 5.10.2.4), excluding
@@ -191,25 +181,6 @@ pub trait RegistrationStore: Send + Sync + 'static {
     fn find_matching<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         preselect: &'life1 RegistrationPreselect<'life2>,
-    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait;
-
-    /// Non-expired proxied registrations (mode `exclusive` or `redirect`)
-    /// that may cover `entity_id` and declare one of `attributes`, or declare
-    /// no attribute at all (clauses 4.3.6.3, 5.9.2.4, 5.9.3.4).
-    ///
-    /// Like [`RegistrationStore::find_matching`] this is a preselect over the
-    /// stored `information` and returns a superset: the typed overlap evaluation
-    /// in registration policy decides whether a returned registration actually
-    /// collides. A `None` identifier places no entity constraint.
-    fn find_overlapping<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        entity_id: Option<&'life1 Identifier>,
-        attributes: &'life2 [AttributeName],
     ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
