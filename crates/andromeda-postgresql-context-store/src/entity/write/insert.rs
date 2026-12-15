@@ -3,7 +3,7 @@
 
 use crate::{
     current_attribute::{
-        staged_rows::StagedRows,
+        staged_rows::{InstanceSlots, StagedRows},
         staging::{instances_cte, with_instances_alias},
         write::inserted_rows,
     },
@@ -17,13 +17,13 @@ use crate::{
         staged_geometry::written_column,
         types_present::types_present,
         write::{
-            latest_instant::{LatestInstant, latest_instant, latest_where_refused, predates, unless_refused},
+            identity_insert::identity_insert,
+            latest_instant::LatestInstant,
             location_row::inserted_location,
             search_image::SearchImage,
-            staging::{ProjectedWrite, StagedColumn, entity_arrays, from_inserted, insert_staging_columns, projected, projection_cte, with_staged_alias},
-            statement_ctes::{Attrs, Established, Ins, Located, Proj, Srch, Stamped},
+            staging::{ProjectedWrite, entity_slots, from_inserted, insert_staging_columns, projected, projection_cte, slot_exprs, with_staged_alias},
+            statement_ctes::{Attrs, Established, Ins, Located, Srch, Stamped},
             type_membership::{Mbrs, created_memberships},
-            version_guard::next_write_count,
             write_failure::entity_write_failure,
         },
         written_evolution::WrittenEvolution,
@@ -38,31 +38,14 @@ use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::{Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{
     clock::now,
-    conflict_image::Excluded,
-    external_arguments::{ExternalArguments, ExternallyBound},
-    pg_array::{has_elements, nullable_array},
-    returning_image::{New, Old},
+    statement_arguments::StatementArguments,
+    statement_shapes::{ShapedStatement, StatementShapes},
+    statement_slot::Slot,
     unnest::UnnestAliased,
 };
-use andromeda_postgresql_stored_form::evolution_horizon::horizon_of;
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use chrono::{DateTime, Utc};
-use sea_query::{
-    CaseStatement,
-    CommonTableExpression,
-    Expr,
-    ExprTrait,
-    Func,
-    InsertStatement,
-    IntoIden,
-    Keyword,
-    OnConflict,
-    Query,
-    SelectStatement,
-    SimpleExpr,
-    WithClause,
-    WithQuery,
-};
+use sea_query::{CommonTableExpression, Expr, ExprTrait, IntoIden, Query, WithClause, WithQuery};
 use sqlx::{Postgres, Transaction};
 
 /// Build the batch insert of `entities` and the attribute instance rows
@@ -159,20 +142,53 @@ use sqlx::{Postgres, Transaction};
 ///
 /// Returns [`ContextStoreError::StatementBuild`] if a child projection ever stops
 /// matching its column list, which the fixed shapes here make unreachable.
-pub(super) fn entity_insert_statement<'entities>(
+pub(super) fn entity_insert_statement<'run>(
     target: &ContextTarget,
-    entities: &'entities PreparedEntityColumns,
-    rows: StagedRows<'_>,
+    entities: &'run PreparedEntityColumns,
+    rows: StagedRows<'run>,
     accepted_at: DateTime<Utc>,
-) -> Result<ExternallyBound<'entities, UnnestAliased<WithQuery>>, ContextStoreError> {
-    let columns = insert_staging_columns();
-    let mut external = ExternalArguments::default();
-    let mut staged_entities = entity_arrays(entities, &written_column(&entities.locations)?);
-    staged_entities.push(Expr::val(entities.establishes_evolution.clone())); // clone: the bound value owns its array.
-    staged_entities.push(nullable_array(entities.latest_observed_ats.iter().copied()));
-    let instance_arrays = rows.into_arrays(&mut external);
+) -> Result<ShapedStatement<'run>, ContextStoreError> {
+    let mut arguments = StatementArguments::default();
+    let mut staged_entities = entity_slots(&mut arguments, entities, &written_column(&entities.locations)?);
+    staged_entities.push(arguments.value(entities.establishes_evolution.as_slice()));
+    staged_entities.push(arguments.value(entities.latest_observed_ats.as_slice()));
+    let shape = InsertShape {
+        target: target.clone(),
+        entities: staged_entities,
+        instances: rows.into_slots(&mut arguments),
+        accepted_at: arguments.value(accepted_at),
+    };
+    INSERTS.try_shaped(&shape, arguments, insert_tree)
+}
 
-    let identity = identity_insert(target, accepted_at)?;
+/// The shape of the insert: its branch, and the slots its values are
+/// supplied in.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct InsertShape {
+    /// The branch written.
+    target: ContextTarget,
+    /// The fourteen entity staging columns, in [`insert_staging_columns`]
+    /// order.
+    entities: Vec<Slot>,
+    /// The attribute instance rows.
+    instances: InstanceSlots,
+    /// The instant the write was accepted at.
+    accepted_at: Slot,
+}
+
+/// The text of the insert, one per branch.
+static INSERTS: StatementShapes<InsertShape> = StatementShapes::new();
+
+/// The insert of `shape` ([`entity_insert_statement`]).
+fn insert_tree(shape: &InsertShape) -> Result<UnnestAliased<WithQuery>, ContextStoreError> {
+    let InsertShape {
+        target,
+        entities,
+        instances,
+        accepted_at,
+    } = shape;
+    let columns = insert_staging_columns();
+    let identity = identity_insert(target, *accepted_at)?;
     let landed = Query::select()
         .columns([Entities::EntityKey.into_iden(), Entities::Id.into_iden(), Established.into_iden()])
         .from(Stamped)
@@ -210,7 +226,7 @@ pub(super) fn entity_insert_statement<'entities>(
     ]));
 
     let mut with = WithClause::new();
-    with.cte(projection_cte(&columns, staged_entities, ProjectedWrite::Insert))
+    with.cte(projection_cte(&columns, slot_exprs(entities), ProjectedWrite::Insert))
         .cte(
             CommonTableExpression::new()
                 .table_name(Stamped)
@@ -238,7 +254,7 @@ pub(super) fn entity_insert_statement<'entities>(
         )
         .cte(CommonTableExpression::new().table_name(Mbrs).query(created_memberships(target)?).to_owned())
         .cte(CommonTableExpression::new().table_name(Located).query(inserted_location(target)?).to_owned())
-        .cte(instances_cte(instance_arrays))
+        .cte(instances_cte(instances.arrays()))
         .cte(CommonTableExpression::new().table_name(Attrs).query(inserted_rows(target, Ins)?).to_owned());
     for census in CensusStatements::of(target, Srch, CensusChange::Added)?.ctes() {
         with.cte(census);
@@ -253,86 +269,7 @@ pub(super) fn entity_insert_statement<'entities>(
             .take(),
     );
 
-    let statement = with_instances_alias(with_staged_alias(UnnestAliased::new(statement), &columns));
-    Ok(ExternallyBound::new(statement, external))
-}
-
-/// The identity insert of a create, `stamped`: each staged entity created and
-/// modified at `accepted_at`, minted with its Temporal Evolution where it is
-/// staged as establishing one, returning its key, its identifier, whether the
-/// insert minted the row with that evolution, and the latest instant of an
-/// identity row it left without a current state for holding a later one.
-///
-/// # Errors
-///
-/// Returns [`ContextStoreError::StatementBuild`] if the projection ever stops
-/// matching the column list, which the fixed shape makes unreachable.
-fn identity_insert(target: &ContextTarget, accepted_at: DateTime<Utc>) -> Result<InsertStatement, ContextStoreError> {
-    let mut identity = Query::insert();
-    let current_state = [Entities::CreatedAt, Entities::ModifiedAt, Entities::ExpiresAt, Entities::MinAttributeExpiresAt];
-    let evolution = [
-        Entities::EvolutionCreatedAt,
-        Entities::EvolutionModifiedAt,
-        Entities::EvolutionTypeNameKeys,
-        Entities::EvolutionActiveUntil,
-    ];
-    identity
-        .into_table(table_of(target, Entities::Table))
-        .columns([Entities::Id].into_iter().chain(current_state).chain(evolution))
-        .select_from(minted_identities(accepted_at))?;
-    let refused = predates(latest_instant(Entities::Table), accepted_at);
-    let mut revival = OnConflict::column(Entities::Id);
-    for column in current_state {
-        revival.value(
-            column,
-            unless_refused(&refused, Expr::col((Entities::Table, column)), Expr::col((Excluded, column))),
-        );
-    }
-    revival.value(
-        Entities::WriteCount,
-        unless_refused(&refused, Expr::col((Entities::Table, Entities::WriteCount)), next_write_count(Entities::Table)),
-    );
-    let left_without_state = Expr::col((New, Entities::CreatedAt)).is_null();
-    let latest_held = latest_instant(Old);
-    identity
-        .on_conflict(revival.action_and_where(Expr::col((Entities::Table, Entities::CreatedAt)).is_null()).to_owned())
-        .returning(
-            Query::returning().exprs([
-                Expr::col((New, Entities::EntityKey)),
-                Expr::col((New, Entities::Id)),
-                Expr::col((Old, Entities::EntityKey))
-                    .is_null()
-                    .and(Expr::col((New, Entities::EvolutionCreatedAt)).is_not_null()),
-                latest_where_refused(left_without_state, latest_held),
-            ]),
-        );
-    Ok(identity)
-}
-
-/// The identity rows a create mints from `proj`, in the insert's column
-/// order: created and modified at `accepted_at`, and minted with the Temporal
-/// Evolution of an entity staged as establishing one. The activity horizon of
-/// an Evolution with attribute instances covers the later of `accepted_at`
-/// and the latest `observedAt` staged for it (`GREATEST` skips a NULL one),
-/// the latest instant its history records.
-fn minted_identities(accepted_at: DateTime<Utc>) -> SelectStatement {
-    let established_when =
-        |condition: SimpleExpr, value: SimpleExpr| -> SimpleExpr { CaseStatement::new().case(condition, value).finally(Keyword::Null).into() };
-    let established = |value: SimpleExpr| established_when(projected(StagedColumn::EstablishesEvolution), value);
-    let recorded_instances = projected(StagedColumn::EstablishesEvolution).and(has_elements(projected(EntitySearch::AttributeInstanceNameKeys)));
-    let reached = Func::greatest([Expr::val(accepted_at), projected(StagedColumn::LatestObservedAt)]).into();
-    Query::select()
-        .expr(projected(Entities::Id))
-        .expr(Expr::val(accepted_at))
-        .expr(Expr::val(accepted_at))
-        .expr(projected(Entities::ExpiresAt))
-        .expr(projected(Entities::MinAttributeExpiresAt))
-        .expr(established(Expr::val(accepted_at)))
-        .expr(established(Expr::val(accepted_at)))
-        .expr(established(projected(EntitySearch::EntityTypeNameKeys)))
-        .expr(established_when(recorded_instances, horizon_of(reached)))
-        .from(Proj)
-        .take()
+    Ok(with_instances_alias(with_staged_alias(UnnestAliased::new(statement), &columns)))
 }
 
 impl EntityRepository {
@@ -399,7 +336,8 @@ mod tests {
         entity::{
             params::PreparedEntityColumns,
             write::{
-                insert::{entity_insert_statement, identity_insert, minted_identities},
+                identity_insert::{identity_insert, minted_identities},
+                insert::entity_insert_statement,
                 placeholders,
                 staging::insert_staging_columns,
             },
@@ -408,7 +346,12 @@ mod tests {
     };
     use andromeda_architecture_checks::assert_named_snapshot;
     use andromeda_context_space::context_target::ContextTarget;
-    use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_snapshot::laid_out};
+    use andromeda_postgresql_seaquery::{
+        assert_statement_snapshot,
+        externally_bound::ExternallyBound,
+        statement_arguments::StatementArguments,
+        statement_snapshot::laid_out,
+    };
     use chrono::{DateTime, Utc};
     use std::collections::BTreeSet;
 
@@ -522,9 +465,14 @@ mod tests {
     /// insert minted carries the evolution it was asked to establish.
     #[test]
     fn the_insert_keeps_its_conflict_clause_and_revives_an_evolution_alone() {
+        let mut arguments = StatementArguments::default();
+        let accepted = arguments.value(accepted_at());
         assert_statement_snapshot!(
             "entity-insert-the-insert-keeps-its-conflict-clause-and-revives-an-evolution-alone",
-            identity_insert(&ContextTarget::Live, accepted_at()).expect("the fixed identity insert builds")
+            ExternallyBound::new(
+                identity_insert(&ContextTarget::Live, accepted).expect("the fixed identity insert builds"),
+                arguments
+            )
         );
         let sql = insert();
         assert!(!sql.contains("geography"), "the geography is an index expression, never stored: {sql}");
@@ -560,9 +508,11 @@ mod tests {
     /// entry, and its evolution has no horizon.
     #[test]
     fn an_established_evolution_with_instances_is_minted_with_the_horizon_its_instances_reach() {
+        let mut arguments = StatementArguments::default();
+        let accepted = arguments.value(accepted_at());
         assert_statement_snapshot!(
             "entity-insert-an-established-evolution-with-instances-is-minted-with-the-horizon-its-instances-reach",
-            minted_identities(accepted_at())
+            ExternallyBound::new(minted_identities(accepted), arguments)
         );
         let sql = insert();
         assert!(

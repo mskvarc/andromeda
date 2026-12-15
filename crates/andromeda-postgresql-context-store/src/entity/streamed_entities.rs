@@ -151,7 +151,7 @@ impl EntityAssembly {
     /// the statement, a head's key or identifier does not read back, or a
     /// dictionary lookup fails.
     async fn entity(&self, group: &[PgRow], readers: &mut StreamReaders) -> Result<StoredEntry<RetrievedEntity>, ContextStoreError> {
-        let gathered = GatheredEntities::of_joined(group, &self.statement, &mut readers.heads, &mut readers.attribute_rows)?;
+        let gathered = GatheredEntities::of_joined(group, self.statement.instance_times(), &mut readers.heads, &mut readers.attribute_rows)?;
         let assembled = gathered
             .versioned_through(self.attribute_names.as_ref(), self.entity_type_names.as_ref())
             .await?;

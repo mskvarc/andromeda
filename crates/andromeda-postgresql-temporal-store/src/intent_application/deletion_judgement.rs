@@ -22,7 +22,10 @@
 //! generic plan, which estimates the source at a handful of rows, cannot see
 //! that cost.
 
-use crate::intent_application::intent_source::{FirstTypedIntent, I, StagedSource, entry, intent};
+use crate::intent_application::{
+    intent_source::{FirstTypedIntent, I, entry, intent},
+    staged_source::StagedSource,
+};
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents, temporal_intent::TemporalEntry};
 use andromeda_postgresql_stored_values::temporal_entry_kind::TemporalEntryKind;
 use andromeda_postgresql_temporal_query::alias::Te;
@@ -42,7 +45,7 @@ pub(crate) fn ended_before_evolution(created: SimpleExpr) -> SimpleExpr {
 
 /// Whether the Temporal Evolution under `te` is one the evolution upsert of
 /// the application created, its key among the ones the upsert returned.
-pub(crate) fn created_by_application(source: &StagedSource<'_>) -> SimpleExpr {
+pub(crate) fn created_by_application(source: &StagedSource) -> SimpleExpr {
     source.is_created_evolution(Expr::col((Te, Entities::EntityKey)))
 }
 
@@ -51,21 +54,24 @@ mod tests {
     use crate::{
         intent_application::{
             deletion_judgement::{created_by_application, ended_before_evolution},
-            intent_source::{EntryReads, IntentSource, StagedSource},
+            intent_source::{EntryReads, IntentSource},
+            staged_source::StagedSource,
         },
         temporal_entry_record::tests::recorded_at,
     };
     use andromeda_context_commit::{write_id::WriteId, write_record::WriteRecord};
+    use andromeda_postgresql_seaquery::{externally_bound::ExternallyBound, statement_arguments::StatementArguments};
     use andromeda_postgresql_stored_values::temporal_intent_reach::TemporalIntentReach;
-    use sea_query::{Asterisk, PostgresQueryBuilder, Query};
+    use sea_query::{Asterisk, Query};
 
     fn rendered(source: &IntentSource<'_>, created: &[i64]) -> String {
-        let staged = StagedSource::new(source, EntryReads::Identities, created);
-        Query::select()
+        let mut arguments = StatementArguments::default();
+        let staged = StagedSource::new(source, EntryReads::Identities, created, &mut arguments);
+        let select = Query::select()
             .column(Asterisk)
             .and_where(ended_before_evolution(created_by_application(&staged)))
-            .to_owned()
-            .to_string(PostgresQueryBuilder)
+            .take();
+        ExternallyBound::new(select, arguments).inline_text()
     }
 
     /// Only the end of an instance waits for its evolution in key order: an

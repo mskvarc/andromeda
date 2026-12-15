@@ -2,10 +2,14 @@
 //!
 //! Every statement the broker runs reaches PostgreSQL through [`Statement`] or
 //! [`crate::command::Command`]: a sea-query statement, or one this crate
-//! spells for what sea-query has no form for. Both traits are sealed and their
-//! rendering is private to this crate, so statement text is produced and
-//! consumed here and never travels as a string through another crate: a caller
-//! holds a statement value and takes the driver query from it.
+//! spells for what sea-query has no form for. A statement run with values
+//! supplied apart from its expression tree reaches it through
+//! [`crate::statement_shapes::ShapedStatement`], rendered once per shape, or
+//! [`crate::externally_bound::ExternallyBound`], rendered on every run. The
+//! traits are sealed and the rendering is private to this crate, so statement
+//! text is produced and consumed here and never travels as a string through
+//! another crate: a caller holds a statement value and takes the driver query
+//! from it.
 //!
 //! A statement runs on the extended protocol: its text is prepared once per
 //! connection and its values travel as arguments. The exceptions are a row
@@ -21,10 +25,12 @@
 //! held across the `await` that runs it.
 
 use crate::{
-    statement_arguments::statement_arguments,
+    rendered_text::RenderedText,
+    statement_arguments::StatementArguments,
     statement_text::{MarkerSharing, StatementText},
 };
-use sea_query::{DeleteStatement, InsertStatement, PostgresQueryBuilder, SelectStatement, UpdateStatement, Values, WithQuery};
+use derive_more::From;
+use sea_query::{DeleteStatement, InsertStatement, PostgresQueryBuilder, SelectStatement, UpdateStatement, WithQuery};
 use sqlx::{
     AssertSqlSafe,
     FromRow,
@@ -37,13 +43,13 @@ use sqlx_core::{query::query_with_result, query_as::query_as_with_result, query_
 /// The rendering every statement of this crate shares, out of reach of other
 /// crates so no statement text leaves this one.
 pub(crate) mod rendering {
-    use sea_query::Values;
+    use crate::rendered_text::RenderedText;
 
-    /// A statement's text, its markers numbered `$1..`, and the values those
-    /// markers stand for, in marker order.
+    /// A statement's text, its markers numbered `$1..`, and what those
+    /// markers bind, in marker order.
     pub trait Rendered {
-        /// The text and the values of the statement.
-        fn rendered(&self) -> (String, Values);
+        /// The text of the statement and the binding of each of its markers.
+        fn rendered(&self) -> RenderedText;
     }
 }
 
@@ -53,8 +59,8 @@ pub trait Statement: rendering::Rendered + Send + Sync {
     ///
     /// A value that cannot be encoded fails the query when it runs.
     fn to_query(&self) -> Query<'static, Postgres, PgArguments> {
-        let (sql, values) = self.rendered();
-        query_with_result(AssertSqlSafe(sql), statement_arguments(values))
+        let (sql, arguments) = self.rendered().bound(&mut StatementArguments::default());
+        query_with_result(AssertSqlSafe(sql), arguments)
     }
 
     /// The driver query running the statement, each row read as an `O`.
@@ -62,8 +68,8 @@ pub trait Statement: rendering::Rendered + Send + Sync {
     where
         O: for<'row> FromRow<'row, PgRow>,
     {
-        let (sql, values) = self.rendered();
-        query_as_with_result(AssertSqlSafe(sql), statement_arguments(values))
+        let (sql, arguments) = self.rendered().bound(&mut StatementArguments::default());
+        query_as_with_result(AssertSqlSafe(sql), arguments)
     }
 
     /// The driver query running the statement, the first column of each row
@@ -72,8 +78,8 @@ pub trait Statement: rendering::Rendered + Send + Sync {
     where
         (O,): for<'row> FromRow<'row, PgRow>,
     {
-        let (sql, values) = self.rendered();
-        query_scalar_with_result(AssertSqlSafe(sql), statement_arguments(values))
+        let (sql, arguments) = self.rendered().bound(&mut StatementArguments::default());
+        query_scalar_with_result(AssertSqlSafe(sql), arguments)
     }
 }
 
@@ -83,10 +89,10 @@ macro_rules! sea_query_statement {
     ($($statement:ty => $sharing:ident),+ $(,)?) => {
         $(
             impl rendering::Rendered for $statement {
-                fn rendered(&self) -> (String, Values) {
+                fn rendered(&self) -> RenderedText {
                     let mut text = StatementText::new(MarkerSharing::$sharing);
                     self.build_collect_into(PostgresQueryBuilder, &mut text);
-                    text.into_parts()
+                    text.into_rendered()
                 }
             }
 
@@ -103,6 +109,36 @@ sea_query_statement!(
     WithQuery => PerPlace,
 );
 
+/// A statement of whichever kind sea-query builds, for a caller that picks the
+/// kind when it runs, rendered as the statement it holds is.
+#[derive(Debug, From)]
+pub enum AnyStatement {
+    /// A read.
+    Select(SelectStatement),
+    /// An insert.
+    Insert(InsertStatement),
+    /// An update.
+    Update(UpdateStatement),
+    /// A delete.
+    Delete(DeleteStatement),
+    /// A `WITH` query.
+    With(WithQuery),
+}
+
+impl rendering::Rendered for AnyStatement {
+    fn rendered(&self) -> RenderedText {
+        match self {
+            AnyStatement::Select(statement) => statement.rendered(),
+            AnyStatement::Insert(statement) => statement.rendered(),
+            AnyStatement::Update(statement) => statement.rendered(),
+            AnyStatement::Delete(statement) => statement.rendered(),
+            AnyStatement::With(statement) => statement.rendered(),
+        }
+    }
+}
+
+impl Statement for AnyStatement {}
+
 #[cfg(test)]
 mod tests {
     use crate::{assert_statement_snapshot, statement::rendering::Rendered};
@@ -115,9 +151,10 @@ mod tests {
             .from(Alias::new("entities"))
             .and_where(Expr::col(Alias::new("id")).eq("urn:a"))
             .to_owned()
-            .rendered();
+            .rendered()
+            .into_sql_and_values();
         pretty_assertions::assert_eq!(sql, r#"SELECT "id" FROM "entities" WHERE "id" = $1"#);
-        pretty_assertions::assert_eq!(values.0, vec![Value::String(Some("urn:a".to_owned()))]);
+        pretty_assertions::assert_eq!(values, vec![Value::String(Some("urn:a".to_owned()))]);
     }
 
     #[test]
@@ -128,9 +165,10 @@ mod tests {
             .and_where(Expr::col(Alias::new("id")).eq("urn:a"))
             .limit(1)
             .to_owned()
-            .rendered();
+            .rendered()
+            .into_sql_and_values();
         pretty_assertions::assert_eq!(sql, r#"SELECT "id" FROM "entities" WHERE "id" = $1 LIMIT 1"#);
-        pretty_assertions::assert_eq!(values.0.len(), 1);
+        pretty_assertions::assert_eq!(values.len(), 1);
     }
 
     #[test]

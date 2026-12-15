@@ -4,8 +4,10 @@
 //! the planner builds for those values (or, with [`ExplainOption::GenericPlan`],
 //! the one it builds for any). The answer is one text row per plan line.
 
-use crate::statement::{Statement, rendering::Rendered};
-use sea_query::Values;
+use crate::{
+    rendered_text::RenderedText,
+    statement::{Statement, rendering::Rendered},
+};
 use strum::Display;
 
 /// One option of an `EXPLAIN` command.
@@ -48,14 +50,13 @@ impl<S> Explain<S> {
 }
 
 impl<S: Rendered> Rendered for Explain<S> {
-    fn rendered(&self) -> (String, Values) {
-        let (sql, values) = self.statement.rendered();
+    fn rendered(&self) -> RenderedText {
         let options = if self.options.is_empty() {
             String::new()
         } else {
             format!("({}) ", self.options.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
         };
-        (format!("EXPLAIN {options}{sql}"), values)
+        self.statement.rendered().rewritten(|sql| format!("EXPLAIN {options}{sql}"))
     }
 }
 
@@ -80,16 +81,20 @@ mod tests {
 
     #[test]
     fn a_plain_explanation_prefixes_the_statement_and_keeps_its_values() {
-        let (sql, values) = Explain::new(lookup()).rendered();
+        let (sql, values) = Explain::new(lookup()).rendered().into_sql_and_values();
         assert_eq!(sql, r#"EXPLAIN SELECT "id" FROM "entities" WHERE "id" = $1"#);
-        assert_eq!(values.0.len(), 1);
+        assert_eq!(values.len(), 1);
     }
 
     #[test]
     fn the_options_are_listed_in_the_order_given() {
-        let (sql, _) = Explain::new(lookup()).with(ExplainOption::Analyze).with(ExplainOption::Buffers).rendered();
+        let (sql, _) = Explain::new(lookup())
+            .with(ExplainOption::Analyze)
+            .with(ExplainOption::Buffers)
+            .rendered()
+            .into_sql_and_values();
         assert_eq!(sql, r#"EXPLAIN (ANALYZE, BUFFERS) SELECT "id" FROM "entities" WHERE "id" = $1"#);
-        let (sql, _) = Explain::new(lookup()).with(ExplainOption::GenericPlan).rendered();
+        let (sql, _) = Explain::new(lookup()).with(ExplainOption::GenericPlan).rendered().into_sql_and_values();
         assert_eq!(sql, r#"EXPLAIN (GENERIC_PLAN) SELECT "id" FROM "entities" WHERE "id" = $1"#);
     }
 }

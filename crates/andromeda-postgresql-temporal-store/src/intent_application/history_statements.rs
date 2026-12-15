@@ -7,9 +7,10 @@
 //! Scope entry is recorded under its write identity (clause 4.18).
 
 use crate::intent_application::{
-    intent_source::{E, StagedSource, entry, entry_kind_in, intent, intent_entity_key, write_ordinal},
+    intent_source::{E, entry, entry_kind_in, intent, intent_entity_key, write_ordinal},
     recorded_entries::{entries_with_evolution, recorded_attribute_entries},
     scope_judgement::recorded_scope_entry,
+    staged_source::StagedSource,
 };
 use andromeda_postgresql_schema::{
     current::Entities,
@@ -50,7 +51,7 @@ struct S2;
 
 /// The attribute entries the application records that carry a
 /// client-supplied `instanceId`.
-fn verbatim_entries(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
+fn verbatim_entries(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
     let mut select = recorded_attribute_entries(source, schema);
     select.and_where(entry(TemporalEntry::VerbatimInstanceId).is_not_null());
     select
@@ -60,7 +61,7 @@ fn verbatim_entries(source: &StagedSource<'_>, schema: Option<&DynIden>) -> Sele
 /// `instanceId`: a client that supplied its own `instanceId` (clause 4.5.7)
 /// names one instance of the attribute across every `datasetId`, so the row
 /// holding it on any sibling stream goes first.
-pub(crate) fn replaced_instances_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
+pub(crate) fn replaced_instances_statement(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
     let mut replaced = verbatim_entries(source, schema);
     replaced
         .column((AttributeHistory::Table, AttributeHistory::StreamKey))
@@ -78,7 +79,7 @@ pub(crate) fn replaced_instances_statement(source: &StagedSource<'_>, schema: Op
 /// Release the instance claims the entries are about to stake again,
 /// so a replacement is not refused as a conflict with the instance it
 /// replaces.
-pub(crate) fn released_claims_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> DeleteStatement {
+pub(crate) fn released_claims_statement(source: &StagedSource, schema: Option<&DynIden>) -> DeleteStatement {
     let mut released = verbatim_entries(source, schema);
     released
         .expr(Expr::val(1))
@@ -100,7 +101,7 @@ pub(crate) fn released_claims_statement(source: &StagedSource<'_>, schema: Optio
 /// carry; the claims' primary key refuses two instances of one attribute
 /// naming one `instanceId`, within the source or against another writer, so
 /// the insert carries no `ON CONFLICT`.
-pub(crate) fn claims_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<InsertStatement, SeaQueryError> {
+pub(crate) fn claims_statement(source: &StagedSource, schema: Option<&DynIden>) -> Result<InsertStatement, SeaQueryError> {
     let mut select = verbatim_entries(source, schema);
     select
         .column((Te, Entities::EntityKey))
@@ -120,7 +121,7 @@ pub(crate) fn claims_statement(source: &StagedSource<'_>, schema: Option<&DynIde
 
 /// The Scope entries of Entities with a Temporal Evolution, events and
 /// assertions alike.
-fn scope_entries(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectStatement {
+fn scope_entries(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
     entries_with_evolution(
         source,
         schema,
@@ -136,7 +137,7 @@ fn scope_entries(source: &StagedSource<'_>, schema: Option<&DynIden>) -> SelectS
 /// The conflict target is the write identity, which is what names a Scope
 /// row: clause 4.5.6 gives the temporal Scope no `instanceId`. An entry
 /// recorded once is never recorded twice.
-pub(crate) fn scope_history_statement(source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<InsertStatement, SeaQueryError> {
+pub(crate) fn scope_history_statement(source: &StagedSource, schema: Option<&DynIden>) -> Result<InsertStatement, SeaQueryError> {
     let (value_columns, values): (Vec<ScopeHistory>, Vec<SimpleExpr>) = scope_entry_values(entry).into_iter().unzip();
     let mut select = scope_entries(source, schema);
     select
@@ -181,7 +182,7 @@ pub(crate) fn scope_history_statement(source: &StagedSource<'_>, schema: Option<
 /// # Errors
 ///
 /// Returns [`SeaQueryError`] when the insert cannot be built.
-pub(crate) fn with_scope_history(with: &mut WithClause, source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
+pub(crate) fn with_scope_history(with: &mut WithClause, source: &StagedSource, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
     with.cte(
         CommonTableExpression::new()
             .table_name(RecordedScope)

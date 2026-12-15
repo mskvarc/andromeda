@@ -29,7 +29,6 @@
 //! it.
 
 use andromeda_postgresql_schema::current::Entities;
-use chrono::{DateTime, Utc};
 use sea_query::{CaseStatement, DynIden, Expr, ExprTrait, Func, Iden, IntoIden, Keyword, SimpleExpr};
 
 /// The column a statement answers a refused write's latest instant under,
@@ -53,8 +52,8 @@ pub(super) fn latest_instant(row: impl IntoIden) -> SimpleExpr {
 
 /// Whether `latest` is later than `accepted_at`, the instant the write was
 /// stamped at: `<latest> > $accepted_at`.
-pub(super) fn predates(latest: SimpleExpr, accepted_at: DateTime<Utc>) -> SimpleExpr {
-    latest.gt(Expr::val(accepted_at))
+pub(super) fn predates(latest: SimpleExpr, accepted_at: SimpleExpr) -> SimpleExpr {
+    latest.gt(accepted_at)
 }
 
 /// `value` where the write landed and `kept` where `refused` holds:
@@ -106,7 +105,7 @@ mod tests {
     #[test]
     fn only_a_later_instant_predates_the_write() {
         let sql = Query::select()
-            .expr(predates(latest_instant(E), accepted_at()))
+            .expr(predates(latest_instant(E), Expr::val(accepted_at())))
             .to_owned()
             .to_string(PostgresQueryBuilder);
         assert_eq!(

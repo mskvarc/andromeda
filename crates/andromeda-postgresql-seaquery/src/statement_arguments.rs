@@ -1,184 +1,241 @@
-//! The driver arguments of a rendered statement's values.
+//! The values one run of a statement is supplied, each named in the
+//! statement by its [`Slot`].
 //!
-//! sea-query renders a statement as text with numbered `$n` markers and hands
-//! back its values in marker order; each value becomes the driver argument of
-//! its marker here. An array value binds as one array argument whose elements
-//! are optional, so an array holding NULL elements (a column of a parallel-array
-//! set-write, where a row has no value) travels like any other value. A value
-//! that cannot be encoded leaves the statement failing at execution with the
-//! encode error, never a panic.
+//! A value supplied to a run binds in its own encoding, by reference, straight
+//! from the column the caller staged it in: no sea-query value is built for it,
+//! no expression tree holds it and no renderer copies it. Two kinds of value
+//! are supplied, which differ only in where their markers are numbered:
 //!
-//! The binding is the workspace's own because no published binder carries
-//! both: one that unwraps every array element panics on the first NULL
-//! element, and drops every encode error on the way.
+//! - [`StatementArguments::value`], a value numbered where the statement places
+//!   it, as a value of the expression tree is, and spelled in a snapshot as the
+//!   sea-query value it binds as ([`SpelledValue`]);
+//! - [`StatementArguments::external`], a value sea-query has no form for (an
+//!   array of a composite type, encoded field for field by the type's own
+//!   binary encoding), numbered after every other marker of the statement, in
+//!   supply order, and bound only when the statement places it: the server
+//!   decodes every argument it is sent, used or not.
+//!
+//! A value placed at several places of a write is bound at each, as a value of
+//! the tree is: a copy at every place but the last, which takes the value
+//! itself. A value a statement places once, as every array is, is never
+//! copied. An external value is bound once, every place naming its one marker.
 
-use sea_query::{
-    ArrayType,
-    Value,
-    ValueType,
-    Values,
-    prelude::{BigDecimal, DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc, Uuid},
+use crate::{
+    spelled_value::SpelledValue,
+    statement_slot::{Slot, SlotNumbering},
 };
-use sqlx::{
-    Arguments,
-    Encode,
-    Postgres,
-    Type,
-    error::BoxDynError,
-    postgres::{PgArguments, PgHasArrayType},
-};
+use sqlx::{Arguments, Encode, Postgres, Type, error::BoxDynError, postgres::PgArguments};
 use thiserror::Error;
 
-/// Why a statement value has no driver argument.
-#[derive(Debug, Error)]
-pub(crate) enum UnbindableValue {
-    /// An unsigned 64-bit value above the largest `bigint`.
-    #[error("the unsigned value {0} exceeds the largest bigint")]
-    UnsignedOutOfRange(u64),
-    /// An array whose elements are not all of its declared element type.
-    #[error("an array holds an element of another type than it declares")]
-    MixedArray,
-    /// An instant carrying a zone other than UTC, which the workspace never
-    /// binds: every instant it stores is a UTC instant.
-    #[error("an instant is bound in UTC only")]
-    ZonedInstant,
-    /// A database enum value, which the workspace binds as its text and casts
-    /// where it is read instead.
-    #[error("a database enum value has no binding; bind its text and cast it")]
-    Enum,
+/// A slot the text of a statement names that its run was supplied no value
+/// for.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[error("the statement names slot {slot}, and its run was supplied {supplied} values")]
+pub(crate) struct UnsuppliedSlot {
+    /// The slot named.
+    slot: usize,
+    /// How many values the run was supplied.
+    supplied: usize,
 }
 
-/// The driver arguments of `values`, in marker order.
-///
-/// # Errors
-///
-/// Returns the first value that cannot be encoded.
-pub(crate) fn statement_arguments(values: Values) -> Result<PgArguments, BoxDynError> {
-    let mut arguments = PgArguments::default();
-    for value in values.0 {
-        bind_value(&mut arguments, value)?;
-    }
-    Ok(arguments)
+/// A value bound again after the place its text named as its last.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[error("the statement binds the value of slot {slot} after its last place")]
+pub(crate) struct SlotBoundAfterLast {
+    /// The slot bound again.
+    slot: usize,
 }
 
-/// Add one value as the next argument.
-fn bind_value(arguments: &mut PgArguments, value: Value) -> Result<(), BoxDynError> {
-    match value {
-        Value::Bool(value) => arguments.add(value),
-        // `i8` is PostgreSQL's single-byte `"char"`, not a number, so a tiny
-        // integer binds as `smallint`.
-        Value::TinyInt(value) => arguments.add(value.map(i16::from)),
-        Value::SmallInt(value) => arguments.add(value),
-        Value::Int(value) => arguments.add(value),
-        Value::BigInt(value) => arguments.add(value),
-        Value::TinyUnsigned(value) => arguments.add(value.map(i16::from)),
-        Value::SmallUnsigned(value) => arguments.add(value.map(i32::from)),
-        Value::Unsigned(value) => arguments.add(value.map(i64::from)),
-        Value::BigUnsigned(value) => arguments.add(value.map(signed).transpose()?),
-        Value::Float(value) => arguments.add(value),
-        Value::Double(value) => arguments.add(value),
-        Value::String(value) => arguments.add(value),
-        Value::Enum(_) => Err(UnbindableValue::Enum.into()),
-        Value::Char(value) => arguments.add(value.map(String::from)),
-        Value::Bytes(value) => arguments.add(value),
-        Value::ChronoDate(value) => arguments.add(value),
-        Value::ChronoTime(value) => arguments.add(value),
-        Value::ChronoDateTime(value) => arguments.add(value),
-        Value::ChronoDateTimeUtc(value) => arguments.add(value),
-        Value::ChronoDateTimeLocal(_) | Value::ChronoDateTimeWithTimeZone(_) => Err(UnbindableValue::ZonedInstant.into()),
-        Value::Uuid(value) => arguments.add(value),
-        Value::BigDecimal(value) => arguments.add(value.map(|value| *value)),
-        Value::Array(element, elements) => bind_array(arguments, &element, elements.map(|elements| *elements)),
-    }
+/// Whether a place of a slot is the last its text binds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SlotUse {
+    /// The text binds the slot again at a later marker.
+    Repeated,
+    /// The text binds the slot at no later marker.
+    Last,
 }
 
-/// Add one array value as the next argument, its elements optional.
-fn bind_array(arguments: &mut PgArguments, element: &ArrayType, elements: Option<Vec<Value>>) -> Result<(), BoxDynError> {
-    match element {
-        ArrayType::Bool => add_array::<bool, _>(arguments, elements, Ok),
-        ArrayType::TinyInt => add_array::<i8, _>(arguments, elements, |value| Ok(i16::from(value))),
-        ArrayType::SmallInt => add_array::<i16, _>(arguments, elements, Ok),
-        ArrayType::Int => add_array::<i32, _>(arguments, elements, Ok),
-        ArrayType::BigInt => add_array::<i64, _>(arguments, elements, Ok),
-        ArrayType::TinyUnsigned => add_array::<u8, _>(arguments, elements, |value| Ok(i16::from(value))),
-        ArrayType::SmallUnsigned => add_array::<u16, _>(arguments, elements, |value| Ok(i32::from(value))),
-        ArrayType::Unsigned => add_array::<u32, _>(arguments, elements, |value| Ok(i64::from(value))),
-        ArrayType::BigUnsigned => add_array::<u64, _>(arguments, elements, signed),
-        ArrayType::Float => add_array::<f32, _>(arguments, elements, Ok),
-        ArrayType::Double => add_array::<f64, _>(arguments, elements, Ok),
-        ArrayType::String => add_array::<String, _>(arguments, elements, Ok),
-        ArrayType::Enum(_) => Err(UnbindableValue::Enum.into()),
-        ArrayType::Char => add_array::<char, _>(arguments, elements, |value| Ok(String::from(value))),
-        ArrayType::Bytes => add_array::<Vec<u8>, _>(arguments, elements, Ok),
-        ArrayType::ChronoDate => add_array::<NaiveDate, _>(arguments, elements, Ok),
-        ArrayType::ChronoTime => add_array::<NaiveTime, _>(arguments, elements, Ok),
-        ArrayType::ChronoDateTime => add_array::<NaiveDateTime, _>(arguments, elements, Ok),
-        ArrayType::ChronoDateTimeUtc => add_array::<DateTime<Utc>, _>(arguments, elements, Ok),
-        ArrayType::ChronoDateTimeLocal | ArrayType::ChronoDateTimeWithTimeZone => Err(UnbindableValue::ZonedInstant.into()),
-        ArrayType::Uuid => add_array::<Uuid, _>(arguments, elements, Ok),
-        ArrayType::BigDecimal => add_array::<BigDecimal, _>(arguments, elements, Ok),
-    }
+/// A value numbered where the statement places it, bound at each of its
+/// places.
+trait PlacedArgument: Send {
+    /// Add a copy of the value as the next argument of `arguments`.
+    fn bind_copy(&self, arguments: &mut PgArguments) -> Result<(), BoxDynError>;
+
+    /// Add the value itself as the next argument of `arguments`.
+    fn bind(self: Box<Self>, arguments: &mut PgArguments) -> Result<(), BoxDynError>;
+
+    /// The sea-query value the value binds as.
+    #[cfg(any(test, feature = "test-support"))]
+    fn spelled(&self) -> sea_query::Value;
 }
 
-/// Add `elements`, each read as an optional `S` and bound as `T`, as one array
-/// argument.
-fn add_array<S, T>(arguments: &mut PgArguments, elements: Option<Vec<Value>>, bound: impl Fn(S) -> Result<T, UnbindableValue>) -> Result<(), BoxDynError>
+/// A value in an encoding of its own, bound once.
+trait ExternalArgument: Send {
+    /// Add the value as the next argument of `arguments`.
+    fn bind(self: Box<Self>, arguments: &mut PgArguments) -> Result<(), BoxDynError>;
+}
+
+/// A value numbered where the statement places it.
+struct Placed<T>(T);
+
+impl<'value, T> PlacedArgument for Placed<T>
 where
-    Option<S>: ValueType,
-    T: for<'q> Encode<'q, Postgres> + Type<Postgres> + PgHasArrayType + Send,
+    T: Encode<'value, Postgres> + Type<Postgres> + SpelledValue + Clone + Send + 'value,
 {
-    let element = |value: Value| {
-        <Option<S> as ValueType>::try_from(value)
-            .map_err(|_mismatched| UnbindableValue::MixedArray)?
-            .map(&bound)
-            .transpose()
-    };
-    let elements = elements
-        .map(|elements| elements.into_iter().map(element).collect::<Result<Vec<Option<T>>, UnbindableValue>>())
-        .transpose()?;
-    arguments.add(elements)
+    fn bind_copy(&self, arguments: &mut PgArguments) -> Result<(), BoxDynError> {
+        // clone: the text binds this value again at a later marker, which takes it.
+        arguments.add(self.0.clone())
+    }
+
+    fn bind(self: Box<Self>, arguments: &mut PgArguments) -> Result<(), BoxDynError> {
+        arguments.add(self.0)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn spelled(&self) -> sea_query::Value {
+        self.0.spelled()
+    }
 }
 
-/// An unsigned 64-bit value as a `bigint`, when it fits.
-fn signed(value: u64) -> Result<i64, UnbindableValue> {
-    <i64 as TryFrom<u64>>::try_from(value).map_err(|_overflow| UnbindableValue::UnsignedOutOfRange(value))
+/// A value in an encoding of its own, numbered after the statement's other
+/// markers.
+struct External<T>(T);
+
+impl<'value, T> ExternalArgument for External<T>
+where
+    T: Encode<'value, Postgres> + Type<Postgres> + Send + 'value,
+{
+    fn bind(self: Box<Self>, arguments: &mut PgArguments) -> Result<(), BoxDynError> {
+        arguments.add(self.0)
+    }
+}
+
+/// One value supplied to a run, `None` once bound at its last place.
+enum Supplied<'value> {
+    /// A value numbered where the statement places it.
+    Placed(Option<Box<dyn PlacedArgument + 'value>>),
+    /// A value in an encoding of its own.
+    External(Option<Box<dyn ExternalArgument + 'value>>),
+}
+
+/// The values one run of a statement is supplied, in supply order.
+#[derive(Default)]
+pub struct StatementArguments<'value> {
+    /// One entry per slot, in slot order.
+    values: Vec<Supplied<'value>>,
+}
+
+impl<'value> StatementArguments<'value> {
+    /// Supply `value`, numbered where the statement places it, and return its
+    /// slot.
+    pub fn value<T>(&mut self, value: T) -> Slot
+    where
+        T: Encode<'value, Postgres> + Type<Postgres> + SpelledValue + Clone + Send + 'value,
+    {
+        self.supply(Supplied::Placed(Some(Box::new(Placed(value)))), SlotNumbering::InPlace)
+    }
+
+    /// Supply `value` in its own encoding, numbered after the statement's
+    /// other markers, and return its slot.
+    pub fn external<T>(&mut self, value: T) -> Slot
+    where
+        T: Encode<'value, Postgres> + Type<Postgres> + Send + 'value,
+    {
+        self.supply(Supplied::External(Some(Box::new(External(value)))), SlotNumbering::AfterValues)
+    }
+
+    /// Supply `value`, numbered as `numbering` says.
+    fn supply(&mut self, value: Supplied<'value>, numbering: SlotNumbering) -> Slot {
+        self.values.push(value);
+        Slot::new(self.values.len() - 1, numbering)
+    }
+
+    /// How many values the run is supplied.
+    pub(crate) const fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Add the value of `slot` as the next argument of `arguments`, the value
+    /// itself at the last place its text binds it and a copy before.
+    pub(crate) fn bind(&mut self, slot: usize, place: SlotUse, arguments: &mut PgArguments) -> Result<(), BoxDynError> {
+        let supplied = self.values.len();
+        let bound_after_last = SlotBoundAfterLast { slot };
+        match (self.values.get_mut(slot), place) {
+            (Some(Supplied::Placed(value)), SlotUse::Repeated) => value.as_ref().ok_or(bound_after_last)?.bind_copy(arguments),
+            (Some(Supplied::Placed(value)), SlotUse::Last) => value.take().ok_or(bound_after_last)?.bind(arguments),
+            (Some(Supplied::External(value)), SlotUse::Repeated | SlotUse::Last) => value.take().ok_or(bound_after_last)?.bind(arguments),
+            (None, SlotUse::Repeated | SlotUse::Last) => Err(UnsuppliedSlot { slot, supplied }.into()),
+        }
+    }
+
+    /// The sea-query value the value of `slot` binds as, `None` for one
+    /// sea-query has no form for.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn spelled(&self, slot: usize) -> Option<sea_query::Value> {
+        match self.values.get(slot)? {
+            Supplied::Placed(value) => value.as_ref().map(|value| value.spelled()),
+            Supplied::External(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::statement_arguments::statement_arguments;
-    use sea_query::{ArrayType, Value, Values};
-    use sqlx::Arguments;
+    use crate::{
+        spelled_value::SpelledValue,
+        statement_arguments::{SlotUse, StatementArguments},
+        value_binding::bind_value,
+    };
+    use pretty_assertions::assert_eq;
+    use sea_query::prelude::{DateTime, Utc, Uuid};
+    use sqlx::{Encode, Postgres, Type, postgres::PgArguments};
 
-    #[test]
-    fn every_value_becomes_one_argument_in_marker_order() {
-        let arguments = statement_arguments(Values(vec![
-            Value::Int(Some(1)),
-            Value::String(None),
-            Value::BigUnsigned(Some(7)),
-            Value::Bool(Some(true)),
-        ]))
-        .expect("bindable values");
-        pretty_assertions::assert_eq!(arguments.len(), 4);
+    /// Assert that `value` binds as the sea-query value it is spelled as binds:
+    /// each bound alone, their arguments carry the same type and the same
+    /// bytes.
+    fn agrees<T>(value: T)
+    where
+        T: Encode<'static, Postgres> + Type<Postgres> + SpelledValue + Clone + Send + 'static,
+    {
+        let mut supplied = StatementArguments::default();
+        let slot = supplied.value(value);
+        let spelled = supplied.spelled(slot.index()).expect("a spelled value");
+        let mut direct = PgArguments::default();
+        supplied.bind(slot.index(), SlotUse::Last, &mut direct).expect("a bindable value");
+        let mut through_value = PgArguments::default();
+        bind_value(&mut through_value, spelled).expect("a bindable sea-query value");
+        assert_eq!(format!("{direct:?}"), format!("{through_value:?}"));
     }
 
     #[test]
-    fn an_array_with_null_elements_binds_as_one_argument() {
-        let elements = vec![Value::String(Some("a".to_owned())), Value::String(None)];
-        let arguments = statement_arguments(Values(vec![Value::Array(ArrayType::String, Some(Box::new(elements)))])).expect("a bindable array");
-        pretty_assertions::assert_eq!(arguments.len(), 1);
+    fn every_supplied_type_binds_as_the_value_it_is_spelled_as() {
+        agrees(true);
+        agrees(7_i16);
+        agrees(7_i32);
+        agrees(7_i64);
+        agrees(0.5_f64);
+        agrees("urn:a");
+        agrees("urn:a".to_owned());
+        agrees(DateTime::<Utc>::UNIX_EPOCH);
+        agrees(Uuid::nil());
+        agrees(Some(7_i64));
+        agrees(Option::<&str>::None);
+        agrees(vec![Some("a"), None]);
+        agrees(vec!["a", "b"]);
+        agrees(vec![Some(1_i64), None]);
+        agrees(vec![1_i32]);
+        agrees(vec![Some(2_i16)]);
+        agrees(vec![Some(true), None]);
+        agrees(vec![Some(DateTime::<Utc>::UNIX_EPOCH), None]);
+        let bytes: &[u8] = &[1, 2];
+        agrees(bytes);
+        agrees(vec![Some(bytes), None]);
     }
 
     #[test]
-    fn an_array_holding_an_element_of_another_type_is_refused() {
-        let elements = vec![Value::Int(Some(1)), Value::String(Some("a".to_owned()))];
-        let refusal = statement_arguments(Values(vec![Value::Array(ArrayType::Int, Some(Box::new(elements)))])).expect_err("a mixed array");
-        pretty_assertions::assert_eq!(refusal.to_string(), "an array holds an element of another type than it declares");
-    }
-
-    #[test]
-    fn an_unsigned_value_above_the_largest_bigint_is_refused() {
-        let refusal = statement_arguments(Values(vec![Value::BigUnsigned(Some(u64::MAX))])).expect_err("an unsigned overflow");
-        pretty_assertions::assert_eq!(refusal.to_string(), "the unsigned value 18446744073709551615 exceeds the largest bigint");
+    fn a_slot_no_value_was_supplied_for_is_refused() {
+        let mut supplied = StatementArguments::default();
+        let refusal = supplied.bind(2, SlotUse::Last, &mut PgArguments::default()).expect_err("an unsupplied slot");
+        assert_eq!(refusal.to_string(), "the statement names slot 2, and its run was supplied 0 values");
     }
 }

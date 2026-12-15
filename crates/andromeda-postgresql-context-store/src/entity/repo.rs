@@ -21,7 +21,7 @@ use andromeda_postgresql_pool::{
     idle_checkout::read_idle,
     pool_share::{PoolLane, PoolShare},
 };
-use andromeda_postgresql_seaquery::statement::Statement;
+use andromeda_postgresql_seaquery::{statement::Statement, statement_shapes::ShapedStatement};
 use sea_query::SelectStatement;
 use sqlx::{
     Postgres,
@@ -76,6 +76,23 @@ impl EntityRepository {
     /// acquire deadline or the statement fails.
     pub(super) async fn fetch_on(&self, lane: PoolLane, statement: &SelectStatement) -> Result<Vec<PgRow>, sqlx::Error> {
         let read = |mut connection: PoolConnection<Postgres>| async move { statement.to_query().fetch_all(&mut *connection).await };
+        match lane {
+            PoolLane::Whole => read_idle(&self.pool, read).await,
+            PoolLane::Reads => self.reads.read(read).await,
+        }
+    }
+
+    /// Run the statement `statement` builds on an idle connection of `lane`,
+    /// and once more, built again, on a probed one when the idle connection
+    /// was lost.
+    ///
+    /// # Errors
+    ///
+    /// Returns the driver's error when no connection is free within the
+    /// acquire deadline or the statement fails.
+    pub(super) async fn fetch_shaped_on<'a>(&self, lane: PoolLane, statement: impl Fn() -> ShapedStatement<'a> + Sync) -> Result<Vec<PgRow>, sqlx::Error> {
+        let statement = &statement;
+        let read = |mut connection: PoolConnection<Postgres>| async move { statement().into_query().fetch_all(&mut *connection).await };
         match lane {
             PoolLane::Whole => read_idle(&self.pool, read).await,
             PoolLane::Reads => self.reads.read(read).await,

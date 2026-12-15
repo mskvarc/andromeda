@@ -34,7 +34,11 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::Entities;
-use andromeda_postgresql_seaquery::{pg_array::is_any_of, statement::Statement};
+use andromeda_postgresql_seaquery::{
+    statement_arguments::StatementArguments,
+    statement_shapes::{ShapedStatement, StatementShapes},
+    supplied_membership::{SuppliedMembership, is_member_of},
+};
 use andromeda_postgresql_stored_form::entity_sides::holds_current_state;
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use sea_query::{Expr, Iden, Order, Query, SelectStatement};
@@ -53,14 +57,40 @@ struct Current;
 /// SELECT id, entity_key, write_count, created_at IS NOT NULL AS current
 /// FROM entities WHERE id = ANY($ids) ORDER BY id FOR NO KEY UPDATE
 /// ```
-fn row_lock_statement(target: &ContextTarget, ids: &[&Identifier], lock: IdentityRowLock) -> SelectStatement {
+fn row_lock_statement<'a>(target: &ContextTarget, ids: &[&'a Identifier], lock: IdentityRowLock) -> ShapedStatement<'a> {
+    let mut arguments = StatementArguments::default();
+    let shape = RowLockShape {
+        target: target.clone(),
+        lock,
+        ids: arguments.membership(ids.iter().map(|id| id.as_str()).collect::<Vec<_>>()),
+    };
+    ROW_LOCKS.shaped(&shape, arguments, row_lock)
+}
+
+/// The shape of a row lock: the branch, the lock it takes and how many rows
+/// it names.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct RowLockShape {
+    /// The branch whose identity rows are locked.
+    target: ContextTarget,
+    /// The lock taken.
+    lock: IdentityRowLock,
+    /// The identifiers of the rows.
+    ids: SuppliedMembership,
+}
+
+/// The text of the row lock, by shape.
+static ROW_LOCKS: StatementShapes<RowLockShape> = StatementShapes::new();
+
+/// The row lock of `shape` ([`row_lock_statement`]).
+fn row_lock(shape: &RowLockShape) -> SelectStatement {
     Query::select()
         .columns([Entities::Id, Entities::EntityKey, Entities::WriteCount])
         .expr_as(holds_current_state(Entities::Table), Current)
-        .from(table_of(target, Entities::Table))
-        .and_where(is_any_of(Expr::col(Entities::Id), ids.iter().map(|id| id.as_str().to_owned())))
+        .from(table_of(&shape.target, Entities::Table))
+        .and_where(is_member_of(Expr::col(Entities::Id), shape.ids))
         .order_by(Entities::Id, Order::Asc)
-        .lock(lock.lock_type())
+        .lock(shape.lock.lock_type())
         .to_owned()
 }
 
@@ -84,7 +114,7 @@ impl EntityRepository {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let rows = row_lock_statement(target, ids, lock).to_query().fetch_all(&mut **tx);
+        let rows = row_lock_statement(target, ids, lock).into_query().fetch_all(&mut **tx);
         let rows = observe_statement(ObservedStatement::EntityRowLock, rows).await?;
         rows.iter()
             .map(|row| {
@@ -110,7 +140,6 @@ mod tests {
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_postgresql_seaquery::statement::Statement;
     use pretty_assertions::assert_eq;
 
     fn vehicle(index: u8) -> Identifier {
@@ -119,7 +148,7 @@ mod tests {
 
     fn rendered(lock: IdentityRowLock) -> String {
         let (first, second) = (vehicle(1), vehicle(2));
-        text_of_query(row_lock_statement(&ContextTarget::Live, &[&second, &first], lock).to_query())
+        text_of_query(row_lock_statement(&ContextTarget::Live, &[&second, &first], lock).into_query())
     }
 
     /// A transaction that writes rows takes the lock an update of a non-key

@@ -20,9 +20,10 @@ use crate::{
     cast::cast,
     identifier::{quoted_column, quoted_iden, quoted_name},
     pg_type::PostgresType,
+    rendered_text::RenderedText,
     statement::{Statement, rendering::Rendered},
 };
-use sea_query::{Alias, Condition, DynIden, Expr, Func, FunctionCall, Iden, IntoIden, SimpleExpr, Values};
+use sea_query::{Alias, Condition, DynIden, Expr, Func, FunctionCall, Iden, IntoIden, SimpleExpr};
 
 /// The `UNNEST` set-returning function.
 #[derive(Iden, Clone, Copy)]
@@ -179,10 +180,10 @@ fn column_names(columns: &[UnnestColumn]) -> Vec<DynIden> {
 }
 
 impl<S: Rendered> Rendered for UnnestAliased<S> {
-    fn rendered(&self) -> (String, Values) {
-        let (sql, values) = self.statement.rendered();
-        let sql = self.aliases.iter().fold(sql, |sql, alias| alias.apply(&sql));
-        (sql, values)
+    fn rendered(&self) -> RenderedText {
+        self.statement
+            .rendered()
+            .rewritten(|sql| self.aliases.iter().fold(sql, |sql, alias| alias.apply(&sql)))
     }
 }
 
@@ -375,7 +376,8 @@ mod tests {
         let source = Query::select().expr(Expr::cust("d.entity_key")).from_function(call, Alias::new("d")).to_owned();
         let (rewritten, _) = UnnestAliased::new(source)
             .with_ordinality(Alias::new("d"), &columns, Alias::new("ordinality"))
-            .rendered();
+            .rendered()
+            .into_sql_and_values();
         // The rewritten set-write names its column list and ordinality instead
         // of the closed TableRef's quoted alias.
         assert!(!rewritten.contains("AS \"d\""), "{rewritten}");
@@ -398,7 +400,10 @@ mod tests {
             .expr(Expr::cust("input.write_id"))
             .from_function(call, Alias::new("input"))
             .to_owned();
-        let (rewritten, _) = UnnestAliased::new(source).with_columns(Alias::new("input"), &columns).rendered();
+        let (rewritten, _) = UnnestAliased::new(source)
+            .with_columns(Alias::new("input"), &columns)
+            .rendered()
+            .into_sql_and_values();
         assert!(!rewritten.contains("AS \"input\""), "{rewritten}");
         assert!(rewritten.contains("AS input(write_id, base_ordinal)"), "{rewritten}");
         assert!(!rewritten.contains("WITH ORDINALITY"), "{rewritten}");
@@ -414,9 +419,10 @@ mod tests {
         let source = Query::select().expr(Expr::cust("d.x")).from_function(call, Alias::new("stage")).to_owned();
         let (rewritten, values) = UnnestAliased::new(source)
             .with_ordinality(Alias::new("stage"), &columns, Alias::new("ordinality"))
-            .rendered();
+            .rendered()
+            .into_sql_and_values();
         assert!(rewritten.contains("$1::bigint[]") && rewritten.contains("$2::text[]"), "{rewritten}");
-        assert_eq!(values.0.len(), 2, "{rewritten}");
+        assert_eq!(values.len(), 2, "{rewritten}");
     }
 
     #[test]
@@ -426,7 +432,7 @@ mod tests {
             .from_as(Alias::new("intents"), Alias::new("i"))
             .from_function(unnest_of(Expr::col((Alias::new("i"), Alias::new("entries")))), Alias::new("e"))
             .to_owned();
-        let (sql, _) = UnnestAliased::new(sql).with_record_ordinality(Alias::new("e")).rendered();
+        let (sql, _) = UnnestAliased::new(sql).with_record_ordinality(Alias::new("e")).rendered().into_sql_and_values();
         assert!(sql.contains(r#"FROM "intents" AS "i", UNNEST("i"."entries") WITH ORDINALITY AS "e""#), "{sql}");
     }
 
@@ -439,7 +445,7 @@ mod tests {
                 .to_owned()
         };
         let sql = unnested().union(UnionType::All, unnested()).to_owned();
-        let (sql, _) = UnnestAliased::new(sql).with_record_ordinality(Alias::new("e")).rendered();
+        let (sql, _) = UnnestAliased::new(sql).with_record_ordinality(Alias::new("e")).rendered().into_sql_and_values();
         assert_eq!(sql.matches(r#"UNNEST("entries") WITH ORDINALITY AS "e""#).count(), 2, "{sql}");
     }
 }

@@ -230,7 +230,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, scope::path::ScopePath, time::date_time::NgsiLdDateTime};
     use andromeda_ngsi_ld_model::{key_value_pair::KeyValuePair, registration_management::RegistrationManagementInfo, time_interval::TimeInterval};
     use andromeda_postgresql_schema::csr::Csr;
-    use andromeda_postgresql_seaquery::external_arguments::ExternalArguments;
+    use andromeda_postgresql_seaquery::statement_arguments::StatementArguments;
     use andromeda_registration::store::{create_params::CreateCsrParams, forwarding_outcome::ForwardingOutcome};
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
@@ -268,7 +268,7 @@ mod tests {
             .endpoint("https://example.org/csource".parse().expect("a dereferenceable URI"))
             .operations(Vec::new())
             .build();
-        let mut external = ExternalArguments::default();
+        let mut external = StatementArguments::default();
         registration_columns(&RegistrationFields::from(&params), None, &mut external).expect("the columns build")
     }
 

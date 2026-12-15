@@ -390,17 +390,22 @@ mod tests {
         write::{DroppedRows, added_rows, dropped_rows, inserted_rows, moved_rows, rewritten_rows, vanished_rows, with_dropped_using},
     };
     use andromeda_context_space::context_target::ContextTarget;
-    use andromeda_postgresql_seaquery::{assert_statement_snapshot, unnest::UnnestAliased};
+    use andromeda_postgresql_seaquery::{
+        assert_statement_snapshot,
+        externally_bound::ExternallyBound,
+        statement_arguments::StatementArguments,
+        unnest::UnnestAliased,
+    };
     use sea_query::{Alias, CommonTableExpression, Expr, PostgresQueryBuilder, Query, SimpleExpr, WithClause};
 
     fn anchor() -> Alias {
         Alias::new("ins")
     }
 
-    /// The removal groups and dataset keys as the bound arrays the update
-    /// binds.
-    fn removals() -> RemovalArrays {
-        StagedRemovals::default().into_arrays()
+    /// The removal groups and dataset keys as the arrays the update binds,
+    /// supplied to `arguments`.
+    fn removals(arguments: &mut StatementArguments<'_>) -> RemovalArrays {
+        StagedRemovals::default().into_slots(arguments).arrays()
     }
 
     /// The overwritten Entities as the one bound text array the update binds.
@@ -462,15 +467,19 @@ mod tests {
     /// keys and its slice of the staged dataset keys.
     #[test]
     fn dropped_rows_delete_each_group_through_one_key_set() {
-        let DroppedRows { removed, deletion } = dropped_rows(&ContextTarget::Live, anchor(), removals());
+        let mut arguments = StatementArguments::default();
+        let DroppedRows { removed, deletion } = dropped_rows(&ContextTarget::Live, anchor(), removals(&mut arguments));
         let mut with = WithClause::new();
         with.cte(removed)
             .cte(CommonTableExpression::new().table_name(Alias::new("dropped")).query(deletion).to_owned());
         assert_statement_snapshot!(
             "current-attribute-dropped-rows-delete-each-group-through-one-key-set",
-            with_dropped_using(with_removals_alias(UnnestAliased::new(
-                with.query(Query::select().column(Alias::new("id")).from(anchor()).take())
-            )))
+            ExternallyBound::new(
+                with_dropped_using(with_removals_alias(UnnestAliased::new(
+                    with.query(Query::select().column(Alias::new("id")).from(anchor()).take())
+                ))),
+                arguments
+            )
         );
     }
 
@@ -495,7 +504,9 @@ mod tests {
         let moved = moved_rows(&target, anchor()).to_string(PostgresQueryBuilder);
         assert!(moved.contains(r#"UPDATE "snap_5_stg"."current_attributes""#), "{moved}");
         for delete in [
-            dropped_rows(&target, anchor(), removals()).deletion.to_string(PostgresQueryBuilder),
+            dropped_rows(&target, anchor(), removals(&mut StatementArguments::default()))
+                .deletion
+                .to_string(PostgresQueryBuilder),
             vanished_rows(&target, anchor(), overwritten()).to_string(PostgresQueryBuilder),
         ] {
             assert!(delete.contains(r#"DELETE FROM "snap_5_stg"."current_attributes""#), "{delete}");

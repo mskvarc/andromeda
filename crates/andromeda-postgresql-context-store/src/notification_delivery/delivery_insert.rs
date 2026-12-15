@@ -7,7 +7,11 @@
 
 use crate::{
     error::ContextStoreError,
-    notification_delivery::{change_order::queued_before_change, event_commit::EventCommit, rows::NewNotificationEvent},
+    notification_delivery::{
+        change_order::queued_before_change,
+        event_commit::{CommittedAt, EventCommit},
+        rows::NewNotificationEvent,
+    },
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_postgresql_branch::table_of;
@@ -17,7 +21,9 @@ use andromeda_postgresql_schema::{
 };
 use andromeda_postgresql_seaquery::{
     pg_type::PostgresType,
-    statement::Statement,
+    statement_arguments::StatementArguments,
+    statement_shapes::{ShapedStatement, StatementShapes},
+    statement_slot::Slot,
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
 use sea_query::{Alias, CaseStatement, Expr, ExprTrait, InsertStatement, JoinType, Keyword, LockType, OnConflict, Query, SimpleExpr};
@@ -46,7 +52,7 @@ pub(crate) async fn queue_owed_deliveries(
     if owed.event_keys.is_empty() {
         return Ok(());
     }
-    insert_deliveries_statement(target, owed, commit)?.to_query().execute(&mut **tx).await?;
+    insert_deliveries_statement(target, owed, commit)?.into_query().execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -143,30 +149,64 @@ fn pair_source() -> (Alias, [UnnestColumn; 3]) {
 /// `ON CONFLICT (event_key, subscription_key) DO NOTHING` drops a pair the
 /// queue already holds, or one the arrays name twice, rather than queueing the
 /// notification a second time.
-fn insert_deliveries_statement(target: &ContextTarget, owed: OwedDeliveries, commit: EventCommit) -> Result<UnnestAliased<InsertStatement>, ContextStoreError> {
+fn insert_deliveries_statement(target: &ContextTarget, owed: OwedDeliveries, commit: EventCommit) -> Result<ShapedStatement<'static>, ContextStoreError> {
+    let mut arguments = StatementArguments::default();
+    let shape = DeliveriesShape {
+        target: target.clone(),
+        committed_at: commit.supplied(&mut arguments),
+        pairs: [
+            arguments.value(owed.event_keys),
+            arguments.value(owed.event_ordinals),
+            arguments.value(owed.subscription_keys),
+        ],
+    };
+    DELIVERY_INSERTS.try_shaped(&shape, arguments, deliveries_insert)
+}
+
+/// The shape of the delivery insert: its branch, what its deliveries record
+/// as `committed_at`, and the slots of the event keys, event ordinals and
+/// subscription keys of its pairs.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct DeliveriesShape {
+    /// The branch the deliveries are queued in.
+    target: ContextTarget,
+    /// The instant of the commit that made the changes.
+    committed_at: CommittedAt,
+    /// The pair columns, in [`pair_source`] order.
+    pairs: [Slot; 3],
+}
+
+/// The text of the delivery insert, by shape.
+static DELIVERY_INSERTS: StatementShapes<DeliveriesShape> = StatementShapes::new();
+
+/// The delivery insert of `shape` ([`insert_deliveries_statement`]).
+///
+/// # Errors
+///
+/// Returns [`ContextStoreError::StatementBuild`] if the projection ever stops
+/// matching the column list, which its fixed width makes unreachable.
+fn deliveries_insert(shape: &DeliveriesShape) -> Result<UnnestAliased<InsertStatement>, ContextStoreError> {
+    let DeliveriesShape {
+        target,
+        committed_at,
+        pairs: pairs_slots,
+    } = shape;
     let (pairs, columns) = pair_source();
     let aliased = pairs.clone(); // clone: the statement consumes the alias, so the column mapping takes this copy.
     let subscription = Alias::new("s");
     let source = Query::select()
         .column((pairs.clone(), NotificationDeliveries::EventKey))
         .column((subscription.clone(), Subscriptions::SubscriptionKey))
-        .expr(commit.value())
+        .expr(committed_at.expr())
         .expr(held_at_insert(
             target,
             &subscription,
-            commit.value(),
+            committed_at.expr(),
             Expr::col((pairs.clone(), NotificationDeliveries::EventOrdinal)),
         ))
-        .expr(commit.value())
+        .expr(committed_at.expr())
         .column((pairs.clone(), NotificationDeliveries::EventOrdinal))
-        .from_function(
-            unnest_call([
-                (&columns[0], Expr::val(owed.event_keys)),
-                (&columns[1], Expr::val(owed.event_ordinals)),
-                (&columns[2], Expr::val(owed.subscription_keys)),
-            ]),
-            pairs.clone(),
-        )
+        .from_function(unnest_call(columns.iter().zip(pairs_slots.map(Slot::expr))), pairs.clone())
         .join_as(
             JoinType::InnerJoin,
             table_of(target, Subscriptions::Table),

@@ -31,7 +31,11 @@ use andromeda_postgresql_attribute_instance::{
 };
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_schema::current::CurrentAttributes;
-use andromeda_postgresql_seaquery::pg_array::{is_any_of, is_none_of};
+use andromeda_postgresql_seaquery::{
+    pg_array::{is_any_of, is_none_of},
+    statement_arguments::StatementArguments,
+    supplied_membership::{SuppliedMembership, is_member_of, is_not_member_of},
+};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, dataset_key::DatasetKey, entity_key::EntityKey, resolved_names::ResolvedNames};
 use iri_rs::IriBuf;
 use sea_query::{Asterisk, Condition, Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, SimpleExpr};
@@ -89,6 +93,47 @@ impl RowSelection {
             RowSelection::AllBut(keys) if keys.is_empty() => None,
             RowSelection::Named(keys) => Some(is_any_of(key(), bound(keys))),
             RowSelection::AllBut(keys) => Some(is_none_of(key(), bound(keys))),
+        }
+    }
+}
+
+impl RowSelection {
+    /// Supply the attribute keys of the selection to a run, returning what
+    /// stands for it in a statement rendered once per shape.
+    #[must_use]
+    pub fn supplied(&self, arguments: &mut StatementArguments<'_>) -> SuppliedSelection {
+        let bound = |keys: &[AttributeNameKey]| keys.iter().map(|key| key.get()).collect::<Vec<i32>>();
+        match self {
+            RowSelection::Every => SuppliedSelection::Every,
+            RowSelection::Named(keys) => SuppliedSelection::Named(arguments.membership(bound(keys))),
+            RowSelection::AllBut(keys) => SuppliedSelection::AllBut(arguments.membership(bound(keys))),
+        }
+    }
+}
+
+/// A [`RowSelection`] whose attribute keys a run is supplied: part of the
+/// shape of a statement reading the rows.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum SuppliedSelection {
+    /// Every row.
+    Every,
+    /// The rows of these attributes; none when the list is empty.
+    Named(SuppliedMembership),
+    /// The rows of every attribute but these.
+    AllBut(SuppliedMembership),
+}
+
+impl SuppliedSelection {
+    /// The condition on the row read under [`Rows`] the selection makes,
+    /// `None` when it takes every row, as [`RowSelection::condition`] spells
+    /// it.
+    #[must_use]
+    pub fn condition(self) -> Option<SimpleExpr> {
+        let key = || Expr::col((Rows, CurrentAttributes::AttributeNameKey));
+        match self {
+            SuppliedSelection::Every | SuppliedSelection::AllBut(SuppliedMembership::Empty) => None,
+            SuppliedSelection::Named(keys) => Some(is_member_of(key(), keys)),
+            SuppliedSelection::AllBut(keys) => Some(is_not_member_of(key(), keys)),
         }
     }
 }
@@ -170,6 +215,12 @@ impl RowStatement {
     #[must_use]
     pub const fn select(&self) -> &SelectStatement {
         &self.select
+    }
+
+    /// The statement, taken by value.
+    #[must_use]
+    pub fn into_select(self) -> SelectStatement {
+        self.select
     }
 
     /// How the statement selects each row instance's own system times.

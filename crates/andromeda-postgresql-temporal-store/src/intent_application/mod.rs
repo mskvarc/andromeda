@@ -46,6 +46,10 @@ mod recording_statement;
 mod replaced_rows;
 /// Which Scope entries an application records.
 mod scope_judgement;
+/// The intents of a source staged for the statements of one step.
+pub mod staged_source;
+/// The statement each step runs, rendered once per shape.
+mod step_statement;
 /// Growing the extent and the shape mask of streams in one update.
 mod stream_growth;
 /// The streams the recording inserts for the grains that hold none.
@@ -56,9 +60,10 @@ use crate::{
     instance_claim_race::claim_write_failure,
     intent_application::{
         application_plan::ApplicationPlan,
-        intent_source::{E, EntryReads, Input, IntentSource, StagedSource},
-        recording_statement::history_statement,
+        intent_source::{EntryReads, IntentSource},
         replaced_rows::remove_replaced,
+        staged_source::StagedSource,
+        step_statement::{StepStatement, shaped_step},
     },
     stored_catalog_error::StoredCatalogError,
     stream_census::{GainedType, gained_types_census},
@@ -67,22 +72,11 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_branch::schema_iden;
-use andromeda_postgresql_seaquery::{
-    external_arguments::{ExternalArguments, ExternallyBound},
-    statement::Statement,
-    unnest::UnnestAliased,
-};
+use andromeda_postgresql_seaquery::{statement::Statement, statement_arguments::StatementArguments};
 use andromeda_postgresql_stored_values::temporal_intent_reach::TemporalIntentReach;
 use andromeda_temporal::temporal_not_found_reason::TemporalNotFoundReason;
-use derive_more::From;
-use sea_query::{DeleteStatement, DynIden, InsertStatement, SelectStatement, UpdateStatement, WithQuery, error::Error as SeaQueryError};
-use sqlx::{
-    PgConnection,
-    Postgres,
-    Row,
-    postgres::{PgArguments, PgRow},
-    query::Query,
-};
+use sea_query::DynIden;
+use sqlx::{PgConnection, Row, postgres::PgRow};
 
 /// What the evolution step of an application wrote.
 #[derive(Debug, Default)]
@@ -128,46 +122,6 @@ enum StepRole {
     Replace,
 }
 
-/// A statement of the application, of whichever kind.
-#[derive(Debug, From)]
-enum StepStatement {
-    /// A read.
-    Select(SelectStatement),
-    /// An insert.
-    Insert(InsertStatement),
-    /// A delete.
-    Delete(DeleteStatement),
-    /// An update.
-    Update(UpdateStatement),
-    /// A `WITH` query.
-    With(WithQuery),
-}
-
-impl StepStatement {
-    /// The driver query running the statement, its entries and bound intents
-    /// unnested with their positions and `external` the arguments the staged
-    /// source placed in it.
-    fn into_query(self, external: ExternalArguments<'_>) -> Query<'static, Postgres, PgArguments> {
-        match self {
-            StepStatement::Select(statement) => ExternallyBound::new(positioned(statement), external).into_query(),
-            StepStatement::Insert(statement) => ExternallyBound::new(positioned(statement), external).into_query(),
-            StepStatement::Delete(statement) => ExternallyBound::new(positioned(statement), external).into_query(),
-            StepStatement::Update(statement) => ExternallyBound::new(positioned(statement), external).into_query(),
-            StepStatement::With(statement) => ExternallyBound::new(positioned(statement), external).into_query(),
-        }
-    }
-}
-
-/// `statement` with every entry unnest and the bound intents unnest numbering
-/// its rows, which the composite arrays need `WITH ORDINALITY` for.
-fn positioned<S>(statement: S) -> UnnestAliased<S> {
-    UnnestAliased::new(statement).with_record_ordinality(E).with_record_ordinality(Input)
-}
-
-/// Builds the statement of one step over a staged source in the branch whose
-/// schema is given.
-type StepBuilder = fn(&StagedSource<'_>, Option<&DynIden>) -> Result<StepStatement, SeaQueryError>;
-
 /// One statement of the application, before it is built.
 struct Step {
     /// What its outcome means.
@@ -182,19 +136,19 @@ struct Step {
     /// stops it.
     unless: Option<TemporalIntentReach>,
     /// The statement it runs.
-    build: StepBuilder,
+    statement: StepStatement,
 }
 
 impl Step {
-    /// `build` in `role`, reading `reads` of the entries and changing
+    /// `statement` in `role`, reading `reads` of the entries and changing
     /// something only where the source meets `need`.
-    const fn of(role: StepRole, need: Option<TemporalIntentReach>, reads: EntryReads, build: StepBuilder) -> Step {
+    const fn of(role: StepRole, need: Option<TemporalIntentReach>, reads: EntryReads, statement: StepStatement) -> Step {
         Step {
             role,
             need,
             reads,
             unless: None,
-            build,
+            statement,
         }
     }
 
@@ -277,7 +231,7 @@ pub(crate) async fn record_history_in_tx(connection: &mut PgConnection, source: 
         StepRole::Write,
         Some(TemporalIntentReach::AttributeEntry),
         EntryReads::Everything,
-        |source, schema| history_statement(source, schema).map(StepStatement::from),
+        StepStatement::History,
     );
     run(connection, source, Some(schema), &[], step).await?;
     Ok(())
@@ -291,11 +245,13 @@ async fn run(
     source: &IntentSource<'_>,
     schema: Option<&DynIden>,
     created: &[i64],
-    Step { role, reads, build, .. }: Step,
+    Step { role, reads, statement, .. }: Step,
 ) -> Result<Option<Evolutions>, TemporalStoreError> {
-    let staged = StagedSource::new(source, reads, created);
-    let statement = build(&staged, schema).map_err(TemporalStoreError::StatementBuild)?;
-    let query = statement.into_query(staged.into_external());
+    let mut arguments = StatementArguments::default();
+    let staged = StagedSource::new(source, reads, created, &mut arguments);
+    let query = shaped_step(statement, staged, schema, arguments)
+        .map_err(TemporalStoreError::StatementBuild)?
+        .into_query();
     match role {
         StepRole::Write => {
             query.execute(&mut *connection).await?;

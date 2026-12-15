@@ -23,9 +23,10 @@ use andromeda_postgresql_schema::queue::PendingSideEffects;
 use andromeda_postgresql_seaquery::{
     cast::cast,
     clock::wall_clock,
-    external_arguments::{ExternalArguments, ExternallyBound},
+    externally_bound::ExternallyBound,
     pg_type::PostgresType,
     statement::Statement,
+    statement_arguments::StatementArguments,
 };
 use sea_query::{DeleteStatement, Expr, ExprTrait, InsertStatement, OnConflict, Query, error::Error as SeaQueryError};
 use sqlx::{Postgres, Transaction, postgres::PgPool};
@@ -52,7 +53,7 @@ fn enqueue_statement(
     record: &WriteRecord,
     base_ordinal: i32,
     events: Vec<PendingChangeEvent>,
-    external: &mut ExternalArguments<'_>,
+    external: &mut StatementArguments<'_>,
 ) -> Result<InsertStatement, SeaQueryError> {
     let mut statement = Query::insert();
     statement
@@ -69,7 +70,7 @@ fn enqueue_statement(
             Expr::val(record.write_id().as_uuid()),
             Expr::val(record.recorded_at()),
             Expr::val(base_ordinal),
-            cast(external.push(events), PostgresType::PendingChangeEventArray),
+            cast(external.external(events).expr(), PostgresType::PendingChangeEventArray),
         ])?
         .on_conflict(OnConflict::column(PendingSideEffects::WriteId).do_nothing().to_owned());
     Ok(statement)
@@ -159,7 +160,7 @@ impl PendingSideEffectsRepository {
         events: Vec<PendingChangeEvent>,
     ) -> Result<(), ContextStoreError> {
         let base_ordinal = base_ordinal.as_i32()?;
-        let mut external = ExternalArguments::default();
+        let mut external = StatementArguments::default();
         let statement = enqueue_statement(SideEffectJobId::mint().as_uuid(), record, base_ordinal, events, &mut external)?;
         ExternallyBound::new(statement, external).into_query().execute(&mut **tx).await?;
         Ok(())
@@ -188,13 +189,13 @@ impl PendingSideEffectsRepository {
 mod tests {
     use crate::pending_side_effects::repo::{enqueue_statement, settle_statement};
     use andromeda_context_commit::{lease_holder::LeaseHolder, write_record::WriteRecord};
-    use andromeda_postgresql_seaquery::external_arguments::ExternalArguments;
+    use andromeda_postgresql_seaquery::statement_arguments::StatementArguments;
     use chrono::Utc;
     use sea_query::PostgresQueryBuilder;
     use uuid::Uuid;
 
     fn rendered() -> String {
-        let mut external = ExternalArguments::default();
+        let mut external = StatementArguments::default();
         let record = WriteRecord::mint(Utc::now());
         enqueue_statement(Uuid::nil(), &record, 0, Vec::new(), &mut external)
             .expect("arity")

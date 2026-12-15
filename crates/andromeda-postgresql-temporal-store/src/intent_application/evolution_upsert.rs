@@ -9,7 +9,8 @@
 
 use crate::intent_application::{
     established_rows::{Upserted, among, established_ids, established_rows},
-    intent_source::{E, I, StagedSource, attribute_entry, intent, latest_entry_instant, source_intents, source_intents_as},
+    intent_source::{E, I, attribute_entry, intent, latest_entry_instant},
+    staged_source::{StagedEvolutions, StagedSource, source_intents, source_intents_as},
 };
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents, type_membership::MembershipSide};
 use andromeda_postgresql_seaquery::{
@@ -131,28 +132,31 @@ fn evolution_columns() -> [DynIden; 6] {
 ///
 /// Returns [`SeaQueryError`] if a projection ever stops matching its column
 /// list, which the fixed shapes here make unreachable.
-pub(crate) fn with_evolutions(with: &mut WithClause, source: &StagedSource<'_>, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
-    let established = source.intent_source().established();
+pub(crate) fn with_evolutions(with: &mut WithClause, source: &StagedSource, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
     let mut evolved = CommonTableExpression::new();
     evolved.table_name(Evolved).columns(evolution_columns());
-    if established.is_empty() {
-        evolved.query(evolutions_statement(source, schema, None)?);
-    } else if source.intent_source().proposes_evolutions() {
-        with.cte(
-            CommonTableExpression::new()
-                .table_name(Upserted)
-                .columns(evolution_columns())
-                .query(evolutions_statement(source, schema, Some(established_ids(established)))?)
-                .to_owned(),
-        );
-        let mut union = Query::select();
-        union
-            .columns(evolution_columns().map(|column| (Upserted, column)))
-            .from(Upserted)
-            .union(UnionType::All, established_rows(established, schema));
-        evolved.query(union);
-    } else {
-        evolved.query(established_rows(established, schema));
+    match source.established() {
+        StagedEvolutions::None => {
+            evolved.query(evolutions_statement(source, schema, None)?);
+        }
+        StagedEvolutions::BesideProposed(established) => {
+            with.cte(
+                CommonTableExpression::new()
+                    .table_name(Upserted)
+                    .columns(evolution_columns())
+                    .query(evolutions_statement(source, schema, Some(established_ids(established)))?)
+                    .to_owned(),
+            );
+            let mut union = Query::select();
+            union
+                .columns(evolution_columns().map(|column| (Upserted, column)))
+                .from(Upserted)
+                .union(UnionType::All, established_rows(established, schema));
+            evolved.query(union);
+        }
+        StagedEvolutions::Alone(established) => {
+            evolved.query(established_rows(established, schema));
+        }
     }
     with.cte(evolved).cte(
         CommonTableExpression::new()
@@ -186,7 +190,7 @@ pub(crate) fn with_evolutions(with: &mut WithClause, source: &StagedSource<'_>, 
 /// entries of its intents reach ([`reached_horizon`]), so the history the
 /// application records next leaves it as it is and the row keeps one version.
 /// The conflict action leaves a stored horizon to the raise that follows.
-fn evolutions_statement(source: &StagedSource<'_>, schema: Option<&DynIden>, established: Option<SimpleExpr>) -> Result<InsertStatement, SeaQueryError> {
+fn evolutions_statement(source: &StagedSource, schema: Option<&DynIden>, established: Option<SimpleExpr>) -> Result<InsertStatement, SeaQueryError> {
     let mut select = Query::select();
     select
         .distinct_on([(I, TemporalAppendIntents::EntityId)])
@@ -255,7 +259,7 @@ fn reached_horizon() -> SimpleExpr {
 /// Every type the intents of `source` state, one list per Entity, under the
 /// columns of [`type_list_union`]: each type once, in the order of the first
 /// intent stating it.
-fn stated_types(source: &StagedSource<'_>) -> SelectStatement {
+fn stated_types(source: &StagedSource) -> SelectStatement {
     let mut lists = Query::select();
     lists
         .expr_as(Expr::col((StatingIntent, TemporalAppendIntents::EntityId)), TypeListColumn::Id)

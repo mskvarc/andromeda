@@ -9,12 +9,13 @@ use crate::{
         removed_entity::RemovedEntity,
         repo::EntityRepository,
         write::{
-            latest_instant::{LatestInstant, latest_instant, latest_where_refused, predates},
+            doomed_candidates::{COMMITTED_AT, Kept, Latest, deletion_answer, doomed_candidates},
+            latest_instant::{LatestInstant, predates},
             location_row::removed_locations,
             search_image::SearchImage,
-            staging::{Staged, StagedColumn, delete_staging_columns, staging_source, with_staged_alias},
+            staging::{delete_staging_columns, slot_exprs, staging_source, with_staged_alias},
             statement_ctes::{Doomed, Srch, Unlocated},
-            version_guard::{expectation, expectation_arrays, next_write_count},
+            version_guard::{expectation_slots, next_write_count},
         },
         written_entities::WrittenEntities,
     },
@@ -26,55 +27,25 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_postgresql_branch::{schema_iden, table_of};
 use andromeda_postgresql_schema::{
-    current::{CurrentAttributes, E, Entities, EntitySearch},
+    current::{CurrentAttributes, Entities, EntitySearch},
     type_membership::MembershipSide,
 };
-use andromeda_postgresql_seaquery::{clock::now, pg_array::text_array, statement::Statement, unnest::UnnestAliased};
-use andromeda_postgresql_stored_form::{
-    entity_sides::{holds_current_state, holds_evolution},
-    memberships::Memberships,
-    type_membership_moves::side_departure,
+use andromeda_postgresql_seaquery::{
+    statement_arguments::StatementArguments,
+    statement_shapes::{ShapedStatement, StatementShapes},
+    statement_slot::Slot,
+    unnest::UnnestAliased,
 };
+use andromeda_postgresql_stored_form::{memberships::Memberships, type_membership_moves::side_departure};
 use andromeda_telemetry::statement::{ObservedStatement, observe_statement};
 use chrono::{DateTime, Utc};
-use sea_query::{
-    Alias,
-    CommonTableExpression,
-    Expr,
-    ExprTrait,
-    Func,
-    FunctionCall,
-    Iden,
-    IntoIden,
-    JoinType,
-    Keyword,
-    LockType,
-    Query,
-    SelectStatement,
-    SimpleExpr,
-    WithClause,
-    WithQuery,
-};
+use sea_query::{CommonTableExpression, Expr, ExprTrait, Func, Iden, IntoIden, Keyword, Query, SimpleExpr, WithClause, WithQuery};
 use sqlx::{Postgres, Row, Transaction};
-
-/// The column the delete answers its transaction timestamp under.
-const COMMITTED_AT: &str = "committed_at";
 
 /// The delete CTE, `gone`, whose only purpose is to run.
 #[derive(Iden, Clone, Copy)]
 #[iden = "gone"]
 struct Gone;
-
-/// Whether a doomed Entity keeps its identity row, for its Temporal Evolution
-/// or its queued history, `kept`, a column of `doomed`.
-#[derive(Iden, Clone, Copy)]
-#[iden = "kept"]
-struct Kept;
-
-/// The latest instant a doomed Entity holds, `latest`, a column of `doomed`.
-#[derive(Iden, Clone, Copy)]
-#[iden = "latest"]
-struct Latest;
 
 /// The CTE taking the current state off the identity rows a Temporal
 /// Evolution keeps, `retired`, whose only purpose is to run.
@@ -182,19 +153,45 @@ struct Strays;
 ///
 /// Returns [`ContextStoreError::StatementBuild`] if a census ledger insert ever stops
 /// matching its column list, which the fixed shapes make unreachable.
-pub(super) fn entity_delete_statement(
+pub(super) fn entity_delete_statement<'run>(
     target: &ContextTarget,
-    ids: &[Identifier],
+    ids: &'run [Identifier],
     expected: &[Option<EntityVersion>],
     accepted_at: DateTime<Utc>,
-) -> Result<UnnestAliased<WithQuery>, ContextStoreError> {
-    let columns = delete_staging_columns();
-    let ids = ids.iter().map(Identifier::as_str).collect::<Vec<_>>();
-    let mut arrays = vec![text_array(&ids)];
-    arrays.extend(expectation_arrays(expected));
-    let doomed = doomed_candidates(target, staging_source(&columns, arrays));
+) -> Result<ShapedStatement<'run>, ContextStoreError> {
+    let mut arguments = StatementArguments::default();
+    let mut staged = vec![arguments.value(ids.iter().map(Identifier::as_str).collect::<Vec<_>>())];
+    staged.extend(expectation_slots(&mut arguments, expected));
+    let shape = DeleteShape {
+        target: target.clone(),
+        staged,
+        accepted_at: arguments.value(accepted_at),
+    };
+    DELETES.try_shaped(&shape, arguments, delete_tree)
+}
 
-    let refused = || predates(Expr::col(Latest), accepted_at);
+/// The shape of the delete: its branch, and the slots its values are
+/// supplied in.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct DeleteShape {
+    /// The branch written.
+    target: ContextTarget,
+    /// The three staging columns, in [`delete_staging_columns`] order.
+    staged: Vec<Slot>,
+    /// The instant the deletion was accepted at.
+    accepted_at: Slot,
+}
+
+/// The text of the delete, one per branch.
+static DELETES: StatementShapes<DeleteShape> = StatementShapes::new();
+
+/// The delete of `shape` ([`entity_delete_statement`]).
+fn delete_tree(shape: &DeleteShape) -> Result<UnnestAliased<WithQuery>, ContextStoreError> {
+    let DeleteShape { target, staged, accepted_at } = shape;
+    let columns = delete_staging_columns();
+    let doomed = doomed_candidates(target, staging_source(&columns, slot_exprs(staged)));
+
+    let refused = || predates(Expr::col(Latest), accepted_at.expr());
     let doomed_keys = || Query::select().column(Entities::EntityKey).from(Doomed).and_where(refused().not()).take();
     let doomed_keys_where = |kept: SimpleExpr| {
         Query::select()
@@ -230,7 +227,7 @@ pub(super) fn entity_delete_statement(
             (Entities::MinAttributeExpiresAt, Keyword::Null.into()),
             (
                 Entities::DeletedOrQueuedAt,
-                Func::greatest([Expr::col((Entities::Table, Entities::DeletedOrQueuedAt)), Expr::val(accepted_at)]).into(),
+                Func::greatest([Expr::col((Entities::Table, Entities::DeletedOrQueuedAt)), accepted_at.expr()]).into(),
             ),
         ])
         .and_where(Expr::col(Entities::EntityKey).in_subquery(kept_keys()))
@@ -281,53 +278,6 @@ pub(super) fn entity_delete_statement(
     Ok(with_staged_alias(UnnestAliased::new(statement), &columns))
 }
 
-/// The delete's candidates, `doomed`: each identity row `staging` names that
-/// holds a current state and still stands as its expectation states, locked,
-/// with the system attributes the notification needs, whether the delete
-/// keeps the row, and the latest instant it holds.
-///
-/// The lock reads each row as the writer it waited on left it, so its latest
-/// instant is the one the deletion is compared with, and an enqueue committed
-/// while the statement waited keeps the row.
-fn doomed_candidates(target: &ContextTarget, staging: FunctionCall) -> SelectStatement {
-    Query::select()
-        .expr(Expr::col((E, Entities::EntityKey)))
-        .expr(Expr::col((E, Entities::Id)))
-        .expr(Expr::col((E, Entities::CreatedAt)))
-        .expr(Expr::col((E, Entities::ModifiedAt)))
-        .expr(Expr::col((E, Entities::ExpiresAt)))
-        .expr_as(holds_evolution(E).or(Expr::col((E, Entities::DeletedOrQueuedAt)).is_not_null()), Kept)
-        .expr_as(latest_instant(E), Latest)
-        .from_function(staging, Staged)
-        .join_as(
-            JoinType::Join,
-            table_of(target, Entities::Table),
-            E,
-            Expr::col((E, Entities::Id)).equals((Staged, StagedColumn::Id)),
-        )
-        .and_where(holds_current_state(E))
-        .cond_where(expectation(Staged, E))
-        .lock_with_tables(LockType::Update, [E.into_iden()])
-        .take()
-}
-
-/// What the delete answers for every candidate: its system attributes, the
-/// transaction timestamp, and its latest instant where `refused` left it
-/// standing.
-fn deletion_answer(refused: SimpleExpr) -> SelectStatement {
-    Query::select()
-        .columns([
-            Entities::Id.into_iden(),
-            Entities::CreatedAt.into_iden(),
-            Entities::ModifiedAt.into_iden(),
-            Entities::ExpiresAt.into_iden(),
-        ])
-        .expr_as(now(), Alias::new(COMMITTED_AT))
-        .expr_as(latest_where_refused(refused, Expr::col(Latest)), LatestInstant)
-        .from(Doomed)
-        .take()
-}
-
 impl EntityRepository {
     /// Delete every entity in `ids` whose expectation still holds and that
     /// holds no instant later than `accepted_at`, returning the system
@@ -371,7 +321,7 @@ impl EntityRepository {
             .into());
         }
 
-        let rows = entity_delete_statement(target, ids, expected, accepted_at)?.to_query().fetch_all(&mut **tx);
+        let rows = entity_delete_statement(target, ids, expected, accepted_at)?.into_query().fetch_all(&mut **tx);
         let rows = observe_statement(ObservedStatement::EntityDelete, rows).await?;
 
         let mut written = WrittenEntities::none();
@@ -399,7 +349,7 @@ impl EntityRepository {
 
 #[cfg(test)]
 mod tests {
-    use crate::{entity::write::delete::entity_delete_statement, statement_text::text_of};
+    use crate::{entity::write::delete::entity_delete_statement, statement_text::text_of_query};
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use chrono::{DateTime, Utc};
@@ -411,7 +361,11 @@ mod tests {
 
     /// The rendered delete, unwrapped for assertion.
     fn entity_delete_sql(target: &ContextTarget) -> String {
-        text_of(&entity_delete_statement(target, &[], &[], accepted_at()).expect("the fixed delete builds"))
+        text_of_query(
+            entity_delete_statement(target, &[], &[], accepted_at())
+                .expect("the fixed delete builds")
+                .into_query(),
+        )
     }
 
     /// The delete locks its candidates, each an identity row holding a current

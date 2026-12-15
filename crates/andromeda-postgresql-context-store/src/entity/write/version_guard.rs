@@ -9,7 +9,7 @@
 use crate::entity::write::staging::StagedColumn;
 use andromeda_context_commit::entity_version::EntityVersion;
 use andromeda_postgresql_schema::current::Entities;
-use andromeda_postgresql_seaquery::{pg_array::nullable_array, pg_type::PostgresType, unnest::UnnestColumn};
+use andromeda_postgresql_seaquery::{pg_type::PostgresType, statement_arguments::StatementArguments, statement_slot::Slot, unnest::UnnestColumn};
 use sea_query::{Cond, Expr, ExprTrait, IntoIden, SimpleExpr};
 
 /// The two staging columns of a version expectation, the key and the count.
@@ -20,12 +20,12 @@ pub(super) fn expectation_columns() -> [UnnestColumn; 2] {
     ]
 }
 
-/// The two arrays staging `expected` in [`expectation_columns`] order: a
-/// `None` entry is NULL in both.
-pub(super) fn expectation_arrays(expected: &[Option<EntityVersion>]) -> [SimpleExpr; 2] {
+/// Supply the two arrays staging `expected` to a run, returning their slots in
+/// [`expectation_columns`] order: a `None` entry is NULL in both.
+pub(super) fn expectation_slots(arguments: &mut StatementArguments<'_>, expected: &[Option<EntityVersion>]) -> [Slot; 2] {
     [
-        nullable_array(expected.iter().map(|version| version.map(EntityVersion::entity_key))),
-        nullable_array(expected.iter().map(|version| version.map(EntityVersion::write_count))),
+        arguments.value(expected.iter().map(|version| version.map(EntityVersion::entity_key)).collect::<Vec<_>>()),
+        arguments.value(expected.iter().map(|version| version.map(EntityVersion::write_count)).collect::<Vec<_>>()),
     ]
 }
 
