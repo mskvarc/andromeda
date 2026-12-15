@@ -20,7 +20,7 @@ use crate::{
     write_kind::{AppendAttributes, MergeEntity, PartialUpdateAttribute, ReplaceAttribute, ReplaceEntity, UpdateAttributes},
     write_target::WriteTarget,
 };
-use andromeda_context_commit::atomic_write::AtomicWrite;
+use andromeda_context_commit::{atomic_write::AtomicWrite, registration_fence::RegistrationFence};
 use andromeda_ngsi_ld_entity::operation::selection::OverwritePolicy;
 use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
 use andromeda_ngsi_ld_model::entity::EntityPatch;
@@ -59,7 +59,7 @@ async fn partial_update_attr_settles_at_the_instant_its_commit_records_the_histo
     let attribute = attribute_name("category");
     let admitted = admitted_attribute::<PartialUpdateAttribute>(&service, &attribute, json!({"type": "Property", "value": "retail"}), &core_context()).await;
     service
-        .partial_update_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .partial_update_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the partial update lands");
     assert_category_settled_at_the_accepted_instant(&recorded);
@@ -71,7 +71,7 @@ async fn replace_attr_settles_at_the_instant_its_commit_records_the_history_at()
     let attribute = attribute_name("category");
     let admitted = admitted_attribute::<ReplaceAttribute>(&service, &attribute, json!({"type": "Property", "value": "retail"}), &core_context()).await;
     service
-        .replace_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .replace_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the replace lands");
     assert_category_settled_at_the_accepted_instant(&recorded);
@@ -82,7 +82,7 @@ async fn update_attrs_settles_at_the_instant_its_commit_records_the_history_at()
     let (service, recorded) = recording_service_counting_enqueued().await;
     let admitted = admitted_written::<UpdateAttributes>(&service, json!({"category": {"type": "Property", "value": "retail"}}), &core_context()).await;
     service
-        .update_attrs(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .update_attrs(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the update lands");
     assert_category_settled_at_the_accepted_instant(&recorded);
@@ -93,7 +93,13 @@ async fn append_attrs_settles_at_the_instant_its_commit_records_the_history_at()
     let (service, recorded) = recording_service_counting_enqueued().await;
     let admitted = admitted_written::<AppendAttributes>(&service, json!({"category": {"type": "Property", "value": "retail"}}), &core_context()).await;
     service
-        .append_attrs(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, OverwritePolicy::Overwrite)
+        .append_attrs(
+            &live_target(),
+            WriteTarget::new(&entity_uri(), None),
+            admitted,
+            OverwritePolicy::Overwrite,
+            RegistrationFence::Unfenced,
+        )
         .await
         .expect("the append lands");
     assert_category_settled_at_the_accepted_instant(&recorded);
@@ -125,7 +131,7 @@ async fn replace_entity_settles_at_the_instant_its_commit_records_the_history_at
         sonic_rs::from_value(&json!({"type": "Building", "category": {"type": "Property", "value": "retail"}})).expect("a replacement");
     let admitted = admitted_entity::<ReplaceEntity>(&service, &replacement, &core_context()).await;
     service
-        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the replace lands");
     assert_category_settled_at_the_accepted_instant(&recorded);

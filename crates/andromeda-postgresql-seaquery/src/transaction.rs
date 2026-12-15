@@ -1,11 +1,14 @@
 //! Beginning a transaction in the mode its statements need.
 //!
-//! The isolation level and the transaction-scoped settings travel with the
-//! `BEGIN` in one round trip, so the transaction never runs a statement
-//! before its mode is in force, and the connection leaves it with the
-//! settings it had.
+//! The isolation level, the transaction-scoped settings and an advisory lock
+//! the transaction holds throughout travel with the `BEGIN` in one round trip,
+//! so the transaction never runs a statement before its mode is in force or
+//! before it holds the lock, and the connection leaves it with the settings it
+//! had. Each statement after the lock takes its snapshot once the lock is
+//! held, at READ COMMITTED.
 
 use crate::{
+    advisory_lock::TransactionLock,
     command::rendering::RenderedCommand,
     setting::{Setting, SettingAssignment, SettingScope},
 };
@@ -33,11 +36,11 @@ pub enum TransactionAccess {
     ReadOnly,
 }
 
-/// How a transaction begins: its isolation level, its access mode and the
-/// settings in force for it alone.
+/// How a transaction begins: its isolation level, its access mode, the
+/// settings in force for it alone and the advisory lock it holds.
 ///
 /// The default is the plain `BEGIN`: the server's default isolation and
-/// access mode, and no setting of its own.
+/// access mode, no setting of its own and no lock.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TransactionStart {
     /// The isolation level.
@@ -46,6 +49,9 @@ pub struct TransactionStart {
     access: TransactionAccess,
     /// The `SET LOCAL` assignments made before its first statement.
     settings: Vec<SettingAssignment>,
+    /// The advisory lock taken before its first statement, held until it
+    /// ends; `None` takes none.
+    lock: Option<TransactionLock>,
 }
 
 impl TransactionStart {
@@ -57,6 +63,7 @@ impl TransactionStart {
             isolation,
             access: TransactionAccess::ReadWrite,
             settings: Vec::new(),
+            lock: None,
         }
     }
 
@@ -71,6 +78,14 @@ impl TransactionStart {
     #[must_use]
     pub fn with_local(mut self, setting: Setting, value: &str) -> TransactionStart {
         self.settings.push(SettingAssignment::new(setting, value, SettingScope::Transaction));
+        self
+    }
+
+    /// The same start, holding `lock` from before its first statement until
+    /// it ends.
+    #[must_use]
+    pub const fn with_lock(mut self, lock: TransactionLock) -> TransactionStart {
+        self.lock = Some(lock);
         self
     }
 
@@ -154,6 +169,7 @@ impl RenderedCommand for TransactionStart {
         };
         iter::once(begin)
             .chain(self.settings.iter().map(SettingAssignment::rendered))
+            .chain(self.lock.map(TransactionLock::rendered))
             .collect::<Vec<_>>()
             .join("; ")
     }
@@ -162,6 +178,7 @@ impl RenderedCommand for TransactionStart {
 #[cfg(test)]
 mod tests {
     use crate::{
+        advisory_lock::{LockSharing, TransactionLock},
         command::rendering::RenderedCommand,
         setting::Setting,
         transaction::{Isolation, TransactionAccess, TransactionStart},
@@ -210,6 +227,19 @@ mod tests {
                 .with_access(TransactionAccess::ReadWrite)
                 .rendered(),
             "BEGIN ISOLATION LEVEL REPEATABLE READ"
+        );
+    }
+
+    /// The lock is the last statement of the message, so every setting is in
+    /// force while the transaction waits for it.
+    #[test]
+    fn a_lock_follows_the_begin_and_its_settings_in_one_command() {
+        assert_eq!(
+            TransactionStart::at(Isolation::ReadCommitted)
+                .with_local(Setting::PlanCacheMode, "force_generic_plan")
+                .with_lock(TransactionLock::new("tenant.claims", LockSharing::Shared))
+                .rendered(),
+            "BEGIN; SET LOCAL plan_cache_mode = 'force_generic_plan'; SELECT pg_advisory_xact_lock_shared(hashtext('tenant.claims'))"
         );
     }
 

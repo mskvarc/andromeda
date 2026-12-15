@@ -7,6 +7,13 @@
 //! handler therefore plans its forwarding first and has its payload compacted
 //! and written only for a registration that reads it: a write no registration
 //! covers (the common case) keeps its payload for the local write alone.
+//!
+//! A plan also records what the registrations stood at before it read them,
+//! the fence its local part is committed under (clause 4.3.6.3): a
+//! registration written after the plan chose could claim part of what the
+//! local part stores, so the commit lands nothing once one has. Where the
+//! tenant holds no registration the census says so and nothing is read;
+//! otherwise the change clock's committed revision is read first.
 
 use crate::{
     FederationService,
@@ -16,6 +23,7 @@ use crate::{
     request::ForwardProvisionRequest,
     term_resolver::TermResolver,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::term_expansion::ContextualExpander;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_iri::EntityTypeIri, entity_type_name::EntityTypeName};
@@ -46,6 +54,8 @@ pub struct ProvisionPlan {
     pub(crate) timer: OperationTimer,
     /// The registrations the operation matched.
     pub(crate) selection: RegistrationSelection,
+    /// What the registrations stood at before the plan read them.
+    pub(crate) fence: RegistrationFence,
 }
 
 /// The registrations one provision operation matched, by what each does with
@@ -72,28 +82,83 @@ impl ProvisionPlan {
     pub const fn reads_payload(&self) -> bool {
         !self.selection.receiving.is_empty() || !self.selection.not_advertising.is_empty()
     }
+
+    /// What the registrations stood at before the plan read them, which the
+    /// operation's local part is committed under.
+    #[must_use]
+    pub const fn fence(&self) -> RegistrationFence {
+        self.fence
+    }
 }
 
 impl FederationService {
     /// Decide which registrations a single NGSI-LD provision operation is
-    /// forwarded to, without reading its payload.
+    /// forwarded to, without reading its payload, and what they stood at
+    /// before they were read.
     ///
     /// # Errors
     ///
     /// Returns [`FederationError::JsonLd`] when the request's entity type or
     /// attribute cannot be expanded against its context, and
-    /// [`FederationError::Registration`] when the matching registrations
-    /// cannot be read.
+    /// [`FederationError::Registration`] when the registrations or their
+    /// change revision cannot be read.
     pub async fn plan_provision(&self, target: &ContextTarget, request: &ForwardProvisionRequest<'_>) -> Result<ProvisionPlan, FederationError> {
         let timer = federation_ops::start(FederationOperation::Provision);
-        match self.select_provision_registrations(target, request).await {
-            Ok(selection) => Ok(ProvisionPlan { timer, selection }),
+        let planned = async {
+            let fence = self.registration_fence(target).await?;
+            let selection = self.select_provision_registrations(target, request).await?;
+            Ok((selection, fence))
+        };
+        match planned.await {
+            Ok((selection, fence)) => Ok(ProvisionPlan { timer, selection, fence }),
             Err(error) => {
                 let failed: Result<(), &FederationError> = Err(&error);
                 timer.finish_result(&failed);
                 Err(error)
             }
         }
+    }
+
+    /// Decide which registrations a provision operation whose local part
+    /// stores nothing, a deletion, is forwarded to; its plan records no
+    /// fence.
+    ///
+    /// # Errors
+    ///
+    /// As [`FederationService::plan_provision`].
+    pub(crate) async fn plan_removal(&self, target: &ContextTarget, request: &ForwardProvisionRequest<'_>) -> Result<ProvisionPlan, FederationError> {
+        let timer = federation_ops::start(FederationOperation::Provision);
+        match self.select_provision_registrations(target, request).await {
+            Ok(selection) => Ok(ProvisionPlan {
+                timer,
+                selection,
+                fence: RegistrationFence::Unfenced,
+            }),
+            Err(error) => {
+                let failed: Result<(), &FederationError> = Err(&error);
+                timer.finish_result(&failed);
+                Err(error)
+            }
+        }
+    }
+
+    /// What the tenant's registrations stand at, read before a write chooses
+    /// those it is forwarded to: nothing on a branch that is never forwarded,
+    /// the census where the tenant holds none, and otherwise the change
+    /// clock's committed revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FederationError::Registration`] when the revision cannot be
+    /// read.
+    pub(crate) async fn registration_fence(&self, target: &ContextTarget) -> Result<RegistrationFence, FederationError> {
+        if !target.permits_federation() {
+            return Ok(RegistrationFence::Unfenced);
+        }
+        if self.census.holds_none() {
+            return Ok(RegistrationFence::NoneHeld);
+        }
+        Ok(RegistrationFence::AtRevision(self.csr_repo.committed_revision().await?))
     }
 
     /// The registrations `request` matches.

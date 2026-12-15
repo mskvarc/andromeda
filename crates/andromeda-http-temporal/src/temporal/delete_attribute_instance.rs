@@ -66,7 +66,7 @@ pub(crate) async fn delete_attr_instance(
 
     let forwarded = state
         .forwarding
-        .forward_provision(
+        .forward_removal(
             &target,
             ForwardProvisionRequest {
                 resource: ProvisionResource::TemporalEntities,

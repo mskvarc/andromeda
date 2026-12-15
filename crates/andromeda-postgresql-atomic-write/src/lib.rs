@@ -11,6 +11,9 @@ mod attempt_failure;
 /// Recording a live synchronous commit's history behind its Entities' queued
 /// history.
 mod behind_queue;
+/// Whether a fenced commit stores what an exclusive or redirect registration
+/// written since its write chose claims.
+mod claim_standing;
 mod columns;
 /// What one commit attempt continues: a fresh write or a replayed job.
 mod commit_continuation;
@@ -39,6 +42,9 @@ mod name_resolution;
 /// Running a commit once more with absolute ordinals when the ordinal bound
 /// refused it.
 mod ordinal_rerun;
+/// Holding a commit to the registrations its distributed write's forwarding
+/// chose.
+mod registration_fence_check;
 /// The outcomes of the writes that change no current state, read from the
 /// rows the commit locked before its writes.
 mod untouched_writes;
@@ -63,6 +69,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-postgresql-seaquery",
         "andromeda-postgresql-stored-values",
         "andromeda-postgresql-temporal-store",
+        "andromeda-registration",
         "andromeda-retry",
         "andromeda-telemetry",
         "andromeda-temporal",

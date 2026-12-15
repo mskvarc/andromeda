@@ -90,6 +90,7 @@ async fn forward(service: &FederationService, operation: BatchProvisionOperation
         )
         .await
         .expect("the registrations are read")
+        .results
 }
 
 async fn requests(source: &MockServer) -> Vec<(String, String)> {

@@ -10,6 +10,7 @@ use crate::{
     write_kind::{MergeEntity, ReplaceEntity},
     write_target::WriteTarget,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::EntityPatch};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use pretty_assertions::assert_eq;
@@ -93,7 +94,7 @@ async fn replace_entity_records_every_stored_attribute_of_the_replacement() {
     )
     .await;
     service
-        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the replace lands");
 
@@ -118,7 +119,7 @@ async fn replace_entity_restating_the_held_entity_stores_nothing() {
     let (service, recorded) = recording_service().await;
     let admitted = admitted_entity::<ReplaceEntity>(&service, &patch(&restated_building()), &core_context()).await;
     service
-        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the replace lands");
 
@@ -134,7 +135,7 @@ async fn replace_entity_records_only_the_attribute_it_modified() {
     replacement["name"] = json!({"type": "Property", "value": "lobby"});
     let admitted = admitted_entity::<ReplaceEntity>(&service, &patch(&replacement), &core_context()).await;
     service
-        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .replace_entity(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the replace lands");
 

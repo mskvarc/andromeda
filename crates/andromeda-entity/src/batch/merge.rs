@@ -14,18 +14,27 @@ use crate::{
     EntityService,
     batch::{
         BatchResult,
-        admitted_batch::{AdmittedBatchEntity, prepared_chunk},
+        admitted_batch::{AdmittedBatch, AdmittedBatchEntity, prepared_chunk},
         chunk::UpdatedStates,
         chunk_read_modify_write::{ChunkRewrite, PlannedWrite},
+        chunk_terms::ChunkTerms,
+        collect_chunks,
         prepare::PreparedEntity,
+        same_id_rounds::SameIdRounds,
     },
     entity_snapshot::EntitySnapshot,
     error::EntityError,
     side_effect::SideEffectPlacement,
+    write_kind::BatchMerge,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_fan_out::bounded::fan_out_ordered;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
+use andromeda_telemetry::entity::{self, EntityOperation};
+use chrono::Utc;
+use futures::StreamExt;
 
 /// Merging each entity of a chunk into the entity as an attempt read it
 /// (clause 5.6.20.4 runs the merge of clause 5.6.17 per entity).
@@ -73,23 +82,66 @@ impl ChunkRewrite for MergeRewrite<'_> {
 }
 
 impl EntityService {
-    /// Merge each fragment of `chunk` into its entity at `now`. Fails only on a
-    /// store failure that concerns the whole chunk.
-    pub(super) async fn batch_merge_chunk(
+    /// Merge the admitted partial updates into their entities in a single batch
+    /// operation.
+    ///
+    /// The batch writes the branch `placement` names and runs its side effects
+    /// where `placement` puts them, and commits only while the registrations
+    /// stand as `fence` says its forwarding chose them (clause 4.3.6.3).
+    ///
+    /// An identifier the array repeats is merged once per instance, in array
+    /// order, each merge applied to what the previous one produced: clause
+    /// 5.5.11.5 keeps only "the entity resulting from merging all of the entity
+    /// instances, in the correct order" as the current state, and requires every
+    /// instance to reach the Temporal Evolution of Entities.
+    ///
+    /// # Errors
+    ///
+    /// Reports the first chunk-level failure: [`EntityError::Persistence`]
+    /// when the store could not read or commit a
+    /// chunk. A failure that concerns one entity only is carried in
+    /// [`BatchResult::errors`] instead.
+    pub async fn batch_merge(
         &self,
         placement: SideEffectPlacement<'_>,
-        chunk: Vec<AdmittedBatchEntity>,
-        now: SystemInstant,
+        admitted: AdmittedBatch<BatchMerge>,
+        fence: RegistrationFence,
     ) -> Result<BatchResult, EntityError> {
+        let terms = ChunkTerms { placement, fence };
+        let timer = entity::start(EntityOperation::BatchMerge);
+        let result: Result<BatchResult, EntityError> = async {
+            let now = SystemInstant::new(Utc::now());
+            let (_, entities) = admitted.into_parts();
+            let rounds = SameIdRounds::from_entries(entities, AdmittedBatchEntity::id);
+            let mut batch = BatchResult::empty();
+            for round in rounds.into_rounds() {
+                let chunk_results: Vec<Result<BatchResult, EntityError>> =
+                    fan_out_ordered(self.round_chunks(round), self.batch_execution.chunk_write_concurrency, |chunk| async move {
+                        self.batch_merge_chunk(terms, chunk, now).await
+                    })
+                    .collect()
+                    .await;
+                collect_chunks(&mut batch, chunk_results)?;
+            }
+            Ok(batch)
+        }
+        .await;
+        timer.finish_result(&result);
+        result
+    }
+
+    /// Merge each fragment of `chunk` into its entity at `now`. Fails only on a
+    /// store failure that concerns the whole chunk.
+    async fn batch_merge_chunk(&self, terms: ChunkTerms<'_>, chunk: Vec<AdmittedBatchEntity>, now: SystemInstant) -> Result<BatchResult, EntityError> {
         // Clause 5.6.20 is the batch form of Merge Entity, whose fragments carry
         // the NGSI-LD Null to arbitrary depth (clause 5.5.12).
         let prepared = prepared_chunk(chunk);
         let mut errors = Vec::new();
         let rewrite = MergeRewrite {
             service: self,
-            target: placement.target(),
+            target: terms.target(),
         };
-        let outcome = self.commit_chunk_read_modify_write(placement, &rewrite, prepared, now).await?;
+        let outcome = self.commit_chunk_read_modify_write(terms, &rewrite, prepared, now).await?;
         errors.extend(outcome.errors);
         Ok(BatchResult {
             success: outcome.success,
@@ -108,6 +160,7 @@ mod tests {
         side_effect::SideEffectPlacement,
         write_kind::BatchMerge,
     };
+    use andromeda_context_commit::registration_fence::RegistrationFence;
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -152,7 +205,7 @@ mod tests {
         let admitted = admitted_batch(&contended.service, BatchMerge, entities, &ContextSpec::core_only()).await;
         contended
             .service
-            .batch_merge(SideEffectPlacement::Inline(&ContextTarget::Live), admitted)
+            .batch_merge(SideEffectPlacement::Inline(&ContextTarget::Live), admitted, RegistrationFence::Unfenced)
             .await
             .expect("the batch completes")
     }

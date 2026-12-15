@@ -13,6 +13,7 @@ use andromeda_context_commit::{
     entity_mutation::EntityMutation,
     entity_version::EntityVersion,
     precondition::Precondition,
+    registration_fence::RegistrationFence,
     store_instant::StoreInstant,
     write_outcome::WriteOutcome,
 };
@@ -129,12 +130,12 @@ impl EntityReader for DeletedWhileFolding {
 }
 
 impl ContextCommitter for DeletedWhileFolding {
-    fn commit(&self, _target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit(&self, _target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
         let outcomes = writes.iter().map(|write| self.attempt(write, accepted_at)).collect();
         Box::pin(async move { Ok(outcomes) })
     }
 
-    fn commit_enqueued(&self, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit_enqueued(&self, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
         Box::pin(async { panic!("a Temporal Evolution write commits synchronously") })
     }
 

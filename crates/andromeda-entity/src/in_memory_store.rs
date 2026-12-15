@@ -18,6 +18,7 @@ use andromeda_context_commit::{
     commit_replay::CommitReplay,
     committer::{CommitFuture, ContextCommitter},
     entity_version::EntityVersion,
+    registration_fence::RegistrationFence,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -178,7 +179,7 @@ impl InMemoryStore {
 }
 
 impl ContextCommitter for InMemoryStore {
-    fn commit(&self, _target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit(&self, _target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
         let mut rows = self.rows.lock().expect("the store lock is not poisoned");
         self.interfere_before_commit(&mut rows);
         let outcomes = writes.iter().map(|write| rows.apply(write, accepted_at.get())).collect();
@@ -187,12 +188,12 @@ impl ContextCommitter for InMemoryStore {
         Box::pin(async move { Ok(outcomes) })
     }
 
-    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
-        self.commit(&ContextTarget::Live, accepted_at, writes)
+    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
+        self.commit(&ContextTarget::Live, accepted_at, writes, fence)
     }
 
     fn commit_replayed(&self, target: &ContextTarget, replay: CommitReplay, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
-        self.commit(target, SystemInstant::new(replay.record.recorded_at()), writes)
+        self.commit(target, SystemInstant::new(replay.record.recorded_at()), writes, RegistrationFence::Unfenced)
     }
 }
 
@@ -286,6 +287,7 @@ mod tests {
         entity_record::EntityRecord,
         entity_version::EntityVersion,
         precondition::Precondition,
+        registration_fence::RegistrationFence,
         write_outcome::WriteOutcome,
     };
     use andromeda_context_space::context_target::ContextTarget;
@@ -349,7 +351,10 @@ mod tests {
 
     /// Commit `write` at the shared instant and answer its one outcome.
     async fn commit(store: &InMemoryStore, write: AtomicWrite) -> WriteOutcome {
-        let mut outcomes = store.commit(&ContextTarget::Live, accepted_at(), vec![write]).await.expect("the commit runs");
+        let mut outcomes = store
+            .commit(&ContextTarget::Live, accepted_at(), vec![write], RegistrationFence::Unfenced)
+            .await
+            .expect("the commit runs");
         outcomes.pop().expect("one outcome per write")
     }
 

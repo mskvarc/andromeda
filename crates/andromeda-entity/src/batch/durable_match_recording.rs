@@ -33,7 +33,12 @@ use crate::{
     side_effect::SideEffectPlacement,
     write_kind::{BatchCreate, BatchMerge, BatchUpdate, BatchUpsert},
 };
-use andromeda_context_commit::{atomic_write::AtomicWrite, history_record::HistoryRecord, subscription_match::SubscriptionMatch};
+use andromeda_context_commit::{
+    atomic_write::AtomicWrite,
+    history_record::HistoryRecord,
+    registration_fence::RegistrationFence,
+    subscription_match::SubscriptionMatch,
+};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::operation::selection::OverwritePolicy;
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::Entity, notification::NotificationTrigger};
@@ -77,7 +82,7 @@ async fn batch_create_records_an_entity_created_match_inline() {
     let (service, recorded) = recording_service().await;
     let admitted = admitted_batch(&service, BatchCreate, vec![building_entity("office")], &ContextSpec::core_only()).await;
     service
-        .batch_create(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_create(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch create lands");
 
@@ -95,7 +100,7 @@ async fn batch_create_records_the_match_and_defers_no_event_when_enqueued() {
     let (service, recorded) = recording_service().await;
     let admitted = admitted_batch(&service, BatchCreate, vec![building_entity("office")], &ContextSpec::core_only()).await;
     service
-        .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
+        .batch_create(SideEffectPlacement::DeferredOnLive, admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch create lands");
 
@@ -122,7 +127,7 @@ async fn a_respond_async_commit_under_durable_delivery_writes_no_job() {
     let (service, recorded) = recording_service().await;
     let admitted = admitted_batch(&service, BatchCreate, vec![building_entity("office")], &ContextSpec::core_only()).await;
     service
-        .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
+        .batch_create(SideEffectPlacement::DeferredOnLive, admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch create lands");
 
@@ -135,7 +140,7 @@ async fn a_live_delivery_batch_create_defers_its_changes_with_the_resulting_enti
     let (service, recorded) = live_recording_service();
     let admitted = admitted_batch(&service, BatchCreate, vec![building_entity("office")], &ContextSpec::core_only()).await;
     service
-        .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
+        .batch_create(SideEffectPlacement::DeferredOnLive, admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch create lands");
 
@@ -159,7 +164,12 @@ async fn batch_update_records_an_attribute_updated_match() {
     let (service, recorded) = recording_service().await;
     let admitted = admitted_batch(&service, BatchUpdate, vec![building_entity("retail")], &ContextSpec::core_only()).await;
     service
-        .batch_update(SideEffectPlacement::Inline(&live_target()), admitted, OverwritePolicy::Overwrite)
+        .batch_update(
+            SideEffectPlacement::Inline(&live_target()),
+            admitted,
+            OverwritePolicy::Overwrite,
+            RegistrationFence::Unfenced,
+        )
         .await
         .expect("the batch update lands");
 
@@ -174,7 +184,7 @@ async fn batch_merge_records_an_attribute_updated_match() {
     let (service, recorded) = recording_service().await;
     let admitted = admitted_batch(&service, BatchMerge, vec![building_entity("retail")], &ContextSpec::core_only()).await;
     service
-        .batch_merge(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_merge(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch merge lands");
 
@@ -193,7 +203,7 @@ async fn batch_upsert_replace_of_an_existing_entity_records_an_attribute_updated
     )
     .await;
     service
-        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch upsert lands");
 
@@ -212,7 +222,7 @@ async fn batch_upsert_update_of_an_existing_entity_records_an_attribute_updated_
     )
     .await;
     service
-        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch upsert lands");
 
@@ -234,7 +244,7 @@ async fn batch_upsert_update_replaces_the_whole_instance_dropping_a_subattribute
     )
     .await;
     service
-        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_upsert(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch upsert lands");
 

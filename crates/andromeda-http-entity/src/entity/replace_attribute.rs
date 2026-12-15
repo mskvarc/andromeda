@@ -90,6 +90,7 @@ pub(crate) async fn replace_attr(
     let admitted = admit_written_attribute::<ReplaceAttribute>(service.write_admission(), &attr_id, &fragment, &context)
         .await
         .with_entity_instance(&uri)?;
+    let fence = plan.fence();
     let forwarded = plan
         .execute(
             &state.forwarding,
@@ -104,7 +105,7 @@ pub(crate) async fn replace_attr(
         .await?;
 
     if forwarded.is_empty() {
-        service.replace_attr(&target, entity, admitted).await.with_entity_instance(&uri)?;
+        service.replace_attr(&target, entity, admitted, fence).await.with_entity_instance(&uri)?;
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
@@ -112,7 +113,7 @@ pub(crate) async fn replace_attr(
     // at the source, never here; an inclusive one is replaced in both places.
     let name = admitted.expanded_name().clone(); // clone: the answer names the attribute the local replacement consumes
     let local = if collect_proxied_attrs(&forwarded).is_empty() {
-        local_entity_outcome(service.replace_attr(&target, entity, admitted).await, &forwarded)
+        local_entity_outcome(service.replace_attr(&target, entity, admitted, fence).await, &forwarded)
     } else {
         LocalOutcome::NothingRemained
     };

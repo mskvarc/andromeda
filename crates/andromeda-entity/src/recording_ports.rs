@@ -21,6 +21,7 @@ use andromeda_context_commit::{
     entity_mutation::EntityMutation,
     entity_version::EntityVersion,
     error::CommitError,
+    registration_fence::RegistrationFence,
     store_instant::StoreInstant,
     write_outcome::WriteOutcome,
 };
@@ -49,13 +50,15 @@ use std::{
 };
 
 /// What a [`RecordingCommitter`] saw: every write it was handed, the instant
-/// each commit was accepted at, and how many commits arrived as respond-async
-/// ones.
+/// each commit was accepted at and the fence it stood on, and how many commits
+/// arrived as respond-async ones.
 pub(crate) struct RecordedCommits {
     /// Every write, in the order the commits handed them over.
     pub(crate) writes: Arc<Mutex<Vec<AtomicWrite>>>,
     /// The instant each commit was handed, in commit order.
     pub(crate) accepted: Arc<Mutex<Vec<SystemInstant>>>,
+    /// The fence each commit stood on, in commit order.
+    pub(crate) fences: Arc<Mutex<Vec<RegistrationFence>>>,
     /// How many commits arrived through [`ContextCommitter::commit_enqueued`].
     pub(crate) enqueued: Arc<AtomicUsize>,
 }
@@ -66,6 +69,8 @@ pub(crate) struct RecordingCommitter {
     recorded: Arc<Mutex<Vec<AtomicWrite>>>,
     /// The instant each commit was handed.
     accepted: Arc<Mutex<Vec<SystemInstant>>>,
+    /// The fence each commit stood on.
+    fences: Arc<Mutex<Vec<RegistrationFence>>>,
     /// How many commits arrived as respond-async ones.
     enqueued: Arc<AtomicUsize>,
 }
@@ -74,16 +79,19 @@ impl RecordingCommitter {
     pub(crate) fn new() -> (RecordingCommitter, RecordedCommits) {
         let recorded: Arc<Mutex<Vec<AtomicWrite>>> = Arc::new(Mutex::new(Vec::new()));
         let accepted: Arc<Mutex<Vec<SystemInstant>>> = Arc::new(Mutex::new(Vec::new()));
+        let fences: Arc<Mutex<Vec<RegistrationFence>>> = Arc::new(Mutex::new(Vec::new()));
         let enqueued = Arc::new(AtomicUsize::new(0));
         (
             RecordingCommitter {
                 recorded: Arc::clone(&recorded),
                 accepted: Arc::clone(&accepted),
+                fences: Arc::clone(&fences),
                 enqueued: Arc::clone(&enqueued),
             },
             RecordedCommits {
                 writes: recorded,
                 accepted,
+                fences,
                 enqueued,
             },
         )
@@ -91,8 +99,9 @@ impl RecordingCommitter {
 }
 
 impl ContextCommitter for RecordingCommitter {
-    fn commit(&self, _target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit(&self, _target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         self.accepted.lock().expect("recording mutex is not poisoned").push(accepted_at);
+        self.fences.lock().expect("recording mutex is not poisoned").push(fence);
         // The outcome mirrors each write's mutation so a batch of inserts settles
         // as created, a deletion as deleted and everything else as updated,
         // which is what the batch coordinator reads back to build its
@@ -118,9 +127,9 @@ impl ContextCommitter for RecordingCommitter {
         Box::pin(async move { Ok(outcomes) })
     }
 
-    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         self.enqueued.fetch_add(1, Ordering::Relaxed);
-        self.commit(&ContextTarget::Live, accepted_at, writes)
+        self.commit(&ContextTarget::Live, accepted_at, writes, fence)
     }
 
     fn commit_replayed(&self, _target: &ContextTarget, _replay: CommitReplay, _writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
@@ -337,7 +346,7 @@ pub(crate) enum Script {
 pub(crate) struct ScriptedCommitter(pub(crate) Script);
 
 impl ContextCommitter for ScriptedCommitter {
-    fn commit(&self, _target: &ContextTarget, _accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit(&self, _target: &ContextTarget, _accepted_at: SystemInstant, writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
         match self.0 {
             Script::Answer(outcome) => Box::pin(async move { Ok(writes.iter().map(|_| outcome()).collect()) }),
             Script::Hang => Box::pin(pending()),
@@ -345,12 +354,12 @@ impl ContextCommitter for ScriptedCommitter {
         }
     }
 
-    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
-        self.commit(&ContextTarget::Live, accepted_at, writes)
+    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
+        self.commit(&ContextTarget::Live, accepted_at, writes, fence)
     }
 
     fn commit_replayed(&self, target: &ContextTarget, replay: CommitReplay, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
-        self.commit(target, SystemInstant::new(replay.record.recorded_at()), writes)
+        self.commit(target, SystemInstant::new(replay.record.recorded_at()), writes, RegistrationFence::Unfenced)
     }
 }
 

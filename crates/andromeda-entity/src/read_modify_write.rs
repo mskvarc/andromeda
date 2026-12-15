@@ -25,6 +25,7 @@ use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     attempt_instant::AttemptInstant,
     precondition::{AfterAttempt, Precondition, after_attempt},
+    registration_fence::RegistrationFence,
     store_instant::StoreInstant,
     write_outcome::{WriteOutcome, single},
 };
@@ -85,11 +86,20 @@ impl EntityService {
     /// write backoff, which separates writers that collided rather than
     /// restarting them together.
     ///
+    /// Every attempt commits only while the registrations stand as `fence`
+    /// says the write's forwarding chose them (clause 4.3.6.3).
+    ///
     /// # Errors
     ///
     /// Propagates whatever `build` or the coordinator returns, and reports
     /// [`EntityError::Contention`] once the attempt budget is spent.
-    pub(crate) async fn commit_read_modify_write<B>(&self, target: &ContextTarget, id: &Identifier, mut build: B) -> Result<Option<WriteOutcome>, EntityError>
+    pub(crate) async fn commit_read_modify_write<B>(
+        &self,
+        target: &ContextTarget,
+        id: &Identifier,
+        fence: RegistrationFence,
+        mut build: B,
+    ) -> Result<Option<WriteOutcome>, EntityError>
     where
         B: FnMut(&EntitySnapshot, SystemInstant) -> Result<Option<AtomicWrite>, EntityError>,
     {
@@ -108,7 +118,7 @@ impl EntityService {
                 };
                 write.precondition = Precondition::UnchangedSince(snapshot.version);
 
-                let committed = self.writes.commit(target, now, vec![write]).await.map_err(EntityError::from)?;
+                let committed = self.writes.commit(target, now, vec![write], fence).await.map_err(EntityError::from)?;
                 let outcome = single(committed).map_err(EntityError::from)?;
                 match after_attempt(&outcome) {
                     AfterAttempt::Settled => Ok(Some(outcome)),
@@ -144,7 +154,10 @@ impl EntityService {
     /// `build` returns no write when the computation changed nothing (clause
     /// 5.4: an empty Fragment is a JSON Merge Patch that returns its target
     /// unchanged), and then nothing is stored: the entity's `modifiedAt` stays
-    /// as it was. The value `build` produced is still handed back.
+    /// as it was. The value `build` produced is still handed back. Every
+    /// attempt commits under `fence`, as
+    /// [`commit_read_modify_write`](EntityService::commit_read_modify_write)
+    /// commits.
     ///
     /// # Errors
     ///
@@ -154,6 +167,7 @@ impl EntityService {
         &self,
         target: &ContextTarget,
         entity: WriteTarget<'_>,
+        fence: RegistrationFence,
         mut build: B,
     ) -> Result<ComputedLanding<T>, EntityError>
     where
@@ -162,7 +176,7 @@ impl EntityService {
         let id = entity.id;
         let mut produced: Option<(T, ComputedWrite)> = None;
         let landed = self
-            .commit_read_modify_write(target, id, |read, now| {
+            .commit_read_modify_write(target, id, fence, |read, now| {
                 // Clauses 5.6.2.4 to 5.6.19.4: an entity outside the request's
                 // type selector is not the target, whatever the attempt read.
                 entity.admits(&read.state)?;

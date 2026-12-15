@@ -9,7 +9,7 @@ use crate::{
     write_target::WriteTarget,
     written_members::{member_attribute_names, written_member_names},
 };
-use andromeda_context_commit::history_record::mutation_history;
+use andromeda_context_commit::{history_record::mutation_history, registration_fence::RegistrationFence};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, operation::selection::OverwritePolicy};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -33,6 +33,11 @@ impl EntityService {
     /// transaction, so the write states the `modifiedAt` it assumed and is
     /// recomputed against a fresh read if a concurrent writer got in first.
     ///
+    /// The write commits only while the registrations stand as `fence` says
+    /// its forwarding chose them; when one changed since, nothing lands and
+    /// the write is answered as [`EntityError::TransactionContended`] (clause
+    /// 4.3.6.3).
+    ///
     /// # Errors
     ///
     /// Reports [`EntityError::Validation`] when an attribute instance cannot be
@@ -47,6 +52,7 @@ impl EntityService {
         entity: WriteTarget<'_>,
         admitted: AdmittedEntity<AppendAttributes>,
         overwrite: OverwritePolicy,
+        fence: RegistrationFence,
     ) -> Result<(Vec<AttributeName>, Vec<AttributeName>), EntityError> {
         let id = entity.id;
         let fragment = admitted.into_document();
@@ -60,7 +66,7 @@ impl EntityService {
             value: (not_appended, events),
             committed_at,
         } = self
-            .commit_computed_write(target, entity, |read, now| {
+            .commit_computed_write(target, entity, fence, |read, now| {
                 let previous = &read.state;
                 let mut appended = EntityState::clone(previous);
                 let not_appended = member_attribute_names(appended.append_attributes(&fragment, overwrite)?)?;

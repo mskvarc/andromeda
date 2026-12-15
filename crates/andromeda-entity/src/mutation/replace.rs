@@ -9,7 +9,7 @@ use crate::{
     write_kind::ReplaceEntity,
     write_target::WriteTarget,
 };
-use andromeda_context_commit::history_record::mutation_history;
+use andromeda_context_commit::{history_record::mutation_history, registration_fence::RegistrationFence};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::{
     document::{EntityDocument, EntityDocumentParts},
@@ -28,6 +28,11 @@ impl EntityService {
     /// states the `modifiedAt` its diff assumed; a writer that got in first
     /// makes the store refuse it, and the entity is read again.
     ///
+    /// The write commits only while the registrations stand as `fence` says
+    /// its forwarding chose them; when one changed since, nothing lands and
+    /// the write is answered as [`EntityError::TransactionContended`] (clause
+    /// 4.3.6.3).
+    ///
     /// # Errors
     ///
     /// Reports [`EntityError::NotFound`] when no entity carries the identifier
@@ -37,7 +42,13 @@ impl EntityService {
     /// [`EntityError::Contention`] when concurrent writers superseded the
     /// computed write on every attempt, and [`EntityError::Persistence`] when
     /// the store could not apply it.
-    pub async fn replace_entity(&self, target: &ContextTarget, entity: WriteTarget<'_>, admitted: AdmittedEntity<ReplaceEntity>) -> Result<(), EntityError> {
+    pub async fn replace_entity(
+        &self,
+        target: &ContextTarget,
+        entity: WriteTarget<'_>,
+        admitted: AdmittedEntity<ReplaceEntity>,
+        fence: RegistrationFence,
+    ) -> Result<(), EntityError> {
         let id = entity.id;
         let timer = entity::start(EntityOperation::Replace);
         let result: Result<(), EntityError> = async {
@@ -47,7 +58,7 @@ impl EntityService {
             let mut replacement = Arc::new(EntityState::try_from(identified_as(admitted.into_document(), id)?)?);
 
             let ComputedLanding { value: events, committed_at } = self
-                .commit_computed_write(target, entity, |read, now| {
+                .commit_computed_write(target, entity, fence, |read, now| {
                     let previous = &read.state;
                     // Clause 4.8: an attribute the replacement keeps (same datasetId)
                     // keeps its createdAt, matching the Entity-level createdAt column

@@ -27,3 +27,6 @@ mod durable_match_recording;
 /// History-recording tests for the attribute-level writes.
 #[cfg(test)]
 mod history_recording;
+/// Tests that an attribute-level write changing nothing stores no write.
+#[cfg(test)]
+mod unchanged_writes;

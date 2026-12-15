@@ -69,7 +69,7 @@ pub(crate) async fn delete_attr(
     let query_string = if query_parts.is_empty() { None } else { Some(query_parts.join("&")) };
     let forwarded = state
         .forwarding
-        .forward_provision(
+        .forward_removal(
             &target,
             ForwardProvisionRequest {
                 resource: ProvisionResource::TemporalEntities,

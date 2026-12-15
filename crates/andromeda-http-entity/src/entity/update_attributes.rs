@@ -88,13 +88,13 @@ pub(crate) async fn update_attrs(
     let admitted = admit_written_entity::<UpdateAttributes>(service.write_admission(), &fragment, &context, WrittenFamilies::Final)
         .await
         .with_entity_instance(&uri)?;
-    let sent_to_registrations = plan.reads_payload();
+    let fence = plan.fence();
     let forwarded = plan
         .execute(&state.forwarding, &request, Some(ForwardedContent::Entity(admitted.document())), &uri)
         .await?;
 
     if forwarded.is_empty() {
-        let (requested, not_updated) = service.update_attrs(&target, entity, admitted).await.with_entity_instance(&uri)?;
+        let (requested, not_updated) = service.update_attrs(&target, entity, admitted, fence).await.with_entity_instance(&uri)?;
         let local = LocalAttributeWrite {
             outcome: &LocalOutcome::Processed(Ok(())),
             requested: &requested,
@@ -104,18 +104,13 @@ pub(crate) async fn update_attrs(
     }
 
     // Clause 5.6.2.4: the attributes proxied registrations cover leave the
-    // fragment; whatever remains is updated here. A fragment no registration
-    // read was taken over by none of them.
-    let remainder = if sent_to_registrations {
-        admitted.local_remainder(&collect_proxied_attrs(&forwarded))
-    } else {
-        Some(admitted)
-    };
+    // fragment; whatever remains is updated here.
+    let remainder = admitted.local_remainder(&collect_proxied_attrs(&forwarded));
     let (local, requested, not_updated) = match remainder {
         None => (LocalOutcome::NothingRemained, Vec::new(), Vec::new()),
         Some(remainder) => {
             let attempted = remainder.document().attributes().keys().cloned().collect::<Vec<AttributeName>>(); // clone: a failed update is answered with the attributes it consumed
-            match service.update_attrs(&target, entity, remainder).await {
+            match service.update_attrs(&target, entity, remainder, fence).await {
                 Ok((requested, not_updated)) => (LocalOutcome::Processed(Ok(())), requested, not_updated),
                 Err(error) => (local_entity_outcome(Err::<(), _>(error), &forwarded), attempted, Vec::new()),
             }

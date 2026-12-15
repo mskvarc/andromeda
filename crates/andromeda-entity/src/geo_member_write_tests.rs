@@ -18,7 +18,7 @@ use crate::{
     write_kind::{CreateEntity, MergeEntity, PartialUpdateAttribute},
     write_target::WriteTarget,
 };
-use andromeda_context_commit::committer::ContextCommitter;
+use andromeda_context_commit::{committer::ContextCommitter, registration_fence::RegistrationFence};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -151,7 +151,10 @@ async fn simplified_merge_into_located_vehicle(fragment: &Value, located: bool) 
         vehicle["location"] = json!({"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.4, 52.5]}});
     }
     let created = admitted_written::<CreateEntity>(&service, vehicle, &ContextSpec::core_only()).await;
-    service.create(&ContextTarget::Live, &vehicle_id(), created).await.expect("the create lands");
+    service
+        .create(&ContextTarget::Live, &vehicle_id(), created, RegistrationFence::Unfenced)
+        .await
+        .expect("the create lands");
     let patch: EntityPatch<MergeMember> = sonic_rs::from_value(fragment).expect("a merge fragment");
     let context = admitted_context(&service, &ContextSpec::core_only()).await;
     let admitted = service
@@ -260,7 +263,10 @@ async fn written_onto_vehicle(write: FragmentWrite, context: &ContextSpec, key: 
     let point = json!({"type": "GeoProperty", "value": {"type": "Point", "coordinates": [13.4, 52.5]}});
     let vehicle = json!({"id": VEHICLE_ID, "type": "Vehicle", "location": point, "footprint": point, "note": {"type": "Property", "value": "kept"}});
     let created = admitted_written::<CreateEntity>(&service, vehicle, &ContextSpec::core_only()).await;
-    service.create(&ContextTarget::Live, &vehicle_id(), created).await.expect("the create lands");
+    service
+        .create(&ContextTarget::Live, &vehicle_id(), created, RegistrationFence::Unfenced)
+        .await
+        .expect("the create lands");
     let context = admitted_context(&service, context).await;
     let id = vehicle_id();
     let target = WriteTarget::new(&id, None);
@@ -276,7 +282,9 @@ async fn written_onto_vehicle(write: FragmentWrite, context: &ContextSpec, key: 
                 .write_admission()
                 .admit_attribute_write::<PartialUpdateAttribute>(&attribute, &member, &context)
                 .await?;
-            service.partial_update_attr(&ContextTarget::Live, target, admitted).await?;
+            service
+                .partial_update_attr(&ContextTarget::Live, target, admitted, RegistrationFence::Unfenced)
+                .await?;
         }
         FragmentWrite::Merge => {
             let text = format!(r#"{{"{key}": {fragment}}}"#);

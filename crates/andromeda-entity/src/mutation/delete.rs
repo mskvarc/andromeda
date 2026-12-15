@@ -40,6 +40,7 @@ use andromeda_context_commit::{
     entity_mutation::EntityMutation,
     history_record::{deletion_history, deletion_tombstones},
     precondition::{AfterAttempt, Precondition, after_attempt},
+    registration_fence::RegistrationFence,
     write_outcome::single,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -155,7 +156,7 @@ impl EntityService {
             .precondition(Precondition::UnchangedSince(version))
             .build();
         let now = instant.next();
-        let outcome = single(self.writes.commit(target, now, vec![write]).await?)?;
+        let outcome = single(self.writes.commit(target, now, vec![write], RegistrationFence::Unfenced).await?)?;
         let next = after_attempt(&outcome);
         let Some(committed_at) = outcome.changed_at() else {
             return Ok(next);
@@ -229,7 +230,7 @@ impl EntityService {
             .build();
 
         let now = instant.next();
-        let outcome = single(self.writes.commit(target, now, vec![write]).await?)?;
+        let outcome = single(self.writes.commit(target, now, vec![write], RegistrationFence::Unfenced).await?)?;
         let next = after_attempt(&outcome);
         let Some(committed_at) = outcome.changed_at() else {
             return Ok(next);

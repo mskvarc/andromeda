@@ -14,6 +14,7 @@
 
 use crate::{
     EntityService,
+    batch::chunk_terms::ChunkTerms,
     entity_invariant::EntityInvariant,
     entity_snapshot::EntitySnapshot,
     error::EntityError,
@@ -280,14 +281,17 @@ impl EntityService {
     /// crash-consistent rather than merely faster. The durable subscription
     /// matches commit with the entity row either way, never deferred to the
     /// worker. `accepted_at` is the instant the chunk's writes settled their
-    /// system times at, which the commit records their history at.
+    /// system times at, which the commit records their history at. The commit
+    /// stands on the registrations `terms` names: when one changed after the
+    /// batch's forwarding chose them, nothing of the chunk lands (clause
+    /// 4.3.6.3).
     pub(super) async fn commit_chunk(
         &self,
-        placement: SideEffectPlacement<'_>,
+        terms: ChunkTerms<'_>,
         accepted_at: SystemInstant,
         entries: Vec<GuardedWrite>,
     ) -> Result<ChunkOutcome, EntityError> {
-        let target = placement.target();
+        let target = terms.target();
         if entries.is_empty() {
             return Ok(ChunkOutcome::default());
         }
@@ -307,7 +311,7 @@ impl EntityService {
                 .subscription_matches(matches)
                 .precondition(precondition);
 
-            let (write, inline_events) = match placement {
+            let (write, inline_events) = match terms.placement {
                 SideEffectPlacement::Inline(_) => (builder.build(), events),
                 SideEffectPlacement::DeferredOnLive => {
                     let job = BatchSideEffectJob {
@@ -321,9 +325,9 @@ impl EntityService {
             settled.push((id, creates, inline_events));
         }
 
-        let outcomes = match placement {
-            SideEffectPlacement::Inline(target) => self.writes.commit(target, accepted_at, writes).await?,
-            SideEffectPlacement::DeferredOnLive => self.writes.commit_enqueued(accepted_at, writes).await?,
+        let outcomes = match terms.placement {
+            SideEffectPlacement::Inline(target) => self.writes.commit(target, accepted_at, writes, terms.fence).await?,
+            SideEffectPlacement::DeferredOnLive => self.writes.commit_enqueued(accepted_at, writes, terms.fence).await?,
         };
         if outcomes.len() != settled.len() {
             return Err(EntityInvariant::OutcomeCountMismatch {

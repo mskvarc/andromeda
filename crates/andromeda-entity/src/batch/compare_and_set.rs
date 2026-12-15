@@ -34,7 +34,7 @@ use crate::{
     side_effect::SideEffectPlacement,
     write_kind::{BatchUpdate, BatchUpsert},
 };
-use andromeda_context_commit::{entity_version::EntityVersion, precondition::Precondition, write_retry::WRITE_ATTEMPTS};
+use andromeda_context_commit::{entity_version::EntityVersion, precondition::Precondition, registration_fence::RegistrationFence, write_retry::WRITE_ATTEMPTS};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::operation::selection::OverwritePolicy;
@@ -124,7 +124,12 @@ async fn a_batch_update_superseded_by_another_writer_keeps_its_change() {
     .await;
     let result = contended
         .service
-        .batch_update(SideEffectPlacement::Inline(&LIVE), admitted, OverwritePolicy::Overwrite)
+        .batch_update(
+            SideEffectPlacement::Inline(&LIVE),
+            admitted,
+            OverwritePolicy::Overwrite,
+            RegistrationFence::Unfenced,
+        )
         .await
         .expect("the batch completes");
 
@@ -151,7 +156,12 @@ async fn a_no_overwrite_append_another_writer_got_to_first_is_reported_once_as_a
     .await;
     let result = contended
         .service
-        .batch_update(SideEffectPlacement::Inline(&LIVE), admitted, OverwritePolicy::Preserve)
+        .batch_update(
+            SideEffectPlacement::Inline(&LIVE),
+            admitted,
+            OverwritePolicy::Preserve,
+            RegistrationFence::Unfenced,
+        )
         .await
         .expect("the batch completes");
 
@@ -245,7 +255,7 @@ async fn an_upsert_replace_superseded_by_another_writer_ends_the_instance_it_add
     .await;
     let (result, _) = contended
         .service
-        .batch_upsert(SideEffectPlacement::Inline(&LIVE), admitted)
+        .batch_upsert(SideEffectPlacement::Inline(&LIVE), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch completes");
 

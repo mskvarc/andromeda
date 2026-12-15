@@ -1,11 +1,12 @@
-//! Two registration writes of one private tenant of the durable broker, each a claim on the `speed` of one Vehicle,
-//! the second sent while the first is still uncommitted.
+//! A registration write of one private tenant of the durable broker, a claim on the `speed` of one Vehicle or on every
+//! Vehicle, and a second write sent while the first is still uncommitted: another registration write, or an Entity
+//! write the claim covers.
 //!
 //! A session holds the tenant's context source change clock, which a registration write advances in the statement it
 //! commits with, after every other statement it runs. The first write is sent, and the second once a session of the
 //! tenant's database waits on a lock, which before the second is sent only the first write does. The hold ends once a
-//! second session waits too, so the second write arrives before the first commits, whatever order the broker then puts
-//! them in.
+//! second session waits too, a registration write on the claims the first holds or on the clock, an Entity write on
+//! the claims, so the second write arrives before the first commits, whatever order the broker then puts them in.
 
 use crate::{
     broker_role::BrokerRole,
@@ -75,6 +76,32 @@ impl ClaimedSpeed {
             vehicle_type: namespace.entity_type("Vehicle")?,
             endpoint: SuiteConfig::get().map_err(Clone::clone)?.unreachable_origin().as_str().to_owned(),
         })
+    }
+
+    /// The Vehicle whose `speed` is claimed.
+    #[must_use]
+    pub const fn vehicle(&self) -> &EntityId {
+        &self.vehicle
+    }
+
+    /// The type of the Vehicle whose `speed` is claimed.
+    #[must_use]
+    pub const fn vehicle_type(&self) -> &EntityTypeName {
+        &self.vehicle_type
+    }
+
+    /// The registration `id` in `mode` of every Vehicle of the namespace, by its type alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BuildError`] when the registration is not valid.
+    pub fn type_registration(&self, id: &RegistrationId, mode: RegistrationMode) -> Result<CSourceRegistration<Input>, BuildError<Problem>> {
+        let information = RegistrationInfo::builder().entities([EntityInfo::new(self.vehicle_type.clone())]).build()?;
+        CSourceRegistration::builder(self.endpoint.as_str())
+            .id(id.clone())
+            .information([information])
+            .mode(mode)
+            .build()
     }
 
     /// The registration `id` in `mode` of the Vehicle by its id and of its `speed`.
@@ -167,5 +194,22 @@ mod tests {
             information.property_names().iter().map(ToString::to_string).collect::<Vec<_>>(),
             elements_are![eq("speed")]
         )
+    }
+
+    #[gtest]
+    fn a_type_claim_names_every_vehicle_by_its_type_and_no_attribute() -> Result<()> {
+        let namespace = Namespace::fresh();
+        let speed = ClaimedSpeed {
+            vehicle: namespace.urn("Vehicle", "race")?,
+            vehicle_type: namespace.entity_type("Vehicle")?,
+            endpoint: "http://source.test/".to_owned(),
+        };
+        let registration = speed.type_registration(&namespace.registration_id(1)?, RegistrationMode::Redirect)?;
+        let information = registration.information().first().or_fail()?;
+        let entity = information.entities().first().or_fail()?;
+        expect_that!(registration.mode(), some(eq(RegistrationMode::Redirect)));
+        expect_that!(entity.id(), none());
+        expect_that!(information.property_names(), is_empty());
+        verify_that!(information.relationship_names(), is_empty())
     }
 }

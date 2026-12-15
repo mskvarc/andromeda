@@ -1,4 +1,4 @@
-//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationStore::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, and a read by identifier answers the fixed registration of that identifier as stored, expired or not; every other read answers nothing, a write cannot begin, as an unavailable store refuses it, and a deletion finds no registration.
+//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationStore::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, a read by identifier answers the fixed registration of that identifier as stored, expired or not, and the committed change revision is the first one; every other read answers nothing, a write cannot begin, as an unavailable store refuses it, and a deletion finds no registration.
 
 use crate::{FederationService, local_entity_type::LocalEntityTypeResolver, local_source::LocalSource};
 use andromeda_configuration::schema::federation::FederationConfig;
@@ -177,6 +177,13 @@ impl RegistrationStore for FixedRegistrationStore {
         'life0: 'async_trait,
     {
         Box::pin(async { Err(RegistrationError::StoreUnavailable) })
+    }
+
+    fn committed_revision<'life0, 'async_trait>(&'life0 self) -> BoxFuture<'async_trait, Result<CsourceChangeRevision, RegistrationError>>
+    where
+        'life0: 'async_trait,
+    {
+        Box::pin(async { Ok(CsourceChangeRevision::from(1)) })
     }
 
     fn get<'life0, 'life1, 'async_trait>(

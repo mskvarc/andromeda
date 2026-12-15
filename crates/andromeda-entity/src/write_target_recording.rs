@@ -15,6 +15,7 @@ use crate::{
     write_kind::{AppendAttributes, MergeEntity, PartialUpdateAttribute, ReplaceAttribute, ReplaceEntity, UpdateAttributes},
     write_target::WriteTarget,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_ngsi_ld_entity::operation::selection::{DatasetSelection, OverwritePolicy};
 use andromeda_ngsi_ld_model::{attribute::member_reading::MemberReading, entity::EntityPatch};
 use andromeda_ngsi_ld_query::{
@@ -91,22 +92,22 @@ macro_rules! selector_tests {
 selector_tests! {
     append_attributes => |service, entity| async {
         let admitted = admitted_written::<AppendAttributes>(service, json!({"name": {"type": "Property", "value": "lobby"}}), &core_context()).await;
-        service.append_attrs(&live_target(), entity, admitted, OverwritePolicy::Overwrite).await.map(|_appended| ())
+        service.append_attrs(&live_target(), entity, admitted, OverwritePolicy::Overwrite, RegistrationFence::Unfenced).await.map(|_appended| ())
     },
     update_attributes => |service, entity| async {
         let admitted = admitted_written::<UpdateAttributes>(service, json!({"category": {"type": "Property", "value": "retail"}}), &core_context()).await;
-        service.update_attrs(&live_target(), entity, admitted).await.map(|_updated| ())
+        service.update_attrs(&live_target(), entity, admitted, RegistrationFence::Unfenced).await.map(|_updated| ())
     },
     partial_attribute_update => |service, entity| async {
         let category = attribute_name("category");
         let admitted =
             admitted_attribute::<PartialUpdateAttribute>(service, &category, json!({"type": "Property", "value": "retail"}), &core_context()).await;
-        service.partial_update_attr(&live_target(), entity, admitted).await
+        service.partial_update_attr(&live_target(), entity, admitted, RegistrationFence::Unfenced).await
     },
     replace_attribute => |service, entity| async {
         let category = attribute_name("category");
         let admitted = admitted_attribute::<ReplaceAttribute>(service, &category, json!({"type": "Property", "value": "retail"}), &core_context()).await;
-        service.replace_attr(&live_target(), entity, admitted).await
+        service.replace_attr(&live_target(), entity, admitted, RegistrationFence::Unfenced).await
     },
     delete_attribute => |service, entity| async {
         service
@@ -120,7 +121,7 @@ selector_tests! {
             &core_context(),
         )
         .await;
-        service.replace_entity(&live_target(), entity, admitted).await
+        service.replace_entity(&live_target(), entity, admitted, RegistrationFence::Unfenced).await
     },
     merge_entity => |service, entity| async {
         let fragment = patch(&json!({"category": {"type": "Property", "value": "retail"}}));

@@ -75,6 +75,8 @@ mod forwarded_query_string;
 mod forwarded_subscription;
 /// Sending forwarded writes and classifying their answers.
 mod forwarded_write;
+/// The HTTP client forwarded requests are sent with.
+mod forwarding_client;
 /// The one context a forwarded request is expressed against.
 mod forwarding_context;
 /// Forwarded URL construction.
@@ -137,6 +139,9 @@ pub mod provision_plan;
 /// forwarded to.
 #[cfg(test)]
 mod provision_plan_dataset_tests;
+/// What a provision plan records the registrations stood at.
+#[cfg(test)]
+mod provision_plan_fence_tests;
 /// How the type selector of a write narrows the registrations it is forwarded to.
 #[cfg(test)]
 mod provision_plan_selector_tests;
@@ -223,6 +228,7 @@ use crate::{
     cooldown_policy::CooldownPolicy,
     error::FederationError,
     federation_invariant::FederationInvariant,
+    forwarding_client::ForwardingClient,
     local_entity_type::LocalEntityTypeResolver,
     local_source::LocalSource,
     result_budget::ResultLimits,
@@ -234,11 +240,7 @@ use andromeda_http_headers::{received_protocol::ReceivedProtocol, via::Via};
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::positive_milliseconds::PositiveMilliseconds;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use andromeda_outbound_http::{
-    address_policy::AddressPolicy,
-    client::{DEFAULT_POOL_IDLE_TIMEOUT, OutboundHttpPolicy},
-    endpoint_guard::PrivateIpGuard,
-};
+use andromeda_outbound_http::endpoint_guard::PrivateIpGuard;
 use andromeda_registration::{registration_census::RegistrationCensus, store::RegistrationStore};
 use std::{
     num::{NonZeroU32, NonZeroUsize},
@@ -310,28 +312,11 @@ impl FederationService {
         local: LocalSource,
         config: &FederationConfig,
     ) -> Result<FederationService, FederationError> {
-        let policy = OutboundHttpPolicy {
-            timeout: config.forwarding.request_timeout(),
-            pool_idle_timeout: DEFAULT_POOL_IDLE_TIMEOUT,
-            addresses: AddressPolicy::new(
-                config.forwarding.private_addresses,
-                config.forwarding.allowed_addresses.clone(), // clone: the configuration keeps its lists
-                config.forwarding.denied_addresses.clone(),  // clone: the configuration keeps its lists
-            ),
-        };
-        let http_client = policy
-            .client_builder()
-            .no_gzip()
-            .no_brotli()
-            .no_deflate()
-            .no_zstd()
-            .connect_timeout(config.forwarding.connect_timeout())
-            .build()
-            .map_err(|error| FederationError::from(FederationInvariant::HttpClient(error)))?;
+        let ForwardingClient { http_client, guard } = ForwardingClient::configured(&config.forwarding)?;
         let received_protocol = ReceivedProtocol::try_from("1.1").map_err(|error| FederationError::from(FederationInvariant::ForwardingProtocol(error)))?;
         Ok(FederationService {
             http_client,
-            guard: policy.guard(),
+            guard,
             csr_repo,
             census,
             local_entity_types,
@@ -437,6 +422,7 @@ mod tests;
 andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dependencies: [
         "andromeda-configuration",
+        "andromeda-context-commit",
         "andromeda-context-space",
         "andromeda-entity-map",
         "andromeda-fan-out",

@@ -28,6 +28,7 @@ use crate::{
     },
     written_payload_admission::admit_written_entity,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_entity::{admitted_write::AdmittedEntity, write_admission::EntityWriteAdmission, write_kind::CreateEntity};
 use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest};
 use andromeda_http_extraction::{
@@ -105,7 +106,10 @@ pub(crate) async fn create(
     let is_local = params.local.unwrap_or(false);
 
     if is_local {
-        let id = service.create(&target, &entity.id, admitted).await.with_entity_instance(&uri)?;
+        let id = service
+            .create(&target, &entity.id, admitted, RegistrationFence::Unfenced)
+            .await
+            .with_entity_instance(&uri)?;
         return Ok(located(&locator, StatusCode::CREATED.into_response(), &id));
     }
 
@@ -116,40 +120,39 @@ pub(crate) async fn create(
     }
     .map(|name| TypeSelection::single(name.clone())); // clone: the one-type selector owns the type it names
 
+    let request = ForwardProvisionRequest {
+        resource: ProvisionResource::Entities,
+        entity_id: &entity_id,
+        entity_type_selector: entity_type.as_ref(),
+        attribute_name: None,
+        dataset: None,
+        method: Method::POST,
+        context: &context,
+        operation: ForwardingOperation::CreateEntity,
+        path_suffix: None,
+        query_string: None,
+        triggering: TriggeringRequest {
+            via: incoming_via.as_ref(),
+            headers: Some(&headers),
+        },
+    };
+    let plan = state.forwarding.plan_provision(&target, &request).await.with_entity_instance(&uri)?;
+    let fence = plan.fence();
     let forwarded = state
         .forwarding
-        .forward_provision(
-            &target,
-            ForwardProvisionRequest {
-                resource: ProvisionResource::Entities,
-                entity_id: &entity_id,
-                entity_type_selector: entity_type.as_ref(),
-                attribute_name: None,
-                dataset: None,
-                method: Method::POST,
-                context: &context,
-                operation: ForwardingOperation::CreateEntity,
-                path_suffix: None,
-                query_string: None,
-                triggering: TriggeringRequest {
-                    via: incoming_via.as_ref(),
-                    headers: Some(&headers),
-                },
-            },
-            Some(ForwardedContent::Entity(admitted.document())),
-        )
+        .execute_provision(plan, &request, Some(ForwardedContent::Entity(admitted.document())))
         .await
         .with_entity_instance(&uri)?;
 
     if forwarded.is_empty() {
-        let id = service.create(&target, &entity_id, admitted).await.with_entity_instance(&uri)?;
+        let id = service.create(&target, &entity_id, admitted, fence).await.with_entity_instance(&uri)?;
         return Ok(located(&locator, StatusCode::CREATED.into_response(), &id));
     }
 
     // Clause 5.6.1.4: the attributes proxied registrations cover leave the
     // fragment; whatever remains creates the entity here.
     let local = match admitted.local_remainder(&collect_proxied_attrs(&forwarded)) {
-        Some(remainder) => LocalOutcome::processed(service.create(&target, &entity_id, remainder).await, classify_entity_error),
+        Some(remainder) => LocalOutcome::processed(service.create(&target, &entity_id, remainder, fence).await, classify_entity_error),
         None => LocalOutcome::NothingRemained,
     };
     distributed_create_response(&locator, &entity_id, &forwarded, &local, &uri)

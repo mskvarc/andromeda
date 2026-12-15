@@ -8,7 +8,10 @@ use crate::{
     read_modify_write::ComputedLanding,
     write_target::WriteTarget,
 };
-use andromeda_context_commit::history_record::{HistoryRecord, tombstone};
+use andromeda_context_commit::{
+    history_record::{HistoryRecord, tombstone},
+    registration_fence::RegistrationFence,
+};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::{
@@ -81,7 +84,7 @@ impl EntityService {
         };
 
         let ComputedLanding { value: events, committed_at } = self
-            .commit_computed_write(target, entity, |read, now| {
+            .commit_computed_write(target, entity, RegistrationFence::Unfenced, |read, now| {
                 let previous = &read.state;
                 let mut remaining = EntityState::clone(previous);
                 delete_member(&mut remaining, &attribute, selection)?;

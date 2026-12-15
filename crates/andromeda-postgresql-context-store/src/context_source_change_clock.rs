@@ -18,13 +18,14 @@
 //! stays free for every other request. The share orders nothing. The row lock
 //! still draws the revisions in commit order.
 
-use crate::store_fault::persistence_error;
+use crate::{error::ContextStoreError, store_fault::persistence_error};
 use andromeda_ngsi_ld_model::csource_change_revision::CsourceChangeRevision;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_pool::pool_share::SharedTransaction;
 use andromeda_postgresql_schema::context_source_change_clock::ContextSourceChangeClock;
-use andromeda_postgresql_seaquery::{committing_statement::CommittingStatement, literal::int_literal};
-use sea_query::{CommonTableExpression, Expr, ExprTrait, Iden, Query, QueryStatementBuilder, SimpleExpr, UpdateStatement, WithClause};
+use andromeda_postgresql_seaquery::{committing_statement::CommittingStatement, literal::int_literal, statement::Statement};
+use sea_query::{CommonTableExpression, Expr, ExprTrait, Iden, Query, QueryStatementBuilder, SelectStatement, SimpleExpr, UpdateStatement, WithClause};
+use sqlx::PgConnection;
 
 /// The common table expression one statement advances the clock in.
 #[derive(Iden, Clone, Copy)]
@@ -79,6 +80,26 @@ pub(crate) fn committed_revision() -> SimpleExpr {
         .from(ContextSourceChangeClock::Table)
         .to_owned();
     SimpleExpr::SubQuery(None, Box::new(latest.into_sub_query_statement()))
+}
+
+/// The latest revision a committed write drew, as a statement of its own.
+pub(crate) fn committed_revision_select() -> SelectStatement {
+    Query::select().expr(committed_revision()).to_owned()
+}
+
+/// The latest revision a committed write drew, read in the transaction open
+/// on `connection` without the row's lock.
+///
+/// At READ COMMITTED the read sees every write committed before it starts, so
+/// a transaction that holds the claim lock reads every registration change
+/// committed before the lock was granted.
+///
+/// # Errors
+///
+/// Returns the database failure of the read.
+pub async fn committed_revision_on(connection: &mut PgConnection) -> Result<CsourceChangeRevision, ContextStoreError> {
+    let (revision,): (i64,) = committed_revision_select().to_query_as().fetch_one(connection).await?;
+    Ok(CsourceChangeRevision::from(revision))
 }
 
 #[cfg(test)]

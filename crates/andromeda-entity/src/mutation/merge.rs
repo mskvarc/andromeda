@@ -38,6 +38,11 @@ impl EntityService {
     /// transaction, so the write states the `modifiedAt` it assumed and is
     /// recomputed against a fresh read if a concurrent writer got in first.
     ///
+    /// The write commits only while the registrations stand as `options.fence` says
+    /// its forwarding chose them; when one changed since, nothing lands and
+    /// the write is answered as [`EntityError::TransactionContended`] (clause
+    /// 4.3.6.3).
+    ///
     /// # Errors
     ///
     /// Reports [`EntityError::Validation`] when a rewritten patch cannot be
@@ -89,7 +94,7 @@ impl EntityService {
             };
 
             let ComputedLanding { value: events, committed_at } = self
-                .commit_computed_write(target, write_target, |read, now| {
+                .commit_computed_write(target, write_target, options.fence, |read, now| {
                     let previous = &read.state;
                     let mut merged = EntityState::clone(previous);
                     merged.merge(&fragment, options.observed_at)?;

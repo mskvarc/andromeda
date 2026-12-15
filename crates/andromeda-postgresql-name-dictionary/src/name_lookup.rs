@@ -93,6 +93,20 @@ pub trait NameLookup<N: InternedName>: Send + Sync + Debug {
     #[must_use = "name lookups must be awaited"]
     async fn lookup(&self, names: &[N]) -> Result<ResolvedNames<N>, NameLookupError>;
 
+    /// Resolve names that already exist in `connection`'s transaction,
+    /// without creating any, as [`NameLookup::lookup`] resolves them.
+    ///
+    /// The caller passes the connection its own open transaction holds, so a
+    /// read that needs keys while its transaction keeps a connection never
+    /// waits for a second connection of the pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NameLookupError::Statement`] when the read fails and one of the
+    /// `Stored*` variants when a stored row is unreadable.
+    #[must_use = "name lookups must be awaited"]
+    async fn lookup_on(&self, connection: &mut PgConnection, names: &[N]) -> Result<ResolvedNames<N>, NameLookupError>;
+
     /// Resolve every name in `connection`'s transaction, minting the new ones.
     ///
     /// The caller passes the connection its own transaction holds, so the rows

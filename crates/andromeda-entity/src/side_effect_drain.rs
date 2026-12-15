@@ -301,6 +301,7 @@ impl EntitySideEffectDrain {
                 | CommitError::StoreSaturated
                 | CommitError::StoreUnavailable
                 | CommitError::TransactionContended
+                | CommitError::RegistrationsChanged
                 | CommitError::Invariant(_)
                 | CommitError::UnexpectedOutcomeCount { .. }),
             ) => Err(failure.into()),
@@ -366,6 +367,7 @@ mod tests {
         job_lease::JobLease,
         lease_acknowledgement::LeaseAcknowledgement,
         lease_holder::LeaseHolder,
+        registration_fence::RegistrationFence,
         side_effect_job_id::SideEffectJobId,
         store_instant::StoreInstant,
         write_id::WriteId,
@@ -480,11 +482,11 @@ mod tests {
     }
 
     impl ContextCommitter for FixedCommitter {
-        fn commit(&self, _target: &ContextTarget, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+        fn commit(&self, _target: &ContextTarget, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
             Box::pin(async move { panic!("the side-effect drain must replay, never mint a fresh commit") })
         }
 
-        fn commit_enqueued(&self, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+        fn commit_enqueued(&self, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
             Box::pin(async move { panic!("the side-effect drain must replay, never enqueue") })
         }
 

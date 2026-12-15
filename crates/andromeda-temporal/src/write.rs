@@ -9,6 +9,7 @@ use crate::{
     temporal_validation_reason::TemporalValidationReason,
     written_evolution::WrittenEvolution,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, prefixed_names::path_attribute};
@@ -22,22 +23,30 @@ impl TemporalService {
     /// Create a temporal entity or append the supplied observations when it
     /// already exists, from the evolution the
     /// [`TemporalWriteAdmission`](crate::temporal_write_admission::TemporalWriteAdmission)
-    /// admitted.
+    /// admitted, committed only while the registrations stand as `fence` says
+    /// the write's forwarding chose them (clause 4.3.6.3).
     ///
     /// # Errors
     ///
     /// Returns [`TemporalError::Commit`] or [`TemporalError::Persistence`]
-    /// when the atomic write cannot be landed.
-    pub async fn create_or_update(&self, target: &ContextTarget, admitted: AdmittedEvolution) -> Result<CreateOrUpdateResult, TemporalError> {
+    /// when the atomic write cannot be landed, and
+    /// [`TemporalError::TransactionContended`] when a registration changed
+    /// since the forwarding chose.
+    pub async fn create_or_update(
+        &self,
+        target: &ContextTarget,
+        admitted: AdmittedEvolution,
+        fence: RegistrationFence,
+    ) -> Result<CreateOrUpdateResult, TemporalError> {
         let timer = temporal::start(TemporalOperation::CreateOrUpdate);
-        let result = self.record_evolution(target, admitted).await;
+        let result = self.record_evolution(target, admitted, fence).await;
         timer.finish_result(&result);
         result
     }
 
     /// Record the Temporal Evolution `history`, already read into the model,
     /// as a client's write of it would: created, or appended to the evolution
-    /// that exists.
+    /// that exists. The broker records it itself, choosing no registration.
     ///
     /// # Errors
     ///
@@ -53,7 +62,7 @@ impl TemporalService {
         let admitted =
             WrittenEvolution::of_history(history).and_then(|evolution| AdmittedEvolution::admitted(evolution, self.write_admission.payload_budget()));
         let result = match admitted {
-            Ok(admitted) => self.record_evolution(target, admitted).await,
+            Ok(admitted) => self.record_evolution(target, admitted, RegistrationFence::Unfenced).await,
             Err(error) => Err(error),
         };
         timer.finish_result(&result);
@@ -61,8 +70,13 @@ impl TemporalService {
     }
 
     /// Land an admitted evolution: every instance to history and the standing
-    /// ones to current state.
-    async fn record_evolution(&self, target: &ContextTarget, admitted: AdmittedEvolution) -> Result<CreateOrUpdateResult, TemporalError> {
+    /// ones to current state, under `fence`.
+    async fn record_evolution(
+        &self,
+        target: &ContextTarget,
+        admitted: AdmittedEvolution,
+        fence: RegistrationFence,
+    ) -> Result<CreateOrUpdateResult, TemporalError> {
         let (entity_id, evolution) = admitted.into_parts();
 
         // Clause 5.6.11.4: an existing Temporal Evolution gets the instances
@@ -72,7 +86,7 @@ impl TemporalService {
         // current state), and the answer differs only in what it reports.
         let scope = self.reader.read_scope(target, ScopeReach::Entity(&entity_id)).await?;
         let exists = self.reader.entity_exists(&scope, &entity_id).await?;
-        self.commit_evolution(target, &entity_id, &evolution).await?;
+        self.commit_evolution(target, &entity_id, &evolution, fence).await?;
         if exists {
             Ok(CreateOrUpdateResult::Updated)
         } else {
@@ -91,17 +105,21 @@ impl TemporalService {
     /// geometry is unusable (clause 4.7), [`TemporalError::PayloadBudget`]
     /// when it exceeds the budget an entity is admitted under,
     /// [`TemporalError::JsonLd`] when the payload cannot be expanded against
-    /// `context`, and [`TemporalError::Commit`] or
-    /// [`TemporalError::Persistence`] when the append cannot be landed.
+    /// `context`, [`TemporalError::Commit`] or
+    /// [`TemporalError::Persistence`] when the append cannot be landed, and
+    /// [`TemporalError::TransactionContended`] when a registration changed
+    /// since the write's forwarding chose them, as `fence` says (clause
+    /// 4.3.6.3).
     pub async fn add_attrs(
         &self,
         target: &ContextTarget,
         entity_id: &Identifier,
         payload: WrittenTemporalEntity,
         context: &ContextSpec,
+        fence: RegistrationFence,
     ) -> Result<(), TemporalError> {
         let timer = temporal::start(TemporalOperation::AddAttributes);
-        let result = self.add_attrs_inner(target, entity_id, payload, context).await;
+        let result = self.add_attrs_inner(target, entity_id, payload, context, fence).await;
         timer.finish_result(&result);
         result
     }
@@ -113,6 +131,7 @@ impl TemporalService {
         entity_id: &Identifier,
         payload: WrittenTemporalEntity,
         context: &ContextSpec,
+        fence: RegistrationFence,
     ) -> Result<(), TemporalError> {
         // Clause 5.6.12 addresses the Temporal Evolution by the request path, and
         // clause 4.5.6 makes it the Entity with the types its evolution records:
@@ -133,7 +152,7 @@ impl TemporalService {
         let evolution = WrittenEvolution::expand(&expansion, payload, budget.geometry_positions).await?;
         evolution.admit_budget(budget)?;
         let evolution = evolution.addressed_to(entity_id, recorded_types);
-        self.commit_evolution(target, entity_id, &evolution).await?;
+        self.commit_evolution(target, entity_id, &evolution, fence).await?;
         Ok(())
     }
 
@@ -293,6 +312,7 @@ mod tests {
         stub_broker::{StubBroker, live_target, service, uri},
         temporal_validation_reason::TemporalValidationReason,
     };
+    use andromeda_context_commit::registration_fence::RegistrationFence;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_entity::{refusal::EntityRefusal, scope_refusal::ScopeRefusal};
 
@@ -325,7 +345,13 @@ mod tests {
         let service = service(StubBroker::new([(uri("urn:ngsi-ld:Vehicle:1"), Vec::new())]));
         for (scope, expected) in refused_scopes() {
             let refused = service
-                .add_attrs(&live_target(), &entity_id, evolution_with_scope(&scope), &ContextSpec::core_only())
+                .add_attrs(
+                    &live_target(),
+                    &entity_id,
+                    evolution_with_scope(&scope),
+                    &ContextSpec::core_only(),
+                    RegistrationFence::Unfenced,
+                )
                 .await
                 .expect_err("the reified Scope carries a forbidden member");
             assert!(is_scope_refusal(&refused, &expected), "{scope}: {refused:?}");

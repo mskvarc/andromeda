@@ -1,21 +1,23 @@
 //! One registration write, begun before the conflict check it must pass and
 //! ended by the creation or the replacement it carries.
 //!
-//! The conflict check of a proxied registration reads the claims of the other
-//! proxied registrations inside the write, so what it reads is what the write
-//! commits against: [`RegistrationStore::begin_write`] keeps every other write
-//! that may claim from beginning until this one ends, and the check reads
-//! every claim the writes before it committed.
+//! The conflict check of a proxied registration reads the local Entities and
+//! the claims of the other proxied registrations inside the write, so what it
+//! reads is what the write commits against: [`RegistrationStore::begin_write`]
+//! keeps every other write that may claim, and the local part of every
+//! distributed Entity write, from going on until this one ends, and the check
+//! reads every claim and every Entity committed before it.
 //!
 //! [`RegistrationStore::begin_write`]: crate::store::RegistrationStore::begin_write
 
 use crate::{
     error::RegistrationError,
     resolved_update::ResolvedCsrUpdate,
-    store::{create_params::CreateCsrParams, mutation::RegistrationMutation, written_registration::WrittenRegistration},
+    store::{create_params::CreateCsrParams, entity_presence::EntityPresence, mutation::RegistrationMutation, written_registration::WrittenRegistration},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_ngsi_ld_query::entity::compiled::CompiledEntityQuery;
 use futures::future::BoxFuture;
 
 /// A registration write in progress.
@@ -24,6 +26,22 @@ use futures::future::BoxFuture;
 /// [`RegistrationWrite::update`], it writes nothing and lets the next write
 /// that may claim begin.
 pub trait RegistrationWrite: Send {
+    /// Whether an Entity of the tenant's live branch answers `question`, an
+    /// identifier query, as the write reads the Entities.
+    ///
+    /// A write that may make a proxied claim asks once no distributed Entity
+    /// write can commit until it ends, so the answer holds every Entity
+    /// committed before it and stays true until the write commits (clauses
+    /// 5.9.2.4 and 5.9.3.4).
+    fn local_presence<'life0, 'life1, 'async_trait>(
+        &'life0 mut self,
+        question: &'life1 CompiledEntityQuery,
+    ) -> BoxFuture<'async_trait, Result<EntityPresence, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
     /// Non-expired proxied registrations (mode `exclusive` or `redirect`)
     /// that may cover `entity_id` and declare one of `attributes`, or declare
     /// no attribute at all (clauses 4.3.6.3, 5.9.2.4, 5.9.3.4), as the write

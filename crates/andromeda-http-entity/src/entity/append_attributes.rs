@@ -95,13 +95,16 @@ pub(crate) async fn append_attrs(
         RequestOverwritePolicy::NoOverwrite => OverwritePolicy::Preserve,
         RequestOverwritePolicy::Overwrite => OverwritePolicy::Overwrite,
     };
-    let sent_to_registrations = plan.reads_payload();
+    let fence = plan.fence();
     let forwarded = plan
         .execute(&state.forwarding, &request, Some(ForwardedContent::Entity(admitted.document())), &uri)
         .await?;
 
     if forwarded.is_empty() {
-        let (all_attrs, not_appended) = service.append_attrs(&target, entity, admitted, overwrite).await.with_entity_instance(&uri)?;
+        let (all_attrs, not_appended) = service
+            .append_attrs(&target, entity, admitted, overwrite, fence)
+            .await
+            .with_entity_instance(&uri)?;
         let local = LocalAttributeWrite {
             outcome: &LocalOutcome::Processed(Ok(())),
             requested: &all_attrs,
@@ -111,18 +114,13 @@ pub(crate) async fn append_attrs(
     }
 
     // Clause 5.6.3.4: the attributes proxied registrations cover leave the
-    // fragment; whatever remains is appended here. A fragment no registration
-    // read was taken over by none of them.
-    let remainder = if sent_to_registrations {
-        admitted.local_remainder(&collect_proxied_attrs(&forwarded))
-    } else {
-        Some(admitted)
-    };
+    // fragment; whatever remains is appended here.
+    let remainder = admitted.local_remainder(&collect_proxied_attrs(&forwarded));
     let (local, requested, not_appended) = match remainder {
         None => (LocalOutcome::NothingRemained, Vec::new(), Vec::new()),
         Some(remainder) => {
             let attempted = remainder.document().attributes().keys().cloned().collect::<Vec<AttributeName>>(); // clone: a failed append is answered with the attributes it consumed
-            match service.append_attrs(&target, entity, remainder, overwrite).await {
+            match service.append_attrs(&target, entity, remainder, overwrite, fence).await {
                 Ok((requested, not_appended)) => (LocalOutcome::Processed(Ok(())), requested, not_appended),
                 Err(error) => (local_entity_outcome(Err::<(), _>(error), &forwarded), attempted, Vec::new()),
             }

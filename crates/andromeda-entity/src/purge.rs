@@ -11,6 +11,7 @@ use crate::{EntityService, entity_validation_reason::EntityValidationReason, err
 use andromeda_context_commit::{
     change_event::ChangeEvent,
     history_record::{HistoryRecord, removal_history},
+    registration_fence::RegistrationFence,
     write_outcome::WriteOutcome,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -72,7 +73,7 @@ impl EntityService {
         for entity_id in entity_ids {
             let mut purged: Option<Vec<ChangeEvent>> = None;
             let outcome = self
-                .commit_read_modify_write(target, entity_id, |read, now| {
+                .commit_read_modify_write(target, entity_id, RegistrationFence::Unfenced, |read, now| {
                     let previous = &read.state;
                     let Some((current, history)) = purged_state(previous, mode, &attributes) else {
                         return Ok(None);

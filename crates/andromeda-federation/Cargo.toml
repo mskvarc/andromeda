@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 andromeda-configuration.workspace = true
+andromeda-context-commit.workspace = true
 andromeda-context-space.workspace = true
 andromeda-entity-map.workspace = true
 andromeda-fan-out.workspace = true

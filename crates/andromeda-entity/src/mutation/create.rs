@@ -25,6 +25,7 @@ use andromeda_context_commit::{
     entity_record::EntityRecord,
     history_record::HistoryRecord,
     precondition::Precondition,
+    registration_fence::RegistrationFence,
     write_outcome::{WriteOutcome, single},
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -40,13 +41,24 @@ impl EntityService {
     /// Clause 5.6.1.4 opens with the clause 5.5.4 validation, which produced
     /// `admitted` before the operation forwarded anything.
     ///
+    /// The write commits only while the registrations stand as `fence` says
+    /// its forwarding chose them; when one changed since, nothing lands and
+    /// the write is answered as [`EntityError::TransactionContended`] (clause
+    /// 4.3.6.3).
+    ///
     /// # Errors
     ///
     /// Reports [`EntityError::Validation`] when the written document is no
     /// entity a creation can store (clause 5.6.1.4), [`EntityError::AlreadyExists`] when another entity already holds
     /// the identifier (clause 6.4.3.1), and [`EntityError::Persistence`] when
     /// the store could not commit the insert.
-    pub async fn create(&self, target: &ContextTarget, id: &Identifier, admitted: AdmittedEntity<CreateEntity>) -> Result<Identifier, EntityError> {
+    pub async fn create(
+        &self,
+        target: &ContextTarget,
+        id: &Identifier,
+        admitted: AdmittedEntity<CreateEntity>,
+        fence: RegistrationFence,
+    ) -> Result<Identifier, EntityError> {
         let timer = entity::start(EntityOperation::Create);
         let result: Result<Identifier, EntityError> = async {
             let mut created = Arc::new(EntityState::try_from(admitted.into_document())?);
@@ -61,7 +73,7 @@ impl EntityService {
                     // stamping it again copies nothing.
                     Arc::make_mut(&mut created).settle(None, now);
                     let (write, events) = self.creation_write(target, id, &created, now)?;
-                    let outcome = single(self.writes.commit(target, now, vec![write]).await.map_err(EntityError::from)?).map_err(EntityError::from)?;
+                    let outcome = single(self.writes.commit(target, now, vec![write], fence).await.map_err(EntityError::from)?).map_err(EntityError::from)?;
                     match outcome {
                         WriteOutcome::Predated(latest) => {
                             instant.refused(latest);

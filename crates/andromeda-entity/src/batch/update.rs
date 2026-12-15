@@ -15,19 +15,28 @@ use crate::{
     EntityService,
     batch::{
         BatchResult,
-        admitted_batch::{AdmittedBatchEntity, prepared_chunk},
+        admitted_batch::{AdmittedBatch, AdmittedBatchEntity, prepared_chunk},
         chunk::UpdatedStates,
         chunk_read_modify_write::{ChunkRewrite, PlannedWrite},
+        chunk_terms::ChunkTerms,
+        collect_chunks,
         prepare::PreparedEntity,
+        same_id_rounds::SameIdRounds,
     },
     entity_snapshot::EntitySnapshot,
     entity_validation_reason::EntityValidationReason,
     error::EntityError,
     side_effect::SideEffectPlacement,
+    write_kind::BatchUpdate,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_fan_out::bounded::fan_out_ordered;
 use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState, operation::selection::OverwritePolicy};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
+use andromeda_telemetry::entity::{self, EntityOperation};
+use chrono::Utc;
+use futures::StreamExt;
 
 /// Whether `fragment` names a member an append can add: an attribute, the
 /// scope or the expiry. Types alone are not Attributes, so a fragment naming
@@ -100,11 +109,61 @@ impl ChunkRewrite for UpdateRewrite<'_> {
 }
 
 impl EntityService {
-    /// Append the attributes of each fragment of `chunk` to its entity at `now`.
-    /// Fails only on a store failure that concerns the whole chunk.
-    pub(super) async fn batch_update_chunk(
+    /// Update attributes of the admitted entities in a single batch operation
+    /// (NGSI-LD 5.6.9).
+    ///
+    /// The batch writes the branch `placement` names and runs its side effects
+    /// where `placement` puts them, and commits only while the registrations
+    /// stand as `fence` says its forwarding chose them (clause 4.3.6.3).
+    ///
+    /// An identifier the array repeats is updated once per instance, in array
+    /// order, each instance against the state its predecessor left: clause
+    /// 5.5.11.3 has the broker send separate notifications for each individual
+    /// update, which only holds if each is a separate write. Every instance
+    /// still carries the one batch `modifiedAt` (clause 5.5.11.0).
+    ///
+    /// # Errors
+    ///
+    /// Reports the first chunk-level failure: [`EntityError::Persistence`]
+    /// when the store could not read or commit a
+    /// chunk. A failure that concerns one entity only is carried in
+    /// [`BatchResult::errors`] instead, because clause 5.6.9 reports batch
+    /// results per entity.
+    pub async fn batch_update(
         &self,
         placement: SideEffectPlacement<'_>,
+        admitted: AdmittedBatch<BatchUpdate>,
+        overwrite: OverwritePolicy,
+        fence: RegistrationFence,
+    ) -> Result<BatchResult, EntityError> {
+        let terms = ChunkTerms { placement, fence };
+        let timer = entity::start(EntityOperation::BatchUpdate);
+        let result: Result<BatchResult, EntityError> = async {
+            let now = SystemInstant::new(Utc::now());
+            let (_, entities) = admitted.into_parts();
+            let rounds = SameIdRounds::from_entries(entities, AdmittedBatchEntity::id);
+            let mut batch = BatchResult::empty();
+            for round in rounds.into_rounds() {
+                let chunk_results: Vec<Result<BatchResult, EntityError>> =
+                    fan_out_ordered(self.round_chunks(round), self.batch_execution.chunk_write_concurrency, |chunk| async move {
+                        self.batch_update_chunk(terms, chunk, overwrite, now).await
+                    })
+                    .collect()
+                    .await;
+                collect_chunks(&mut batch, chunk_results)?;
+            }
+            Ok(batch)
+        }
+        .await;
+        timer.finish_result(&result);
+        result
+    }
+
+    /// Append the attributes of each fragment of `chunk` to its entity at `now`.
+    /// Fails only on a store failure that concerns the whole chunk.
+    async fn batch_update_chunk(
+        &self,
+        terms: ChunkTerms<'_>,
         chunk: Vec<AdmittedBatchEntity>,
         overwrite: OverwritePolicy,
         now: SystemInstant,
@@ -123,10 +182,10 @@ impl EntityService {
         let mut errors = Vec::new();
         let rewrite = UpdateRewrite {
             service: self,
-            target: placement.target(),
+            target: terms.target(),
             overwrite,
         };
-        let outcome = self.commit_chunk_read_modify_write(placement, &rewrite, prepared, now).await?;
+        let outcome = self.commit_chunk_read_modify_write(terms, &rewrite, prepared, now).await?;
         errors.extend(outcome.errors);
         Ok(BatchResult {
             success: outcome.success,
@@ -147,6 +206,7 @@ mod tests {
         side_effect::SideEffectPlacement,
         write_kind::BatchUpdate,
     };
+    use andromeda_context_commit::registration_fence::RegistrationFence;
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_entity::{entity_state::EntityState, instance::Instance, operation::selection::OverwritePolicy};
@@ -191,7 +251,12 @@ mod tests {
         let admitted = admitted_batch(&contended.service, BatchUpdate, entities, &ContextSpec::core_only()).await;
         contended
             .service
-            .batch_update(SideEffectPlacement::Inline(&ContextTarget::Live), admitted, overwrite)
+            .batch_update(
+                SideEffectPlacement::Inline(&ContextTarget::Live),
+                admitted,
+                overwrite,
+                RegistrationFence::Unfenced,
+            )
             .await
             .expect("the batch completes")
     }

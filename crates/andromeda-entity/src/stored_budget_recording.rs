@@ -15,6 +15,7 @@ use crate::{
     write_target::WriteTarget,
 };
 use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
@@ -122,7 +123,7 @@ async fn a_batch_merge_refuses_only_the_entity_it_would_grow_past_the_value_limi
     .await;
 
     let result = service
-        .batch_merge(SideEffectPlacement::Inline(&live_target()), admitted)
+        .batch_merge(SideEffectPlacement::Inline(&live_target()), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch runs");
 

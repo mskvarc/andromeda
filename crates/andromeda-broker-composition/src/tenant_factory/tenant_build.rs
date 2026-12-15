@@ -195,6 +195,7 @@ fn committer(
         Arc::clone(&stores.attribute_names),
         Arc::clone(&stores.entity_type_names),
         Arc::clone(consequence_publisher),
+        storage.registration_census.clone(),
     ));
     indexed_commits(writes, &storage.spatial, &storage.tenant)
 }

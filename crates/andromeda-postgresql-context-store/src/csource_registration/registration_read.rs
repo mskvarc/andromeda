@@ -13,6 +13,7 @@
 //! may collide with are read in the write's own transaction.
 
 use crate::{
+    context_source_change_clock::committed_revision_select,
     csource_registration::{
         information_read::RegistrationInformationRows,
         mapper::row_to_csr,
@@ -25,10 +26,10 @@ use crate::{
     store_invariant::StoreInvariant,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use andromeda_postgresql_context_query::csr::{expiry_predicate::not_expired, registration_select::registration_select, statement as csr_sql};
-use andromeda_postgresql_name_dictionary::name_lookup::{NameLookup, NameLookupError};
+use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::{idle_checkout::read_idle, pool_share::PoolLane};
 use andromeda_postgresql_schema::csr::Csr;
 use andromeda_postgresql_seaquery::{
@@ -88,24 +89,17 @@ struct HeldRegistrations {
 
 impl HeldRegistrations {
     /// What `rows` hold.
-    fn of(rows: &[PgRow]) -> Result<HeldRegistrations, RegistrationError> {
-        let ids = identifiers(rows).map_err(|error| persistence_error::<RegistrationError>(error))?;
-        let information = RegistrationInformationRows::of(rows).map_err(|error| persistence_error::<RegistrationError>(error))?;
-        let keys = information
-            .held_keys()
-            .map_err(|error| persistence_error::<RegistrationError>(ContextStoreError::from(StoredRegistrationError::Information(error))))?;
+    fn of(rows: &[PgRow]) -> Result<HeldRegistrations, ContextStoreError> {
+        let ids = identifiers(rows)?;
+        let information = RegistrationInformationRows::of(rows)?;
+        let keys = information.held_keys().map_err(StoredRegistrationError::Information)?;
         Ok(HeldRegistrations { ids, information, keys })
     }
 
     /// The registrations `rows` hold under the `names` behind the keys.
-    fn assemble(&self, rows: &[PgRow], names: &HashMap<AttributeNameKey, AttributeName>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-        assemble(rows, &self.ids, &self.information, names).map_err(|error| persistence_error::<RegistrationError>(error))
+    fn assemble(&self, rows: &[PgRow], names: &HashMap<AttributeNameKey, AttributeName>) -> Result<Vec<ContextSourceRegistration>, ContextStoreError> {
+        assemble(rows, &self.ids, &self.information, names)
     }
-}
-
-/// A dictionary read that failed, as the registration port reports it.
-fn name_failure(error: NameLookupError) -> RegistrationError {
-    persistence_error::<RegistrationError>(ContextStoreError::from(error))
 }
 
 /// The registrations `rows` hold, each with the information rows it carries,
@@ -114,23 +108,40 @@ pub(super) async fn registrations_of(
     attribute_names: &dyn NameLookup<AttributeName>,
     rows: &[PgRow],
 ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-    let held = HeldRegistrations::of(rows)?;
-    let names = attribute_names.names_of(&held.keys).await.map_err(name_failure)?;
-    held.assemble(rows, &names)
+    let assembled = async {
+        let held = HeldRegistrations::of(rows)?;
+        let names = attribute_names.names_of(&held.keys).await?;
+        held.assemble(rows, &names)
+    };
+    assembled
+        .await
+        .map_err(|error: ContextStoreError| persistence_error::<RegistrationError>(error))
 }
 
 /// The registrations `rows` hold, read in the transaction still open on
 /// `connection`, their names looked up in `attribute_names` on that
 /// connection, so the read takes no second connection of the pool while the
 /// transaction holds one.
+pub(super) async fn stored_registrations_on(
+    connection: &mut PgConnection,
+    attribute_names: &dyn NameLookup<AttributeName>,
+    rows: &[PgRow],
+) -> Result<Vec<ContextSourceRegistration>, ContextStoreError> {
+    let held = HeldRegistrations::of(rows)?;
+    let names = attribute_names.names_of_on(connection, &held.keys).await?;
+    held.assemble(rows, &names)
+}
+
+/// [`stored_registrations_on`], failing as the registration port reports a
+/// store that failed.
 pub(super) async fn registrations_on(
     connection: &mut PgConnection,
     attribute_names: &dyn NameLookup<AttributeName>,
     rows: &[PgRow],
 ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-    let held = HeldRegistrations::of(rows)?;
-    let names = attribute_names.names_of_on(connection, &held.keys).await.map_err(name_failure)?;
-    held.assemble(rows, &names)
+    stored_registrations_on(connection, attribute_names, rows)
+        .await
+        .map_err(|error| persistence_error::<RegistrationError>(error))
 }
 
 /// The registrations `select` finds, each with its `information`, read on an
@@ -185,6 +196,19 @@ fn held_select() -> SelectStatement {
 pub(super) async fn held(store: &PostgresRegistrationStore) -> Result<u64, ContextStoreError> {
     let (count,): (i64,) = held_select().to_query_as().fetch_one(&store.pool).await?;
     u64::try_from(count).map_err(|_negative| ContextStoreError::from(StoreInvariant::NegativeRegistrationCount { count }))
+}
+
+/// The revision the latest committed write of a registration or a context
+/// source subscription drew, read on an idle connection of the pool, and once
+/// more on a probed one when the idle connection was lost.
+pub(super) async fn committed_revision(store: &PostgresRegistrationStore) -> Result<CsourceChangeRevision, RegistrationError> {
+    let statement = &committed_revision_select();
+    let (revision,): (i64,) = read_idle(&store.pool, |mut connection| async move {
+        statement.to_query_as().fetch_one(&mut *connection).await
+    })
+    .await
+    .map_err(|error| persistence_error::<RegistrationError>(error))?;
+    Ok(CsourceChangeRevision::from(revision))
 }
 
 /// Whether a registration with `id` exists.

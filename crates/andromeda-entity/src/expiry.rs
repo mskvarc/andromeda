@@ -10,7 +10,7 @@ use crate::{
 };
 #[cfg(test)]
 use andromeda_context_commit::{atomic_write::AtomicWrite, entity_mutation::EntityMutation, entity_record::EntityRecord};
-use andromeda_context_commit::{history_record::HistoryRecord, precondition::Precondition, write_outcome::WriteOutcome};
+use andromeda_context_commit::{history_record::HistoryRecord, precondition::Precondition, registration_fence::RegistrationFence, write_outcome::WriteOutcome};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, operation::expiry_removal::InstanceExpiry, reads::removed_instance::removed_attribute_instances};
 #[cfg(test)]
@@ -164,7 +164,7 @@ impl EntityService {
             return Ok(0);
         }
 
-        let outcomes = self.writes.commit(target, now, writes).await?;
+        let outcomes = self.writes.commit(target, now, writes, RegistrationFence::Unfenced).await?;
         let mut landed = 0;
         for ((identifier, events), outcome) in pending.into_iter().zip(&outcomes) {
             // The sweep writes back what the store already held, less the

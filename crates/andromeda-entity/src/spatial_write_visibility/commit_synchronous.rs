@@ -13,6 +13,7 @@ use crate::{
     write_kind::{BatchCreate, MergeEntity},
     write_target::WriteTarget,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_model::{
@@ -120,7 +121,7 @@ async fn under_commit_synchronous_an_enqueued_batch_create_is_a_candidate_before
     let entity: Entity = sonic_rs::from_value(&vehicle_at("urn:ngsi-ld:Vehicle:batched", 0.001)).expect("a valid entity");
     let admitted = admitted_batch(&service, BatchCreate, vec![entity], &ContextSpec::core_only()).await;
     service
-        .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
+        .batch_create(SideEffectPlacement::DeferredOnLive, admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch create lands");
 
@@ -148,7 +149,7 @@ async fn under_commit_synchronous_a_page_of_100_is_narrowed_to_its_first_404_can
     )
     .await;
     service
-        .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
+        .batch_create(SideEffectPlacement::DeferredOnLive, admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch create lands");
     let (every, extent) = narrowed_on(SpatialAcceleration::CommitSynchronous(Arc::clone(&index)), &every_vehicle, &first_page())
@@ -158,7 +159,7 @@ async fn under_commit_synchronous_a_page_of_100_is_narrowed_to_its_first_404_can
 
     let admitted = admitted_batch(&service, BatchCreate, fleet(404, 405), &ContextSpec::core_only()).await;
     service
-        .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
+        .batch_create(SideEffectPlacement::DeferredOnLive, admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch create lands");
     let (first, extent) = narrowed_on(SpatialAcceleration::CommitSynchronous(index), &every_vehicle, &first_page())
@@ -179,7 +180,7 @@ async fn under_commit_synchronous_a_geo_query_naming_its_entities_names_only_the
     let service = indexed_service(&index);
     let admitted = admitted_batch(&service, BatchCreate, fleet(0, 65), &ContextSpec::core_only()).await;
     service
-        .batch_create(SideEffectPlacement::DeferredOnLive, admitted)
+        .batch_create(SideEffectPlacement::DeferredOnLive, admitted, RegistrationFence::Unfenced)
         .await
         .expect("the batch create lands");
     let named = vec![uri("urn:ngsi-ld:Vehicle:fleet-0"), uri("urn:ngsi-ld:Vehicle:fleet-64")];

@@ -27,6 +27,7 @@ use crate::{
     },
     written_evolution_admission::admit_added_attributes,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
 use andromeda_ngsi_ld_model::temporal::written_temporal_entity::WrittenTemporalEntity;
 use andromeda_ngsi_ld_query::type_selection::TypeSelection;
@@ -56,7 +57,10 @@ pub(crate) async fn add_attrs(
     admit_added_attributes(&id, &payload, context.terms().key_terms(), &uri)?;
 
     if params.local.unwrap_or(false) {
-        service.add_attrs(&target, &id, payload, &context).await.with_instance(&uri)?;
+        service
+            .add_attrs(&target, &id, payload, &context, RegistrationFence::Unfenced)
+            .await
+            .with_instance(&uri)?;
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
@@ -82,6 +86,7 @@ pub(crate) async fn add_attrs(
         },
     };
     let plan = state.forwarding.plan_provision(&target, &request).await.with_instance(&uri)?;
+    let fence = plan.fence();
     // The registrations the plan sends the fragment to read the document it
     // expands to; a write no registration covers expands nothing.
     let document = if plan.reads_payload() {
@@ -102,7 +107,7 @@ pub(crate) async fn add_attrs(
         .await
         .with_instance(&uri)?;
     let local = if forwarded.is_empty() || payload.has_attributes() {
-        local_temporal_outcome(service.add_attrs(&target, &id, payload, &context).await, &forwarded)
+        local_temporal_outcome(service.add_attrs(&target, &id, payload, &context, fence).await, &forwarded)
     } else {
         LocalOutcome::NothingRemained
     };

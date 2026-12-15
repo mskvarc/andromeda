@@ -22,13 +22,10 @@ pub enum RegistrationInvariant {
     /// refuses.
     #[error("a registered entity selector names no type")]
     EntityInfoWithoutType,
-    /// The entity store could not answer a proxied-registration admission check.
-    #[error("the entity store could not answer a registration admission check")]
-    EntityProbe,
-    /// A declared attribute name handed to the entity store is not an IRI,
-    /// which every expanded name is.
+    /// A declared attribute name a question to the local Entities selects by
+    /// is not an IRI, which every expanded name is.
     #[error("a declared attribute name is not an IRI: {0}")]
-    EntityProbeAttributeIri(#[source] InvalidIri<String>),
+    LocalQuestionAttributeIri(#[source] InvalidIri<String>),
     /// The subscriptions forwarded under a registration could not be read before
     /// it was removed.
     #[error("the subscriptions forwarded under a registration could not be read")]

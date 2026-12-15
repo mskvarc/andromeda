@@ -8,13 +8,13 @@ use crate::{
         admitted_batch::{AdmittedBatchEntity, prepared_chunk},
         chunk::{ChunkWrite, UpdatedStates},
         chunk_read_modify_write::{ChunkRewrite, PlannedWrite},
+        chunk_terms::ChunkTerms,
         prepare::PreparedEntity,
         requested_state::stored_state,
         upsert::UpsertOutcome,
     },
     entity_snapshot::EntitySnapshot,
     error::EntityError,
-    side_effect::SideEffectPlacement,
     write_admission::EntityWrite,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -129,7 +129,7 @@ impl EntityService {
     /// apart. Fails only on a store failure that concerns the whole chunk.
     pub(in crate::batch) async fn batch_upsert_update_chunk(
         &self,
-        placement: SideEffectPlacement<'_>,
+        terms: ChunkTerms<'_>,
         chunk: Vec<AdmittedBatchEntity>,
         errors: &mut Vec<(Identifier, EntityError)>,
         now: SystemInstant,
@@ -149,10 +149,10 @@ impl EntityService {
         let prepared = prepared_chunk(chunk);
         let rewrite = UpdateRewrite {
             service: self,
-            target: placement.target(),
+            target: terms.target(),
         };
         let entries = prepared.into_iter().map(|prepared| UpsertFragment::Requested(Box::new(prepared))).collect();
-        let outcome = self.commit_chunk_read_modify_write(placement, &rewrite, entries, now).await?;
+        let outcome = self.commit_chunk_read_modify_write(terms, &rewrite, entries, now).await?;
         errors.extend(outcome.errors);
         Ok((
             BatchResult {
@@ -202,6 +202,7 @@ mod tests {
         side_effect::SideEffectPlacement,
         write_kind::BatchUpsert,
     };
+    use andromeda_context_commit::registration_fence::RegistrationFence;
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
@@ -218,7 +219,7 @@ mod tests {
         let admitted = admitted_batch(&contended.service, BatchUpsert(UpsertPolicy::Update), vec![entity], &ContextSpec::core_only()).await;
         let (result, created) = contended
             .service
-            .batch_upsert(SideEffectPlacement::Inline(&ContextTarget::Live), admitted)
+            .batch_upsert(SideEffectPlacement::Inline(&ContextTarget::Live), admitted, RegistrationFence::Unfenced)
             .await
             .expect("the batch completes");
         assert!(created.is_empty() && result.success.is_empty(), "{created:?} {:?}", result.success);

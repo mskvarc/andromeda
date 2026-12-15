@@ -117,6 +117,7 @@ impl TenantStores {
             reads.clone(),
             clock_writers.clone(),
             Arc::clone(&attribute_names),
+            Arc::clone(&entity_type_names),
         ));
         let entity_repository = Arc::new(EntityRepository::new(pool, reads, Arc::clone(&attribute_names), Arc::clone(&entity_type_names)));
         TenantStores {

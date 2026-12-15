@@ -24,6 +24,7 @@ use crate::{
     write_kind::{AppendAttributes, PartialUpdateAttribute, ReplaceAttribute, UpdateAttributes},
     write_target::WriteTarget,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_ngsi_ld_entity::{
     operation::selection::{DatasetSelection, OverwritePolicy},
     reads::attribute_change::AttributeChangeKind,
@@ -35,7 +36,13 @@ async fn append_attrs_records_an_attribute_created_match() {
     let (service, recorded) = recording_service().await;
     let admitted = admitted_written::<AppendAttributes>(&service, json!({"name": {"type": "Property", "value": "lobby"}}), &core_context()).await;
     service
-        .append_attrs(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, OverwritePolicy::Overwrite)
+        .append_attrs(
+            &live_target(),
+            WriteTarget::new(&entity_uri(), None),
+            admitted,
+            OverwritePolicy::Overwrite,
+            RegistrationFence::Unfenced,
+        )
         .await
         .expect("the append lands");
 
@@ -48,7 +55,7 @@ async fn update_attrs_records_an_attribute_updated_match() {
     let (service, recorded) = recording_service().await;
     let admitted = admitted_written::<UpdateAttributes>(&service, json!({"category": {"type": "Property", "value": "retail"}}), &core_context()).await;
     service
-        .update_attrs(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .update_attrs(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the update lands");
 
@@ -62,7 +69,7 @@ async fn partial_update_attr_records_an_attribute_updated_match() {
     let category = attribute_name("category");
     let admitted = admitted_attribute::<PartialUpdateAttribute>(&service, &category, json!({"type": "Property", "value": "retail"}), &core_context()).await;
     service
-        .partial_update_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .partial_update_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the partial update lands");
 
@@ -94,7 +101,7 @@ async fn replace_attr_records_an_attribute_updated_match() {
     let category = attribute_name("category");
     let admitted = admitted_attribute::<ReplaceAttribute>(&service, &category, json!({"type": "Property", "value": "retail"}), &core_context()).await;
     service
-        .replace_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted)
+        .replace_attr(&live_target(), WriteTarget::new(&entity_uri(), None), admitted, RegistrationFence::Unfenced)
         .await
         .expect("the replace lands");
 

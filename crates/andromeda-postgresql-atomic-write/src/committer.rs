@@ -22,6 +22,7 @@ use crate::{
     history_mode::{CommitResponse, HistoryPlacement, TemporalHistoryCommitMode},
     job_settlement::settle,
     ordinal_rerun::rerun_with_absolute_ordinals,
+    registration_fence_check::{commit_start, fence_standing},
     write_isolation::IsolatedSubmission,
 };
 use andromeda_configuration::schema::temporal::core_write_history::CoreWriteHistory;
@@ -31,6 +32,7 @@ use andromeda_context_commit::{
     commit_replay::CommitReplay,
     committer::{CommitFuture, ContextCommitter, consequences_land, validate_submission},
     error::CommitError,
+    registration_fence::{FenceStanding, RegistrationFence},
     write_outcome::WriteOutcome,
     write_record::WriteRecord,
 };
@@ -43,6 +45,7 @@ use andromeda_postgresql_seaquery::{
     statement_planning::StatementPlanning,
     transaction::{Isolation, TransactionStart},
 };
+use andromeda_registration::registration_census::RegistrationCensus;
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -65,6 +68,9 @@ pub struct PostgresAtomicCommitter {
     entity_type_names: Arc<dyn NameLookup<EntityTypeName>>,
     /// Edge notification woken when a commit writes notification events or side effects.
     consequence_publisher: Arc<dyn CommitConsequencePublisher>,
+    /// How many registrations the tenant holds, which a commit chosen while it
+    /// held none is checked against.
+    census: RegistrationCensus,
 }
 
 impl PostgresAtomicCommitter {
@@ -76,6 +82,7 @@ impl PostgresAtomicCommitter {
         attribute_names: Arc<dyn NameLookup<AttributeName>>,
         entity_type_names: Arc<dyn NameLookup<EntityTypeName>>,
         consequence_publisher: Arc<dyn CommitConsequencePublisher>,
+        census: RegistrationCensus,
     ) -> PostgresAtomicCommitter {
         PostgresAtomicCommitter {
             pool: pool.clone(),
@@ -85,6 +92,7 @@ impl PostgresAtomicCommitter {
             attribute_names,
             entity_type_names,
             consequence_publisher,
+            census,
         }
     }
 }
@@ -124,7 +132,10 @@ impl PostgresAtomicCommitter {
     /// replay runs.
     ///
     /// `response` says whether the client waits for the consequences, which
-    /// decides where a live-branch commit's history is placed.
+    /// decides where a live-branch commit's history is placed. Under a
+    /// `fence` that a registration written since claims part of `writes`, the
+    /// commit ends in [`CommitError::RegistrationsChanged`] having written
+    /// nothing.
     async fn commit_under(
         &self,
         target: &ContextTarget,
@@ -132,6 +143,7 @@ impl PostgresAtomicCommitter {
         writes: &[AtomicWrite],
         response: CommitResponse,
         ordinals: Ordinals,
+        fence: RegistrationFence,
     ) -> Result<Vec<WriteOutcome>, AttemptFailure> {
         let record = continuation.record();
         let base = continuation.base();
@@ -140,7 +152,12 @@ impl PostgresAtomicCommitter {
             return Ok(Vec::new());
         }
         validate_submission(writes)?;
-        let mut tx = begin_idle(&self.pool, &self.start).await.map_err(|error| database(&error))?;
+        let mut tx = begin_idle(&self.pool, &commit_start(&self.start, fence))
+            .await
+            .map_err(|error| database(&error))?;
+        if fence_standing(&mut tx, fence, &self.census, writes, self.attribute_names.as_ref()).await? == FenceStanding::Overtaken {
+            return Err(AttemptFailure::Failed(CommitError::RegistrationsChanged));
+        }
         // Every fallible phase below borrows this owned transaction. SQLx
         // rolls it back when an early `?` drops it, so no entity mutation
         // can survive a failed history, notification or side-effect write,
@@ -232,13 +249,14 @@ impl PostgresAtomicCommitter {
         accepted_at: SystemInstant,
         writes: Vec<AtomicWrite>,
         response: CommitResponse,
+        fence: RegistrationFence,
     ) -> Result<Vec<WriteOutcome>, CommitError> {
         let record = WriteRecord::mint(accepted_at.get());
         let mut submission = IsolatedSubmission::new(writes);
         loop {
             let attempt = rerun_with_absolute_ordinals(|ordinals| {
                 let writes = submission.writes();
-                rerun_while_contended(move || self.commit_under(target, CommitContinuation::Fresh(record), writes, response, ordinals))
+                rerun_while_contended(move || self.commit_under(target, CommitContinuation::Fresh(record), writes, response, ordinals, fence))
             });
             match attempt.await {
                 Ok(landed) => return submission.outcomes(landed),
@@ -250,13 +268,16 @@ impl PostgresAtomicCommitter {
 }
 
 impl ContextCommitter for PostgresAtomicCommitter {
-    fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+    fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         let target = target.clone();
-        Box::pin(async move { self.commit_fresh(&target, accepted_at, writes, CommitResponse::Synchronous).await })
+        Box::pin(async move { self.commit_fresh(&target, accepted_at, writes, CommitResponse::Synchronous, fence).await })
     }
 
-    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
-        Box::pin(async move { self.commit_fresh(&ContextTarget::Live, accepted_at, writes, CommitResponse::RespondAsync).await })
+    fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
+        Box::pin(async move {
+            self.commit_fresh(&ContextTarget::Live, accepted_at, writes, CommitResponse::RespondAsync, fence)
+                .await
+        })
     }
 
     fn commit_replayed(&self, target: &ContextTarget, replay: CommitReplay, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
@@ -264,7 +285,16 @@ impl ContextCommitter for PostgresAtomicCommitter {
         Box::pin(async move {
             let (target, writes) = (&target, writes.as_slice());
             rerun_with_absolute_ordinals(|ordinals| {
-                rerun_while_contended(move || self.commit_under(target, CommitContinuation::Replay(replay), writes, CommitResponse::Synchronous, ordinals))
+                rerun_while_contended(move || {
+                    self.commit_under(
+                        target,
+                        CommitContinuation::Replay(replay),
+                        writes,
+                        CommitResponse::Synchronous,
+                        ordinals,
+                        RegistrationFence::Unfenced,
+                    )
+                })
             })
             .await
             .map_err(AttemptFailure::into_commit_error)

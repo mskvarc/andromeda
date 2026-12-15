@@ -68,7 +68,7 @@ pub(crate) async fn delete(
 
     let forwarded = state
         .forwarding
-        .forward_provision(
+        .forward_removal(
             &target,
             ForwardProvisionRequest {
                 resource: ProvisionResource::Entities,

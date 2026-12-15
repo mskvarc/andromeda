@@ -14,15 +14,23 @@ use crate::{
     EntityService,
     batch::{
         BatchResult,
-        admitted_batch::{AdmittedBatchEntity, prepared_chunk},
+        admitted_batch::{AdmittedBatch, AdmittedBatchEntity, prepared_chunk},
         chunk_read_modify_write::{ChunkRewrite, PlannedWrite, Unread},
+        chunk_terms::ChunkTerms,
+        collect_chunks,
         requested_state::{RequestedState, built},
     },
     error::EntityError,
     side_effect::SideEffectPlacement,
+    write_kind::BatchCreate,
 };
+use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_fan_out::bounded::fan_out_ordered;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
+use andromeda_telemetry::entity::{self, EntityOperation};
+use chrono::Utc;
+use futures::StreamExt;
 use std::collections::HashSet;
 
 /// Creating each entity of a chunk (clause 5.6.7.4 runs the behaviour of
@@ -50,12 +58,59 @@ impl ChunkRewrite for CreateRewrite<'_> {
 }
 
 impl EntityService {
+    /// Create the admitted entities in a single batch operation (NGSI-LD 5.6.7).
+    ///
+    /// The batch writes the branch `placement` names and runs its side effects
+    /// where `placement` puts them, and commits only while the registrations
+    /// stand as `fence` says its forwarding chose them (clause 4.3.6.3).
+    ///
+    /// # Errors
+    ///
+    /// Reports the first chunk-level failure: [`EntityError::Persistence`]
+    /// when the store could not commit a chunk. A
+    /// failure that concerns one entity only is carried in
+    /// [`BatchResult::errors`] instead, because clause 5.6.7 reports batch
+    /// results per entity.
+    pub async fn batch_create(
+        &self,
+        placement: SideEffectPlacement<'_>,
+        admitted: AdmittedBatch<BatchCreate>,
+        fence: RegistrationFence,
+    ) -> Result<BatchResult, EntityError> {
+        let terms = ChunkTerms { placement, fence };
+        let timer = entity::start(EntityOperation::BatchCreate);
+        let result: Result<BatchResult, EntityError> = async {
+            let now = SystemInstant::new(Utc::now());
+            let (_, entities) = admitted.into_parts();
+            // Clause 5.5.11.1: only the first instance of an identifier creates, so
+            // there is nothing left to order and no second round to run.
+            let (deduped, errors) = Self::dedupe_create_entities(entities);
+            let mut batch = BatchResult { success: Vec::new(), errors };
+            if deduped.is_empty() {
+                return Ok(batch);
+            }
+
+            let chunk_results: Vec<Result<BatchResult, EntityError>> =
+                fan_out_ordered(self.round_chunks(deduped), self.batch_execution.chunk_write_concurrency, |chunk| async move {
+                    self.batch_create_chunk(terms, chunk, now).await
+                })
+                .collect()
+                .await;
+            collect_chunks(&mut batch, chunk_results)?;
+
+            Ok(batch)
+        }
+        .await;
+        timer.finish_result(&result);
+        result
+    }
+
     /// Reject the second and later appearances of a repeated identifier.
     ///
     /// A batch that names one entity twice is asking to create it twice, and
     /// the second is a conflict exactly as it would be in a separate request
     /// (NGSI-LD 6.4.3.1).
-    pub(super) fn dedupe_create_entities(entities: Vec<AdmittedBatchEntity>) -> (Vec<AdmittedBatchEntity>, Vec<(Identifier, EntityError)>) {
+    fn dedupe_create_entities(entities: Vec<AdmittedBatchEntity>) -> (Vec<AdmittedBatchEntity>, Vec<(Identifier, EntityError)>) {
         let first_instances = {
             let mut seen = HashSet::with_capacity(entities.len());
             entities.iter().map(|entity| seen.insert(entity.id())).collect::<Vec<_>>()
@@ -75,12 +130,7 @@ impl EntityService {
 
     /// Create the entities of one chunk at `now`, answering an identifier the chunk
     /// repeats with a conflict. Fails only on a store failure that concerns the whole chunk.
-    pub(super) async fn batch_create_chunk(
-        &self,
-        placement: SideEffectPlacement<'_>,
-        chunk: Vec<AdmittedBatchEntity>,
-        now: SystemInstant,
-    ) -> Result<BatchResult, EntityError> {
+    async fn batch_create_chunk(&self, terms: ChunkTerms<'_>, chunk: Vec<AdmittedBatchEntity>, now: SystemInstant) -> Result<BatchResult, EntityError> {
         // Clause 5.6.7.4 runs the behaviour of Create Entity for each item, and
         // clause 5.5.4 excepts only the fragments of a partial update or a
         // merge from its NGSI-LD Null prohibitions.
@@ -98,9 +148,9 @@ impl EntityService {
 
         let rewrite = CreateRewrite {
             service: self,
-            target: placement.target(),
+            target: terms.target(),
         };
-        let outcome = self.commit_chunk_read_modify_write(placement, &rewrite, entries, now).await?;
+        let outcome = self.commit_chunk_read_modify_write(terms, &rewrite, entries, now).await?;
         errors.extend(outcome.errors);
 
         Ok(BatchResult {

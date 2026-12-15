@@ -130,7 +130,7 @@ impl From<CommitError> for EntityError {
             // own category rather than being folded into the internal-fault
             // `Commit` variant.
             CommitError::StoreSaturated => EntityError::StoreSaturated,
-            CommitError::TransactionContended => EntityError::TransactionContended,
+            CommitError::TransactionContended | CommitError::RegistrationsChanged => EntityError::TransactionContended,
             CommitError::StoreUnavailable => EntityError::StoreUnavailable,
             failure @ (CommitError::DuplicateEntity { .. }
             | CommitError::Persistence(_)
