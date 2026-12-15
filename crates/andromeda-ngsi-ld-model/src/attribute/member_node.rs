@@ -19,7 +19,7 @@
 
 use crate::{
     attribute::{
-        array_member::{ArrayMember, read_member_array},
+        array_member::{ArrayMember, ElementShape, read_member_array},
         instance::{Attribute, AttributeValue},
         member_reading::MemberReading,
     },
@@ -29,8 +29,9 @@ use andromeda_native_stack::on_sufficient_stack;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_representation::{
     attribute_type_validation::AttributeNodeFault,
-    compact_node::{CompactNode, NodeMembers, NodeShape, null_spelling::is_member_ngsi_ld_null},
-    concise_reading::{ObjectReading, read_object},
+    compact_node::{CompactNode, NodeShape, null_spelling::is_member_ngsi_ld_null},
+    concise_reading::{ObjectReading, ShapedMembers, read_object},
+    reading_members::{ReadingMembers, reading_shape},
 };
 
 impl MemberReading for AttributeValue {
@@ -40,7 +41,7 @@ impl MemberReading for AttributeValue {
 
     fn from_fragment_node<'n, N: CompactNode<'n>>(name: &str, fragment: N) -> Result<AttributeValue, NodeReadError> {
         on_sufficient_stack(|| {
-            let members = match fragment.shape() {
+            let members = match reading_shape(fragment) {
                 NodeShape::Object(members) => members,
                 shape @ (NodeShape::Null
                 | NodeShape::Boolean(_)
@@ -51,8 +52,8 @@ impl MemberReading for AttributeValue {
                     return shaped_member_value(name, fragment, shape);
                 }
             };
-            match read_object(&members).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
-                ObjectReading::Instance(family) => Attribute::from_members(name, family, members).map(single),
+            match read_object(members.shaped()).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
+                ObjectReading::Instance(family) => Attribute::from_members(name, family, members.into_instance_members(fragment)).map(single),
                 ObjectReading::GeoPropertyValue => Attribute::concise_geo_property(fragment).map(single),
                 // The fragment is the instance itself, and a whole attribute
                 // requires the value its family holds (clause 5.2.5).
@@ -82,10 +83,10 @@ impl Attribute {
     /// # Errors
     ///
     /// As [`MemberReading::from_node`].
-    pub(crate) fn from_shape<'n, N: CompactNode<'n>>(
+    pub(crate) fn from_shape<'n, N: CompactNode<'n>, E>(
         name: &str,
         node: N,
-        shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>,
+        shape: NodeShape<'n, E, ReadingMembers<'n, N>>,
     ) -> Result<Attribute, NodeReadError> {
         on_sufficient_stack(|| shaped_instance(name, node, shape))
     }
@@ -93,20 +94,16 @@ impl Attribute {
 
 /// Read one attribute member on the stack the caller left.
 fn member_value<'n, N: CompactNode<'n>>(name: &str, member: N) -> Result<AttributeValue, NodeReadError> {
-    shaped_member_value(name, member, member.shape())
+    shaped_member_value(name, member, reading_shape(member))
 }
 
 /// Read one attribute member shaped as `shape` on the stack the caller left.
-fn shaped_member_value<'n, N: CompactNode<'n>>(
-    name: &str,
-    member: N,
-    shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>,
-) -> Result<AttributeValue, NodeReadError> {
+fn shaped_member_value<'n, N: CompactNode<'n>>(name: &str, member: N, shape: ElementShape<'n, N>) -> Result<AttributeValue, NodeReadError> {
     if is_member_ngsi_ld_null(member, &shape, name) {
         return Ok(AttributeValue::NgsiLdNull);
     }
     match shape {
-        NodeShape::Array(items) => match read_member_array(items, |item, shape| shaped_instance(name, item, shape))? {
+        NodeShape::Array(items) => match read_member_array::<N, _>(items, |item, shape| shaped_instance(name, item, shape))? {
             ArrayMember::Instances(instances) => Ok(AttributeValue::Multiple(instances)),
             ArrayMember::PropertyValue => Attribute::concise_property(member).map(single),
         },
@@ -118,18 +115,20 @@ fn shaped_member_value<'n, N: CompactNode<'n>>(
 
 /// Read one node written where one attribute instance stands.
 fn instance<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Attribute, NodeReadError> {
-    shaped_instance(name, node, node.shape())
+    shaped_instance(name, node, reading_shape(node))
 }
 
-/// Read one node written where one attribute instance stands, shaped as `shape`.
-fn shaped_instance<'n, N: CompactNode<'n>>(name: &str, node: N, shape: NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> Result<Attribute, NodeReadError> {
+/// Read one node written where one attribute instance stands, shaped as
+/// `shape`: an object's members are read by [`read_object`] from the shape,
+/// and the instance from the members held whole or walked again.
+fn shaped_instance<'n, N: CompactNode<'n>, E>(name: &str, node: N, shape: NodeShape<'n, E, ReadingMembers<'n, N>>) -> Result<Attribute, NodeReadError> {
     match shape {
         NodeShape::Null => Err(NodeRefusal::Null.into()),
         NodeShape::Geometry(_) => Attribute::concise_geo_property(node),
         NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) => Attribute::concise_property(node),
         NodeShape::Object(members) => {
-            match read_object(&members).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
-                ObjectReading::Instance(family) => Attribute::from_members(name, family, members),
+            match read_object(members.shaped()).map_err(|refusal| NodeReadError::from(NodeRefusal::Shape(AttributeNodeFault::of_object(refusal))))? {
+                ObjectReading::Instance(family) => Attribute::from_members(name, family, members.into_instance_members(node)),
                 ObjectReading::GeoPropertyValue => Attribute::concise_geo_property(node),
                 ObjectReading::PropertyValue => Attribute::concise_property(node),
             }

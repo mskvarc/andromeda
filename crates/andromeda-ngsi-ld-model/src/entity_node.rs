@@ -92,9 +92,11 @@ impl AttributeReading {
     }
 }
 
-/// Read every member of an entity node as `form` names them.
+/// Read every member of an entity node as `form` names them, each as the walk
+/// of the node hands it over, so the members skipped past the structure
+/// budget are never held.
 fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: EntityForm, reading: AttributeReading) -> Result<SharedMembers<M>, NodeReadError> {
-    let NodeShape::Object(members) = node.shape() else {
+    let NodeShape::Object(members) = node.walk() else {
         return Err(NodeRefusal::NotAnObject.into());
     };
     let mut read = SharedMembers::default();

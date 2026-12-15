@@ -1,15 +1,17 @@
 //! A value of JSON text read as a compact node.
 //!
-//! Every value is a slice of the text it was written in, so reading a node
-//! parses only its own level, into the one vector of its elements or members
-//! the text reader fills, a member asked for by name is found in one pass
-//! that fills none, and a value the model keeps as JSON is admitted straight
-//! from its slice.
+//! Every value is a slice of the text it was written in, so walking a node
+//! reads only its own level, one element or member at a time as the walk is
+//! taken, a member asked for by name is found in one pass, and a value the
+//! model keeps as JSON is admitted straight from its slice. Nothing is
+//! collected on the way, so a reader that stops recording the children of an
+//! array or an object holds none of those it skips.
 
 use crate::compact_node::{
     CompactNode,
     NodeKind,
     NodeShape,
+    WalkedChildren,
     compact_member_name::{CompactMemberName, WrittenMembers},
     string_node::StringNode,
 };
@@ -17,14 +19,19 @@ use andromeda_json_literal::{
     JsonLiteral,
     admission::JsonLiteralError,
     piece::{JsonKind, JsonPiece},
+    piece_walk::{PieceElements, PieceMembers},
 };
 use serde::de::DeserializeSeed;
 use sonic_rs::Deserializer as JsonReader;
-use std::{borrow::Cow, vec::IntoIter};
+use std::borrow::Cow;
+
+impl WalkedChildren for PieceElements<'_> {}
+
+impl WalkedChildren for PieceMembers<'_> {}
 
 impl<'n> CompactNode<'n> for JsonPiece<'n> {
-    type Elements = IntoIter<JsonPiece<'n>>;
-    type Members = WrittenMembers<'n, JsonPiece<'n>>;
+    type Elements = PieceElements<'n>;
+    type Members = WrittenMembers<'n, PieceMembers<'n>, JsonPiece<'n>>;
 
     fn walk(self) -> NodeShape<'n, Self::Elements, Self::Members> {
         // A piece is the text of one JSON value, which always reads as the
@@ -35,8 +42,8 @@ impl<'n> CompactNode<'n> for JsonPiece<'n> {
             JsonKind::Boolean => NodeShape::Boolean(self.as_bool().unwrap_or_default()),
             JsonKind::Number => NodeShape::Number(Cow::Borrowed(self.text().trim())),
             JsonKind::String => NodeShape::String(self.as_str().unwrap_or(Cow::Borrowed(""))),
-            JsonKind::Array => NodeShape::Array(self.elements().unwrap_or_default().into_iter()),
-            JsonKind::Object => NodeShape::Object(CompactMemberName::written_members(self.members().unwrap_or_default())),
+            JsonKind::Array => NodeShape::Array(PieceElements::of(self)),
+            JsonKind::Object => NodeShape::Object(CompactMemberName::written_members(PieceMembers::of(self))),
         }
     }
 

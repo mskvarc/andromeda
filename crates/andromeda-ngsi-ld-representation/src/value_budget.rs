@@ -73,6 +73,13 @@ impl ValueBudget {
         self.remaining_structure.get() == 0
     }
 
+    /// How many attributes, instances and sub-attributes the budget still
+    /// admits.
+    #[must_use]
+    pub const fn structure_left(&self) -> usize {
+        self.remaining_structure.get()
+    }
+
     /// Note what the budget admits now, to measure what is spent after it.
     #[must_use]
     pub const fn mark(&self) -> BudgetMark {

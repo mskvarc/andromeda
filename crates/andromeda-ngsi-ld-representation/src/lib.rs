@@ -82,6 +82,7 @@ pub mod linked_resolution_failure;
 pub mod merge_representation;
 pub mod payload_budget;
 pub mod proof_seal_admission;
+pub mod reading_members;
 pub mod redefined_members;
 pub mod redefining_term;
 pub mod response_format;

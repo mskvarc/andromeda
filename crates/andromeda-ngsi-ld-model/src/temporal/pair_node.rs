@@ -7,9 +7,9 @@
 //! place from the literal's text. The pair's instant is handed over as the
 //! string it is. Neither member is written as text again.
 //!
-//! A node takes no more room than a piece of text, so the elements or members
-//! of a value nested in the pair's value are handed over in the vector the
-//! text reader read them into.
+//! The elements or members of a value nested in the pair's value are read
+//! from the literal's text as they are taken, each handed over as the node it
+//! is.
 
 use andromeda_json_literal::{JsonLiteral, admission::JsonLiteralError, piece::JsonPiece};
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeKind, NodeShape, compact_member_name::CompactMemberName, string_node::StringNode};

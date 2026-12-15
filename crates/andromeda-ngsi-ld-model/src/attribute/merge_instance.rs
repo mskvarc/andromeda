@@ -47,7 +47,9 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_representation::{
     compact_key_admission::member_name::{NameStanding, member_name_reading},
-    compact_node::{CompactNode, NodeMembers, compact_member_name::CompactMemberName},
+    compact_node::{CompactNode, compact_member_name::CompactMemberName},
+    concise_reading::ShapedMembers,
+    reading_members::ReadingMembers,
     redefined_members::RedefinedMembers,
     string_literal::is_null_string,
 };
@@ -111,8 +113,10 @@ pub struct MergeInstance {
 }
 
 impl MergeInstance {
-    /// The instance of `family` the members of a compact object written under
-    /// the attribute name `name` are.
+    /// The instance of `family` the compact object `node`, written under the
+    /// attribute name `name`, is; `members` are its members as its reading
+    /// holds them, and the instance is read from them whole or from the
+    /// object's members walked again.
     ///
     /// # Errors
     ///
@@ -122,9 +126,9 @@ impl MergeInstance {
         name: &str,
         family: Option<AttributeType>,
         node: N,
-        members: NodeMembers<'n, N>,
+        members: ReadingMembers<'n, N>,
     ) -> Result<MergeInstance, NodeReadError> {
-        let declaration = if members.contains(keyword::TYPE_ALIAS) {
+        let declaration = if members.shaped().contains(keyword::TYPE_ALIAS) {
             Declaration::Typed
         } else {
             concise(node)?
@@ -132,7 +136,7 @@ impl MergeInstance {
         // An instance that names no family is read as the Property clause
         // 4.5.2.3 infers for it; it carries no value member to read as one.
         let reading = family.unwrap_or(AttributeType::Property);
-        let mut members = InstanceMembers::sorted(name, reading, members)?;
+        let mut members = InstanceMembers::sorted(name, reading, members.into_instance_members(node))?;
         let mut redefined = mem::take(&mut members.redefined);
         let value = match members.value {
             None | Some(SortedValue::Redefined) => None,

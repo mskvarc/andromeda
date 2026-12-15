@@ -518,7 +518,10 @@ mod tests {
         let NodeShape::Object(members) = ContainedNode::new(JsonPiece::new(text), &containers).walk() else {
             panic!("an object");
         };
-        pretty_assertions::assert_eq!(members.size_hint(), (3, Some(3)));
+        let NodeShape::Object(below) = JsonPiece::new(text).walk() else {
+            panic!("an object");
+        };
+        pretty_assertions::assert_eq!(members.size_hint(), below.size_hint());
         let nesting = self::containers();
         let NodeShape::Object(members) = ContainedNode::new(JsonPiece::new(text), &nesting).walk() else {
             panic!("an object");

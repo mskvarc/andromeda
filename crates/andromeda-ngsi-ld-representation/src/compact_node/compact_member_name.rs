@@ -8,8 +8,8 @@
 //! over as text and checked when it is read as an attribute name, with the
 //! same refusal.
 //!
-//! A name takes no more room than its text alone, so the members a text
-//! reader collects are handed over in the vector they were read into.
+//! A name takes no more room than its text alone, so a collection of members
+//! costs no more for holding names than for holding their text.
 //!
 //! A member written under a term that redefines a core term is handed over
 //! under the core term's name, marked with the term, so that its reader places
@@ -18,7 +18,7 @@
 use crate::redefining_term::RedefiningTerm;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReferenceError};
 use derive_more::Display;
-use std::{borrow::Cow, iter::Map, ops::Deref, str::FromStr, vec::IntoIter};
+use std::{borrow::Cow, iter::Map, ops::Deref, str::FromStr};
 
 /// The name of one member of a compact object.
 #[derive(Debug, Clone, Display)]
@@ -33,9 +33,9 @@ pub enum CompactMemberName<'n> {
     Redefined(&'n RedefiningTerm),
 }
 
-/// The members a text reader collected, each handed over under its name as
+/// The members a text reader hands over from `I`, each under its name as
 /// written.
-pub type WrittenMembers<'n, N> = Map<IntoIter<(Cow<'n, str>, N)>, fn((Cow<'n, str>, N)) -> (CompactMemberName<'n>, N)>;
+pub type WrittenMembers<'n, I, N> = Map<I, fn((Cow<'n, str>, N)) -> (CompactMemberName<'n>, N)>;
 
 impl<'n> CompactMemberName<'n> {
     /// The name as a string slice.
@@ -105,10 +105,10 @@ impl<'n> CompactMemberName<'n> {
         }
     }
 
-    /// The members `members` lists, each under its name as written, handed
-    /// over in the vector that holds them.
-    pub fn written_members<N>(members: Vec<(Cow<'n, str>, N)>) -> WrittenMembers<'n, N> {
-        members.into_iter().map(|(name, node)| (CompactMemberName::Written(name), node))
+    /// The members `members` hands over, each under its name as written, as
+    /// they are taken.
+    pub fn written_members<N, I: Iterator<Item = (Cow<'n, str>, N)>>(members: I) -> WrittenMembers<'n, I, N> {
+        members.map(|(name, node)| (CompactMemberName::Written(name), node))
     }
 }
 

@@ -11,24 +11,35 @@
 //! itself alone is the Null and every other spelling is JSON data.
 
 use crate::{
-    compact_node::{CompactNode, NodeMembers, NodeShape, compact_member_name::CompactMemberName, only},
+    compact_node::{CompactNode, NodeShape, compact_member_name::CompactMemberName, only},
     expansion_key_terms::TermReading,
+    reading_members::ReadingMembers,
     string_literal::{ValueObjectReading, value_object_text},
 };
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
 use std::borrow::{Borrow, Cow};
 
 /// Whether `member`, written under the term `term` in place of a whole
-/// attribute member and shaped as `shape`, is the NGSI-LD Null. The shape is
-/// the one the reader of the member collected, so telling the Null apart
-/// costs no reading of the member of its own.
+/// attribute member and shaped as `shape`, is the NGSI-LD Null. A string is
+/// told apart from the shape, and an object from the members its reading
+/// holds: whole, they are all it has, and narrowed, the object has more
+/// members than any spelling of the Null. An array is walked only as far as
+/// its second element.
 #[must_use]
-pub fn is_member_ngsi_ld_null<'n, N: CompactNode<'n>>(member: N, shape: &NodeShape<'n, Vec<N>, NodeMembers<'n, N>>, term: &str) -> bool {
+pub fn is_member_ngsi_ld_null<'n, N: CompactNode<'n>, E>(member: N, shape: &NodeShape<'n, E, ReadingMembers<'n, N>>, term: &str) -> bool {
     match shape {
         NodeShape::String(text) => is_ngsi_ld_null(text),
-        NodeShape::Array(items) => only(items.iter().copied()).is_some_and(|item| item.is_ngsi_ld_null() || is_null_object(item)) && is_expanded(member, term),
-        NodeShape::Object(members) => names_the_null(members.named().map(|(name, node)| (name, *node))) && is_expanded(member, term),
-        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Geometry(_) => false,
+        NodeShape::Array(_) => single_element(member).is_some_and(|item| item.is_ngsi_ld_null() || is_null_object(item)) && is_expanded(member, term),
+        NodeShape::Object(ReadingMembers::Whole(members)) => names_the_null(members.named().map(|(name, node)| (name, *node))) && is_expanded(member, term),
+        NodeShape::Object(ReadingMembers::Narrowed(_)) | NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::Geometry(_) => false,
+    }
+}
+
+/// The one element of the array `node` is, when it holds exactly one.
+fn single_element<'n, N: CompactNode<'n>>(node: N) -> Option<N> {
+    match node.walk() {
+        NodeShape::Array(items) => only(items),
+        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => None,
     }
 }
 

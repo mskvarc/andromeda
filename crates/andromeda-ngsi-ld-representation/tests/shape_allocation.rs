@@ -4,20 +4,18 @@
 //! a request (members the broker generates dropped over the context's layers
 //! over the bounded text), and the four layers stacked by hand.
 //!
-//! Every layer hands the children of the layer below up as they are taken, so
-//! the text reader's vector of members (whose growth is counted, five
-//! allocations for 50 members and six for 100) is followed by the one vector
-//! the outermost `shape()` collects, reserved once, whatever the depth of the
-//! stack and whatever containers the context gives its terms. A member under a
+//! Every layer hands the children of the layer below up as they are taken,
+//! and the text reads each child as it is taken, so the one vector the
+//! outermost `shape()` collects (grown as it fills: five allocations for 50
+//! members and six for 100) is all a stack allocates, whatever its depth and
+//! whatever containers the context gives its terms. A member under a
 //! container term is walked only when it is the array or the object its
-//! container reshapes, which adds the text reader's vector of its children:
-//! the members of an object under a `@nest` alias (and one growth of the
-//! collected vector when the members lifted out outnumber the members
-//! written, and the heap for the enclosing objects of a third nested level),
-//! the elements of an array under a `@set` term, the members of an object
-//! under a map term. A member of any other kind under those terms adds
-//! nothing. The text alone and the bounded text undo no container, so their
-//! counts are those of the flat object.
+//! container reshapes, and walking it collects nothing: the members of an
+//! object under a `@nest` alias are lifted as they are taken (the heap holds
+//! the enclosing objects of a third nested level), the elements of an array
+//! under a `@set` term and the members of an object under a map term are read
+//! as far as their second. The text alone and the bounded text undo no
+//! container, so their counts are those of the flat object.
 //!
 //! The counts are those of the second `shape()`; the measurement counts the
 //! allocations of the calling thread alone, so the other tests of the binary
@@ -50,30 +48,31 @@ use std::{fmt::Write, num::NonZeroUsize};
 /// Allocations of the text, the bounded text, a peer's entity, a request and
 /// the four layers by hand, for an object of 50 and of 100 members under a
 /// context that gives a term a container or none.
-const OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[5, 6, 6, 6, 6], [6, 7, 7, 7, 7]];
+const OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[5, 5, 5, 5, 5], [6, 6, 6, 6, 6]];
 
 /// The same, for the object of 50 and of 100 members one of which, under a
 /// `@nest` alias, holds an object holding a member and a second `@nest`
-/// object of one member: one more in every stack, and where the context
-/// nests, the two nested objects' own members and one growth of the collected
-/// vector. The text reader checks a nested text it passes over without an
-/// allocation.
-const NESTED_OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[6, 7, 10, 10, 10], [7, 8, 11, 11, 11]];
+/// object of one member: one more in every stack, and nothing more where the
+/// context nests. The text reader checks a nested text it passes over without
+/// an allocation.
+const NESTED_OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[6, 6, 6, 6, 6], [7, 7, 7, 7, 7]];
 
 /// The same, with a third `@nest` object inside the second: its members and
 /// the enclosing objects' members still to be read moved to the heap once a
 /// third level encloses it.
-const THRICE_NESTED_OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[6, 7, 13, 13, 13], [7, 8, 14, 14, 14]];
+const THRICE_NESTED_OBJECT_ALLOCATIONS: [[u64; 5]; 2] = [[6, 6, 8, 8, 8], [7, 7, 9, 9, 9]];
 
 /// The same, for a member under a `@set` term holding an array of one and of
-/// two elements: the array's elements, read to tell an array of one, whose
-/// element is taken, from an array of several, handed up as written.
-const SET_MEMBER_ALLOCATIONS: [[[u64; 5]; 2]; 2] = [[[5, 6, 7, 7, 7], [6, 7, 8, 8, 8]], [[5, 6, 7, 7, 7], [6, 7, 8, 8, 8]]];
+/// two elements, read as far as the second to tell an array of one, whose
+/// element is taken, from an array of several, handed up as written: nothing
+/// more.
+const SET_MEMBER_ALLOCATIONS: [[[u64; 5]; 2]; 2] = [[[5, 5, 5, 5, 5], [6, 6, 6, 6, 6]], [[5, 5, 5, 5, 5], [6, 6, 6, 6, 6]]];
 
 /// The same, for a member under a map term holding an object of one and of
-/// two keys: the object's members, read to tell a map of one, whose value is
-/// taken, from a map of several, handed up as the array of its values.
-const MAP_MEMBER_ALLOCATIONS: [[[u64; 5]; 2]; 2] = [[[5, 6, 7, 7, 7], [6, 7, 8, 8, 8]], [[5, 6, 7, 7, 7], [6, 7, 8, 8, 8]]];
+/// two keys, read as far as the second to tell a map of one, whose value is
+/// taken, from a map of several, handed up as the array of its values:
+/// nothing more.
+const MAP_MEMBER_ALLOCATIONS: [[[u64; 5]; 2]; 2] = [[[5, 5, 5, 5, 5], [6, 6, 6, 6, 6]], [[5, 5, 5, 5, 5], [6, 6, 6, 6, 6]]];
 
 /// The member an object writes eleventh, in place of `m10`.
 #[derive(Clone, Copy)]
@@ -183,7 +182,7 @@ fn contexts() -> [ContainerTerms; 4] {
 }
 
 #[test]
-fn every_stack_collects_one_vector_beyond_the_text_reader_under_every_context() {
+fn every_stack_collects_one_vector_under_every_context() {
     for containers in contexts() {
         assert_eq!(counts(Written::Flat, &containers), OBJECT_ALLOCATIONS, "{containers:?}");
     }
@@ -198,7 +197,7 @@ fn a_member_its_container_does_not_reshape_is_not_walked() {
 }
 
 #[test]
-fn a_nest_alias_holding_objects_adds_their_members_and_one_growth() {
+fn a_nest_alias_holding_objects_lifts_their_members_without_collecting_them() {
     let [_, _, nest, _] = contexts();
     assert_eq!(counts(Written::NestedTwice, &nest), NESTED_OBJECT_ALLOCATIONS);
 }
@@ -210,7 +209,7 @@ fn a_nest_object_inside_a_third_enclosing_one_moves_the_enclosing_members_to_the
 }
 
 #[test]
-fn a_set_term_holding_an_array_adds_its_elements_once() {
+fn a_set_term_holding_an_array_collects_none_of_its_elements() {
     let [_, set, _, _] = contexts();
     assert_eq!(
         [Written::SetOfOne, Written::SetOfTwo].map(|written| counts(written, &set)),
@@ -219,7 +218,7 @@ fn a_set_term_holding_an_array_adds_its_elements_once() {
 }
 
 #[test]
-fn a_map_term_holding_an_object_adds_its_members_once() {
+fn a_map_term_holding_an_object_collects_none_of_its_members() {
     let [_, _, _, map] = contexts();
     assert_eq!(
         [Written::MapOfOne, Written::MapOfTwo].map(|written| counts(written, &map)),
