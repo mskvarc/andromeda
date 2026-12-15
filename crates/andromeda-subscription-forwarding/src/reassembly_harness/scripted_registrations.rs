@@ -2,22 +2,21 @@
 //! through.
 
 use crate::reassembly_harness::{default_iri, sender_registration};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use andromeda_registration::{
     error::RegistrationError,
     registration_census::RegistrationCensus,
-    resolved_update::ResolvedCsrUpdate,
     store::{
         RegistrationStore,
-        create_params::CreateCsrParams,
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
-        written_registration::WrittenRegistration,
+        registration_claim::RegistrationClaim,
+        registration_write::RegistrationWrite,
     },
 };
 use async_trait::async_trait;
@@ -99,7 +98,7 @@ impl RegistrationStore for ScriptedRegistrations {
         Ok(false)
     }
 
-    async fn create(&self, _id: &Identifier, _params: &CreateCsrParams) -> Result<WrittenRegistration, RegistrationError> {
+    async fn begin_write(&self, _claim: RegistrationClaim) -> Result<Box<dyn RegistrationWrite + '_>, RegistrationError> {
         Err(RegistrationError::StoreUnavailable)
     }
 
@@ -119,10 +118,6 @@ impl RegistrationStore for ScriptedRegistrations {
         })
     }
 
-    async fn update(&self, _id: &Identifier, _values: &ResolvedCsrUpdate) -> Result<RegistrationMutation<WrittenRegistration>, RegistrationError> {
-        Ok(RegistrationMutation::Missing)
-    }
-
     async fn find_matching(&self, _preselect: &RegistrationPreselect<'_>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
         let failing = self
             .failures_left
@@ -132,14 +127,6 @@ impl RegistrationStore for ScriptedRegistrations {
             return Err(RegistrationError::StoreUnavailable);
         }
         Ok(self.registrations.clone())
-    }
-
-    async fn find_overlapping(
-        &self,
-        _entity_id: Option<&Identifier>,
-        _attributes: &[AttributeName],
-    ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-        Ok(Vec::new())
     }
 
     /// Pages through the fixed list, which a scene names in identifier order.

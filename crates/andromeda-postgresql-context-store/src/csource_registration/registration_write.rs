@@ -1,20 +1,29 @@
 //! The write side of the registration persistence port: every mutation
 //! rewrites the registration's information rows in the same transaction as
 //! its registration row.
+//!
+//! A creation or a replacement runs in the transaction of a
+//! [`PostgresRegistrationWrite`], which a write that may make a proxied claim
+//! begins by taking the tenant's claim lock, and in which it reads the claims
+//! of the other proxied registrations before it writes.
 
 use crate::{
     context_source_change_clock::advance_and_commit,
     csource_registration::{
+        claim_lock::{claim_lock, write_start},
         information_write::{prepare_information, replace_registration_information},
         registration_columns::{RegistrationFields, registration_columns},
+        registration_lookup::overlap_select,
         registration_read::{expired_select, registrations_on, written},
         registration_statements::{csr_create_statement, csr_update_statement, delivery_state_insert, health_update},
         registration_store::{PostgresRegistrationStore, create_error},
     },
     store_fault::persistence_error,
 };
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::csource_change_revision::CsourceChangeRevision;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
+use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
+use andromeda_postgresql_pool::pool_share::SharedTransaction;
 use andromeda_postgresql_schema::csr::{Csr, RegistrationInformation};
 use andromeda_postgresql_seaquery::{
     externally_bound::ExternallyBound,
@@ -30,11 +39,76 @@ use andromeda_registration::{
         expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
         mutation::RegistrationMutation,
+        registration_claim::RegistrationClaim,
+        registration_write::RegistrationWrite,
         written_registration::WrittenRegistration,
     },
 };
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sea_query::{Expr as SeaExpr, ExprTrait, LockType, Query, SelectStatement};
+
+/// A registration write in progress, held as the transaction that reads the
+/// claims of the other proxied registrations and then creates or replaces the
+/// registration.
+pub(super) struct PostgresRegistrationWrite<'store> {
+    /// The transaction, begun through the tenant's clock-writer share, which
+    /// the write's last statement advances the change clock in and commits.
+    transaction: SharedTransaction,
+    /// The tenant's attribute-name dictionary, which the information rows
+    /// intern registered property and relationship names through.
+    attribute_names: &'store dyn NameLookup<AttributeName>,
+}
+
+impl PostgresRegistrationWrite<'_> {
+    /// Begin a write of `store` that may make `claim`, holding the tenant's
+    /// claim lock when the claim is proxied.
+    pub(super) async fn begin(store: &PostgresRegistrationStore, claim: RegistrationClaim) -> Result<PostgresRegistrationWrite<'_>, RegistrationError> {
+        let mut transaction = store
+            .clock_writers
+            .begin(&write_start(claim))
+            .await
+            .map_err(|error| persistence_error::<RegistrationError>(error))?;
+        match claim {
+            RegistrationClaim::Proxied => {
+                claim_lock()
+                    .to_query()
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(|error| persistence_error::<RegistrationError>(error))?;
+            }
+            RegistrationClaim::Additive => {}
+        }
+        Ok(PostgresRegistrationWrite {
+            transaction,
+            attribute_names: store.attribute_names.as_ref(),
+        })
+    }
+}
+
+#[async_trait]
+impl RegistrationWrite for PostgresRegistrationWrite<'_> {
+    async fn find_overlapping(
+        &mut self,
+        entity_id: Option<&Identifier>,
+        attributes: &[AttributeName],
+    ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+        let rows = overlap_select(entity_id, attributes)
+            .to_query()
+            .fetch_all(&mut *self.transaction)
+            .await
+            .map_err(|error| persistence_error::<RegistrationError>(error))?;
+        registrations_on(&mut self.transaction, self.attribute_names, &rows).await
+    }
+
+    async fn create(self: Box<Self>, id: &Identifier, params: &CreateCsrParams) -> Result<WrittenRegistration, RegistrationError> {
+        create(self.transaction, self.attribute_names, id, params).await
+    }
+
+    async fn update(self: Box<Self>, id: &Identifier, values: &ResolvedCsrUpdate) -> Result<RegistrationMutation<WrittenRegistration>, RegistrationError> {
+        update(self.transaction, self.attribute_names, id, values).await
+    }
+}
 
 /// The registrations the expiry sweep deletes, locked as they are read.
 ///
@@ -107,15 +181,15 @@ pub(super) async fn delete_expired(store: &PostgresRegistrationStore, cutoff: Da
 }
 
 /// Persist a new registration, its delivery state and its information rows
-/// in one transaction, returning the registration as written and the revision
-/// the write drew.
-pub(super) async fn create(store: &PostgresRegistrationStore, id: &Identifier, params: &CreateCsrParams) -> Result<WrittenRegistration, RegistrationError> {
-    let mut transaction = store
-        .clock_writers
-        .begin(&TransactionStart::default())
-        .await
-        .map_err(|error| persistence_error::<RegistrationError>(error))?;
-    let information = prepare_information(&mut transaction, &params.information, store.attribute_names.as_ref())
+/// in `transaction` and commit it, returning the registration as written and
+/// the revision the write drew.
+async fn create(
+    mut transaction: SharedTransaction,
+    attribute_names: &dyn NameLookup<AttributeName>,
+    id: &Identifier,
+    params: &CreateCsrParams,
+) -> Result<WrittenRegistration, RegistrationError> {
+    let information = prepare_information(&mut transaction, &params.information, attribute_names)
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     let mut external = StatementArguments::default();
@@ -138,18 +212,15 @@ pub(super) async fn create(store: &PostgresRegistrationStore, id: &Identifier, p
     Ok(WrittenRegistration { revision, registration })
 }
 
-/// Replace a registration with a resolved value set and its information rows in one transaction, returning the registration as written.
-pub(super) async fn update(
-    store: &PostgresRegistrationStore,
+/// Replace a registration with a resolved value set and its information rows
+/// in `transaction` and commit it, returning the registration as written.
+async fn update(
+    mut transaction: SharedTransaction,
+    attribute_names: &dyn NameLookup<AttributeName>,
     id: &Identifier,
     values: &ResolvedCsrUpdate,
 ) -> Result<RegistrationMutation<WrittenRegistration>, RegistrationError> {
-    let mut transaction = store
-        .clock_writers
-        .begin(&TransactionStart::default())
-        .await
-        .map_err(|error| persistence_error::<RegistrationError>(error))?;
-    let information = prepare_information(&mut transaction, &values.information, store.attribute_names.as_ref())
+    let information = prepare_information(&mut transaction, &values.information, attribute_names)
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     let mut external = StatementArguments::default();

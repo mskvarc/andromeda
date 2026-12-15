@@ -7,9 +7,10 @@
 //! and its total are two statements, which one REPEATABLE READ transaction
 //! keeps on one snapshot.
 //!
-//! A write looks registrations up as much as a read request does, so the
-//! lookups run on the whole pool's lane, as every read a write makes does, and
-//! never wait on the read share.
+//! A write looks the registrations it forwards to up as much as a read
+//! request does, so that lookup runs on the whole pool's lane, as every read a
+//! write makes does, and never waits on the read share. The claims a write
+//! may collide with are read in the write's own transaction.
 
 use crate::{
     csource_registration::{
@@ -275,15 +276,6 @@ pub(super) async fn find_matching(
     preselect: &RegistrationPreselect<'_>,
 ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
     look_up(store, &RegistrationLookup::matching(preselect)).await
-}
-
-/// The unexpired proxied registrations that may collide with an `(entity, attributes)` footprint (clauses 4.3.6.3, 5.9.2.4), a superset decided by the caller.
-pub(super) async fn find_overlapping(
-    store: &PostgresRegistrationStore,
-    entity_id: Option<&Identifier>,
-    attributes: &[AttributeName],
-) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-    look_up(store, &RegistrationLookup::overlapping(entity_id, attributes)).await
 }
 
 /// One keyset page of unexpired registrations, ordered by identifier.

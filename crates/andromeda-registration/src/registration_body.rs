@@ -2,7 +2,7 @@
 //! clauses 5.9.2 and 5.9.3).
 //!
 //! Both operations read the same members of Table 5.2.9-1, each as a
-//! [`Clearable`]: a value, the NGSI-LD Null (which clause 5.5.8 lets an update
+//! [`Clearable`](andromeda_ngsi_ld_model::clearable::Clearable): a value, the NGSI-LD Null (which clause 5.5.8 lets an update
 //! use to delete the member) or absent. A JSON `null` is no value of any member
 //! (clause 5.2.1) and is refused as the body is read. The body decodes
 //! straight from the request text into the types that own each member's

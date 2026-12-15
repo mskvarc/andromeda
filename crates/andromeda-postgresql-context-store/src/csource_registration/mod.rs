@@ -1,5 +1,8 @@
 //! Persistence layer for context source registrations.
 
+/// The lock a registration write that may make a proxied claim takes, and
+/// how such a write begins.
+mod claim_lock;
 /// Reading the information rows of a set of registrations.
 pub mod information_read;
 /// A registration's `information` as its rows, and back.

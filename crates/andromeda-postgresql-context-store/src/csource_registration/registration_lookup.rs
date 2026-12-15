@@ -1,7 +1,9 @@
 //! The two lookups of the registrations a request may reach, and how
 //! PostgreSQL plans them: the candidates a forwarded operation may match
 //! (clauses 4.3.6 and 5.12), and the proxied registrations a registration's
-//! footprint may collide with (clause 4.3.6.3).
+//! footprint may collide with (clause 4.3.6.3). The second runs in the
+//! transaction of the write that may make the claim, which begins under the
+//! same planning.
 //!
 //! Every shape of either statement reads its candidates through an index
 //! whatever values it binds, and among 10 000 registrations the generic plan
@@ -30,7 +32,7 @@ use std::slice::from_ref;
 
 /// How both lookups are planned: once per connection without their values,
 /// and without parallel workers.
-const REGISTRATION_LOOKUP_PLANNING: StatementPlanning = StatementPlanning::GenericSerial;
+pub(super) const REGISTRATION_LOOKUP_PLANNING: StatementPlanning = StatementPlanning::GenericSerial;
 
 /// A lookup of candidate registrations, and how PostgreSQL plans it.
 pub(super) struct RegistrationLookup {
@@ -50,38 +52,35 @@ impl RegistrationLookup {
             planning: REGISTRATION_LOOKUP_PLANNING,
         }
     }
+}
 
-    /// The unexpired proxied registrations that may collide with an
-    /// `(entity, attributes)` footprint (clauses 4.3.6.3, 5.9.2.4), a superset
-    /// decided by the caller.
-    pub(super) fn overlapping(entity_id: Option<&Identifier>, attributes: &[AttributeName]) -> RegistrationLookup {
-        let mut select = registration_select();
-        select.cond_where(not_expired());
-        select.and_where(proxied_mode());
-        // A row declaring one of the attributes, or none at all, covers them: the
-        // clause 4.3.6.3 overlap, where a whole-entity registration covers every
-        // attribute. The typed residual in registration policy decides.
-        let coverage = Coverage {
-            entities: ExpandedEntitySpecification {
-                ids: entity_id.map_or(&[], from_ref),
-                ..ExpandedEntitySpecification::default()
-            },
-            attributes,
-        };
-        if let Some(covered) = coverage.predicate() {
-            select.and_where(covered);
-        }
-        select.order_by(Csr::CreatedAt, Order::Asc);
-        RegistrationLookup {
-            select,
-            planning: REGISTRATION_LOOKUP_PLANNING,
-        }
+/// The unexpired proxied registrations that may collide with an `(entity,
+/// attributes)` footprint (clauses 4.3.6.3, 5.9.2.4), a superset decided by
+/// the caller.
+pub(super) fn overlap_select(entity_id: Option<&Identifier>, attributes: &[AttributeName]) -> SelectStatement {
+    let mut select = registration_select();
+    select.cond_where(not_expired());
+    select.and_where(proxied_mode());
+    // A row declaring one of the attributes, or none at all, covers them: the
+    // clause 4.3.6.3 overlap, where a whole-entity registration covers every
+    // attribute. The typed residual in registration policy decides.
+    let coverage = Coverage {
+        entities: ExpandedEntitySpecification {
+            ids: entity_id.map_or(&[], from_ref),
+            ..ExpandedEntitySpecification::default()
+        },
+        attributes,
+    };
+    if let Some(covered) = coverage.predicate() {
+        select.and_where(covered);
     }
+    select.order_by(Csr::CreatedAt, Order::Asc);
+    select
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::csource_registration::registration_lookup::RegistrationLookup;
+    use crate::csource_registration::registration_lookup::{RegistrationLookup, overlap_select};
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_ngsi_ld_query::{csr::expanded_entity_specification::ExpandedEntitySpecification, type_selection::TypeSelection};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_planning::StatementPlanning};
@@ -115,18 +114,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_overlap_lookup_of_a_proxied_registration_is_planned_once_per_connection_and_runs_serially() {
-        let attributes = [speed()];
-        let entity = vehicle();
-        for (entity_id, attributes) in [(Some(&entity), &attributes[..]), (Some(&entity), &attributes[..0]), (None, &attributes[..])] {
-            assert_eq!(
-                RegistrationLookup::overlapping(entity_id, attributes).planning,
-                StatementPlanning::GenericSerial
-            );
-        }
-    }
-
     /// Clause 4.3.6.3: a proxied registration covers the footprint when one
     /// of its rows names the entity and declares the attribute or no
     /// attribute at all.
@@ -135,7 +122,7 @@ mod tests {
         let entity = vehicle();
         assert_statement_snapshot!(
             "registration-lookup-the-overlap-lookup-reads-the-unexpired-proxied-registrations-covering-the-footprint",
-            RegistrationLookup::overlapping(Some(&entity), &[speed()]).select
+            overlap_select(Some(&entity), &[speed()])
         );
     }
 }

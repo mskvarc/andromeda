@@ -6,13 +6,19 @@
 //! only. The overlap rules need the store and the local entities: a proxied
 //! footprint may collide with another proxied registration or with context data
 //! the broker already holds, and clause 5.9.2.4 makes either a `Conflict`.
+//!
+//! The local entities are asked before the write begins. The claims of the
+//! other proxied registrations are read inside the write that would make the
+//! new claim, which runs alone among the writes that may claim, so of two
+//! registrations written at once whichever is written second reads the claim
+//! of the first, as clause 4.3.6.3 asks whatever order they arrive in.
 
 use crate::{
     entity_probe::{EntityPresence, RegisteredEntityProbe},
     error::RegistrationError,
     registration_conflict_reason::RegistrationConflictReason,
     registration_validation_reason::RegistrationValidationReason,
-    store::RegistrationStore,
+    store::{RegistrationStore, registration_claim::RegistrationClaim, registration_write::RegistrationWrite},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
@@ -94,15 +100,16 @@ fn registration_overlaps(existing: &ContextSourceRegistration, entity_id: &Ident
     .covers(existing)
 }
 
-/// Reject the footprint when another proxied registration already claims it.
+/// Reject the footprint when another proxied registration in one of
+/// `colliding_modes` already claims it, as `write` reads the claims.
 async fn reject_overlapping_registrations(
-    repo: &dyn RegistrationStore,
+    write: &mut dyn RegistrationWrite,
     self_id: Option<&Identifier>,
     entity_id: &Identifier,
     attributes: &[AttributeName],
     colliding_modes: &[ForwardingMode],
 ) -> Result<(), RegistrationError> {
-    let candidates = repo.find_overlapping(Some(entity_id), attributes).await?;
+    let candidates = write.find_overlapping(Some(entity_id), attributes).await?;
     let collision = candidates.iter().find(|candidate| {
         self_id != Some(&candidate.id)
             && colliding_modes.contains(&candidate.access.mode.unwrap_or_default())
@@ -117,20 +124,17 @@ async fn reject_overlapping_registrations(
     }
 }
 
-/// Clause 5.9.2.4 exclusive rules, per entity the registration names.
-async fn check_exclusive(
-    repo: &dyn RegistrationStore,
-    probe: &dyn RegisteredEntityProbe,
-    self_id: Option<&Identifier>,
-    information: &[RegistrationInfo],
-) -> Result<(), RegistrationError> {
+/// The identifiers of the entities `entry` names by id.
+fn named_entities(entry: &RegistrationInfo) -> impl Iterator<Item = &Identifier> {
+    entry.entities.as_deref().unwrap_or_default().iter().filter_map(|selector| selector.id.as_ref())
+}
+
+/// Clause 5.9.2.4 exclusive rule on local data, per entity the registration
+/// names.
+async fn check_exclusive_entities(probe: &dyn RegisteredEntityProbe, information: &[RegistrationInfo]) -> Result<(), RegistrationError> {
     for entry in information {
         let attributes = declared_attributes(entry);
-        for selector in entry.entities.as_deref().unwrap_or_default() {
-            let Some(entity_id) = selector.id.as_ref() else {
-                continue;
-            };
-            reject_overlapping_registrations(repo, self_id, entity_id, &attributes, &[ForwardingMode::Exclusive, ForwardingMode::Redirect]).await?;
+        for entity_id in named_entities(entry) {
             if probe.holds_any_attribute(entity_id, &attributes).await? == EntityPresence::Present {
                 return Err(RegistrationError::Conflict(RegistrationConflictReason::EntityHoldsCoveredAttribute {
                     entity: entity_id.clone(), // clone: the error owns the borrowed request identifier.
@@ -141,22 +145,14 @@ async fn check_exclusive(
     Ok(())
 }
 
-/// Clause 5.9.2.4 redirect rule, plus clause 4.3.6.3's bar on a redirect
-/// registration re-claiming a footprint an exclusive registration already holds.
-async fn check_redirect(
-    repo: &dyn RegistrationStore,
-    probe: &dyn RegisteredEntityProbe,
-    self_id: Option<&Identifier>,
-    information: &[RegistrationInfo],
-) -> Result<(), RegistrationError> {
+/// Clause 5.9.2.4 redirect rule on local data, per selector the registration
+/// names, or for the attributes alone when it names none.
+async fn check_redirect_entities(probe: &dyn RegisteredEntityProbe, information: &[RegistrationInfo]) -> Result<(), RegistrationError> {
     for entry in information {
         let attributes = declared_attributes(entry);
         match entry.entities.as_deref() {
             Some(selectors) => {
                 for selector in selectors {
-                    if let Some(entity_id) = selector.id.as_ref() {
-                        reject_overlapping_registrations(repo, self_id, entity_id, &attributes, &[ForwardingMode::Exclusive]).await?;
-                    }
                     reject_matching_entity(probe, Some(selector), &attributes).await?;
                 }
             }
@@ -178,20 +174,52 @@ async fn reject_matching_entity(
     }
 }
 
-/// The overlap rules that need the store and the local entities. `self_id` is
-/// the registration being updated, which never conflicts with itself.
-pub(super) async fn check_conflicts(
-    repo: &dyn RegistrationStore,
+/// Reject the footprint of each entity the registration names by id when a
+/// registration in one of `colliding_modes` already claims it, as `write`
+/// reads the claims.
+async fn check_claims(
+    write: &mut dyn RegistrationWrite,
+    self_id: Option<&Identifier>,
+    information: &[RegistrationInfo],
+    colliding_modes: &[ForwardingMode],
+) -> Result<(), RegistrationError> {
+    for entry in information {
+        let attributes = declared_attributes(entry);
+        for entity_id in named_entities(entry) {
+            reject_overlapping_registrations(write, self_id, entity_id, &attributes, colliding_modes).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Begin the write of a registration in `mode` with `information`, once its
+/// footprint passes the overlap rules: the local entities are asked first,
+/// and the claims of the other proxied registrations are then read in the
+/// write itself. `self_id` is the registration being updated, which never
+/// conflicts with itself.
+///
+/// An exclusive registration collides with an exclusive or redirect one
+/// (clause 5.9.2.4), and a redirect registration with an exclusive one (clause
+/// 4.3.6.3). An inclusive or auxiliary registration collides with nothing.
+pub(super) async fn begin_conflict_free_write<'store>(
+    repo: &'store dyn RegistrationStore,
     probe: &dyn RegisteredEntityProbe,
     mode: ForwardingMode,
     information: &[RegistrationInfo],
     self_id: Option<&Identifier>,
-) -> Result<(), RegistrationError> {
+) -> Result<Box<dyn RegistrationWrite + 'store>, RegistrationError> {
     match mode {
-        ForwardingMode::Exclusive => check_exclusive(repo, probe, self_id, information).await,
-        ForwardingMode::Redirect => check_redirect(repo, probe, self_id, information).await,
-        ForwardingMode::Inclusive | ForwardingMode::Auxiliary => Ok(()),
+        ForwardingMode::Exclusive => check_exclusive_entities(probe, information).await?,
+        ForwardingMode::Redirect => check_redirect_entities(probe, information).await?,
+        ForwardingMode::Inclusive | ForwardingMode::Auxiliary => {}
     }
+    let mut write = repo.begin_write(RegistrationClaim::of(mode)).await?;
+    match mode {
+        ForwardingMode::Exclusive => check_claims(write.as_mut(), self_id, information, &[ForwardingMode::Exclusive, ForwardingMode::Redirect]).await?,
+        ForwardingMode::Redirect => check_claims(write.as_mut(), self_id, information, &[ForwardingMode::Exclusive]).await?,
+        ForwardingMode::Inclusive | ForwardingMode::Auxiliary => {}
+    }
+    Ok(write)
 }
 
 #[cfg(test)]
@@ -200,13 +228,27 @@ mod tests {
         entity_probe::EntityPresence,
         error::RegistrationError,
         fixed_probe::FixedProbe,
-        fixed_store::{FixedStore, registration},
-        mode_rules::{check_conflicts, default_operations, validate_structure},
+        fixed_store::{FixedStore, WriteStep, registration},
+        mode_rules::{begin_conflict_free_write, default_operations, validate_structure},
+        store::registration_claim::RegistrationClaim,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::{forwarding_mode::ForwardingMode, info::RegistrationInfo, operation::CsrOperation};
     use sonic_rs::json;
     use std::slice;
+
+    /// Whether the write of a registration in `mode` with `information`, an
+    /// update of `self_id` when it is one, begins on `store` clear of
+    /// conflicts.
+    async fn conflict_check(
+        store: &FixedStore,
+        probe: &FixedProbe,
+        mode: ForwardingMode,
+        information: &[RegistrationInfo],
+        self_id: Option<&Identifier>,
+    ) -> Result<(), RegistrationError> {
+        begin_conflict_free_write(store, probe, mode, information, self_id).await.map(drop)
+    }
 
     fn info(value: &sonic_rs::Value) -> RegistrationInfo {
         sonic_rs::from_value(value).expect("valid RegistrationInfo")
@@ -284,7 +326,7 @@ mod tests {
                 &json!([exclusive_info(V1, &[SPEED])]),
             )]);
             let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
-            let result = check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await;
+            let result = conflict_check(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await;
             assert!(matches!(result, Err(RegistrationError::Conflict(_))), "{existing_mode} must conflict");
         }
     }
@@ -298,12 +340,12 @@ mod tests {
         )]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
         assert!(
-            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[FUEL]))], None)
+            conflict_check(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[FUEL]))], None)
                 .await
                 .is_ok()
         );
         assert!(
-            check_conflicts(
+            conflict_check(
                 &store,
                 &probe,
                 ForwardingMode::Exclusive,
@@ -320,7 +362,7 @@ mod tests {
         let whole_entity = registration("urn:ngsi-ld:csr:redirect", "redirect", &json!([{"entities": [{"type": VEHICLE, "id": V1}]}]));
         let store = FixedStore::new(vec![whole_entity]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
-        let result = check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[FUEL]))], None).await;
+        let result = conflict_check(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[FUEL]))], None).await;
         assert!(matches!(result, Err(RegistrationError::Conflict(_))));
     }
 
@@ -334,11 +376,11 @@ mod tests {
         let store = FixedStore::new(vec![pattern]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
         assert!(matches!(
-            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await,
+            conflict_check(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await,
             Err(RegistrationError::Conflict(_))
         ));
         assert!(
-            check_conflicts(
+            conflict_check(
                 &store,
                 &probe,
                 ForwardingMode::Exclusive,
@@ -362,11 +404,11 @@ mod tests {
         let store = FixedStore::new(vec![id_and_pattern]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
         assert!(matches!(
-            check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await,
+            conflict_check(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await,
             Err(RegistrationError::Conflict(_))
         ));
         assert!(
-            check_conflicts(
+            conflict_check(
                 &store,
                 &probe,
                 ForwardingMode::Exclusive,
@@ -384,7 +426,7 @@ mod tests {
         let store = FixedStore::new(vec![registration(self_id.as_str(), "exclusive", &json!([exclusive_info(V1, &[SPEED])]))]);
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
         assert!(
-            check_conflicts(
+            conflict_check(
                 &store,
                 &probe,
                 ForwardingMode::Exclusive,
@@ -400,7 +442,7 @@ mod tests {
     async fn an_exclusive_registration_over_a_local_entity_holding_the_attribute_is_a_conflict() {
         let store = FixedStore::new(Vec::new());
         let probe = FixedProbe::new(EntityPresence::Present, EntityPresence::Absent);
-        let result = check_conflicts(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await;
+        let result = conflict_check(&store, &probe, ForwardingMode::Exclusive, &[info(&exclusive_info(V1, &[SPEED]))], None).await;
         assert!(matches!(result, Err(RegistrationError::Conflict(_))));
         pretty_assertions::assert_eq!(probe.asked(), [format!("holds:{V1}")]);
     }
@@ -411,12 +453,12 @@ mod tests {
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Present);
         let by_type = info(&json!({"entities": [{"type": VEHICLE}]}));
         assert!(matches!(
-            check_conflicts(&store, &probe, ForwardingMode::Redirect, &[by_type], None).await,
+            conflict_check(&store, &probe, ForwardingMode::Redirect, &[by_type], None).await,
             Err(RegistrationError::Conflict(_))
         ));
         let attributes_only = info(&json!({"propertyNames": [SPEED]}));
         assert!(matches!(
-            check_conflicts(&store, &probe, ForwardingMode::Redirect, &[attributes_only], None).await,
+            conflict_check(&store, &probe, ForwardingMode::Redirect, &[attributes_only], None).await,
             Err(RegistrationError::Conflict(_))
         ));
         assert!(probe.asked().contains(&"matches:<none>".to_string()));
@@ -432,7 +474,7 @@ mod tests {
         let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
         let redirect = info(&json!({"entities": [{"type": VEHICLE, "id": V1}]}));
         assert!(matches!(
-            check_conflicts(&store, &probe, ForwardingMode::Redirect, &[redirect], None).await,
+            conflict_check(&store, &probe, ForwardingMode::Redirect, &[redirect], None).await,
             Err(RegistrationError::Conflict(_))
         ));
     }
@@ -447,11 +489,41 @@ mod tests {
         let probe = FixedProbe::new(EntityPresence::Present, EntityPresence::Present);
         let entry = info(&exclusive_info(V1, &[SPEED]));
         assert!(
-            check_conflicts(&store, &probe, ForwardingMode::Inclusive, slice::from_ref(&entry), None)
+            conflict_check(&store, &probe, ForwardingMode::Inclusive, slice::from_ref(&entry), None)
                 .await
                 .is_ok()
         );
-        assert!(check_conflicts(&store, &probe, ForwardingMode::Auxiliary, &[entry], None).await.is_ok());
+        assert!(conflict_check(&store, &probe, ForwardingMode::Auxiliary, &[entry], None).await.is_ok());
         assert_eq!(probe.asked(), [] as [String; 0]);
+        assert_eq!(store.steps(), [WriteStep::Begun(RegistrationClaim::Additive); 2]);
+    }
+
+    /// Clause 4.3.6.3: the claims a proxied registration is refused for are
+    /// read inside the write that would make it, which runs alone among the
+    /// writes that may claim, so a claim committed by a write before it is
+    /// always read.
+    #[tokio::test]
+    async fn a_proxied_registration_reads_the_claims_inside_the_write_it_begins() {
+        let exclusive = info(&exclusive_info(V1, &[SPEED]));
+        let redirect = info(&json!({"entities": [{"type": VEHICLE, "id": V1}]}));
+        for (mode, entry) in [(ForwardingMode::Exclusive, exclusive), (ForwardingMode::Redirect, redirect)] {
+            let store = FixedStore::new(Vec::new());
+            let probe = FixedProbe::new(EntityPresence::Absent, EntityPresence::Absent);
+            assert!(conflict_check(&store, &probe, mode, &[entry], None).await.is_ok(), "{mode}");
+            assert_eq!(store.steps(), [WriteStep::Begun(RegistrationClaim::Proxied), WriteStep::ClaimsRead], "{mode}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_footprint_a_local_entity_holds_is_refused_before_any_write_begins() {
+        let store = FixedStore::new(Vec::new());
+        let probe = FixedProbe::new(EntityPresence::Present, EntityPresence::Present);
+        let exclusive = info(&exclusive_info(V1, &[SPEED]));
+        let redirect = info(&json!({"entities": [{"type": VEHICLE, "id": V1}]}));
+        for (mode, entry) in [(ForwardingMode::Exclusive, exclusive), (ForwardingMode::Redirect, redirect)] {
+            let result = conflict_check(&store, &probe, mode, &[entry], None).await;
+            assert!(matches!(result, Err(RegistrationError::Conflict(_))), "{mode}: {result:?}");
+        }
+        assert_eq!(store.steps(), [] as [WriteStep; 0]);
     }
 }
