@@ -12,7 +12,9 @@
 //! two would see neither; the flush therefore holds the counter's gate
 //! exclusively from the drain until the row has taken the deltas or they are
 //! back in the counter, and a reader holds it shared from reading the row until
-//! it has added the pending count.
+//! it has added the pending count. The flush takes the gate only once the store
+//! has handed it what its write needs, so a reader never waits for the store
+//! to hand a flush a connection.
 
 use dashmap::DashMap;
 use iri_rs::IriBuf;
@@ -59,6 +61,12 @@ impl HitCounter {
             .or_insert_with(|| AtomicU64::new(0))
             .value()
             .fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Whether no access has been counted since the last drain.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
     }
 
     /// The count accumulated for a URL since the last drain.

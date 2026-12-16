@@ -1,9 +1,13 @@
 //! Direct PostgreSQL implementation of durable Context hit accounting.
+//!
+//! A flush's writer holds a connection of the repository's pool from the
+//! moment it is handed out, so the write it runs waits for nothing but its
+//! statement.
 
 use crate::{jsonld_context::repo::JsonLdContextRepository, store_fault::persistence_failure};
 use andromeda_context_registry::{
     error::ContextRegistryError,
-    hit_store::{ContextHitStore, ContextHitStoreFuture},
+    hit_store::{ContextHitStore, ContextHitStoreFuture, ContextHitWriter, ContextHitWriterFuture},
 };
 use andromeda_jsonld::hit_counter::HitDelta;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
@@ -16,6 +20,7 @@ use andromeda_postgresql_seaquery::{
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
 use sea_query::{Expr, ExprTrait, Iden, IntoIden, Query, TableRef, UpdateStatement};
+use sqlx::{Postgres, pool::PoolConnection};
 
 /// The alias of the flushed deltas, `delta`.
 #[derive(Iden, Clone, Copy)]
@@ -57,7 +62,26 @@ fn delta_update(urls: &[&str], counts: Vec<i64>) -> UpdateStatement {
 }
 
 impl ContextHitStore for JsonLdContextRepository {
-    fn flush_hits<'a>(&'a self, deltas: &'a [HitDelta]) -> ContextHitStoreFuture<'a> {
+    fn hit_writer(&self) -> ContextHitWriterFuture<'_> {
+        Box::pin(async move {
+            let connection = self
+                .pool
+                .acquire()
+                .await
+                .map_err(|error| ContextRegistryError::from(persistence_failure(&error)))?;
+            Ok(Box::new(HitWrite { connection }) as Box<dyn ContextHitWriter>)
+        })
+    }
+}
+
+/// The writer of one flush's hit deltas, holding the connection it writes on.
+struct HitWrite {
+    /// The connection the deltas are written on.
+    connection: PoolConnection<Postgres>,
+}
+
+impl ContextHitWriter for HitWrite {
+    fn flush_hits<'a>(&'a mut self, deltas: &'a [HitDelta]) -> ContextHitStoreFuture<'a> {
         Box::pin(async move {
             if deltas.is_empty() {
                 return Ok(());
@@ -70,7 +94,7 @@ impl ContextHitStore for JsonLdContextRepository {
             UnnestAliased::new(delta_update(&urls, counts))
                 .with_columns(Delta, &delta_columns())
                 .to_query()
-                .execute(&self.pool)
+                .execute(&mut *self.connection)
                 .await
                 .map_err(|error| ContextRegistryError::from(persistence_failure(&error)))?;
             Ok(())
@@ -80,17 +104,8 @@ impl ContextHitStore for JsonLdContextRepository {
 
 #[cfg(test)]
 mod tests {
-    use crate::jsonld_context::{hit_store::delta_update, repo::JsonLdContextRepository};
-    use andromeda_context_registry::{error::ContextRegistryError, hit_store::ContextHitStore};
+    use crate::jsonld_context::hit_store::delta_update;
     use sea_query::PostgresQueryBuilder;
-    use sqlx::postgres::PgPool;
-
-    #[tokio::test]
-    async fn empty_hit_batch_does_not_open_a_database_connection() -> Result<(), ContextRegistryError> {
-        let pool = PgPool::connect_lazy("postgres://postgres:postgres@localhost/andromeda").expect("a valid test fixture");
-        let repository = JsonLdContextRepository::new(&pool);
-        repository.flush_hits(&[]).await
-    }
 
     #[test]
     fn the_hits_of_every_delta_are_added_to_the_context_with_the_same_url_in_one_statement() {
