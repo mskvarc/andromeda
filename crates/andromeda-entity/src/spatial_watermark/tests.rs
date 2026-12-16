@@ -10,7 +10,7 @@ use crate::{
     spatial_watermark::{CatchUpPass, QUERY_CATCH_UP_BOUND, Refresh, SpatialWatermark, WatermarkSources},
     spatial_write_visibility::{
         geo_query::{placement, uri, vehicle_key},
-        replicated_store::{Read, ReplicatedStore},
+        replicated_store::{HeldRead, Read, ReplicatedStore},
     },
 };
 use andromeda_ngsi_ld_geometry::{
@@ -26,7 +26,8 @@ use andromeda_spatial_index::entity::{
 };
 use futures::{channel::oneshot, future::BoxFuture, poll};
 use pretty_assertions::assert_eq;
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Duration};
+use tokio::time::timeout;
 
 /// A watermark over a store another process writes, waking a recording
 /// signal.
@@ -529,4 +530,111 @@ async fn a_handle_through_another_source_narrows_by_the_shared_index_and_steps_t
         "the step read through the handle's own source: {:?}",
         other.reads()
     );
+}
+
+/// The longest a geo query may wait while the background catch-up waits for
+/// its connection.
+const ANSWERED_WITHIN: Duration = Duration::from_secs(1);
+
+/// The vehicles a geo query within a degree of `(longitude, 0)` is narrowed
+/// to, answered within [`ANSWERED_WITHIN`].
+async fn near_at_once(watermark: &SpatialWatermark, longitude: f64) -> Option<HashSet<IdentifierSpelling>> {
+    timeout(ANSWERED_WITHIN, near(watermark, longitude))
+        .await
+        .expect("the query does not wait for the background catch-up")
+}
+
+/// A background catch-up pass of `harness`'s seeded index whose bounded read
+/// has been asked for and is held as `taken` says until the returned sender
+/// is used or dropped.
+async fn held_pass(harness: &Harness, taken: HeldRead) -> (BoxFuture<'static, Result<CatchUpPass, EntityError>>, oneshot::Sender<()>) {
+    let release = harness.store.hold_next_bounded_read(taken);
+    let watermark = Arc::clone(&harness.watermark);
+    let mut pass: BoxFuture<'static, Result<CatchUpPass, EntityError>> = Box::pin(async move { watermark.catch_up().await });
+    assert!(poll!(&mut pass).is_pending(), "the pass waits for its read");
+    (pass, release)
+}
+
+#[tokio::test]
+async fn a_query_narrows_while_the_background_catch_up_waits_for_its_connection() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
+    harness.watermark.rebuild().await.expect("the store is readable");
+    let (pass, release) = held_pass(&harness, HeldRead::AnsweredWhenReleased).await;
+
+    assert_eq!(near_at_once(&harness.watermark, 0.0).await, Some(ids(&["urn:ngsi-ld:Vehicle:a"])));
+
+    drop(release);
+    assert_eq!(pass.await.expect("the store is readable"), CatchUpPass::Settled);
+}
+
+#[tokio::test]
+async fn a_vehicle_written_after_the_background_pass_began_is_in_a_query_narrowed_meanwhile() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:a", 0.0);
+    harness.watermark.rebuild().await.expect("the store is readable");
+    let (pass, release) = held_pass(&harness, HeldRead::AnsweredWhenReleased).await;
+    harness.store.write("urn:ngsi-ld:Vehicle:b", 0.2);
+
+    assert_eq!(
+        near_at_once(&harness.watermark, 0.0).await,
+        Some(ids(&["urn:ngsi-ld:Vehicle:a", "urn:ngsi-ld:Vehicle:b"]))
+    );
+
+    drop(release);
+    assert_eq!(pass.await.expect("the store is readable"), CatchUpPass::Settled);
+    assert_eq!(
+        held_near(&harness.watermark, 0.0),
+        Some(ids(&["urn:ngsi-ld:Vehicle:a", "urn:ngsi-ld:Vehicle:b"]))
+    );
+}
+
+/// The pass read `v` at its first position; a query stepped the index to the
+/// second before the pass got to take its read in, which it then drops. A
+/// query the step served narrows by the index as it stands, without a step
+/// of its own, so the index itself must hold `v` at its second position.
+#[tokio::test]
+async fn a_vehicle_moved_twice_during_a_background_pass_is_held_at_its_second_position() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:v", 50.0);
+    harness.watermark.rebuild().await.expect("the store is readable");
+    harness.store.write("urn:ngsi-ld:Vehicle:v", 0.0);
+    let (pass, release) = held_pass(&harness, HeldRead::AnsweredWhenAsked).await;
+    assert_eq!(
+        harness.store.reads().last(),
+        Some(&(Read::Within(ChangeHorizon::new(2, Vec::new())), 1)),
+        "the pass read the first move"
+    );
+    harness.store.write("urn:ngsi-ld:Vehicle:v", 10.0);
+
+    assert_eq!(near_at_once(&harness.watermark, 10.0).await, Some(ids(&["urn:ngsi-ld:Vehicle:v"])));
+
+    drop(release);
+    assert_eq!(pass.await.expect("the store is readable"), CatchUpPass::Settled);
+    assert_eq!(held_near(&harness.watermark, 10.0), Some(ids(&["urn:ngsi-ld:Vehicle:v"])));
+    assert_eq!(held_near(&harness.watermark, 0.0), Some(HashSet::new()));
+    assert_eq!(near_at_once(&harness.watermark, 10.0).await, Some(ids(&["urn:ngsi-ld:Vehicle:v"])));
+    assert_eq!(near_at_once(&harness.watermark, 0.0).await, Some(HashSet::new()));
+}
+
+/// With no query between them, the pass takes its read in, and the next query
+/// steps from the horizon it recorded.
+#[tokio::test]
+async fn a_vehicle_moved_again_after_a_background_pass_read_is_found_at_its_second_position() {
+    let harness = inline_harness();
+    harness.store.write("urn:ngsi-ld:Vehicle:v", 50.0);
+    harness.watermark.rebuild().await.expect("the store is readable");
+    harness.store.write("urn:ngsi-ld:Vehicle:v", 0.0);
+    let (pass, release) = held_pass(&harness, HeldRead::AnsweredWhenAsked).await;
+    harness.store.write("urn:ngsi-ld:Vehicle:v", 10.0);
+
+    drop(release);
+    assert_eq!(pass.await.expect("the store is readable"), CatchUpPass::Settled);
+    assert_eq!(
+        held_near(&harness.watermark, 0.0),
+        Some(ids(&["urn:ngsi-ld:Vehicle:v"])),
+        "the pass took its read in"
+    );
+    assert_eq!(near_at_once(&harness.watermark, 10.0).await, Some(ids(&["urn:ngsi-ld:Vehicle:v"])));
+    assert_eq!(near_at_once(&harness.watermark, 0.0).await, Some(HashSet::new()));
 }

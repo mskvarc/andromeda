@@ -34,6 +34,16 @@ pub(crate) enum Read {
     Within(ChangeHorizon),
 }
 
+/// When a held bounded change read takes its answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeldRead {
+    /// When it is asked, the answer then held back, as a read whose connection
+    /// was free and whose caller is slow to go on.
+    AnsweredWhenAsked,
+    /// When the hold ends, as a read waiting for its connection.
+    AnsweredWhenReleased,
+}
+
 /// The store another broker process writes. Every row carries the position of
 /// the transaction that wrote it, and the index learns of it only by reading.
 ///
@@ -54,6 +64,9 @@ pub(crate) struct ReplicatedStore {
     reads: Mutex<Vec<(Read, usize)>>,
     /// Holds the next full read's answer until the sender is used or dropped.
     held_full_read: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Holds the next bounded change read until the sender is used or
+    /// dropped, and when it takes its answer.
+    held_bounded_read: Mutex<Option<(HeldRead, oneshot::Receiver<()>)>>,
 }
 
 impl ReplicatedStore {
@@ -111,6 +124,14 @@ impl ReplicatedStore {
     pub(crate) fn hold_next_full_read(&self) -> oneshot::Sender<()> {
         let (release, held) = oneshot::channel();
         *self.held_full_read.lock().expect("the hold lock is not poisoned") = Some(held);
+        release
+    }
+
+    /// Hold the next bounded change read until the returned sender is used or
+    /// dropped, the read taking its answer as `taken` says.
+    pub(crate) fn hold_next_bounded_read(&self, taken: HeldRead) -> oneshot::Sender<()> {
+        let (release, held) = oneshot::channel();
+        *self.held_bounded_read.lock().expect("the hold lock is not poisoned") = Some((taken, held));
         release
     }
 
@@ -201,8 +222,19 @@ impl EntitySpatialSnapshotSource for ReplicatedStore {
         'life1: 'async_trait,
         Self: 'async_trait,
     {
+        let held = self.held_bounded_read.lock().expect("the hold lock is not poisoned").take();
+        let asked = match &held {
+            Some((HeldRead::AnsweredWhenReleased, _)) => None,
+            Some((HeldRead::AnsweredWhenAsked, _)) | None => Some(self.answer(Read::Within(horizon.clone()), Some(horizon))),
+        };
         Box::pin(async move {
-            let read = self.answer(Read::Within(horizon.clone()), Some(horizon))?;
+            if let Some((_, held)) = held {
+                let _released = held.await;
+            }
+            let read = match asked {
+                Some(read) => read,
+                None => self.answer(Read::Within(horizon.clone()), Some(horizon)),
+            }?;
             Ok(if read.locations.len() > bound.get() {
                 BoundedChangeRead::Exceeded
             } else {
