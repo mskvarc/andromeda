@@ -134,6 +134,17 @@ pub trait NameLookup<N: InternedName>: Send + Sync + Debug {
     #[must_use = "name lookups must be awaited"]
     async fn names_of(&self, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError>;
 
+    /// Read dictionary keys back as the names this process holds for them,
+    /// without a statement, or `None` when it does not hold every one of them,
+    /// its check of the tenant schema stamp is due, or it still holds names
+    /// of a schema that check found replaced.
+    ///
+    /// A read holding a connection of the dictionary's pool asks this first:
+    /// it costs no connection, and on `None` the read hands its connection
+    /// back before it asks [`NameLookup::names_of`], so it never waits for a
+    /// second connection of the pool while it holds one.
+    fn names_held(&self, keys: &[N::Key]) -> Option<HashMap<N::Key, N>>;
+
     /// Read dictionary keys back as names in `connection`'s transaction, as
     /// [`NameLookup::names_of`] reads them.
     ///

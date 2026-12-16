@@ -229,7 +229,7 @@ impl GatheredEntities {
     }
 
     /// Every dictionary key the heads and rows hold, each once.
-    fn held_keys(&self) -> HeldKeys {
+    pub(crate) fn held_keys(&self) -> HeldKeys {
         let mut held = HeldKeys::default();
         for row in self.entities.iter().flat_map(|entity| &entity.rows) {
             held.collect(&row.members, &row.sub_attributes);
@@ -243,7 +243,7 @@ impl GatheredEntities {
     /// whose head or a row did not read back, one with a type key that has no
     /// name or no type at all, and one whose rows do not assemble are named
     /// unreadable in their place.
-    fn assemble(self, names: &KeyNames) -> Vec<Result<VersionedEntity, UnreadableEntity>> {
+    pub(crate) fn assemble(self, names: &KeyNames) -> Vec<Result<VersionedEntity, UnreadableEntity>> {
         self.entities.into_iter().map(|entity| entity.assemble(names)).collect()
     }
 

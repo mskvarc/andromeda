@@ -499,6 +499,10 @@ pub(crate) mod tests {
         async fn names_of_on(&self, _connection: &mut PgConnection, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError> {
             self.names_of(keys).await
         }
+
+        fn names_held(&self, _keys: &[N::Key]) -> Option<HashMap<N::Key, N>> {
+            None
+        }
     }
 
     #[test]

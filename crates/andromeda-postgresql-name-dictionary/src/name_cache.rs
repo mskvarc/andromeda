@@ -229,6 +229,14 @@ impl<N: DictionaryRelation> NameCache<N> {
         }
         Ok(())
     }
+
+    /// Whether memory alone may answer at `now`, a reading of the schema
+    /// check's millisecond clock: the tenant's check of the schema stamp is
+    /// not due, and the memory was cleared for every replacement the last
+    /// check found.
+    fn memory_answers(&self, now: u64) -> bool {
+        !self.epoch.check_due(now) && self.cleared_for.load(Ordering::Relaxed) >= self.epoch.replaced()
+    }
 }
 
 #[cfg(test)]
@@ -256,6 +264,7 @@ mod tests {
     use sea_query::PostgresQueryBuilder;
     use sqlx::postgres::{PgConnectOptions, PgPool};
     use std::{
+        collections::HashMap,
         error::Error,
         slice,
         sync::{
@@ -382,6 +391,30 @@ mod tests {
                     // The pool points nowhere, so this only succeeds if no query is issued.
                     let named = cache.names_of(&[<$key>::from(7), <$key>::from(7)]).await.ok();
                     assert_eq!(named.and_then(|names| names.get(&<$key>::from(7)).cloned()), Some(first()));
+                }
+
+                #[tokio::test]
+                async fn the_names_held_in_memory_answer_every_key_without_a_statement() {
+                    let cache = cache::<$name>();
+                    cache.absorb(&[(first(), <$key>::from(7)), (second(), <$key>::from(9))], CachePublication::Publish);
+                    let held = cache.names_held(&[<$key>::from(9), <$key>::from(7), <$key>::from(9)]);
+                    assert_eq!(
+                        held,
+                        Some([(<$key>::from(7), first()), (<$key>::from(9), second())].into_iter().collect())
+                    );
+                    assert_eq!(cache.names_held(&[]), Some(HashMap::new()));
+                }
+
+                /// One key the memory lacks leaves the whole answer to the
+                /// dictionary, which the caller reads once it holds no
+                /// connection of the pool.
+                #[tokio::test]
+                async fn memory_lacking_one_key_answers_none_of_them() {
+                    let cache = cache::<$name>();
+                    cache.absorb(&[(first(), <$key>::from(7))], CachePublication::Publish);
+                    assert_eq!(cache.names_held(&[<$key>::from(7), <$key>::from(8)]), None);
+                    cache.absorb(&[(second(), <$key>::from(9))], CachePublication::Withhold);
+                    assert_eq!(cache.names_held(&[<$key>::from(9)]), None, "a withheld mapping is not held");
                 }
 
                 /// A mapping minted inside a transaction answers neither
@@ -645,6 +678,32 @@ mod tests {
             attributes.keys.get(&"https://example.com/speed".parse::<AttributeName>()?),
             Some(AttributeNameKey::from(9)),
             "a key of the new generation outlives the replacement it was published after"
+        );
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        Ok(())
+    }
+
+    /// The check is not due once the other dictionary's read found the
+    /// replacement, so only the replacement count keeps the stale memory from
+    /// answering.
+    #[tokio::test]
+    async fn memory_from_before_a_replacement_another_dictionary_found_answers_nothing() -> Result<(), Box<dyn Error>> {
+        let (attributes, types) = filled_tenant()?;
+        let reads = AtomicUsize::new(0);
+        attributes.revalidate_epoch(counted_stamp(&reads, Some(2))).await?;
+        assert_eq!(types.names_held(&[EntityTypeNameKey::from(3)]), None);
+        types.revalidate_epoch(counted_stamp(&reads, Some(2))).await?;
+        types.absorb(
+            &[("https://example.com/Vehicle".parse::<EntityTypeName>()?, EntityTypeNameKey::from(5))],
+            CachePublication::Publish,
+        );
+        assert_eq!(
+            types.names_held(&[EntityTypeNameKey::from(5)]),
+            Some(
+                [(EntityTypeNameKey::from(5), "https://example.com/Vehicle".parse::<EntityTypeName>()?)]
+                    .into_iter()
+                    .collect()
+            )
         );
         assert_eq!(reads.load(Ordering::Relaxed), 1);
         Ok(())

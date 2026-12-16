@@ -7,7 +7,11 @@
 //! Entity arrive together. The rows are grouped as they arrive and each
 //! completed group is assembled on its own, so the read holds the rows of one
 //! Entity at a time; the dictionaries are asked for the names of each group's
-//! keys, which they mostly hold already.
+//! keys, which they mostly hold in memory already. A group whose names they
+//! do not hold, or whose names arrive while their check of the schema stamp
+//! is due, ends the read first: the rest of the page is read into memory and
+//! the connection goes back to its pool before the dictionaries read through
+//! it, so the read never waits for its own connection.
 //!
 //! The rows of a settled page read in one statement with its heads are
 //! grouped the same way, the head past the page passed over by the position
@@ -37,10 +41,11 @@ use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
     projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
 };
+use andromeda_postgresql_attribute_instance::name_resolution::names_releasing;
 use andromeda_postgresql_branch::table_of;
 use andromeda_postgresql_context_query::entity_head::{EntityHead, select_head};
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
-use andromeda_postgresql_pool::{pool_share::PoolLane, row_stream::RowStream};
+use andromeda_postgresql_pool::{pool_share::PoolLane, row_stream::RowStream, unread_rows::UnreadRows};
 use andromeda_postgresql_schema::current::{CurrentAttributes, E, Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{
     pg_type::PostgresType,
@@ -50,7 +55,6 @@ use andromeda_postgresql_seaquery::{
 use andromeda_postgresql_stored_values::entity_key::EntityKey;
 use futures::{
     Stream,
-    TryStreamExt,
     stream::{empty, try_unfold},
 };
 use sea_query::{Expr, ExprTrait, Iden, JoinType, Order, Query, SelectStatement};
@@ -144,18 +148,24 @@ struct EntityAssembly {
 impl EntityAssembly {
     /// The Entity `group`, the rows of one head, reads back as, or the
     /// Entity named unreadable, its rows read through the stream's `readers`.
+    /// When the dictionaries' memory does not name every key of the group,
+    /// the `rest` of the page is read out before they read through their pool.
     ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when the rows' columns are not those of
-    /// the statement, a head's key or identifier does not read back, or a
-    /// dictionary lookup fails.
-    async fn entity(&self, group: &[PgRow], readers: &mut StreamReaders) -> Result<StoredEntry<RetrievedEntity>, ContextStoreError> {
+    /// the statement, a head's key or identifier does not read back, the rest
+    /// of the read fails, or a dictionary lookup fails.
+    async fn entity(&self, group: &[PgRow], readers: &mut StreamReaders, rest: &mut UnreadRows) -> Result<StoredEntry<RetrievedEntity>, ContextStoreError> {
         let gathered = GatheredEntities::of_joined(group, self.statement.instance_times(), &mut readers.heads, &mut readers.attribute_rows)?;
-        let assembled = gathered
-            .versioned_through(self.attribute_names.as_ref(), self.entity_type_names.as_ref())
-            .await?;
-        let entity = assembled.into_iter().next().ok_or(StoreInvariant::GroupWithoutHead)?;
+        let names = names_releasing::<ContextStoreError, _>(
+            &gathered.held_keys(),
+            self.attribute_names.as_ref(),
+            self.entity_type_names.as_ref(),
+            rest.release(),
+        )
+        .await?;
+        let entity = gathered.assemble(&names).into_iter().next().ok_or(StoreInvariant::GroupWithoutHead)?;
         Ok(stored_entry(entity.map(|versioned| versioned.retrieved)))
     }
 }
@@ -208,7 +218,7 @@ impl KeptRows {
 /// The rows of a page statement being grouped by the Entity they belong to.
 struct Grouping {
     /// The rows not yet read.
-    rows: RowStream,
+    rows: UnreadRows,
     /// Which of the rows the page keeps.
     kept: KeptRows,
     /// The readers of every row of the result.
@@ -245,7 +255,7 @@ impl Grouping {
     /// Returns [`ContextStoreError`] when the read fails or an Entity's rows
     /// cannot be assembled.
     async fn next(mut self) -> Result<Option<(StoredEntry<RetrievedEntity>, Grouping)>, ContextStoreError> {
-        while let Some(row) = self.rows.try_next().await? {
+        while let Some(row) = self.rows.next().await? {
             if !self.keeps(&row)? {
                 continue;
             }
@@ -253,7 +263,7 @@ impl Grouping {
             if self.key.is_some_and(|current| current != key) {
                 let group = replace(&mut self.group, vec![row]);
                 self.key = Some(key);
-                let entity = self.assembly.entity(&group, &mut self.readers).await?;
+                let entity = self.assembly.entity(&group, &mut self.readers, &mut self.rows).await?;
                 return Ok(Some((entity, self)));
             }
             self.key = Some(key);
@@ -263,7 +273,7 @@ impl Grouping {
             return Ok(None);
         }
         let group = take(&mut self.group);
-        let entity = self.assembly.entity(&group, &mut self.readers).await?;
+        let entity = self.assembly.entity(&group, &mut self.readers, &mut self.rows).await?;
         Ok(Some((entity, self)))
     }
 }
@@ -321,7 +331,7 @@ impl EntityRepository {
         kept: KeptRows,
     ) -> impl Stream<Item = Result<StoredEntry<RetrievedEntity>, ContextStoreError>> + Send + 'static {
         let grouping = Grouping {
-            rows,
+            rows: UnreadRows::Arriving(rows),
             kept,
             readers: StreamReaders::for_one_result(),
             assembly: EntityAssembly {

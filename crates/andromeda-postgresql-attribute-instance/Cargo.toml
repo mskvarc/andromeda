@@ -38,5 +38,7 @@ thiserror = "2.0.21"
 [dev-dependencies]
 allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
+async-trait = "0.1.92"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
+tokio = { version = "1.54.1", features = ["macros", "rt"] }

@@ -121,6 +121,11 @@ pub enum BrokerRole {
     /// for two, swept every second, only the test of a provisional tenant whose database an unfinished drop left
     /// invalid uses, since a tenant unloaded that soon would be loaded again between the requests of any other test.
     Retiring,
+    /// The andromeda stack broker forgetting a dictionary name unused for two seconds, serving the default tenant's
+    /// requests on one connection and answering two temporal instances per attribute, only the tests of reads that
+    /// meet names their dictionaries no longer hold use, since every other test's requests on its default tenant would
+    /// queue on that one connection.
+    Forgetful,
     /// The pgbouncer stack broker keeping at most 32 tenants resident and delivering notifications durably, whose
     /// evicted tenants the dormant tests watch.
     Dormant,

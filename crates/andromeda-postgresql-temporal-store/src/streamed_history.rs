@@ -16,20 +16,25 @@
 //! Entity with Scope events and no attribute row in the window is handed over
 //! in its place too.
 //!
+//! A run whose names the dictionaries do not hold in memory, or that comes
+//! while their check of the schema stamp is due, ends the read first: the
+//! rest of the page is read into memory and the connection goes back to its
+//! pool before the dictionaries read through it, so the read never waits for
+//! its own connection.
+//!
 //! The statement is observed from the moment it is sent to its last row or
 //! its failure; a read abandoned before then records nothing.
 
 use crate::{
-    entity_history_runs::{assembled_entity_histories, entity_of},
+    entity_history_runs::{assembled_entity_history, entity_of},
     error::TemporalStoreError,
     page_history_read::ScopeEvents,
     repo::TemporalRepository,
-    temporal_store_invariant::TemporalStoreInvariant,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
-use andromeda_postgresql_pool::{pool_share::PoolLane, row_stream::RowStream};
+use andromeda_postgresql_pool::{pool_share::PoolLane, row_stream::RowStream, unread_rows::UnreadRows};
 use andromeda_postgresql_query::history_source::HistoryBranch;
 use andromeda_postgresql_temporal_query::{entity_reads::ENTITY_READ_PLANNING, history::build_temporal_history_query, stream_bound::StreamBound};
 use andromeda_telemetry::{
@@ -42,7 +47,6 @@ use andromeda_temporal::{
 };
 use futures::{
     StreamExt,
-    TryStreamExt,
     stream::{empty, try_unfold},
 };
 use sqlx::postgres::PgRow;
@@ -60,7 +64,7 @@ type EntityAnswer = (Identifier, Result<TemporalHistoryOutcome, TemporalError>);
 /// The rows of a page's history being grouped into its Entities.
 pub(crate) struct HistoryGrouping {
     /// The rows not yet read.
-    rows: RowStream,
+    rows: UnreadRows,
     /// When the statement the rows answer was sent; `None` once its rows have
     /// ended and it has been recorded.
     sent: Option<Instant>,
@@ -91,7 +95,7 @@ impl HistoryGrouping {
         entity_type_names: Arc<dyn NameLookup<EntityTypeName>>,
     ) -> HistoryGrouping {
         HistoryGrouping {
-            rows,
+            rows: UnreadRows::Arriving(rows),
             sent: Some(Instant::now()),
             // clone: the stream outlives the page's identifiers, and walks them to hand over Scope-only Entities in place.
             pending: entity_ids.iter().cloned().collect(),
@@ -122,7 +126,7 @@ impl HistoryGrouping {
             if let Some(answer) = self.ready.pop_front() {
                 return Ok(Some((answer, self)));
             }
-            let next_row = self.rows.try_next().await;
+            let next_row = self.rows.next().await;
             if let Some(sent) = self.sent.take_if(|_| !matches!(next_row, Ok(Some(_)))) {
                 record_statement(ObservedStatement::TemporalHistory, sent, Outcome::of(&next_row));
             }
@@ -177,13 +181,13 @@ impl HistoryGrouping {
             }
             self.hand_over_scope(before);
         }
-        // clone: the run is decoded under its Entity, which then names the answer.
-        let decoded = assembled_entity_histories(vec![(entity_id.clone(), group)], self.attribute_names.as_ref(), self.entity_type_names.as_ref()).await?;
-        let attributes = decoded
-            .into_iter()
-            .next()
-            .map(|(_, attributes)| attributes)
-            .ok_or(TemporalStoreError::from(TemporalStoreInvariant::HistoryRunWithoutEntity))?;
+        let attributes = assembled_entity_history(
+            group,
+            self.attribute_names.as_ref(),
+            self.entity_type_names.as_ref(),
+            released(&mut self.rows, &mut self.sent),
+        )
+        .await?;
         let scope = self.scope.remove(&entity_id).unwrap_or_else(|| Ok(Vec::new()));
         let observations = scope.and_then(|mut observations| {
             observations.extend(attributes?);
@@ -199,6 +203,21 @@ impl HistoryGrouping {
             self.ready.push_back((entity_id, outcome(scope)));
         }
     }
+}
+
+/// End the read whose remaining `rows` are still arriving by reading them
+/// into memory, which hands its connection back to its pool, and record the
+/// statement sent at `sent` as ended there.
+///
+/// # Errors
+///
+/// Returns [`TemporalStoreError`] when the read fails.
+async fn released(rows: &mut UnreadRows, sent: &mut Option<Instant>) -> Result<(), TemporalStoreError> {
+    let released = rows.release().await;
+    if let Some(sent) = sent.take() {
+        record_statement(ObservedStatement::TemporalHistory, sent, Outcome::of(&released));
+    }
+    Ok(released?)
 }
 
 /// The history `observations` read back as, or the failure that kept them
