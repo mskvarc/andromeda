@@ -89,6 +89,13 @@ impl TransactionStart {
         self
     }
 
+    /// The advisory lock the transaction takes in the message that carries
+    /// its `BEGIN`; `None` when it takes none.
+    #[must_use]
+    pub const fn lock(&self) -> Option<TransactionLock> {
+        self.lock
+    }
+
     /// Begin the transaction on `connection`.
     ///
     /// # Errors
@@ -241,6 +248,13 @@ mod tests {
                 .rendered(),
             "BEGIN; SET LOCAL plan_cache_mode = 'force_generic_plan'; SELECT pg_advisory_xact_lock_shared(hashtext('tenant.claims'))"
         );
+    }
+
+    #[test]
+    fn a_start_names_the_lock_it_takes_and_none_without_one() {
+        let lock = TransactionLock::new("tenant.claims", LockSharing::Exclusive);
+        assert_eq!(TransactionStart::default().with_lock(lock).lock(), Some(lock));
+        assert_eq!(TransactionStart::default().lock(), None);
     }
 
     #[test]
