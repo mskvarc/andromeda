@@ -11,9 +11,6 @@ use thiserror::Error;
 /// `InternalError`.
 #[derive(Debug, Error)]
 pub enum EntityMapInvariant {
-    /// The map's lifetime carries its expiry outside the representable range.
-    #[error("the entity map lifetime is outside the representable time range")]
-    LifetimeOutOfRange,
     /// A freshly minted Entity Map identifier is not an identifier.
     #[error("a minted entity map identifier is invalid: {0}")]
     MintedIdentifier(#[source] EntityMapIdParseError),

@@ -107,7 +107,7 @@ where
 mod tests {
     use crate::error::EntityMapHttpClassify;
     use andromeda_entity_map::{entity_map_invariant::EntityMapInvariant, error::EntityMapError};
-    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::EntityMapId};
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
     use std::error::Error;
@@ -128,7 +128,9 @@ mod tests {
                 NgsiLdErrorType::InternalError,
             ),
             (
-                EntityMapError::Invariant(EntityMapInvariant::LifetimeOutOfRange),
+                EntityMapError::Invariant(EntityMapInvariant::MintedIdentifier(
+                    "urn:ngsi-ld:Vehicle:1".parse::<EntityMapId>().expect_err("not an Entity Map identifier"),
+                )),
                 NgsiLdErrorType::InternalError,
             ),
         ] {

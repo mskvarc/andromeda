@@ -37,9 +37,6 @@ pub enum SnapshotValidationReason {
     /// A patch touched the query definitions.
     #[error("the Snapshot query definitions are immutable")]
     QueryDefinitionsImmutable,
-    /// The requested lifetime carries the expiry outside the representable range.
-    #[error("snapshotLifetime is outside the representable time range")]
-    LifetimeOutOfRange,
     /// The requested lifetime is not positive.
     #[error("snapshotLifetime must be positive")]
     LifetimeNotPositive,
