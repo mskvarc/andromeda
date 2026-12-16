@@ -21,7 +21,7 @@ use crate::{
         instance::{Attribute, AttributeValue},
         key_screening::{member_segment, screen_keys_in_instances, screen_keys_in_redefined},
         member_decoding::refusal,
-        member_value_reading::{present_member, present_member_by},
+        member_value_reading::present_member,
         structure_budget::{self, Recorded},
     },
     attribute_strip::AttributeStrip,
@@ -32,7 +32,10 @@ use crate::{
     request_body::{Bounding, HeldMembers, RequestBody},
     request_node::{NodeRead, read_bounded_request_node, read_request_node},
     scope_member::ScopeMember,
-    temporal::simplified_unfold::{Listing, instances_of, instances_of_shape, listed_items},
+    temporal::{
+        simplified_unfold::{Listing, instances_of},
+        written_temporal_entity::written_scope::written_scope,
+    },
 };
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_ngsi_ld_lexicon::{
@@ -45,12 +48,12 @@ use andromeda_ngsi_ld_representation::{
         compact_key_error::CompactKeyError,
         member_name::{NameStanding, member_name_reading, screen_member_name},
     },
-    compact_node::{CompactNode, NodeKind, NodeMembers, NodeShape, context_reading::ContextReading, produced_node::ProducedNode},
+    compact_node::{CompactNode, NodeShape, context_reading::ContextReading, produced_node::ProducedNode},
     embedded_context_admission::is_native_json_member,
     expansion_key_terms::ExpansionKeyTerms,
     redefined_members::{RedefinedMember, RedefinedMembers},
     redefining_term::DefinedTerm,
-    value_budget::Spent,
+    value_budget::{BudgetStanding, Spent},
 };
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use chrono::{DateTime, Utc};
@@ -109,6 +112,7 @@ impl WrittenTemporalEntity {
         let NodeShape::Object(members) = node.shape() else {
             return Err(NodeRefusal::NotAnObject.into());
         };
+        structure_budget::spend(node, Recorded::Document);
         let mut written = WrittenTemporalEntity {
             id: None,
             type_: None,
@@ -119,6 +123,7 @@ impl WrittenTemporalEntity {
             redefined: RedefinedMembers::default(),
         };
         let mut costs: HashMap<AttributeName, Spent> = HashMap::new();
+        let mut reified_scope = BudgetStanding::Within;
         for (name, member) in members {
             let at = |error: NodeReadError| error.within_member(&name);
             if let Some(term) = name.redefining_term() {
@@ -127,10 +132,15 @@ impl WrittenTemporalEntity {
             }
             match name.as_ref() {
                 keyword::CONTEXT | compact_properties::CREATED_AT | compact_properties::MODIFIED_AT | compact_properties::DELETED_AT => {}
-                keyword::ID_ALIAS => written.id = optional(member, RefusedMember::Id).map_err(at)?,
-                keyword::TYPE_ALIAS => written.type_ = optional(member, RefusedMember::Type).map_err(at)?,
-                compact_properties::EXPIRES_AT => written.expires_at = optional(member, RefusedMember::ExpiresAt).map_err(at)?.map(NgsiLdDateTime::get),
-                compact_properties::SCOPE => written.scope = written_scope(member).map_err(at)?,
+                keyword::ID_ALIAS => own(member, &mut written.id, optional(member, RefusedMember::Id).map_err(at)?, counted_once),
+                keyword::TYPE_ALIAS => own(member, &mut written.type_, optional(member, RefusedMember::Type).map_err(at)?, counted_types),
+                compact_properties::EXPIRES_AT => own(
+                    member,
+                    &mut written.expires_at,
+                    optional(member, RefusedMember::ExpiresAt).map_err(at)?.map(NgsiLdDateTime::get),
+                    counted_once,
+                ),
+                compact_properties::SCOPE => (written.scope, reified_scope) = written_scope(member).map_err(at)?,
                 attribute => {
                     // The member a later one of the same name replaces is
                     // dropped and gives back what it was recorded for before
@@ -159,6 +169,7 @@ impl WrittenTemporalEntity {
                 }
             }
         }
+        structure_budget::carry(node, reified_scope);
         Ok(written)
     }
 
@@ -282,7 +293,8 @@ impl<'de> Deserialize<'de> for WrittenTemporalEntity {
 impl RequestBody for WrittenTemporalEntity {
     /// Each geometry and each growing member is recorded within the bounds.
     /// The evolution document is held to the entity value limit as a whole
-    /// (clause 6.3.2), so the same budget bounds the instances it carries.
+    /// (clause 6.3.2), so the same budget bounds the instances it carries; a
+    /// reified Scope, recorded as a document of its own, is held to it apart.
     const BOUNDING: Bounding<WrittenTemporalEntity> = Bounding::Within(read_bounded_request_node);
     /// A member under a term redefining a core term is held as written, as
     /// an entity's is.
@@ -323,58 +335,26 @@ fn optional<'n, T: DeserializeOwned, N: CompactNode<'n>>(node: N, name: RefusedM
     present_member(node, name).map(Some)
 }
 
-/// The Scope a node writes: a history of instances when it is one instance
-/// object or a non-empty array of them (clause 4.5.6), the paths of clause
-/// 4.18 otherwise.
-///
-/// An array of instances opens with an object, so its elements are shaped
-/// once, to tell instances from paths and to read the instances; an array
-/// opening with anything else is read as paths without being shaped.
-fn written_scope<'n, N: CompactNode<'n>>(node: N) -> Result<Option<WrittenScope>, NodeReadError> {
-    match node.shape() {
-        NodeShape::Object(members) if holds_no_value(&members) => {
-            let (instances, _) = instances_of_shape(compact_properties::SCOPE, node, NodeShape::Object(members))?;
-            Ok(Some(WrittenScope::Reified(instances)))
-        }
-        NodeShape::Array(items) if items.first().is_some_and(|item| item.node_kind() == NodeKind::Object) => {
-            let shaped: Vec<_> = items.into_iter().map(|item| (item, item.shape())).collect();
-            if shaped.iter().all(|(_, shape)| is_instance_object(shape)) {
-                return Ok(Some(WrittenScope::Reified(listed_items(compact_properties::SCOPE, shaped)?)));
-            }
-            scope_paths(node)
-        }
-        NodeShape::Null
-        | NodeShape::Boolean(_)
-        | NodeShape::Number(_)
-        | NodeShape::String(_)
-        | NodeShape::Array(_)
-        | NodeShape::Object(_)
-        | NodeShape::Geometry(_) => scope_paths(node),
-    }
+/// Put `read`, a member of the evolution's own the node writes, in `slot`,
+/// recorded as the values `counted` says the count is certain to make of it
+/// in place of the member of the same name it replaces.
+fn own<'n, N: CompactNode<'n>, T>(node: N, slot: &mut Option<T>, read: Option<T>, counted: fn(Option<&T>) -> usize) {
+    structure_budget::respend(node, counted(slot.as_ref()), counted(read.as_ref()));
+    *slot = read;
 }
 
-/// The Scope paths of clause 4.18 a node writes.
-fn scope_paths<'n, N: CompactNode<'n>>(node: N) -> Result<Option<WrittenScope>, NodeReadError> {
-    let paths = present_member_by(node, RefusedMember::Scope, ScopeMember::from_node)?;
-    Ok(Some(WrittenScope::Paths(paths)))
+/// The values the count makes of an identifier or an instant: one.
+fn counted_once<T>(member: Option<&T>) -> usize {
+    usize::from(member.is_some())
 }
 
-/// Whether a node shaped as `shape` is an object standing for a Scope
-/// instance.
-fn is_instance_object<'n, N: CompactNode<'n>>(shape: &NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> bool {
-    match shape {
-        NodeShape::Object(members) => holds_no_value(members),
-        NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Array(_) | NodeShape::Geometry(_) => false,
-    }
+/// The values the count is certain to make of the types of the evolution:
+/// one at least, unless the body writes them as an empty array.
+fn counted_types(types: Option<&EntityTypeValue>) -> usize {
+    usize::from(types.is_some_and(|types| types.iter().next().is_some()))
 }
 
-/// Whether the members of an object hold no `@value`. One that does is a
-/// value object (JSON-LD 1.1 section 9.5), the form compaction writes a Scope
-/// string in under a default language (JSON-LD 1.1 API section 6.3.2), so it
-/// is one Scope item, whatever it holds beside, and never an instance.
-fn holds_no_value<N: Copy>(members: &NodeMembers<'_, N>) -> bool {
-    !members.contains(keyword::VALUE)
-}
+mod written_scope;
 
 #[cfg(test)]
 mod tests;

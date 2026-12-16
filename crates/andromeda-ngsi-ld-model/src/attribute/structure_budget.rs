@@ -9,9 +9,14 @@
 //! certain to be over its limit, and the rest of that structure is skipped
 //! instead of recorded. A node read without a budget records everything.
 
+use crate::{
+    attribute::{instance::Attribute, one_or_many::OneOrMany, value_member::ValueMember},
+    node_refusal::NodeReadError,
+};
+use andromeda_json_literal::piece::JsonKind;
 use andromeda_ngsi_ld_representation::{
     compact_node::CompactNode,
-    value_budget::{BudgetMark, Spent, ValueBudget},
+    value_budget::{BudgetMark, BudgetStanding, Spent, ValueBudget},
 };
 
 /// An element of an entity's structure the reading records, by the values
@@ -19,13 +24,16 @@ use andromeda_ngsi_ld_representation::{
 /// elements below it, which are recorded on their own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Recorded {
+    /// The document itself, counted as one value whatever it holds.
+    Document,
     /// An attribute or sub-attribute member, counted as one value whatever
     /// it holds: the NGSI-LD Null in its place is one.
     Member,
     /// An instance counted for itself alone.
     Instance,
     /// An instance of the entity model, counted as itself and the family the
-    /// expansion always writes for it.
+    /// expansion always writes for it, before what it holds is read
+    /// ([`spend_contents`]).
     TypedInstance,
 }
 
@@ -33,9 +41,95 @@ impl Recorded {
     /// The values the count is certain to make of the element.
     const fn values(self) -> usize {
         match self {
-            Recorded::Member | Recorded::Instance => 1,
+            Recorded::Document | Recorded::Member | Recorded::Instance => 1,
             Recorded::TypedInstance => 2,
         }
+    }
+}
+
+/// The instance of the entity model `read` reads from `node`, recorded as a
+/// [`Recorded::TypedInstance`] before it is read and its contents once it is.
+///
+/// # Errors
+///
+/// Returns the refusal of `read`.
+pub(crate) fn typed_instance<'n, N: CompactNode<'n>>(node: N, read: impl FnOnce() -> Result<Attribute, NodeReadError>) -> Result<Attribute, NodeReadError> {
+    spend(node, Recorded::TypedInstance);
+    read().inspect(|instance| spend_contents(node, instance))
+}
+
+/// Record what the instance `instance`, read from `node` once it was recorded
+/// as a [`Recorded::TypedInstance`], holds beside itself and its family.
+pub(crate) fn spend_contents<'n, N: CompactNode<'n>>(node: N, instance: &Attribute) {
+    if let Some(budget) = node.value_budget() {
+        budget.spend_structure(contents(instance));
+    }
+}
+
+/// The values the count is certain to make of what `instance` holds beside
+/// itself and its family: one for each system member it carries, which the
+/// expansion writes as it is, and one for a value the count makes a value of
+/// whatever it holds. Its own sub-attributes are recorded as they are read.
+fn contents(instance: &Attribute) -> usize {
+    let common = instance.common();
+    let members = [
+        common.dataset_id.is_some(),
+        common.observed_at.is_some(),
+        common.expires_at.is_some(),
+        common.deleted_at.is_some(),
+        common.instance_id.is_some(),
+    ];
+    members.into_iter().filter(|carried| *carried).count() + usize::from(has_counted_value(instance))
+}
+
+/// Whether the count is certain to make a value of the value `instance`
+/// holds: a geometry, a language map, a list and an object list are counted
+/// however much they hold, one object or one term once, and a Property value
+/// once when it is a string, a number or a boolean. An array or an object
+/// may expand to nothing, as may a JSON literal, and a member held as written
+/// is the JSON-LD processor's to expand.
+fn has_counted_value(instance: &Attribute) -> bool {
+    match instance {
+        Attribute::Property(property) => property
+            .value
+            .read()
+            .is_some_and(|value| matches!(value.literal().piece().kind(), JsonKind::Boolean | JsonKind::Number | JsonKind::String)),
+        Attribute::Relationship(relationship) => matches!(relationship.object, ValueMember::Read(OneOrMany::One(_))),
+        Attribute::VocabProperty(vocab) => matches!(vocab.vocab, ValueMember::Read(OneOrMany::One(_))),
+        Attribute::GeoProperty(geo) => !geo.value.is_redefined(),
+        Attribute::LanguageProperty(language) => !language.language_map.is_redefined(),
+        Attribute::ListProperty(list) => !list.value_list.is_redefined(),
+        Attribute::ListRelationship(list) => !list.object_list.is_redefined(),
+        Attribute::JsonProperty(_) => false,
+    }
+}
+
+/// Record `values`, what the count is certain to make of a member of the
+/// document's own, in place of `replaced`, what it was certain to make of the
+/// member of the same name the later one replaces.
+pub(crate) fn respend<'n, N: CompactNode<'n>>(node: N, replaced: usize, values: usize) {
+    if let Some(budget) = node.value_budget() {
+        budget.refund_structure(replaced);
+        budget.spend_structure(values);
+    }
+}
+
+/// Run `read`, which records the elements of a document the count admits
+/// apart from the one `node` belongs to, held to the same limit (a reified
+/// Scope beside its Temporal Evolution), and return what it read with the
+/// standing of that document.
+pub(crate) fn apart<'n, N: CompactNode<'n>, T>(node: N, read: impl FnOnce() -> T) -> (T, BudgetStanding) {
+    match node.value_budget() {
+        Some(budget) => budget.apart(read),
+        None => (read(), BudgetStanding::Within),
+    }
+}
+
+/// Hold the entity `node` belongs to to the standing of a document read
+/// [`apart`] beside it.
+pub(crate) fn carry<'n, N: CompactNode<'n>>(node: N, standing: BudgetStanding) {
+    if let Some(budget) = node.value_budget() {
+        budget.carry(standing);
     }
 }
 
@@ -206,9 +300,10 @@ mod tests {
 
     /// An attribute written again replaces the earlier one, so only the last
     /// is what the entity holds and what the budget is spent on. Each `a`
-    /// costs the budget 21 (the member and ten instances of two), so the four
-    /// would spend 84 of the 51 a limit of 50 admits; the entity kept, `a` and
-    /// `z`, counts 38 values and is within the limit.
+    /// costs the budget 31 (the member and ten instances of three: the
+    /// instance, its family and its value), so the four would spend 124 of the
+    /// 51 a limit of 50 admits; the entity kept, `a` and `z`, counts 38 values
+    /// with the entity, its `id` and its `type`, and is within the limit.
     #[test]
     fn an_attribute_written_again_gives_back_what_the_replaced_one_was_recorded_for() {
         let text = format!(
@@ -224,23 +319,24 @@ mod tests {
         pretty_assertions::assert_eq!(instances.len(), 10);
     }
 
-    /// Under a limit of 1,000 values, an entity holds at most 333 concise
-    /// attributes (each the member, its instance and its value), 499
-    /// instances listed by one member (each the instance and its value), and
-    /// 332 concise sub-attributes beside the instance holding them. The
-    /// reading keeps one element more than each and stops, every element
-    /// charged what the count is certain to make of it: a member one, an
-    /// instance of the entity model two.
+    /// Under a limit of 1,000 values, an entity counts three values of its
+    /// own (itself, its `id` and its `type`) and holds at most 249 concise
+    /// attributes (each the member, its instance, the instance's family and
+    /// its value), 332 instances listed by one member (each the instance, its
+    /// family and its value), and 248 concise sub-attributes beside the
+    /// instance holding them. The reading charges every element what the
+    /// count is certain to make of it but leaves the entity's own three
+    /// values uncharged, so it stops within two elements past each.
     #[test]
-    fn the_reading_stops_one_element_past_what_an_entity_within_the_limit_holds() {
+    fn the_reading_stops_two_elements_past_what_an_entity_within_the_limit_holds() {
         let concise = read(&entity_with((0..3_000).map(|index| (format!("a{index}"), Value::from(index)))), Some(1_000));
-        pretty_assertions::assert_eq!(concise.attrs.len(), 334);
+        pretty_assertions::assert_eq!(concise.attrs.len(), 251);
 
         let listed = read(&entity_with([("a".to_owned(), Value::from(vec![property(); 3_000]))]), Some(1_000));
         let AttributeValue::Multiple(instances) = &listed.attrs["a"] else {
             panic!("an array of instances");
         };
-        pretty_assertions::assert_eq!(instances.len(), 500);
+        pretty_assertions::assert_eq!(instances.len(), 334);
 
         let mut instance = property();
         for index in 0..3_000 {
@@ -253,7 +349,43 @@ mod tests {
         let Attribute::Property(property) = attribute.as_ref() else {
             panic!("a Property");
         };
-        pretty_assertions::assert_eq!(property.common.sub_attributes.len(), 333);
+        pretty_assertions::assert_eq!(property.common.sub_attributes.len(), 250);
+    }
+
+    /// The count makes a value of an instance's system members and of a value
+    /// every reading of which it counts; a value that may expand to nothing
+    /// (an array, an object, a JSON literal) is left uncharged.
+    #[test]
+    fn an_instance_is_charged_its_system_members_and_a_value_the_count_always_counts() {
+        let charged = |instance: Value| {
+            let raw = RawJson::validated(entity_with([("a".to_owned(), instance)])).expect("JSON");
+            let budget = ValueBudget::new(bounds(1_000).entity_values());
+            let read =
+                <Entity>::read_node(ContextReading::keyword_spellings().read(BoundedPiece::new(raw.piece(), bounds(1_000).geometry_positions(), &budget)));
+            assert!(read.is_ok(), "{read:?}");
+            1_001 - budget.structure_left()
+        };
+        for (instance, values) in [
+            (json!({"type": "Property", "value": 1}), 4),
+            (json!({"type": "Property", "value": "a"}), 4),
+            (json!({"type": "Property", "value": true}), 4),
+            (json!({"type": "Property", "value": []}), 3),
+            (json!({"type": "Property", "value": {"a": 1}}), 3),
+            (
+                json!({"type": "Property", "value": 1, "observedAt": "2030-01-01T00:00:00Z", "datasetId": "urn:ngsi-ld:Dataset:a", "expiresAt": "2030-01-01T00:00:00Z"}),
+                7,
+            ),
+            (json!({"type": "Relationship", "object": "urn:ngsi-ld:T:2"}), 4),
+            (json!({"type": "Relationship", "object": ["urn:ngsi-ld:T:2", "urn:ngsi-ld:T:3"]}), 3),
+            (json!({"type": "GeoProperty", "value": {"type": "Point", "coordinates": [0, 0]}}), 4),
+            (json!({"type": "LanguageProperty", "languageMap": {"en": "a"}}), 4),
+            (json!({"type": "VocabProperty", "vocab": "a"}), 4),
+            (json!({"type": "ListProperty", "valueList": [1]}), 4),
+            (json!({"type": "ListRelationship", "objectList": ["urn:ngsi-ld:T:2"]}), 4),
+            (json!({"type": "JsonProperty", "json": {"a": 1}}), 3),
+        ] {
+            pretty_assertions::assert_eq!(charged(instance.clone()), values, "{instance}");
+        }
     }
 
     #[test]

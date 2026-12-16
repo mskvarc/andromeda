@@ -104,7 +104,9 @@ fn shaped_member_value<'n, N: CompactNode<'n>>(name: &str, member: N, shape: Ele
         return Ok(AttributeValue::NgsiLdNull);
     }
     match shape {
-        NodeShape::Array(items) => match read_member_array::<N, _>(items, Recorded::TypedInstance, |item, shape| shaped_instance(name, item, shape))? {
+        NodeShape::Array(items) => match read_member_array::<N, _>(items, Recorded::TypedInstance, |item, shape| {
+            shaped_instance(name, item, shape).inspect(|instance| structure_budget::spend_contents(item, instance))
+        })? {
             ArrayMember::Instances(instances) => Ok(AttributeValue::Multiple(instances)),
             ArrayMember::PropertyValue => lone(member, || Attribute::concise_property(member)),
         },
@@ -115,11 +117,10 @@ fn shaped_member_value<'n, N: CompactNode<'n>>(name: &str, member: N, shape: Ele
 }
 
 /// The member `read` reads as the one instance written in place of `member`,
-/// recorded as an instance of the entity model before it is read; the
-/// instances of an array are recorded as the array is read.
+/// recorded as an instance of the entity model; the instances of an array are
+/// recorded as the array is read.
 fn lone<'n, N: CompactNode<'n>>(member: N, read: impl FnOnce() -> Result<Attribute, NodeReadError>) -> Result<AttributeValue, NodeReadError> {
-    structure_budget::spend(member, Recorded::TypedInstance);
-    read().map(single)
+    structure_budget::typed_instance(member, read).map(single)
 }
 
 /// Read one node written where one attribute instance stands.
