@@ -372,6 +372,89 @@ fn the_pairs_of_a_simplified_attribute_past_the_limit_are_cut() {
     pretty_assertions::assert_eq!(written_within(&body, 1_000).attrs["speed"].len(), 80);
 }
 
+fn observed_instances(count: usize) -> Value {
+    json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": instances(count)})
+}
+
+fn plain_instances(count: usize) -> Value {
+    json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": Value::from(vec![json!({"type": "Property", "value": 1}); count])})
+}
+
+fn simplified_pairs(count: usize) -> Value {
+    let pairs = Value::from(vec![json!([1, "2030-01-01T00:00:00Z"]); count]);
+    json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": {"type": "Property", "values": pairs}})
+}
+
+/// Clause 6.3.2: under a limit of 1,000 values an evolution counts three
+/// values of its own (itself, its `id` and its `type`) and one for its
+/// attribute, so it holds at most 249 instances with `observedAt` or
+/// simplified pairs (each the instance, its family, its `observedAt` and its
+/// value) and 332 instances without `observedAt` (each the instance, its
+/// family and its value). The reading charges each what the count is certain
+/// to make of it, so it stops at the instance past each, reads a body of as
+/// many as an evolution within the limit holds whole, and refuses a body of
+/// one more.
+#[test]
+fn the_reading_stops_one_instance_past_what_an_evolution_within_the_limit_holds() {
+    for (shape, body, within) in [
+        ("instances with observedAt", observed_instances as fn(usize) -> Value, 249),
+        ("instances without observedAt", plain_instances, 332),
+        ("simplified pairs", simplified_pairs, 249),
+    ] {
+        pretty_assertions::assert_eq!(kept_within(&body(3_000), 1_000).attrs["speed"].len(), within + 1, "{shape}");
+        pretty_assertions::assert_eq!(written_within(&body(within), 1_000).attrs["speed"].len(), within, "{shape}");
+        assert!(refused_within(&body(within + 1), 1_000), "{shape}");
+    }
+}
+
+/// The object holding simplified pairs is no instance, so an attribute of no
+/// pairs costs the count its member alone, and the reading charges it no
+/// more.
+#[test]
+fn an_attribute_of_no_pairs_is_charged_its_member_alone() {
+    let mut body = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"});
+    for index in 0..997 {
+        body[format!("a{index}").as_str()] = json!({"type": "Property", "values": []});
+    }
+    pretty_assertions::assert_eq!(written_within(&body, 1_000).attrs.len(), 997);
+}
+
+/// Clause 6.3.2: the write counts a reified Scope as a document of its own,
+/// beside the evolution's, each held to the limit apart. Under a limit of
+/// 1,000 values a Scope of 240 instances counts 962 (itself, its member and
+/// four values an instance) and the attribute of 240 instances 964, so the
+/// two are read whole together; a Scope of 300 instances counts 1,202 and
+/// is refused.
+#[test]
+fn a_reified_scope_is_held_to_the_limit_apart_from_the_attributes() {
+    let body = |scopes: usize| {
+        let scope = Value::from(vec![json!({"type": "Property", "value": "/a", "observedAt": "2030-01-01T00:00:00Z"}); scopes]);
+        json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "scope": scope, "speed": instances(240)})
+    };
+    let both = written_within(&body(240), 1_000);
+    assert!(
+        matches!(both.scope, Some(WrittenScope::Reified(ref instances)) if instances.len() == 240),
+        "{:?}",
+        both.scope
+    );
+    pretty_assertions::assert_eq!(both.attrs["speed"].len(), 240);
+    assert!(refused_within(&body(300), 1_000));
+}
+
+/// An `id`, `type` or `expiresAt` written again replaces the earlier one, so
+/// the evolution counts it once.
+#[test]
+fn a_member_of_the_evolution_written_again_is_charged_once() {
+    let body = |copies: usize| {
+        let own = r#""id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","expiresAt":"2030-01-01T00:00:00Z""#;
+        format!(r#"{{{},"speed":{}}}"#, vec![own; copies].join(","), instances(248))
+    };
+    for copies in [1, 4] {
+        let read = read_within_bounds::<WrittenTemporalEntity>(body(copies).as_bytes(), ContextReading::keyword_spellings(), bounds(1_000));
+        assert!(read.is_ok(), "{copies}: {read:?}");
+    }
+}
+
 #[test]
 fn the_attributes_of_an_evolution_past_the_limit_are_cut() {
     let mut body = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"});

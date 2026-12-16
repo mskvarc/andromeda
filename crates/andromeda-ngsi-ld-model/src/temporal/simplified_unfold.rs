@@ -108,9 +108,10 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
         if structure_budget::is_spent(pair) {
             break;
         }
-        structure_budget::spend(pair, Recorded::Instance);
         let within = |error: NodeReadError| error.within_member(plural).within_element(index);
-        out.push(pair_instance(attribute, family, pair).map_err(within)?);
+        // A pair becomes an instance of the entity model, as an instance
+        // object does, so it is recorded as one.
+        out.push(structure_budget::typed_instance(pair, || pair_instance(attribute, family, pair)).map_err(within)?);
     }
     Ok(())
 }
@@ -154,7 +155,6 @@ pub(crate) fn instances_of_shape<'n, N: CompactNode<'n>>(
         shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
             let mut instances = Vec::new();
             if !structure_budget::is_spent(node) {
-                structure_budget::spend(node, Recorded::Instance);
                 listed_item(name, node, shape, &mut instances).map_err(|error| error.within_element(0))?;
             }
             Ok((instances, Listing::Single))
@@ -164,7 +164,8 @@ pub(crate) fn instances_of_shape<'n, N: CompactNode<'n>>(
 
 /// The instances the elements of an array written under the attribute name
 /// `name` stand for, each element handed over with its shape, read up to the
-/// structure budget.
+/// structure budget. No more room is taken for them than the budget leaves
+/// for instances.
 ///
 /// # Errors
 ///
@@ -173,21 +174,23 @@ pub(crate) fn listed_items<'n, N: CompactNode<'n>>(
     name: &str,
     shaped: impl IntoIterator<Item = (N, NodeShape<'n, Vec<N>, NodeMembers<'n, N>>)>,
 ) -> Result<Vec<Attribute>, NodeReadError> {
-    let shaped = shaped.into_iter();
-    let mut instances = Vec::with_capacity(shaped.size_hint().0);
+    let mut shaped = shaped.into_iter().peekable();
+    let written = shaped.size_hint().0;
+    let room = shaped.peek().and_then(|(item, _)| structure_budget::room(*item, Recorded::TypedInstance));
+    let mut instances = Vec::with_capacity(room.map_or(written, |room| room.min(written)));
     for (index, (item, shape)) in shaped.enumerate() {
         if structure_budget::is_spent(item) {
             break;
         }
-        structure_budget::spend(item, Recorded::Instance);
         listed_item(name, item, shape, &mut instances).map_err(|error| error.within_element(index))?;
     }
     Ok(instances)
 }
 
 /// Add to `instances` what the item `item` of a listing, shaped as `shape`,
-/// stands for: the instances of a simplified attribute object, or the one
-/// instance any other node is.
+/// stands for: the instances of a simplified attribute object, each pair
+/// recorded as it is read, or the one instance any other node is. The object
+/// holding the pairs is no instance, and the count makes nothing of it.
 fn listed_item<'n, N: CompactNode<'n>>(
     name: &str,
     item: N,
@@ -203,7 +206,7 @@ fn listed_item<'n, N: CompactNode<'n>>(
             shape.map_children(|items| items, ReadingMembers::Whole)
         }
     };
-    instances.push(Attribute::from_shape(name, item, instance)?);
+    instances.push(structure_budget::typed_instance(item, || Attribute::from_shape(name, item, instance))?);
     Ok(())
 }
 

@@ -16,8 +16,8 @@ use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use std::cell::Cell;
 
 /// The values of one entity that may still be recorded, and the values the
-/// attributes, instances and sub-attributes recorded so far are certain to
-/// cost.
+/// structure recorded so far (the document, the members of its own it names,
+/// its attributes, instances and sub-attributes) is certain to cost.
 ///
 /// The two are counted apart. The entity count makes every value of the first
 /// beside the structure that holds it, so a structural element spent from the
@@ -27,10 +27,24 @@ use std::cell::Cell;
 /// the entity certain to be refused.
 #[derive(Debug)]
 pub struct ValueBudget {
+    /// The values a budget no element was recorded against admits: the limit
+    /// and one more.
+    admitted: usize,
     /// The values the budget still admits.
     remaining: Cell<usize>,
     /// The values of structure the budget still admits.
     remaining_structure: Cell<usize>,
+}
+
+/// Whether what was recorded against a [`ValueBudget`] is certain to be over
+/// its limit.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BudgetStanding {
+    /// The count may still admit it.
+    #[default]
+    Within,
+    /// Either part of the budget is spent, so the count refuses it.
+    Exceeded,
 }
 
 impl ValueBudget {
@@ -38,9 +52,11 @@ impl ValueBudget {
     /// values and one more, and as many values of structure.
     #[must_use]
     pub const fn new(limit: JsonValueLimit) -> ValueBudget {
+        let admitted = limit.get().saturating_add(1);
         ValueBudget {
-            remaining: Cell::new(limit.get().saturating_add(1)),
-            remaining_structure: Cell::new(limit.get().saturating_add(1)),
+            admitted,
+            remaining: Cell::new(admitted),
+            remaining_structure: Cell::new(admitted),
         }
     }
 
@@ -67,6 +83,12 @@ impl ValueBudget {
         self.remaining_structure.set(self.remaining_structure.get().saturating_sub(values));
     }
 
+    /// Give `values` of structure back: they were recorded for an element a
+    /// later one replaced, which the count does not make.
+    pub fn refund_structure(&self, values: usize) {
+        self.remaining_structure.set(self.remaining_structure.get().saturating_add(values));
+    }
+
     /// Whether the budget admits no further attribute, instance or
     /// sub-attribute.
     #[must_use]
@@ -86,6 +108,40 @@ impl ValueBudget {
     #[must_use]
     pub const fn is_exceeded(&self) -> bool {
         self.is_spent() || self.is_structure_spent()
+    }
+
+    /// Whether what was recorded is certain to be over the limit.
+    #[must_use]
+    pub const fn standing(&self) -> BudgetStanding {
+        if self.is_exceeded() {
+            BudgetStanding::Exceeded
+        } else {
+            BudgetStanding::Within
+        }
+    }
+
+    /// Run `read`, which records the elements of a document counted apart
+    /// from the one recorded so far and held to the same limit, against the
+    /// whole budget; what was recorded before is held again after. Returns
+    /// what `read` returned and the standing of the document it recorded.
+    pub fn apart<T>(&self, read: impl FnOnce() -> T) -> (T, BudgetStanding) {
+        let values = self.remaining.replace(self.admitted);
+        let structure = self.remaining_structure.replace(self.admitted);
+        let read = read();
+        let standing = self.standing();
+        self.remaining.set(values);
+        self.remaining_structure.set(structure);
+        (read, standing)
+    }
+
+    /// Take on the standing of a document read [`apart`](ValueBudget::apart):
+    /// one certain to be over the limit leaves this budget spent too, so the
+    /// body holding it is refused.
+    pub fn carry(&self, standing: BudgetStanding) {
+        match standing {
+            BudgetStanding::Within => {}
+            BudgetStanding::Exceeded => self.remaining_structure.set(0),
+        }
     }
 
     /// Note what the budget admits now, to measure what is spent after it.
@@ -134,7 +190,7 @@ pub struct Spent {
 
 #[cfg(test)]
 mod tests {
-    use crate::value_budget::{Spent, ValueBudget};
+    use crate::value_budget::{BudgetStanding, Spent, ValueBudget};
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use std::num::NonZeroUsize;
 
@@ -201,6 +257,43 @@ mod tests {
         assert!(budget.is_structure_spent());
         budget.spend_structure(3);
         pretty_assertions::assert_eq!(budget.structure_left(), 0);
+    }
+
+    /// A document read apart is held to the whole limit whatever was recorded
+    /// before it, and leaves what was recorded before as it was.
+    #[test]
+    fn a_document_read_apart_has_the_whole_budget_and_leaves_the_rest_as_it_was() {
+        let budget = budget(4);
+        budget.spend_structure(4);
+        let ((), standing) = budget.apart(|| {
+            pretty_assertions::assert_eq!(budget.structure_left(), 5);
+            budget.spend_structure(4);
+            budget.spend();
+        });
+        pretty_assertions::assert_eq!(standing, BudgetStanding::Within);
+        pretty_assertions::assert_eq!(budget.structure_left(), 1);
+        pretty_assertions::assert_eq!(budget.standing(), BudgetStanding::Within);
+    }
+
+    #[test]
+    fn a_document_read_apart_past_the_limit_is_exceeded_and_carried() {
+        let budget = budget(4);
+        let ((), standing) = budget.apart(|| budget.spend_structure(5));
+        pretty_assertions::assert_eq!(standing, BudgetStanding::Exceeded);
+        pretty_assertions::assert_eq!(budget.standing(), BudgetStanding::Within);
+        budget.carry(BudgetStanding::Within);
+        pretty_assertions::assert_eq!(budget.standing(), BudgetStanding::Within);
+        budget.carry(standing);
+        pretty_assertions::assert_eq!(budget.standing(), BudgetStanding::Exceeded);
+    }
+
+    #[test]
+    fn refunded_structure_is_admitted_again() {
+        let budget = budget(1);
+        budget.spend_structure(2);
+        assert!(budget.is_structure_spent());
+        budget.refund_structure(1);
+        assert!(!budget.is_structure_spent());
     }
 
     #[test]

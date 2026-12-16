@@ -254,13 +254,15 @@ mod tests {
     use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
     use andromeda_ngsi_ld_model::{
+        bounded_read_failure::BoundedReadFailure,
         request_body::{DecodeBounds, RequestBody, read_within_bounds},
-        temporal::written_temporal_entity::WrittenTemporalEntity,
+        temporal::written_temporal_entity::{WrittenScope, WrittenTemporalEntity},
     };
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_representation::{
+        attribute_nesting::AttributeNestingLimit,
         compact_node::context_reading::ContextReading,
-        payload_budget::{GeometryOwner, PayloadBudgetExceeded},
+        payload_budget::{EntityPayloadBudget, GeometryOwner, PayloadBudgetExceeded},
     };
     use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
     use indexmap::IndexMap;
@@ -502,5 +504,151 @@ mod tests {
             ),
             "{refused}"
         );
+    }
+
+    /// How closely the reading of a body follows the count of the evolution
+    /// it writes.
+    #[derive(Clone, Copy, Debug)]
+    enum Agreement {
+        /// The reading charges every element what the count makes of it, so
+        /// it refuses the body under exactly the limits the count does.
+        Exact,
+        /// The count makes values the reading cannot be certain of, so the
+        /// reading refuses the body under some of the limits the count does.
+        Within,
+    }
+
+    /// The instances of the evolution, the reified Scope's included.
+    fn instances(written: &WrittenTemporalEntity) -> usize {
+        let scope = match &written.scope {
+            Some(WrittenScope::Reified(instances)) => instances.len(),
+            Some(WrittenScope::Paths(_)) | None => 0,
+        };
+        written.attrs.values().map(Vec::len).sum::<usize>() + scope
+    }
+
+    /// `count` members of a body, each `member`, under the names `a0`, `a1`,
+    /// and so on.
+    fn members(count: usize, member: impl Fn(usize) -> Value) -> String {
+        (0..count).map(|index| format!(r#""a{index}":{}"#, member(index))).collect::<Vec<_>>().join(",")
+    }
+
+    /// The bodies the parity of the reading with the count is shown on, each
+    /// with how closely the reading follows the count of it.
+    fn evolution_shapes() -> Vec<(&'static str, String, Agreement)> {
+        let instant = "2030-01-01T00:00:00Z";
+        let observed = |value: Value| json!({"type": "Property", "value": value, "observedAt": instant});
+        let body = |members: String| format!(r#"{{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle",{members}}}"#);
+        let listed = |instance: Value| body(members(1, |_| Value::from(vec![instance.clone(); 24])));
+        let paired = |family: &str, plural: &str, value: Value| {
+            body(members(
+                1,
+                |_| json!({"type": family, plural: Value::from(vec![json!([value.clone(), instant]); 24])}),
+            ))
+        };
+        let datasets = (0..24)
+            .map(|index| json!({"type": "Property", "value": index, "observedAt": instant, "datasetId": format!("urn:ngsi-ld:Dataset:{index}")}))
+            .collect::<Vec<_>>();
+        let own = [r#""id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","expiresAt":"2030-01-01T00:00:00Z""#; 3].join(",");
+        let speeds = members(1, |_| Value::from(vec![observed(json!(1)); 24]));
+        vec![
+            ("instances with observedAt", listed(observed(json!(1))), Agreement::Exact),
+            (
+                "instances without observedAt",
+                listed(json!({"type": "Property", "value": 1})),
+                Agreement::Exact,
+            ),
+            ("pairs", paired("Property", "values", json!(1)), Agreement::Exact),
+            (
+                "attributes",
+                body(members(12, |index| Value::from(vec![observed(json!(index))]))),
+                Agreement::Exact,
+            ),
+            ("datasets", body(members(1, |_| Value::from(datasets.clone()))), Agreement::Exact),
+            (
+                "deletions",
+                listed(json!({"type": "Property", "value": "urn:ngsi-ld:null", "observedAt": instant, "deletedAt": instant})),
+                Agreement::Exact,
+            ),
+            (
+                "relationships",
+                listed(json!({"type": "Relationship", "object": "urn:ngsi-ld:Vehicle:2", "observedAt": instant})),
+                Agreement::Exact,
+            ),
+            ("empty values", listed(observed(json!([]))), Agreement::Within),
+            ("empty pairs", paired("Property", "values", json!([])), Agreement::Within),
+            ("JSON pairs", paired("JsonProperty", "jsons", json!({"json": []})), Agreement::Within),
+            ("object values", listed(observed(json!({"a": 1}))), Agreement::Within),
+            ("no pairs", body(members(12, |_| json!({"type": "Property", "values": []}))), Agreement::Within),
+            (
+                "reified scope",
+                body(format!(r#""scope":{},{speeds}"#, Value::from(vec![observed(json!("/a")); 24]))),
+                Agreement::Exact,
+            ),
+            ("repeated members of its own", format!("{{{own},{speeds}}}"), Agreement::Exact),
+            ("no type", format!(r#"{{"type":[],{speeds}}}"#), Agreement::Exact),
+        ]
+    }
+
+    /// Read `text` under every limit from 1 to 200 values, and check each
+    /// outcome against the count of the evolution it writes, as `agreement`
+    /// says the reading follows it.
+    async fn check_against_the_count(expansion: &EntityExpansion<'_>, shape: &str, text: &str, agreement: Agreement) {
+        let positions = GeometryPositionLimit::new(NonZeroUsize::new(1_000).expect("a positive limit"));
+        let whole = WrittenTemporalEntity::from_request_text(text.as_bytes(), expansion.context().terms().reading()).expect("the body reads");
+        let elements = instances(&whole);
+        let evolution = WrittenEvolution::expand(expansion, whole, positions)
+            .await
+            .unwrap_or_else(|error| panic!("{shape}: {error}"));
+        let reading = expansion.context().terms().reading();
+        let (mut refused, mut admitted) = (0, 0);
+        for limit in 1..=200 {
+            let values = JsonValueLimit::new(NonZeroUsize::new(limit).expect("a positive limit"));
+            let counted = evolution.admit_budget(EntityPayloadBudget {
+                json_values: values,
+                geometry_positions: positions,
+                attribute_nesting: AttributeNestingLimit::DECODABLE_CEILING,
+            });
+            match read_within_bounds::<WrittenTemporalEntity>(text.as_bytes(), reading, DecodeBounds::new(positions, values)) {
+                Ok(read) => {
+                    admitted += 1;
+                    pretty_assertions::assert_eq!(instances(&read), elements, "{shape}: the reading admitted a cut body under {limit} values");
+                    match agreement {
+                        Agreement::Exact => assert!(
+                            counted.is_ok(),
+                            "{shape}: the reading admitted the body under {limit} values, and the count refuses it"
+                        ),
+                        Agreement::Within => {}
+                    }
+                }
+                Err(BoundedReadFailure::OverBudget(_)) => {
+                    refused += 1;
+                    assert!(
+                        counted.is_err(),
+                        "{shape}: the reading refused the body under {limit} values, and the count admits it"
+                    );
+                }
+                Err(BoundedReadFailure::Unreadable(error)) => panic!("{shape}: {error}"),
+            }
+        }
+        assert!(refused > 0 && admitted > 0, "{shape}: the limits tried both refuse and admit the body");
+    }
+
+    /// Clause 6.3.2: the reading of an evolution charges each element no more
+    /// values than the count of the documents the write records makes of it,
+    /// the reified Scope counted as a document of its own, so a body the
+    /// reading refuses over the entity value limit is one the count refuses,
+    /// under every limit, and a body it admits is read whole. For the
+    /// instances and pairs of a Property value, the reading charges what the
+    /// count makes and refuses exactly what it refuses.
+    #[tokio::test]
+    async fn a_body_the_reading_refuses_is_one_the_count_refuses() {
+        let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
+        let expansion = EntityExpansion::prepare(&engine, &ContextSpec::core_only())
+            .await
+            .expect("the core context processes");
+        for (shape, text, agreement) in evolution_shapes() {
+            check_against_the_count(&expansion, shape, &text, agreement).await;
+        }
     }
 }
