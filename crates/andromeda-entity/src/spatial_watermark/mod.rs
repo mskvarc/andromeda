@@ -20,6 +20,13 @@
 //! the store before a write this query must see, and every query waiting when
 //! one starts is served by it.
 //!
+//! The background catch-up reads the same changes without holding where the
+//! index stands, since its read waits for the tenant's background connection,
+//! which other background work may hold for long. It takes its read in only
+//! when the index still stands at the horizon the read started from. A query
+//! that stepped the index forward meanwhile took in a read at least as recent,
+//! so the catch-up's read is then dropped, and the next pass reads again.
+//!
 //! When more entities changed, the index falls behind. The store answers every
 //! geo query in full, which is exact, and the background catch-up takes the
 //! backlog in with one unbounded read. This broker process's own writes wake
@@ -45,6 +52,9 @@
 
 /// Taking a change read into the index on a blocking worker.
 mod application;
+/// The background catch-up, which reads without holding where the index
+/// stands.
+mod background_catch_up;
 /// When this broker process's own writes ask for a background catch-up.
 mod catch_up_trigger;
 /// Where the index stands against the store, and which queries it has served.
@@ -62,7 +72,7 @@ use crate::{
     spatial_placement::LocationPlacement,
     spatial_reconciliation::{RebuildOutcome, install_location_snapshot, read_location_snapshot},
     spatial_watermark::{
-        application::{BacklogApplication, StepApplication},
+        application::StepApplication,
         catch_up_trigger::CatchUpTrigger,
         standing::{NextRefresh, Standing, WatermarkState},
     },
@@ -141,8 +151,8 @@ pub struct SpatialWatermark {
     /// The number of geo queries that have arrived so far, through any handle
     /// on the index.
     arrivals: Arc<AtomicU64>,
-    /// Where the index stands. Held across a bounded step, and by nothing that
-    /// can take longer.
+    /// Where the index stands. Held across a query's bounded step, and by
+    /// nothing that can take longer: the background reads without it.
     state: Arc<Mutex<WatermarkState>>,
 }
 
@@ -246,55 +256,6 @@ impl SpatialWatermark {
     /// background catch-up as they accumulate.
     pub fn writes_committed(&self, writes: usize) {
         self.trigger.writes_committed(writes);
-    }
-
-    /// Run one background catch-up pass.
-    ///
-    /// A current index takes in what changed with one bounded step. An index
-    /// with more waiting, or that such a step finds behind, takes the backlog
-    /// in with one unbounded read, during which every geo query is answered by
-    /// the store in full. An index a geo query asked for and no rebuild has
-    /// seeded is seeded by one; what was written while it read the store, the
-    /// next query or catch-up takes in. An index no geo query asked for is
-    /// left alone, and the pass reads nothing.
-    ///
-    /// # Errors
-    ///
-    /// Reports [`EntityError::Persistence`] when the store cannot be read. An
-    /// index behind stays behind.
-    pub async fn catch_up(&self) -> Result<CatchUpPass, EntityError> {
-        let state = self.state.lock_arc().await;
-        let horizon = match state.standing.clone() {
-            Standing::Unasked => return Ok(CatchUpPass::Settled),
-            Standing::Unseeded => {
-                drop(state);
-                self.rebuild().await?;
-                return Ok(CatchUpPass::Settled);
-            }
-            Standing::Behind(horizon) => {
-                drop(state);
-                horizon
-            }
-            Standing::Current(horizon) => {
-                // clone: the step hands the state to the worker that records its read
-                match self.step(state, horizon.clone(), self.sources.background.as_ref()).await? {
-                    Step::CaughtUp => return Ok(CatchUpPass::Settled),
-                    Step::Behind => horizon,
-                }
-            }
-        };
-        let round = self.arrivals.load(Ordering::SeqCst);
-        self.trigger.reading();
-        let read = self.sources.background.locations_changed_since(&horizon).await?;
-        let application = BacklogApplication {
-            index: Arc::clone(&self.index),
-            placement: self.placement.clone(), // clone: the blocking worker owns everything it reads
-            read,
-            round,
-            state: Arc::clone(&self.state),
-        };
-        self.executor.execute(vec![Box::new(application)], NonZeroUsize::MIN).await?;
-        Ok(CatchUpPass::MoreMayRemain)
     }
 
     /// Rebuild the index from the store, and seed it on its first rebuild.
