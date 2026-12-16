@@ -247,6 +247,7 @@ pub mod stack_controls;
 pub mod statement_statistics;
 pub mod static_sensors;
 pub mod streamed_upload;
+pub mod street_languages;
 pub mod subscription_document;
 pub mod system_time;
 pub mod table_statistics;
