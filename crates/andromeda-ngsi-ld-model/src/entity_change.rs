@@ -16,6 +16,7 @@
 use crate::notification::NotificationTrigger;
 use andromeda_ngsi_ld_entity::reads::attribute_change::{AttributeChange, AttributeChangeKind};
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName};
+use foldhash::fast::RandomState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -92,15 +93,17 @@ impl EntityChange {
 
     /// The names of the Attributes the change touched, each named once, in
     /// the order the instances carry them.
+    ///
+    /// Each instance costs one set lookup, since a write may touch hundreds of
+    /// thousands of Attributes.
     #[must_use]
     pub fn attributes(&self) -> Vec<&AttributeName> {
-        let mut names: Vec<&AttributeName> = Vec::with_capacity(self.instances.len());
-        for name in self.instances.iter().map(|instance| &instance.key.attr) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
+        let mut listed: HashSet<&AttributeName, RandomState> = HashSet::with_capacity_and_hasher(self.instances.len(), RandomState::default());
+        self.instances
+            .iter()
+            .map(|instance| &instance.key.attr)
+            .filter(|name| listed.insert(*name))
+            .collect()
     }
 
     /// Whether the change deleted any Attribute instance.
@@ -269,9 +272,15 @@ mod tests {
                 instance("https://example.org/b", None, AttributeChangeKind::Updated),
                 instance("https://example.org/b", Some("urn:ngsi-ld:Dataset:x"), AttributeChangeKind::Updated),
                 instance("https://example.org/a", None, AttributeChangeKind::Created),
+                instance("https://example.org/c", None, AttributeChangeKind::Deleted),
+                instance("https://example.org/b", Some("urn:ngsi-ld:Dataset:y"), AttributeChangeKind::Created),
+                instance("https://example.org/a", Some("urn:ngsi-ld:Dataset:x"), AttributeChangeKind::Created),
             ],
         );
-        assert_eq!(change.attributes(), vec![&name("https://example.org/b"), &name("https://example.org/a")]);
+        assert_eq!(
+            change.attributes(),
+            vec![&name("https://example.org/b"), &name("https://example.org/a"), &name("https://example.org/c")]
+        );
     }
 
     /// Table 5.2.12-1's default triggers and no watched attributes: a creation

@@ -351,8 +351,13 @@ impl CandidateIndex {
     /// Watched-attribute stage, looked up once per event: the buckets of the
     /// subscriptions watching an attribute the event changed. A subscription
     /// without `watchedAttributes` admits every event; one with them admits an
-    /// event whose changed attributes land it in one of these buckets.
+    /// event whose changed attributes land it in one of these buckets. With no
+    /// subscription watching an attribute there is no bucket to land in, and
+    /// the changed attributes are not named.
     fn watching_changed_attributes(&self, event: &ChangeEvent) -> Vec<&FxHashSet<SubscriptionKey>> {
+        if self.by_watched_attribute.is_empty() {
+            return Vec::new();
+        }
         event
             .change
             .attributes()
