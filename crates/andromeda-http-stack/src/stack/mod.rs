@@ -5,6 +5,8 @@
 //! holds.
 
 mod body_arrival;
+#[cfg(test)]
+mod captured_log;
 mod compression_layer;
 mod cors_layer;
 pub mod csrf_layer;
@@ -15,6 +17,7 @@ pub mod helmet_layer;
 mod link_field_layer;
 mod optional_coding;
 mod request_deadline;
+mod request_line;
 mod request_metrics;
 mod request_trace;
 mod server_timing;
@@ -33,8 +36,9 @@ use crate::{
         link_field_layer::ResponseLinkLayout,
         optional_coding::optional_coding,
         request_deadline::RequestDeadline,
+        request_line::RequestLine,
         request_metrics::RequestMetrics,
-        request_trace::{RequestFinished, RequestSpan, RequestStarted},
+        request_trace::RequestSpan,
         server_timing::server_timing_layers,
         strict_transport_security_layer::{StrictTransportSecurityOverTls, strict_transport_security},
     },
@@ -42,6 +46,7 @@ use crate::{
 use andromeda_configuration::schema::{
     http::{HttpStackConfig, body_decoding::BodyDecodingConfigError, server_timing::ServerTimingConfig},
     link_field_layout::LinkFieldLayout,
+    observability::LogRequests,
     request_limits::{RequestLimitsConfig, RequestLimitsConfigError},
 };
 use andromeda_http_extraction::{
@@ -79,12 +84,13 @@ use tower_http::{
     trace::TraceLayer,
 };
 
-/// The request/response trace the diagnostic layers run every request in.
-type RequestTraceLayer = TraceLayer<SharedClassifier<ServerErrorsAsFailures>, RequestSpan, RequestStarted, RequestFinished>;
+/// The span the diagnostic layers run every request in, with no line of its
+/// own: [`RequestLine`] writes a request's one line.
+type RequestTraceLayer = TraceLayer<SharedClassifier<ServerErrorsAsFailures>, RequestSpan, (), (), (), (), ()>;
 
 /// The diagnostic layers every listener shares, outermost first: sensitive
-/// request headers, request id, trace, sensitive response headers, request-id
-/// propagation, deadline.
+/// request headers, request id, trace, request line, sensitive response
+/// headers, request-id propagation, deadline.
 type DiagnosticLayers = ServiceBuilder<
     Stack<
         RequestDeadline,
@@ -92,7 +98,10 @@ type DiagnosticLayers = ServiceBuilder<
             PropagateRequestIdLayer,
             Stack<
                 SetSensitiveResponseHeadersLayer,
-                Stack<RequestTraceLayer, Stack<SetRequestIdLayer<MakeRequestUuid>, Stack<SetSensitiveRequestHeadersLayer, Identity>>>,
+                Stack<
+                    ExchangeHookLayer<RequestLine>,
+                    Stack<RequestTraceLayer, Stack<SetRequestIdLayer<MakeRequestUuid>, Stack<SetSensitiveRequestHeadersLayer, Identity>>>,
+                >,
             >,
         >,
     >,
@@ -199,6 +208,8 @@ pub struct HttpStack {
     decompression: Option<RequestDecompressionLayer>,
     /// The prebuilt CSRF layer, absent when disabled.
     csrf: Option<CsrfLayer>,
+    /// Which answered requests write a line.
+    request_line: RequestLine,
 }
 
 impl HttpStack {
@@ -233,7 +244,16 @@ impl HttpStack {
             decompression: build_decompression_layer(&config.decompression),
             csrf: build_csrf_layer(&config.csrf)?,
             server_timing: config.server_timing,
+            request_line: RequestLine::new(LogRequests::default()),
         })
+    }
+
+    /// The same stack, writing a line for each answered request `requests`
+    /// asks for.
+    #[must_use]
+    pub const fn logging_requests(mut self, requests: LogRequests) -> HttpStack {
+        self.request_line = RequestLine::new(requests);
+        self
     }
 
     /// The middleware scoped to an API root, as one stack for the router
@@ -273,7 +293,7 @@ impl HttpStack {
     /// The shared diagnostic layers common to every listener.
     ///
     /// Request-id assignment and propagation, sensitive-header redaction, the
-    /// request/response trace, and the per-request timeout are diagnostics every
+    /// request span and line, and the per-request timeout are diagnostics every
     /// plane needs regardless of its edge policy, so both the process stack and
     /// the bare management stack build on this one core rather than duplicating
     /// it. The request-metric layer is intentionally excluded: only the process
@@ -288,9 +308,16 @@ impl HttpStack {
             .layer(
                 TraceLayer::new_for_http()
                     .make_span_with(RequestSpan)
-                    .on_request(RequestStarted)
-                    .on_response(RequestFinished),
+                    .on_request(())
+                    .on_response(())
+                    .on_body_chunk(())
+                    .on_eos(())
+                    .on_failure(()),
             )
+            // Inside the span, so the line carries the request id once, and
+            // outside the deadline, so a request that missed it is written
+            // with the status it was answered with.
+            .layer(ExchangeHookLayer::new(self.request_line))
             .layer(SetSensitiveResponseHeadersLayer::from_shared(sensitive_response_headers))
             .layer(PropagateRequestIdLayer::x_request_id())
             .layer(self.request_deadline)
