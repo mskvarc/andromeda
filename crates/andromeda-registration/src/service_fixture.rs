@@ -9,12 +9,28 @@ use crate::{
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_geometry::geometry_census::{GeometryCensusLimits, GeometryPositionLimit};
+use andromeda_ngsi_ld_model::notification::CsrChangeEvent;
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_query::{
     filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, language_targeting::LanguageTargeting},
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
 };
-use std::{num::NonZeroUsize, sync::Arc};
+use futures::future::{self, BoxFuture};
+use std::{
+    num::NonZeroUsize,
+    sync::{Arc, Mutex},
+};
+
+/// Every change event a service published, in order.
+#[derive(Default)]
+pub(crate) struct RecordingSink(pub(crate) Mutex<Vec<CsrChangeEvent>>);
+
+impl RegistrationChangeSink for RecordingSink {
+    fn publish(&self, event: CsrChangeEvent) -> BoxFuture<'static, ()> {
+        self.0.lock().expect("event log").push(event);
+        Box::pin(future::ready(()))
+    }
+}
 
 /// An engine with remote context fetching disabled, so a remote context can
 /// only fail to load.

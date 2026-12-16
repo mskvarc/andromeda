@@ -48,20 +48,46 @@ impl RegistrationChangeSink for QueuedRegistrationChangeSink {
 #[cfg(test)]
 mod tests {
     use crate::event::registration_change_sink::QueuedRegistrationChangeSink;
+    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{
         csource_change_revision::CsourceChangeRevision,
         notification::{CsrChange, CsrChangeEvent},
+        registration::{
+            ContextSourceRegistration,
+            access::ContextSourceAccess,
+            coverage::RegistrationCoverage,
+            health::RegistrationHealth,
+            lifecycle::RegistrationLifecycle,
+        },
     };
     use andromeda_registration::RegistrationChangeSink;
+    use chrono::DateTime;
     use futures::{FutureExt, future};
     use tokio::sync::mpsc;
 
     fn deletion(registration: i64) -> CsrChangeEvent {
+        let csr_id: Identifier = format!("urn:ngsi-ld:ContextSourceRegistration:{registration}")
+            .parse()
+            .expect("a valid identifier");
+        let removed = ContextSourceRegistration::builder()
+            .id(csr_id.clone())
+            .coverage(RegistrationCoverage::builder().information(Vec::new()).build())
+            .access(
+                ContextSourceAccess::builder()
+                    .endpoint("https://peer.example.org".parse().expect("a dereferenceable URI"))
+                    .build(),
+            )
+            .health(RegistrationHealth::builder().build())
+            .lifecycle(
+                RegistrationLifecycle::builder()
+                    .created_at(DateTime::UNIX_EPOCH)
+                    .modified_at(DateTime::UNIX_EPOCH)
+                    .build(),
+            )
+            .build();
         CsrChangeEvent {
-            csr_id: format!("urn:ngsi-ld:ContextSourceRegistration:{registration}")
-                .parse()
-                .expect("a valid identifier"),
-            change: CsrChange::Deleted { before: None },
+            csr_id,
+            change: CsrChange::Deleted { before: Box::new(removed) },
             revision: CsourceChangeRevision::from(registration),
         }
     }

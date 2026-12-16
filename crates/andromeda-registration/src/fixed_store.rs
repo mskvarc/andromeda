@@ -17,6 +17,7 @@ use crate::{
         preselect::RegistrationPreselect,
         registration_claim::RegistrationClaim,
         registration_write::RegistrationWrite,
+        removed_registration::{DeletedRegistration, ForwardedSubscriptionCopy, RemovedRegistration},
     },
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -49,8 +50,9 @@ use std::sync::Mutex;
 /// with its new name, description, mode and `information`;
 /// `delete` records
 /// the identifier it was asked to remove, so a test can tell what happened
-/// before the row went from what happened after; `delete_expired` answers the
-/// registrations the store was given as expired.
+/// before the row went from what happened after, and answers the registration
+/// as an update holds it with the copies the store was given; `delete_expired`
+/// answers the registrations the store was given as expired, with no copy.
 pub(crate) struct FixedStore {
     /// The registrations the store holds.
     registrations: Vec<ContextSourceRegistration>,
@@ -63,6 +65,8 @@ pub(crate) struct FixedStore {
     presence: EntityPresence,
     /// The registrations the expiry sweep deletes.
     expired: Vec<ContextSourceRegistration>,
+    /// The copies a deletion removes with its registration.
+    forwarded: Vec<ForwardedSubscriptionCopy>,
     /// The `information` of every update applied, in order.
     updated_information: Mutex<Vec<Vec<RegistrationInfo>>>,
     /// Every identifier deleted, in order.
@@ -106,6 +110,7 @@ impl FixedStore {
             creation: CreationAnswer::Written,
             presence: EntityPresence::Absent,
             expired: Vec::new(),
+            forwarded: Vec::new(),
             updated_information: Mutex::new(Vec::new()),
             deleted: Mutex::new(Vec::new()),
             steps: Mutex::new(Vec::new()),
@@ -136,6 +141,12 @@ impl FixedStore {
     /// The same store, its expiry sweep deleting `expired`.
     pub(crate) fn expiring(mut self, expired: Vec<ContextSourceRegistration>) -> FixedStore {
         self.expired = expired;
+        self
+    }
+
+    /// The same store, a deletion removing `forwarded` with its registration.
+    pub(crate) fn forwarding(mut self, forwarded: Vec<ForwardedSubscriptionCopy>) -> FixedStore {
+        self.forwarded = forwarded;
         self
     }
 
@@ -176,19 +187,16 @@ impl RegistrationStore for FixedStore {
     {
         let deletion = (!self.expired.is_empty()).then(|| ExpiredDeletion {
             revision: CsourceChangeRevision::from(1),
-            registrations: self.expired.clone(),
+            registrations: self
+                .expired
+                .iter()
+                .map(|registration| RemovedRegistration {
+                    registration: registration.clone(),
+                    forwarded: Vec::new(),
+                })
+                .collect(),
         });
         Box::pin(async { Ok(deletion) })
-    }
-
-    fn find_expired<'life0, 'async_trait>(
-        &'life0 self,
-        _cutoff: DateTime<Utc>,
-    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-    {
-        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn exists<'life0, 'life1, 'async_trait>(&'life0 self, _id: &'life1 Identifier) -> BoxFuture<'async_trait, Result<bool, RegistrationError>>
@@ -290,16 +298,23 @@ impl RegistrationStore for FixedStore {
     fn delete<'life0, 'life1, 'async_trait>(
         &'life0 self,
         id: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<CsourceChangeRevision>, RegistrationError>>
+    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<DeletedRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
     {
-        let mutation = if self.registrations.iter().any(|registration| registration.id == *id) {
-            self.deleted.lock().expect("deletion log").push(id.clone());
-            RegistrationMutation::Applied(CsourceChangeRevision::from(1))
-        } else {
-            RegistrationMutation::Missing
+        let mutation = match self.held(id) {
+            Some(registration) => {
+                self.deleted.lock().expect("deletion log").push(id.clone());
+                RegistrationMutation::Applied(DeletedRegistration {
+                    revision: CsourceChangeRevision::from(1),
+                    removed: RemovedRegistration {
+                        registration: registration.clone(),
+                        forwarded: self.forwarded.clone(),
+                    },
+                })
+            }
+            None => RegistrationMutation::Missing,
         };
         Box::pin(async move { Ok(mutation) })
     }

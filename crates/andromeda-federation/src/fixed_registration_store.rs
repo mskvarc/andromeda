@@ -26,6 +26,7 @@ use andromeda_registration::{
         preselect::RegistrationPreselect,
         registration_claim::RegistrationClaim,
         registration_write::RegistrationWrite,
+        removed_registration::DeletedRegistration,
     },
 };
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
@@ -152,16 +153,6 @@ impl RegistrationStore for FixedRegistrationStore {
         Box::pin(async { Ok(None) })
     }
 
-    fn find_expired<'life0, 'async_trait>(
-        &'life0 self,
-        _cutoff: DateTime<Utc>,
-    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-    {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
     fn exists<'life0, 'life1, 'async_trait>(&'life0 self, _id: &'life1 Identifier) -> BoxFuture<'async_trait, Result<bool, RegistrationError>>
     where
         'life0: 'async_trait,
@@ -261,7 +252,7 @@ impl RegistrationStore for FixedRegistrationStore {
     fn delete<'life0, 'life1, 'async_trait>(
         &'life0 self,
         _id: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<CsourceChangeRevision>, RegistrationError>>
+    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<DeletedRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

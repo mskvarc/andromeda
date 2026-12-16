@@ -170,20 +170,20 @@ async fn look_up(store: &PostgresRegistrationStore, lookup: &RegistrationLookup)
     registrations_of(store.attribute_names.as_ref(), &rows).await
 }
 
+/// The registrations due at or before `cutoff`, whose `expiresAt` has passed
+/// by then.
+pub(super) fn due_at(cutoff: DateTime<Utc>) -> Condition {
+    Condition::all()
+        .add(SeaExpr::col((Csr::Table, Csr::ExpiresAt)).is_not_null())
+        .add(SeaExpr::col((Csr::Table, Csr::ExpiresAt)).lte(cutoff))
+}
+
 /// Every registration due at or before `cutoff`, in identifier order, with the
 /// shared projection: what the expiry sweep reads and then deletes.
 pub(super) fn expired_select(cutoff: DateTime<Utc>) -> SelectStatement {
     let mut select = registration_select();
+    select.cond_where(due_at(cutoff)).order_by((Csr::Table, Csr::Id), Order::Asc);
     select
-        .and_where(SeaExpr::col((Csr::Table, Csr::ExpiresAt)).is_not_null())
-        .and_where(SeaExpr::col((Csr::Table, Csr::ExpiresAt)).lte(cutoff))
-        .order_by((Csr::Table, Csr::Id), Order::Asc);
-    select
-}
-
-/// The registrations due at or before `cutoff`, read without deleting them.
-pub(super) async fn find_expired(store: &PostgresRegistrationStore, cutoff: DateTime<Utc>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-    read_registrations(store, &expired_select(cutoff)).await
 }
 
 /// Count every registration row, those past their `expiresAt` included.

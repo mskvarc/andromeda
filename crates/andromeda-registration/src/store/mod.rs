@@ -63,6 +63,7 @@ pub mod page;
 pub mod preselect;
 pub mod registration_claim;
 pub mod registration_write;
+pub mod removed_registration;
 pub mod update_fragment;
 pub mod written_registration;
 
@@ -77,6 +78,7 @@ use crate::{
         preselect::RegistrationPreselect,
         registration_claim::RegistrationClaim,
         registration_write::RegistrationWrite,
+        removed_registration::DeletedRegistration,
     },
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -97,23 +99,17 @@ use futures::future::BoxFuture;
 /// states the atomicity and superset invariants that obligation has to
 /// preserve.
 pub trait RegistrationStore: Send + Sync + 'static {
-    /// Delete registrations due at or before an explicit cutoff and return their pre-deletion values.
+    /// Delete registrations due at or before an explicit cutoff, returning
+    /// what the sweep removed.
     ///
-    /// Removes the stored `information` of every deleted registration in the
-    /// same transaction as the deletion. The sweep draws one change revision
-    /// for every deletion it commits. `None` when no registration is due: the
-    /// sweep then writes nothing and draws no revision.
+    /// The sweep holds every due registration, as a deletion holds its
+    /// registration, before it reads them, and removes their stored
+    /// `information` and the records of the copies held at their context
+    /// sources in the same transaction, returning the records it removed. It
+    /// draws one change revision for every deletion it commits. `None` when no
+    /// registration is due: the sweep then writes nothing and draws no
+    /// revision.
     fn delete_expired<'life0, 'async_trait>(&'life0 self, cutoff: DateTime<Utc>) -> BoxFuture<'async_trait, Result<Option<ExpiredDeletion>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait;
-
-    /// The registrations due at or before an explicit cutoff, read without
-    /// deleting them: what an expiry sweep is about to remove.
-    fn find_expired<'life0, 'async_trait>(
-        &'life0 self,
-        cutoff: DateTime<Utc>,
-    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
         Self: 'async_trait;
@@ -240,15 +236,23 @@ pub trait RegistrationStore: Send + Sync + 'static {
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Delete a registration by identifier, returning the change revision the
-    /// deletion drew.
+    /// Delete the unexpired registration `id`, returning what the deletion
+    /// removed and the change revision it drew: `Missing` when no unexpired
+    /// registration carries `id`.
     ///
-    /// Removes that registration's stored `information` in the same
-    /// transaction as the rest of the registration.
+    /// The deletion holds the registration as
+    /// [`RegistrationStore::begin_update`] does, those of every broker
+    /// sharing the store included: it waits until the update or deletion of
+    /// it before has ended, and reads the registration as that one left it.
+    /// It removes the registration's stored `information` and the records of
+    /// the copies held at its context source in the same transaction,
+    /// returning the records it removed, so a copy recorded before it is
+    /// returned and none is recorded under the registration after it (clauses
+    /// 5.8.1.4 and 5.9.4).
     fn delete<'life0, 'life1, 'async_trait>(
         &'life0 self,
         id: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<CsourceChangeRevision>, RegistrationError>>
+    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<DeletedRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

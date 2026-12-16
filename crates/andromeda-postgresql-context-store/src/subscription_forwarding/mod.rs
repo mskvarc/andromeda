@@ -10,8 +10,9 @@ pub mod redirect_store;
 /// The repository struct.
 pub mod repo;
 /// The statements over the two mapping tables, each resolving a subscription's
-/// surrogate key from its URI.
-mod statements;
+/// surrogate key from its URI, among them the one a registration deletion
+/// forgets the copies held at its context source with.
+pub(crate) mod statements;
 pub mod store;
 
 #[cfg(test)]

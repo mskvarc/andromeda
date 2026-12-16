@@ -17,7 +17,6 @@ use crate::{
     redirect_ledger::RedirectTarget,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_registration::removal_hook::ForwardedSubscriptionCopy;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use async_trait::async_trait;
 use std::{
@@ -334,10 +333,6 @@ impl SubscriptionForwardingStore for ForwardingMaps {
                 }),
         );
         Ok(copies)
-    }
-
-    async fn forwarded_for_registration(&self, _registration: &Identifier) -> Result<Vec<ForwardedSubscriptionCopy>, SubscriptionForwardingError> {
-        Ok(Vec::new())
     }
 
     async fn local_of_forwarded(&self, remote_subscription: &Identifier) -> Result<Option<(Identifier, Identifier)>, SubscriptionForwardingError> {

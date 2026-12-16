@@ -2338,7 +2338,6 @@ dependencies = [
  "strum",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
  "typed-builder",
  "url",
 ]

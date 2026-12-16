@@ -4,7 +4,7 @@ use crate::{
     RegistrationChangeSink,
     error::RegistrationError,
     registration_census::RegistrationCensus,
-    removal_hook::{RegistrationRemovalHook, RegistrationTeardown},
+    removal_hook::RegistrationRemovalHook,
     store::{RegistrationStore, expired_deletion::ExpiredDeletion},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -55,24 +55,9 @@ impl RegistrationExpiry {
         }
     }
 
-    /// Capture the teardown of every registration due at `cutoff`, before the
-    /// deletion removes the forwarding records it reads. A registration whose
-    /// teardown cannot be captured is logged and expired all the same.
-    async fn capture_teardowns(&self, cutoff: DateTime<Utc>) -> Result<Vec<RegistrationTeardown>, RegistrationError> {
-        let Some(hook) = self.removal_hook.as_deref() else {
-            return Ok(Vec::new());
-        };
-        let mut teardowns = Vec::new();
-        for registration in self.store.find_expired(cutoff).await? {
-            match hook.teardown_of(&registration).await {
-                Ok(teardown) => teardowns.push(teardown),
-                Err(error) => tracing::warn!(registration = %registration.id, %error, "registration removal teardown could not be captured"),
-            }
-        }
-        Ok(teardowns)
-    }
-
-    /// Delete every registration due at `cutoff` and publish its pre-deletion snapshot.
+    /// Delete every registration due at `cutoff`, tear down the copies held at
+    /// its context source, and publish its deletion with the registration as
+    /// the sweep removed it.
     ///
     /// # Errors
     ///
@@ -85,27 +70,23 @@ impl RegistrationExpiry {
         if self.census.holds_none() {
             return Ok(RegistrationExpiryOutcome { expired: Vec::new() });
         }
-        let teardowns = self.capture_teardowns(cutoff).await?;
         let Some(ExpiredDeletion { revision, registrations }) = self.store.delete_expired(cutoff).await? else {
             return Ok(RegistrationExpiryOutcome { expired: Vec::new() });
         };
         self.census.release(registrations.len());
         if let Some(hook) = self.removal_hook.as_deref() {
-            for teardown in teardowns
-                .iter()
-                .filter(|teardown| registrations.iter().any(|deleted| deleted.id == teardown.registration.id))
-            {
-                hook.removed(teardown).await;
+            for removed in &registrations {
+                hook.removed(removed).await;
             }
         }
         let mut expired = Vec::with_capacity(registrations.len());
-        for registration in registrations {
-            let identifier = registration.id.clone();
+        for removed in registrations {
+            let identifier = removed.registration.id.clone();
             if let Some(ref sink) = self.change_sink {
                 sink.publish(CsrChangeEvent {
                     csr_id: identifier.clone(),
                     change: CsrChange::Deleted {
-                        before: Some(Box::new(registration)),
+                        before: Box::new(removed.registration),
                     },
                     revision,
                 })
