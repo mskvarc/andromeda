@@ -19,8 +19,9 @@ pub enum SnapshotInvariant {
     /// A freshly minted Snapshot identifier is not an identifier.
     #[error("a minted Snapshot identifier is invalid: {0}")]
     MintedIdentifier(#[source] SnapshotIdParseError),
-    /// The configured maximum lifetime cannot be expressed as a calendar duration.
-    #[error("the configured maximum Snapshot lifetime is out of range: {0}")]
+    /// The end of a Snapshot's maximum lifetime precedes its start, which a
+    /// start before the last instant a `DateTime` spells never makes.
+    #[error("the maximum Snapshot lifetime ends before the Snapshot starts: {0}")]
     MaximumLifetime(#[source] OutOfRangeError),
     /// A Snapshot that is being prepared owns no durable staging branch.
     #[error("Snapshot {snapshot} has no durable staging context target")]

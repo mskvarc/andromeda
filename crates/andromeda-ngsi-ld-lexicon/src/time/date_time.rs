@@ -17,7 +17,9 @@
 //! PostgreSQL `TIMESTAMPTZ` stores from `4713-01-01 BC`; the four-digit year of
 //! the clause cannot name anything earlier than year 0, but an instant the
 //! broker computes can, and is refused with [`NgsiLdDateTimeError::OutOfRange`]
-//! rather than clamped.
+//! rather than clamped. Nor can it name anything after year 9999: an end the
+//! broker computes past [`NgsiLdDateTime::LATEST`] is held to it by the
+//! policy that computes it.
 
 use crate::{
     parsed_text::ParsedText,
@@ -27,7 +29,7 @@ use crate::{
         resolution::to_microsecond,
     },
 };
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use derive_more::{AsRef, Deref, Display};
 use serde::Deserialize;
 use std::str::FromStr;
@@ -64,6 +66,15 @@ pub enum NgsiLdDateTimeError {
 pub struct NgsiLdDateTime(DateTime<Utc>);
 
 impl NgsiLdDateTime {
+    /// The last instant the clause 4.6.3 form spells,
+    /// `9999-12-31T23:59:59.999999Z`: the form writes the year in four digits.
+    pub const LATEST: NgsiLdDateTime = match (NaiveDate::from_ymd_opt(9999, 12, 31), NaiveTime::from_hms_micro_opt(23, 59, 59, 999_999)) {
+        (Some(day), Some(time)) => NgsiLdDateTime(NaiveDateTime::new(day, time).and_utc()),
+        // Never taken: both components are calendar values, and a test pins
+        // the spelling of the constant.
+        (Some(_) | None, Some(_) | None) => NgsiLdDateTime(DateTime::<Utc>::MAX_UTC),
+    };
+
     /// The instant.
     #[must_use]
     pub const fn get(self) -> DateTime<Utc> {
@@ -144,6 +155,16 @@ mod tests {
 
     fn refusal(text: &str) -> NgsiLdDateTimeError {
         text.parse::<NgsiLdDateTime>().expect_err("the text is refused")
+    }
+
+    /// The latest spelled instant reads back from its spelling, and a
+    /// microsecond later the year needs a fifth digit.
+    #[test]
+    fn the_latest_instant_is_the_last_microsecond_of_year_9999() {
+        pretty_assertions::assert_eq!(NgsiLdDateTime::LATEST.to_string(), "9999-12-31T23:59:59.999999Z");
+        pretty_assertions::assert_eq!("9999-12-31T23:59:59.999999Z".parse::<NgsiLdDateTime>(), Ok(NgsiLdDateTime::LATEST));
+        let next = NgsiLdDateTime::LATEST.get() + TimeDelta::microseconds(1);
+        pretty_assertions::assert_eq!(next, utc_at(10_000, 1, 1));
     }
 
     #[test]

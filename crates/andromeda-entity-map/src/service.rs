@@ -55,7 +55,9 @@ impl EntityMapService {
     ) -> Result<EntityMap, EntityMapError> {
         let identifier = build_entity_map_identifier()?;
         let lifetime = lifetime.copied().unwrap_or_else(default_lifetime);
-        let expires_at = expiry(Utc::now(), &lifetime).ok_or(EntityMapInvariant::LifetimeOutOfRange)?;
+        // Table 6.4.3.2-1 lets the broker override the requested lifetime, so
+        // one ending after the last instant a DateTime spells ends there.
+        let expires_at = expiry(Utc::now(), &lifetime).held_to_latest();
         let mut map = EntityMap::local(identifier, expires_at, entity_ids);
         map.request_fingerprint = Some(fingerprint);
         Ok(map)
