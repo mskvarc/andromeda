@@ -54,7 +54,7 @@ impl<'event> ChangeStates<'event> {
             },
             CsrChange::Deleted { before } => ChangeStates {
                 change: RegistrationChange::Deleted,
-                before: before.as_deref(),
+                before: Some(before),
                 after: None,
             },
         }

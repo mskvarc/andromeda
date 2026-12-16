@@ -1,0 +1,14 @@
+---
+source: crates/andromeda-postgresql-context-store/src/csource_registration/registration_deletion.rs
+---
+SELECT
+  1
+FROM
+  "context_source_registrations"
+WHERE
+  "context_source_registrations"."expires_at" IS NOT NULL
+  AND "context_source_registrations"."expires_at" <= $1
+ORDER BY
+  "context_source_registrations"."id" ASC
+FOR UPDATE
+1: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'

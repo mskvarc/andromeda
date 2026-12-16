@@ -13,7 +13,6 @@ use crate::{
     forwarded_claim::{ForwardedClaim, HeldCopy, StaleClaim},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_registration::removal_hook::ForwardedSubscriptionCopy;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_tenancy::tenant_ref::TenantRef;
 use futures::future::BoxFuture;
@@ -119,17 +118,6 @@ pub trait SubscriptionForwardingStore: Send + Sync + 'static {
         &'life0 self,
         local: &'life1 Identifier,
     ) -> BoxFuture<'async_trait, Result<Vec<ForwardedCopy>, SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait;
-
-    /// Every copy held at `registration`'s context source, with the local
-    /// subscription each reduces.
-    fn forwarded_for_registration<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        registration: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<Vec<ForwardedSubscriptionCopy>, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

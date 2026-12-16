@@ -2,6 +2,7 @@
 
 use crate::{
     csource_registration::{
+        registration_deletion,
         registration_read,
         registration_write::{self, PostgresRegistrationWrite},
     },
@@ -25,6 +26,7 @@ use andromeda_registration::{
         preselect::RegistrationPreselect,
         registration_claim::RegistrationClaim,
         registration_write::RegistrationWrite,
+        removed_registration::DeletedRegistration,
     },
 };
 use async_trait::async_trait;
@@ -117,11 +119,7 @@ pub(super) fn registration_count(total: i64) -> Result<u64, RegistrationError> {
 #[async_trait]
 impl RegistrationStore for PostgresRegistrationStore {
     async fn delete_expired(&self, cutoff: DateTime<Utc>) -> Result<Option<ExpiredDeletion>, RegistrationError> {
-        registration_write::delete_expired(self, cutoff).await
-    }
-
-    async fn find_expired(&self, cutoff: DateTime<Utc>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-        registration_read::find_expired(self, cutoff).await
+        registration_deletion::delete_expired(self, cutoff).await
     }
 
     async fn exists(&self, id: &Identifier) -> Result<bool, RegistrationError> {
@@ -160,8 +158,8 @@ impl RegistrationStore for PostgresRegistrationStore {
         registration_write::record_forwarding_outcome(self, id, outcome, at).await
     }
 
-    async fn delete(&self, id: &Identifier) -> Result<RegistrationMutation<CsourceChangeRevision>, RegistrationError> {
-        registration_write::delete(self, id).await
+    async fn delete(&self, id: &Identifier) -> Result<RegistrationMutation<DeletedRegistration>, RegistrationError> {
+        registration_deletion::delete(self, id).await
     }
 }
 

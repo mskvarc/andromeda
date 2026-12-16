@@ -18,6 +18,7 @@ use andromeda_registration::{
         preselect::RegistrationPreselect,
         registration_claim::RegistrationClaim,
         registration_write::RegistrationWrite,
+        removed_registration::DeletedRegistration,
     },
 };
 use async_trait::async_trait;
@@ -91,10 +92,6 @@ impl RegistrationStore for ScriptedRegistrations {
         Ok(None)
     }
 
-    async fn find_expired(&self, _cutoff: DateTime<Utc>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-        Ok(Vec::new())
-    }
-
     async fn exists(&self, _id: &Identifier) -> Result<bool, RegistrationError> {
         Ok(false)
     }
@@ -149,7 +146,7 @@ impl RegistrationStore for ScriptedRegistrations {
             .collect())
     }
 
-    async fn delete(&self, _id: &Identifier) -> Result<RegistrationMutation<CsourceChangeRevision>, RegistrationError> {
+    async fn delete(&self, _id: &Identifier) -> Result<RegistrationMutation<DeletedRegistration>, RegistrationError> {
         Ok(RegistrationMutation::Missing)
     }
 

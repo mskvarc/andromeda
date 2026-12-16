@@ -102,7 +102,7 @@ mod tests {
         error::RegistrationError,
         fixed_store::{FixedStore, registration},
         registration_body::RegistrationBody,
-        service_fixture::{offline_engine, service_over},
+        service_fixture::{RecordingSink, offline_engine, service_over},
         store::RegistrationStore,
     };
     use andromeda_json_literal::JsonLiteral;
@@ -111,28 +111,12 @@ mod tests {
         user_context_admission::{AdmittedContext, SubmittedContext, admit_user_context},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_model::{
-        notification::{CsrChange, CsrChangeEvent},
-        registration::ContextSourceRegistration,
-        request_body::RequestBody,
-    };
+    use andromeda_ngsi_ld_model::{notification::CsrChange, registration::ContextSourceRegistration, request_body::RequestBody};
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
-    use futures::future::{self, BoxFuture};
     use sonic_rs::{Value, json};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     const REGISTRATION_ID: &str = "urn:ngsi-ld:ContextSourceRegistration:update";
-
-    /// Every change event a service published, in order.
-    #[derive(Default)]
-    struct RecordingSink(Mutex<Vec<CsrChangeEvent>>);
-
-    impl RegistrationChangeSink for RecordingSink {
-        fn publish(&self, event: CsrChangeEvent) -> BoxFuture<'static, ()> {
-            self.0.lock().expect("event log").push(event);
-            Box::pin(future::ready(()))
-        }
-    }
 
     /// A service over `store`, with remote context fetching disabled so a
     /// remote context can only fail to load.

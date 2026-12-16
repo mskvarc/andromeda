@@ -9,7 +9,6 @@ use crate::{
         repo::SubscriptionForwardingRepository,
         statements::{
             companion_of_statement,
-            forwarded_for_registration_statement,
             forwarded_of_statement,
             link_companion_statement,
             local_of_companion_statement,
@@ -23,7 +22,6 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_pool::idle_checkout::{begin_idle, read_idle};
 use andromeda_postgresql_seaquery::{statement::Statement, transaction::TransactionStart};
-use andromeda_registration::removal_hook::ForwardedSubscriptionCopy;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_subscription_forwarding::{
     error::SubscriptionForwardingError,
@@ -282,33 +280,6 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
                 .map(|(registration, remote_subscription)| {
                     Ok(ForwardedCopy {
                         registration: uri(registration)?,
-                        remote_subscription: uri(remote_subscription)?,
-                    })
-                })
-                .collect()
-        })
-    }
-
-    fn forwarded_for_registration<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        registration: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<Vec<ForwardedSubscriptionCopy>, SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let statement = &forwarded_for_registration_statement(registration);
-            let rows: Vec<(String, String)> = read_idle(self.pool(), |mut connection| async move {
-                statement.to_query_as().fetch_all(&mut *connection).await
-            })
-            .await
-            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            rows.iter()
-                .map(|(local_subscription, remote_subscription)| {
-                    Ok(ForwardedSubscriptionCopy {
-                        local_subscription: uri(local_subscription)?,
                         remote_subscription: uri(remote_subscription)?,
                     })
                 })

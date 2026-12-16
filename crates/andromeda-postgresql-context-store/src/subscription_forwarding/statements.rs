@@ -16,7 +16,7 @@ use andromeda_postgresql_schema::{
 use andromeda_postgresql_seaquery::scalar_subquery::scalar_subquery;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_subscription_forwarding::error::SubscriptionForwardingError;
-use sea_query::{Alias, DeleteStatement, Expr, ExprTrait, Iden, InsertStatement, JoinType, OnConflict, Query, SelectStatement};
+use sea_query::{Alias, Condition, DeleteStatement, Expr, ExprTrait, Iden, InsertStatement, JoinType, OnConflict, Query, SelectStatement};
 
 /// The alias a read takes the mapping table under.
 const MAPPING: &str = "m";
@@ -156,14 +156,44 @@ pub(crate) fn forwarded_of_statement(local: &Identifier) -> SelectStatement {
         .to_owned()
 }
 
-/// The local subscription URI and remote identifier of every copy held at
-/// `registration`'s context source, served by
-/// `idx_forwarded_subscriptions_registration`.
-pub(crate) fn forwarded_for_registration_statement(registration: &Identifier) -> SelectStatement {
-    reading_subscription_uri(ForwardedSubscriptions::Table, ForwardedSubscriptions::LocalSubscriptionKey)
-        .column((Alias::new(MAPPING), ForwardedSubscriptions::RemoteSubscriptionId))
-        .and_where(Expr::col((Alias::new(MAPPING), ForwardedSubscriptions::RegistrationId)).eq(registration.as_str()))
+/// Forget every copy held at the context source of a registration `held_at`
+/// selects, answering for each the registration, the URI of the local
+/// subscription it reduces and the identifier it carries there.
+///
+/// A copy whose local subscription a deletion removed first is gone with it
+/// and not answered: that deletion tears it down.
+fn forget_copies(held_at: Condition) -> DeleteStatement {
+    let local_subscription = Query::select()
+        .column((Subscriptions::Table, Subscriptions::Id))
+        .from(Subscriptions::Table)
+        .and_where(
+            Expr::col((Subscriptions::Table, Subscriptions::SubscriptionKey))
+                .equals((ForwardedSubscriptions::Table, ForwardedSubscriptions::LocalSubscriptionKey)),
+        )
+        .to_owned();
+    Query::delete()
+        .from_table(ForwardedSubscriptions::Table)
+        .cond_where(held_at)
+        .returning(Query::returning().exprs([
+            Expr::col(ForwardedSubscriptions::RegistrationId),
+            scalar_subquery(local_subscription),
+            Expr::col(ForwardedSubscriptions::RemoteSubscriptionId),
+        ]))
         .to_owned()
+}
+
+/// Forget every copy held at `registration`'s context source, served by
+/// `idx_forwarded_subscriptions_registration`, answering each as
+/// [`forget_copies`] does.
+pub(crate) fn forget_copies_at_statement(registration: &Identifier) -> DeleteStatement {
+    forget_copies(Condition::all().add(Expr::col(ForwardedSubscriptions::RegistrationId).eq(registration.as_str())))
+}
+
+/// Forget every copy held at the context source of a registration whose
+/// identifier `registrations` selects, answering each as [`forget_copies`]
+/// does.
+pub(crate) fn forget_copies_at_any_statement(registrations: SelectStatement) -> DeleteStatement {
+    forget_copies(Condition::all().add(Expr::col(ForwardedSubscriptions::RegistrationId).in_subquery(registrations)))
 }
 
 /// The local subscription URI and sending registration of the copy whose
@@ -188,7 +218,8 @@ pub(crate) fn remove_forwarded_statement(local: &Identifier, registration: &Iden
 mod tests {
     use crate::subscription_forwarding::statements::{
         companion_of_statement,
-        forwarded_for_registration_statement,
+        forget_copies_at_any_statement,
+        forget_copies_at_statement,
         forwarded_of_statement,
         link_companion_statement,
         local_of_companion_statement,
@@ -198,9 +229,11 @@ mod tests {
         remove_forwarded_statement,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_postgresql_schema::csr::Csr;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_subscription::forwarding_hook::ForwardedCopy;
     use pretty_assertions::assert_eq;
-    use sea_query::PostgresQueryBuilder;
+    use sea_query::{Expr, ExprTrait, PostgresQueryBuilder, Query};
 
     fn uri(raw: &str) -> Identifier {
         raw.parse().expect("a URI")
@@ -295,12 +328,28 @@ mod tests {
         );
     }
 
+    /// The copies held at a registration are forgotten by its identifier and
+    /// answered with the URI of the local subscription each reduces.
     #[test]
-    fn the_copies_held_at_a_registration_are_read_by_its_identifier_with_their_local_subscription_uri() {
-        let sql = forwarded_for_registration_statement(&uri("urn:ngsi-ld:ContextSourceRegistration:b")).to_string(PostgresQueryBuilder);
-        assert_eq!(
-            sql,
-            r#"SELECT "s"."id", "m"."remote_subscription_id" FROM "forwarded_subscriptions" AS "m" INNER JOIN "subscriptions" AS "s" ON "s"."subscription_key" = "m"."local_subscription_key" WHERE "m"."registration_id" = 'urn:ngsi-ld:ContextSourceRegistration:b'"#
+    fn the_copies_held_at_a_registration_are_forgotten_and_answered_with_their_local_subscription_uri() {
+        assert_statement_snapshot!(
+            "forwarding-statements-the-copies-held-at-a-registration-are-forgotten-and-answered-with-their-local-subscription-uri",
+            forget_copies_at_statement(&uri("urn:ngsi-ld:ContextSourceRegistration:b"))
+        );
+    }
+
+    /// The copies held at every registration a selection names are forgotten
+    /// in one statement, each answered with its registration.
+    #[test]
+    fn the_copies_held_at_the_registrations_a_selection_names_are_forgotten_and_answered_with_their_registration() {
+        let due = Query::select()
+            .column(Csr::Id)
+            .from(Csr::Table)
+            .and_where(Expr::col(Csr::ExpiresAt).is_not_null())
+            .to_owned();
+        assert_statement_snapshot!(
+            "forwarding-statements-the-copies-held-at-the-registrations-a-selection-names-are-forgotten-and-answered-with-their-registration",
+            forget_copies_at_any_statement(due)
         );
     }
 

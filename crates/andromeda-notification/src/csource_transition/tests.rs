@@ -141,21 +141,17 @@ fn an_update_carries_the_registration_it_replaced_and_the_one_it_wrote() {
     assert_eq!(covered_type(states.after), Some("https://example.org/VehicleR".to_owned()));
 }
 
-/// A deletion leaves nothing after it, and carries the registration it removed
-/// when that was read first.
+/// A deletion leaves nothing after it, and carries the registration it
+/// removed.
 #[test]
 fn a_deletion_carries_only_the_registration_it_removed() {
-    let read_first = CsrChange::Deleted {
-        before: Some(registration("urn:ngsi-ld:ContextSourceRegistration:1", "https://example.org/VehicleR")),
+    let change = CsrChange::Deleted {
+        before: registration("urn:ngsi-ld:ContextSourceRegistration:1", "https://example.org/VehicleR"),
     };
-    let unread = CsrChange::Deleted { before: None };
 
-    let read_first = ChangeStates::of(&read_first);
-    let unread = ChangeStates::of(&unread);
+    let states = ChangeStates::of(&change);
 
-    assert_eq!(read_first.change, RegistrationChange::Deleted);
-    assert_eq!(covered_type(read_first.before), Some("https://example.org/VehicleR".to_owned()));
-    assert_eq!(covered_type(read_first.after), None);
-    assert_eq!(unread.change, RegistrationChange::Deleted);
-    assert_eq!(covered_type(unread.before), None);
+    assert_eq!(states.change, RegistrationChange::Deleted);
+    assert_eq!(covered_type(states.before), Some("https://example.org/VehicleR".to_owned()));
+    assert_eq!(covered_type(states.after), None);
 }

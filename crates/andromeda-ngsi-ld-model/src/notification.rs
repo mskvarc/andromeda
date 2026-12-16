@@ -195,9 +195,8 @@ pub enum CsrChange {
     },
     /// The registration was deleted.
     Deleted {
-        /// The registration as it stood before the deletion, `None` when it
-        /// could not be read first.
-        before: Option<Box<ContextSourceRegistration>>,
+        /// The registration as the deletion removed it.
+        before: Box<ContextSourceRegistration>,
     },
 }
 

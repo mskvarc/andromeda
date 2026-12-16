@@ -26,8 +26,4 @@ pub enum RegistrationInvariant {
     /// is not an IRI, which every expanded name is.
     #[error("a declared attribute name is not an IRI: {0}")]
     LocalQuestionAttributeIri(#[source] InvalidIri<String>),
-    /// The subscriptions forwarded under a registration could not be read before
-    /// it was removed.
-    #[error("the subscriptions forwarded under a registration could not be read")]
-    ForwardedSubscriptionLookup,
 }

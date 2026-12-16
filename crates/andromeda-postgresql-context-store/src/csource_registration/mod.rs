@@ -25,7 +25,11 @@ pub mod pattern_forms_refresh;
 pub mod proxied_claims;
 /// The columns of a registration row as the values a write binds.
 mod registration_columns;
-/// The row lock an update holds its registration with, and the read under it.
+/// Deleting registrations, one by identifier and every one an expiry sweep
+/// finds due.
+mod registration_deletion;
+/// The row lock an update or a deletion holds its registration with, and the
+/// read under it.
 mod registration_hold;
 /// The lookups of the registrations a request may reach, and how they are
 /// planned.
@@ -36,7 +40,7 @@ mod registration_read;
 mod registration_statements;
 /// PostgreSQL registration store.
 pub mod registration_store;
-/// The write side of the registration store.
+/// The creations and replacements of the registration store.
 mod registration_write;
 /// The registry's possibly available types and attributes (clause 5.7.11).
 pub mod registry_type_source;

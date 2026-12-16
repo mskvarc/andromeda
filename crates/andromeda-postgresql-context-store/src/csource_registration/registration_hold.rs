@@ -1,14 +1,14 @@
-//! Holding one registration for its update: the row lock an update takes, and
-//! the read of the registration it then merges its Fragment into.
+//! Holding one registration for its update or its deletion: the row lock the
+//! write takes, and the read of the registration it then merges its Fragment
+//! into or removes.
 //!
 //! The lock is taken in a statement of its own, which only locks. A statement
 //! that waited for the lock reads the registration row as the write before it
 //! left it, but every other row it reads, the information rows among them, as
 //! they stood when it began to wait. The registration is read in the next
 //! statement, which at READ COMMITTED takes a snapshot of its own once the
-//! write before it has ended. The lock is the one an `UPDATE` of a row's other
-//! columns takes, so it queues behind another update or a deletion of the
-//! registration and keeps no reference to the row from being inserted.
+//! write before it has ended. Either lock queues behind an update or a
+//! deletion of the registration.
 
 use crate::{
     csource_registration::registration_read::{live_registration, registrations_on},
@@ -24,25 +24,48 @@ use andromeda_registration::error::RegistrationError;
 use sea_query::{LockType, Query, SelectStatement};
 use sqlx::PgConnection;
 
-/// The statement that locks the unexpired registration `id`, answering a row
-/// when there is one.
-fn hold_select(id: &Identifier) -> SelectStatement {
+/// The write a registration is held for, which decides the row lock it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HeldFor {
+    /// An update, which takes the lock an `UPDATE` of a row's other columns
+    /// takes, so it keeps no reference to the row from being inserted.
+    Update,
+    /// A deletion, which takes the lock its `DELETE` takes, so a reference to
+    /// the row inserted meanwhile waits for the deletion and then finds no
+    /// registration.
+    Deletion,
+}
+
+impl HeldFor {
+    /// The row lock the write takes.
+    const fn lock(self) -> LockType {
+        match self {
+            HeldFor::Update => LockType::NoKeyUpdate,
+            HeldFor::Deletion => LockType::Update,
+        }
+    }
+}
+
+/// The statement that locks the unexpired registration `id` for `held_for`,
+/// answering a row when there is one.
+fn hold_select(id: &Identifier, held_for: HeldFor) -> SelectStatement {
     let mut select = Query::select();
     select.expr(int_literal(1)).from(Csr::Table).cond_where(live_registration(id));
-    select.lock(LockType::NoKeyUpdate);
+    select.lock(held_for.lock());
     select
 }
 
-/// The unexpired registration `id`, locked in the transaction open on
-/// `connection` and read after every write of it committed before, its names
-/// looked up in `attribute_names` on that connection: `None` when there is
-/// none.
+/// The unexpired registration `id`, locked for `held_for` in the transaction
+/// open on `connection` and read after every write of it committed before,
+/// its names looked up in `attribute_names` on that connection: `None` when
+/// there is none.
 pub(super) async fn hold(
     connection: &mut PgConnection,
     attribute_names: &dyn NameLookup<AttributeName>,
     id: &Identifier,
+    held_for: HeldFor,
 ) -> Result<Option<ContextSourceRegistration>, RegistrationError> {
-    let held = hold_select(id)
+    let held = hold_select(id, held_for)
         .to_query()
         .fetch_optional(&mut *connection)
         .await
@@ -62,7 +85,7 @@ pub(super) async fn hold(
 
 #[cfg(test)]
 mod tests {
-    use crate::csource_registration::registration_hold::hold_select;
+    use crate::csource_registration::registration_hold::{HeldFor, hold_select};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
 
@@ -73,7 +96,19 @@ mod tests {
         let id: Identifier = "urn:ngsi-ld:ContextSourceRegistration:held".parse().expect("a valid identifier");
         assert_statement_snapshot!(
             "registration-hold-the-hold-locks-the-unexpired-registration-row-as-an-update-does",
-            hold_select(&id)
+            hold_select(&id, HeldFor::Update)
+        );
+    }
+
+    /// A deletion locks the row as its `DELETE` does, and only while the
+    /// registration has not expired: an expired one is deleted already
+    /// (clause 5.9.2.4), so it is not found.
+    #[test]
+    fn a_deletion_locks_the_unexpired_registration_row_as_a_delete_does() {
+        let id: Identifier = "urn:ngsi-ld:ContextSourceRegistration:held".parse().expect("a valid identifier");
+        assert_statement_snapshot!(
+            "registration-hold-a-deletion-locks-the-unexpired-registration-row-as-a-delete-does",
+            hold_select(&id, HeldFor::Deletion)
         );
     }
 }
