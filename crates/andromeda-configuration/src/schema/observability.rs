@@ -34,6 +34,31 @@ pub enum LogLevel {
     Trace,
 }
 
+/// Which requests write a line when they are answered.
+///
+/// Every line is written under the log target `access`, so `RUST_LOG` raises
+/// or lowers them apart from every other line, at `info` for a status below
+/// 500, `error` for a `500` and `warn` for any other 5xx, a request that missed
+/// its deadline among them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, Display, EnumString, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case", ascii_case_insensitive)]
+#[schemars(
+    description = "Which requests write a line, under the `access` log target, when they are answered: `info` for a status below 500, `error` for a `500` and `warn` for any other 5xx."
+)]
+pub enum LogRequests {
+    /// A request answered with a 4xx or 5xx status.
+    #[default]
+    #[schemars(description = "Writes a line for a request answered with a 4xx or 5xx status, and none for any other.")]
+    Errors,
+    /// A request answered with a 5xx status.
+    #[schemars(description = "Writes a line for a request answered with a 5xx status, and none for any other.")]
+    ServerErrors,
+    /// Every request.
+    #[schemars(description = "Writes a line for every request.")]
+    All,
+}
+
 /// The on-disk shape of each structured log record.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, Display, EnumString, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -160,6 +185,11 @@ pub struct LogConfig {
     /// `info`, `debug` or `trace`.
     #[schemars(description = "The most verbose level written to standard output. A `RUST_LOG` environment variable takes precedence when it is set.")]
     pub level: LogLevel,
+    /// Which requests write a line when they are answered.
+    #[schemars(
+        description = "Which requests write a line when they are answered. The default writes one for each request answered with a 4xx or 5xx status and none for any other; `all` writes one for every request. A line names the method, the path without its query, the status and the duration in milliseconds, and carries the request id of the request it was written in."
+    )]
+    pub requests: LogRequests,
     /// The structured log file.
     #[schemars(description = "The optional structured log file.")]
     pub file: LogFileConfig,

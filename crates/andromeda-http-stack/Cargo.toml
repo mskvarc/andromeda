@@ -48,3 +48,4 @@ pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt", "time"] }
 toml = "1.2.3"
+tracing-subscriber = { version = "0.3.23", features = ["fmt"] }

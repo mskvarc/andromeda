@@ -5555,6 +5555,34 @@
       "conditions": []
     },
     {
+      "path": "observability.log.requests",
+      "description": "Which requests write a line when they are answered. The default writes one for each request answered with a 4xx or 5xx status and none for any other; `all` writes one for every request. A line names the method, the path without its query, the status and the duration in milliseconds, and carries the request id of the request it was written in.",
+      "stability": "stable",
+      "apply": "restart",
+      "replica_consistent": false,
+      "sensitive": false,
+      "type_name": "string",
+      "presence": "default",
+      "value": "\"errors\"",
+      "choices": [
+        {
+          "value": "\"errors\"",
+          "description": "Writes a line for a request answered with a 4xx or 5xx status, and none for any other."
+        },
+        {
+          "value": "\"server-errors\"",
+          "description": "Writes a line for a request answered with a 5xx status, and none for any other."
+        },
+        {
+          "value": "\"all\"",
+          "description": "Writes a line for every request."
+        }
+      ],
+      "environment_variable": "ANDROMEDA__OBSERVABILITY__LOG__REQUESTS",
+      "limits": [],
+      "conditions": []
+    },
+    {
       "path": "observability.log.file.mode",
       "description": "Whether structured records are written to a rotating file.",
       "stability": "stable",

@@ -2295,6 +2295,26 @@
                   "const": "trace"
                 }
               ]
+            },
+            "requests": {
+              "description": "Which requests write a line when they are answered. The default writes one for each request answered with a 4xx or 5xx status and none for any other; `all` writes one for every request. A line names the method, the path without its query, the status and the duration in milliseconds, and carries the request id of the request it was written in.",
+              "oneOf": [
+                {
+                  "description": "Writes a line for a request answered with a 4xx or 5xx status, and none for any other.",
+                  "type": "string",
+                  "const": "errors"
+                },
+                {
+                  "description": "Writes a line for a request answered with a 5xx status, and none for any other.",
+                  "type": "string",
+                  "const": "server-errors"
+                },
+                {
+                  "description": "Writes a line for every request.",
+                  "type": "string",
+                  "const": "all"
+                }
+              ]
             }
           },
           "additionalProperties": false

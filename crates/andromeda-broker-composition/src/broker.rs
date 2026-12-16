@@ -358,7 +358,7 @@ async fn construct(
         .configured_api_root(config.server.public_url.clone().map(ConfiguredApiRoot::new))
         .pagination(pagination)
         .build();
-    let stack = HttpStack::new(config.http.clone(), config.request_limits)?;
+    let stack = HttpStack::new(config.http.clone(), config.request_limits)?.logging_requests(config.observability.log.requests);
     Ok(BrokerExecution {
         planes: assemble_planes(config.management.mode, routes, health, telemetry_routes, &stack),
         tenants,
