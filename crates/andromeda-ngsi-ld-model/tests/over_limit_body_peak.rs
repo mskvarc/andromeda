@@ -2,10 +2,10 @@
 //! the three bodies whose children grow without bound: an entity of concise
 //! attributes, an attribute of instances, and an instance of sub-attributes.
 //!
-//! Each body is read at two sizes past the limit, and the peak of the bytes
-//! the reading holds at once may not grow with the second size: what is read
-//! past the limit is skipped, not collected first (ETSI GS CIM 009 v1.9.1
-//! clause 6.3.2). The body text is written before the measurement, so the
+//! Each body is read at two sizes past the limit and refused where its
+//! reading stops, and the peak of the bytes the reading holds at once may not
+//! grow with the second size: what is read past the limit is skipped, not
+//! collected first (ETSI GS CIM 009 v1.9.1 clause 6.3.2). The body text is written before the measurement, so the
 //! peak is the reading's own. A body within the limit is read whole, and its
 //! peak is pinned.
 //!
@@ -20,11 +20,12 @@
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_model::{
     attribute::instance::AttributeValue,
+    bounded_read_failure::BoundedReadFailure,
     entity::Entity,
     request_body::{DecodeBounds, read_within_bounds},
 };
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-use andromeda_ngsi_ld_representation::context_terms::ContextTerms;
+use andromeda_ngsi_ld_representation::{context_terms::ContextTerms, payload_budget::PayloadBudgetExceeded};
 use std::{fmt::Write, num::NonZeroUsize};
 
 /// The entity value limit the bodies are read against.
@@ -87,23 +88,32 @@ fn sub_attributes(count: usize) -> String {
     entity(&format!(r#""a":{{"type":"Property","value":0,{}}}"#, numbered("s", count)))
 }
 
-/// The Entity `text` reads into, and the peak bytes the second reading holds.
-fn peak_of(text: &str) -> (Entity<AttributeValue>, u64) {
+/// What `text` reads into, and the peak bytes the second reading holds.
+fn peak_of(text: &str) -> (Result<Entity<AttributeValue>, BoundedReadFailure>, u64) {
     let terms = ContextTerms::keyword_spellings();
-    let read = || read_within_bounds::<Entity<AttributeValue>>(text.as_bytes(), terms.reading(), bounds()).expect("the body reads");
+    let read = || read_within_bounds::<Entity<AttributeValue>>(text.as_bytes(), terms.reading(), bounds());
     drop(read());
-    let mut entity = None;
-    let measured = allocation_counter::measure(|| entity = Some(read()));
-    (entity.expect("the read ran"), measured.bytes_max)
+    let mut outcome = None;
+    let measured = allocation_counter::measure(|| outcome = Some(read()));
+    (outcome.expect("the read ran"), measured.bytes_max)
+}
+
+/// The Entity a body within the limit reads into, and the peak bytes of
+/// reading it.
+fn read_whole(text: &str) -> (Entity<AttributeValue>, u64) {
+    let (outcome, peak) = peak_of(text);
+    (outcome.expect("the body reads"), peak)
 }
 
 /// The peak bytes of reading the bodies `body` writes for `CHILDREN` and
-/// four times as many children, after `check` saw each entity cut short.
-fn peaks(body: fn(usize) -> String, check: fn(&Entity<AttributeValue>) -> usize) -> [u64; 2] {
+/// four times as many children, each refused over the entity value limit.
+fn peaks(body: fn(usize) -> String) -> [u64; 2] {
     [CHILDREN, 4 * CHILDREN].map(|children| {
-        let (entity, peak) = peak_of(&body(children));
-        let read = check(&entity);
-        assert!(read < children, "{read} of {children} children read past the limit");
+        let (outcome, peak) = peak_of(&body(children));
+        assert!(
+            matches!(&outcome, Err(BoundedReadFailure::OverBudget(PayloadBudgetExceeded::EntityJsonValues { .. }))),
+            "{children} children: {outcome:?}"
+        );
         peak
     })
 }
@@ -121,36 +131,26 @@ fn attribute_a(entity: &Entity<AttributeValue>) -> &AttributeValue {
 
 #[test]
 fn reading_concise_attributes_past_the_limit_holds_no_more_for_more_of_them() {
-    assert_bounded(peaks(concise_attributes, |entity| entity.attrs.len()));
+    assert_bounded(peaks(concise_attributes));
 }
 
 #[test]
 fn reading_instances_past_the_limit_holds_no_more_for_more_of_them() {
-    assert_bounded(peaks(instances, |entity| {
-        let AttributeValue::Multiple(instances) = attribute_a(entity) else {
-            panic!("an array of instances: {entity:?}");
-        };
-        instances.len()
-    }));
+    assert_bounded(peaks(instances));
 }
 
 #[test]
 fn reading_sub_attributes_past_the_limit_holds_no_more_for_more_of_them() {
-    assert_bounded(peaks(sub_attributes, |entity| {
-        let AttributeValue::Single(instance) = attribute_a(entity) else {
-            panic!("one instance: {entity:?}");
-        };
-        instance.common().sub_attributes.len()
-    }));
+    assert_bounded(peaks(sub_attributes));
 }
 
 #[test]
 fn reading_bodies_within_the_limit_holds_the_pinned_peaks() {
-    let (attributes, attributes_peak) = peak_of(&concise_attributes(200));
+    let (attributes, attributes_peak) = read_whole(&concise_attributes(200));
     pretty_assertions::assert_eq!(attributes.attrs.len(), 200);
-    let (instanced, instances_peak) = peak_of(&instances(100));
+    let (instanced, instances_peak) = read_whole(&instances(100));
     assert!(matches!(attribute_a(&instanced), AttributeValue::Multiple(read) if read.len() == 100));
-    let (nested, sub_attributes_peak) = peak_of(&sub_attributes(200));
+    let (nested, sub_attributes_peak) = read_whole(&sub_attributes(200));
     assert!(matches!(attribute_a(&nested), AttributeValue::Single(instance) if instance.common().sub_attributes.len() == 200));
     pretty_assertions::assert_eq!([attributes_peak, instances_peak, sub_attributes_peak], WITHIN_LIMIT_PEAKS);
 }

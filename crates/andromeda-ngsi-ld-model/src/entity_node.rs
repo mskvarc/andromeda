@@ -15,7 +15,7 @@ use crate::{
     attribute::{
         member_reading::MemberReading,
         member_value_reading::{optional_instant_member, present_member_by},
-        structure_budget,
+        structure_budget::{self, Recorded},
     },
     compact_member::{decoded_entity_type, decoded_identifier},
     entity::{Entity, EntityPatch},
@@ -124,17 +124,21 @@ fn shared_members<'n, M: MemberReading, N: CompactNode<'n>>(node: N, form: Entit
             EntityMember::ObservationSpace => read.observation_space = optional_attribute(&name, member, reading).map_err(at)?,
             EntityMember::OperationSpace => read.operation_space = optional_attribute(&name, member, reading).map_err(at)?,
             EntityMember::Attribute(attribute) => {
-                if member_name_reading(name.as_str(), NameStanding::DocumentTop, member.key_terms()).is_dropped() || structure_budget::is_spent(member) {
+                if member_name_reading(name.as_str(), NameStanding::DocumentTop, member.key_terms()).is_dropped() {
                     continue;
                 }
-                let before = structure_budget::mark(member);
-                structure_budget::spend(member);
-                let value = reading.read(&name, member).map_err(at)?;
-                // The member a later one of the same name replaces gives back
-                // what it was recorded for.
+                // The member a later one of the same name replaces is dropped
+                // and gives back what it was recorded for before the later one
+                // is read, so the budget holds what the entity holds.
                 if read.attrs.shift_remove(&attribute).is_some() {
                     structure_budget::refund(member, costs.remove(&attribute).unwrap_or_default());
                 }
+                if structure_budget::is_spent(member) {
+                    continue;
+                }
+                let before = structure_budget::mark(member);
+                structure_budget::spend(member, Recorded::Member);
+                let value = reading.read(&name, member).map_err(at)?;
                 if before.is_some() {
                     costs.insert(attribute.clone(), structure_budget::spent_since(member, before)); // clone: the cost map takes its own copy of the name, since the attribute map takes the original.
                 }

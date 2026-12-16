@@ -22,7 +22,7 @@ use crate::{
         key_screening::{member_segment, screen_keys_in_instances, screen_keys_in_redefined},
         member_decoding::refusal,
         member_value_reading::{present_member, present_member_by},
-        structure_budget,
+        structure_budget::{self, Recorded},
     },
     attribute_strip::AttributeStrip,
     entity::EntityPatch,
@@ -132,6 +132,13 @@ impl WrittenTemporalEntity {
                 compact_properties::EXPIRES_AT => written.expires_at = optional(member, RefusedMember::ExpiresAt).map_err(at)?.map(NgsiLdDateTime::get),
                 compact_properties::SCOPE => written.scope = written_scope(member).map_err(at)?,
                 attribute => {
+                    // The member a later one of the same name replaces is
+                    // dropped and gives back what it was recorded for before
+                    // the later one is read, so the budget holds what the
+                    // entity holds.
+                    if written.attrs.shift_remove(attribute).is_some() {
+                        structure_budget::refund(member, costs.remove(attribute).unwrap_or_default());
+                    }
                     if structure_budget::is_spent(member) {
                         continue;
                     }
@@ -140,15 +147,10 @@ impl WrittenTemporalEntity {
                         continue;
                     }
                     let before = structure_budget::mark(member);
-                    structure_budget::spend(member);
+                    structure_budget::spend(member, Recorded::Member);
                     let (instances, listing) = instances_of(attribute, member).map_err(at)?;
                     if listing == Listing::Single && !written.unarrayed.contains(&attribute_name) {
                         written.unarrayed.push(attribute_name.clone()); // clone: the list takes its own copy of the name, since the attribute map takes the original.
-                    }
-                    // The member a later one of the same name replaces gives
-                    // back what it was recorded for.
-                    if written.attrs.shift_remove(&attribute_name).is_some() {
-                        structure_budget::refund(member, costs.remove(&attribute_name).unwrap_or_default());
                     }
                     if before.is_some() {
                         costs.insert(attribute_name.clone(), structure_budget::spent_since(member, before)); // clone: the cost map takes its own copy of the name, since the attribute map takes the original.

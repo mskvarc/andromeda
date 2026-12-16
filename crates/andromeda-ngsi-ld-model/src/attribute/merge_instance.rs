@@ -29,7 +29,7 @@ use crate::{
         nested_null::NestedMergeMember,
         one_or_many::OneOrMany,
         patched::{Patched, patched_instant_member, patched_member},
-        structure_budget,
+        structure_budget::{self, Recorded},
         unit_code_member::patched_unit_code_member,
         value::NgsiLdValue,
         value_member::ValueMember,
@@ -163,7 +163,7 @@ impl MergeInstance {
             if member_name_reading(member, NameStanding::Attribute, node.key_terms()).is_dropped() {
                 continue;
             }
-            structure_budget::spend(*node);
+            structure_budget::spend(*node, Recorded::Member);
             let value = MergeMember::from_node(member, *node).map_err(|error| error.within_member(member))?;
             sub_attributes.insert(attribute_name, value);
         }

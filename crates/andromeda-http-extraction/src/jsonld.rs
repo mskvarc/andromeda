@@ -11,9 +11,8 @@
 use crate::{
     admitted_payload::AdmittedPayload,
     body_admission::{AdmittedBody, TopLevel, admit_request_body},
-    request_decode_bounds::{RequestDecodeBounds, read_within},
+    request_decode_bounds::{ReadRefusal, RequestDecodeBounds, read_within},
     submitted_body::SubmittedBody,
-    undecodable_body::UndecodableBody,
 };
 use andromeda_failure_classification::classified_report::ClassifiedReport;
 use andromeda_http_response::{extraction_rejection::ExtractorRejection, problem_response::ProblemResponse};
@@ -83,16 +82,21 @@ where
 ///
 /// # Errors
 ///
-/// Returns the `BadRequestData` of a body that does not decode.
+/// Returns the `BadRequestData` of a body that does not decode, and the
+/// clause 6.3.2 `RequestEntityTooLarge` of an entity the reading found over
+/// its value limit, as the count of the entity refuses it.
 fn read_request_body<T: RequestBody>(
     text: &AdmittedPayload,
     reading: ContextReading<'_>,
     uri: &Uri,
     decode_bounds: Option<RequestDecodeBounds>,
 ) -> Result<T, ProblemResponse> {
-    read_within::<T>(decode_bounds, text, reading).map_err(|source| {
-        let refusal = UndecodableBody::of_text::<T>(text.bytes(), reading, decode_bounds, source);
-        ProblemResponse::classified(ClassifiedReport::public(NgsiLdErrorType::BadRequestData, refusal.to_string()), uri.clone())
+    read_within::<T>(decode_bounds, text, reading).map_err(|refusal| {
+        let error_type = match refusal {
+            ReadRefusal::Undecodable(_) => NgsiLdErrorType::BadRequestData,
+            ReadRefusal::OverBudget(_) => NgsiLdErrorType::RequestEntityTooLarge,
+        };
+        ProblemResponse::classified(ClassifiedReport::public(error_type, refusal.to_string()), uri.clone())
     })
 }
 

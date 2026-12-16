@@ -25,7 +25,7 @@ use crate::{
         instance::AttributeValue,
         member_reading::MemberReading,
         member_value_reading::{attribute_name, optional_dataset_member, optional_instance_id_member, optional_instant_member},
-        structure_budget,
+        structure_budget::{self, Recorded},
     },
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     redefined_reading::hold_under,
@@ -275,7 +275,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
                 InstanceMember::SubAttribute => {
                     let (text, checked) = name.into_parts();
                     if sorted.sub_attributes.shift_remove(&text).is_none() {
-                        if read_names > *room.get_or_insert_with(|| structure_budget::structure_left(member).unwrap_or(usize::MAX)) {
+                        if read_names > *room.get_or_insert_with(|| structure_budget::room(member, Recorded::Member).unwrap_or(usize::MAX)) {
                             continue;
                         }
                         if !member_name_reading(&text, NameStanding::Attribute, member.key_terms()).is_dropped() {
@@ -319,7 +319,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
             if member_name_reading(name, NameStanding::Attribute, member.key_terms()).is_dropped() {
                 continue;
             }
-            structure_budget::spend(*member);
+            structure_budget::spend(*member, Recorded::Member);
             let value = AttributeValue::from_node(name, *member).map_err(|error| error.within_member(name))?;
             sub_attributes.insert(attribute_name, value);
         }

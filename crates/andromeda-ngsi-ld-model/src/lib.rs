@@ -12,6 +12,7 @@ pub mod attribute_iri_csv;
 pub mod attribute_list;
 pub mod attribute_name_csv;
 pub mod attribute_strip;
+pub mod bounded_read_failure;
 pub mod clearable;
 pub mod clearable_array;
 pub mod clearable_parsed;

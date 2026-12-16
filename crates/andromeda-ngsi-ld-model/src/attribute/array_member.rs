@@ -10,7 +10,7 @@
 //! with anything else holds no instance, and its elements are only checked.
 
 use crate::{
-    attribute::structure_budget,
+    attribute::structure_budget::{self, Recorded},
     node_refusal::{NodeReadError, NodeRefusal},
 };
 use andromeda_ngsi_ld_representation::{
@@ -38,7 +38,8 @@ pub(crate) enum ArrayMember<I> {
 }
 
 /// Read the array of `items` written where an attribute member stands, each
-/// element of an array of instances read by `instance` from its shape.
+/// element of an array of instances read by `instance` from its shape and
+/// recorded as `recorded`.
 ///
 /// # Errors
 ///
@@ -47,6 +48,7 @@ pub(crate) enum ArrayMember<I> {
 /// element.
 pub(crate) fn read_member_array<'n, N: CompactNode<'n>, I>(
     items: N::Elements,
+    recorded: Recorded,
     instance: impl FnMut(N, KeptShape<'n, N>) -> Result<I, NodeReadError>,
 ) -> Result<ArrayMember<I>, NodeReadError> {
     let mut tally = ArrayTally::default();
@@ -56,7 +58,7 @@ pub(crate) fn read_member_array<'n, N: CompactNode<'n>, I>(
         let shape = element_shape(item);
         tally.read(&shape).map_err(array_refusal)?;
         let room = *room.get_or_insert_with(|| match item.node_kind() {
-            NodeKind::Object => structure_budget::structure_left(item).unwrap_or(usize::MAX),
+            NodeKind::Object => structure_budget::room(item, recorded).unwrap_or(usize::MAX),
             NodeKind::Leaf | NodeKind::Array => 0,
         });
         if kept.len() < room {
@@ -64,15 +66,16 @@ pub(crate) fn read_member_array<'n, N: CompactNode<'n>, I>(
         }
     }
     match tally.reading().map_err(array_refusal)? {
-        ArrayReading::Instances => instances(kept, instance),
+        ArrayReading::Instances => instances(kept, recorded, instance),
         ArrayReading::PropertyValue => Ok(ArrayMember::PropertyValue),
     }
 }
 
-/// The instances the shaped elements `shaped` are, read by `instance` up to
-/// the structure budget.
+/// The instances the shaped elements `shaped` are, read by `instance` and
+/// recorded as `recorded` up to the structure budget.
 fn instances<'n, N: CompactNode<'n>, I>(
     shaped: Vec<(N, KeptShape<'n, N>)>,
+    recorded: Recorded,
     mut instance: impl FnMut(N, KeptShape<'n, N>) -> Result<I, NodeReadError>,
 ) -> Result<ArrayMember<I>, NodeReadError> {
     shaped
@@ -80,7 +83,7 @@ fn instances<'n, N: CompactNode<'n>, I>(
         .enumerate()
         .take_while(|(_, (item, _))| !structure_budget::is_spent(*item))
         .map(|(index, (item, shape))| {
-            structure_budget::spend(item);
+            structure_budget::spend(item, recorded);
             instance(item, shape).map_err(|error| error.within_element(index))
         })
         .collect::<Result<Vec<_>, _>>()
