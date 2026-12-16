@@ -27,6 +27,7 @@
 use crate::{
     horizon_raise::{horizon_raise_statement, project_horizon},
     intent_application::{
+        catalog_statements::untyped_observations_statement,
         evolution_upsert::{Evolved, NewTypes, OldTypes},
         history_statements::with_scope_history,
         recorded_entries::{FoundStream, LatestInstant, held_rows, recorded_rows},
@@ -67,6 +68,12 @@ use sea_query::{
 #[derive(Iden, Clone, Copy)]
 #[iden = "recorded"]
 pub(crate) struct Recorded;
+
+/// The history insert of a statement whose query answers something else,
+/// `recorded_history`, whose only purpose is to run.
+#[derive(Iden, Clone, Copy)]
+#[iden = "recorded_history"]
+pub(crate) struct RecordedHistory;
 
 /// The recorded rows each beside the key of its stream, `keyed`.
 #[derive(Iden, Clone, Copy)]
@@ -249,7 +256,9 @@ fn held_evolutions(schema: Option<&DynIden>) -> SelectStatement {
 /// materialized relation of the history rows they become ([`held_rows`]):
 /// the streams their grains lack, the history rows and the writes they cause
 /// ([`with_keyed_recording`]), with the Scope rows of the source
-/// ([`with_scope_history`]).
+/// ([`with_scope_history`]). A guarded statement answers whether an intent of
+/// its Entities is queued
+/// ([`QueueGuard::answered`](crate::intent_application::queue_guard::QueueGuard::answered)).
 ///
 /// It runs after the statements that wrote the evolutions, so it reads every
 /// evolution from its identity row, and inserts the stream of every grain any
@@ -259,6 +268,47 @@ fn held_evolutions(schema: Option<&DynIden>) -> SelectStatement {
 ///
 /// Returns [`SeaQueryError`] when a write cannot be built.
 pub(crate) fn recording_statement(source: &StagedSource, schema: Option<&DynIden>) -> Result<WithQuery, SeaQueryError> {
+    let mut with = recording_writes(source, schema)?;
+    Ok(match source.guard() {
+        Some(guard) => {
+            with_history_insert(&mut with, schema)?;
+            with.query(guard.answered(None))
+        }
+        None => with.query(keyed_history_insert(schema)?),
+    })
+}
+
+/// The recording of [`recording_statement`], answering the intents that
+/// observe an Entity which has no Temporal Evolution and state no type to
+/// create one with ([`untyped_observations_statement`]), and with them, when
+/// guarded, whether an intent of its Entities is queued.
+///
+/// An application holding such an intent is refused as a whole, its
+/// transaction with it, so what the recording wrote beside the answer is
+/// undone. The recording reads entries only of Entities holding an Evolution,
+/// so it records none of a refused intent. The refusal reads the evolutions
+/// the statements before it wrote, as it would in a statement of its own.
+///
+/// # Errors
+///
+/// Returns [`SeaQueryError`] when a write cannot be built.
+pub(crate) fn refusing_recording_statement(source: &StagedSource, schema: Option<&DynIden>) -> Result<WithQuery, SeaQueryError> {
+    let mut with = recording_writes(source, schema)?;
+    with_history_insert(&mut with, schema)?;
+    let refused = untyped_observations_statement(source, schema);
+    Ok(with.query(match source.guard() {
+        Some(guard) => guard.answered(Some(refused)),
+        None => refused,
+    }))
+}
+
+/// Every write of the recording but the history insert, over the rows of
+/// `recorded` and the evolutions they extend under `evolved`.
+///
+/// # Errors
+///
+/// Returns [`SeaQueryError`] when a write cannot be built.
+fn recording_writes(source: &StagedSource, schema: Option<&DynIden>) -> Result<WithClause, SeaQueryError> {
     let mut with = WithClause::new();
     with.cte(
         CommonTableExpression::new()
@@ -276,7 +326,23 @@ pub(crate) fn recording_statement(source: &StagedSource, schema: Option<&DynIden
     );
     with_keyed_recording(&mut with, schema)?;
     with_scope_history(&mut with, source, schema)?;
-    Ok(with.query(keyed_history_insert(schema)?))
+    Ok(with)
+}
+
+/// Add to `with` the history insert as [`RecordedHistory`], for a statement
+/// whose query answers something else.
+///
+/// # Errors
+///
+/// As [`history_insert`].
+fn with_history_insert(with: &mut WithClause, schema: Option<&DynIden>) -> Result<(), SeaQueryError> {
+    with.cte(
+        CommonTableExpression::new()
+            .table_name(RecordedHistory)
+            .query(keyed_history_insert(schema)?)
+            .to_owned(),
+    );
+    Ok(())
 }
 
 /// The `attribute_history` row of every attribute entry of the source alone,

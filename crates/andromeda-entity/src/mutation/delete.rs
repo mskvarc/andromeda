@@ -37,6 +37,7 @@ use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     attempt_instant::AttemptInstant,
     change_event::ChangeEvent,
+    commit_preparation::PreparedCommit,
     entity_mutation::EntityMutation,
     history_record::{deletion_history, deletion_tombstones},
     precondition::{AfterAttempt, Precondition, after_attempt},
@@ -92,13 +93,15 @@ impl EntityService {
     /// removed state is needed, and delete it unless it changed since, stamped
     /// at the instant `instant` gives once the entity is read.
     ///
-    /// The store's watcher probe depends on nothing the outline reads, so the
-    /// two reads are sent together and cost the deletion one round trip.
+    /// The store's watcher probe and the commit's transaction depend on
+    /// nothing the outline reads, so the outline, the probe and the commit's
+    /// preparation are sent together and cost the deletion one round trip.
     async fn delete_attempt(&self, target: &ContextTarget, entity: WriteTarget<'_>, instant: AttemptInstant) -> Result<AfterAttempt, EntityError> {
         let id = entity.id;
-        let (outlines, stored_watchers) = futures::join!(
+        let (outlines, stored_watchers, prepared) = futures::join!(
             self.deletion_outline.deletion_outlines(target, slice::from_ref(id)),
-            self.deletion_outline.deletion_watchers(target)
+            self.deletion_outline.deletion_watchers(target),
+            self.writes.prepare(target, RegistrationFence::Unfenced)
         );
         let Some(outline) = outlines?.remove(id) else {
             return Ok(AfterAttempt::Vanished);
@@ -115,8 +118,8 @@ impl EntityService {
             types: &outline.types,
         };
         match self.deletion_watchers(DeletionWatchers::probed(stored_watchers), deleted, &change) {
-            DeletionWatchers::Possible => self.delete_removed_state(target, entity, instant).await,
-            DeletionWatchers::None => self.delete_outline(target, id, outline, change, instant).await,
+            DeletionWatchers::Possible => self.delete_removed_state(target, entity, instant, prepared).await,
+            DeletionWatchers::None => self.delete_outline(target, id, outline, change, instant, prepared).await,
         }
     }
 
@@ -131,7 +134,7 @@ impl EntityService {
     }
 
     /// Delete an entity no subscription can be owed a notification for, from
-    /// its outline alone.
+    /// its outline alone, committed by `prepared`.
     async fn delete_outline(
         &self,
         target: &ContextTarget,
@@ -139,6 +142,7 @@ impl EntityService {
         outline: DeletionOutline,
         change: EntityChange,
         instant: AttemptInstant,
+        prepared: Box<dyn PreparedCommit<'_> + '_>,
     ) -> Result<AfterAttempt, EntityError> {
         let DeletionOutline {
             types,
@@ -156,7 +160,7 @@ impl EntityService {
             .precondition(Precondition::UnchangedSince(version))
             .build();
         let now = instant.next();
-        let outcome = single(self.writes.commit(target, now, vec![write], RegistrationFence::Unfenced).await?)?;
+        let outcome = single(prepared.commit(now, vec![write]).await?)?;
         let next = after_attempt(&outcome);
         let Some(committed_at) = outcome.changed_at() else {
             return Ok(next);
@@ -178,8 +182,15 @@ impl EntityService {
     }
 
     /// Delete an entity a subscription may be owed a notification for,
-    /// reading the state it removes for the notification.
-    async fn delete_removed_state(&self, target: &ContextTarget, entity: WriteTarget<'_>, instant: AttemptInstant) -> Result<AfterAttempt, EntityError> {
+    /// reading the state it removes for the notification, committed by
+    /// `prepared`.
+    async fn delete_removed_state(
+        &self,
+        target: &ContextTarget,
+        entity: WriteTarget<'_>,
+        instant: AttemptInstant,
+        prepared: Box<dyn PreparedCommit<'_> + '_>,
+    ) -> Result<AfterAttempt, EntityError> {
         let id = entity.id;
         let Some(EntitySnapshot {
             state: removed,
@@ -230,7 +241,7 @@ impl EntityService {
             .build();
 
         let now = instant.next();
-        let outcome = single(self.writes.commit(target, now, vec![write], RegistrationFence::Unfenced).await?)?;
+        let outcome = single(prepared.commit(now, vec![write]).await?)?;
         let next = after_attempt(&outcome);
         let Some(committed_at) = outcome.changed_at() else {
             return Ok(next);

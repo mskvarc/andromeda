@@ -60,16 +60,16 @@ pub(crate) fn establishing(inline: InlineRecording, writes: &[AtomicWrite], core
 /// The evolutions the commit's entity writes wrote, split by whether an
 /// intent of `inline` establishes them.
 #[derive(Debug, PartialEq, Eq)]
-struct Confirmation {
+pub(crate) struct Confirmation {
     /// Those an inline intent stating types establishes.
-    confirmed: Vec<WrittenEvolution>,
+    pub(crate) confirmed: Vec<WrittenEvolution>,
     /// The others, whose evolution comes from wherever their history lands.
-    withdrawn: Vec<WrittenEvolution>,
+    pub(crate) withdrawn: Vec<WrittenEvolution>,
 }
 
 /// Split `written` by whether an intent of `inline` states types for the
 /// Entity: only such an intent establishes a Temporal Evolution.
-fn confirmation(inline: &[TemporalAppendIntent], written: Vec<WrittenEvolution>) -> Confirmation {
+pub(crate) fn confirmation(inline: &[TemporalAppendIntent], written: Vec<WrittenEvolution>) -> Confirmation {
     let typed: HashSet<&Identifier> = inline
         .iter()
         .filter(|intent| !intent.entity_types.is_empty())
@@ -93,15 +93,26 @@ pub(crate) async fn confirm(
     written: Vec<WrittenEvolution>,
 ) -> Result<Vec<EstablishedEvolution>, AttemptFailure> {
     let Confirmation { confirmed, withdrawn } = confirmation(inline, written);
-    EntityRepository::withdraw_written_evolutions_in_tx(tx, target, &withdrawn)
+    withdraw(tx, target, &withdrawn).await?;
+    Ok(confirmed.into_iter().map(established).collect())
+}
+
+/// Put back in `tx` the evolutions of `withdrawn`, whose history does not
+/// establish them in this commit.
+///
+/// # Errors
+///
+/// Returns [`AttemptFailure`] when the withdrawal fails.
+pub(crate) async fn withdraw(tx: &mut Transaction<'_, Postgres>, target: &ContextTarget, withdrawn: &[WrittenEvolution]) -> Result<(), AttemptFailure> {
+    EntityRepository::withdraw_written_evolutions_in_tx(tx, target, withdrawn)
         .await
         .map_err(|error| context_store(error))?;
-    Ok(confirmed.into_iter().map(established).collect())
+    Ok(())
 }
 
 /// The evolution `written` as the history application takes it: what it held
 /// before, and whether its write landed its memberships.
-fn established(written: WrittenEvolution) -> EstablishedEvolution {
+pub(crate) fn established(written: WrittenEvolution) -> EstablishedEvolution {
     match written {
         WrittenEvolution::Minted(id) => EstablishedEvolution {
             id,

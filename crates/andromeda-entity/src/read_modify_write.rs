@@ -109,7 +109,10 @@ impl EntityService {
         let mut run = self.contended_run();
         let settled = loop {
             let outcome = async {
-                let Some(snapshot) = self.reader.get_snapshot(target, id).await? else {
+                // The commit's transaction depends on nothing the read answers,
+                // so it is made ready beside it.
+                let (snapshot, prepared) = futures::join!(self.reader.get_snapshot(target, id), self.writes.prepare(target, fence));
+                let Some(snapshot) = snapshot? else {
                     return Ok(None);
                 };
                 let now = instant.next();
@@ -118,7 +121,7 @@ impl EntityService {
                 };
                 write.precondition = Precondition::UnchangedSince(snapshot.version);
 
-                let committed = self.writes.commit(target, now, vec![write], fence).await.map_err(EntityError::from)?;
+                let committed = prepared.commit(now, vec![write]).await.map_err(EntityError::from)?;
                 let outcome = single(committed).map_err(EntityError::from)?;
                 match after_attempt(&outcome) {
                     AfterAttempt::Settled => Ok(Some(outcome)),

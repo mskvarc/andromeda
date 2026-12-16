@@ -14,7 +14,7 @@
 
 use crate::{
     EntityService,
-    batch::chunk_terms::ChunkTerms,
+    batch::chunk_terms::{ChunkCommit, ChunkTerms},
     entity_invariant::EntityInvariant,
     entity_snapshot::EntitySnapshot,
     error::EntityError,
@@ -284,12 +284,13 @@ impl EntityService {
     /// system times at, which the commit records their history at. The commit
     /// stands on the registrations `terms` names: when one changed after the
     /// batch's forwarding chose them, nothing of the chunk lands (clause
-    /// 4.3.6.3).
+    /// 4.3.6.3). It runs as `commit` says, which `terms` made ready.
     pub(super) async fn commit_chunk(
         &self,
         terms: ChunkTerms<'_>,
         accepted_at: SystemInstant,
         entries: Vec<GuardedWrite>,
+        commit: ChunkCommit<'_>,
     ) -> Result<ChunkOutcome, EntityError> {
         let target = terms.target();
         if entries.is_empty() {
@@ -325,9 +326,9 @@ impl EntityService {
             settled.push((id, creates, inline_events));
         }
 
-        let outcomes = match terms.placement {
-            SideEffectPlacement::Inline(target) => self.writes.commit(target, accepted_at, writes, terms.fence).await?,
-            SideEffectPlacement::DeferredOnLive => self.writes.commit_enqueued(accepted_at, writes, terms.fence).await?,
+        let outcomes = match commit {
+            ChunkCommit::Prepared(prepared) => prepared.commit(accepted_at, writes).await?,
+            ChunkCommit::Enqueued(fence) => self.writes.commit_enqueued(accepted_at, writes, fence).await?,
         };
         if outcomes.len() != settled.len() {
             return Err(EntityInvariant::OutcomeCountMismatch {

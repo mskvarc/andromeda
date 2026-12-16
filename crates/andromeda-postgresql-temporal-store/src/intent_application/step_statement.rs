@@ -11,7 +11,7 @@ use crate::intent_application::{
     fused_statement::fused_statement,
     history_statements::{claims_statement, released_claims_statement, replaced_instances_statement, scope_history_statement},
     intent_source::{E, Input},
-    recording_statement::{history_statement, recording_statement},
+    recording_statement::{history_statement, recording_statement, refusing_recording_statement},
     staged_source::StagedSource,
 };
 use andromeda_postgresql_seaquery::{
@@ -40,6 +40,9 @@ pub(crate) enum StepStatement {
     Claims,
     /// The attribute entries, with the streams their grains lack.
     Recording,
+    /// The attribute entries, with the streams their grains lack, answering
+    /// the observations of an Entity no evolution can carry.
+    RefusingRecording,
     /// The Scope rows of a source recording no attribute entry.
     ScopeHistory,
     /// The attribute history alone, in relations whose evolutions and
@@ -47,7 +50,33 @@ pub(crate) enum StepStatement {
     History,
 }
 
+/// Whether a step's statement can hold its writes back while an intent of
+/// the source's Entities is queued, and answer whether one is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum QueueReading {
+    /// It can: it builds its own answer around what it writes.
+    Guardable,
+    /// It cannot, so the queue is read before it runs.
+    Unguardable,
+}
+
 impl StepStatement {
+    /// Whether the statement can carry the queue guard: the statements a
+    /// live write's history starts with, the ones recording its attribute
+    /// entries.
+    pub(crate) const fn queue_reading(self) -> QueueReading {
+        match self {
+            StepStatement::Fused | StepStatement::Recording | StepStatement::RefusingRecording => QueueReading::Guardable,
+            StepStatement::EvolutionsAndMemberships
+            | StepStatement::UntypedObservations
+            | StepStatement::ReplacedInstances
+            | StepStatement::ReleasedClaims
+            | StepStatement::Claims
+            | StepStatement::ScopeHistory
+            | StepStatement::History => QueueReading::Unguardable,
+        }
+    }
+
     /// The statement over `source` in the branch `schema` names.
     ///
     /// # Errors
@@ -63,6 +92,7 @@ impl StepStatement {
             StepStatement::ReleasedClaims => released_claims_statement(source, schema).into(),
             StepStatement::Claims => claims_statement(source, schema)?.into(),
             StepStatement::Recording => recording_statement(source, schema)?.into(),
+            StepStatement::RefusingRecording => refusing_recording_statement(source, schema)?.into(),
             StepStatement::ScopeHistory => scope_history_statement(source, schema)?.into(),
             StepStatement::History => history_statement(source, schema)?.into(),
         })

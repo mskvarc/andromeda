@@ -3,7 +3,13 @@
 
 use crate::{
     error::TemporalStoreError,
-    intent_application::{apply_intents_in_tx, established_evolution::EstablishedEvolution, intent_source::IntentSource},
+    intent_application::{
+        GuardedApplication,
+        apply_intents_in_tx,
+        apply_intents_unless_queued,
+        established_evolution::EstablishedEvolution,
+        intent_source::IntentSource,
+    },
     repo::TemporalRepository,
     temporal_entry_record::{TemporalIntentRecord, mention_intent},
 };
@@ -67,6 +73,39 @@ impl TemporalRecorder {
             established,
         };
         apply_intents_in_tx(tx, &source, target).await
+    }
+
+    /// Record typed append intents of the live branch inside the caller's
+    /// anchor transaction as [`Self::record_intents_in_tx`] does, unless an
+    /// intent of one of their Entities is queued, which the statement
+    /// recording them reads itself ([`GuardedApplication`]).
+    ///
+    /// The caller holds the identity row of every Entity the intents record
+    /// history for, having written or locked it, so the queue the first
+    /// statement reads holds every intent the Entities' earlier writers
+    /// committed. Where an intent of one of them is queued, or the first
+    /// statement cannot read the queue, nothing is recorded.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::record_intents_in_tx`].
+    pub async fn record_intents_unless_queued_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        record: &WriteRecord,
+        intents: &[TemporalAppendIntent],
+        established: &[EstablishedEvolution],
+    ) -> Result<GuardedApplication, TemporalStoreError> {
+        if intents.is_empty() {
+            return Ok(GuardedApplication::Recorded);
+        }
+        let records = self.intent_records_in_tx(tx, record, intents).await?;
+        let source = IntentSource::Bound {
+            record,
+            intents: &records,
+            established,
+        };
+        apply_intents_unless_queued(tx, &source).await
     }
 
     /// The records `intents` wait in the intent queue as, every name they

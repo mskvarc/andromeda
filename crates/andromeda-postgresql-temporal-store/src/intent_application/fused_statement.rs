@@ -16,15 +16,10 @@ use crate::intent_application::{
     evolution_upsert::{changed_evolutions, with_evolutions},
     history_statements::with_scope_history,
     recorded_entries::evolved_rows,
-    recording_statement::{Recorded, keyed_history_insert, with_keyed_recording},
+    recording_statement::{Recorded, RecordedHistory, keyed_history_insert, with_keyed_recording},
     staged_source::StagedSource,
 };
-use sea_query::{CommonTableExpression, DynIden, Iden, WithClause, WithQuery, error::Error as SeaQueryError};
-
-/// The history insert, `recorded_history`, whose only purpose is to run.
-#[derive(Iden, Clone, Copy)]
-#[iden = "recorded_history"]
-struct RecordedHistory;
+use sea_query::{CommonTableExpression, DynIden, WithClause, WithQuery, error::Error as SeaQueryError};
 
 /// The Temporal Evolutions, the streams the entries lack and the attribute
 /// history of `source` in one statement, returning each evolution it created
@@ -36,7 +31,9 @@ struct RecordedHistory;
 /// ([`evolved_rows`]), the streams the grains among them lack, the rows keyed
 /// by stream and the writes of the recording ([`with_keyed_recording`]), the
 /// history insert ([`keyed_history_insert`]), and the Scope rows
-/// ([`with_scope_history`]).
+/// ([`with_scope_history`]). A guarded statement answers whether an intent
+/// of its Entities is queued before each evolution
+/// ([`QueueGuard::answered`](crate::intent_application::queue_guard::QueueGuard::answered)).
 ///
 /// # Errors
 ///
@@ -59,5 +56,9 @@ pub(crate) fn fused_statement(source: &StagedSource, schema: Option<&DynIden>) -
             .to_owned(),
     );
     with_scope_history(&mut with, source, schema)?;
-    Ok(with.query(changed_evolutions()))
+    let answer = changed_evolutions();
+    Ok(with.query(match source.guard() {
+        Some(guard) => guard.answered(Some(answer)),
+        None => answer,
+    }))
 }
