@@ -162,8 +162,7 @@ impl TemporalStoreError {
                 | TemporalStoreInvariant::CountRowMissing
                 | TemporalStoreInvariant::CountOutOfRange(_)
                 | TemporalStoreInvariant::HeldShapeUnasked(_)
-                | TemporalStoreInvariant::SealInHistory
-                | TemporalStoreInvariant::HistoryRunWithoutEntity,
+                | TemporalStoreInvariant::SealInHistory,
             )
             | TemporalStoreError::WriteRecordMismatch { .. }
             | TemporalStoreError::RetentionHorizon(_)

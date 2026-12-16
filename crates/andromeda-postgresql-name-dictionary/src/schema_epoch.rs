@@ -169,6 +169,11 @@ impl SchemaEpoch {
         Ok(self.replacements.load(Ordering::Relaxed))
     }
 
+    /// Whether the next check is due at `now`, a [`now_millis`] reading.
+    pub(crate) fn check_due(&self, now: u64) -> bool {
+        now >= self.next_check_at.load(Ordering::Relaxed)
+    }
+
     /// How many generations replaced the baseline by the last check, without
     /// a check.
     pub(crate) fn replaced(&self) -> u64 {
@@ -233,6 +238,18 @@ pub(crate) mod tests {
     #[test]
     fn the_check_interval_counts_whole_milliseconds() {
         assert_eq!(u128::from(EPOCH_CHECK_MILLIS), EPOCH_CHECK_INTERVAL.as_millis());
+    }
+
+    /// Memory answers only while no check is due, since the check reads the
+    /// stamp through the pool.
+    #[test]
+    fn the_check_falls_due_one_interval_after_the_last() {
+        let epoch = SchemaEpoch::new();
+        let due = epoch.next_check_at.load(Ordering::Relaxed);
+        let checked = due - EPOCH_CHECK_MILLIS;
+        assert!(!epoch.check_due(checked));
+        assert!(!epoch.check_due(due - 1));
+        assert!(epoch.check_due(due));
     }
 
     #[tokio::test]

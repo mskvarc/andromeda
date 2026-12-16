@@ -11,4 +11,6 @@ mod a_ntf_trg_9015;
 mod a_ntf_trg_9016;
 mod a_ntf_trg_9017;
 mod a_ntf_trg_9018;
+mod a_ntf_trg_9019;
+mod a_ntf_trg_9020;
 mod letter_fold_corpus;

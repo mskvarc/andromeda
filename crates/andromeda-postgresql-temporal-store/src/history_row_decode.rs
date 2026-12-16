@@ -554,6 +554,10 @@ mod tests {
         async fn names_of_on(&self, _connection: &mut PgConnection, keys: &[N::Key]) -> Result<HashMap<N::Key, N>, NameLookupError> {
             self.names_of(keys).await
         }
+
+        fn names_held(&self, _keys: &[N::Key]) -> Option<HashMap<N::Key, N>> {
+            None
+        }
     }
     use andromeda_ngsi_ld_geometry::geometry::Geometry;
     use andromeda_postgresql_encoding::ewkb_binding::geometry_bytes;

@@ -1871,6 +1871,7 @@ dependencies = [
  "andromeda-postgresql-json",
  "andromeda-postgresql-name-dictionary",
  "andromeda-postgresql-stored-values",
+ "async-trait",
  "bigdecimal",
  "cefact-units",
  "chrono",
@@ -1882,6 +1883,7 @@ dependencies = [
  "sonic-rs",
  "sqlx",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

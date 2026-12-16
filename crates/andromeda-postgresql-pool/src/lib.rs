@@ -75,6 +75,9 @@ pub mod store_unavailability;
 pub mod tenant_probe_urls;
 /// Whether a driver error is a transaction rolled back under contention.
 pub mod transaction_rollback;
+/// The rows of one read statement still to be handed over, read out whole
+/// to end the read early.
+pub mod unread_rows;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {

@@ -744,6 +744,31 @@ services:
       ANDROMEDA__TENANCY__RESIDENCY__WOKEN_LIFETIME: "1s"
       ANDROMEDA__TENANCY__RESIDENCY__SWEEP_INTERVAL: "1s"
 
+  postgres-forgetful:
+    <<: *postgres
+
+  # Forgets a dictionary name unused for two seconds, so a read meets names its dictionaries no longer hold in memory,
+  # and serves the default tenant's requests on one connection, so a read holding it while it asked the pool for
+  # another would wait for itself. Every other test's requests on the default tenant would queue on that connection. A
+  # temporal read answers two instances per attribute, so three make a page the lastN cut leaves partial.
+  broker-forgetful:
+    extends:
+      <<: *template
+      service: broker
+    depends_on:
+      postgres-forgetful:
+        condition: service_healthy
+    environment:
+      ANDROMEDA__SERVER__PORT: "1098"
+      ANDROMEDA__DATABASE__CONNECTION: "postgres://andromeda:andromeda@postgres-forgetful:5432/andromeda"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-forgetful"
+      ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-forgetful"
+      ANDROMEDA__SERVER__PUBLIC_URL: "http://broker-forgetful:1098"
+      ANDROMEDA__DATABASE__NAME_CACHE__IDLE_EVICTION_AFTER: "2s"
+      ANDROMEDA__TENANCY__DEFAULT_TENANT__MAX_CONNECTIONS: "1"
+      ANDROMEDA__TEMPORAL__QUERY__DEFAULT_LAST_N: "2"
+      ANDROMEDA__TEMPORAL__QUERY__MAX_LAST_N: "2"
+
   # Sends SIGTERM to broker-restarted and starts it again, and SIGKILL to broker-crashed and broker-crashed-live.
   signaller:
     extends:
@@ -808,6 +833,8 @@ services:
       broker-restarted:
         condition: service_healthy
       broker-retiring:
+        condition: service_healthy
+      broker-forgetful:
         condition: service_healthy
       signaller:
         condition: service_healthy

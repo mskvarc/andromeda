@@ -13,7 +13,7 @@ use crate::{
     name_batch::{distinct_text, names_not_yet_held},
     name_cache::NameCache,
     name_lookup::{NameLookup, NameLookupError},
-    schema_epoch::read_schema_epoch,
+    schema_epoch::{now_millis, read_schema_epoch},
 };
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
@@ -141,6 +141,18 @@ impl<N: DictionaryRelation> NameLookup<N> for NameCache<N> {
         self.absorb(&found, CachePublication::Publish);
         named.extend(found.into_iter().map(|(name, key)| (key, name)));
         Ok(named)
+    }
+
+    /// Answer from memory alone. A due check of the schema stamp reads it
+    /// through the pool, and memory from before a replacement is cleared only
+    /// by a resolution, so memory answers neither while a check is due nor
+    /// while it holds keys of a replaced schema.
+    fn names_held(&self, keys: &[N::Key]) -> Option<HashMap<N::Key, N>> {
+        if !self.memory_answers(now_millis()) {
+            return None;
+        }
+        let (named, missing) = self.named_in_memory(keys);
+        missing.is_empty().then_some(named)
     }
 
     /// Read keys back as names on the caller's connection, answering cached

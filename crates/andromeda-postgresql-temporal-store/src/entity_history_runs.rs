@@ -4,8 +4,7 @@
 //! A statement reading a page of entities answers every entity's rows ordered
 //! by the entity, each row naming it under [`READ_ENTITY_ID`]. A row that does
 //! not read back makes its own entity unreadable and no other, so the runs are
-//! decoded apart; the names every run's keys hold are still looked up once for
-//! the whole read.
+//! decoded apart, the names each run's keys hold looked up for that run.
 
 use crate::{
     error::TemporalStoreError,
@@ -13,7 +12,7 @@ use crate::{
     stored_catalog_error::StoredCatalogError,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_postgresql_attribute_instance::{name_keys::HeldKeys, name_resolution::names_of};
+use andromeda_postgresql_attribute_instance::{name_keys::HeldKeys, name_resolution::names_releasing};
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_temporal_query::entity_reads::READ_ENTITY_ID;
 use andromeda_temporal::port::history_reader::TemporalHistoryObservation;
@@ -50,30 +49,27 @@ pub(crate) fn by_entity(rows: &[PgRow]) -> Result<Vec<(Identifier, &[PgRow])>, T
     Ok(runs)
 }
 
-/// The observations each of `runs` holds, or the failure that kept one of
-/// its rows from reading back, the names of every key the runs hold looked
-/// up once per dictionary.
+/// The observations the run `rows` of one entity holds, or the failure that
+/// kept one of its rows from reading back, the names of every key the run
+/// holds looked up once per dictionary, as
+/// [`names_releasing`] does for a read still holding a connection of the
+/// dictionaries' pool that `release` ends.
 ///
 /// # Errors
 ///
-/// Returns [`TemporalStoreError`] when a dictionary cannot be read: no run's
-/// members can then be named.
-pub(crate) async fn assembled_entity_histories(
-    runs: Vec<(Identifier, &[PgRow])>,
+/// Returns [`TemporalStoreError`] when `release` fails or a dictionary cannot
+/// be read: the run's members can then not be named.
+pub(crate) async fn assembled_entity_history(
+    rows: &[PgRow],
     attribute_names: &dyn NameLookup<AttributeName>,
     entity_type_names: &dyn NameLookup<EntityTypeName>,
-) -> Result<Vec<(Identifier, Result<Vec<TemporalHistoryObservation>, TemporalStoreError>)>, TemporalStoreError> {
-    let decoded: Vec<(Identifier, Result<Vec<DecodedHistoryRow>, TemporalStoreError>)> = runs
-        .into_iter()
-        .map(|(entity_id, rows)| (entity_id, rows.iter().map(decode_history_row).collect()))
-        .collect();
+    release: impl Future<Output = Result<(), TemporalStoreError>>,
+) -> Result<Result<Vec<TemporalHistoryObservation>, TemporalStoreError>, TemporalStoreError> {
+    let decoded: Result<Vec<DecodedHistoryRow>, TemporalStoreError> = rows.iter().map(decode_history_row).collect();
     let mut held = HeldKeys::default();
-    for row in decoded.iter().filter_map(|(_, rows)| rows.as_ref().ok()).flatten() {
+    for row in decoded.iter().flatten() {
         row.collect_keys(&mut held);
     }
-    let names = names_of(&held.distinct(), attribute_names, entity_type_names).await?;
-    Ok(decoded
-        .into_iter()
-        .map(|(entity_id, rows)| (entity_id, rows.and_then(|rows| rows.into_iter().map(|row| row.assemble(&names)).collect())))
-        .collect())
+    let names = names_releasing::<TemporalStoreError, _>(&held.distinct(), attribute_names, entity_type_names, release).await?;
+    Ok(decoded.and_then(|rows| rows.into_iter().map(|row| row.assemble(&names)).collect()))
 }
