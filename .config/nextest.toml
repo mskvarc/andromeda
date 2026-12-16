@@ -153,7 +153,7 @@ package(andromeda-test-suite) & binary(~ngsi_ld_) & (
   | test(/(^|::)(o_ctx_del_0002|o_ctx_del_0003|o_ctx_del_0004|o_ctx_del_0007|o_ctx_del_9006|o_ctx_exp_0014|o_ctx_exp_0015|o_ctx_exp_0016)_/)
   | test(/(^|::)(o_ctx_exp_0018|o_ctx_exp_0037|o_ctx_exp_0038|o_ctx_exp_0039|o_ctx_exp_0042|o_ctx_exp_9027|o_ctx_lst_0001|o_ctx_lst_0004)_/)
   | test(/(^|::)(o_ctx_lst_0005|o_ctx_lst_0008|o_ctx_lst_0010|o_ctx_lst_0011|o_ctx_lst_0012|o_ctx_lst_0013|o_ctx_lst_0014|o_ctx_lst_0015)_/)
-  | test(/(^|::)(o_ctx_lst_0016|o_ctx_lst_0017|o_ctx_lst_0018|o_ctx_lst_0019|o_ctx_srv_0004|o_ctx_srv_0005|o_ctx_srv_0021|o_ctx_srv_0022)_/)
+  | test(/(^|::)(o_ctx_lst_0016|o_ctx_lst_0017|o_ctx_lst_0018|o_ctx_lst_0019|o_ctx_srv_0004|o_ctx_srv_0005|o_ctx_srv_0022)_/)
   | test(/(^|::)(o_ctx_srv_0029|o_fed_dsc_0001|o_fed_dsc_0002|o_fed_dsc_0003|o_fed_dsc_0004|o_fed_dsc_0005|o_fed_dsc_0006|o_map_qen_9004)_/)
   | test(/(^|::)(o_qry_pag_0027|o_qry_pag_0028|o_qry_pag_0029|o_qry_pag_0032|o_snp_qry_8113|o_snp_qry_8123|o_sub_qry_0002|o_sub_qry_0003)_/)
   | test(/(^|::)(o_snp_scp_8100|o_snp_scp_8103)_/)
@@ -186,6 +186,7 @@ package(andromeda-test-suite) & binary(~andromeda_) & (
   | test(/(^|::)(a_csr_cre_9010|a_csr_cre_9011|a_csr_cre_9012|a_csr_upd_9001|a_csr_upd_9002)_/)
   | test(/(^|::)(a_csr_cre_9013|a_csr_cre_9014|a_csr_upd_9003)_/)
   | test(/(^|::)(a_csr_upd_9004|a_csr_upd_9005)_/)
+  | test(/(^|::)(a_att_upd_9001|a_lim_pgp_9013|a_ntf_dlv_9013|a_ntf_dlv_9016|a_tmp_cwh_0039|a_tmp_qry_9101)_/)
 )'''
 test-group = 'private-tenants'
 
