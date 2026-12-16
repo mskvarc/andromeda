@@ -75,7 +75,7 @@ mod tests {
     use crate::{context_hit_flush::ContextHitFlush, tenant_factory::tasks::context_hit_flush::register_context_hit_flush};
     use andromeda_context_registry::{
         error::ContextRegistryError,
-        hit_store::{ContextHitStore, ContextHitStoreFuture},
+        hit_store::{ContextHitStore, ContextHitStoreFuture, ContextHitWriter, ContextHitWriterFuture},
     };
     use andromeda_jsonld::hit_counter::{HitCounter, HitDelta};
     use andromeda_task_runtime::{failure::FailureClass, supervisor::TaskSupervisor, task_name::TaskName};
@@ -103,12 +103,28 @@ mod tests {
         landed: AtomicUsize,
     }
 
+    /// The writer of a [`RecoveringStore`].
+    struct RecoveringWriter<'a> {
+        /// The store the writes reach.
+        store: &'a RecoveringStore,
+    }
+
     impl ContextHitStore for RecoveringStore {
-        fn flush_hits<'a>(&'a self, deltas: &'a [HitDelta]) -> ContextHitStoreFuture<'a> {
-            self.attempts.fetch_add(1, Ordering::SeqCst);
-            let refused = self.refusals.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1)).is_ok();
+        fn hit_writer(&self) -> ContextHitWriterFuture<'_> {
+            Box::pin(async move { Ok(Box::new(RecoveringWriter { store: self }) as Box<dyn ContextHitWriter + '_>) })
+        }
+    }
+
+    impl ContextHitWriter for RecoveringWriter<'_> {
+        fn flush_hits<'a>(&'a mut self, deltas: &'a [HitDelta]) -> ContextHitStoreFuture<'a> {
+            self.store.attempts.fetch_add(1, Ordering::SeqCst);
+            let refused = self
+                .store
+                .refusals
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+                .is_ok();
             if !refused {
-                self.landed.fetch_add(deltas.len(), Ordering::SeqCst);
+                self.store.landed.fetch_add(deltas.len(), Ordering::SeqCst);
             }
             Box::pin(async move { if refused { Err(ContextRegistryError::StoreUnavailable) } else { Ok(()) } })
         }
