@@ -23,10 +23,18 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// change, claiming its notification and recording the failure.
 const RECORDED_WITHIN: Duration = Duration::from_secs(2);
 
+/// How far the wall clock may fall behind the monotonic clock while the attempt runs. `lastNotification` and
+/// `lastFailure` are wall-clock instants of the database server, while the request timeout runs on the broker's
+/// monotonic clock, and time synchronisation steps the wall clock against it by a few milliseconds at a time.
+const CLOCK_ADJUSTMENT: Duration = Duration::from_millis(100);
+
+/// The least `lastFailure` may follow `lastNotification` by.
+const LEAST_ATTEMPT: Duration = REQUEST_TIMEOUT.saturating_sub(CLOCK_ADJUSTMENT);
+
 /// Pins: A notification at `QoS` 1 to an MQTT server that never acknowledges it, from a Subscription whose endpoint
 /// names no `timeout`, fails once the 10-second `notifications.delivery.request_timeout` runs out: `lastFailure` reads
-/// back within 12 seconds of the creation that triggered it, at least 10 seconds after `lastNotification`, and the
-/// server received the publish
+/// back within 12 seconds of the creation that triggered it, at least 10 seconds less 100 ms of clock adjustment after
+/// `lastNotification`, and the server received the publish
 /// Clause: 5.8.6, Table 5.2.15-1
 /// Recorded: Andromeda extension, not v1.9.1: `notifications.delivery.request_timeout` (10 seconds, its default, on the
 /// front broker) bounds an outgoing notification on every transport, opening its MQTT connection included
@@ -65,7 +73,7 @@ async fn a_ntf_dlv_9014_an_mqtt_notification_a_server_never_acknowledges_fails_w
         .last_failure
         .zip(output.last_notification)
         .map(|(failure, notification)| DateTime::<Utc>::from(failure) - DateTime::<Utc>::from(notification));
-    expect_that!(attempted_for, some(ge(TimeDelta::from_std(REQUEST_TIMEOUT)?)));
+    expect_that!(attempted_for, some(ge(TimeDelta::from_std(LEAST_ATTEMPT)?)));
     expect_that!(server.received().await, not(is_empty()));
     broker.subscriptions().delete(&subscription_id).send().await?;
     Ok(())
