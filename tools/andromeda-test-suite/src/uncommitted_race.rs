@@ -3,8 +3,8 @@
 //! A session holds the tenant's context source change clock, which a registration write advances in the statement it
 //! commits with, after every other statement it runs. The first write is sent, and the second once a session of the
 //! tenant's database waits on a lock, which before the second is sent only the first write does. The hold ends once a
-//! second session waits too, on a lock the first write holds or on the clock, so the second write arrives before the
-//! first commits, whatever order the broker then puts them in.
+//! second session waits too, on a lock the first write holds or on the clock, or as long after as a race keeps it, so the
+//! second write arrives before the first commits, whatever order the broker then puts them in.
 
 use crate::{
     broker_role::BrokerRole,
@@ -16,9 +16,10 @@ use crate::{
 };
 use futures::join;
 use std::{future::Future, time::Duration};
+use tokio::time::sleep;
 
-/// How long the change clock is held at most: long enough for both writes to queue on a loaded stack, and within the
-/// broker's request deadline.
+/// How long the change clock is held at most before both writes queue: long enough for both to queue on a loaded stack,
+/// and with the time it is kept after within the broker's request deadline.
 const HELD_FOR: Duration = Duration::from_secs(8);
 
 /// Why a race could not be run.
@@ -41,10 +42,29 @@ pub enum UncommittedRaceError {
 ///
 /// Returns [`UncommittedRaceError`] when the clock cannot be held, the sessions cannot be counted, or the writes do not both
 /// queue while it is held.
-pub async fn sent_while_uncommitted<First, Second>(
+pub fn sent_while_uncommitted<First, Second>(
     database: &DatabaseName,
     first: First,
     second: Second,
+) -> impl Future<Output = Result<(First::Output, Second::Output), UncommittedRaceError>>
+where
+    First: Future,
+    Second: Future,
+{
+    sent_while_held(database, first, second, Duration::ZERO)
+}
+
+/// Runs `first`, and `second` once a session of `database` waits on its held change clock, and keeps the clock held for
+/// `kept` once both writes wait, answering both.
+///
+/// # Errors
+///
+/// Returns [`UncommittedRaceError`] as [`sent_while_uncommitted`] does.
+pub async fn sent_while_held<First, Second>(
+    database: &DatabaseName,
+    first: First,
+    second: Second,
+    kept: Duration,
 ) -> Result<(First::Output, Second::Output), UncommittedRaceError>
 where
     First: Future,
@@ -52,11 +72,12 @@ where
 {
     let backends = ServerBackends::of(BrokerRole::Durable)?;
     let waiters = BackendScope::LockWaiters(database.clone());
-    let hold = RowHold::seize_until_released(BrokerRole::Durable, database, change_clock_lock(), HELD_FOR).await?;
+    let hold = RowHold::seize_until_released(BrokerRole::Durable, database, change_clock_lock(), HELD_FOR + kept).await?;
     let second_queued = async {
         queued(&backends, &waiters, 1).await?;
         let (second, released) = join!(second, async {
             queued(&backends, &waiters, 2).await?;
+            sleep(kept).await;
             Ok::<(), UncommittedRaceError>(hold.release().await?)
         });
         released?;

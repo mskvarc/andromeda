@@ -254,28 +254,28 @@ impl PoolShare {
     /// Nothing has run on the server before the `BEGIN`, so beginning again
     /// is sound for a transaction that writes. The second connection is
     /// waited for within what is left of the acquire deadline counted from
-    /// this call. The whole begin, the permit, the connection and the `BEGIN`
-    /// with its one rerun, is bounded by that deadline, so a `BEGIN` the
-    /// server never answers is shed as a saturated pool is.
+    /// this call. The permit, the connection and the `BEGIN` with its one
+    /// rerun are bounded by that deadline, so a `BEGIN` the server never
+    /// answers is shed as a saturated pool is, unless the `BEGIN` takes a
+    /// lock: a lock other writes hold says nothing about the pool, so it is
+    /// waited for as a statement waits for one, within the statement timeout.
     ///
     /// # Errors
     ///
     /// Returns [`sqlx::Error::PoolTimedOut`] when no permit and connection are
-    /// free, or the `BEGIN` is not answered, within the acquire deadline, the
-    /// pool's error when a connection cannot be opened, and the driver's error
-    /// when the transaction cannot begin. A failure that says the idle
-    /// connection itself ended begins again on a probed connection, and the
-    /// error of that attempt is returned. When no probed connection is handed
-    /// out in time, the lost connection's error is.
+    /// free, or a `BEGIN` taking no lock is not answered, within the acquire
+    /// deadline, the pool's error when a connection cannot be opened, and the
+    /// driver's error when the transaction cannot begin. A failure that says
+    /// the idle connection itself ended begins again on a probed connection,
+    /// and the error of that attempt is returned. When no probed connection is
+    /// handed out in time, the lost connection's error is.
     pub async fn begin(&self, start: &TransactionStart) -> Result<SharedTransaction, sqlx::Error> {
         let deadline = AcquireDeadline::starting_now(self.acquire_timeout);
-        let begun = timeout(
-            deadline.left(),
-            self.exchange_admitted(deadline, move |connection| start.begin_holding(connection)),
-        )
-        .await
-        .unwrap_or(Err(sqlx::Error::PoolTimedOut));
-        let (transaction, permit) = begun?;
+        let begin = self.exchange_admitted(deadline, move |connection| start.begin_holding(connection));
+        let (transaction, permit) = match start.lock() {
+            None => timeout(deadline.left(), begin).await.unwrap_or(Err(sqlx::Error::PoolTimedOut))?,
+            Some(_lock) => begin.await?,
+        };
         Ok(SharedTransaction { transaction, _permit: permit })
     }
 
@@ -405,7 +405,11 @@ mod tests {
         pool_share::{PoolLane, PoolShare},
     };
     use andromeda_configuration::schema::database::write_reserve::WriteReserve;
-    use andromeda_postgresql_seaquery::{statement_planning::StatementPlanning, transaction::TransactionStart};
+    use andromeda_postgresql_seaquery::{
+        advisory_lock::{LockSharing, TransactionLock},
+        statement_planning::StatementPlanning,
+        transaction::TransactionStart,
+    };
     use pretty_assertions::assert_eq;
     use std::{sync::Arc, time::Duration};
     use tokio::time::timeout;
@@ -493,6 +497,19 @@ mod tests {
         let share = PoolShare::of_reserve(&lazy_pool(4), WriteReserve::DEFAULT);
         let held = Arc::clone(&share.permits).try_acquire_owned().expect("the one permit");
         let refused = share.begin(&TransactionStart::default()).await;
+        assert!(matches!(refused, Err(sqlx::Error::PoolTimedOut)), "{refused:?}");
+        drop(held);
+        assert_eq!(share.permits.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_transaction_taking_a_lock_waiting_past_the_acquire_deadline_for_its_permit_is_shed_as_a_saturated_pool() {
+        let share = PoolShare::of_reserve(&lazy_pool(4), WriteReserve::DEFAULT);
+        let held = Arc::clone(&share.permits).try_acquire_owned().expect("the one permit");
+        let locked = TransactionStart::default().with_lock(TransactionLock::new("tenant.claims", LockSharing::Exclusive));
+        let refused = timeout(Duration::from_secs(5), share.begin(&locked))
+            .await
+            .expect("an answer within the acquire deadline");
         assert!(matches!(refused, Err(sqlx::Error::PoolTimedOut)), "{refused:?}");
         drop(held);
         assert_eq!(share.permits.available_permits(), 1);
