@@ -18,6 +18,7 @@
 
 use crate::{
     attribute::member_reading::MemberReading,
+    bounded_read_failure::BoundedReadFailure,
     entity::{Entity, EntityPatch},
     node_refusal::NodeReadError,
     query::body::Query,
@@ -102,7 +103,7 @@ pub enum Bounding<T> {
     /// entity, each member that grows without bound no further than the
     /// bounds' entity values (clause 6.3.2), so refusing an oversized body
     /// costs what the bounds cost whatever its size.
-    Within(fn(JsonPiece<'_>, ContextReading<'_>, DecodeBounds) -> Result<T, sonic_rs::Error>),
+    Within(fn(JsonPiece<'_>, ContextReading<'_>, DecodeBounds) -> Result<T, BoundedReadFailure>),
 }
 
 /// How the decoding of a request body type takes a member written under a
@@ -166,7 +167,7 @@ pub trait RequestBody: DeserializeOwned {
 ///
 /// Returns the reader's failure for bytes that are no UTF-8 or no single JSON
 /// value, and the failure of [`read_piece_within_bounds`].
-pub fn read_within_bounds<T: RequestBody>(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
+pub fn read_within_bounds<T: RequestBody>(text: &[u8], reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, BoundedReadFailure> {
     read_piece_within_bounds(JsonPiece::read(text)?, reading, bounds)
 }
 
@@ -176,11 +177,13 @@ pub fn read_within_bounds<T: RequestBody>(text: &[u8], reading: ContextReading<'
 ///
 /// # Errors
 ///
-/// Returns the reader's failure, positioned in the text.
-pub fn read_piece_within_bounds<T: RequestBody>(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
+/// Returns [`BoundedReadFailure::Unreadable`] with the reader's failure,
+/// positioned in the text, and [`BoundedReadFailure::OverBudget`] for an
+/// entity the reading found over its value limit.
+pub fn read_piece_within_bounds<T: RequestBody>(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, BoundedReadFailure> {
     match T::BOUNDING {
         Bounding::Within(read) => read(piece, reading, bounds),
-        Bounding::NothingToBound => T::from_request_piece(piece, reading),
+        Bounding::NothingToBound => Ok(T::from_request_piece(piece, reading)?),
     }
 }
 
@@ -191,14 +194,15 @@ pub fn read_piece_within_bounds<T: RequestBody>(piece: JsonPiece<'_>, reading: C
 ///
 /// # Errors
 ///
-/// Returns the reader's failure, positioned in the text.
-pub fn read_members_within<T: DeserializeOwned>(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
-    read_context_free(
+/// Returns [`BoundedReadFailure::Unreadable`] with the reader's failure,
+/// positioned in the text.
+pub fn read_members_within<T: DeserializeOwned>(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, BoundedReadFailure> {
+    Ok(read_context_free(
         piece.text(),
         reading,
         Some(bounds.geometry_positions()),
         DeserializedFromMembers::<T>(PhantomData),
-    )
+    )?)
 }
 
 impl RequestBody for Query {
@@ -375,6 +379,7 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for DeserializedFromMembers<T> {
 mod tests {
     use crate::{
         attribute::{instance::AttributeValue, written_attribute::WrittenAttribute},
+        bounded_read_failure::BoundedReadFailure,
         entity::{Entity, EntityPatch},
         query::body::Query,
         received::{ReceivedDocumentError, ReceivedEntities},
@@ -393,6 +398,15 @@ mod tests {
     /// A body whose last string holds two bytes that are no UTF-8.
     const NOT_UTF_8: &[u8] = b"{\"id\":\"urn:ngsi-ld:T:1\",\"type\":\"T\",\"a\":\"\xff\xfe\"}";
 
+    /// The reader's failure a bounded reading refused a body with; `None` for
+    /// an entity it found over its value limit.
+    fn unreadable(failure: BoundedReadFailure) -> Option<sonic_rs::Error> {
+        match failure {
+            BoundedReadFailure::Unreadable(error) => Some(error),
+            BoundedReadFailure::OverBudget(_) => None,
+        }
+    }
+
     /// RFC 8259 section 8.1: JSON text is UTF-8; a body holding bytes that are
     /// not is refused as a syntax error by every reading of a request body,
     /// whichever member holds them.
@@ -403,7 +417,9 @@ mod tests {
         let bounds = DecodeBounds::new(GeometryPositionLimit::new(million), JsonValueLimit::new(million));
         let refusals = [
             Entity::<AttributeValue>::from_request_text(NOT_UTF_8, terms.reading()).err(),
-            read_within_bounds::<Entity<AttributeValue>>(NOT_UTF_8, terms.reading(), bounds).err(),
+            read_within_bounds::<Entity<AttributeValue>>(NOT_UTF_8, terms.reading(), bounds)
+                .err()
+                .and_then(unreadable),
             EntityPatch::<AttributeValue>::from_request_text(NOT_UTF_8, terms.reading()).err(),
             SubscriptionRequest::from_request_text(NOT_UTF_8, terms.reading()).err(),
             WrittenAttribute::from_request_text(NOT_UTF_8, terms.reading()).err(),

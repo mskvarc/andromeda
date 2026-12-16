@@ -5,10 +5,11 @@
 //! terms are undone first, and the aliases of core terms are read after
 //! (clause 5.5.7).
 
-use crate::request_body::DecodeBounds;
+use crate::{bounded_read_failure::BoundedReadFailure, request_body::DecodeBounds};
 use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_representation::{
     compact_node::{CompactNode, bounded_piece::BoundedPiece, context_reading::ContextReading},
+    payload_budget::PayloadBudgetExceeded,
     value_budget::ValueBudget,
 };
 
@@ -38,8 +39,16 @@ pub(crate) fn read_request_node<T: NodeRead>(piece: JsonPiece<'_>, reading: Cont
 ///
 /// # Errors
 ///
-/// As [`read_request_node`].
-pub(crate) fn read_bounded_request_node<T: NodeRead>(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, sonic_rs::Error> {
+/// Returns [`BoundedReadFailure::Unreadable`] as [`read_request_node`]
+/// fails, and [`BoundedReadFailure::OverBudget`] for a body whose reading
+/// spent the entity's value budget, which the count of the entity refuses.
+pub(crate) fn read_bounded_request_node<T: NodeRead>(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<T, BoundedReadFailure> {
     let values = ValueBudget::new(bounds.entity_values());
-    T::read_node(reading.read(BoundedPiece::new(piece, bounds.geometry_positions(), &values)))
+    let read = T::read_node(reading.read(BoundedPiece::new(piece, bounds.geometry_positions(), &values)))?;
+    if values.is_exceeded() {
+        return Err(BoundedReadFailure::OverBudget(PayloadBudgetExceeded::EntityJsonValues {
+            limit: bounds.entity_values(),
+        }));
+    }
+    Ok(read)
 }

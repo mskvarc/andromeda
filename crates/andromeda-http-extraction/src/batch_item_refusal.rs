@@ -9,6 +9,7 @@ use crate::undecodable_body::UndecodableBody;
 use andromeda_ngsi_ld_lexicon::{identifier_length::IdentifierTooLong, uri::Uri};
 use andromeda_ngsi_ld_number::json_value::text_admission::JsonTextRefusal;
 use andromeda_ngsi_ld_problem_details::{batch_operation::BatchEntityError, error_type::NgsiLdErrorType};
+use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
 use thiserror::Error;
 
 /// Why one batch item is refused while the rest of the batch goes on.
@@ -31,17 +32,30 @@ pub enum BatchItemRefusal {
     /// A member that does not decode, named by its path.
     #[error(transparent)]
     Undecodable(#[from] UndecodableBody),
+    /// An entity the reading found over its value limit.
+    #[error(transparent)]
+    OverBudget(PayloadBudgetExceeded),
 }
 
 impl BatchItemRefusal {
     /// The clause 5.2.17 error this refusal reports against `entity_id`.
     ///
-    /// Every refusal is content that is not syntactically correct according to
-    /// the API data type definitions, which clause 5.5.4 makes
+    /// An entity over its value limit is too large to process, the clause
+    /// 6.3.2 `RequestEntityTooLarge` the count of the entity reports. Every
+    /// other refusal is content that is not syntactically correct according
+    /// to the API data type definitions, which clause 5.5.4 makes
     /// `BadRequestData`.
     #[must_use]
     pub fn against(self, entity_id: Uri) -> BatchEntityError {
-        BatchEntityError::new(entity_id, NgsiLdErrorType::BadRequestData, &self.to_string())
+        let error_type = match self {
+            BatchItemRefusal::OverBudget(_) => NgsiLdErrorType::RequestEntityTooLarge,
+            BatchItemRefusal::IdTooLong(_)
+            | BatchItemRefusal::ContextInJson
+            | BatchItemRefusal::NoContextInLdJson
+            | BatchItemRefusal::JsonText(_)
+            | BatchItemRefusal::Undecodable(_) => NgsiLdErrorType::BadRequestData,
+        };
+        BatchEntityError::new(entity_id, error_type, &self.to_string())
     }
 }
 
@@ -49,7 +63,10 @@ impl BatchItemRefusal {
 mod tests {
     use crate::batch_item_refusal::BatchItemRefusal;
     use andromeda_ngsi_ld_lexicon::{identifier_length::IdentifierTooLong, uri::Uri};
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_problem_details::{batch_operation::BatchErrorKind, error_type::NgsiLdErrorType, problem_detail::ProblemClassification};
+    use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
+    use std::num::NonZeroUsize;
 
     #[test]
     fn an_over_long_id_names_the_member_and_the_bound() {
@@ -70,5 +87,22 @@ mod tests {
         );
         pretty_assertions::assert_eq!(error.error.detail.as_str(), "an application/json batch item must not contain @context");
         assert!(error.registration_id.is_none());
+    }
+
+    /// Clause 6.3.2: an item over the entity value limit is too large to
+    /// process, as the count of the entity reports it.
+    #[test]
+    fn an_item_over_its_value_limit_is_reported_as_request_entity_too_large() {
+        let entity_id: Uri = "urn:ngsi-ld:Vehicle:1".parse().expect("a URI");
+        let refusal = PayloadBudgetExceeded::EntityJsonValues {
+            limit: JsonValueLimit::new(NonZeroUsize::new(10).expect("a positive limit")),
+        };
+        let detail = refusal.to_string();
+        let error = BatchItemRefusal::OverBudget(refusal).against(entity_id);
+        pretty_assertions::assert_eq!(
+            error.error.error_type,
+            BatchErrorKind::Known(ProblemClassification::Category(NgsiLdErrorType::RequestEntityTooLarge))
+        );
+        pretty_assertions::assert_eq!(error.error.detail.as_str(), detail);
     }
 }

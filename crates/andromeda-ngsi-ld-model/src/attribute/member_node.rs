@@ -22,6 +22,7 @@ use crate::{
         array_member::{ArrayMember, ElementShape, read_member_array},
         instance::{Attribute, AttributeValue},
         member_reading::MemberReading,
+        structure_budget::{self, Recorded},
     },
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
 };
@@ -103,14 +104,22 @@ fn shaped_member_value<'n, N: CompactNode<'n>>(name: &str, member: N, shape: Ele
         return Ok(AttributeValue::NgsiLdNull);
     }
     match shape {
-        NodeShape::Array(items) => match read_member_array::<N, _>(items, |item, shape| shaped_instance(name, item, shape))? {
+        NodeShape::Array(items) => match read_member_array::<N, _>(items, Recorded::TypedInstance, |item, shape| shaped_instance(name, item, shape))? {
             ArrayMember::Instances(instances) => Ok(AttributeValue::Multiple(instances)),
-            ArrayMember::PropertyValue => Attribute::concise_property(member).map(single),
+            ArrayMember::PropertyValue => lone(member, || Attribute::concise_property(member)),
         },
         shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
-            shaped_instance(name, member, shape).map(single)
+            lone(member, || shaped_instance(name, member, shape))
         }
     }
+}
+
+/// The member `read` reads as the one instance written in place of `member`,
+/// recorded as an instance of the entity model before it is read; the
+/// instances of an array are recorded as the array is read.
+fn lone<'n, N: CompactNode<'n>>(member: N, read: impl FnOnce() -> Result<Attribute, NodeReadError>) -> Result<AttributeValue, NodeReadError> {
+    structure_budget::spend(member, Recorded::TypedInstance);
+    read().map(single)
 }
 
 /// Read one node written where one attribute instance stands.

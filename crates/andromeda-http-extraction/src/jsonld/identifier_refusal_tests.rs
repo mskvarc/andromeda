@@ -10,7 +10,7 @@ use crate::{
         JsonLd,
         tests::{request_of, with_content_length},
     },
-    request_decode_bounds::read_within,
+    request_decode_bounds::{ReadRefusal, read_within},
     undecodable_body::{DecodeReason, UndecodableBody},
 };
 use andromeda_jsonld::{engine::processor::JsonLdEngine, user_context_admission::admit_user_context};
@@ -97,10 +97,9 @@ async fn member_refusal<T: RequestBody + Send + 'static>(context: Option<&Value>
     let text = sonic_rs::to_vec(&written_body(context, body)).expect("the body renders");
     let reading = admitted.terms().reading();
     let payload = AdmittedPayload::admit(Bytes::from(text.clone())).expect("an admitted body");
-    let Err(source) = read_within::<T>(None, &payload, reading) else {
+    let Err(ReadRefusal::Undecodable(refusal)) = read_within::<T>(None, &payload, reading) else {
         panic!("{body} was decoded");
     };
-    let refusal = UndecodableBody::of_text::<T>(&text, reading, None, source);
     let detail = match held.admitted(&admitted).await {
         Err(response) => {
             pretty_assertions::assert_eq!(response.problem().error_type(), NgsiLdErrorType::BadRequestData, "{body}");

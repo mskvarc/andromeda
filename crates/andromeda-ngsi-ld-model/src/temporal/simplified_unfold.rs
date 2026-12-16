@@ -20,7 +20,10 @@
 //! instance is written, and no tree of the pairs is built.
 
 use crate::{
-    attribute::{instance::Attribute, structure_budget},
+    attribute::{
+        instance::Attribute,
+        structure_budget::{self, Recorded},
+    },
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     temporal::{
         pair_node::{PairMember, PairNode},
@@ -105,7 +108,7 @@ pub(crate) fn unfold<'n, N: CompactNode<'n>>(
         if structure_budget::is_spent(pair) {
             break;
         }
-        structure_budget::spend(pair);
+        structure_budget::spend(pair, Recorded::Instance);
         let within = |error: NodeReadError| error.within_member(plural).within_element(index);
         out.push(pair_instance(attribute, family, pair).map_err(within)?);
     }
@@ -151,7 +154,7 @@ pub(crate) fn instances_of_shape<'n, N: CompactNode<'n>>(
         shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
             let mut instances = Vec::new();
             if !structure_budget::is_spent(node) {
-                structure_budget::spend(node);
+                structure_budget::spend(node, Recorded::Instance);
                 listed_item(name, node, shape, &mut instances).map_err(|error| error.within_element(0))?;
             }
             Ok((instances, Listing::Single))
@@ -176,7 +179,7 @@ pub(crate) fn listed_items<'n, N: CompactNode<'n>>(
         if structure_budget::is_spent(item) {
             break;
         }
-        structure_budget::spend(item);
+        structure_budget::spend(item, Recorded::Instance);
         listed_item(name, item, shape, &mut instances).map_err(|error| error.within_element(index))?;
     }
     Ok(instances)

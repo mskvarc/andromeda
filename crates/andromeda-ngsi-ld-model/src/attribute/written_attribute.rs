@@ -10,6 +10,7 @@
 
 use crate::{
     attribute::member_reading::MemberReading,
+    bounded_read_failure::BoundedReadFailure,
     node_refusal::{NodeReadError, RefusedNode},
     request_body::{Bounding, DecodeBounds, HeldMembers, RequestBody},
 };
@@ -82,8 +83,9 @@ impl WrittenAttribute {
     ///
     /// # Errors
     ///
-    /// Returns the reader's failure, positioned in the text.
-    fn held_within(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenAttribute, sonic_rs::Error> {
+    /// Returns [`BoundedReadFailure::Unreadable`] with the reader's failure,
+    /// positioned in the text.
+    fn held_within(piece: JsonPiece<'_>, reading: ContextReading<'_>, bounds: DecodeBounds) -> Result<WrittenAttribute, BoundedReadFailure> {
         let mut written = WrittenAttribute::from_request_piece(piece, reading)?;
         written.bounds = Some(bounds);
         Ok(written)

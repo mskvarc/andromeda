@@ -15,26 +15,27 @@
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use std::cell::Cell;
 
-/// The values of one entity that may still be recorded, and the attributes,
-/// instances and sub-attributes that may still be.
+/// The values of one entity that may still be recorded, and the values the
+/// attributes, instances and sub-attributes recorded so far are certain to
+/// cost.
 ///
 /// The two are counted apart. The entity count makes every value of the first
 /// beside the structure that holds it, so a structural element spent from the
 /// same budget as the values would cut an entity the count admits. Each is
-/// admitted one past the limit, and an element of structure costs the count at
-/// least one value, so either being spent makes the entity certain to be
-/// refused.
+/// admitted one past the limit, and an element of structure is charged no
+/// more than the count is certain to make of it, so either being spent makes
+/// the entity certain to be refused.
 #[derive(Debug)]
 pub struct ValueBudget {
     /// The values the budget still admits.
     remaining: Cell<usize>,
-    /// The attributes, instances and sub-attributes the budget still admits.
+    /// The values of structure the budget still admits.
     remaining_structure: Cell<usize>,
 }
 
 impl ValueBudget {
     /// A budget for an entity held to `limit` values, which admits `limit`
-    /// values and one more, and as many elements of structure.
+    /// values and one more, and as many values of structure.
     #[must_use]
     pub const fn new(limit: JsonValueLimit) -> ValueBudget {
         ValueBudget {
@@ -60,10 +61,10 @@ impl ValueBudget {
         self.remaining.get() == 0
     }
 
-    /// Record one attribute, instance or sub-attribute; a spent budget stays
-    /// spent.
-    pub fn spend_structure(&self) {
-        self.remaining_structure.set(self.remaining_structure.get().saturating_sub(1));
+    /// Record an attribute, an instance or a sub-attribute the count is
+    /// certain to make `values` values of; a spent budget stays spent.
+    pub fn spend_structure(&self, values: usize) {
+        self.remaining_structure.set(self.remaining_structure.get().saturating_sub(values));
     }
 
     /// Whether the budget admits no further attribute, instance or
@@ -73,11 +74,18 @@ impl ValueBudget {
         self.remaining_structure.get() == 0
     }
 
-    /// How many attributes, instances and sub-attributes the budget still
-    /// admits.
+    /// How many values of structure the budget still admits.
     #[must_use]
     pub const fn structure_left(&self) -> usize {
         self.remaining_structure.get()
+    }
+
+    /// Whether the entity read against the budget is certain to be over its
+    /// limit: either part of the budget is spent, so the count makes at least
+    /// one value more than the limit holds.
+    #[must_use]
+    pub const fn is_exceeded(&self) -> bool {
+        self.is_spent() || self.is_structure_spent()
     }
 
     /// Note what the budget admits now, to measure what is spent after it.
@@ -160,7 +168,7 @@ mod tests {
         let mark = budget.mark();
         budget.spend();
         budget.spend();
-        budget.spend_structure();
+        budget.spend_structure(3);
         budget.refund(1);
         let spent = budget.spent_since(mark);
         assert!(!budget.is_structure_spent());
@@ -172,10 +180,27 @@ mod tests {
     #[test]
     fn structure_is_spent_apart_from_values() {
         let budget = budget(1);
-        budget.spend_structure();
-        budget.spend_structure();
+        budget.spend_structure(1);
+        budget.spend_structure(1);
         assert!(budget.is_structure_spent());
         assert!(!budget.is_spent());
+    }
+
+    /// An element the count is certain to make several values of is charged
+    /// all of them at once, so the structure budget is spent after a third of
+    /// the elements when each costs three.
+    #[test]
+    fn an_element_of_several_values_spends_them_all() {
+        let budget = budget(8);
+        for _ in 0..2 {
+            budget.spend_structure(3);
+            assert!(!budget.is_structure_spent());
+        }
+        pretty_assertions::assert_eq!(budget.structure_left(), 3);
+        budget.spend_structure(3);
+        assert!(budget.is_structure_spent());
+        budget.spend_structure(3);
+        pretty_assertions::assert_eq!(budget.structure_left(), 0);
     }
 
     #[test]

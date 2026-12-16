@@ -1,8 +1,10 @@
 use crate::{
     attribute::object_list::ObjectListEntryRefusal,
     attribute_strip::AttributeStrip,
+    bounded_read_failure::BoundedReadFailure,
     node_refusal::{NodeReadError, NodeRefusal, RefusedNode},
     request_body::{DecodeBounds, RequestBody, read_within_bounds},
+    request_node::NodeRead,
     temporal::{
         plural_member_refusal::PluralMemberRefusal,
         written_temporal_entity::{WrittenScope, WrittenTemporalEntity},
@@ -14,12 +16,14 @@ use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::scope::path::ScopePath;
 use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, value_census::JsonValueLimit};
 use andromeda_ngsi_ld_representation::{
-    compact_node::context_reading::ContextReading,
+    compact_node::{bounded_piece::BoundedPiece, context_reading::ContextReading},
     container_terms::ContainerTerms,
     context_terms::ContextTerms,
     core_term_aliases::CoreTermAliases,
     expansion_key_terms::ExpansionKeyTerms,
+    payload_budget::PayloadBudgetExceeded,
     redefining_term::DefinedTerm,
+    value_budget::ValueBudget,
 };
 use sonic_rs::{Value, json};
 use std::num::NonZeroUsize;
@@ -311,14 +315,37 @@ fn a_json_null_on_an_optional_member_is_refused() {
     assert!(written(&observed_null).is_err());
 }
 
+/// The bounds of an entity value limit of `entity_values`.
+fn bounds(entity_values: usize) -> DecodeBounds {
+    DecodeBounds::new(
+        GeometryPositionLimit::new(NonZeroUsize::new(1_000_000).expect("a positive limit")),
+        JsonValueLimit::new(NonZeroUsize::new(entity_values).expect("a positive limit")),
+    )
+}
+
 /// The body decoded as a client's Temporal Evolution within an entity value
 /// limit of `entity_values`.
 fn written_within(body: &Value, entity_values: usize) -> WrittenTemporalEntity {
-    let bounds = DecodeBounds::new(
-        GeometryPositionLimit::new(NonZeroUsize::new(1_000_000).expect("a positive limit")),
-        JsonValueLimit::new(NonZeroUsize::new(entity_values).expect("a positive limit")),
-    );
-    read_within_bounds::<WrittenTemporalEntity>(body.to_string().as_bytes(), ContextReading::keyword_spellings(), bounds).expect("the body decodes")
+    read_within_bounds::<WrittenTemporalEntity>(body.to_string().as_bytes(), ContextReading::keyword_spellings(), bounds(entity_values))
+        .expect("the body decodes")
+}
+
+/// What the reading of the body keeps against an entity value limit of
+/// `entity_values`, up to where it stops.
+fn kept_within(body: &Value, entity_values: usize) -> WrittenTemporalEntity {
+    let raw = RawJson::validated(body.to_string()).expect("JSON");
+    let budget = ValueBudget::new(bounds(entity_values).entity_values());
+    let node = BoundedPiece::new(raw.piece(), bounds(entity_values).geometry_positions(), &budget);
+    WrittenTemporalEntity::read_node(ContextReading::keyword_spellings().read(node)).expect("the body decodes")
+}
+
+/// Whether the body, decoded as a client's Temporal Evolution within an
+/// entity value limit of `entity_values`, is refused over that limit.
+fn refused_within(body: &Value, entity_values: usize) -> bool {
+    matches!(
+        read_within_bounds::<WrittenTemporalEntity>(body.to_string().as_bytes(), ContextReading::keyword_spellings(), bounds(entity_values)),
+        Err(BoundedReadFailure::OverBudget(PayloadBudgetExceeded::EntityJsonValues { .. }))
+    )
 }
 
 fn instances(count: usize) -> Value {
@@ -326,11 +353,12 @@ fn instances(count: usize) -> Value {
 }
 
 /// Clause 6.3.2: an evolution past the entity value limit is cut one value
-/// past it, which the count of the evolution then refuses.
+/// past it and refused there, as the count of the evolution refuses it.
 #[test]
 fn the_instances_of_an_evolution_past_the_limit_are_cut() {
     let body = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": instances(80)});
-    assert!(written_within(&body, 10).attrs["speed"].len() < 80);
+    assert!(kept_within(&body, 10).attrs["speed"].len() < 80);
+    assert!(refused_within(&body, 10));
     pretty_assertions::assert_eq!(written_within(&body, 1_000).attrs["speed"].len(), 80);
     pretty_assertions::assert_eq!(written(&body).expect("the body decodes").attrs["speed"].len(), 80);
 }
@@ -339,7 +367,8 @@ fn the_instances_of_an_evolution_past_the_limit_are_cut() {
 fn the_pairs_of_a_simplified_attribute_past_the_limit_are_cut() {
     let pairs = Value::from(vec![json!([1, "2030-01-01T00:00:00Z"]); 80]);
     let body = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": {"type": "Property", "values": pairs}});
-    assert!(written_within(&body, 10).attrs["speed"].len() < 80);
+    assert!(kept_within(&body, 10).attrs["speed"].len() < 80);
+    assert!(refused_within(&body, 10));
     pretty_assertions::assert_eq!(written_within(&body, 1_000).attrs["speed"].len(), 80);
 }
 
@@ -349,7 +378,8 @@ fn the_attributes_of_an_evolution_past_the_limit_are_cut() {
     for index in 0..80 {
         body[format!("a{index}").as_str()] = instances(1);
     }
-    assert!(written_within(&body, 10).attrs.len() < 80);
+    assert!(kept_within(&body, 10).attrs.len() < 80);
+    assert!(refused_within(&body, 10));
     pretty_assertions::assert_eq!(written_within(&body, 1_000).attrs.len(), 80);
 }
 

@@ -13,7 +13,7 @@ use andromeda_ngsi_ld_representation::{
     core_term_aliases::CoreTermAliases,
     expansion_key_terms::ExpansionKeyTerms,
 };
-use std::num::NonZeroUsize;
+use std::{fmt::Display, num::NonZeroUsize};
 
 /// The body holding `attribute` under the attribute named `name`.
 fn body(name: &str, attribute: &str) -> String {
@@ -33,7 +33,7 @@ fn outcome(name: &str, attribute: &str) -> String {
 /// What a request body holding `attribute` under the attribute named `name`
 /// reads as through `read`: the text its Temporal Evolution writes, or the
 /// text of its refusal.
-fn request_outcome(name: &str, attribute: &str, read: impl FnOnce(&[u8]) -> Result<WrittenTemporalEntity, sonic_rs::Error>) -> String {
+fn request_outcome<E: Display>(name: &str, attribute: &str, read: impl FnOnce(&[u8]) -> Result<WrittenTemporalEntity, E>) -> String {
     match read(body(name, attribute).as_bytes()) {
         Ok(entity) => sonic_rs::to_string(&entity).expect("the entity writes"),
         Err(refusal) => refusal.to_string(),

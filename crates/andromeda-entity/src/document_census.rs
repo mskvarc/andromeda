@@ -178,14 +178,19 @@ mod tests {
     use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, normalization::Normalization};
     use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-    use andromeda_ngsi_ld_model::{attribute::instance::AttributeValue, entity::Entity, request_body::RequestBody};
+    use andromeda_ngsi_ld_model::{
+        attribute::instance::{Attribute, AttributeValue},
+        bounded_read_failure::BoundedReadFailure,
+        entity::Entity,
+        request_body::{DecodeBounds, RequestBody, read_within_bounds},
+    };
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_representation::{
         attribute_nesting::AttributeNestingLimit,
         payload_budget::{EntityPayloadBudget, GeometryOwner, PayloadBudgetExceeded},
     };
     use sonic_rs::{Value, json};
-    use std::num::NonZeroUsize;
+    use std::{num::NonZeroUsize, slice::from_ref};
 
     fn budget(values: usize, positions: usize) -> EntityPayloadBudget {
         EntityPayloadBudget {
@@ -297,5 +302,129 @@ mod tests {
             matches!(&refusal, PayloadBudgetExceeded::GeometryPositions { owner: GeometryOwner::Attribute(name), .. } if name.as_str().ends_with("/zone")),
             "{refusal:?}"
         );
+    }
+
+    /// The attributes, instances and sub-attributes `members` hold, every
+    /// level below included.
+    fn elements<'m>(members: impl Iterator<Item = &'m AttributeValue>) -> usize {
+        members
+            .map(|member| {
+                let instances: &[Attribute] = match member {
+                    AttributeValue::NgsiLdNull => &[],
+                    AttributeValue::Single(instance) => from_ref(instance.as_ref()),
+                    AttributeValue::Multiple(instances) => instances,
+                };
+                1 + instances
+                    .iter()
+                    .map(|instance| 1 + elements(instance.common().sub_attributes.values()))
+                    .sum::<usize>()
+            })
+            .sum()
+    }
+
+    /// An entity whose members are `count` members each written by `member`.
+    fn written(count: usize, member: impl Fn(usize) -> Value) -> String {
+        let mut entity = json!({"id": "urn:ngsi-ld:Probe:1", "type": "Probe"});
+        for index in 0..count {
+            entity[format!("a{index}").as_str()] = member(index);
+        }
+        entity.to_string()
+    }
+
+    /// Clause 6.3.2: the reading charges each attribute, instance and
+    /// sub-attribute no more values than the census of the expanded document
+    /// makes of it, so a body the reading refuses as over the entity value
+    /// limit is one the census of the whole entity refuses, under every limit,
+    /// and a body it admits is read whole. The shapes include values the
+    /// census counts as nothing (an empty array, an empty JSON literal), so
+    /// only the member, the instance and the family the expansion writes carry
+    /// the charge there, and an attribute written three times, of which the
+    /// entity holds the last.
+    #[tokio::test]
+    async fn a_body_the_reading_refuses_is_one_the_census_refuses() {
+        let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds");
+        let expansion = EntityExpansion::prepare(&engine, &ContextSpec::core_only())
+            .await
+            .expect("the core context processes");
+        let reading = expansion.context().terms().reading();
+        let property = |value: Value| json!({"type": "Property", "value": value});
+        let shapes = [
+            ("concise", written(12, |index| json!(index))),
+            ("normalized", written(12, |index| property(json!(index)))),
+            ("empty value", written(12, |_| json!([]))),
+            ("empty JSON", written(12, |_| json!({"type": "JsonProperty", "json": []}))),
+            ("geometry", written(12, |_| json!({"type": "Point", "coordinates": [0, 0]}))),
+            (
+                "relationship",
+                written(12, |_| json!({"type": "Relationship", "object": "urn:ngsi-ld:Probe:2"})),
+            ),
+            ("instances", written(1, |_| Value::from(vec![property(json!(1)); 24]))),
+            (
+                "datasets",
+                written(1, |_| {
+                    Value::from(
+                        (0..24)
+                            .map(|index| json!({"type": "Property", "value": index, "datasetId": format!("urn:ngsi-ld:Dataset:{index}")}))
+                            .collect::<Vec<_>>(),
+                    )
+                }),
+            ),
+            (
+                "sub-attributes",
+                written(1, |_| {
+                    let mut instance = property(json!(0));
+                    for index in 0..12 {
+                        instance[format!("s{index}").as_str()] = json!(index);
+                    }
+                    instance
+                }),
+            ),
+            (
+                "listed sub-attributes",
+                written(2, |_| {
+                    let mut instance = property(json!(0));
+                    instance["s"] = Value::from(vec![property(json!(1)); 8]);
+                    instance
+                }),
+            ),
+            (
+                "repeated",
+                format!(
+                    r#"{{"id":"urn:ngsi-ld:Probe:1","type":"Probe",{repeated},"z":1}}"#,
+                    repeated = vec![format!(r#""a":{}"#, Value::from(vec![property(json!(1)); 12])); 3].join(",")
+                ),
+            ),
+        ];
+        for (shape, body) in shapes {
+            let entity = Entity::<AttributeValue>::from_request_text(body.as_bytes(), reading).expect("the body reads");
+            let whole = elements(entity.attrs.values());
+            let document = expansion.entity(&entity, Normalization::Entity).await.expect("the entity expands");
+            let (mut refused, mut admitted) = (0, 0);
+            for limit in 1..=200 {
+                let bounds = DecodeBounds::new(
+                    GeometryPositionLimit::new(NonZeroUsize::new(1_000).expect("a positive limit")),
+                    JsonValueLimit::new(NonZeroUsize::new(limit).expect("a positive limit")),
+                );
+                match read_within_bounds::<Entity<AttributeValue>>(body.as_bytes(), reading, bounds) {
+                    Ok(read) => {
+                        admitted += 1;
+                        pretty_assertions::assert_eq!(
+                            elements(read.attrs.values()),
+                            whole,
+                            "{shape}: the reading admitted a cut body under {limit} values"
+                        );
+                    }
+                    Err(BoundedReadFailure::OverBudget(_)) => {
+                        refused += 1;
+                        assert!(
+                            admit_entity_document(budget(limit, 1_000), &document).is_err(),
+                            "{shape}: the reading refused the body under {limit} values, and the census admits it"
+                        );
+                    }
+                    Err(BoundedReadFailure::Unreadable(error)) => panic!("{shape}: {error}"),
+                }
+            }
+            assert!(refused > 0 && admitted > 0, "{shape}: the limits tried both refuse and admit the body");
+        }
     }
 }

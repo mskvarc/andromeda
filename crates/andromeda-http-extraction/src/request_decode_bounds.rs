@@ -1,10 +1,14 @@
 //! How much of a request payload is recorded before the rest is skipped.
 
-use crate::admitted_payload::AdmittedPayload;
+use crate::{admitted_payload::AdmittedPayload, undecodable_body::UndecodableBody};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
-use andromeda_ngsi_ld_model::request_body::{DecodeBounds, RequestBody, read_piece_within_bounds};
+use andromeda_ngsi_ld_model::{
+    bounded_read_failure::BoundedReadFailure,
+    request_body::{DecodeBounds, RequestBody, read_piece_within_bounds},
+};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
+use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextReading, payload_budget::PayloadBudgetExceeded};
+use thiserror::Error;
 
 /// The bounds a request payload is recorded within, carried as a request
 /// extension.
@@ -45,13 +49,36 @@ impl RequestDecodeBounds {
 ///
 /// # Errors
 ///
-/// Returns the reader's failure, positioned in the text.
-pub fn read_within<T: RequestBody>(bounds: Option<RequestDecodeBounds>, text: &AdmittedPayload, reading: ContextReading<'_>) -> Result<T, sonic_rs::Error> {
+/// Returns [`ReadRefusal::Undecodable`] for a body that does not decode,
+/// naming the member it failed at, and [`ReadRefusal::OverBudget`] for an
+/// entity the reading within the bounds found over its value limit.
+pub fn read_within<T: RequestBody>(bounds: Option<RequestDecodeBounds>, text: &AdmittedPayload, reading: ContextReading<'_>) -> Result<T, ReadRefusal> {
+    read_unlocated::<T>(bounds, text, reading).map_err(|failure| match failure {
+        BoundedReadFailure::Unreadable(source) => ReadRefusal::Undecodable(UndecodableBody::of_text::<T>(text.bytes(), reading, bounds, source)),
+        BoundedReadFailure::OverBudget(refusal) => ReadRefusal::OverBudget(refusal),
+    })
+}
+
+/// Read `text` as [`read_within`] does, a failure of the reader left
+/// unlocated.
+fn read_unlocated<T: RequestBody>(bounds: Option<RequestDecodeBounds>, text: &AdmittedPayload, reading: ContextReading<'_>) -> Result<T, BoundedReadFailure> {
     let piece = text.piece()?;
     match bounds {
         Some(bounds) => read_piece_within_bounds(piece, reading, bounds.bounds()),
-        None => T::from_request_piece(piece, reading),
+        None => Ok(T::from_request_piece(piece, reading)?),
     }
+}
+
+/// Why an admitted request body is not read.
+#[derive(Debug, Error)]
+pub enum ReadRefusal {
+    /// The body does not decode, named by the member it failed at.
+    #[error(transparent)]
+    Undecodable(UndecodableBody),
+    /// The body holds an entity the reading found over its value limit
+    /// (clause 6.3.2).
+    #[error(transparent)]
+    OverBudget(PayloadBudgetExceeded),
 }
 
 #[cfg(test)]

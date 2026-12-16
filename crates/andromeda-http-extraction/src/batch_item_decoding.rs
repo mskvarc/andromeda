@@ -24,8 +24,7 @@ use crate::{
     batch_item_refusal::BatchItemRefusal,
     body_envelope::BodyEnvelope,
     not_json_document::NotJsonDocument,
-    request_decode_bounds::{RequestDecodeBounds, read_within},
-    undecodable_body::UndecodableBody,
+    request_decode_bounds::{ReadRefusal, RequestDecodeBounds, read_within},
 };
 use andromeda_jsonld::batch_contexts::{AdmittedBatchContext, BatchContext};
 use andromeda_ngsi_ld_lexicon::{identifier_length::IdentifierTooLong, uri::Uri};
@@ -248,14 +247,16 @@ impl AdmittedItem {
 /// # Errors
 ///
 /// Returns the refusal of an item that is no entity, naming the member it
-/// failed at.
+/// failed at, and of an entity the reading found over its value limit.
 pub(crate) fn entity_of<M: MemberReading>(
     text: &AdmittedPayload,
     reading: ContextReading<'_>,
     decode_bounds: Option<RequestDecodeBounds>,
 ) -> Result<Entity<M>, BatchItemRefusal> {
-    read_within::<Entity<M>>(decode_bounds, text, reading)
-        .map_err(|source| BatchItemRefusal::from(UndecodableBody::of_text::<Entity<M>>(text.bytes(), reading, decode_bounds, source)))
+    read_within::<Entity<M>>(decode_bounds, text, reading).map_err(|refusal| match refusal {
+        ReadRefusal::Undecodable(body) => BatchItemRefusal::Undecodable(body),
+        ReadRefusal::OverBudget(refusal) => BatchItemRefusal::OverBudget(refusal),
+    })
 }
 
 /// One batch item decoded under the context it names.

@@ -211,7 +211,7 @@ mod tests {
     use andromeda_http_extraction::{
         admitted_payload::AdmittedPayload,
         jsonld::JsonLd,
-        request_decode_bounds::{RequestDecodeBounds, read_within},
+        request_decode_bounds::{ReadRefusal, RequestDecodeBounds, read_within},
         undecodable_body::UndecodableBody,
     };
     use andromeda_http_response::extraction_rejection::ExtractorRejection;
@@ -271,10 +271,9 @@ mod tests {
         let admitted = admit_user_context(&engine, context).await.expect("the context is admitted");
         let reading = admitted.terms().reading();
         let payload = AdmittedPayload::admit(Bytes::from(body.clone())).expect("an admitted body");
-        let Err(source) = read_within::<RegistrationBody>(None, &payload, reading) else {
+        let Err(ReadRefusal::Undecodable(refusal)) = read_within::<RegistrationBody>(None, &payload, reading) else {
             panic!("the registration was decoded");
         };
-        let refusal = UndecodableBody::of_text::<RegistrationBody>(body.as_bytes(), reading, None, source);
         let Err(problem) = held.admitted(&admitted).await else {
             panic!("the registration was read");
         };
@@ -296,10 +295,9 @@ mod tests {
         for decode_bounds in [None, Some(bounds)] {
             let reading = ContextReading::keyword_spellings();
             let payload = AdmittedPayload::admit(Bytes::from(body.to_owned())).expect("an admitted body");
-            let Err(source) = read_within::<RegistrationBody>(decode_bounds, &payload, reading) else {
+            let Err(ReadRefusal::Undecodable(refusal)) = read_within::<RegistrationBody>(decode_bounds, &payload, reading) else {
                 panic!("the registration was decoded");
             };
-            let refusal = UndecodableBody::of_text::<RegistrationBody>(body.as_bytes(), reading, decode_bounds, source);
             assert!(
                 matches!(&refusal, UndecodableBody::Member { member, .. } if member.to_string() == "location"),
                 "{decode_bounds:?}: {refusal}"
