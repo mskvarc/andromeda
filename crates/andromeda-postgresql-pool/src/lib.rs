@@ -1,17 +1,18 @@
 //! Shared PostgreSQL connection-pool tuning and driver-error classification.
 //!
 //! Every pool the broker opens (the main request pool, per-tenant serving
-//! pools, and the one-connection migration and maintenance pools) is built
-//! from [`configure_pool_options`](crate::pool_options::configure_pool_options)
-//! so durability-neutral tuning (idle reclaim, no warm minimum, the acquire
+//! pools, and the one-connection migration and maintenance pools) is built from
+//! [`configure_pool_options`](crate::pool_options::configure_pool_options) so
+//! durability-neutral tuning (idle reclaim, no warm minimum, the acquire
 //! deadline) is decided once rather than per call site, and so are the shares
 //! of a tenant pool that read requests and the writes queued on one lock may
-//! hold beside every other write, how a read runs a statement as its
-//! planning asks, on sessions opened with its settings where a deployment
-//! keeps them, and how a request's read or transaction takes an idle
-//! connection without the acquire probe and runs once more on a probed one
-//! when the idle one turns out lost. The crate also decides which driver errors
-//! are retryable store conditions (saturation, a rolled back transaction, an
+//! hold beside every other write, how a read runs a statement as its planning
+//! asks, on sessions opened with its settings where a deployment keeps them,
+//! how a request's read or transaction takes an idle connection without the
+//! acquire probe and runs once more on a probed one when the idle one turns out
+//! lost, and how a transaction begins beside a wait for another connection
+//! without starving that wait. The crate also decides which driver errors are
+//! retryable store conditions (saturation, a rolled back transaction, an
 //! unreachable store) rather than faults, how a tenant database's URL is
 //! derived from a base URL, which base a pending-work probe of a tenant
 //! connects over, and how a probe's driver error reaches the wake loop. It is a
@@ -31,6 +32,9 @@ pub mod database_url;
 /// A database error the tests can construct without a live driver connection.
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake_database_error;
+/// A transaction begun only on a connection a pool holds idle, for a holder
+/// that still waits for another of its connections.
+pub mod idle_begin;
 /// A request's checkout of a pool, an idle connection taken without the
 /// acquire probe.
 pub mod idle_checkout;

@@ -11,7 +11,10 @@
 //! Every other source runs the sequence. A source proposing evolutions has
 //! the upsert's conflict action rewrite their identity rows, and PostgreSQL
 //! changes a row only once per statement, so a horizon raise beside it would
-//! leave those rows as they were.
+//! leave those rows as they were. A source holding an untyped observation
+//! beside attribute entries, and no client-supplied `instanceId`, has no
+//! statement between the refusal of the observation and the recording, so
+//! the recording answers the refusal itself.
 
 use crate::intent_application::{
     Step,
@@ -27,6 +30,9 @@ pub(crate) enum ApplicationPlan {
     /// The evolutions, the missing streams, the attribute history and the
     /// Scope rows in one statement.
     Fused,
+    /// The evolutions, then the recording, which answers the refusal of an
+    /// untyped observation.
+    RefusingRecording,
     /// One statement for each step.
     Sequenced,
 }
@@ -44,6 +50,11 @@ impl ApplicationPlan {
         .any(|need| source.may_meet(need));
         if records_evolved_attributes && !needs_sequence && !source.proposes_evolutions() {
             ApplicationPlan::Fused
+        } else if source.may_meet(TemporalIntentReach::UntypedObservation)
+            && source.may_meet(TemporalIntentReach::AttributeEntry)
+            && !source.may_meet(TemporalIntentReach::VerbatimInstance)
+        {
+            ApplicationPlan::RefusingRecording
         } else {
             ApplicationPlan::Sequenced
         }
@@ -58,9 +69,29 @@ impl ApplicationPlan {
                 EntryReads::Everything,
                 StepStatement::Fused,
             )],
+            ApplicationPlan::RefusingRecording => vec![
+                evolution_step(),
+                Step::of(
+                    StepRole::RefuseUntyped,
+                    Some(TemporalIntentReach::AttributeEntry),
+                    EntryReads::Everything,
+                    StepStatement::RefusingRecording,
+                ),
+            ],
             ApplicationPlan::Sequenced => sequenced_steps(),
         }
     }
+}
+
+/// The statement writing the Temporal Evolutions of the Entities intents state
+/// types for, and the memberships of the types they gained.
+const fn evolution_step() -> Step {
+    Step::of(
+        StepRole::Evolve,
+        Some(TemporalIntentReach::TypedIntent),
+        EntryReads::IdentitiesAndInstants,
+        StepStatement::EvolutionsAndMemberships,
+    )
 }
 
 /// The statements applying the intents of a source one step at a time, in the
@@ -76,12 +107,7 @@ impl ApplicationPlan {
 fn sequenced_steps() -> Vec<Step> {
     let identities = EntryReads::Identities;
     vec![
-        Step::of(
-            StepRole::Evolve,
-            Some(TemporalIntentReach::TypedIntent),
-            EntryReads::IdentitiesAndInstants,
-            StepStatement::EvolutionsAndMemberships,
-        ),
+        evolution_step(),
         Step::of(
             StepRole::RefuseUntyped,
             Some(TemporalIntentReach::UntypedObservation),

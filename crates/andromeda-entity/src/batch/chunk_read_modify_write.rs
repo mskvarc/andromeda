@@ -243,7 +243,10 @@ impl EntityService {
         progress: &mut ChunkProgress,
     ) -> Result<Vec<R::Entry>, EntityError> {
         let ChunkProgress { settled, instant } = progress;
-        let mut reads = R::Read::read_chunk(self, terms.target(), ids).await?;
+        // The commit's transaction depends on nothing the read answers, so it
+        // is made ready beside it.
+        let (reads, commit) = futures::join!(R::Read::read_chunk(self, terms.target(), ids), terms.prepare(self.writes.as_ref()));
+        let mut reads = reads?;
 
         let mut writes = Vec::with_capacity(pending.len());
         let mut built = Vec::with_capacity(pending.len());
@@ -265,7 +268,7 @@ impl EntityService {
             }
         }
 
-        let outcome = self.commit_chunk(terms, now, writes).await?;
+        let outcome = self.commit_chunk(terms, now, writes, commit).await?;
         let ChunkOutcome {
             success,
             created,

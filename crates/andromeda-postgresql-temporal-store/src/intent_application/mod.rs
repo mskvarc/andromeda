@@ -38,6 +38,9 @@ mod fused_statement;
 mod history_statements;
 /// The intents an application reads, and their entries.
 pub mod intent_source;
+/// Holding a commit's history back while an intent of its Entities is
+/// queued, inside the statement that records it.
+mod queue_guard;
 /// The entries an application records, and the history rows they become.
 mod recorded_entries;
 /// The statement recording the attribute entries of an application.
@@ -48,6 +51,8 @@ mod replaced_rows;
 mod scope_judgement;
 /// The intents of a source staged for the statements of one step.
 pub mod staged_source;
+/// Running one statement of an application, and reading what it answers.
+mod step_run;
 /// The statement each step runs, rendered once per shape.
 mod step_statement;
 /// Growing the extent and the shape mask of streams in one update.
@@ -57,51 +62,33 @@ mod stream_insertion;
 
 use crate::{
     error::TemporalStoreError,
-    instance_claim_race::claim_write_failure,
     intent_application::{
         application_plan::ApplicationPlan,
         intent_source::{EntryReads, IntentSource},
-        replaced_rows::remove_replaced,
-        staged_source::StagedSource,
-        step_statement::{StepStatement, shaped_step},
+        staged_source::QueueCheck,
+        step_run::{StepAnswer, run},
+        step_statement::{QueueReading, StepStatement},
     },
-    stored_catalog_error::StoredCatalogError,
     stream_census::{GainedType, gained_types_census},
-    stream_shape_pruning::prune_stream_shapes,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_branch::schema_iden;
-use andromeda_postgresql_seaquery::{statement::Statement, statement_arguments::StatementArguments};
+use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_postgresql_stored_values::temporal_intent_reach::TemporalIntentReach;
-use andromeda_temporal::temporal_not_found_reason::TemporalNotFoundReason;
 use sea_query::DynIden;
-use sqlx::{PgConnection, Row, postgres::PgRow};
+use sqlx::PgConnection;
 
-/// What the evolution step of an application wrote.
-#[derive(Debug, Default)]
-struct Evolutions {
-    /// The keys of the Temporal Evolutions it created.
-    created: Vec<i64>,
-    /// The types the Temporal Evolutions that existed gained.
-    gained: Vec<GainedType>,
-}
-
-impl Evolutions {
-    /// The evolutions the rows of the evolution statement return, each an
-    /// entity key, whether the statement created it and the types it gained.
-    fn of(rows: &[PgRow]) -> Result<Evolutions, sqlx::Error> {
-        let mut evolutions = Evolutions::default();
-        for row in rows {
-            let entity_key: i64 = row.try_get(0)?;
-            if row.try_get(1)? {
-                evolutions.created.push(entity_key);
-            }
-            let gained: Vec<i32> = row.try_get(2)?;
-            evolutions.gained.extend(gained.into_iter().map(|type_key| GainedType { entity_key, type_key }));
-        }
-        Ok(evolutions)
-    }
+/// What an application held back while an intent of its Entities is queued
+/// did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GuardedApplication {
+    /// It recorded the source: no intent of its Entities was queued.
+    Recorded,
+    /// It recorded nothing: an intent of one of its Entities is queued.
+    Queued,
+    /// It recorded nothing: it runs no statement that can read the queue
+    /// first, so the caller reads it before applying the source.
+    Unguardable,
 }
 
 /// What the application does with one statement's outcome.
@@ -189,17 +176,57 @@ impl Step {
 /// when a statement cannot be built, and [`TemporalStoreError::Database`] when
 /// one fails.
 pub async fn apply_intents_in_tx(connection: &mut PgConnection, source: &IntentSource<'_>, target: &ContextTarget) -> Result<(), TemporalStoreError> {
+    let steps = ApplicationPlan::of(source).steps().into_iter().filter(|step| step.runs_for(source)).collect();
+    apply_steps(connection, source, target, steps, QueueCheck::Unchecked).await?;
+    Ok(())
+}
+
+/// Apply the intents of the bound `source` to the history of the live branch
+/// as [`apply_intents_in_tx`] does, unless an intent of one of their Entities
+/// is queued, which the first statement reads itself ([`GuardedApplication`]).
+///
+/// The caller holds the identity row of every Entity the source records
+/// history for, so once the first statement found none queued no writer
+/// queues one before the caller commits, and the statements after it read
+/// the queue no more.
+///
+/// # Errors
+///
+/// As [`apply_intents_in_tx`].
+pub async fn apply_intents_unless_queued(connection: &mut PgConnection, source: &IntentSource<'_>) -> Result<GuardedApplication, TemporalStoreError> {
+    let steps: Vec<Step> = ApplicationPlan::of(source).steps().into_iter().filter(|step| step.runs_for(source)).collect();
+    if steps.first().is_none_or(|step| step.statement.queue_reading() == QueueReading::Unguardable) {
+        return Ok(GuardedApplication::Unguardable);
+    }
+    apply_steps(connection, source, &ContextTarget::Live, steps, QueueCheck::Guarded).await
+}
+
+/// Run `steps` over `source` in the branch of `target`, the first checked as
+/// `first` says and every later one unchecked, counting the streams of the
+/// types each evolution gained into the census after the statement that gave
+/// them.
+async fn apply_steps(
+    connection: &mut PgConnection,
+    source: &IntentSource<'_>,
+    target: &ContextTarget,
+    steps: Vec<Step>,
+    first: QueueCheck,
+) -> Result<GuardedApplication, TemporalStoreError> {
     let schema = schema_iden(target);
     let mut created = Vec::new();
-    for step in ApplicationPlan::of(source).steps() {
-        if step.runs_for(source)
-            && let Some(evolutions) = run(connection, source, schema.as_ref(), &created, step).await?
-        {
-            count_gained_types(connection, schema.as_ref(), &evolutions.gained).await?;
-            created = evolutions.created;
+    let mut check = first;
+    for step in steps {
+        match run(connection, source, schema.as_ref(), &created, step, check).await? {
+            StepAnswer::Queued => return Ok(GuardedApplication::Queued),
+            StepAnswer::Ran(Some(evolutions)) => {
+                count_gained_types(connection, schema.as_ref(), &evolutions.gained).await?;
+                created = evolutions.created;
+            }
+            StepAnswer::Ran(None) => {}
         }
+        check = QueueCheck::Unchecked;
     }
-    Ok(())
+    Ok(GuardedApplication::Recorded)
 }
 
 /// Count every stream of the evolutions in `gained` into the stream census of
@@ -233,51 +260,8 @@ pub(crate) async fn record_history_in_tx(connection: &mut PgConnection, source: 
         EntryReads::Everything,
         StepStatement::History,
     );
-    run(connection, source, Some(schema), &[], step).await?;
+    run(connection, source, Some(schema), &[], step, QueueCheck::Unchecked).await?;
     Ok(())
-}
-
-/// Run one step over `source` in the branch `schema` names, `created` the keys
-/// of the evolutions the application created, and return what an
-/// [`StepRole::Evolve`] step wrote.
-async fn run(
-    connection: &mut PgConnection,
-    source: &IntentSource<'_>,
-    schema: Option<&DynIden>,
-    created: &[i64],
-    Step { role, reads, statement, .. }: Step,
-) -> Result<Option<Evolutions>, TemporalStoreError> {
-    let mut arguments = StatementArguments::default();
-    let staged = StagedSource::new(source, reads, created, &mut arguments);
-    let query = shaped_step(statement, staged, schema, arguments)
-        .map_err(TemporalStoreError::StatementBuild)?
-        .into_query();
-    match role {
-        StepRole::Write => {
-            query.execute(&mut *connection).await?;
-        }
-        StepRole::Evolve => {
-            let rows = query.fetch_all(&mut *connection).await?;
-            return Ok(Some(Evolutions::of(&rows)?));
-        }
-        StepRole::Claim => {
-            query.execute(&mut *connection).await.map_err(claim_write_failure)?;
-        }
-        StepRole::Replace => {
-            let rows = query.fetch_all(&mut *connection).await?;
-            let streams = remove_replaced(&mut *connection, schema, &rows).await?;
-            prune_stream_shapes(connection, schema, &streams).await?;
-        }
-        StepRole::RefuseUntyped => {
-            if let Some(row) = query.fetch_optional(&mut *connection).await? {
-                let entity_id: String = row.try_get(1)?;
-                return Err(TemporalStoreError::NotFound(TemporalNotFoundReason::UntypedEvolution {
-                    entity: entity_id.parse::<Identifier>().map_err(StoredCatalogError::EntityId)?,
-                }));
-            }
-        }
-    }
-    Ok(None)
 }
 
 #[cfg(test)]

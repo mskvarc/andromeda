@@ -11,6 +11,7 @@ use crate::{
     intent_application::{
         established_rows::EstablishedSlots,
         intent_source::{E, EntryReads, FirstTypedIntent, I, Input, IntentSource},
+        queue_guard::QueueGuard,
     },
     temporal_entry_record::TemporalIntentRecord,
 };
@@ -51,6 +52,21 @@ pub(crate) struct StagedSource {
     created: SuppliedMembership,
     /// The Temporal Evolutions the commit's entity writes established.
     established: StagedEvolutions,
+    /// The Entities whose queued intents hold the statement's writes back;
+    /// `None` for a statement that writes whatever the queue holds.
+    guard: Option<QueueGuard>,
+}
+
+/// Whether a statement reading a source holds its writes back while an
+/// intent of the source's Entities is queued.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum QueueCheck {
+    /// It writes whatever the queue holds.
+    Unchecked,
+    /// It writes nothing while one is queued, and answers whether one is
+    /// ([`QueueGuard`]). Only a bound source is guarded: a queued source is
+    /// the queue itself.
+    Guarded,
 }
 
 /// Where the staged statements read their intents from.
@@ -87,8 +103,23 @@ pub(crate) enum StagedEvolutions {
 impl StagedSource {
     /// `source` staged for a step reading `reads` of the entries, with
     /// `created` the keys of the evolutions the application created so far,
-    /// every value supplied to `arguments`.
-    pub(crate) fn new<'a>(source: &'a IntentSource<'a>, reads: EntryReads, created: &'a [i64], arguments: &mut StatementArguments<'a>) -> StagedSource {
+    /// guarded as `check` says, every value supplied to `arguments`.
+    pub(crate) fn new<'a>(
+        source: &'a IntentSource<'a>,
+        reads: EntryReads,
+        created: &'a [i64],
+        check: QueueCheck,
+        arguments: &mut StatementArguments<'a>,
+    ) -> StagedSource {
+        let guard = match (check, source) {
+            (QueueCheck::Guarded, IntentSource::Bound { intents, .. }) => {
+                let mut entity_ids: Vec<&str> = intents.iter().map(|intent| intent.entity_id.as_str()).collect();
+                entity_ids.sort_unstable();
+                entity_ids.dedup();
+                Some(QueueGuard::supplied(arguments, entity_ids))
+            }
+            (QueueCheck::Unchecked, IntentSource::Queued { .. } | IntentSource::Bound { .. }) | (QueueCheck::Guarded, IntentSource::Queued { .. }) => None,
+        };
         let relation = match source {
             IntentSource::Queued { keys, .. } => StagedRelation::Queued {
                 keys: arguments.membership(*keys),
@@ -107,14 +138,21 @@ impl StagedSource {
         };
         let established = match source.established() {
             [] => StagedEvolutions::None,
-            established if source.proposes_evolutions() => StagedEvolutions::BesideProposed(EstablishedSlots::supplied(arguments, established)),
-            established => StagedEvolutions::Alone(EstablishedSlots::supplied(arguments, established)),
+            established if source.proposes_evolutions() => StagedEvolutions::BesideProposed(EstablishedSlots::supplied(arguments, established, guard)),
+            established => StagedEvolutions::Alone(EstablishedSlots::supplied(arguments, established, guard)),
         };
         StagedSource {
             relation,
             created: arguments.membership(created),
             established,
+            guard,
         }
+    }
+
+    /// The Entities whose queued intents hold the statement's writes back,
+    /// `None` for an unguarded statement.
+    pub(crate) const fn guard(&self) -> Option<QueueGuard> {
+        self.guard
     }
 
     /// The source relation under `i`: the claimed rows named by their keys,
@@ -157,7 +195,7 @@ impl StagedSource {
                         .map(|column| Expr::col((Input, column))),
                     )
                     .expr_as(Expr::col((Input, Ordinality)), TemporalAppendIntents::IntentKey)
-                    .from_function(unnest_of(cast(intents.expr(), PostgresType::TemporalIntentArray)), Input);
+                    .from_function(unnest_of(self.admitted(cast(intents.expr(), PostgresType::TemporalIntentArray))), Input);
                 if columns == IntentColumns::WithFirstTypedIntent {
                     relation.expr_window_as(
                         first_typed_intent(Expr::col((Input, TemporalAppendIntents::EntityTypeNameKeys)), Expr::col((Input, Ordinality))),
@@ -168,6 +206,15 @@ impl StagedSource {
             }
         }
         relation
+    }
+
+    /// `value`, or NULL where the guard holds ([`QueueGuard::admitted`]); the
+    /// value itself for an unguarded statement.
+    fn admitted(&self, value: SimpleExpr) -> SimpleExpr {
+        match self.guard {
+            Some(guard) => guard.admitted(value),
+            None => value,
+        }
     }
 
     /// Whether `key` is the key of a Temporal Evolution the application

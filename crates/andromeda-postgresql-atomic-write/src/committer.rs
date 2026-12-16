@@ -2,13 +2,19 @@
 
 /// Applying a commit's writes to current state.
 mod current_state;
+/// Beginning a commit's transaction beside the read its writes are computed
+/// from.
+mod early_begin;
 
 use crate::{
     attempt_failure::AttemptFailure,
     behind_queue,
     commit_continuation::CommitContinuation,
     commit_refusal::database,
-    committer::current_state::EntityMutations,
+    committer::{
+        current_state::EntityMutations,
+        early_begin::{CommitOpening, PostgresPreparedCommit},
+    },
     consequences::{
         ConsequenceWrite,
         notification_events,
@@ -29,6 +35,7 @@ use andromeda_configuration::schema::temporal::core_write_history::CoreWriteHist
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     commit_consequence_publisher::CommitConsequencePublisher,
+    commit_preparation::{PreparationFuture, PreparedCommit},
     commit_replay::CommitReplay,
     committer::{CommitFuture, ContextCommitter, consequences_land, validate_submission},
     error::CommitError,
@@ -40,7 +47,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, time::system_instant::SystemInstant};
 use andromeda_postgresql_context_store::current_attribute::row_edit::Ordinals;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
-use andromeda_postgresql_pool::idle_checkout::begin_idle;
+use andromeda_postgresql_pool::{idle_begin::IdleBegins, idle_checkout::begin_idle};
 use andromeda_postgresql_seaquery::{
     statement_planning::StatementPlanning,
     transaction::{Isolation, TransactionStart},
@@ -71,6 +78,9 @@ pub struct PostgresAtomicCommitter {
     /// How many registrations the tenant holds, which a commit chosen while it
     /// held none is checked against.
     census: RegistrationCensus,
+    /// The transactions begun beside the reads their commits' writes are
+    /// computed from.
+    early_begins: IdleBegins,
 }
 
 impl PostgresAtomicCommitter {
@@ -93,6 +103,7 @@ impl PostgresAtomicCommitter {
             entity_type_names,
             consequence_publisher,
             census,
+            early_begins: IdleBegins::of_pool(pool),
         }
     }
 }
@@ -132,10 +143,12 @@ impl PostgresAtomicCommitter {
     /// replay runs.
     ///
     /// `response` says whether the client waits for the consequences, which
-    /// decides where a live-branch commit's history is placed. Under a
-    /// `fence` that a registration written since claims part of `writes`, the
-    /// commit ends in [`CommitError::RegistrationsChanged`] having written
-    /// nothing.
+    /// decides where a live-branch commit's history is placed. Under a fence
+    /// of `opening` that a registration written since claims part of `writes`,
+    /// the commit ends in [`CommitError::RegistrationsChanged`] having written
+    /// nothing. The attempt runs in the transaction `opening` began beside the
+    /// read the writes were computed from, where it began one; otherwise it
+    /// begins its own.
     async fn commit_under(
         &self,
         target: &ContextTarget,
@@ -143,8 +156,9 @@ impl PostgresAtomicCommitter {
         writes: &[AtomicWrite],
         response: CommitResponse,
         ordinals: Ordinals,
-        fence: RegistrationFence,
+        opening: &CommitOpening<'_>,
     ) -> Result<Vec<WriteOutcome>, AttemptFailure> {
+        let fence = opening.fence();
         let record = continuation.record();
         let base = continuation.base();
         let settles = continuation.settles();
@@ -152,9 +166,12 @@ impl PostgresAtomicCommitter {
             return Ok(Vec::new());
         }
         validate_submission(writes)?;
-        let mut tx = begin_idle(&self.pool, &commit_start(&self.start, fence))
-            .await
-            .map_err(|error| database(&error))?;
+        let mut tx = match opening.take_begun() {
+            Some(tx) => tx,
+            None => begin_idle(&self.pool, &commit_start(&self.start, fence))
+                .await
+                .map_err(|error| database(&error))?,
+        };
         if fence_standing(&mut tx, fence, &self.census, writes, self.attribute_names.as_ref()).await? == FenceStanding::Overtaken {
             return Err(AttemptFailure::Failed(CommitError::RegistrationsChanged));
         }
@@ -238,7 +255,7 @@ impl PostgresAtomicCommitter {
     }
 
     /// Commit `writes` under a write identity freshly minted at `accepted_at`,
-    /// answered as `response`.
+    /// answered as `response`, opened as `opening` says.
     ///
     /// Every refused write is set aside and the rest run again, one attempt per
     /// refusal, so a successful commit costs one transaction and each refused
@@ -249,14 +266,14 @@ impl PostgresAtomicCommitter {
         accepted_at: SystemInstant,
         writes: Vec<AtomicWrite>,
         response: CommitResponse,
-        fence: RegistrationFence,
+        opening: &CommitOpening<'_>,
     ) -> Result<Vec<WriteOutcome>, CommitError> {
         let record = WriteRecord::mint(accepted_at.get());
         let mut submission = IsolatedSubmission::new(writes);
         loop {
             let attempt = rerun_with_absolute_ordinals(|ordinals| {
                 let writes = submission.writes();
-                rerun_while_contended(move || self.commit_under(target, CommitContinuation::Fresh(record), writes, response, ordinals, fence))
+                rerun_while_contended(move || self.commit_under(target, CommitContinuation::Fresh(record), writes, response, ordinals, opening))
             });
             match attempt.await {
                 Ok(landed) => return submission.outcomes(landed),
@@ -270,20 +287,43 @@ impl PostgresAtomicCommitter {
 impl ContextCommitter for PostgresAtomicCommitter {
     fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         let target = target.clone();
-        Box::pin(async move { self.commit_fresh(&target, accepted_at, writes, CommitResponse::Synchronous, fence).await })
+        Box::pin(async move {
+            self.commit_fresh(&target, accepted_at, writes, CommitResponse::Synchronous, &CommitOpening::under(fence))
+                .await
+        })
+    }
+
+    fn prepare(&self, target: &ContextTarget, fence: RegistrationFence) -> PreparationFuture<'_> {
+        let target = target.clone(); // clone: the preparation outlives the borrowed target.
+        Box::pin(async move {
+            let opening = self.open_early(fence).await;
+            let prepared: Box<dyn PreparedCommit<'_> + '_> = Box::new(PostgresPreparedCommit {
+                committer: self,
+                target,
+                opening,
+            });
+            prepared
+        })
     }
 
     fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         Box::pin(async move {
-            self.commit_fresh(&ContextTarget::Live, accepted_at, writes, CommitResponse::RespondAsync, fence)
-                .await
+            self.commit_fresh(
+                &ContextTarget::Live,
+                accepted_at,
+                writes,
+                CommitResponse::RespondAsync,
+                &CommitOpening::under(fence),
+            )
+            .await
         })
     }
 
     fn commit_replayed(&self, target: &ContextTarget, replay: CommitReplay, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
         let target = target.clone();
         Box::pin(async move {
-            let (target, writes) = (&target, writes.as_slice());
+            let opening = CommitOpening::under(RegistrationFence::Unfenced);
+            let (target, writes, opening) = (&target, writes.as_slice(), &opening);
             rerun_with_absolute_ordinals(|ordinals| {
                 rerun_while_contended(move || {
                     self.commit_under(
@@ -292,7 +332,7 @@ impl ContextCommitter for PostgresAtomicCommitter {
                         writes,
                         CommitResponse::Synchronous,
                         ordinals,
-                        RegistrationFence::Unfenced,
+                        opening,
                     )
                 })
             })

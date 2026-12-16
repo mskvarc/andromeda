@@ -4,8 +4,8 @@ use crate::{
         application_plan::ApplicationPlan,
         established_evolution::{EstablishedEvolution, EstablishedMemberships},
         intent_source::{EntryReads, IntentSource, reach_statement},
-        staged_source::StagedSource,
-        step_statement::{StepStatement, positioned},
+        staged_source::{QueueCheck, StagedSource},
+        step_statement::{QueueReading, StepStatement, positioned},
     },
     temporal_entry_record::{
         TemporalIntentRecord,
@@ -96,7 +96,7 @@ fn steps_with_reads(source: &IntentSource<'_>, schema: Option<&DynIden>) -> Vec<
         .into_iter()
         .map(|step| {
             let mut arguments = StatementArguments::default();
-            let staged = StagedSource::new(source, step.reads, &CREATED, &mut arguments);
+            let staged = StagedSource::new(source, step.reads, &CREATED, QueueCheck::Unchecked, &mut arguments);
             let statement = step.statement.built(&staged, schema).expect("every statement builds");
             (step.role, step.reads, text_of(statement, arguments))
         })
@@ -162,8 +162,18 @@ fn cte_text(sql: &str, name: &str) -> String {
 /// the driver receives it, laid out.
 fn step_text(source: &IntentSource<'_>, schema: Option<&DynIden>, statement: StepStatement) -> String {
     let mut arguments = StatementArguments::default();
-    let staged = StagedSource::new(source, EntryReads::Everything, &CREATED, &mut arguments);
+    let staged = StagedSource::new(source, EntryReads::Everything, &CREATED, QueueCheck::Unchecked, &mut arguments);
     let built = statement.built(&staged, schema).expect("the statement builds");
+    let query = ExternallyBound::new(positioned(built), arguments).into_query();
+    laid_out(query.sql().as_str())
+}
+
+/// The statement `statement` over `source` in the live branch, guarded
+/// against the queue, as the driver receives it, laid out.
+fn guarded_step_text(source: &IntentSource<'_>, statement: StepStatement) -> String {
+    let mut arguments = StatementArguments::default();
+    let staged = StagedSource::new(source, EntryReads::Everything, &CREATED, QueueCheck::Guarded, &mut arguments);
+    let built = statement.built(&staged, None).expect("the statement builds");
     let query = ExternallyBound::new(positioned(built), arguments).into_query();
     laid_out(query.sql().as_str())
 }
@@ -652,7 +662,7 @@ fn an_evolution_statement_over_established_evolutions_alone_is_sent_no_intent() 
         established: &established,
     };
     let mut arguments = StatementArguments::default();
-    let staged = StagedSource::new(&source, EntryReads::IdentitiesAndInstants, &CREATED, &mut arguments);
+    let staged = StagedSource::new(&source, EntryReads::IdentitiesAndInstants, &CREATED, QueueCheck::Unchecked, &mut arguments);
     let built = StepStatement::EvolutionsAndMemberships.built(&staged, None).expect("the statement builds");
     let query = ExternallyBound::new(positioned(built), arguments).into_query();
     let sql = query.sql();
@@ -1440,7 +1450,9 @@ fn an_application_upserts_the_bucket_of_each_stream_and_observed_bucket() {
 /// A commit whose entity writes established every evolution its intents state
 /// types for, recording attribute entries of those intents alone, is planned
 /// as one statement writing the evolutions, the missing streams and the
-/// history; any other source runs the steps one after the other.
+/// history. A source holding an untyped observation beside attribute entries
+/// and no client-supplied `instanceId` has its recording refuse the
+/// observation; any other source runs the steps one after the other.
 #[test]
 fn the_fused_statement_records_exactly_a_source_whose_every_typed_entity_its_commit_established() {
     let established = established();
@@ -1479,11 +1491,25 @@ fn the_fused_statement_records_exactly_a_source_whose_every_typed_entity_its_com
     unobserved.entity_types.clear();
     unobserved.entity_id = vehicle(3);
     let with_unobserved = [observing(1, InstanceIdentity::generate()), record_of(&unobserved)];
-    assert_eq!(plan(&with_unobserved, &established), ApplicationPlan::Sequenced, "an untyped observation");
+    assert_eq!(
+        plan(&with_unobserved, &established),
+        ApplicationPlan::RefusingRecording,
+        "an untyped observation beside attribute entries"
+    );
+    let claimed_unobserved = [
+        observing(1, InstanceIdentity::Verbatim("urn:x".parse().expect("an instance identifier"))),
+        record_of(&unobserved),
+    ];
+    assert_eq!(
+        plan(&claimed_unobserved, &established),
+        ApplicationPlan::Sequenced,
+        "an untyped observation beside a client instanceId"
+    );
     assert_eq!(plan(&[vehicle_intent(1)], &established), ApplicationPlan::Sequenced, "no attribute entry");
     assert_eq!(ApplicationPlan::of(&drain()), ApplicationPlan::Sequenced);
     let roles = |plan: ApplicationPlan| plan.steps().iter().map(|step| step.role).collect::<Vec<_>>();
     assert_eq!(roles(ApplicationPlan::Fused), [StepRole::Evolve]);
+    assert_eq!(roles(ApplicationPlan::RefusingRecording), [StepRole::Evolve, StepRole::RefuseUntyped]);
     assert_eq!(
         roles(ApplicationPlan::Sequenced),
         [
@@ -1513,7 +1539,7 @@ fn fused_text(layout: bool) -> String {
         return step_text(&source, None, StepStatement::Fused);
     }
     let mut arguments = StatementArguments::default();
-    let staged = StagedSource::new(&source, EntryReads::Everything, &CREATED, &mut arguments);
+    let staged = StagedSource::new(&source, EntryReads::Everything, &CREATED, QueueCheck::Unchecked, &mut arguments);
     text_of(StepStatement::Fused.built(&staged, None).expect("the statement builds"), arguments)
 }
 
@@ -1528,4 +1554,112 @@ fn a_commit_establishing_every_evolution_records_its_attribute_entries_in_one_st
         "intent-application-a-commit-establishing-every-evolution-records-its-attribute-entries-in-one-statement",
         fused_text(true)
     );
+}
+
+/// The intent of a deletion of the Vehicle 3: the end of an instance, beside
+/// an observation stating no type.
+fn deletion_intents() -> [TemporalIntentRecord; 2] {
+    let mut ended = intent(vec![tombstone()]);
+    ended.entity_types.clear();
+    ended.entity_id = vehicle(3);
+    let mut unobserved = intent(Vec::new());
+    unobserved.entity_types.clear();
+    unobserved.entity_id = vehicle(3);
+    [record_of(&ended), record_of(&unobserved)]
+}
+
+/// Clauses 4.5.7, 4.5.8 and 4.8 read an Entity's history in commit order. A
+/// live commit's fused statement reads its intents and the evolutions its
+/// entity writes established as no row at all while an intent of its Entities
+/// is queued, so it writes nothing then, and it answers whether one is before
+/// each evolution it changed, else on a row of its own.
+#[test]
+fn a_guarded_fused_statement_records_nothing_while_an_intent_of_its_entities_is_queued() {
+    let intents = [vehicle_intent(1), vehicle_intent(3)];
+    let established = established();
+    let source = IntentSource::Bound {
+        record: &COMMIT_RECORD,
+        intents: &intents,
+        established: &established,
+    };
+    assert_named_snapshot!(
+        "intent-application-a-guarded-fused-statement-records-nothing-while-an-intent-of-its-entities-is-queued",
+        guarded_step_text(&source, StepStatement::Fused)
+    );
+}
+
+/// A guarded recording answers only whether an intent of its Entities is
+/// queued, its history insert running beside the other writes.
+#[test]
+fn a_guarded_recording_answers_whether_an_intent_of_its_entities_is_queued() {
+    let intents = deletion_intents();
+    let source = IntentSource::Bound {
+        record: &COMMIT_RECORD,
+        intents: &intents,
+        established: &[],
+    };
+    assert_named_snapshot!(
+        "intent-application-a-guarded-recording-answers-whether-an-intent-of-its-entities-is-queued",
+        guarded_step_text(&source, StepStatement::Recording)
+    );
+}
+
+/// Clause 4.5.1 makes at least one type part of an Entity, so an observation
+/// stating none refuses the application when its Entity holds no evolution.
+/// With no instance claim between the refusal and the recording, the
+/// recording answers the observations it refuses, ordered by intent, and a
+/// guarded one answers first whether an intent of its Entities is queued.
+#[test]
+fn the_recording_answers_the_untyped_observations_it_refuses() {
+    let intents = deletion_intents();
+    let source = IntentSource::Bound {
+        record: &COMMIT_RECORD,
+        intents: &intents,
+        established: &[],
+    };
+    assert_eq!(ApplicationPlan::of(&source), ApplicationPlan::RefusingRecording);
+    assert_named_snapshot!(
+        "intent-application-the-recording-answers-the-untyped-observations-it-refuses",
+        step_text(&source, None, StepStatement::RefusingRecording)
+    );
+    assert_named_snapshot!(
+        "intent-application-a-guarded-recording-answers-the-guard-before-the-untyped-observations-it-refuses",
+        guarded_step_text(&source, StepStatement::RefusingRecording)
+    );
+}
+
+/// Only the statements a live write's history starts with read the queue:
+/// the fused statement and the recordings. Every other step runs after one of
+/// them, or is read behind a queue read of its own.
+#[test]
+fn only_the_statements_a_live_history_starts_with_read_the_queue() {
+    let guardable = [StepStatement::Fused, StepStatement::Recording, StepStatement::RefusingRecording];
+    for statement in [
+        StepStatement::Fused,
+        StepStatement::EvolutionsAndMemberships,
+        StepStatement::UntypedObservations,
+        StepStatement::ReplacedInstances,
+        StepStatement::ReleasedClaims,
+        StepStatement::Claims,
+        StepStatement::Recording,
+        StepStatement::RefusingRecording,
+        StepStatement::ScopeHistory,
+        StepStatement::History,
+    ] {
+        let expected = if guardable.contains(&statement) {
+            QueueReading::Guardable
+        } else {
+            QueueReading::Unguardable
+        };
+        assert_eq!(statement.queue_reading(), expected, "{statement:?}");
+    }
+}
+
+/// The drain reads the queue itself, so a guard asked of its source is none.
+#[test]
+fn a_queued_source_is_never_guarded() {
+    let source = drain();
+    let mut arguments = StatementArguments::default();
+    let staged = StagedSource::new(&source, EntryReads::Everything, &CREATED, QueueCheck::Guarded, &mut arguments);
+    assert_eq!(staged.guard(), None);
 }

@@ -17,6 +17,8 @@ pub mod change_event;
 pub mod commit_consequence_publisher;
 /// The invariants an atomic commit relies on.
 pub mod commit_invariant;
+/// A commit made ready while the read its writes are computed from runs.
+pub mod commit_preparation;
 /// The record and ordinal base a replayed commit continues under.
 pub mod commit_replay;
 /// The atomic commit port and submission semantics.

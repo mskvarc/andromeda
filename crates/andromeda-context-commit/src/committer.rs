@@ -1,9 +1,21 @@
 //! The atomic commit port and the semantics shared by its implementations.
 
-use crate::{atomic_write::AtomicWrite, commit_replay::CommitReplay, error::CommitError, registration_fence::RegistrationFence, write_outcome::WriteOutcome};
+use crate::{
+    atomic_write::AtomicWrite,
+    commit_preparation::{PreparationFuture, PreparedCommit, Unprepared},
+    commit_replay::CommitReplay,
+    error::CommitError,
+    registration_fence::RegistrationFence,
+    write_outcome::WriteOutcome,
+};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
-use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
+use std::{
+    collections::HashSet,
+    future::{Future, ready},
+    pin::Pin,
+    sync::Arc,
+};
 
 /// Owned future returned by an object-safe atomic commit implementation.
 pub type CommitFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<WriteOutcome>, CommitError>> + Send + 'a>>;
@@ -41,6 +53,19 @@ pub trait ContextCommitter: Send + Sync + 'static {
     /// [`CommitError::RegistrationsChanged`] and nothing lands (clause
     /// 4.3.6.3).
     fn commit(&self, target: &ContextTarget, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_>;
+
+    /// Make ready a commit against `target` under `fence` whose writes the
+    /// caller computes from a read it runs meanwhile, committed with the
+    /// semantics of [`Self::commit`] ([`PreparedCommit`]).
+    ///
+    /// The preparation never waits for anything the read may need, and one
+    /// that cannot be made ready at once makes nothing ready. The default
+    /// makes nothing ready: its commit is [`Self::commit`].
+    fn prepare(&self, target: &ContextTarget, fence: RegistrationFence) -> PreparationFuture<'_> {
+        // clone: the preparation outlives the borrowed target.
+        let prepared: Box<dyn PreparedCommit<'_> + '_> = Box::new(Unprepared::new(self, target.clone(), fence));
+        Box::pin(ready(prepared))
+    }
 
     /// Commit writes on the live branch for a client that asked to be answered
     /// before their consequences are produced (RFC 7240 section 4.1,

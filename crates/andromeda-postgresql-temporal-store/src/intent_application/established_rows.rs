@@ -11,6 +11,7 @@
 use crate::intent_application::{
     established_evolution::{EstablishedEvolution, EstablishedMemberships},
     evolution_upsert::{Created, NewTypes, OldTypes, OwesMemberships},
+    queue_guard::QueueGuard,
 };
 use andromeda_postgresql_encoding::array_literal::IntegerArrayLiteral;
 use andromeda_postgresql_schema::current::Entities;
@@ -71,12 +72,17 @@ pub(crate) struct EstablishedSlots {
     held: Slot,
     /// Whether the memberships are owed, as a `boolean[]`.
     owed: Slot,
+    /// The guard that reads the three arrays as empty while an intent of the
+    /// commit's Entities is queued; `None` for an unguarded statement.
+    guard: Option<QueueGuard>,
 }
 
 impl EstablishedSlots {
-    /// Supply the three arrays of `established` to a run.
-    pub(crate) fn supplied<'a>(arguments: &mut StatementArguments<'a>, established: &'a [EstablishedEvolution]) -> EstablishedSlots {
+    /// Supply the three arrays of `established` to a run whose statement
+    /// `guard` holds back.
+    pub(crate) fn supplied<'a>(arguments: &mut StatementArguments<'a>, established: &'a [EstablishedEvolution], guard: Option<QueueGuard>) -> EstablishedSlots {
         EstablishedSlots {
+            guard,
             ids: arguments.value(established.iter().map(|evolution| evolution.id.as_str()).collect::<Vec<_>>()),
             held: arguments.value(
                 established
@@ -95,12 +101,20 @@ impl EstablishedSlots {
             ),
         }
     }
+
+    /// `array`, or NULL where the guard holds; `array` itself unguarded.
+    fn admitted(self, array: SimpleExpr) -> SimpleExpr {
+        match self.guard {
+            Some(guard) => guard.admitted(array),
+            None => array,
+        }
+    }
 }
 
 /// The identifiers of the Entities of the established evolutions `slots`
 /// names, as a `text[]` value.
 pub(crate) fn established_ids(slots: EstablishedSlots) -> SimpleExpr {
-    cast(slots.ids.expr(), PostgresType::TextArray)
+    slots.admitted(cast(slots.ids.expr(), PostgresType::TextArray))
 }
 
 /// The established evolutions `slots` names under the columns of `evolved`: the key
@@ -124,8 +138,8 @@ pub(crate) fn established_rows(slots: EstablishedSlots, schema: Option<&DynIden>
     let mut bound = Query::select();
     bound
         .expr_as(unnest_of(established_ids(slots)), Entities::Id)
-        .expr_as(unnest_of(cast(slots.held.expr(), PostgresType::TextArray)), HeldTypeKeys)
-        .expr_as(unnest_of(cast(slots.owed.expr(), PostgresType::BooleanArray)), OwesMemberships);
+        .expr_as(unnest_of(slots.admitted(cast(slots.held.expr(), PostgresType::TextArray))), HeldTypeKeys)
+        .expr_as(unnest_of(slots.admitted(cast(slots.owed.expr(), PostgresType::BooleanArray))), OwesMemberships);
     let held_keys = || Expr::col((EstablishedBinding, HeldTypeKeys));
     let mut rows = Query::select();
     rows.column((EstablishedRow, Entities::EntityKey))

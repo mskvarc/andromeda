@@ -96,7 +96,7 @@ mod tests {
     use crate::intent_application::{
         intent_source::{EntryReads, IntentSource},
         scope_judgement::recorded_scope_entry,
-        staged_source::StagedSource,
+        staged_source::{QueueCheck, StagedSource},
     };
     use andromeda_postgresql_seaquery::{externally_bound::ExternallyBound, statement_arguments::StatementArguments};
     use andromeda_postgresql_stored_values::temporal_intent_reach::TemporalIntentReach;
@@ -104,7 +104,7 @@ mod tests {
 
     fn rendered(source: &IntentSource<'_>, schema: Option<&DynIden>) -> String {
         let mut arguments = StatementArguments::default();
-        let staged = StagedSource::new(source, EntryReads::Everything, &[], &mut arguments);
+        let staged = StagedSource::new(source, EntryReads::Everything, &[], QueueCheck::Unchecked, &mut arguments);
         let select = Query::select().column(Asterisk).cond_where(recorded_scope_entry(&staged, schema)).take();
         ExternallyBound::new(select, arguments).inline_text()
     }

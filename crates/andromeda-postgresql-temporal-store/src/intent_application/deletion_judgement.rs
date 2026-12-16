@@ -55,7 +55,7 @@ mod tests {
         intent_application::{
             deletion_judgement::{created_by_application, ended_before_evolution},
             intent_source::{EntryReads, IntentSource},
-            staged_source::StagedSource,
+            staged_source::{QueueCheck, StagedSource},
         },
         temporal_entry_record::tests::recorded_at,
     };
@@ -66,7 +66,7 @@ mod tests {
 
     fn rendered(source: &IntentSource<'_>, created: &[i64]) -> String {
         let mut arguments = StatementArguments::default();
-        let staged = StagedSource::new(source, EntryReads::Identities, created, &mut arguments);
+        let staged = StagedSource::new(source, EntryReads::Identities, created, QueueCheck::Unchecked, &mut arguments);
         let select = Query::select()
             .column(Asterisk)
             .and_where(ended_before_evolution(created_by_application(&staged)))

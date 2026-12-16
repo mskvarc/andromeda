@@ -24,6 +24,7 @@
 use crate::{id_lock::IdLocks, spatial_placement::LocationPlacement};
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
+    commit_preparation::{PreparationFuture, PreparedCommit},
     commit_replay::CommitReplay,
     committer::{CommitFuture, ContextCommitter},
     entity_mutation::EntityMutation,
@@ -64,7 +65,7 @@ impl SpatialIndexingCommitter {
 
     /// Forward one commit, updating the index around it when it targets the
     /// live branch.
-    async fn forward(&self, target: &ContextTarget, writes: Vec<AtomicWrite>, kind: CommitKind) -> Result<Vec<WriteOutcome>, CommitError> {
+    async fn forward(&self, target: &ContextTarget, writes: Vec<AtomicWrite>, kind: CommitKind<'_>) -> Result<Vec<WriteOutcome>, CommitError> {
         // A Snapshot branch is never indexed: its queries always go to the store.
         if target.snapshot().is_some() {
             return self.commit_inner(target, writes, kind).await;
@@ -82,9 +83,10 @@ impl SpatialIndexingCommitter {
     }
 
     /// Forward one commit to the wrapped port.
-    async fn commit_inner(&self, target: &ContextTarget, writes: Vec<AtomicWrite>, kind: CommitKind) -> Result<Vec<WriteOutcome>, CommitError> {
+    async fn commit_inner(&self, target: &ContextTarget, writes: Vec<AtomicWrite>, kind: CommitKind<'_>) -> Result<Vec<WriteOutcome>, CommitError> {
         match kind {
             CommitKind::Fresh(accepted_at, fence) => self.inner.commit(target, accepted_at, writes, fence).await,
+            CommitKind::Prepared(accepted_at, prepared) => prepared.commit(accepted_at, writes).await,
             CommitKind::Enqueued(accepted_at, fence) => self.inner.commit_enqueued(accepted_at, writes, fence).await,
             CommitKind::Replayed(replay) => self.inner.commit_replayed(target, replay, writes).await,
         }
@@ -92,10 +94,13 @@ impl SpatialIndexingCommitter {
 }
 
 /// Which commit of the wrapped port one forwarded commit is.
-enum CommitKind {
+enum CommitKind<'a> {
     /// [`ContextCommitter::commit`] of writes accepted at this instant, under
     /// this fence.
     Fresh(SystemInstant, RegistrationFence),
+    /// The commit the wrapped port prepared, of writes accepted at this
+    /// instant.
+    Prepared(SystemInstant, Box<dyn PreparedCommit<'a> + 'a>),
     /// [`ContextCommitter::commit_enqueued`] of writes accepted at this
     /// instant, on the live branch, under this fence.
     Enqueued(SystemInstant, RegistrationFence),
@@ -109,6 +114,19 @@ impl ContextCommitter for SpatialIndexingCommitter {
         Box::pin(async move { self.forward(&target, writes, CommitKind::Fresh(accepted_at, fence)).await })
     }
 
+    fn prepare(&self, target: &ContextTarget, fence: RegistrationFence) -> PreparationFuture<'_> {
+        let target = target.clone(); // clone: the preparation outlives the borrowed target
+        Box::pin(async move {
+            let inner = self.inner.prepare(&target, fence).await;
+            let prepared: Box<dyn PreparedCommit<'_> + '_> = Box::new(IndexedPreparation {
+                committer: self,
+                target,
+                inner,
+            });
+            prepared
+        })
+    }
+
     fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         Box::pin(async move { self.forward(&ContextTarget::Live, writes, CommitKind::Enqueued(accepted_at, fence)).await })
     }
@@ -116,6 +134,24 @@ impl ContextCommitter for SpatialIndexingCommitter {
     fn commit_replayed(&self, target: &ContextTarget, replay: CommitReplay, writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
         let target = target.clone(); // clone: the owned future outlives the borrowed target
         Box::pin(async move { self.forward(&target, writes, CommitKind::Replayed(replay)).await })
+    }
+}
+
+/// A commit the wrapped port prepared, its index updated around it as every
+/// forwarded commit's is.
+struct IndexedPreparation<'a> {
+    /// The committer whose index the commit updates.
+    committer: &'a SpatialIndexingCommitter,
+    /// The branch the writes target.
+    target: ContextTarget,
+    /// The wrapped port's preparation.
+    inner: Box<dyn PreparedCommit<'a> + 'a>,
+}
+
+impl<'a> PreparedCommit<'a> for IndexedPreparation<'a> {
+    fn commit(self: Box<Self>, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'a> {
+        let IndexedPreparation { committer, target, inner } = *self;
+        Box::pin(async move { committer.forward(&target, writes, CommitKind::Prepared(accepted_at, inner)).await })
     }
 }
 

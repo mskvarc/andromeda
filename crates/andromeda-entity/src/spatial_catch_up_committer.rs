@@ -12,6 +12,7 @@
 use crate::spatial_watermark::SpatialWatermark;
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
+    commit_preparation::{PreparationFuture, PreparedCommit},
     commit_replay::CommitReplay,
     committer::{CommitFuture, ContextCommitter},
     registration_fence::RegistrationFence,
@@ -78,6 +79,19 @@ impl ContextCommitter for SpatialCatchUpCommitter {
         })
     }
 
+    fn prepare(&self, target: &ContextTarget, fence: RegistrationFence) -> PreparationFuture<'_> {
+        let target = target.clone(); // clone: the preparation outlives the borrowed target
+        Box::pin(async move {
+            let inner = self.inner.prepare(&target, fence).await;
+            let prepared: Box<dyn PreparedCommit<'_> + '_> = Box::new(CountedPreparation {
+                committer: self,
+                target,
+                inner,
+            });
+            prepared
+        })
+    }
+
     fn commit_enqueued(&self, accepted_at: SystemInstant, writes: Vec<AtomicWrite>, fence: RegistrationFence) -> CommitFuture<'_> {
         Box::pin(async move {
             let outcomes = self.inner.commit_enqueued(accepted_at, writes, fence).await?;
@@ -91,6 +105,28 @@ impl ContextCommitter for SpatialCatchUpCommitter {
         Box::pin(async move {
             let outcomes = self.inner.commit_replayed(&target, replay, writes).await?;
             self.count(&target, &outcomes);
+            Ok(outcomes)
+        })
+    }
+}
+
+/// A commit the wrapped port prepared, its landed writes counted as every
+/// forwarded commit's are.
+struct CountedPreparation<'a> {
+    /// The committer whose watermark the writes are counted toward.
+    committer: &'a SpatialCatchUpCommitter,
+    /// The branch the writes target.
+    target: ContextTarget,
+    /// The wrapped port's preparation.
+    inner: Box<dyn PreparedCommit<'a> + 'a>,
+}
+
+impl<'a> PreparedCommit<'a> for CountedPreparation<'a> {
+    fn commit(self: Box<Self>, accepted_at: SystemInstant, writes: Vec<AtomicWrite>) -> CommitFuture<'a> {
+        let CountedPreparation { committer, target, inner } = *self;
+        Box::pin(async move {
+            let outcomes = inner.commit(accepted_at, writes).await?;
+            committer.count(&target, &outcomes);
             Ok(outcomes)
         })
     }

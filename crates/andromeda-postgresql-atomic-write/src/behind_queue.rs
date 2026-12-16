@@ -8,21 +8,26 @@
 //! modification instant would land before an earlier one. Its intents join
 //! the queue behind the earlier ones, and the drain applies them in order.
 //!
-//! The probe runs after the commit has written or locked its Entity rows, so
-//! the row locks are held: every earlier writer of each Entity has committed its
-//! intents, and an intent a drain is applying but has not committed is still
-//! seen queued. Each intent is numbered from its own base ordinal, so splitting
-//! the commit's intents by Entity leaves every history row's identity as it
-//! was. A Temporal Evolution the commit's create or update established stands
-//! only for an Entity recorded inline; one queued behind has it put back
+//! The queue is read after the commit has written or locked its Entity rows,
+//! so the row locks are held: every earlier writer of each Entity has
+//! committed its intents, and an intent a drain is applying but has not
+//! committed is still seen queued. The statement recording the history reads
+//! it itself and records nothing while an intent of the commit's Entities is
+//! queued, which they almost never are, so the commit spends no exchange on
+//! the read. Only then, or where the recording's first statement cannot read
+//! the queue, is the queue read on its own and the intents split by Entity.
+//! Each intent is numbered from its own base ordinal, so splitting the
+//! commit's intents by Entity leaves every history row's identity as it was.
+//! A Temporal Evolution the commit's create or update established stands only
+//! for an Entity recorded inline; one queued behind has it put back
 //! ([`evolution_establishment`]).
 
 use crate::{
     attempt_failure::AttemptFailure,
-    commit_refusal::temporal,
+    commit_refusal,
     consequences::ConsequenceWrite,
     deferred_history,
-    evolution_establishment,
+    evolution_establishment::{self, Confirmation},
     history,
     intent_store::PostgresTemporalIntentStore,
 };
@@ -30,7 +35,7 @@ use andromeda_context_commit::write_record::WriteRecord;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_context_store::entity::written_evolution::WrittenEvolution;
-use andromeda_postgresql_temporal_store::recorder::TemporalRecorder;
+use andromeda_postgresql_temporal_store::{intent_application::GuardedApplication, recorder::TemporalRecorder};
 use andromeda_temporal::append_intent::TemporalAppendIntent;
 use sqlx::{Postgres, Transaction};
 use std::collections::HashSet;
@@ -46,12 +51,43 @@ pub(crate) async fn apply(
     intents: Vec<TemporalAppendIntent>,
     established: Vec<WrittenEvolution>,
 ) -> Result<ConsequenceWrite, AttemptFailure> {
+    let Confirmation { confirmed, withdrawn } = evolution_establishment::confirmation(&intents, established);
+    evolution_establishment::withdraw(tx, &ContextTarget::Live, &withdrawn).await?;
+    let standing: Vec<_> = confirmed
+        .iter()
+        .cloned() // clone: a queued intent of one of the Entities puts back the evolution written for it, which the withdrawal reads.
+        .map(evolution_establishment::established)
+        .collect();
+    let application = recorder
+        .record_intents_unless_queued_in_tx(tx, record, &intents, &standing)
+        .await
+        .map_err(|error| commit_refusal::history(error))?;
+    match application {
+        GuardedApplication::Recorded => Ok(ConsequenceWrite::Nothing),
+        GuardedApplication::Queued | GuardedApplication::Unguardable => split_by_queue(tx, recorder, record, intents, confirmed).await,
+    }
+}
+
+/// Read which Entities of `intents` have queued history, record the intents
+/// of the others inline, with the evolutions of `confirmed` their history
+/// establishes, and queue the rest behind the earlier intents, putting back
+/// the evolution written for each of their Entities.
+async fn split_by_queue(
+    tx: &mut Transaction<'_, Postgres>,
+    recorder: &TemporalRecorder,
+    record: &WriteRecord,
+    intents: Vec<TemporalAppendIntent>,
+    confirmed: Vec<WrittenEvolution>,
+) -> Result<ConsequenceWrite, AttemptFailure> {
     let entity_ids: Vec<&Identifier> = intents.iter().map(|intent| &intent.entity_id).collect();
     let queued = PostgresTemporalIntentStore::queued_entities_in_tx(tx, &entity_ids)
         .await
-        .map_err(|error| AttemptFailure::Failed(temporal(error)))?;
+        .map_err(|error| AttemptFailure::Failed(commit_refusal::temporal(error)))?;
     let EntitySplit { inline, behind } = split_behind(intents, &queued);
-    let established = evolution_establishment::confirm(tx, &ContextTarget::Live, &inline, established).await?;
+    let (behind_evolutions, inline_evolutions): (Vec<WrittenEvolution>, Vec<WrittenEvolution>) =
+        confirmed.into_iter().partition(|evolution| queued.contains(evolution.id()));
+    evolution_establishment::withdraw(tx, &ContextTarget::Live, &behind_evolutions).await?;
+    let established: Vec<_> = inline_evolutions.into_iter().map(evolution_establishment::established).collect();
     history::apply(recorder, tx, &ContextTarget::Live, record, &inline, &established).await?;
     Ok(deferred_history::apply(tx, recorder, record, &behind).await?)
 }
