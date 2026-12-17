@@ -8,12 +8,12 @@ use crate::{
         stored_registration_error::{StoredIntervalError, StoredMillisecondsError, StoredRegistrationError},
     },
     error::ContextStoreError,
+    stored_duration::duration_of,
 };
 use andromeda_ngsi_ld_geometry::geometry::Geometry;
 use andromeda_ngsi_ld_lexicon::{
     context_source_pseudonym::ContextSourcePseudonym,
     dereferenceable_uri::DereferenceableUri,
-    duration::{Iso8601Duration, Iso8601DurationError},
     identifier::Identifier,
     non_empty_text::NonEmptyText,
     positive_milliseconds::PositiveMilliseconds,
@@ -44,7 +44,10 @@ use bigdecimal::BigDecimal;
 use chrono::{DateTime, Utc};
 use mediatype::MediaTypeBuf;
 use serde::de::DeserializeOwned;
-use sqlx::{Row, postgres::PgRow};
+use sqlx::{
+    Row,
+    postgres::{PgRow, types::PgInterval},
+};
 
 /// Read a nullable `jsonb` column into the typed value it was written from,
 /// from the column's text, with `unreadable` naming the column when its text
@@ -199,10 +202,10 @@ fn row_to_access(row: &PgRow) -> Result<ContextSourceAccess, ContextStoreError> 
                 .collect::<Result<Vec<_>, _>>()
         })
         .transpose()?;
-    let refresh_rate = duration_of(row.try_get("refresh_rate")?, StoredRegistrationError::RefreshRate)?;
+    let refresh_rate = duration_of(row.try_get("refresh_rate_interval")?).map_err(StoredRegistrationError::RefreshRate)?;
     let management = management_of(StoredManagement {
         declared: row.try_get("is_management_declared")?,
-        cache_duration: row.try_get("management_cache_duration")?,
+        cache_duration: row.try_get("management_cache_duration_interval")?,
         cooldown: row.try_get("management_cooldown_milliseconds")?,
         local_only: row.try_get("management_local_only")?,
         timeout: row.try_get("management_timeout_milliseconds")?,
@@ -233,22 +236,13 @@ fn interval_of(start_at: Option<DateTime<Utc>>, end_at: Option<DateTime<Utc>>) -
     }
 }
 
-/// The ISO 8601 duration a nullable text column holds, with `unreadable`
-/// naming the column when its text does not parse.
-fn duration_of(
-    stored: Option<String>,
-    unreadable: fn(Iso8601DurationError) -> StoredRegistrationError,
-) -> Result<Option<Iso8601Duration>, StoredRegistrationError> {
-    stored.map(|text| text.parse::<Iso8601Duration>()).transpose().map_err(unreadable)
-}
-
 /// The `management` columns of one registration row.
 #[derive(Debug)]
 struct StoredManagement {
     /// `is_management_declared`.
     declared: bool,
-    /// `management_cache_duration`.
-    cache_duration: Option<String>,
+    /// `management_cache_duration_interval`.
+    cache_duration: Option<PgInterval>,
     /// `management_cooldown_milliseconds`.
     cooldown: Option<BigDecimal>,
     /// `management_local_only`.
@@ -268,7 +262,7 @@ fn management_of(stored: StoredManagement) -> Result<Option<RegistrationManageme
             Ok(None)
         };
     }
-    let cache_duration = duration_of(stored.cache_duration, StoredRegistrationError::ManagementCacheDuration)?;
+    let cache_duration = duration_of(stored.cache_duration).map_err(StoredRegistrationError::ManagementCacheDuration)?;
     let cooldown = milliseconds_of(stored.cooldown).map_err(StoredRegistrationError::ManagementCooldown)?;
     let timeout = milliseconds_of(stored.timeout).map_err(StoredRegistrationError::ManagementTimeout)?;
     Ok(Some(
@@ -385,10 +379,13 @@ fn row_to_lifecycle(row: &PgRow) -> Result<RegistrationLifecycle, ContextStoreEr
 
 #[cfg(test)]
 mod tests {
-    use crate::csource_registration::{
-        mapper::{StoredManagement, context_source_info_of, duration_of, interval_of, management_of},
-        registration_columns::{RegistrationFields, registration_columns},
-        stored_registration_error::{StoredIntervalError, StoredMillisecondsError, StoredRegistrationError},
+    use crate::{
+        csource_registration::{
+            mapper::{StoredManagement, context_source_info_of, interval_of, management_of},
+            registration_columns::{RegistrationFields, registration_columns},
+            stored_registration_error::{StoredIntervalError, StoredMillisecondsError, StoredRegistrationError},
+        },
+        stored_duration::interval_value,
     };
     use andromeda_ngsi_ld_lexicon::{duration::Iso8601Duration, time::date_time::NgsiLdDateTime};
     use andromeda_ngsi_ld_model::{
@@ -406,8 +403,8 @@ mod tests {
     use bigdecimal::BigDecimal;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
-    use sea_query::{SimpleExpr, Value};
     use sonic_rs::json;
+    use sqlx::postgres::types::PgInterval;
     use std::str::FromStr;
 
     fn instant(raw: &str) -> DateTime<Utc> {
@@ -418,10 +415,14 @@ mod tests {
         BigDecimal::from_str(text).expect("a decimal")
     }
 
-    fn management(cache_duration: Option<&str>, cooldown: Option<&str>, local_only: Option<bool>, timeout: Option<&str>) -> StoredManagement {
+    fn interval(months: i32, days: i32, microseconds: i64) -> PgInterval {
+        PgInterval { months, days, microseconds }
+    }
+
+    fn management(cache_duration: Option<PgInterval>, cooldown: Option<&str>, local_only: Option<bool>, timeout: Option<&str>) -> StoredManagement {
         StoredManagement {
             declared: true,
-            cache_duration: cache_duration.map(str::to_owned),
+            cache_duration,
             cooldown: cooldown.map(decimal),
             local_only,
             timeout: timeout.map(decimal),
@@ -455,7 +456,7 @@ mod tests {
 
     #[test]
     fn the_management_members_read_back_as_written() {
-        let read = management_of(management(Some("PT10S"), Some("500"), Some(true), Some("3000")))
+        let read = management_of(management(Some(interval(0, 0, 10_000_000)), Some("500"), Some(true), Some("3000")))
             .expect("the members read back")
             .expect("management is declared");
         let written: RegistrationManagementInfo =
@@ -481,33 +482,20 @@ mod tests {
         sonic_rs::from_value(&json!({"cacheDuration": "PT0S"})).expect("valid management")
     }
 
-    /// `fields` binds `PT0S` to the `refresh_rate` and
-    /// `management_cache_duration` columns, and each reads back as the zero
-    /// duration it was written from.
+    /// `fields` binds the zero duration to the `refresh_rate_interval` and
+    /// `management_cache_duration_interval` columns as an `interval`, and the
+    /// zero `interval` reads back as the zero duration.
     fn assert_zero_durations_round_trip(fields: &RegistrationFields<'_>) {
         let mut external = StatementArguments::default();
         let columns = registration_columns(fields, None, &mut external).expect("the columns build");
-        let bound = |wanted: fn(&Csr) -> bool| {
-            columns.iter().find(|(column, _)| wanted(column)).and_then(|(_, value)| {
-                if let SimpleExpr::Value(Value::String(text)) = value {
-                    text.clone()
-                } else {
-                    None
-                }
-            })
-        };
-        let refresh_rate = bound(|column| matches!(column, Csr::RefreshRate));
-        let cache_duration = bound(|column| matches!(column, Csr::ManagementCacheDuration));
-        assert_eq!(refresh_rate.as_deref(), Some("PT0S"));
-        assert_eq!(cache_duration.as_deref(), Some("PT0S"));
-        let read_cache_duration = management_of(management(cache_duration.as_deref(), None, None, None))
+        let bound = |wanted: fn(&Csr) -> bool| columns.iter().find(|(column, _)| wanted(column)).map(|(_, value)| value.clone());
+        let zero_interval = interval_value(Some(&zero()));
+        assert_eq!(bound(|column| matches!(column, Csr::RefreshRateInterval)), Some(zero_interval.clone()));
+        assert_eq!(bound(|column| matches!(column, Csr::ManagementCacheDurationInterval)), Some(zero_interval));
+        let read_cache_duration = management_of(management(Some(interval(0, 0, 0)), None, None, None))
             .expect("the management reads back")
             .and_then(|management| management.cache_duration);
         assert_eq!(read_cache_duration, Some(zero()));
-        assert_eq!(
-            duration_of(refresh_rate, StoredRegistrationError::RefreshRate).expect("the refreshRate reads back"),
-            Some(zero())
-        );
     }
 
     /// Tables 5.2.9-1 and 5.2.34-1 bound neither duration below, so a zero one
@@ -546,21 +534,14 @@ mod tests {
         assert_zero_durations_round_trip(&RegistrationFields::from(&resolved));
     }
 
-    /// A bare `P` has no component, so it is no ISO 8601 duration.
     #[test]
-    fn a_stored_bare_designator_is_refused() {
-        assert!(matches!(
-            duration_of(Some("P".to_owned()), StoredRegistrationError::RefreshRate),
-            Err(StoredRegistrationError::RefreshRate(_))
-        ));
-    }
-
-    #[test]
-    fn a_stored_duration_that_does_not_parse_is_refused() {
-        assert!(matches!(
-            management_of(management(Some("ten seconds"), None, None, None)),
-            Err(StoredRegistrationError::ManagementCacheDuration(_))
-        ));
+    fn a_stored_cache_duration_no_duration_holds_is_refused() {
+        for stored in [interval(-1, 0, 0), interval(i32::MAX, i32::MAX, i64::MAX)] {
+            assert!(matches!(
+                management_of(management(Some(stored), None, None, None)),
+                Err(StoredRegistrationError::ManagementCacheDuration(_))
+            ));
+        }
     }
 
     /// Table 5.2.34-1 gives both members the data type Number, so a count

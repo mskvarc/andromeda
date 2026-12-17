@@ -9,7 +9,7 @@ use crate::csource_registration::stored_information_error::StoredInformationErro
 use andromeda_ngsi_ld_lexicon::{
     context_source_pseudonym::ContextSourcePseudonymError,
     dereferenceable_uri::NotDereferenceable,
-    duration::Iso8601DurationError,
+    duration::error::Iso8601DurationError,
     identifier::IdentifierParseError,
     non_empty_text::NonEmptyTextError,
     positive_milliseconds::PositiveMillisecondsError,
@@ -90,15 +90,17 @@ pub enum StoredRegistrationError {
     /// One `operations` element holds a code the operation registry never assigned.
     #[error("a stored registration operation is not a known code: {0}")]
     Operation(#[source] UnknownCompactCode),
-    /// The `refresh_rate` column is not an ISO 8601 duration.
-    #[error("a stored registration refreshRate does not parse: {0}")]
+    /// The `refresh_rate_interval` column holds an interval no ISO 8601
+    /// duration is held as.
+    #[error("a stored registration refreshRate is no duration: {0}")]
     RefreshRate(#[source] Iso8601DurationError),
     /// A `management_*` column holds a member of a registration that declares
     /// no `management`.
     #[error("a stored registration holds management members without declaring management")]
     UndeclaredManagement,
-    /// The `management_cache_duration` column is not an ISO 8601 duration.
-    #[error("a stored registration management cacheDuration does not parse: {0}")]
+    /// The `management_cache_duration_interval` column holds an interval no
+    /// ISO 8601 duration is held as.
+    #[error("a stored registration management cacheDuration is no duration: {0}")]
     ManagementCacheDuration(#[source] Iso8601DurationError),
     /// The `management_cooldown_milliseconds` column is not a positive number
     /// of milliseconds.

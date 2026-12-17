@@ -7,7 +7,7 @@
 //! column and carries the parser's own rejection.
 
 use andromeda_context_space::snapshot_key::SnapshotKeyError;
-use andromeda_ngsi_ld_lexicon::{duration::Iso8601DurationError, identifier::IdentifierParseError};
+use andromeda_ngsi_ld_lexicon::{duration::error::Iso8601DurationError, identifier::IdentifierParseError};
 use andromeda_ngsi_ld_model::snapshot::SnapshotPriorityParseError;
 use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_postgresql_stored_values::registry::UnknownCompactCode;
@@ -26,8 +26,9 @@ pub enum StoredSnapshotError {
     /// The `status` column holds a code the status registry never assigned.
     #[error("a stored snapshot status is not a known code: {0}")]
     Status(#[source] UnknownCompactCode),
-    /// The `snapshot_lifetime` column is not an ISO 8601 duration.
-    #[error("a stored snapshotLifetime does not parse: {0}")]
+    /// The `snapshot_lifetime_interval` column holds an interval no ISO 8601
+    /// duration is held as.
+    #[error("a stored snapshotLifetime is no duration: {0}")]
     Lifetime(#[source] Iso8601DurationError),
     /// The `snapshot_priority` column is outside the range a priority allows.
     #[error("a stored snapshotPriority is not a valid priority: {0}")]

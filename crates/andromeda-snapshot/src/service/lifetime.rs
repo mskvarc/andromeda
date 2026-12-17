@@ -7,7 +7,7 @@
 //! maximum, and the maximum itself ends at [`NgsiLdDateTime::LATEST`] at the
 //! latest, so no lifetime is refused for its length.
 
-use crate::{error::SnapshotError, snapshot_invariant::SnapshotInvariant, snapshot_validation_reason::SnapshotValidationReason};
+use crate::{error::SnapshotError, snapshot_validation_reason::SnapshotValidationReason};
 use andromeda_ngsi_ld_lexicon::{duration::Iso8601Duration, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_model::lifetime_expiry::{LifetimeEnd, expiry};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -25,10 +25,7 @@ pub(crate) fn effective_snapshot_lifetime(
     match expiry(starts_at, lifetime) {
         LifetimeEnd::At(expires_at) if expires_at <= starts_at => Err(SnapshotValidationReason::LifetimeNotPositive.into()),
         LifetimeEnd::At(expires_at) if expires_at <= maximum_expires_at => Ok((*lifetime, expires_at)),
-        LifetimeEnd::At(_) | LifetimeEnd::PastLatest => {
-            let capped = (maximum_expires_at - starts_at).to_std().map_err(SnapshotInvariant::MaximumLifetime)?;
-            Ok((Iso8601Duration::from_std(capped), maximum_expires_at))
-        }
+        LifetimeEnd::At(_) | LifetimeEnd::PastLatest => Ok((Iso8601Duration::between(starts_at, maximum_expires_at), maximum_expires_at)),
     }
 }
 
@@ -61,17 +58,17 @@ mod tests {
 
     #[test]
     fn a_lifetime_within_the_maximum_is_kept() {
-        let kept = effective_snapshot_lifetime(start(), &lifetime("PT1H"), THIRTY_DAYS).expect("a positive lifetime");
-        pretty_assertions::assert_eq!(kept, (lifetime("PT1H"), start() + TimeDelta::hours(1)));
+        let kept = effective_snapshot_lifetime(start(), &lifetime("PT2H"), THIRTY_DAYS).expect("a positive lifetime");
+        pretty_assertions::assert_eq!(kept, (lifetime("PT2H"), start() + TimeDelta::hours(2)));
     }
 
     /// Clause 5.16.1.4 refuses only what table 5.2.41-1 restricts, and the
     /// table restricts `snapshotLifetime` to an ISO 8601 duration alone.
     #[test]
     fn a_lifetime_past_the_maximum_is_given_the_maximum_however_long() {
-        for requested in ["P31D", "P10000Y", "P300000Y", "P1000000000Y"] {
+        for requested in ["P31D", "P60D", "P10000Y", "P300000Y", "P178956970Y"] {
             let capped = effective_snapshot_lifetime(start(), &lifetime(requested), THIRTY_DAYS).expect("a positive lifetime");
-            pretty_assertions::assert_eq!(capped, (Iso8601Duration::from_std(THIRTY_DAYS), start() + TimeDelta::days(30)), "{requested}");
+            pretty_assertions::assert_eq!(capped, (lifetime("P30D"), start() + TimeDelta::days(30)), "{requested}");
         }
     }
 
@@ -81,7 +78,7 @@ mod tests {
         let to_latest = (latest - start()).to_std().expect("the latest instant is after the start");
         for maximum in [to_latest + Duration::from_secs(1), Duration::from_hours(400_000 * 365 * 24), Duration::MAX] {
             let capped = effective_snapshot_lifetime(start(), &lifetime("P300000Y"), maximum).expect("a positive lifetime");
-            pretty_assertions::assert_eq!(capped, (Iso8601Duration::from_std(to_latest), latest));
+            pretty_assertions::assert_eq!(capped, (Iso8601Duration::between(start(), latest), latest));
         }
     }
 

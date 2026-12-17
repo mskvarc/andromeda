@@ -1465,7 +1465,6 @@ dependencies = [
  "heapless 0.9.4",
  "indexmap 2.15.0",
  "iri-rs",
- "iso8601-duration",
  "pretty_assertions",
  "proptest",
  "rdfx",
@@ -1475,6 +1474,7 @@ dependencies = [
  "sonic-rs",
  "static-regular-grammar",
  "strum",
+ "tempora",
  "thiserror 2.0.21",
  "url",
  "urn-rs",
@@ -6295,15 +6295,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
-name = "iso8601-duration"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a26adff60a5d3ca10dc271ad37a34ff376595d2a1e5f21d02564929ca888c511"
-dependencies = [
- "nom",
-]
-
-[[package]]
 name = "itertools"
 version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9699,6 +9690,16 @@ dependencies = [
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tempora"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4b329435c3f08287c109b35a2be639bb5502c82c5d38d5edea1d5e9ffd4c0c7"
+dependencies = [
+ "itoa",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

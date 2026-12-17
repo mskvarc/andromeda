@@ -2,7 +2,7 @@
 source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 ---
 "PT1H"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 0.0, day: 0.0, hour: 1.0, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 0, days: 0, microseconds: 3600000000 }))
 "P)1H"
   refused InvalidDuration(Malformed { position: 1 })
   variant InvalidDuration/Malformed
@@ -12,23 +12,23 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
 "P1H"
-  refused InvalidDuration(Malformed { position: 1 })
+  refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
 "PT1HZ"
   refused InvalidDuration(Malformed { position: 4 })
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 4"
 "P1D"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 0.0, day: 1.0, hour: 0.0, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 0, days: 1, microseconds: 0 }))
 "P1|"
   refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
 "P1\t"
-  refused InvalidDuration(Malformed { position: 1 })
+  refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
 "P{D"
   refused InvalidDuration(Malformed { position: 1 })
   variant InvalidDuration/Malformed
@@ -38,7 +38,7 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 3"
 "P1M"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 1.0, day: 0.0, hour: 0.0, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 1, days: 0, microseconds: 0 }))
 "1M"
   refused InvalidDuration(Malformed { position: 0 })
   variant InvalidDuration/Malformed
@@ -48,9 +48,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 3"
 "P01M"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 1.0, day: 0.0, hour: 0.0, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 1, days: 0, microseconds: 0 }))
 "P1Y"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 1.0, month: 0.0, day: 0.0, hour: 0.0, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 12, days: 0, microseconds: 0 }))
 "*P1Y"
   refused InvalidDuration(Malformed { position: 0 })
   variant InvalidDuration/Malformed
@@ -68,7 +68,7 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
 "P1W"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 0.0, day: 7.0, hour: 0.0, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 0, days: 7, microseconds: 0 }))
 "P%1W"
   refused InvalidDuration(Malformed { position: 1 })
   variant InvalidDuration/Malformed
@@ -96,9 +96,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "P0S"
-  refused InvalidDuration(Malformed { position: 1 })
+  refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
 "P0D"
   accepted None
 "P0D+"
@@ -110,9 +110,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "P0"
-  refused InvalidDuration(Malformed { position: 1 })
+  refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
 "P0-D"
   refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
@@ -152,7 +152,7 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "PT1.5H"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 0.0, day: 0.0, hour: 1.5, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 0, days: 0, microseconds: 5400000000 }))
 "PT 1.5H"
   refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
@@ -166,9 +166,11 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "PT.5H"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 0.0, day: 0.0, hour: 0.5, minute: 0.0, second: 0.0 })))
+  refused InvalidDuration(Malformed { position: 2 })
+  variant InvalidDuration/Malformed
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
 "P1DT12H"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 0.0, day: 1.0, hour: 12.0, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 0, days: 1, microseconds: 43200000000 }))
 "-1DT12H"
   refused InvalidDuration(Malformed { position: 0 })
   variant InvalidDuration/Malformed
@@ -194,13 +196,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "1H#"
-  refused InvalidDuration(Malformed { position: 2 })
+  refused InvalidDuration(Malformed { position: 0 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "1="
-  refused InvalidDuration(Malformed { position: 1 })
+  refused InvalidDuration(Malformed { position: 0 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 ")1H"
   refused InvalidDuration(Malformed { position: 0 })
   variant InvalidDuration/Malformed
@@ -214,9 +216,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "P9"
-  refused InvalidDuration(Malformed { position: 1 })
+  refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
 ">P"
   refused InvalidDuration(Malformed { position: 0 })
   variant InvalidDuration/Malformed
@@ -262,19 +264,19 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
 "P1H9"
-  refused InvalidDuration(Malformed { position: 1 })
+  refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
 "PT1M"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 0.0, day: 0.0, hour: 0.0, minute: 1.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 0, days: 0, microseconds: 60000000 }))
 "PTM"
   refused InvalidDuration(Malformed { position: 2 })
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
 "PT1"
-  refused InvalidDuration(Malformed { position: 2 })
+  refused InvalidDuration(Malformed { position: 3 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 2"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 3"
 "PT1;"
   refused InvalidDuration(Malformed { position: 3 })
   variant InvalidDuration/Malformed
@@ -296,11 +298,11 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "1d"
-  refused InvalidDuration(Malformed { position: 1 })
+  refused InvalidDuration(Malformed { position: 0 })
   variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
+  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "P0.5D"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 0.0, day: 0.5, hour: 0.0, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 0, days: 0, microseconds: 43200000000 }))
 "P0.5D#"
   refused InvalidDuration(Malformed { position: 5 })
   variant InvalidDuration/Malformed
@@ -310,15 +312,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 0"
 "P0,5D"
-  refused InvalidDuration(Malformed { position: 1 })
-  variant InvalidDuration/Malformed
-  detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 0, days: 0, microseconds: 43200000000 }))
 "P0.{D"
   refused InvalidDuration(Malformed { position: 3 })
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 3"
 "P1Y2M3DT4H5M6S"
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 1.0, month: 2.0, day: 3.0, hour: 4.0, minute: 5.0, second: 6.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 14, days: 3, microseconds: 14706000000 }))
 "P1Y2:3DT4H5M6S"
   refused InvalidDuration(Malformed { position: 4 })
   variant InvalidDuration/Malformed
@@ -336,7 +336,7 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidDuration/Malformed
   detail "invalid aggrPeriodDuration value: not an ISO 8601 duration at position 1"
 " P1D "
-  accepted Some(AggregationPeriod(Iso8601Duration(Duration { year: 0.0, month: 0.0, day: 1.0, hour: 0.0, minute: 0.0, second: 0.0 })))
+  accepted Some(AggregationPeriod(Iso8601Duration { months: 0, days: 1, microseconds: 0 }))
 " P<1D "
   refused InvalidDuration(Malformed { position: 1 })
   variant InvalidDuration/Malformed

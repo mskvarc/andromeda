@@ -6,7 +6,8 @@
 //! walking the row on every read. Columns are laid out in the order they are
 //! declared, an added column last. Composite types are not held to it: their
 //! field order is the order of the table columns they mirror. Neither is a
-//! column on the list below, which every row reaches by walking anyway.
+//! column on the two lists below, which every row reaches by walking anyway or
+//! reached by walking before.
 
 use crate::{
     declared_schema::{column::ColumnSource, declared_type::Storage, table::DeclaredTable},
@@ -26,6 +27,19 @@ const WALKED_COLUMNS: &[(&str, &str)] = &[
     // `chk_ca_value_presence` leaves every row NULL in `value_date_time` or in
     // `value_boolean`, both ahead of `dataset_key`.
     ("current_attributes", "is_hoisted"),
+];
+
+/// Fixed-width columns a migration adds in place of a variable-length column
+/// it drops from a table a release has shipped. Every read walked the row to
+/// the dropped column, which followed a variable-length one too, so the added
+/// column is read no slower, and placing it ahead would rewrite the table.
+const REPLACING_COLUMNS: &[(&str, &str)] = &[
+    // In place of the `refresh_rate` and `management_cache_duration` texts,
+    // both after `id`.
+    ("context_source_registrations", "refresh_rate_interval"),
+    ("context_source_registrations", "management_cache_duration_interval"),
+    // In place of the `snapshot_lifetime` text, after `clone_source_id`.
+    ("snapshots", "snapshot_lifetime_interval"),
 ];
 
 /// A fixed-width column placed after a variable-length one.
@@ -63,7 +77,7 @@ pub fn check(context: &RuleContext<'_>) -> Vec<RuleFinding> {
                 .iter()
                 .skip(first_variable.unwrap_or_default())
                 .filter(|column| schema.storage(column.data_type()) == Some(Storage::FixedWidth))
-                .filter(|column| !WALKED_COLUMNS.contains(&(table, column.name())))
+                .filter(|column| !WALKED_COLUMNS.contains(&(table, column.name())) && !REPLACING_COLUMNS.contains(&(table, column.name())))
                 .map(|column| {
                     context.finding(
                         Rule::FixedWidthBeforeVariable,
@@ -121,6 +135,23 @@ mod tests {
         assert_eq!(
             findings(Rule::FixedWidthBeforeVariable, &[created, added])?,
             ["migrations/branch/0002_delivery_change_order.sql:4:16"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_listed_column_replacing_a_dropped_variable_one_is_accepted_after_a_variable_one() -> Result<(), FixtureError> {
+        let created = (
+            "tenant/0001_snapshots.sql",
+            "create table snapshots (\n    snapshot_key bigint not null,\n    clone_source_id text compression lz4 collate \"C\",\n    snapshot_lifetime text compression lz4 collate \"C\"\n);\n",
+        );
+        let replaced = (
+            "tenant/0002_snapshot_lifetime_interval.sql",
+            "alter table snapshots\n    add column snapshot_lifetime_interval interval,\n    add column expires_at timestamptz;\n\nalter table snapshots\n    drop column snapshot_lifetime;\n",
+        );
+        assert_eq!(
+            findings(Rule::FixedWidthBeforeVariable, &[created, replaced])?,
+            ["migrations/tenant/0002_snapshot_lifetime_interval.sql:3:16"]
         );
         Ok(())
     }

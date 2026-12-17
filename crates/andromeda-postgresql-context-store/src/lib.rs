@@ -86,6 +86,8 @@ mod statement_text;
 mod store_fault;
 /// Conditions the context store's own callers guarantee.
 pub mod store_invariant;
+/// An ISO 8601 duration as the `interval` column it is stored in.
+mod stored_duration;
 /// Repository for NGSI-LD entity subscriptions.
 pub mod subscription;
 /// Subscription forwarding mappings (clause 5.8.1.4).

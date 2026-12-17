@@ -3,6 +3,7 @@
 use crate::{
     error::ContextStoreError,
     snapshot::{status_code::status_of, stored_snapshot_error::StoredSnapshotError},
+    stored_duration::duration_of,
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{duration::Iso8601Duration, identifier::Identifier};
@@ -117,14 +118,9 @@ fn stored_id(row: &PgRow) -> Result<Identifier, ContextStoreError> {
     Ok(id.parse::<Identifier>().map_err(StoredSnapshotError::Id)?)
 }
 
-/// The lifetime a row's `snapshot_lifetime` column holds.
+/// The lifetime a row's `snapshot_lifetime_interval` column holds.
 fn stored_lifetime(row: &PgRow) -> Result<Option<Iso8601Duration>, ContextStoreError> {
-    Ok(row
-        .try_get::<Option<String>, _>(Snapshots::SnapshotLifetime.unquoted())?
-        .as_deref()
-        .map(str::parse::<Iso8601Duration>)
-        .transpose()
-        .map_err(StoredSnapshotError::Lifetime)?)
+    Ok(duration_of(row.try_get(Snapshots::SnapshotLifetimeInterval.unquoted())?).map_err(StoredSnapshotError::Lifetime)?)
 }
 
 /// The priority a row's `snapshot_priority` column holds.

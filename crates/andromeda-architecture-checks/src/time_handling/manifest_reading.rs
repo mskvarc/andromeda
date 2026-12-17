@@ -4,8 +4,17 @@
 use toml_edit::{DocumentMut, Item, TableLike};
 
 /// Date-time libraries that would bring a second reader or writer of time
-/// values beside the lexicon's.
-const OTHER_DATE_TIME_LIBRARIES: [&str; 7] = ["chrono-tz", "dateparser", "iso8601", "jiff", "parse_datetime", "speedate", "time"];
+/// values or durations beside the lexicon's.
+const OTHER_DATE_TIME_LIBRARIES: [&str; 8] = [
+    "chrono-tz",
+    "dateparser",
+    "iso8601",
+    "iso8601-duration",
+    "jiff",
+    "parse_datetime",
+    "speedate",
+    "time",
+];
 
 /// The dependency tables a manifest may declare `chrono` in.
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -69,6 +78,12 @@ mod tests {
     fn another_date_time_library_is_a_finding() {
         let findings = date_time_library_findings("[dependencies]\njiff = \"0.2.38\"\ntime = { version = \"0.3.44\" }\n", &[]);
         pretty_assertions::assert_eq!(findings.len(), 2, "{findings:?}");
+    }
+
+    #[test]
+    fn the_floating_point_duration_reader_is_a_finding() {
+        let findings = date_time_library_findings("[dependencies]\niso8601-duration = \"0.2.0\"\n", &[]);
+        pretty_assertions::assert_eq!(findings, vec!["[dependencies] depends on the date-time library `iso8601-duration`".to_owned()]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The refusals a structured query-string parameter reports while it is read.
 
-use andromeda_ngsi_ld_lexicon::duration::Iso8601DurationError;
+use andromeda_ngsi_ld_lexicon::duration::error::Iso8601DurationError;
 use std::num::ParseIntError;
 use thiserror::Error;
 
@@ -36,7 +36,7 @@ pub enum QueryParameterError {
 #[cfg(test)]
 mod tests {
     use crate::query::parameter_error::QueryParameterError;
-    use andromeda_ngsi_ld_lexicon::duration::Iso8601DurationError;
+    use andromeda_ngsi_ld_lexicon::duration::error::Iso8601DurationError;
 
     #[test]
     fn an_out_of_range_join_level_names_the_integer_it_carried() {

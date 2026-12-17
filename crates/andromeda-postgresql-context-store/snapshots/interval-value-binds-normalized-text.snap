@@ -1,0 +1,8 @@
+---
+source: crates/andromeda-postgresql-context-store/src/stored_duration.rs
+---
+SELECT
+  $1:: interval,
+  $2:: interval
+1: String 'PT30M'
+2: String NULL

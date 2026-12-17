@@ -74,9 +74,9 @@ pub fn registration_select() -> SelectStatement {
         // The Scopes as written: the `scope_paths` label paths beside them are only
         // matched, since they forget the optional leading `/` of clause 4.18.
         .column((Csr::Table, Csr::VerbatimScopePaths))
-        .column((Csr::Table, Csr::RefreshRate))
+        .column((Csr::Table, Csr::RefreshRateInterval))
         .column((Csr::Table, Csr::IsManagementDeclared))
-        .column((Csr::Table, Csr::ManagementCacheDuration))
+        .column((Csr::Table, Csr::ManagementCacheDurationInterval))
         .column((Csr::Table, Csr::ManagementCooldownMilliseconds))
         .column((Csr::Table, Csr::ManagementLocalOnly))
         .column((Csr::Table, Csr::ManagementTimeoutMilliseconds))

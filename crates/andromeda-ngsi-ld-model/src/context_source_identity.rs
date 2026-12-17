@@ -50,7 +50,6 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, duration::Iso8601Duration};
     use chrono::{TimeZone, Utc};
     use sonic_rs::{JsonValueTrait, json};
-    use std::time::Duration;
 
     fn identity(extras: Option<sonic_rs::Value>) -> ContextSourceIdentity {
         let extras = extras.map(|extras| JsonLiteral::admit(&extras.to_string()).expect("a JSON literal"));
@@ -58,7 +57,7 @@ mod tests {
             id: "urn:ngsi-ld:ContextSourceIdentity:andromeda".parse().expect("valid context source id"),
             type_: ContextSourceIdentityType,
             context_source_alias: ContextSourceAlias::new("andromeda").expect("valid context source alias"),
-            context_source_uptime: Iso8601Duration::from_std(Duration::from_secs(90_061)),
+            context_source_uptime: Iso8601Duration::from_seconds(90_061),
             context_source_time_at: Utc.with_ymd_and_hms(2026, 8, 21, 12, 0, 0).single().expect("valid instant"),
             context_source_extras: extras,
         }
