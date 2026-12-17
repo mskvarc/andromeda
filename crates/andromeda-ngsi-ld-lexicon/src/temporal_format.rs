@@ -1,9 +1,9 @@
 //! The representation a temporal query response takes (ETSI GS CIM 009 clause 6.3.12).
 
-use strum::{Display, EnumString};
+use strum::Display;
 
 /// Response format for temporal queries (clause 6.3.12).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, EnumString)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display)]
 #[strum(serialize_all = "camelCase")]
 pub enum TemporalFormat {
     /// Default normalized temporal representation.
@@ -46,19 +46,30 @@ impl TemporalFormat {
 #[cfg(test)]
 mod tests {
     use crate::temporal_format::TemporalFormat;
-    use std::str::FromStr;
+
+    /// Clause 6.3.12 spells the first three; `groupedValues` is the token of
+    /// the temporal aggregation grouping extension.
+    #[test]
+    fn every_temporal_format_is_spelled_in_camel_case() {
+        for (variant, literal) in [
+            (TemporalFormat::Normalized, "normalized"),
+            (TemporalFormat::TemporalValues, "temporalValues"),
+            (TemporalFormat::AggregatedValues, "aggregatedValues"),
+            (TemporalFormat::GroupedValues, "groupedValues"),
+        ] {
+            pretty_assertions::assert_eq!(variant.to_string(), literal);
+        }
+    }
 
     #[test]
-    fn temporal_format_display_and_parse_round_trip() {
-        for variant in [
-            TemporalFormat::Normalized,
-            TemporalFormat::TemporalValues,
-            TemporalFormat::AggregatedValues,
-            TemporalFormat::GroupedValues,
+    fn only_the_aggregated_and_grouped_formats_aggregate_and_only_the_grouped_one_groups() {
+        for (variant, aggregated, grouped) in [
+            (TemporalFormat::Normalized, false, false),
+            (TemporalFormat::TemporalValues, false, false),
+            (TemporalFormat::AggregatedValues, true, false),
+            (TemporalFormat::GroupedValues, true, true),
         ] {
-            let rendered = variant.to_string();
-            let parsed = TemporalFormat::from_str(&rendered).expect("parse temporal format");
-            pretty_assertions::assert_eq!(parsed, variant, "round-trip failed for {variant}");
+            pretty_assertions::assert_eq!((variant.is_aggregated(), variant.is_grouped()), (aggregated, grouped), "{variant}");
         }
     }
 }

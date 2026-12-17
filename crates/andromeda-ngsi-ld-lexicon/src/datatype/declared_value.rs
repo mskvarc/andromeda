@@ -13,12 +13,13 @@
 //!
 //! A declared value keeps what makes it a typed literal, so it is served as a
 //! JSON string with its datatype, never as a JSON number or boolean (a JSON-LD
-//! native number is another literal). It is spelled in the canonical lexical
-//! form of its datatype (XML Schema Definition Language 1.1 Part 2): a
-//! decimal or an integer in plain decimal notation with no exponent, no
-//! leading `+`, no leading zeros and no trailing fractional zeros; a float or
-//! a double in the broker's number spelling, or `INF`, `-INF` or `NaN`; a
-//! Boolean as `true` or `false`.
+//! native number is another literal). A decimal or an integer is spelled in
+//! its canonical form (XML Schema Definition Language 1.1 Part 2 section
+//! 3.3.3, `decimalCanonicalMap`): plain decimal notation with no exponent, no
+//! leading `+`, no leading zeros and no trailing fractional zeros. A float or
+//! a double is spelled in the broker's number spelling, or `INF`, `-INF` or
+//! `NaN`, which is not the XSD canonical form of either. A Boolean is spelled
+//! `true` or `false`.
 
 use crate::{
     datatype::{
@@ -242,6 +243,8 @@ mod tests {
         JsonNumber,
         declared_number::{DeclaredNumber, NonFinite},
     };
+    use iri_rs::Iri;
+    use std::collections::BTreeSet;
 
     fn reference(iri: &str) -> NgsiLdReference {
         iri.parse().expect("a datatype IRI")
@@ -357,25 +360,29 @@ mod tests {
     }
 
     #[test]
-    fn a_double_holds_the_values_beyond_the_decimals() {
-        let value = declared(None, Some(&xsd("double")), "-INF").expect("declared").expect("a number");
-        assert!(
-            matches!(
-                value,
-                DeclaredValue::Number {
-                    number: DeclaredNumber::NonFinite(NonFinite::NegativeInfinity),
-                    ..
-                }
-            ),
-            "{value:?}"
+    fn a_value_type_double_reads_negative_infinity_as_a_non_finite_number() {
+        pretty_assertions::assert_eq!(
+            declared(None, Some(&xsd("double")), "-INF").expect("declared").expect("a number"),
+            DeclaredValue::Number {
+                number: DeclaredNumber::NonFinite(NonFinite::NegativeInfinity),
+                spelling: NumberSpelling::Floating,
+            }
         );
     }
 
     #[test]
-    fn a_literal_its_datatype_reads_no_value_from_is_refused() {
-        for (local, text) in [("integer", "1.5"), ("decimal", "INF"), ("boolean", "yes"), ("double", "abc")] {
-            let refusal = declared(Some(&xsd(local)), None, text).expect("declared");
-            assert!(matches!(refusal, Err(DatatypeError::NotAValue(_))), "{local} {text}: {refusal:?}");
+    fn a_string_outside_the_lexical_space_of_its_datatype_is_refused() {
+        for (datatype, text) in [
+            (xsd_rs::XSD_INTEGER, "1.5"),
+            (xsd_rs::XSD_DECIMAL, "INF"),
+            (xsd_rs::XSD_BOOLEAN, "yes"),
+            (xsd_rs::XSD_DOUBLE, "abc"),
+        ] {
+            let refusal = declared(Some(&reference(datatype.as_str())), None, text).expect("declared");
+            assert!(
+                matches!(refusal, Err(DatatypeError::NotAValue(iri)) if iri == datatype),
+                "{datatype} {text}: {refusal:?}"
+            );
         }
     }
 
@@ -416,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn a_time_datatype_on_a_number_is_not_a_string() {
+    fn a_json_number_or_boolean_declared_a_date_time_is_refused_as_not_a_string() {
         let date_time = reference(TimeValueForm::DateTime.iri().as_str());
         let number = JsonNumber::from(123);
         for literal in [PrimitiveLiteral::Number(&number), PrimitiveLiteral::Boolean(true)] {
@@ -449,11 +456,34 @@ mod tests {
     /// XML Schema Definition Language 1.1 Part 2, section 3.4: the datatypes
     /// derived from `xsd:decimal` are the thirteen integer datatypes.
     #[test]
-    fn every_numeric_datatype_iri_declares_a_number_spelling() {
-        for iri in NUMERIC_DATATYPES {
-            assert!(spelling(Some(&reference(iri.as_str())), None).is_some(), "{iri}");
+    fn every_numeric_datatype_names_its_spelling() {
+        let numeric = [
+            ("decimal", NumberSpelling::Decimal),
+            ("integer", NumberSpelling::Decimal),
+            ("long", NumberSpelling::Decimal),
+            ("int", NumberSpelling::Decimal),
+            ("short", NumberSpelling::Decimal),
+            ("byte", NumberSpelling::Decimal),
+            ("nonNegativeInteger", NumberSpelling::Decimal),
+            ("positiveInteger", NumberSpelling::Decimal),
+            ("nonPositiveInteger", NumberSpelling::Decimal),
+            ("negativeInteger", NumberSpelling::Decimal),
+            ("unsignedLong", NumberSpelling::Decimal),
+            ("unsignedInt", NumberSpelling::Decimal),
+            ("unsignedShort", NumberSpelling::Decimal),
+            ("unsignedByte", NumberSpelling::Decimal),
+            ("float", NumberSpelling::Floating),
+            ("double", NumberSpelling::Floating),
+        ];
+        for (local, expected) in numeric {
+            pretty_assertions::assert_eq!(spelling(Some(&xsd(local)), None), Some(expected), "{local}");
         }
-        assert!(spelling(Some(&reference(BOOLEAN_DATATYPE.as_str())), None).is_none());
+        for other in [BOOLEAN_DATATYPE.as_str(), "https://uri.etsi.org/ngsi-ld/default-context/Integer"] {
+            pretty_assertions::assert_eq!(spelling(Some(&reference(other)), None), None, "{other}");
+        }
+        let listed: BTreeSet<&str> = NUMERIC_DATATYPES.iter().map(Iri::as_str).collect();
+        let named: BTreeSet<String> = numeric.iter().map(|(local, _)| format!("http://www.w3.org/2001/XMLSchema#{local}")).collect();
+        pretty_assertions::assert_eq!(listed, named.iter().map(String::as_str).collect::<BTreeSet<_>>());
     }
 
     #[test]

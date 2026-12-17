@@ -145,6 +145,7 @@ mod tests {
         level::LEVEL_CHARACTER_LIMIT,
         path::{PATH_ENCODED_BYTE_LIMIT, ScopePath, ScopePathError, split_levels},
     };
+    use sonic_rs::error::Category;
 
     #[test]
     fn the_hierarchical_spellings_of_clause_4_18_are_scope_paths() {
@@ -249,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scope_path_round_trips_through_its_wire_form() {
+    fn a_scope_path_is_a_json_string_of_its_spelling() {
         let path = "/Madrid/Gardens".parse::<ScopePath>().expect("a valid scope path");
         let encoded = sonic_rs::to_string(&path).expect("a scope path serialises");
         pretty_assertions::assert_eq!(encoded, "\"/Madrid/Gardens\"");
@@ -258,8 +259,10 @@ mod tests {
 
     #[test]
     fn the_wire_form_refuses_a_value_that_is_not_a_scope_path() {
-        assert!(sonic_rs::from_str::<ScopePath>("\"urn:ngsi-ld:null\"").is_err());
-        assert!(sonic_rs::from_str::<ScopePath>("\"//invalid\"").is_err());
+        for refused in ["\"urn:ngsi-ld:null\"", "\"//invalid\"", "12"] {
+            let error = sonic_rs::from_str::<ScopePath>(refused).expect_err("no scope path");
+            pretty_assertions::assert_eq!(error.classify(), Category::TypeUnmatched, "{refused}");
+        }
     }
 
     /// Clause 4.18 `[%x2F] ScopeLevel *(%x2F ScopeLevel)`: one optional leading

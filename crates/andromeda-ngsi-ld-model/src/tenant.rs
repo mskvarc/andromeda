@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn the_longest_tenant_name_has_an_identifier_at_the_identifier_limit() {
+    fn the_identifier_of_the_longest_tenant_name_reads_back_as_that_name() {
         let longest = name(&format!("t{}", "a".repeat(TENANT_NAME_BYTE_LIMIT - 1)));
         let id = tenant_id(&longest).expect("the identifier of the longest tenant name");
         pretty_assertions::assert_eq!(id.as_str().len(), IDENTIFIER_BYTE_LIMIT);

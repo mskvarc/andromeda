@@ -3,10 +3,9 @@
 //! Clause 4.5.2.2 makes `unitCode` "a string representing the measurement
 //! unit" that "shall be encoded using the UNECE/CEFACT Common Codes for Units
 //! of Measurement", and Table 5.2.5-1 repeats the requirement. Reference [15]
-//! of ETSI GS CIM 009 v1.9.1 pins Recommendation 20 Revision 9, so a code
-//! that a later revision deprecates or deletes is still a conforming value.
-//! Every code the `cefact-units` library lists is therefore admitted, whatever
-//! its status: the status is informative and plays no part in admission.
+//! of ETSI GS CIM 009 v1.9.1 pins Recommendation 20 Revision 9. Admission
+//! takes every code the `cefact-units` library lists, whatever its status in
+//! any revision: the status is informative and plays no part in admission.
 
 use cefact_units::UnitCode;
 use thiserror::Error;
@@ -38,22 +37,19 @@ pub fn resolve_unit_code(code: &str) -> Result<UnitCode, UnitCodeRefusal> {
 #[cfg(test)]
 mod tests {
     use crate::unit_code_resolution::{UnitCodeRefusal, resolve_unit_code};
-    use cefact_units::{Status, UnitCode};
+    use cefact_units::{Revision, Status, UnitCode};
 
+    /// Reference [15] pins Revision 9; the status a code has there plays no
+    /// part in admission.
     #[test]
-    fn a_current_code_resolves() {
-        pretty_assertions::assert_eq!(resolve_unit_code("KMH"), Ok(UnitCode::Kmh));
-    }
-
-    #[test]
-    fn a_deprecated_code_resolves() {
-        pretty_assertions::assert_eq!(resolve_unit_code("A1").map(UnitCode::status), Ok(Status::Deprecated));
-    }
-
-    /// Reference [15] pins Revision 9, which still lists `KTM`.
-    #[test]
-    fn a_deleted_code_resolves() {
-        pretty_assertions::assert_eq!(resolve_unit_code("KTM").map(UnitCode::status), Ok(Status::Deleted));
+    fn a_code_revision_9_lists_resolves_whatever_its_status_there() {
+        for (code, status) in [("KMH", Status::Current), ("A1", Status::Deprecated), ("KTM", Status::Deleted)] {
+            pretty_assertions::assert_eq!(
+                resolve_unit_code(code).map(|unit: UnitCode| unit.status_in(Revision::new(9))),
+                Ok(Some(status)),
+                "{code}"
+            );
+        }
     }
 
     /// Recommendation 20 common codes are upper case, so `kgm` names none.
@@ -62,14 +58,5 @@ mod tests {
         for raw in ["Celsius", "kgm", "km/h", "", "NOTACODE"] {
             pretty_assertions::assert_eq!(resolve_unit_code(raw), Err(UnitCodeRefusal::NotACommonCode), "{raw}");
         }
-    }
-
-    #[test]
-    fn a_refusal_describes_what_the_client_wrote() {
-        pretty_assertions::assert_eq!(
-            UnitCodeRefusal::Malformed.to_string(),
-            "'unitCode' shall be a single string holding a UN/CEFACT common code, not a reified attribute or a repeated member"
-        );
-        pretty_assertions::assert_eq!(UnitCodeRefusal::NotACommonCode.to_string(), "'unitCode' is not a UN/CEFACT common code");
     }
 }

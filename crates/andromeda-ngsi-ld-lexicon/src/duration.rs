@@ -185,6 +185,7 @@ impl fmt::Display for Iso8601Duration {
 #[cfg(test)]
 mod tests {
     use crate::duration::{Iso8601Duration, Iso8601DurationError};
+    use sonic_rs::error::Category;
     use std::time::Duration;
 
     fn parsed(text: &str) -> Iso8601Duration {
@@ -208,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn a_non_zero_duration_round_trips_unchanged() {
+    fn a_non_zero_duration_is_written_back_as_read() {
         for text in ["PT1H30M", "P1Y2M10DT2H30M", "P0.5M", "PT0.25S"] {
             pretty_assertions::assert_eq!(parsed(text).to_string(), text);
         }
@@ -218,7 +219,25 @@ mod tests {
     fn a_bare_designator_and_an_empty_text_are_refused() {
         pretty_assertions::assert_eq!("P".parse::<Iso8601Duration>(), Err(Iso8601DurationError::Malformed { position: 1 }));
         pretty_assertions::assert_eq!("".parse::<Iso8601Duration>(), Err(Iso8601DurationError::Malformed { position: 0 }));
-        assert!("PT".parse::<Iso8601Duration>().is_err());
+        pretty_assertions::assert_eq!("PT".parse::<Iso8601Duration>(), Err(Iso8601DurationError::Malformed { position: 2 }));
+    }
+
+    #[test]
+    fn the_components_of_a_duration_are_read_back() {
+        let duration = parsed("P2Y3M4DT5H6M7.5S");
+        // Each component is exactly representable, so equal bits are equal values.
+        pretty_assertions::assert_eq!(
+            [
+                duration.years(),
+                duration.months(),
+                duration.days(),
+                duration.hours(),
+                duration.minutes(),
+                duration.seconds()
+            ]
+            .map(f32::to_bits),
+            [2.0_f32, 3.0, 4.0, 5.0, 6.0, 7.5].map(f32::to_bits)
+        );
     }
 
     /// ISO 8601 durations are unsigned and written in plain decimals.
@@ -261,11 +280,12 @@ mod tests {
     }
 
     #[test]
-    fn serde_writes_the_text_and_refuses_what_the_grammar_refuses() {
+    fn a_duration_is_a_json_string_read_only_when_the_grammar_admits_it() {
         let read: Iso8601Duration = sonic_rs::from_str("\"PT0S\"").expect("a zero duration deserializes");
         pretty_assertions::assert_eq!(sonic_rs::to_string(&read).expect("serializes"), "\"PT0S\"");
-        assert!(sonic_rs::from_str::<Iso8601Duration>("\"P\"").is_err());
-        assert!(sonic_rs::from_str::<Iso8601Duration>("\"\"").is_err());
-        assert!(sonic_rs::from_str::<Iso8601Duration>("\"5 minutes\"").is_err());
+        for refused in ["\"P\"", "\"\"", "\"5 minutes\""] {
+            let error = sonic_rs::from_str::<Iso8601Duration>(refused).expect_err("no duration");
+            pretty_assertions::assert_eq!(error.classify(), Category::TypeUnmatched, "{refused}");
+        }
     }
 }

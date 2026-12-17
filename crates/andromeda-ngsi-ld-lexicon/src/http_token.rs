@@ -17,19 +17,21 @@ pub const fn is_tchar(character: char) -> bool {
 mod tests {
     use crate::http_token::is_tchar;
 
-    #[test]
-    fn letters_digits_and_the_fifteen_symbols_are_token_characters() {
-        for character in "azAZ09!#$%&'*+-.^_`|~".chars() {
-            assert!(is_tchar(character), "{character:?} is a tchar");
-        }
-    }
+    /// RFC 9110 section 5.6.2:
+    ///
+    /// ```text
+    /// tchar = "!" / "#" / "$" / "%" / "&" / "'" / "*" / "+" / "-" / "." /
+    ///         "^" / "_" / "`" / "|" / "~" / DIGIT / ALPHA
+    /// ```
+    const TCHAR: &str = "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-    /// RFC 9110 section 5.6.2: a delimiter, whitespace, a control character or
-    /// anything beyond ASCII ends a token.
     #[test]
-    fn delimiters_whitespace_controls_and_non_ascii_are_not() {
-        for character in "\"(),/:;<=>?@[\\]{} \t\u{7}\u{7f}é".chars() {
-            assert!(!is_tchar(character), "{character:?} is no tchar");
+    fn a_character_is_a_token_character_exactly_when_rfc_9110_lists_it() {
+        for character in '\u{0}'..='\u{7f}' {
+            assert_eq!(is_tchar(character), TCHAR.contains(character), "U+{:04X}", u32::from(character));
+        }
+        for character in ['\u{e9}', '\u{df}', '\u{10000}'] {
+            assert!(!is_tchar(character), "U+{:04X}", u32::from(character));
         }
     }
 }

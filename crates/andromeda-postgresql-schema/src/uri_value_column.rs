@@ -82,7 +82,7 @@ mod tests {
         assert_eq!(UriValueColumn::of(&urn_of_length(6000)), UriValueColumn::Overflow);
     }
 
-    /// A two-octet character counts twice: an IRI (clause 4.6.2 NOTE 2) whose
+    /// A two-octet character counts twice: an IRI (clause 3.1 NOTE 2) whose
     /// non-ASCII characters bring it to exactly the limit is indexed, and one
     /// more ASCII octet overflows although it is far shorter in characters.
     #[test]

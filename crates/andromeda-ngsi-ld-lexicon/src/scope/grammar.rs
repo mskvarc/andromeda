@@ -13,128 +13,37 @@ use static_regular_grammar::RegularGrammar;
 /// Scope paths are hierarchical, slash-separated labels like `/Madrid/Gardens/ParqueNorte`.
 /// Each level starts with a Unicode letter, followed by Unicode letters, digits, or
 /// underscores. The special value `urn:ngsi-ld:null` represents a deleted scope.
-///
-/// This is an unsized type. Use [`ScopeBuf`] for owned values.
 #[derive(RegularGrammar, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[grammar(
-    file = "grammar/.generated/scope.abnf",
-    sized(ScopeBuf, derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash)),
-    serde
-)]
+#[grammar(file = "grammar/.generated/scope.abnf")]
 pub struct Scope(str);
 
 #[cfg(test)]
 mod tests {
-    use crate::scope::grammar::{Scope, ScopeBuf};
+    use crate::scope::grammar::{InvalidScope, Scope};
 
+    /// Clause 4.18: a Scope is `/`-separated levels, each a letter followed
+    /// by letters, digits or underscores, the leading `/` optional, or the
+    /// NGSI-LD Null.
     #[test]
-    fn valid_single_level_with_slash() {
-        assert!(Scope::new("/Madrid").is_ok());
+    fn a_path_of_letter_led_levels_or_the_null_uri_is_a_scope_as_written() {
+        for row in [
+            "/Madrid",
+            "Madrid",
+            "/Madrid/Gardens/ParqueNorte",
+            "/CompanyA/OrganizationB/UnitC",
+            "/Company_A/Org_B",
+            "/Floor1/Room42",
+            "urn:ngsi-ld:null",
+            "/M\u{00fc}nchen/Stra\u{00df}e",
+        ] {
+            pretty_assertions::assert_eq!(Scope::new(row).ok().map(Scope::as_str), Some(row), "{row:?}");
+        }
     }
 
     #[test]
-    fn valid_single_level_without_slash() {
-        assert!(Scope::new("Madrid").is_ok());
-    }
-
-    #[test]
-    fn valid_multi_level() {
-        assert!(Scope::new("/Madrid/Gardens/ParqueNorte").is_ok());
-    }
-
-    #[test]
-    fn valid_company_hierarchy() {
-        assert!(Scope::new("/CompanyA/OrganizationB/UnitC").is_ok());
-    }
-
-    #[test]
-    fn valid_with_underscores() {
-        assert!(Scope::new("/Company_A/Org_B").is_ok());
-    }
-
-    #[test]
-    fn valid_with_digits() {
-        assert!(Scope::new("/Floor1/Room42").is_ok());
-    }
-
-    #[test]
-    fn valid_null_scope() {
-        assert!(Scope::new("urn:ngsi-ld:null").is_ok());
-    }
-
-    #[test]
-    fn valid_unicode_letters() {
-        assert!(Scope::new("/M\u{00fc}nchen/Stra\u{00df}e").is_ok());
-    }
-
-    #[test]
-    fn valid_as_str_roundtrip() {
-        let scope = Scope::new("/A/B").expect("valid scope");
-        pretty_assertions::assert_eq!(scope.as_str(), "/A/B");
-    }
-
-    #[test]
-    fn invalid_empty_string() {
-        assert!(Scope::new("").is_err());
-    }
-
-    #[test]
-    fn invalid_only_slash() {
-        assert!(Scope::new("/").is_err());
-    }
-
-    #[test]
-    fn invalid_trailing_slash() {
-        assert!(Scope::new("/A/B/").is_err());
-    }
-
-    #[test]
-    fn invalid_double_slash() {
-        assert!(Scope::new("/A//B").is_err());
-    }
-
-    #[test]
-    fn invalid_starts_with_digit() {
-        assert!(Scope::new("/1Floor").is_err());
-    }
-
-    #[test]
-    fn invalid_starts_with_underscore() {
-        assert!(Scope::new("/_hidden").is_err());
-    }
-
-    #[test]
-    fn invalid_hyphen() {
-        assert!(Scope::new("/A/B-C").is_err());
-    }
-
-    #[test]
-    fn invalid_space() {
-        assert!(Scope::new("/A B").is_err());
-    }
-
-    #[test]
-    fn invalid_partial_null_urn() {
-        assert!(Scope::new("urn:ngsi-ld:nul").is_err());
-    }
-
-    #[test]
-    fn serde_deserialize_valid() {
-        let result: Result<ScopeBuf, _> = sonic_rs::from_str("\"/Madrid/Gardens\"");
-        let scope = result.expect("valid scope deserializes");
-        pretty_assertions::assert_eq!(scope.as_str(), "/Madrid/Gardens");
-    }
-
-    #[test]
-    fn serde_deserialize_invalid_rejects() {
-        let result: Result<ScopeBuf, _> = sonic_rs::from_str("\"//invalid\"");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn serde_serialize() {
-        let scope = ScopeBuf::new("/Madrid".to_string()).expect("valid scope");
-        let json = sonic_rs::to_string(&scope).expect("serializes");
-        pretty_assertions::assert_eq!(json, "\"/Madrid\"");
+    fn a_text_outside_the_scope_grammar_is_refused_carrying_the_text() {
+        for row in ["", "/", "/A/B/", "/A//B", "/1Floor", "/_hidden", "/A/B-C", "/A B", "urn:ngsi-ld:nul"] {
+            assert!(matches!(Scope::new(row), Err(InvalidScope(text)) if text == row), "{row:?}");
+        }
     }
 }

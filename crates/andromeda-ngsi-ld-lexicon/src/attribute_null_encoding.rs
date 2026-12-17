@@ -44,10 +44,12 @@ impl Serialize for NullEncoding {
 mod tests {
     use crate::{attribute_null_encoding::NullEncoding, attribute_type::AttributeType};
     use sonic_rs::json;
-    use std::error::Error;
 
+    /// Clause 4.5.0 deletes an attribute by the NGSI-LD Null its value member
+    /// admits; a `vocab` and a `json` admit the Null URI, as a Property's
+    /// `value` does.
     #[test]
-    fn each_family_is_deleted_by_the_null_its_value_member_admits() -> Result<(), Box<dyn Error>> {
+    fn each_family_is_deleted_by_the_null_its_value_member_admits() {
         for (family, encoding, written) in [
             (AttributeType::Property, NullEncoding::Uri, json!("urn:ngsi-ld:null")),
             (AttributeType::GeoProperty, NullEncoding::Uri, json!("urn:ngsi-ld:null")),
@@ -59,8 +61,7 @@ mod tests {
             (AttributeType::LanguageProperty, NullEncoding::LanguageMap, json!({"@none": "urn:ngsi-ld:null"})),
         ] {
             pretty_assertions::assert_eq!(family.null_encoding(), encoding, "{family}");
-            pretty_assertions::assert_eq!(sonic_rs::to_value(&encoding)?, written, "{family}");
+            pretty_assertions::assert_eq!(sonic_rs::to_value(&encoding).expect("an encoding serialises"), written, "{family}");
         }
-        Ok(())
     }
 }

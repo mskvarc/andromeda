@@ -6,8 +6,8 @@ use iri_rs::IriBuf;
 use serde::{Deserialize, Serialize};
 use std::{borrow::Borrow, str::FromStr};
 
-/// The expanded form of an entity type name: an absolute IRI (ETSI GS CIM 009
-/// clause 4.6.2).
+/// The expanded form of an entity type name: the absolute IRI the JSON-LD 1.1
+/// IRI expansion makes of it (ETSI GS CIM 009 clause 3.1 NOTE 2).
 ///
 /// It carries no length bound: a type selection that expands its types holds
 /// them as plain IRIs, and the bound is applied where an expanded type is
@@ -61,35 +61,35 @@ mod tests {
     use crate::{entity_type_iri::EntityTypeIri, identifier_length::IDENTIFIER_BYTE_LIMIT, reference::NgsiLdReferenceError};
     use indexmap::IndexMap;
     use iri_rs::IriBuf;
+    use sonic_rs::error::Category;
     use std::collections::HashSet;
 
     #[test]
-    fn an_entity_type_iri_accepts_an_absolute_iri() {
-        let iri: EntityTypeIri = "https://example.com/Vehicle".parse().expect("absolute IRI");
-        pretty_assertions::assert_eq!(iri.as_str(), "https://example.com/Vehicle");
-        pretty_assertions::assert_eq!(iri.as_iri().as_str(), iri.as_str());
+    fn an_absolute_iri_is_an_entity_type_iri_as_written() {
+        let raw = "https://example.com/Vehicle";
+        let iri: EntityTypeIri = raw.parse().expect("absolute IRI");
+        pretty_assertions::assert_eq!(iri.as_str(), raw);
+        pretty_assertions::assert_eq!(iri.as_iri(), &IriBuf::new(raw.to_owned()).expect("absolute IRI"));
     }
 
     #[test]
-    fn an_entity_type_iri_refuses_a_bare_term() {
-        let refused = "Vehicle".parse::<EntityTypeIri>().expect_err("a bare term");
-        pretty_assertions::assert_eq!(refused, NgsiLdReferenceError::NotAbsolute);
+    fn a_bare_term_is_no_entity_type_iri() {
+        pretty_assertions::assert_eq!("Vehicle".parse::<EntityTypeIri>(), Err(NgsiLdReferenceError::NotAbsolute));
     }
 
     #[test]
-    fn an_entity_type_iri_refuses_an_empty_value() {
-        let refused = "".parse::<EntityTypeIri>().expect_err("empty");
-        pretty_assertions::assert_eq!(refused, NgsiLdReferenceError::Empty);
+    fn an_empty_text_is_no_entity_type_iri() {
+        pretty_assertions::assert_eq!("".parse::<EntityTypeIri>(), Err(NgsiLdReferenceError::Empty));
     }
 
     #[test]
-    fn an_entity_type_iri_accepts_a_compact_iri_whose_prefix_is_a_scheme_shaped_term() {
+    fn a_compact_iri_whose_prefix_is_a_scheme_is_an_entity_type_iri() {
         let iri: EntityTypeIri = "ex:Vehicle".parse().expect("`ex` is a scheme to the IRI grammar");
         pretty_assertions::assert_eq!(iri.as_str(), "ex:Vehicle");
     }
 
     #[test]
-    fn an_entity_type_iri_accepts_an_iri_past_the_identifier_bound() {
+    fn an_entity_type_iri_carries_no_identifier_bound() {
         let prefix = "https://example.com/";
         let raw = format!("{prefix}{}", "a".repeat(IDENTIFIER_BYTE_LIMIT + 1 - prefix.len()));
         let iri: EntityTypeIri = raw.parse().expect("an expanded type carries no length bound");
@@ -97,39 +97,30 @@ mod tests {
     }
 
     #[test]
-    fn an_entity_type_iri_is_built_from_a_parsed_iri() {
-        let iri: IriBuf = "https://example.com/Vehicle".parse().expect("absolute IRI");
-        let type_iri = EntityTypeIri::from(iri.clone());
-        pretty_assertions::assert_eq!(IriBuf::from(type_iri), iri);
-    }
-
-    #[test]
-    fn an_entity_type_iri_probes_a_set_by_str() {
+    fn a_set_of_entity_type_iris_is_probed_by_str() {
         let set: HashSet<EntityTypeIri> = HashSet::from(["https://example.com/Vehicle".parse().expect("absolute IRI")]);
         assert!(set.contains("https://example.com/Vehicle"));
         assert!(!set.contains("https://example.com/Building"));
     }
 
     #[test]
-    fn an_entity_type_iri_round_trips_as_a_json_string() {
-        let iri: EntityTypeIri = "https://example.com/Vehicle".parse().expect("absolute IRI");
-        let json = sonic_rs::to_value(&iri).expect("serialises");
-        pretty_assertions::assert_eq!(json, sonic_rs::json!("https://example.com/Vehicle"));
-        pretty_assertions::assert_eq!(sonic_rs::from_value::<EntityTypeIri>(&json).expect("deserialises"), iri);
-    }
-
-    #[test]
-    fn an_entity_type_iri_refuses_a_bare_term_when_deserialising() {
-        assert!(sonic_rs::from_value::<EntityTypeIri>(&sonic_rs::json!("Vehicle")).is_err());
-    }
-
-    #[test]
-    fn an_entity_type_iri_round_trips_as_a_json_object_key() {
+    fn an_entity_type_iri_is_a_json_object_key_spelled_as_its_iri() {
         let mut map: IndexMap<EntityTypeIri, u8> = IndexMap::new();
         map.insert("https://example.com/Vehicle".parse().expect("absolute IRI"), 3);
-        let json = sonic_rs::to_value(&map).expect("serialises");
-        pretty_assertions::assert_eq!(json, sonic_rs::json!({"https://example.com/Vehicle": 3}));
-        let decoded: IndexMap<EntityTypeIri, u8> = sonic_rs::from_value(&json).expect("deserialises");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&map).expect("serialises"), r#"{"https://example.com/Vehicle":3}"#);
+        let decoded: IndexMap<EntityTypeIri, u8> = sonic_rs::from_str(r#"{"https://example.com/Vehicle":3}"#).expect("deserialises");
         pretty_assertions::assert_eq!(decoded.get("https://example.com/Vehicle"), Some(&3));
+    }
+
+    #[test]
+    fn an_entity_type_iri_is_a_json_string_spelled_as_its_iri() {
+        let iri: EntityTypeIri = "https://example.com/Vehicle".parse().expect("absolute IRI");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&iri).expect("serialises"), r#""https://example.com/Vehicle""#);
+    }
+
+    #[test]
+    fn a_bare_term_json_string_is_no_entity_type_iri() {
+        let refused = sonic_rs::from_str::<EntityTypeIri>(r#""Vehicle""#).expect_err("a bare term");
+        pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched);
     }
 }

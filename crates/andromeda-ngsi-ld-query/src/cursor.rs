@@ -221,7 +221,7 @@ mod tests {
         pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()).expect("decodes"), PageCursor::End);
     }
 
-    /// An identifier carrying non-ASCII characters (clause 4.6.2 NOTE 2) survives
+    /// An identifier carrying non-ASCII characters (clause 3.1 NOTE 2) survives
     /// the round trip character for character.
     #[test]
     fn a_non_ascii_boundary_round_trips_verbatim() {

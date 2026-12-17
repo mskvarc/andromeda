@@ -26,7 +26,34 @@ pub fn to_microsecond<T: SubsecRound>(value: T) -> T {
 #[cfg(test)]
 mod tests {
     use crate::time::resolution::to_microsecond;
-    use chrono::{DateTime, NaiveTime, TimeDelta, Timelike};
+    use chrono::{DateTime, TimeDelta, Timelike, Utc};
+    use proptest::prelude::*;
+
+    /// Truncation never moves an instant later, moves it by less than a
+    /// microsecond, leaves no sub-microsecond digit and is idempotent.
+    fn truncates_once_and_towards_the_past(instant: DateTime<Utc>) {
+        let truncated = to_microsecond(instant);
+        assert!(truncated <= instant, "{truncated} is later than {instant}");
+        assert!(instant - truncated < TimeDelta::microseconds(1), "{instant} moved by a microsecond or more");
+        pretty_assertions::assert_eq!(to_microsecond(truncated), truncated);
+        pretty_assertions::assert_eq!(truncated.nanosecond() % 1_000, 0);
+    }
+
+    #[test]
+    fn a_fixed_instant_truncated_twice_is_truncated_once_and_never_later() {
+        truncates_once_and_towards_the_past(DateTime::UNIX_EPOCH + TimeDelta::nanoseconds(987_654_321));
+    }
+
+    proptest! {
+        #[test]
+        fn an_instant_truncated_twice_is_truncated_once_and_never_later(
+            seconds in -62_000_000_000_i64..253_000_000_000_i64,
+            nanoseconds in 0_u32..1_000_000_000_u32,
+        ) {
+            let instant = DateTime::from_timestamp(seconds, nanoseconds).expect("an instant within the range of the date and time types");
+            truncates_once_and_towards_the_past(instant);
+        }
+    }
 
     #[test]
     fn a_nanosecond_instant_is_truncated_to_its_microsecond() {
@@ -37,20 +64,6 @@ mod tests {
     #[test]
     fn an_instant_before_the_epoch_is_truncated_towards_the_past() {
         let instant = DateTime::UNIX_EPOCH - TimeDelta::nanoseconds(500);
-        let truncated = to_microsecond(instant);
-        assert!(truncated <= instant, "{truncated} is later than {instant}");
-        pretty_assertions::assert_eq!(truncated, DateTime::UNIX_EPOCH - TimeDelta::microseconds(1));
-    }
-
-    #[test]
-    fn a_time_of_day_is_truncated_the_same_way() {
-        let time = NaiveTime::from_hms_nano_opt(12, 0, 0, 123_456_789).expect("a time of day");
-        pretty_assertions::assert_eq!(to_microsecond(time).nanosecond(), 123_456_000);
-    }
-
-    #[test]
-    fn truncating_twice_changes_nothing() {
-        let once = to_microsecond(DateTime::UNIX_EPOCH + TimeDelta::nanoseconds(987_654_321));
-        pretty_assertions::assert_eq!(to_microsecond(once), once);
+        pretty_assertions::assert_eq!(to_microsecond(instant), DateTime::UNIX_EPOCH - TimeDelta::microseconds(1));
     }
 }

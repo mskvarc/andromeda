@@ -367,13 +367,166 @@ impl AttributeType {
 #[cfg(test)]
 mod tests {
     use crate::attribute_type::{AttributeType, NON_REIFIED_SUB_PROPERTIES, SimplifiedValueEncoding};
-    use andromeda_ngsi_ld_vocabulary::{
-        compact::properties as compact_properties,
-        core_context::NGSI_LD_CORE_CONTEXT_V19,
-        expanded::properties as expanded_properties,
-    };
+    use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, core_context::NGSI_LD_CORE_CONTEXT_V19};
     use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value};
     use std::str::FromStr;
+
+    /// The families in declaration order, each with the literal the next
+    /// tables name it by.
+    const FAMILIES: [(AttributeType, &str); 8] = [
+        (AttributeType::Property, "Property"),
+        (AttributeType::Relationship, "Relationship"),
+        (AttributeType::GeoProperty, "GeoProperty"),
+        (AttributeType::VocabProperty, "VocabProperty"),
+        (AttributeType::LanguageProperty, "LanguageProperty"),
+        (AttributeType::JsonProperty, "JsonProperty"),
+        (AttributeType::ListProperty, "ListProperty"),
+        (AttributeType::ListRelationship, "ListRelationship"),
+    ];
+
+    #[test]
+    fn every_attribute_type_is_spelled_as_its_ngsi_ld_type_token() {
+        for (variant, token) in FAMILIES {
+            pretty_assertions::assert_eq!(variant.to_string(), token);
+            pretty_assertions::assert_eq!(variant.short_name(), token);
+            pretty_assertions::assert_eq!(AsRef::<str>::as_ref(&variant), token);
+            pretty_assertions::assert_eq!(AttributeType::from_str(token), Ok(variant), "{token}");
+            let json = format!("\"{token}\"");
+            pretty_assertions::assert_eq!(sonic_rs::to_string(&variant).expect("serialises"), json);
+            pretty_assertions::assert_eq!(sonic_rs::from_str::<AttributeType>(&json).expect("deserialises"), variant);
+        }
+        pretty_assertions::assert_eq!(AttributeType::from_str("property"), Err(strum::ParseError::VariantNotFound));
+    }
+
+    /// Annex B maps each type token to `ngsi-ld:<token>`.
+    #[test]
+    fn every_attribute_type_expands_to_its_ngsi_ld_class_iri() {
+        for (variant, token) in FAMILIES {
+            let iri = format!("https://uri.etsi.org/ngsi-ld/{token}");
+            pretty_assertions::assert_eq!(variant.iri_str(), iri);
+            pretty_assertions::assert_eq!(AttributeType::from_expanded_iri(&iri), Some(variant), "{iri}");
+        }
+        pretty_assertions::assert_eq!(AttributeType::from_expanded_iri("https://example.com/Property"), None);
+    }
+
+    #[test]
+    fn the_expanded_value_member_of_every_family_is_its_core_context_iri() {
+        for (variant, id) in [
+            (AttributeType::Property, "hasValue"),
+            (AttributeType::Relationship, "hasObject"),
+            (AttributeType::GeoProperty, "hasValue"),
+            (AttributeType::VocabProperty, "hasVocab"),
+            (AttributeType::LanguageProperty, "hasLanguageMap"),
+            (AttributeType::JsonProperty, "hasJSON"),
+            (AttributeType::ListProperty, "hasValueList"),
+            (AttributeType::ListRelationship, "hasObjectList"),
+        ] {
+            let iri = format!("https://uri.etsi.org/ngsi-ld/{id}");
+            pretty_assertions::assert_eq!(variant.value_key_str(), iri, "{variant}");
+            pretty_assertions::assert_eq!(variant.value_key().as_str(), iri, "{variant}");
+        }
+    }
+
+    #[test]
+    fn the_compacted_value_member_of_every_family_is_its_core_context_term() {
+        for (variant, term) in [
+            (AttributeType::Property, "value"),
+            (AttributeType::Relationship, "object"),
+            (AttributeType::GeoProperty, "value"),
+            (AttributeType::VocabProperty, "vocab"),
+            (AttributeType::LanguageProperty, "languageMap"),
+            (AttributeType::JsonProperty, "json"),
+            (AttributeType::ListProperty, "valueList"),
+            (AttributeType::ListRelationship, "objectList"),
+        ] {
+            pretty_assertions::assert_eq!(variant.compact_value_key(), term, "{variant}");
+        }
+    }
+
+    /// Annex B maps `jsons` to `ngsi-ld:jsons`, the one simplified temporal
+    /// member with no `has` form.
+    #[test]
+    fn the_expanded_simplified_temporal_member_of_every_family_is_its_core_context_iri() {
+        for (variant, id) in [
+            (AttributeType::Property, "hasValues"),
+            (AttributeType::Relationship, "hasObjects"),
+            (AttributeType::GeoProperty, "hasValues"),
+            (AttributeType::VocabProperty, "hasVocabs"),
+            (AttributeType::LanguageProperty, "hasLanguageMaps"),
+            (AttributeType::JsonProperty, "jsons"),
+            (AttributeType::ListProperty, "hasValueLists"),
+            (AttributeType::ListRelationship, "hasObjectLists"),
+        ] {
+            let iri = format!("https://uri.etsi.org/ngsi-ld/{id}");
+            pretty_assertions::assert_eq!(variant.expanded_temporal_values_key_str(), iri, "{variant}");
+            pretty_assertions::assert_eq!(variant.expanded_temporal_values_key().as_str(), iri, "{variant}");
+        }
+    }
+
+    #[test]
+    fn the_previous_value_member_of_every_family_is_its_core_context_term() {
+        for (variant, term) in [
+            (AttributeType::Property, "previousValue"),
+            (AttributeType::Relationship, "previousObject"),
+            (AttributeType::GeoProperty, "previousValue"),
+            (AttributeType::VocabProperty, "previousVocab"),
+            (AttributeType::LanguageProperty, "previousLanguageMap"),
+            (AttributeType::JsonProperty, "previousJson"),
+            (AttributeType::ListProperty, "previousValueList"),
+            (AttributeType::ListRelationship, "previousObjectList"),
+        ] {
+            pretty_assertions::assert_eq!(variant.previous_key(), term, "{variant}");
+        }
+    }
+
+    /// Clause 4.5.9 names the member each family collapses into, and names
+    /// `valueLists` / `objectLists` for the two list families rather than the
+    /// `values` / `objects` they specialize.
+    #[test]
+    fn every_family_collapses_into_the_simplified_temporal_member_clause_4_5_9_names_it() {
+        for (variant, member) in [
+            (AttributeType::Property, "values"),
+            (AttributeType::GeoProperty, "values"),
+            (AttributeType::Relationship, "objects"),
+            (AttributeType::LanguageProperty, "languageMaps"),
+            (AttributeType::JsonProperty, "jsons"),
+            (AttributeType::VocabProperty, "vocabs"),
+            (AttributeType::ListProperty, "valueLists"),
+            (AttributeType::ListRelationship, "objectLists"),
+        ] {
+            pretty_assertions::assert_eq!(variant.temporal_values_key(), member, "{variant}");
+        }
+    }
+
+    /// Clauses 4.5.4 and 4.5.9 wrap a `languageMap`, a `json` and a `vocab`
+    /// in a one-member object and leave every other family's value bare.
+    #[test]
+    fn only_the_three_wrapped_families_name_their_simplified_value() {
+        let wrapped = [AttributeType::LanguageProperty, AttributeType::JsonProperty, AttributeType::VocabProperty];
+        for variant in AttributeType::ALL {
+            let expected = if wrapped.contains(&variant) {
+                SimplifiedValueEncoding::Wrapped
+            } else {
+                SimplifiedValueEncoding::Bare
+            };
+            pretty_assertions::assert_eq!(variant.simplified_value_encoding(), expected, "{variant}");
+        }
+    }
+
+    /// Only the Relationship families define `objectType` and the inline
+    /// target members; every other family defines `valueType` (clauses 4.5.2,
+    /// 4.5.3, 4.5.18, 4.5.20, 4.5.21, 4.5.22, 4.5.24).
+    #[test]
+    fn the_relationship_families_alone_define_the_object_members() {
+        for variant in AttributeType::ALL {
+            let relationship = matches!(variant, AttributeType::Relationship | AttributeType::ListRelationship);
+            pretty_assertions::assert_eq!(variant.defines_member(compact_properties::OBJECT_TYPE), relationship, "{variant}");
+            pretty_assertions::assert_eq!(variant.defines_member(compact_properties::VALUE_TYPE), !relationship, "{variant}");
+        }
+        assert!(AttributeType::Relationship.defines_member(compact_properties::ENTITY));
+        assert!(AttributeType::ListRelationship.defines_member(compact_properties::ENTITY_LIST));
+        assert!(!AttributeType::Property.defines_member("speed"));
+    }
 
     /// Clause 4.5.1 bars the core `@context`'s non-reified terms as Attribute
     /// names, which is what makes a family's members its own: every member a
@@ -397,7 +550,7 @@ mod tests {
     /// core `@context` does not define, and any other name are sub-attribute
     /// names.
     #[test]
-    fn type_and_every_familys_members_are_a_nodes_own_and_other_names_are_not() {
+    fn the_type_member_and_every_familys_members_are_a_nodes_own_and_other_names_are_not() {
         for member in [
             "type",
             "value",
@@ -433,172 +586,40 @@ mod tests {
     }
 
     #[test]
-    fn display_and_parse_round_trip() {
+    fn every_family_reserves_the_seven_instance_members_of_the_core_context() {
         for variant in AttributeType::ALL {
-            let s = variant.to_string();
-            let parsed = AttributeType::from_str(&s).unwrap();
-            pretty_assertions::assert_eq!(variant, parsed);
-        }
-    }
-
-    #[test]
-    fn iri_matches_display_name() {
-        for variant in AttributeType::ALL {
-            let iri = variant.iri();
-            assert!(iri.as_str().ends_with(&variant.to_string()), "IRI {iri} should end with {variant}");
-        }
-    }
-
-    #[test]
-    fn attribute_type_iri_roundtrip() {
-        for variant in AttributeType::ALL {
-            let iri = variant.iri_str();
-            let parsed = AttributeType::from_expanded_iri(iri);
-            pretty_assertions::assert_eq!(parsed, Some(variant), "roundtrip failed for {variant}");
-        }
-    }
-
-    #[test]
-    fn value_key_roundtrip() {
-        for variant in AttributeType::ALL {
-            let key = variant.value_key();
-            assert!(!key.is_empty(), "value_key_str for {variant} is empty");
-            assert!(
-                key.as_str().starts_with("https://"),
-                "value_key_str for {variant} should be an expanded IRI, got {key}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_expanded_and_compacted_value_keys_group_the_variants_the_same_way() {
-        // The two are not textually related (`value` expands to `hasValue`),
-        // so what can be checked is that they say the same thing about which
-        // attribute types share a value member. Today only `Property` and
-        // `GeoProperty` do; a variant added to one table under a different
-        // grouping than the other fails here rather than silently rendering
-        // one attribute type as another.
-        let by_expanded: Vec<Vec<AttributeType>> = grouped(AttributeType::value_key_str);
-        let by_compact: Vec<Vec<AttributeType>> = grouped(AttributeType::compact_value_key);
-        pretty_assertions::assert_eq!(by_expanded, by_compact);
-    }
-
-    /// The variants grouped by the key the given reading gives them.
-    fn grouped(key_of: fn(AttributeType) -> &'static str) -> Vec<Vec<AttributeType>> {
-        let mut groups: Vec<(&'static str, Vec<AttributeType>)> = Vec::new();
-        for variant in AttributeType::ALL {
-            let key = key_of(variant);
-            match groups.iter_mut().find(|(seen, _)| *seen == key) {
-                Some((_, members)) => members.push(variant),
-                None => groups.push((key, vec![variant])),
+            for member in ["observedAt", "expiresAt", "datasetId", "instanceId", "createdAt", "modifiedAt", "deletedAt"] {
+                assert!(variant.reserved_fields().contains(&member), "{variant} reserves {member}");
             }
         }
-        groups.into_iter().map(|(_, members)| members).collect()
     }
 
+    /// Clauses 4.5.3.2, 4.5.18.2, 4.5.20.2, 4.5.22.2 and 4.5.24.2 say a unit
+    /// code "shall never be present" on the other five families.
     #[test]
-    fn every_compacted_value_key_is_a_bare_term_not_an_iri() {
+    fn the_unit_code_is_reserved_only_by_the_quantity_bearing_families() {
         for variant in AttributeType::ALL {
-            let compact = variant.compact_value_key();
-            assert!(!compact.is_empty(), "compact_value_key for {variant} is empty");
-            assert!(
-                !compact.contains(':') && !compact.contains('/'),
-                "compact_value_key for {variant} should be a compacted term, got {compact}"
-            );
+            let quantity = matches!(variant, AttributeType::Property | AttributeType::GeoProperty | AttributeType::ListProperty);
+            pretty_assertions::assert_eq!(variant.defines_member("unitCode"), quantity, "{variant}");
         }
     }
 
+    /// The match has no wildcard, so a ninth family fails to compile here and
+    /// cannot be left out of the list.
     #[test]
-    fn value_key_mapping() {
-        pretty_assertions::assert_eq!(AttributeType::Property.value_key(), expanded_properties::VALUE);
-        pretty_assertions::assert_eq!(AttributeType::Relationship.value_key(), expanded_properties::OBJECT);
-        pretty_assertions::assert_eq!(AttributeType::VocabProperty.value_key(), expanded_properties::VOCAB);
-        pretty_assertions::assert_eq!(AttributeType::LanguageProperty.value_key(), expanded_properties::LANGUAGE_MAP);
-        pretty_assertions::assert_eq!(AttributeType::JsonProperty.value_key(), expanded_properties::JSON);
-    }
-
-    /// Clause 4.5.9 names the member each family collapses into, and names
-    /// `valueLists` / `objectLists` for the two list families rather than the
-    /// `values` / `objects` they specialize.
-    #[test]
-    fn every_family_collapses_into_the_simplified_temporal_member_clause_4_5_9_names_it() {
-        let expected = [
-            (AttributeType::Property, "values"),
-            (AttributeType::GeoProperty, "values"),
-            (AttributeType::Relationship, "objects"),
-            (AttributeType::LanguageProperty, "languageMaps"),
-            (AttributeType::JsonProperty, "jsons"),
-            (AttributeType::VocabProperty, "vocabs"),
-            (AttributeType::ListProperty, "valueLists"),
-            (AttributeType::ListRelationship, "objectLists"),
-        ];
-        for (variant, member) in expected {
-            pretty_assertions::assert_eq!(variant.temporal_values_key(), member, "{variant}");
+    fn the_list_of_all_attribute_types_holds_every_variant_once() {
+        const fn position(family: AttributeType) -> usize {
+            match family {
+                AttributeType::Property => 0,
+                AttributeType::Relationship => 1,
+                AttributeType::GeoProperty => 2,
+                AttributeType::VocabProperty => 3,
+                AttributeType::LanguageProperty => 4,
+                AttributeType::JsonProperty => 5,
+                AttributeType::ListProperty => 6,
+                AttributeType::ListRelationship => 7,
+            }
         }
-    }
-
-    /// Clause 4.5.9 pairs each simplified temporal member with the instance
-    /// member the value is read from, which is the family's own value member:
-    /// `valueList` for a `ListProperty`, `objectList` for a
-    /// `ListRelationship`, never the generalization.
-    #[test]
-    fn the_simplified_temporal_member_reads_from_the_families_own_value_member() {
-        for variant in AttributeType::ALL {
-            let plural = variant.temporal_values_key();
-            let singular = variant.compact_value_key();
-            assert!(
-                plural.starts_with(singular),
-                "clause 4.5.9 pairs {variant}'s '{plural}' with its own value member, but that is '{singular}'"
-            );
-        }
-    }
-
-    /// Clauses 4.5.4 and 4.5.9 wrap a `languageMap`, a `json` and a `vocab`
-    /// in a one-member object and leave every other family's value bare.
-    #[test]
-    fn only_the_three_wrapped_families_name_their_simplified_value() {
-        let wrapped = [AttributeType::LanguageProperty, AttributeType::JsonProperty, AttributeType::VocabProperty];
-        for variant in AttributeType::ALL {
-            let expected = if wrapped.contains(&variant) {
-                SimplifiedValueEncoding::Wrapped
-            } else {
-                SimplifiedValueEncoding::Bare
-            };
-            pretty_assertions::assert_eq!(variant.simplified_value_encoding(), expected, "{variant}");
-        }
-    }
-
-    /// Only the Relationship families define `objectType` and the inline
-    /// target members; every other family defines `valueType` (clauses 4.5.2,
-    /// 4.5.3, 4.5.18, 4.5.20, 4.5.21, 4.5.22, 4.5.24).
-    #[test]
-    fn the_relationship_families_alone_define_the_object_members() {
-        for variant in AttributeType::ALL {
-            let relationship = matches!(variant, AttributeType::Relationship | AttributeType::ListRelationship);
-            pretty_assertions::assert_eq!(variant.defines_member(compact_properties::OBJECT_TYPE), relationship, "{variant}");
-            pretty_assertions::assert_eq!(variant.defines_member(compact_properties::VALUE_TYPE), !relationship, "{variant}");
-        }
-        assert!(AttributeType::Relationship.defines_member(compact_properties::ENTITY));
-        assert!(AttributeType::ListRelationship.defines_member(compact_properties::ENTITY_LIST));
-        assert!(!AttributeType::Property.defines_member("speed"));
-    }
-
-    #[test]
-    fn reserved_fields_includes_expires_at_for_all_types() {
-        for variant in AttributeType::ALL {
-            assert!(
-                variant.reserved_fields().contains(&"expiresAt"),
-                "reserved_fields for {variant} should include expiresAt"
-            );
-        }
-    }
-
-    #[test]
-    fn serde_round_trip() {
-        for variant in AttributeType::ALL {
-            let json = sonic_rs::to_string(&variant).unwrap();
-            let parsed: AttributeType = sonic_rs::from_str(&json).unwrap();
-            pretty_assertions::assert_eq!(variant, parsed);
-        }
+        pretty_assertions::assert_eq!(AttributeType::ALL.map(position), [0, 1, 2, 3, 4, 5, 6, 7]);
     }
 }

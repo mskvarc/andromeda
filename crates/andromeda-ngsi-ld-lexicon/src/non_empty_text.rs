@@ -65,24 +65,29 @@ impl FromStr for NonEmptyText {
 #[cfg(test)]
 mod tests {
     use crate::non_empty_text::{NonEmptyText, NonEmptyTextError};
+    use sonic_rs::error::Category;
 
+    /// Table 5.2.9-1 says "Non-empty string" and nothing of whitespace, so a
+    /// text of one space is held.
     #[test]
-    fn a_non_empty_string_is_accepted_and_round_trips() {
-        let text = NonEmptyText::new("vehicle telemetry").expect("non-empty text");
-        pretty_assertions::assert_eq!(text.as_str(), "vehicle telemetry");
-        pretty_assertions::assert_eq!(text.to_string(), "vehicle telemetry");
+    fn a_non_empty_string_is_accepted_as_written() {
+        for row in ["vehicle telemetry", " "] {
+            pretty_assertions::assert_eq!(NonEmptyText::new(row).map(|text| text.as_str().to_owned()), Ok(row.to_owned()), "{row:?}");
+        }
     }
 
     #[test]
-    fn an_empty_string_is_rejected() {
+    fn an_empty_string_is_refused_by_every_entry_point() {
         pretty_assertions::assert_eq!(NonEmptyText::new(""), Err(NonEmptyTextError::Empty));
-        assert!("".parse::<NonEmptyText>().is_err());
+        pretty_assertions::assert_eq!("".parse::<NonEmptyText>(), Err(NonEmptyTextError::Empty));
+        pretty_assertions::assert_eq!(NonEmptyText::try_from(String::new()), Err(NonEmptyTextError::Empty));
     }
 
     #[test]
-    fn serde_rejects_an_empty_string_and_keeps_a_non_empty_one_verbatim() {
+    fn an_empty_json_string_is_refused_and_a_non_empty_one_kept_verbatim() {
         let parsed: NonEmptyText = sonic_rs::from_str("\"a name\"").expect("non-empty parses");
         pretty_assertions::assert_eq!(sonic_rs::to_string(&parsed).expect("serialises"), "\"a name\"");
-        assert!(sonic_rs::from_str::<NonEmptyText>("\"\"").is_err());
+        let refused = sonic_rs::from_str::<NonEmptyText>("\"\"").expect_err("an empty text");
+        pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched);
     }
 }

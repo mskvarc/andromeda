@@ -73,43 +73,50 @@ crate::impl_try_from_parsed_text!(CoercedTerm);
 mod tests {
     use crate::{
         coerced_term::{CoercedTerm, CoercedTermError},
-        identifier_length::IDENTIFIER_BYTE_LIMIT,
+        identifier_length::{IDENTIFIER_BYTE_LIMIT, IdentifierTooLong},
     };
+    use sonic_rs::error::Category;
 
     #[test]
-    fn a_hyphenated_term_a_compact_iri_and_an_absolute_iri_are_accepted() {
-        for accepted in ["non-commercial", "schema:Thing", "https://example.org/vocab/non-commercial"] {
-            let term: CoercedTerm = accepted.parse().expect("an accepted coerced value");
-            pretty_assertions::assert_eq!(term.as_str(), accepted);
+    fn a_hyphenated_term_a_compact_iri_and_an_absolute_iri_are_coerced_terms_as_written() {
+        for row in ["non-commercial", "schema:Thing", "https://example.org/vocab/non-commercial"] {
+            pretty_assertions::assert_eq!(row.parse::<CoercedTerm>().map(|term| term.as_str().to_owned()), Ok(row.to_owned()), "{row:?}");
         }
     }
 
     #[test]
-    fn an_empty_value_is_refused() {
+    fn an_empty_text_is_no_coerced_term() {
         pretty_assertions::assert_eq!("".parse::<CoercedTerm>(), Err(CoercedTermError::Empty));
     }
 
     #[test]
-    fn a_value_holding_whitespace_is_refused() {
-        for refused in [" ", "non commercial", "tab\tseparated", "trailing "] {
-            pretty_assertions::assert_eq!(refused.parse::<CoercedTerm>(), Err(CoercedTermError::Whitespace), "{refused:?}");
+    fn a_text_holding_whitespace_is_no_coerced_term() {
+        for row in [" ", "non commercial", "tab\tseparated", "trailing ", "a\u{a0}b"] {
+            pretty_assertions::assert_eq!(row.parse::<CoercedTerm>(), Err(CoercedTermError::Whitespace), "{row:?}");
         }
     }
 
     #[test]
-    fn a_value_past_the_identifier_bound_is_refused_and_one_at_it_is_not() {
-        assert!("a".repeat(IDENTIFIER_BYTE_LIMIT).parse::<CoercedTerm>().is_ok());
-        let refused = "a"
-            .repeat(IDENTIFIER_BYTE_LIMIT + 1)
-            .parse::<CoercedTerm>()
-            .expect_err("an over-long coerced value");
-        assert!(matches!(refused, CoercedTermError::TooLong(_)), "{refused:?}");
+    fn a_coerced_term_is_bounded_at_the_identifier_limit() {
+        pretty_assertions::assert_eq!(
+            "a".repeat(IDENTIFIER_BYTE_LIMIT).parse::<CoercedTerm>().map(|term| term.as_str().len()),
+            Ok(1024)
+        );
+        pretty_assertions::assert_eq!(
+            "a".repeat(IDENTIFIER_BYTE_LIMIT + 1).parse::<CoercedTerm>(),
+            Err(CoercedTermError::TooLong(IdentifierTooLong { length: 1025 }))
+        );
     }
 
     #[test]
-    fn serde_round_trips_a_term_verbatim_and_refuses_an_empty_string() {
+    fn a_coerced_term_is_the_json_string_it_was_read_from() {
         let term: CoercedTerm = sonic_rs::from_str("\"non-commercial\"").expect("a coerced term");
         pretty_assertions::assert_eq!(sonic_rs::to_string(&term).expect("serialises"), "\"non-commercial\"");
-        assert!(sonic_rs::from_str::<CoercedTerm>("\"\"").is_err());
+    }
+
+    #[test]
+    fn an_empty_json_string_is_no_coerced_term() {
+        let refused = sonic_rs::from_str::<CoercedTerm>("\"\"").expect_err("an empty term");
+        pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched);
     }
 }

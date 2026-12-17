@@ -30,22 +30,31 @@ pub enum AggrMethod {
 mod tests {
     use crate::aggr_method::AggrMethod;
     use std::str::FromStr;
+    use strum::VariantNames;
 
+    /// Clause 4.5.19.1: `aggrMethods = "avg" / "distinctCount" / "max" /
+    /// "min" / "stddev" / "sum" / "sumsq" / "totalCount"`.
     #[test]
-    fn aggr_method_display_and_parse_round_trip() {
-        for variant in [
-            AggrMethod::Avg,
-            AggrMethod::Min,
-            AggrMethod::Max,
-            AggrMethod::Sum,
-            AggrMethod::SumSq,
-            AggrMethod::StdDev,
-            AggrMethod::TotalCount,
-            AggrMethod::DistinctCount,
-        ] {
-            let rendered = variant.to_string();
-            let parsed = AggrMethod::from_str(&rendered).expect("parse aggrMethod");
-            pretty_assertions::assert_eq!(parsed, variant, "round-trip failed for {variant}");
+    fn every_aggregation_method_is_spelled_as_clause_4_5_19_1_lists_it() {
+        let table = [
+            (AggrMethod::Avg, "avg"),
+            (AggrMethod::Min, "min"),
+            (AggrMethod::Max, "max"),
+            (AggrMethod::Sum, "sum"),
+            (AggrMethod::SumSq, "sumsq"),
+            (AggrMethod::StdDev, "stddev"),
+            (AggrMethod::TotalCount, "totalCount"),
+            (AggrMethod::DistinctCount, "distinctCount"),
+        ];
+        for (variant, literal) in table {
+            pretty_assertions::assert_eq!(variant.to_string(), literal);
+            pretty_assertions::assert_eq!(AggrMethod::from_str(literal), Ok(variant), "{literal}");
+        }
+        let mut variants = AggrMethod::VARIANTS.to_vec();
+        variants.sort_unstable();
+        pretty_assertions::assert_eq!(variants, ["avg", "distinctCount", "max", "min", "stddev", "sum", "sumsq", "totalCount"]);
+        for refused in ["median", "Avg", "sumSq"] {
+            pretty_assertions::assert_eq!(AggrMethod::from_str(refused), Err(strum::ParseError::VariantNotFound), "{refused}");
         }
     }
 }

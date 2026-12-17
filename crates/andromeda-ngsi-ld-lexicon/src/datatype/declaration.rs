@@ -155,7 +155,10 @@ mod tests {
     fn a_declaration_that_is_no_absolute_iri_is_refused() {
         let relative = reference("Integer");
         let refusal = LiteralDeclaration::new(Some(&relative), None).deciding();
-        assert!(matches!(refusal, Err(DatatypeError::NotAnIri(_))), "got {refusal:?}");
+        assert!(
+            matches!(&refusal, Err(DatatypeError::NotAnIri(datatype)) if *datatype == relative),
+            "got {refusal:?}"
+        );
     }
 
     #[test]
@@ -172,7 +175,11 @@ mod tests {
         ] {
             let refusal = LiteralDeclaration::new(Some(&datatype), Some(&value_type)).agree();
             assert!(
-                matches!(refusal, Err(DatatypeError::ConflictingDeclarations { .. })),
+                matches!(
+                    &refusal,
+                    Err(DatatypeError::ConflictingDeclarations { datatype: written, value_type: declared })
+                        if *written == datatype && *declared == value_type
+                ),
                 "{datatype} beside {value_type}: {refusal:?}"
             );
         }

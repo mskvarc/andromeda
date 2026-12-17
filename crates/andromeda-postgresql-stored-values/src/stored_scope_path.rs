@@ -54,6 +54,7 @@ mod tests {
     use crate::stored_scope_path::StoredScopePath;
     use andromeda_ngsi_ld_lexicon::scope::path::ScopePath;
     use pretty_assertions::assert_eq;
+    use proptest::prelude::*;
 
     fn path(raw: &str) -> ScopePath {
         raw.parse::<ScopePath>().expect("valid scope path")
@@ -93,5 +94,22 @@ mod tests {
     fn unicode_levels_survive_the_label_path() {
         let unicode = path("/M\u{00fc}nchen/Stra\u{00df}e");
         assert_eq!(StoredScopePath::from(&unicode).label_path, "M\u{00fc}nchen.Stra\u{00df}e");
+    }
+
+    proptest! {
+        /// A label is the level it labels, so the label path splits back into
+        /// the Scope's levels, in order, whether the Scope was written with its
+        /// leading `/` or without.
+        #[test]
+        fn a_label_path_splits_back_into_the_levels_of_its_scope(
+            levels in prop::collection::vec("[A-Za-z\u{00c0}-\u{00d6}][A-Za-z0-9_\u{00df}-\u{00f6}]{0,12}", 1..6),
+        ) {
+            for written in [format!("/{}", levels.join("/")), levels.join("/")] {
+                let scope = path(&written);
+                let stored = StoredScopePath::from(&scope);
+                prop_assert_eq!(stored.label_path.split('.').collect::<Vec<_>>(), levels.iter().map(String::as_str).collect::<Vec<_>>());
+                prop_assert_eq!(stored.written, written.as_str());
+            }
+        }
     }
 }

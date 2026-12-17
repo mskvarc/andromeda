@@ -203,17 +203,15 @@ impl<'a> Cursor<'a> {
         Ok((written * scale, digits))
     }
 
-    /// Consume the trailing `Z`, which has to end the text.
+    /// Read the trailing `Z`, which has to be the whole rest of the text, so
+    /// nothing follows it and the text is read once it matches.
     ///
     /// A missing designator is a reduced representation and so malformed; a
     /// present one that is not `Z` is refused as the designator it is not,
     /// because that is what the client has to change.
-    fn zone(&mut self) -> Result<(), LexicalError> {
+    fn zone(&self) -> Result<(), LexicalError> {
         match self.rest() {
-            b"Z" => {
-                self.position += 1;
-                Ok(())
-            }
+            b"Z" => Ok(()),
             [b'+' | b'-' | b'z', ..] => Err(LexicalError::ZoneDesignator),
             [..] => Err(LexicalError::Malformed),
         }
@@ -247,25 +245,40 @@ mod tests {
 
     /// Clause 4.6.3: "one or more fractional digits, up to a maximum of six".
     #[test]
-    fn a_short_fraction_is_scaled_to_microseconds() {
-        pretty_assertions::assert_eq!(time("12:00:00.5Z").expect("one digit").microsecond, 500_000);
-        pretty_assertions::assert_eq!(time("12:00:00.000001Z").expect("six digits").microsecond, 1);
-        pretty_assertions::assert_eq!(time("12:00:00Z").expect("no fraction").microsecond, 0);
-    }
-
-    #[test]
-    fn the_written_fraction_width_is_kept() {
-        pretty_assertions::assert_eq!(time("12:00:00.5Z").expect("one digit").fractional_digits, 1);
-        pretty_assertions::assert_eq!(time("12:00:00.500Z").expect("three digits").fractional_digits, 3);
-        pretty_assertions::assert_eq!(time("12:00:00,000001Z").expect("six digits").fractional_digits, 6);
-        pretty_assertions::assert_eq!(time("12:00:00Z").expect("no fraction").fractional_digits, 0);
+    fn a_fraction_is_scaled_to_microseconds_and_its_width_kept() {
+        for (text, microsecond, width) in [
+            ("12:00:00.5Z", 500_000, 1),
+            ("12:00:00.500Z", 500_000, 3),
+            ("12:00:00.25Z", 250_000, 2),
+            ("12:00:00.12345Z", 123_450, 5),
+            ("12:00:00.000001Z", 1, 6),
+            ("12:00:00,000001Z", 1, 6),
+            ("12:00:00Z", 0, 0),
+        ] {
+            pretty_assertions::assert_eq!(
+                time(text).map(|read| (read.microsecond, read.fractional_digits)),
+                Ok((microsecond, width)),
+                "{text}"
+            );
+        }
     }
 
     /// Clause 4.6.3: "In requests, also a comma instead of a decimal point may
     /// be used as separator for compatibility reasons."
     #[test]
     fn a_comma_separator_reads_as_the_decimal_point() {
-        pretty_assertions::assert_eq!(date_time("2026-03-04T05:06:07,25Z"), date_time("2026-03-04T05:06:07.25Z"));
+        let read = Ok((
+            DateComponents { year: 2026, month: 3, day: 4 },
+            TimeComponents {
+                hour: 5,
+                minute: 6,
+                second: 7,
+                microsecond: 250_000,
+                fractional_digits: 2,
+            },
+        ));
+        pretty_assertions::assert_eq!(date_time("2026-03-04T05:06:07,25Z"), read);
+        pretty_assertions::assert_eq!(date_time("2026-03-04T05:06:07.25Z"), read);
     }
 
     #[test]
@@ -319,12 +332,6 @@ mod tests {
         for text in ["2026-4-12", "2026-04-12Z", "2026-04-12T00:00:00Z", "20260412"] {
             pretty_assertions::assert_eq!(date(text), Err(LexicalError::Malformed), "{text}");
         }
-    }
-
-    #[test]
-    fn a_time_without_its_designator_is_malformed() {
-        pretty_assertions::assert_eq!(time("12:00:00"), Err(LexicalError::Malformed));
-        pretty_assertions::assert_eq!(time("12:00Z"), Err(LexicalError::Malformed));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The identifier a stored NGSI-LD resource is named by (ETSI GS CIM 009 clause 4.6.2).
+//! The identifier a stored NGSI-LD resource is named by (ETSI GS CIM 009 clause 4.6.3).
 
 use crate::{
     identifier_length::IdentifierTooLong,
@@ -18,7 +18,8 @@ use urn_rs::Urn;
 /// Context Source Registration, a Snapshot, an `EntityMap`, a JSON-LD
 /// `@context`, and the `datasetId` and `instanceId` of an attribute instance.
 ///
-/// Clause 4.6.2 types every one of these as a URI and sets no length on it.
+/// Every one of these is typed as a URI, the clause 4.6.3 data type, which no
+/// clause bounds in length.
 /// Each is nonetheless a key in a B-tree index, and PostgreSQL refuses a B-tree
 /// entry larger than 2704 bytes, so an identifier is a [`Uri`] held to
 /// [`IDENTIFIER_BYTE_LIMIT`] octets in the spelling it is stored and compared
@@ -154,8 +155,8 @@ mod tests {
         uri::{Uri, UriParseError},
     };
     use andromeda_configuration::schema::source_identifier::SourceIdentifier;
-    use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
+    use sonic_rs::error::Category;
     use url::Url;
     use urn_rs::Urn;
 
@@ -166,45 +167,30 @@ mod tests {
     }
 
     #[test]
-    fn a_urn_of_exactly_the_limit_is_an_identifier() {
-        let parsed: Identifier = urn_of_length(IDENTIFIER_BYTE_LIMIT).parse().expect("a URN at the limit");
-        assert_eq!(parsed.as_str().len(), IDENTIFIER_BYTE_LIMIT);
-    }
-
-    #[test]
-    fn a_urn_one_byte_past_the_limit_is_too_long() {
+    fn an_identifier_is_admitted_at_the_limit_and_refused_one_octet_past_it() {
+        let at_limit = urn_of_length(IDENTIFIER_BYTE_LIMIT);
+        assert_eq!(at_limit.parse::<Identifier>().map(|id| id.as_str().to_owned()), Ok(at_limit.clone()));
         assert_eq!(
             urn_of_length(IDENTIFIER_BYTE_LIMIT + 1).parse::<Identifier>(),
-            Err(IdentifierParseError::TooLong(IdentifierTooLong {
-                length: IDENTIFIER_BYTE_LIMIT + 1
-            }))
+            Err(IdentifierParseError::TooLong(IdentifierTooLong { length: 1025 }))
         );
     }
 
-    /// A two-octet character counts twice: 600 of them are 1200 octets, past
-    /// the limit, although the identifier is well under 1024 characters.
+    /// A non-ASCII IRI (clause 3.1 NOTE 2) counts each two-octet character
+    /// twice: 502 of them after a 20-octet prefix reach 1024 octets, and 600
+    /// after a 21-octet one pass the limit at well under 1024 characters.
     #[test]
-    fn the_limit_counts_utf8_octets_not_characters() {
-        let raw = format!("urn:ngsi-ld:Building:{}", "\u{e9}".repeat(600));
-        assert!(raw.chars().count() < IDENTIFIER_BYTE_LIMIT);
+    fn a_non_ascii_identifier_is_bounded_in_octets() {
+        let at_limit = format!("urn:ngsi-ld:Ciudad:x{}", "\u{e9}".repeat(502));
+        assert_eq!(at_limit.parse::<Identifier>().map(|id| id.as_str().len()), Ok(1024));
         assert_eq!(
-            raw.parse::<Identifier>(),
-            Err(IdentifierParseError::TooLong(IdentifierTooLong { length: raw.len() }))
+            format!("{at_limit}a").parse::<Identifier>(),
+            Err(IdentifierParseError::TooLong(IdentifierTooLong { length: 1025 }))
         );
-    }
-
-    /// A non-ASCII IRI (clause 4.6.2 NOTE 2) whose two-octet characters bring
-    /// it to exactly the limit is an identifier, and one more octet is not.
-    #[test]
-    fn a_non_ascii_iri_at_the_limit_in_octets_is_an_identifier() {
-        let prefix = "urn:ngsi-ld:Ciudad:";
-        let at_limit = format!("{prefix}x{}", "\u{e9}".repeat((IDENTIFIER_BYTE_LIMIT - prefix.len() - 1) / 2));
-        assert_eq!(at_limit.len(), IDENTIFIER_BYTE_LIMIT);
         assert_eq!(
-            at_limit.parse::<Identifier>().map(|identifier| identifier.as_str().len()),
-            Ok(IDENTIFIER_BYTE_LIMIT)
+            format!("urn:ngsi-ld:Building:{}", "\u{e9}".repeat(600)).parse::<Identifier>(),
+            Err(IdentifierParseError::TooLong(IdentifierTooLong { length: 1221 }))
         );
-        assert!(format!("{at_limit}a").parse::<Identifier>().is_err());
     }
 
     /// The URL parser percent-encodes an apostrophe in the query of a special
@@ -215,12 +201,9 @@ mod tests {
     fn the_limit_applies_to_the_normalised_spelling() {
         let prefix = "https://example.com/?a'b";
         let raw = format!("{prefix}{}", "c".repeat(IDENTIFIER_BYTE_LIMIT - 1 - prefix.len()));
-        assert_eq!(raw.len(), IDENTIFIER_BYTE_LIMIT - 1);
         assert_eq!(
             raw.parse::<Identifier>(),
-            Err(IdentifierParseError::TooLong(IdentifierTooLong {
-                length: IDENTIFIER_BYTE_LIMIT + 1
-            }))
+            Err(IdentifierParseError::TooLong(IdentifierTooLong { length: 1025 }))
         );
     }
 
@@ -230,43 +213,14 @@ mod tests {
         assert_eq!(raw.parse::<Identifier>(), Err(IdentifierParseError::Malformed(UriParseError)));
     }
 
-    #[test]
-    fn deserialising_an_over_long_identifier_fails_with_its_length() {
-        let json = sonic_rs::Value::from(&urn_of_length(IDENTIFIER_BYTE_LIMIT + 1));
-        let error = sonic_rs::from_value::<Identifier>(&json).expect_err("an over-long identifier");
-        assert!(error.to_string().contains("1025 bytes"), "{error}");
-    }
-
-    #[test]
-    fn an_identifier_round_trips_through_json_as_its_uri() {
-        let identifier: Identifier = "urn:ngsi-ld:Building:001".parse().expect("a valid identifier");
-        let json = sonic_rs::to_string(&identifier).expect("serialises");
-        assert_eq!(json, "\"urn:ngsi-ld:Building:001\"");
-        assert_eq!(sonic_rs::from_str::<Identifier>(&json).expect("deserialises"), identifier);
-    }
-
     /// A reference is any URI; it is an identifier only when it is short enough
     /// to name a stored resource.
     #[test]
     fn a_uri_becomes_an_identifier_only_within_the_limit() {
         let short: Uri = urn_of_length(IDENTIFIER_BYTE_LIMIT).parse().expect("a URI");
         assert_eq!(Identifier::try_from(short.clone()).map(Uri::from), Ok(short));
-
         let long: Uri = urn_of_length(6000).parse().expect("a URI of any length");
         assert_eq!(Identifier::try_from(long), Err(IdentifierTooLong { length: 6000 }));
-    }
-
-    #[test]
-    fn a_foreign_urn_url_or_iri_past_the_limit_is_no_identifier() {
-        let urn: Urn = urn_of_length(IDENTIFIER_BYTE_LIMIT + 1).parse().expect("a URN");
-        assert!(Identifier::try_from(urn).is_err());
-
-        let url: Url = format!("https://example.com/{}", "a".repeat(IDENTIFIER_BYTE_LIMIT)).parse().expect("a URL");
-        let uri = Uri::try_from(url).expect("a URL is a URI of any length");
-        assert!(Identifier::try_from(uri).is_err());
-
-        let iri = IriBuf::new(format!("https://example.com/{}", "\u{e9}".repeat(IDENTIFIER_BYTE_LIMIT))).expect("an IRI");
-        assert!(Identifier::try_from(Uri::from(iri)).is_err());
     }
 
     #[test]
@@ -276,21 +230,42 @@ mod tests {
             Identifier::try_from(&configured).map(|identifier| identifier.as_str().to_owned()),
             Ok("urn:ngsi-ld:ContextSourceIdentity:node".to_owned())
         );
-
         let long: SourceIdentifier = urn_of_length(IDENTIFIER_BYTE_LIMIT + 1).parse().expect("an IRI of any length");
         assert_eq!(
             Identifier::try_from(&long),
-            Err(IdentifierParseError::TooLong(IdentifierTooLong {
-                length: IDENTIFIER_BYTE_LIMIT + 1
-            }))
+            Err(IdentifierParseError::TooLong(IdentifierTooLong { length: 1025 }))
         );
+    }
+
+    #[test]
+    fn an_identifier_is_a_json_string_read_within_its_bound() {
+        let identifier: Identifier = "urn:ngsi-ld:Building:001".parse().expect("a valid identifier");
+        assert_eq!(sonic_rs::to_string(&identifier).expect("serialises"), "\"urn:ngsi-ld:Building:001\"");
+        assert_eq!(
+            sonic_rs::from_str::<Identifier>("\"urn:ngsi-ld:Building:001\"").expect("deserialises"),
+            identifier
+        );
+        let refused = sonic_rs::from_str::<Identifier>(&format!("\"{}\"", urn_of_length(IDENTIFIER_BYTE_LIMIT + 1))).expect_err("past the bound");
+        assert_eq!(refused.classify(), Category::TypeUnmatched);
+    }
+
+    #[test]
+    fn a_foreign_urn_or_url_is_an_identifier_only_within_the_limit_and_the_uri_grammar() {
+        let urn: Urn = urn_of_length(IDENTIFIER_BYTE_LIMIT + 1).parse().expect("a URN");
+        assert_eq!(Identifier::try_from(urn), Err(IdentifierTooLong { length: 1025 }));
+        let url = Url::parse(&format!("https://example.com/{}", "a".repeat(IDENTIFIER_BYTE_LIMIT))).expect("a URL");
+        assert_eq!(
+            Identifier::try_from(url),
+            Err(IdentifierParseError::TooLong(IdentifierTooLong { length: 1044 }))
+        );
+        let spaced = Url::parse("urn:ngsi-ld:Building:has space").expect("the WHATWG parser keeps the space");
+        assert_eq!(Identifier::try_from(spaced), Err(IdentifierParseError::Malformed(UriParseError)));
     }
 
     #[test]
     fn an_identifier_reads_as_the_uri_it_wraps() {
         let identifier: Identifier = "https://example.com/entity/1".parse().expect("a valid identifier");
-        assert!(identifier.as_url().is_some(), "an identifier exposes the URI's own views");
-        assert_eq!(AsRef::<str>::as_ref(&identifier), "https://example.com/entity/1");
+        assert_eq!(identifier.as_str(), "https://example.com/entity/1");
         assert_eq!(identifier.as_uri().as_str(), "https://example.com/entity/1");
     }
 }

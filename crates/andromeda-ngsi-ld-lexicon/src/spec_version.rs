@@ -120,7 +120,7 @@ impl FromStr for SpecVersion {
 
 #[cfg(test)]
 mod tests {
-    use crate::spec_version::SpecVersion;
+    use crate::spec_version::{SpecVersion, SpecVersionParseError};
     use std::str::FromStr;
 
     #[test]
@@ -134,10 +134,8 @@ mod tests {
         assert!(SpecVersion::new(1, 10) > SpecVersion::V1_9);
     }
 
-    /// `precedes` agrees with the derived order in both directions and is
-    /// strict: no version precedes itself.
     #[test]
-    fn precedes_is_the_strict_derived_order() {
+    fn a_version_precedes_another_exactly_when_it_orders_before_it() {
         let versions = [
             SpecVersion::new(0, 9),
             SpecVersion::V1_0,
@@ -154,44 +152,68 @@ mod tests {
         }
     }
 
+    /// Clause 4.3.6.8 writes a version "in the form major.minor, for example
+    /// 1.5", and a leading zero is still a decimal integer.
     #[test]
-    fn every_named_version_renders_and_parses_back() {
-        for version in [SpecVersion::V1_0, SpecVersion::V1_3, SpecVersion::V1_4, SpecVersion::V1_8, SpecVersion::V1_9] {
-            pretty_assertions::assert_eq!(SpecVersion::from_str(&version.to_string()), Ok(version));
+    fn a_version_is_written_and_read_as_major_dot_minor() {
+        for (text, version) in [
+            ("1.0", SpecVersion::V1_0),
+            ("1.3", SpecVersion::V1_3),
+            ("1.4", SpecVersion::V1_4),
+            ("1.5", SpecVersion::V1_5),
+            ("1.8", SpecVersion::V1_8),
+            ("1.9", SpecVersion::V1_9),
+            ("1.10", SpecVersion::new(1, 10)),
+            ("2.10", SpecVersion::new(2, 10)),
+        ] {
+            pretty_assertions::assert_eq!(SpecVersion::from_str(text), Ok(version), "{text}");
+            pretty_assertions::assert_eq!(version.to_string(), text);
         }
-        pretty_assertions::assert_eq!(SpecVersion::V1_9.to_string(), "1.9");
+        pretty_assertions::assert_eq!("01.5".parse::<SpecVersion>(), Ok(SpecVersion::new(1, 5)));
     }
 
     #[test]
-    fn a_version_the_tables_do_not_name_still_parses_in_major_dot_minor_form() {
-        pretty_assertions::assert_eq!(SpecVersion::from_str("1.5"), Ok(SpecVersion::new(1, 5)));
-    }
-
-    #[test]
-    fn an_unnamed_version_snaps_down_to_the_nearest_supported_one() {
-        pretty_assertions::assert_eq!(SpecVersion::new(1, 5).nearest_supported(), SpecVersion::V1_4);
-        pretty_assertions::assert_eq!(SpecVersion::new(1, 1).nearest_supported(), SpecVersion::V1_0);
-        pretty_assertions::assert_eq!(SpecVersion::new(1, 6).nearest_supported(), SpecVersion::V1_4);
-    }
-
-    #[test]
-    fn a_named_version_is_its_own_nearest_supported_version() {
+    fn the_nearest_supported_version_is_the_greatest_one_not_newer() {
+        for (version, nearest) in [
+            (SpecVersion::V1_0, SpecVersion::V1_0),
+            (SpecVersion::V1_3, SpecVersion::V1_3),
+            (SpecVersion::V1_4, SpecVersion::V1_4),
+            (SpecVersion::V1_8, SpecVersion::V1_8),
+            (SpecVersion::V1_9, SpecVersion::V1_9),
+            (SpecVersion::new(1, 1), SpecVersion::V1_0),
+            (SpecVersion::new(1, 5), SpecVersion::V1_4),
+            (SpecVersion::new(1, 6), SpecVersion::V1_4),
+            (SpecVersion::new(1, 7), SpecVersion::V1_4),
+            (SpecVersion::new(1, 10), SpecVersion::V1_9),
+            (SpecVersion::new(1, 12), SpecVersion::V1_9),
+            (SpecVersion::new(2, 0), SpecVersion::V1_9),
+        ] {
+            pretty_assertions::assert_eq!(version.nearest_supported(), nearest, "{version}");
+        }
         for version in SpecVersion::SUPPORTED {
             pretty_assertions::assert_eq!(version.nearest_supported(), version);
         }
     }
 
     #[test]
-    fn versions_outside_the_supported_range_snap_to_its_ends() {
-        pretty_assertions::assert_eq!(SpecVersion::new(2, 0).nearest_supported(), SpecVersion::CONFORMANT);
-        pretty_assertions::assert_eq!(SpecVersion::new(1, 12).nearest_supported(), SpecVersion::CONFORMANT);
-        pretty_assertions::assert_eq!(SpecVersion::new(0, 9).nearest_supported(), SpecVersion::V1_0);
+    fn a_version_older_than_every_supported_one_snaps_to_the_oldest() {
+        for version in [SpecVersion::new(0, 9), SpecVersion::new(0, 1)] {
+            pretty_assertions::assert_eq!(version.nearest_supported(), SpecVersion::V1_0, "{version}");
+        }
+    }
+
+    #[test]
+    fn a_version_reads_back_its_two_components() {
+        let version = SpecVersion::new(2, 10);
+        pretty_assertions::assert_eq!((version.major(), version.minor()), (2, 10));
     }
 
     #[test]
     fn a_token_outside_the_major_dot_minor_form_does_not_parse() {
-        for token in ["v1", "1", "1.5.2", "one.five", "", ".5", "1.", "+1.5", " 1.5"] {
-            assert!(SpecVersion::from_str(token).is_err(), "{token:?} must not parse");
+        for token in [
+            "v1", "1", "1.5.2", "one.five", "", ".5", "1.", "+1.5", " 1.5", "65536.0", "1.65536", "1.+5", "-1.5", "1.5\n",
+        ] {
+            pretty_assertions::assert_eq!(SpecVersion::from_str(token), Err(SpecVersionParseError), "{token:?}");
         }
     }
 }

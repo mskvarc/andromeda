@@ -68,13 +68,17 @@ macro_rules! constant_string {
 
 #[cfg(test)]
 mod tests {
-    use sonic_rs::Value;
+    use sonic_rs::{Value, error::Category};
 
     constant_string!(SampleType, "Sample");
 
     #[test]
     fn a_constant_string_serialises_to_exactly_its_literal() {
-        pretty_assertions::assert_eq!(sonic_rs::to_value(&SampleType).expect("serialises"), sonic_rs::json!("Sample"));
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&SampleType).expect("serialises"), "\"Sample\"");
+    }
+
+    #[test]
+    fn a_constant_string_displays_as_its_literal() {
         pretty_assertions::assert_eq!(SampleType.to_string(), "Sample");
     }
 
@@ -88,8 +92,15 @@ mod tests {
 
     #[test]
     fn a_constant_string_rejects_anything_but_its_literal() {
-        assert!(sonic_rs::from_str::<SampleType>("\"Other\"").is_err());
-        assert!(sonic_rs::from_value::<SampleType>(&Value::from("Other")).is_err());
-        assert!(sonic_rs::from_value::<SampleType>(&Value::new()).is_err());
+        let refusals = [
+            sonic_rs::from_str::<SampleType>("\"Other\""),
+            sonic_rs::from_value::<SampleType>(&Value::from("Other")),
+            sonic_rs::from_value::<SampleType>(&Value::new()),
+            sonic_rs::from_value::<SampleType>(&Value::from(1)),
+            sonic_rs::from_value::<SampleType>(&Value::from(true)),
+        ];
+        for (row, refused) in refusals.into_iter().enumerate() {
+            pretty_assertions::assert_eq!(refused.map_err(|error| error.classify()), Err(Category::TypeUnmatched), "row {row}");
+        }
     }
 }
