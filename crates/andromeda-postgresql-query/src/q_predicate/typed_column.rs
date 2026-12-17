@@ -42,7 +42,7 @@ use crate::{
         value_column::ValueColumn,
     },
 };
-use andromeda_ngsi_ld_lexicon::time::{date::NgsiLdDate, time_of_day::NgsiLdTime};
+use andromeda_ngsi_ld_lexicon::time::time_of_day::NgsiLdTime;
 use andromeda_ngsi_ld_number::declared_number::NonFinite;
 use andromeda_ngsi_ld_query::filter::reading::{comparator::Comparator, operand::Operand, target_kind::TargetKind};
 use andromeda_postgresql_seaquery::{
@@ -298,7 +298,7 @@ pub fn bound_operand(operand: &Operand, kind: TargetKind) -> SimpleExpr {
         Operand::Uri(uri) => SeaExpr::val(uri.against(kind)),
         Operand::Boolean(value) => SeaExpr::val(*value),
         Operand::DateTime(instant) => SeaExpr::val(*instant),
-        Operand::Date(date) => SeaExpr::val(NgsiLdDate::from(*date).to_string()),
+        Operand::Date(date) => SeaExpr::val(date.to_string()),
         Operand::Time(time) => SeaExpr::val(NgsiLdTime::normalise(*time).to_string()),
     }
 }
@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn date_and_time_operands_never_read_the_overflow_column() {
-        let date = "2024-01-15".parse::<NgsiLdDate>().expect("a date").get();
+        let date = "2024-01-15".parse::<NgsiLdDate>().expect("a date");
         let time = "12:00:00Z".parse::<NgsiLdTime>().expect("a time").get();
         for (scalar_index, operand) in [Operand::Date(date), Operand::Time(time)].into_iter().enumerate() {
             for (op_index, comparator) in [Comparator::Equal, ORDERINGS[0], ORDERINGS[2]].into_iter().enumerate() {
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn a_date_operand_reads_value_kind_8() {
-        let date = "2024-01-15".parse::<NgsiLdDate>().expect("a date").get();
+        let date = "2024-01-15".parse::<NgsiLdDate>().expect("a date");
         let statement = render(current(&Operand::Date(date), Comparator::Equal));
         assert_statement_snapshot!("typed-column-a-date-operand-reads-value-kind-8", statement);
     }

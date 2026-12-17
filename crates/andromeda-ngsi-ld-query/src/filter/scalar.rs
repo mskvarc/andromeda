@@ -9,7 +9,7 @@ use andromeda_ngsi_ld_lexicon::time::{
     value::TimeValueForm,
 };
 use andromeda_ngsi_ld_number::JsonNumber;
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, NaiveTime, Utc};
 use iri_rs::Iri;
 
 /// A scalar value in a `q` filter.
@@ -37,7 +37,7 @@ pub enum Scalar {
     /// An RFC 3339 `date-time`, normalised to UTC.
     DateTime(DateTime<Utc>),
     /// An RFC 3339 `full-date`.
-    Date(NaiveDate),
+    Date(NgsiLdDate),
     /// An RFC 3339 `full-time`, normalised to UTC.
     Time(NaiveTime),
 }
@@ -81,7 +81,7 @@ impl Scalar {
                 .parse::<NgsiLdDateTime>()
                 .map(|instant| Scalar::DateTime(instant.get()))
                 .map_err(FilterError::InvalidDateTime),
-            Some(TimeValueForm::Date) => raw.parse::<NgsiLdDate>().map(|date| Scalar::Date(date.get())).map_err(FilterError::InvalidDate),
+            Some(TimeValueForm::Date) => raw.parse::<NgsiLdDate>().map(Scalar::Date).map_err(FilterError::InvalidDate),
             Some(TimeValueForm::Time) => raw.parse::<NgsiLdTime>().map(|time| Scalar::Time(time.get())).map_err(FilterError::InvalidTime),
         }
     }
@@ -117,7 +117,7 @@ impl Scalar {
             Scalar::Bool(value) => value.to_string(),
             Scalar::Str(value) | Scalar::Uri(value) => value.clone(),
             Scalar::DateTime(value) => instant_text(*value),
-            Scalar::Date(value) => NgsiLdDate::from(*value).to_string(),
+            Scalar::Date(value) => value.to_string(),
             Scalar::Time(value) => time_of_day_text(*value),
         }
     }

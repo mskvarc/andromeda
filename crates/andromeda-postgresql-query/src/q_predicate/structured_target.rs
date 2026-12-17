@@ -69,7 +69,6 @@ use andromeda_json_literal::json_text::quoted;
 use andromeda_ngsi_ld_lexicon::{
     datatype::declared_value::NumberSpelling,
     time::{
-        date::NgsiLdDate,
         rendering::{instant_text, time_of_day_text},
         value::TimeValueForm,
     },
@@ -282,7 +281,7 @@ fn member_text(operand: &Operand) -> MemberText {
         },
         Operand::Date(date) => MemberText::Declared {
             form: TimeValueForm::Date,
-            value: quoted(&NgsiLdDate::from(*date).to_string()),
+            value: quoted(&date.to_string()),
         },
         Operand::Time(time) => MemberText::Declared {
             form: TimeValueForm::Time,
@@ -460,7 +459,7 @@ mod tests {
 
     #[test]
     fn a_date_operand_is_contained_as_its_one_text() {
-        let date = "2024-01-01".parse::<NgsiLdDate>().expect("valid date").get();
+        let date = "2024-01-01".parse::<NgsiLdDate>().expect("valid date");
         let statement = render(carries_operand(&column(), &value_type(), &family(), &Operand::Date(date)));
         assert_statement_snapshot!("structured-target-a-date-operand-is-contained-as-its-one-text", statement);
     }

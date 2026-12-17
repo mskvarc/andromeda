@@ -23,7 +23,12 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 ///
 /// A finer instant (a clock reading carries nanoseconds) is spelled at the
 /// microsecond it is stored at, so an answer written before storage and one
-/// read back after agree.
+/// read back after agree. The instant is the broker's clock, one derived from
+/// it, a stamp the store wrote from it, or an [`NgsiLdDateTime`]: an instant
+/// outside the years 0000 to 9999 would be spelled with a signed year, which
+/// is no clause 4.6.3 `DateTime`.
+///
+/// [`NgsiLdDateTime`]: crate::time::date_time::NgsiLdDateTime
 #[must_use]
 pub fn instant_text(instant: DateTime<Utc>) -> String {
     InstantSpelling::of(instant).to_string()
@@ -74,47 +79,49 @@ mod tests {
         Utc.with_ymd_and_hms(2024, 6, 15, 12, 30, 0).single().expect("a valid instant")
     }
 
+    /// No fraction for a whole second, three digits for a whole millisecond,
+    /// six for any other microsecond; clause 4.6.3 admits six digits at most,
+    /// so a nanosecond reading is spelled at its microsecond.
     #[test]
-    fn a_whole_second_is_spelled_without_a_fraction() {
-        pretty_assertions::assert_eq!(instant_text(noon()), "2024-06-15T12:30:00Z");
-    }
-
-    #[test]
-    fn a_whole_millisecond_is_spelled_with_three_digits() {
-        pretty_assertions::assert_eq!(instant_text(noon() + TimeDelta::milliseconds(750)), "2024-06-15T12:30:00.750Z");
-    }
-
-    #[test]
-    fn any_other_microsecond_is_spelled_with_six_digits() {
-        pretty_assertions::assert_eq!(instant_text(noon() + TimeDelta::microseconds(123_456)), "2024-06-15T12:30:00.123456Z");
-        pretty_assertions::assert_eq!(instant_text(noon() + TimeDelta::microseconds(90)), "2024-06-15T12:30:00.000090Z");
-    }
-
-    /// Clause 4.6.3 admits six fractional digits at most, so a nanosecond clock
-    /// reading is spelled at the microsecond it is stored at.
-    #[test]
-    fn a_nanosecond_instant_is_spelled_at_its_microsecond() {
-        pretty_assertions::assert_eq!(instant_text(noon() + TimeDelta::nanoseconds(90_386)), "2024-06-15T12:30:00.000090Z");
-        pretty_assertions::assert_eq!(instant_text(noon() + TimeDelta::nanoseconds(123_000_999)), "2024-06-15T12:30:00.123Z");
+    fn an_instant_is_spelled_with_the_fraction_its_microsecond_needs() {
+        for (offset, spelled) in [
+            (TimeDelta::zero(), "2024-06-15T12:30:00Z"),
+            (TimeDelta::milliseconds(750), "2024-06-15T12:30:00.750Z"),
+            (TimeDelta::milliseconds(500), "2024-06-15T12:30:00.500Z"),
+            (TimeDelta::milliseconds(1), "2024-06-15T12:30:00.001Z"),
+            (TimeDelta::microseconds(1), "2024-06-15T12:30:00.000001Z"),
+            (TimeDelta::microseconds(123_456), "2024-06-15T12:30:00.123456Z"),
+            (TimeDelta::microseconds(90), "2024-06-15T12:30:00.000090Z"),
+            (TimeDelta::microseconds(1_010), "2024-06-15T12:30:00.001010Z"),
+            (TimeDelta::nanoseconds(90_386), "2024-06-15T12:30:00.000090Z"),
+            (TimeDelta::nanoseconds(123_000_999), "2024-06-15T12:30:00.123Z"),
+            (TimeDelta::nanoseconds(999), "2024-06-15T12:30:00Z"),
+        ] {
+            pretty_assertions::assert_eq!(instant_text(noon() + offset), spelled, "{offset}");
+        }
     }
 
     #[test]
     fn a_time_of_day_a_client_reads_carries_its_minimal_fraction() {
-        let time = |nano| NaiveTime::from_hms_nano_opt(12, 0, 0, nano).expect("a time of day");
-        pretty_assertions::assert_eq!(time_of_day_text(time(0)), "12:00:00Z");
-        pretty_assertions::assert_eq!(time_of_day_text(time(250_000_000)), "12:00:00.250Z");
-        pretty_assertions::assert_eq!(time_of_day_text(time(123_456_789)), "12:00:00.123456Z");
+        for (nano, spelled) in [(0, "12:00:00Z"), (250_000_000, "12:00:00.250Z"), (123_456_789, "12:00:00.123456Z")] {
+            let time = NaiveTime::from_hms_nano_opt(12, 0, 0, nano).expect("a time of day");
+            pretty_assertions::assert_eq!(time_of_day_text(time), spelled);
+        }
     }
 
     #[test]
     fn a_stored_time_of_day_always_carries_six_digits() {
-        let time = NaiveTime::from_hms_nano_opt(12, 0, 0, 500_000_999).expect("a time of day");
-        pretty_assertions::assert_eq!(fixed_width_time_of_day_text(time), "12:00:00.500000Z");
+        for (nano, spelled) in [(0, "12:00:00.000000Z"), (500_000_999, "12:00:00.500000Z")] {
+            let time = NaiveTime::from_hms_nano_opt(12, 0, 0, nano).expect("a time of day");
+            pretty_assertions::assert_eq!(fixed_width_time_of_day_text(time), spelled);
+        }
     }
 
     #[test]
     fn a_date_is_zero_padded() {
-        let date = NaiveDate::from_ymd_opt(26, 4, 2).expect("a date");
-        pretty_assertions::assert_eq!(date_text(date), "0026-04-02");
+        for ((year, month, day), spelled) in [((26, 4, 2), "0026-04-02"), ((0, 1, 1), "0000-01-01"), ((9999, 12, 31), "9999-12-31")] {
+            let date = NaiveDate::from_ymd_opt(year, month, day).expect("a date");
+            pretty_assertions::assert_eq!(date_text(date), spelled);
+        }
     }
 }

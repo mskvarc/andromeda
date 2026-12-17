@@ -9,7 +9,6 @@
 //! the recheck.
 
 use andromeda_ngsi_ld_lexicon::time::{
-    date::NgsiLdDate,
     rendering::{instant_text, time_of_day_text},
     time_of_day::NgsiLdTime,
 };
@@ -42,7 +41,7 @@ pub fn operand_keys(path: PathHash, operand: &Operand) -> Vec<SubAttributeKey> {
             key(KeyedValue::Text(&instant_text(*instant), TextKind::String)),
         ],
         Operand::Date(date) => {
-            let text = NgsiLdDate::from(*date).to_string();
+            let text = date.to_string();
             vec![key(KeyedValue::Text(&text, TextKind::Date)), key(KeyedValue::Text(&text, TextKind::String))]
         }
         Operand::Time(time) => vec![
@@ -102,7 +101,7 @@ mod tests {
 
     #[test]
     fn a_date_operand_reads_its_kind_key_and_its_string_key() {
-        let date = "2024-01-01".parse::<NgsiLdDate>().expect("a date").get();
+        let date = "2024-01-01".parse::<NgsiLdDate>().expect("a date");
         assert_eq!(
             operand_keys(path(), &Operand::Date(date)),
             vec![
