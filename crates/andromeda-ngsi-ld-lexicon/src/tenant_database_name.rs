@@ -23,3 +23,18 @@ impl TenantDatabaseName {
         &self.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::tenant_database_name::TenantDatabaseName;
+
+    #[test]
+    fn a_database_name_is_spelled_as_the_store_spelled_it() {
+        let name = TenantDatabaseName::from(String::from("andromeda_tenant_3f2a"));
+        pretty_assertions::assert_eq!(
+            (name.as_str(), AsRef::<str>::as_ref(&name), name.to_string()),
+            ("andromeda_tenant_3f2a", "andromeda_tenant_3f2a", String::from("andromeda_tenant_3f2a"))
+        );
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&name).expect("serialises"), "\"andromeda_tenant_3f2a\"");
+    }
+}

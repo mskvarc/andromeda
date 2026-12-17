@@ -258,7 +258,7 @@ mod tests {
         for row in ["urn:ngsi-ld:Ciudad:Par\u{ed}s", "https://example.com/Ciudad/Par\u{ed}s"] {
             let parsed: Uri = row.parse().expect(row);
             assert!(matches!(parsed.view(), UriView::Iri(_)), "{parsed:?}");
-            pretty_assertions::assert_eq!(parsed.as_str(), row);
+            pretty_assertions::assert_eq!((parsed.as_str(), AsRef::<str>::as_ref(&parsed)), (row, row));
         }
     }
 

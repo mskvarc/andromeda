@@ -309,6 +309,7 @@ mod tests {
         },
     };
     use andromeda_ngsi_ld_number::JsonNumber;
+    use iri_rs::Iri;
 
     fn reference(iri: &str) -> NgsiLdReference {
         iri.parse().expect("a datatype IRI")
@@ -491,7 +492,19 @@ mod tests {
 
     #[test]
     fn every_recognised_datatype_iri_names_a_recognised_datatype() {
-        for iri in recognised_datatypes() {
+        let recognised: Vec<Iri<&'static str>> = recognised_datatypes().collect();
+        pretty_assertions::assert_eq!(recognised.len(), 3 + RECOGNISED_XSD_DATATYPES.len() + 2);
+        for iri in [
+            "https://uri.etsi.org/ngsi-ld/DateTime",
+            "https://uri.etsi.org/ngsi-ld/Date",
+            "https://uri.etsi.org/ngsi-ld/Time",
+            "http://www.w3.org/2001/XMLSchema#integer",
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString",
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON",
+        ] {
+            assert!(recognised.iter().any(|held| held.as_str() == iri), "{iri}");
+        }
+        for iri in recognised {
             assert!(RecognisedDatatype::of(&reference(iri.as_str())).expect("an IRI").is_some(), "{iri}");
         }
     }
