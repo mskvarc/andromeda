@@ -55,6 +55,7 @@ mod tests {
             "2024-01-01T00:00:00.Z",
             " 2024-01-01T00:00:00Z",
             "2024-01-01T00:00:00Z ",
+            "2024-01-01T00:00:00Z\n",
             "now",
         ] {
             pretty_assertions::assert_eq!(pattern.is_match(text), text.parse::<NgsiLdDateTime>().is_ok(), "{text}");
@@ -79,6 +80,7 @@ mod tests {
             "2024-01-01T00:00:00Z",
             " 2024-01-01",
             "2024-01-01 ",
+            "2024-01-01\n",
             "today",
         ] {
             pretty_assertions::assert_eq!(pattern.is_match(text), text.parse::<NgsiLdDate>().is_ok(), "{text}");
@@ -89,9 +91,10 @@ mod tests {
     /// calendar does not have, which the lexical reader refuses.
     #[test]
     fn the_date_pattern_leaves_the_calendar_check_to_the_store() {
-        let pattern = Regex::new(DATE_PATTERN).expect("a valid pattern");
-        assert!(pattern.is_match("2024-02-30"));
+        assert!(Regex::new(DATE_PATTERN).expect("a valid pattern").is_match("2024-02-30"));
         assert!("2024-02-30".parse::<NgsiLdDate>().is_err());
+        assert!(Regex::new(DATE_TIME_PATTERN).expect("a valid pattern").is_match("2024-02-30T00:00:00Z"));
+        assert!("2024-02-30T00:00:00Z".parse::<NgsiLdDateTime>().is_err());
     }
 
     /// The `Time` pattern matches exactly the texts the lexical reader takes
@@ -116,6 +119,7 @@ mod tests {
             "T08:00:00Z",
             " 08:00:00Z",
             "08:00:00Z ",
+            "08:00:00Z\n",
             "noon",
         ] {
             pretty_assertions::assert_eq!(pattern.is_match(text), text.parse::<NgsiLdTime>().is_ok(), "{text}");

@@ -302,7 +302,11 @@ mod tests {
             recognised::{DatatypeError, RECOGNISED_XSD_DATATYPES, RecognisedDatatype, admit_language_map_value_type, recognised_datatypes},
         },
         reference::NgsiLdReference,
-        time::value::TimeValueForm,
+        time::{
+            date_time::NgsiLdDateTimeError,
+            lexical::LexicalError,
+            value::{TimeValueError, TimeValueForm},
+        },
     };
     use andromeda_ngsi_ld_number::JsonNumber;
 
@@ -328,19 +332,36 @@ mod tests {
         assert!(integer.admits(PrimitiveLiteral::Number(&number("42"))).is_ok());
         assert!(integer.admits(PrimitiveLiteral::Number(&number("4.2e1"))).is_ok());
         assert!(integer.admits(PrimitiveLiteral::String("42")).is_ok());
-        assert!(matches!(
-            integer.admits(PrimitiveLiteral::Number(&number("1.5"))),
-            Err(DatatypeError::NotAValue(_))
-        ));
-        assert!(matches!(integer.admits(PrimitiveLiteral::String("abc")), Err(DatatypeError::NotAValue(_))));
-        assert!(matches!(integer.admits(PrimitiveLiteral::Boolean(true)), Err(DatatypeError::NotAValue(_))));
+        for refused in [
+            PrimitiveLiteral::Number(&number("1.5")),
+            PrimitiveLiteral::String("abc"),
+            PrimitiveLiteral::Boolean(true),
+        ] {
+            assert!(
+                matches!(integer.admits(refused), Err(DatatypeError::NotAValue(iri)) if iri == xsd_rs::XSD_INTEGER),
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]
     fn a_bounded_integer_holds_a_number_to_its_range() {
         let byte = xsd("byte");
-        assert!(byte.admits(PrimitiveLiteral::Number(&number("127"))).is_ok());
-        assert!(byte.admits(PrimitiveLiteral::Number(&number("128"))).is_err());
+        for admitted in ["127", "-128"] {
+            assert!(byte.admits(PrimitiveLiteral::Number(&number(admitted))).is_ok(), "{admitted}");
+        }
+        for refused in ["128", "-129"] {
+            assert!(
+                matches!(byte.admits(PrimitiveLiteral::Number(&number(refused))), Err(DatatypeError::NotAValue(iri)) if iri == xsd_rs::XSD_BYTE),
+                "{refused}"
+            );
+        }
+        let unsigned = xsd("unsignedByte");
+        assert!(unsigned.admits(PrimitiveLiteral::Number(&number("255"))).is_ok());
+        assert!(matches!(
+            unsigned.admits(PrimitiveLiteral::Number(&number("256"))),
+            Err(DatatypeError::NotAValue(iri)) if iri == xsd_rs::XSD_UNSIGNED_BYTE
+        ));
     }
 
     #[test]
@@ -348,21 +369,22 @@ mod tests {
         let boolean = xsd("boolean");
         assert!(boolean.admits(PrimitiveLiteral::Boolean(true)).is_ok());
         assert!(boolean.admits(PrimitiveLiteral::String("false")).is_ok());
-        assert!(boolean.admits(PrimitiveLiteral::Number(&number("1"))).is_err());
-        assert!(boolean.admits(PrimitiveLiteral::String("yes")).is_err());
+        for refused in [PrimitiveLiteral::Number(&number("1")), PrimitiveLiteral::String("yes")] {
+            assert!(
+                matches!(boolean.admits(refused), Err(DatatypeError::NotAValue(iri)) if iri == xsd_rs::XSD_BOOLEAN),
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]
     fn a_string_admits_any_text_and_no_number() {
         let string = xsd("string");
         assert!(string.admits(PrimitiveLiteral::String("2024-01-01T00:00:00Z")).is_ok());
-        assert!(string.admits(PrimitiveLiteral::Number(&number("42"))).is_err());
-    }
-
-    #[test]
-    fn an_xsd_date_refuses_a_day_the_calendar_does_not_have() {
-        assert!(xsd("date").admits(PrimitiveLiteral::String("2024-02-28")).is_ok());
-        assert!(xsd("date").admits(PrimitiveLiteral::String("2024-02-30")).is_err());
+        assert!(matches!(
+            string.admits(PrimitiveLiteral::Number(&number("42"))),
+            Err(DatatypeError::NotAValue(iri)) if iri == xsd_rs::XSD_STRING
+        ));
     }
 
     /// `xsd:dateTime` admits a zone offset; `ngsi-ld:DateTime` does not
@@ -373,13 +395,24 @@ mod tests {
         assert!(xsd("dateTime").admits(offset).is_ok());
         let ngsi_ld = recognised("https://uri.etsi.org/ngsi-ld/DateTime");
         assert_eq!(ngsi_ld, RecognisedDatatype::Time(TimeValueForm::DateTime));
-        assert!(matches!(ngsi_ld.admits(offset), Err(DatatypeError::Time(_))));
+        assert!(matches!(
+            ngsi_ld.admits(offset),
+            Err(DatatypeError::Time(TimeValueError::DateTime(NgsiLdDateTimeError::Lexical(
+                LexicalError::ZoneDesignator
+            ))))
+        ));
     }
 
     #[test]
     fn a_time_datatype_on_a_number_is_refused() {
         let time = recognised("https://uri.etsi.org/ngsi-ld/Time");
-        assert!(matches!(time.admits(PrimitiveLiteral::Number(&number("123"))), Err(DatatypeError::Time(_))));
+        let number = number("123");
+        for literal in [PrimitiveLiteral::Number(&number), PrimitiveLiteral::Boolean(true)] {
+            assert!(
+                matches!(time.admits(literal), Err(DatatypeError::Time(TimeValueError::NotAString))),
+                "{literal:?}"
+            );
+        }
     }
 
     /// Annex C's `"valueType": "Integer"` expands into the default context and
@@ -465,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_datatype_that_is_no_absolute_iri_is_refused() {
-        assert!(matches!(RecognisedDatatype::of(&reference("Integer")), Err(DatatypeError::NotAnIri(_))));
+        assert!(matches!(RecognisedDatatype::of(&reference("Integer")), Err(DatatypeError::NotAnIri(datatype)) if datatype == reference("Integer")));
     }
 
     /// Table 5.2.32-1: the `valueType` of a `LanguageProperty` "shall be equal

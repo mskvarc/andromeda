@@ -38,24 +38,22 @@ mod tests {
         unit_code_admission::{UnitCodeAdmission, unit_code_admission},
     };
 
+    /// Clauses 4.5.2.2, 4.7.3 and 4.5.21.2 give a Property, a `GeoProperty`
+    /// and a `ListProperty` a unit; clauses 4.5.3.2, 4.5.18.2, 4.5.20.2 and
+    /// 4.5.24.2 say it "shall never be present" on the others, and a
+    /// `ListRelationship` lists relationship targets under the same rule.
     #[test]
-    fn the_families_the_specification_leaves_unitless_admit_no_unit_code() {
-        let forbidden = [
-            AttributeType::Relationship,
-            AttributeType::LanguageProperty,
-            AttributeType::VocabProperty,
-            AttributeType::JsonProperty,
-            AttributeType::ListRelationship,
-        ];
-        for attribute_type in forbidden {
-            pretty_assertions::assert_eq!(unit_code_admission(attribute_type), UnitCodeAdmission::Forbidden, "{attribute_type}");
-        }
-    }
-
-    #[test]
-    fn the_quantity_bearing_families_admit_a_unit_code() {
-        for attribute_type in [AttributeType::Property, AttributeType::GeoProperty, AttributeType::ListProperty] {
-            pretty_assertions::assert_eq!(unit_code_admission(attribute_type), UnitCodeAdmission::Admitted, "{attribute_type}");
+    fn each_family_admits_a_unit_code_exactly_when_its_clause_allows_one() {
+        for family in AttributeType::ALL {
+            let expected = match family {
+                AttributeType::Property | AttributeType::GeoProperty | AttributeType::ListProperty => UnitCodeAdmission::Admitted,
+                AttributeType::Relationship
+                | AttributeType::VocabProperty
+                | AttributeType::LanguageProperty
+                | AttributeType::JsonProperty
+                | AttributeType::ListRelationship => UnitCodeAdmission::Forbidden,
+            };
+            pretty_assertions::assert_eq!(unit_code_admission(family), expected, "{family}");
         }
     }
 }

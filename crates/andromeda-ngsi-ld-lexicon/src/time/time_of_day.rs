@@ -96,10 +96,8 @@ mod tests {
         time_of_day::{NgsiLdTime, NgsiLdTimeError},
     };
     use chrono::{NaiveTime, Timelike};
-    use serde::{
-        Deserialize,
-        de::value::{Error as ValueError, StringDeserializer},
-    };
+    use proptest::prelude::*;
+    use sonic_rs::error::Category;
 
     #[test]
     fn a_whole_second_is_stored_with_six_fractional_digits() {
@@ -157,15 +155,12 @@ mod tests {
     fn a_computed_time_of_day_is_truncated_to_the_microsecond() {
         let time = NaiveTime::from_hms_nano_opt(12, 0, 0, 123_456_900).expect("a time of day");
         let normalised = NgsiLdTime::normalise(time);
+        pretty_assertions::assert_eq!(normalised.to_string(), "12:00:00.123456Z");
         pretty_assertions::assert_eq!(normalised.get().nanosecond(), 123_456_000);
-        pretty_assertions::assert_eq!(NgsiLdTime::normalise(normalised.get()), normalised);
     }
 
-    /// The property the stored spelling exists for: byte-wise order over it is
-    /// chronological order, which is what clause 4.9's ordering operators are
-    /// answered by once the value is stored as text.
     #[test]
-    fn byte_wise_order_over_the_stored_spelling_is_chronological_order() {
+    fn the_listed_times_of_day_order_alike_by_clock_and_by_stored_byte() {
         let ordered = [
             "00:00:00Z",
             "00:00:00.000001Z",
@@ -179,14 +174,32 @@ mod tests {
         let parsed: Vec<NgsiLdTime> = ordered.iter().map(|value| value.parse().expect("a Time")).collect();
         for window in parsed.windows(2) {
             let (earlier, later) = (window[0], window[1]);
-            assert!(earlier < later, "{earlier} must precede {later} chronologically");
-            assert!(earlier.to_string() < later.to_string(), "{earlier} must precede {later} byte-wise as well");
+            assert!(earlier < later && earlier.to_string() < later.to_string(), "{earlier} before {later}");
+        }
+    }
+
+    proptest! {
+        /// The property the stored spelling exists for: byte-wise order over
+        /// it is chronological order, which is what clause 4.9's ordering
+        /// operators are answered by once the value is stored as text.
+        #[test]
+        fn the_byte_order_of_two_stored_times_of_day_is_their_chronological_order(
+            first in (0_u32..24, 0_u32..60, 0_u32..60, 0_u32..1_000_000),
+            second in (0_u32..24, 0_u32..60, 0_u32..60, 0_u32..1_000_000),
+        ) {
+            let time = |(hour, minute, second, microsecond): (u32, u32, u32, u32)| {
+                format!("{hour:02}:{minute:02}:{second:02}.{microsecond:06}Z").parse::<NgsiLdTime>().expect("a Time")
+            };
+            let (left, right) = (time(first), time(second));
+            prop_assert_eq!(left < right, left.to_string() < right.to_string());
         }
     }
 
     #[test]
-    fn an_owned_string_deserializes_under_the_same_rules() {
-        let parsed = NgsiLdTime::deserialize(StringDeserializer::<ValueError>::new("12:00:00Z".to_owned())).expect("an owned Time");
-        pretty_assertions::assert_eq!(String::from(parsed), "12:00:00.000000Z");
+    fn a_time_of_day_is_a_json_string_in_its_stored_spelling() {
+        let parsed: NgsiLdTime = sonic_rs::from_str("\"12:00:00Z\"").expect("a Time");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&parsed).expect("serialises"), "\"12:00:00.000000Z\"");
+        let refused = sonic_rs::from_str::<NgsiLdTime>("\"12:00:00+00:00\"").expect_err("no Time");
+        pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched);
     }
 }

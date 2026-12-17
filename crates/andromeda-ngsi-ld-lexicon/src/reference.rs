@@ -1,6 +1,6 @@
 //! The NGSI-LD compacted-name grammar and the reference type built on it.
 
-use crate::{entity_type_name::EntityTypeName, identifier_length::IdentifierTooLong, name::grammar::Name, parsed_text::ParsedText, uri::Uri};
+use crate::{entity_type_name::EntityTypeName, identifier_length::IdentifierTooLong, name::grammar::Name, parsed_text::ParsedText};
 use compact_str::CompactString;
 use derive_more::{AsRef, Deref, Display, Into};
 use iri_rs::{Iri, IriBuf};
@@ -27,8 +27,9 @@ pub enum NgsiLdReferenceError {
 
 /// Validate a value against the NGSI-LD compacted-name grammar (clause 4.6.2).
 ///
-/// An accepted value is a URI, an expanded IRI, a JSON-LD term (short name), or
-/// a compact IRI `prefix:suffix` whose prefix is itself a term. This is the one
+/// An accepted value is an absolute IRI (every URI is one), a JSON-LD term
+/// (short name), or a compact IRI `prefix:suffix` whose prefix is itself a
+/// term. This is the one
 /// grammar every named NGSI-LD member shares, so both [`NgsiLdReference`] and
 /// the attribute-name type validate through it rather than restating it.
 ///
@@ -46,12 +47,12 @@ pub fn validate_ngsi_ld_name(value: &str) -> Result<(), NgsiLdReferenceError> {
         return Err(NgsiLdReferenceError::Empty);
     }
     IdentifierTooLong::check(value)?;
-    // The four forms are alternatives, so they are tried cheapest first: the
-    // compact-IRI and short-name forms are a grammar match on the borrowed text,
-    // and they already accept every absolute IRI whose scheme is a term (the
-    // expanded attribute names a stored payload is keyed by) before the URI
-    // and IRI parsers, which build a parsed value, are consulted.
-    if is_compact_iri(value) || Name::new(value).is_ok() || Uri::from_str(value).is_ok() || IriBuf::from_str(value).is_ok() {
+    // The three forms, a compact IRI, a clause 4.6.2 name and an absolute IRI,
+    // are alternatives tried cheapest first: the first two are a grammar match
+    // on the borrowed text, and they already accept every absolute IRI whose
+    // scheme is a term (the expanded attribute names a stored payload is keyed
+    // by) before the IRI parser, which builds a parsed value, is consulted.
+    if is_compact_iri(value) || Name::new(value).is_ok() || IriBuf::from_str(value).is_ok() {
         return Ok(());
     }
     Err(NgsiLdReferenceError::Invalid)
@@ -116,34 +117,40 @@ impl From<&EntityTypeName> for NgsiLdReference {
 mod tests {
     use crate::{
         entity_type_name::EntityTypeName,
-        identifier_length::IDENTIFIER_BYTE_LIMIT,
+        identifier_length::{IDENTIFIER_BYTE_LIMIT, IdentifierTooLong},
         reference::{NgsiLdReference, NgsiLdReferenceError},
     };
     use iri_rs::IriBuf;
 
+    /// `ngsi-ld:speed` is admitted by the IRI arm alone; `my_ns:thing-1` and
+    /// `urn:x:{` by the compact arm alone, since `my_ns` is no URI scheme,
+    /// `thing-1` no clause 4.6.2 name and `{` no IRI character.
     #[test]
-    fn ngsi_ld_reference_accepts_short_name() {
-        let value = "Temperature".parse::<NgsiLdReference>().expect("short name");
-        pretty_assertions::assert_eq!(value.to_string(), "Temperature");
+    fn every_form_of_a_name_is_a_reference_as_written() {
+        for row in [
+            "Temperature",
+            "schema:Vehicle",
+            "https://example.com/Vehicle",
+            "xsd:decimal",
+            "urn:ngsi-ld:Vehicle:1",
+            "ngsi-ld:speed",
+            "my_ns:thing-1",
+            "urn:x:{",
+        ] {
+            pretty_assertions::assert_eq!(row.parse::<NgsiLdReference>().map(String::from), Ok(row.to_owned()), "{row:?}");
+        }
     }
 
     #[test]
-    fn ngsi_ld_reference_accepts_compact_iri() {
-        let value = "schema:Vehicle".parse::<NgsiLdReference>().expect("compact IRI");
-        pretty_assertions::assert_eq!(value.to_string(), "schema:Vehicle");
+    fn an_empty_text_is_no_reference() {
+        pretty_assertions::assert_eq!("".parse::<NgsiLdReference>(), Err(NgsiLdReferenceError::Empty));
     }
 
     #[test]
-    fn ngsi_ld_reference_rejects_whitespace() {
-        let result = "bad ref".parse::<NgsiLdReference>();
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn an_ngsi_ld_reference_parses_from_a_borrowed_str() {
-        let parsed: NgsiLdReference = "https://example.com/Vehicle".parse().expect("valid reference");
-        pretty_assertions::assert_eq!(String::from(parsed), "https://example.com/Vehicle");
-        assert!("".parse::<NgsiLdReference>().is_err());
+    fn a_text_no_form_of_a_name_admits_is_an_invalid_reference() {
+        for row in ["bad ref", "schema:Ve hicle", "ex:a b", "1x:y", "my_ns:", "a b:c"] {
+            pretty_assertions::assert_eq!(row.parse::<NgsiLdReference>(), Err(NgsiLdReferenceError::Invalid), "{row:?}");
+        }
     }
 
     #[test]
@@ -152,6 +159,22 @@ mod tests {
             let name: EntityTypeName = raw.parse().expect(raw);
             pretty_assertions::assert_eq!(NgsiLdReference::from(&name), raw.parse::<NgsiLdReference>().expect(raw));
         }
+    }
+
+    #[test]
+    fn an_expanded_reference_is_an_absolute_iri() {
+        pretty_assertions::assert_eq!(
+            NgsiLdReference::expanded("https://example.com/Vehicle").map(String::from),
+            Ok("https://example.com/Vehicle".to_owned())
+        );
+        pretty_assertions::assert_eq!(NgsiLdReference::expanded("Integer"), Err(NgsiLdReferenceError::NotAbsolute));
+        pretty_assertions::assert_eq!(NgsiLdReference::expanded(""), Err(NgsiLdReferenceError::NotAbsolute));
+        let prefix = "https://example.com/";
+        let long = format!("{prefix}{}", "a".repeat(IDENTIFIER_BYTE_LIMIT + 1 - prefix.len()));
+        pretty_assertions::assert_eq!(
+            NgsiLdReference::expanded(&long),
+            Err(NgsiLdReferenceError::TooLong(IdentifierTooLong { length: 1025 }))
+        );
     }
 
     name_length_tests!(NgsiLdReference);

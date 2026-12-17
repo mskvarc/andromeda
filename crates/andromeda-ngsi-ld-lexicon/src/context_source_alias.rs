@@ -150,10 +150,14 @@ mod tests {
     use crate::{
         context_source_alias::{ContextSourceAlias, ContextSourceAliasError},
         context_source_pseudonym::ContextSourcePseudonym,
+        identifier_length::IdentifierTooLong,
+        ngsi_ld_urn::NgsiLdUrnError,
         tenant::{TENANT_NAME_BYTE_LIMIT, TenantName},
     };
     use andromeda_configuration::schema::source_alias::SourceAlias;
     use pretty_assertions::assert_eq;
+    use proptest::prelude::*;
+    use sonic_rs::error::Category;
 
     fn alias(raw: &str) -> ContextSourceAlias {
         ContextSourceAlias::new(raw).expect("a valid alias")
@@ -168,6 +172,40 @@ mod tests {
         raw.parse::<TenantName>().expect("a valid tenant name")
     }
 
+    /// The RFC 9110 section 5.6.2 token an alias is.
+    const ALIAS: &str = "[A-Za-z0-9!#$%&'*+.^_`|~-]{1,24}";
+
+    /// The tenant grammar, whose labels hold no `~`.
+    const TENANT: &str = "[A-Za-z_][A-Za-z0-9_-]{0,24}";
+
+    #[test]
+    fn a_configured_alias_converts_only_when_it_is_a_token() {
+        assert_eq!(ContextSourceAlias::try_from(&SourceAlias::from_static("broker-a")), Ok(alias("broker-a")));
+        assert_eq!(ContextSourceAlias::try_from(&SourceAlias::from_static("")), Err(ContextSourceAliasError::Empty));
+        assert_eq!(
+            ContextSourceAlias::try_from(&SourceAlias::from_static("example.com:8080")),
+            Err(ContextSourceAliasError::NotAToken { offending: ':' })
+        );
+    }
+
+    /// A `received-by` that only shares a prefix with this alias, or names a
+    /// host and port, names another context source.
+    #[test]
+    fn a_pseudonym_that_only_shares_a_prefix_or_names_a_host_does_not_name_the_alias() {
+        let broker = alias("broker-a");
+        for other in ["broker-ab", "broker-a~", "broker-a~9alpha", "broker", "broker-b~alpha", "broker-a:8080"] {
+            assert!(!broker.is_named_by(&pseudonym(other)), "{other} names another source");
+        }
+        assert!(!broker.scoped_to_tenant(&tenant("alpha")).is_named_by(&pseudonym("broker-a")));
+    }
+
+    /// Table 5.2.40-1: the alias identifies a specific Tenant within a
+    /// registered Context Source, so the tenant is part of the value.
+    #[test]
+    fn a_tenant_scoped_alias_names_both_the_context_source_and_the_tenant() {
+        assert_eq!(alias("broker-a").scoped_to_tenant(&tenant("alpha")).as_str(), "broker-a~alpha");
+    }
+
     #[test]
     fn a_token_is_an_alias_as_written() {
         for raw in ["broker-a", "broker.example.org", "a_b~c!#$%&'*+^`|", "192.0.2.7"] {
@@ -176,12 +214,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_empty_alias_is_refused() {
-        assert_eq!(ContextSourceAlias::new(""), Err(ContextSourceAliasError::Empty));
-    }
-
-    /// RFC 7230 section 5.7.1: a `received-by` may be `uri-host [ ":" port ]`,
+    /// RFC 9110 section 7.6.3: a `received-by` may be `uri-host [ ":" port ]`,
     /// but a pseudonym is a token, so a host and port, a URI and a quoted
     /// string are no alias.
     #[test]
@@ -196,83 +229,13 @@ mod tests {
             ("urn:ngsi-ld:ContextSourceIdentity:broker1", ':'),
             ("brökér", 'ö'),
         ] {
-            assert_eq!(
-                ContextSourceAlias::new(raw),
-                Err(ContextSourceAliasError::NotAToken { offending }),
-                "{raw:?} must name its first character outside tchar"
-            );
-        }
-    }
-
-    /// Table 5.2.9-1: a registration's `contextSourceAlias` is read as a token.
-    #[test]
-    fn an_alias_is_read_from_json_only_when_it_is_a_token() {
-        assert_eq!(sonic_rs::from_str::<ContextSourceAlias>(r#""broker-a""#).ok(), Some(alias("broker-a")));
-        for refused in [r#""example.com:8080""#, r#""""#, "5"] {
-            assert!(sonic_rs::from_str::<ContextSourceAlias>(refused).is_err(), "{refused} is no alias");
+            assert_eq!(ContextSourceAlias::new(raw), Err(ContextSourceAliasError::NotAToken { offending }), "{raw:?}");
         }
     }
 
     #[test]
-    fn a_configured_alias_converts_only_when_it_is_a_token() {
-        assert_eq!(ContextSourceAlias::try_from(&SourceAlias::from_static("broker-a")), Ok(alias("broker-a")));
-        assert_eq!(ContextSourceAlias::try_from(&SourceAlias::from_static("")), Err(ContextSourceAliasError::Empty));
-        assert_eq!(
-            ContextSourceAlias::try_from(&SourceAlias::from_static("example.com:8080")),
-            Err(ContextSourceAliasError::NotAToken { offending: ':' })
-        );
-    }
-
-    #[test]
-    fn the_derived_identifier_names_the_alias_under_the_context_source_identity_kind() {
-        for raw in ["broker-a", "broker.example.org", "192.0.2.7"] {
-            assert_eq!(
-                alias(raw).derived_identifier().map(|identifier| identifier.as_str().to_owned()),
-                Ok(format!("urn:ngsi-ld:ContextSourceIdentity:{raw}"))
-            );
-        }
-    }
-
-    /// RFC 8141 section 2: the namespace-specific string keeps letters, digits
-    /// and `-._~!$&'*+` as written and percent-encodes every other token
-    /// character.
-    #[test]
-    fn the_derived_identifier_percent_encodes_the_other_token_characters() {
-        assert_eq!(
-            alias("a_b~c!#$%&'*+^`|").derived_identifier().map(|identifier| identifier.as_str().to_owned()),
-            Ok("urn:ngsi-ld:ContextSourceIdentity:a_b~c!%23$%25&'*+%5E%60%7C".to_owned())
-        );
-    }
-
-    #[test]
-    fn the_alias_serialises_as_its_string() {
-        assert_eq!(sonic_rs::to_string(&alias("broker-a")).expect("serialises"), "\"broker-a\"");
-    }
-
-    /// Table 5.2.40-1: the alias identifies a specific Tenant within a
-    /// registered Context Source, so the tenant is part of the value.
-    #[test]
-    fn a_tenant_scoped_alias_names_both_the_context_source_and_the_tenant() {
-        assert_eq!(alias("broker-a").scoped_to_tenant(&tenant("alpha")).as_str(), "broker-a~alpha");
-    }
-
-    /// Clause 4.3.6.4 considers each Tenant of a registered Context Source
-    /// separately, which only holds if two tenants never share one alias.
-    #[test]
-    fn two_tenants_of_one_context_source_never_share_an_alias() {
-        let broker = alias("broker-a");
-        assert_ne!(broker.scoped_to_tenant(&tenant("alpha")), broker.scoped_to_tenant(&tenant("beta")));
-        assert_ne!(broker.scoped_to_tenant(&tenant("alpha")), broker);
-    }
-
-    /// Two brokers keep distinct aliases for the same tenant name, so a hop
-    /// through one is never mistaken for a hop through the other.
-    #[test]
-    fn two_context_sources_keep_distinct_aliases_for_the_same_tenant() {
-        assert_ne!(
-            alias("broker-a").scoped_to_tenant(&tenant("alpha")),
-            alias("broker-b").scoped_to_tenant(&tenant("alpha"))
-        );
+    fn an_empty_alias_is_refused() {
+        assert_eq!(ContextSourceAlias::new(""), Err(ContextSourceAliasError::Empty));
     }
 
     /// Every tenant label the grammar admits composes to a token (leading
@@ -287,21 +250,75 @@ mod tests {
         }
     }
 
+    /// Table 5.2.9-1: a registration's `contextSourceAlias` is read as a token.
     #[test]
-    fn an_alias_is_named_by_itself_and_by_every_tenant_of_it() {
+    fn an_alias_is_a_json_string_read_only_when_it_is_a_token() {
+        assert_eq!(sonic_rs::from_str::<ContextSourceAlias>(r#""broker-a""#).ok(), Some(alias("broker-a")));
+        assert_eq!(sonic_rs::to_string(&alias("broker-a")).expect("serialises"), r#""broker-a""#);
+        for refused in [r#""example.com:8080""#, r#""""#, "5"] {
+            let error = sonic_rs::from_str::<ContextSourceAlias>(refused).expect_err("no alias");
+            assert_eq!(error.classify(), Category::TypeUnmatched, "{refused}");
+        }
+    }
+
+    /// RFC 8141 section 2: the namespace-specific string keeps letters, digits
+    /// and `-._~!$&'*+` as written and percent-encodes every other token
+    /// character. `urn:ngsi-ld:ContextSourceIdentity:` takes 34 octets.
+    #[test]
+    fn the_derived_identifier_names_the_alias_under_the_context_source_identity_kind() {
+        for (raw, identifier) in [
+            ("broker-a", "urn:ngsi-ld:ContextSourceIdentity:broker-a"),
+            ("broker.example.org", "urn:ngsi-ld:ContextSourceIdentity:broker.example.org"),
+            ("192.0.2.7", "urn:ngsi-ld:ContextSourceIdentity:192.0.2.7"),
+            ("a_b~c!#$%&'*+^`|", "urn:ngsi-ld:ContextSourceIdentity:a_b~c!%23$%25&'*+%5E%60%7C"),
+        ] {
+            assert_eq!(
+                alias(raw).derived_identifier().map(|derived| derived.as_str().to_owned()),
+                Ok(identifier.to_owned()),
+                "{raw}"
+            );
+        }
+        assert_eq!(
+            alias(&"a".repeat(1100)).derived_identifier(),
+            Err(NgsiLdUrnError::TooLong(IdentifierTooLong { length: 1134 }))
+        );
+    }
+
+    #[test]
+    fn the_alpha_tenant_of_an_alias_names_it() {
         let broker = alias("broker-a");
         assert!(broker.is_named_by(&pseudonym("broker-a")));
         assert!(broker.is_named_by(&ContextSourcePseudonym::from(broker.scoped_to_tenant(&tenant("alpha")))));
     }
 
-    /// A `received-by` that only shares a prefix with this alias, or names a
-    /// host and port, names another context source.
     #[test]
-    fn a_pseudonym_that_only_shares_a_prefix_or_names_a_host_does_not_name_the_alias() {
-        let broker = alias("broker-a");
-        for other in ["broker-ab", "broker-a~", "broker-a~9alpha", "broker", "broker-b~alpha", "broker-a:8080"] {
-            assert!(!broker.is_named_by(&pseudonym(other)), "{other} names another source");
+    fn scoped_aliases_of_another_tenant_alias_or_none_differ() {
+        let scoped = alias("broker-a").scoped_to_tenant(&tenant("alpha"));
+        assert_ne!(scoped, alias("broker-a").scoped_to_tenant(&tenant("beta")));
+        assert_ne!(scoped, alias("broker-a"));
+        assert_ne!(scoped, alias("broker-b").scoped_to_tenant(&tenant("alpha")));
+    }
+
+    proptest! {
+        #[test]
+        fn an_alias_is_named_by_itself_and_by_every_tenant_of_it(raw in ALIAS, label in TENANT) {
+            let broker = alias(&raw);
+            prop_assert!(broker.is_named_by(&ContextSourcePseudonym::from(broker.clone())));
+            prop_assert!(broker.is_named_by(&ContextSourcePseudonym::from(broker.scoped_to_tenant(&tenant(&label)))));
         }
-        assert!(!broker.scoped_to_tenant(&tenant("alpha")).is_named_by(&pseudonym("broker-a")));
+
+        /// The tenant grammar has no `~`, so the last `~` splits a scoped alias
+        /// uniquely, whatever `~` the alias itself holds.
+        #[test]
+        fn two_scoped_aliases_are_equal_only_for_one_alias_and_one_tenant(
+            first in ALIAS,
+            second in ALIAS,
+            first_label in TENANT,
+            second_label in TENANT,
+        ) {
+            let left = alias(&first).scoped_to_tenant(&tenant(&first_label));
+            let right = alias(&second).scoped_to_tenant(&tenant(&second_label));
+            prop_assert_eq!(left == right, first == second && first_label == second_label);
+        }
     }
 }

@@ -317,8 +317,7 @@ impl JsonLdContextId {
     /// The identifier as the IRI a JSON-LD processor names a context by.
     ///
     /// A URN is an IRI (IETF RFC 3987 section 2), so the conversion succeeds for
-    /// every identifier of this kind; `every_json_ld_context_identifier_is_an_iri`
-    /// proves it across minted and derived identifiers.
+    /// every identifier of this kind.
     ///
     /// # Errors
     ///
@@ -371,25 +370,31 @@ where
 mod tests {
     use crate::{
         identifier::Identifier,
-        identifier_length::IDENTIFIER_BYTE_LIMIT,
+        identifier_length::IdentifierTooLong,
         ngsi_ld_urn::{
             AttributeListId,
             ComponentReportListId,
             ContextSourceId,
+            ContextSourceIdParseError,
             ContextSourceRegistrationId,
             EntityMapId,
             EntityTypeListId,
             HealthCheckId,
             JsonLdContextId,
             JsonLdContextIdParseError,
+            NgsiLdUrnError,
             NotificationId,
+            NotificationIdParseError,
             SnapshotId,
             SnapshotIdParseError,
             SnapshotNotificationId,
             SubscriptionId,
+            ngsi_ld_identifier,
             ngsi_ld_urn,
         },
     };
+    use proptest::prelude::*;
+    use sonic_rs::error::Category;
     use urn_rs::{Urn, urn};
     use uuid::{Uuid, Version};
 
@@ -397,6 +402,10 @@ mod tests {
     fn embedded_uuid(identifier: &str, prefix: &str) -> Uuid {
         let local_id = identifier.strip_prefix(prefix).expect("the identifier carries its kind prefix");
         Uuid::parse_str(local_id).expect("the local id is a hyphenated UUID")
+    }
+
+    fn subscription(local_id: &str) -> Identifier {
+        format!("urn:ngsi-ld:Subscription:{local_id}").parse().expect("a subscription identifier")
     }
 
     #[test]
@@ -419,32 +428,13 @@ mod tests {
         );
     }
 
-    /// The retired `Context` kind names no stored `@context` any more.
-    #[test]
-    fn the_retired_context_kind_is_not_a_json_ld_context_identifier() {
-        pretty_assertions::assert_eq!(
-            "urn:ngsi-ld:Context:x".parse::<JsonLdContextId>(),
-            Err(JsonLdContextIdParseError::WrongConstant)
-        );
-    }
-
     /// RFC 8141 section 3.1 compares `urn` and the NID case-insensitively, and
     /// the URN parser folds them to lowercase, so a typed identifier only ever
-    /// holds the lowercase prefix Annex A.3 asks for: an uppercase spelling
-    /// reads as the canonical identifier rather than as a second one.
+    /// holds the lowercase prefix Annex A.3 asks for.
     #[test]
     fn a_non_canonical_prefix_spelling_reads_as_the_canonical_identifier() {
         let folded: JsonLdContextId = "URN:NGSI-LD:JsonLdContext:x".parse().expect("the prefix compares case-insensitively");
         pretty_assertions::assert_eq!(folded.to_string(), "urn:ngsi-ld:JsonLdContext:x");
-    }
-
-    /// The kind and the local id are the NSS, which compares case-sensitively.
-    #[test]
-    fn the_kind_is_matched_case_sensitively() {
-        pretty_assertions::assert_eq!(
-            "urn:ngsi-ld:jsonldcontext:x".parse::<JsonLdContextId>(),
-            Err(JsonLdContextIdParseError::WrongConstant)
-        );
     }
 
     #[test]
@@ -456,48 +446,23 @@ mod tests {
     }
 
     #[test]
-    fn a_json_ld_context_identifier_is_bounded_like_every_identifier() {
-        let prefix = "urn:ngsi-ld:JsonLdContext:";
-        let at_limit = format!("{prefix}{}", "a".repeat(IDENTIFIER_BYTE_LIMIT - prefix.len()));
-        let past_limit = format!("{prefix}{}", "a".repeat(IDENTIFIER_BYTE_LIMIT + 1 - prefix.len()));
-
-        assert!(at_limit.parse::<JsonLdContextId>().is_ok());
-        assert!(matches!(past_limit.parse::<JsonLdContextId>(), Err(JsonLdContextIdParseError::TooLong(_))));
-    }
-
-    /// A Hosted or Cached entry gets a random identifier.
-    #[test]
-    fn a_minted_json_ld_context_identifier_carries_a_version_4_uuid() {
-        let id = JsonLdContextId::mint().expect("a minted identifier");
-        let reparsed: JsonLdContextId = id.to_string().parse().expect("a minted identifier parses back");
-
-        pretty_assertions::assert_eq!(reparsed, id);
-        pretty_assertions::assert_eq!(embedded_uuid(id.as_ref(), "urn:ngsi-ld:JsonLdContext:").get_version(), Some(Version::Random));
-    }
-
-    /// Equal content derives an equal identifier, and the identifier carries a
-    /// version 5 UUID.
-    #[test]
-    fn equal_content_derives_an_equal_version_5_identifier() {
+    fn the_same_content_derives_the_same_version_5_identifier() {
         let document = br#"{"@context":{"a":"https://e.org/a","b":"https://e.org/b"}}"#;
         let first = JsonLdContextId::content_derived(document).expect("a derived identifier");
         let second = JsonLdContextId::content_derived(document).expect("a derived identifier");
-
         pretty_assertions::assert_eq!(first, second);
         pretty_assertions::assert_eq!(embedded_uuid(first.as_ref(), "urn:ngsi-ld:JsonLdContext:").get_version(), Some(Version::Sha1));
     }
 
     #[test]
-    fn different_content_derives_a_different_identifier() {
+    fn a_different_content_derives_a_different_identifier() {
         let first = JsonLdContextId::content_derived(br#"{"@context":{"a":"https://e.org/a"}}"#).expect("a derived identifier");
         let second = JsonLdContextId::content_derived(br#"{"@context":{"a":"https://e.org/b"}}"#).expect("a derived identifier");
-
         assert_ne!(first, second);
     }
 
-    /// The namespace is fixed: this pins the identifier one known document
-    /// derives, so a change to the namespace constant fails here rather than
-    /// silently splitting equal documents into two entries.
+    /// A change to the namespace constant would split equal documents into
+    /// two entries, so the identifier one known document derives is pinned.
     #[test]
     fn the_derivation_namespace_is_stable() {
         let id = JsonLdContextId::content_derived(br#"{"@context":{}}"#).expect("a derived identifier");
@@ -505,15 +470,79 @@ mod tests {
             &Uuid::parse_str("85e33eb6-38dc-40ec-8e0a-4fc17ba50889").expect("the namespace literal"),
             br#"{"@context":{}}"#,
         );
-
         pretty_assertions::assert_eq!(id.to_string(), format!("urn:ngsi-ld:JsonLdContext:{expected}"));
     }
 
-    /// Every broker-minted kind mints a version 4 identifier under its own
-    /// prefix that converts into an [`Identifier`].
+    /// The name is the 16 bytes of the write, the ordinal as four big-endian
+    /// bytes and the Subscription's text.
+    #[test]
+    fn the_queued_notification_namespace_is_stable() {
+        let id = NotificationId::queued(Uuid::nil(), 7, &subscription("a")).expect("a derived identifier");
+        let mut name = Uuid::nil().as_bytes().to_vec();
+        name.extend_from_slice(&7_u32.to_be_bytes());
+        name.extend_from_slice(b"urn:ngsi-ld:Subscription:a");
+        let namespace = Uuid::parse_str("3b1f8d52-6c47-4e9a-a1d3-5f209b7ce648").expect("the namespace literal");
+        pretty_assertions::assert_eq!(id.to_string(), format!("urn:ngsi-ld:Notification:{}", Uuid::new_v5(&namespace, &name)));
+    }
+
+    /// The forwarded marker lives inside the one local id, so a forwarded
+    /// subscription identifier still has no colon after its kind.
+    #[test]
+    fn a_forwarded_subscription_identifier_keeps_a_single_local_id() {
+        let id = SubscriptionId::mint_forwarded().expect("a forwarded identifier").to_string();
+        let local_id = id
+            .strip_prefix("urn:ngsi-ld:Subscription:forwarded-")
+            .expect("the forwarded marker opens the local id");
+        pretty_assertions::assert_eq!(Uuid::parse_str(local_id).expect("a hyphenated UUID").get_version(), Some(Version::Random));
+    }
+
+    #[test]
+    fn a_minted_snapshot_notification_identifier_carries_a_version_4_uuid() {
+        pretty_assertions::assert_eq!(SnapshotNotificationId::mint().as_uuid().get_version(), Some(Version::Random));
+    }
+
+    /// RFC 8141 section 2: the r-, q- and f-components follow the
+    /// namespace-specific string, so a colon in one is no part of the local id.
+    #[test]
+    fn a_component_after_the_local_id_leaves_the_local_id_as_it_is() {
+        let id = SnapshotId::try_from(Urn::from(urn!("urn:ngsi-ld:Snapshot:abc?=at:noon"))).expect("a Snapshot identifier");
+        pretty_assertions::assert_eq!(id.as_urn().q_component(), Some("at:noon"));
+    }
+
+    #[test]
+    fn a_snapshot_notification_identifier_is_the_urn_of_its_uuid() {
+        let uuid = Uuid::parse_str("123e4567-e89b-12d3-a456-426614174000").expect("valid UUID fixture");
+        let id = SnapshotNotificationId::from_uuid(uuid);
+        pretty_assertions::assert_eq!(id.to_string(), "urn:ngsi-ld:SnapshotNotification:123e4567-e89b-12d3-a456-426614174000");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&id).expect("serialisable identifier"),
+            "\"urn:ngsi-ld:SnapshotNotification:123e4567-e89b-12d3-a456-426614174000\""
+        );
+    }
+
+    #[test]
+    fn a_queued_notification_derives_one_version_5_identifier_for_every_attempt() {
+        let write = Uuid::from_u128(1);
+        let first = NotificationId::queued(write, 3, &subscription("a")).expect("a derived identifier");
+        let again = NotificationId::queued(write, 3, &subscription("a")).expect("a derived identifier");
+        pretty_assertions::assert_eq!(first, again);
+        pretty_assertions::assert_eq!(embedded_uuid(first.as_ref(), "urn:ngsi-ld:Notification:").get_version(), Some(Version::Sha1));
+    }
+
+    #[test]
+    fn a_json_ld_context_identifier_is_bounded_like_every_identifier() {
+        let prefix = "urn:ngsi-ld:JsonLdContext:";
+        let at_limit = format!("{prefix}{}", "a".repeat(1024 - prefix.len()));
+        pretty_assertions::assert_eq!(at_limit.parse::<JsonLdContextId>().map(|id| id.to_string()), Ok(at_limit.clone()));
+        pretty_assertions::assert_eq!(
+            format!("{at_limit}a").parse::<JsonLdContextId>(),
+            Err(JsonLdContextIdParseError::TooLong(IdentifierTooLong { length: 1025 }))
+        );
+    }
+
     #[test]
     fn every_minted_kind_carries_its_prefix_and_a_version_4_uuid() {
-        let minted: [(String, &str); 9] = [
+        let minted: [(String, &str); 11] = [
             (SubscriptionId::mint().expect("mint").to_string(), "urn:ngsi-ld:Subscription:"),
             (
                 ContextSourceRegistrationId::mint().expect("mint").to_string(),
@@ -526,235 +555,161 @@ mod tests {
             (AttributeListId::mint().expect("mint").to_string(), "urn:ngsi-ld:AttributeList:"),
             (HealthCheckId::mint().expect("mint").to_string(), "urn:ngsi-ld:HealthCheck:"),
             (ComponentReportListId::mint().expect("mint").to_string(), "urn:ngsi-ld:ComponentReportList:"),
+            (JsonLdContextId::mint().expect("mint").to_string(), "urn:ngsi-ld:JsonLdContext:"),
+            (ContextSourceId::mint().expect("mint").to_string(), "urn:ngsi-ld:ContextSourceIdentity:"),
         ];
         for (identifier, prefix) in minted {
             pretty_assertions::assert_eq!(embedded_uuid(&identifier, prefix).get_version(), Some(Version::Random), "{identifier}");
-            assert!(identifier.parse::<Identifier>().is_ok(), "{identifier} converts into an identifier");
+            pretty_assertions::assert_eq!(identifier.parse::<Identifier>().map(|id| id.as_str().to_owned()), Ok(identifier.clone()));
         }
-    }
-
-    fn subscription(local_id: &str) -> Identifier {
-        format!("urn:ngsi-ld:Subscription:{local_id}").parse().expect("a subscription identifier")
-    }
-
-    /// The same write, position and Subscription derive the same identifier on
-    /// every attempt, and it is a version 5 UUID under the Notification kind.
-    #[test]
-    fn a_queued_notification_derives_one_version_5_identifier_for_every_attempt() {
-        let write = Uuid::now_v7();
-        let first = NotificationId::queued(write, 3, &subscription("a")).expect("a derived identifier");
-        let again = NotificationId::queued(write, 3, &subscription("a")).expect("a derived identifier");
-
-        pretty_assertions::assert_eq!(first, again);
-        pretty_assertions::assert_eq!(embedded_uuid(first.as_ref(), "urn:ngsi-ld:Notification:").get_version(), Some(Version::Sha1));
-        let reparsed: NotificationId = first.to_string().parse().expect("a derived identifier parses back");
-        pretty_assertions::assert_eq!(reparsed, first);
-    }
-
-    #[test]
-    fn two_subscriptions_matching_one_change_derive_different_identifiers() {
-        let write = Uuid::now_v7();
-        let first = NotificationId::queued(write, 0, &subscription("a")).expect("a derived identifier");
-        let second = NotificationId::queued(write, 0, &subscription("b")).expect("a derived identifier");
-
-        assert_ne!(first, second);
-    }
-
-    #[test]
-    fn two_changes_of_one_write_derive_different_identifiers() {
-        let write = Uuid::now_v7();
-        let first = NotificationId::queued(write, 0, &subscription("a")).expect("a derived identifier");
-        let second = NotificationId::queued(write, 1, &subscription("a")).expect("a derived identifier");
-
-        assert_ne!(first, second);
-    }
-
-    #[test]
-    fn the_same_position_of_two_writes_derives_different_identifiers() {
-        let first = NotificationId::queued(Uuid::now_v7(), 0, &subscription("a")).expect("a derived identifier");
-        let second = NotificationId::queued(Uuid::now_v7(), 0, &subscription("a")).expect("a derived identifier");
-
-        assert_ne!(first, second);
-    }
-
-    /// The namespace is fixed: this pins the identifier one known triple
-    /// derives, so a change to the namespace constant fails here.
-    #[test]
-    fn the_queued_notification_namespace_is_stable() {
-        let write = Uuid::nil();
-        let id = NotificationId::queued(write, 7, &subscription("a")).expect("a derived identifier");
-        let mut name = write.as_bytes().to_vec();
-        name.extend_from_slice(&7_u32.to_be_bytes());
-        name.extend_from_slice(b"urn:ngsi-ld:Subscription:a");
-        let namespace = Uuid::parse_str("3b1f8d52-6c47-4e9a-a1d3-5f209b7ce648").expect("the namespace literal");
-
-        pretty_assertions::assert_eq!(id.to_string(), format!("urn:ngsi-ld:Notification:{}", Uuid::new_v5(&namespace, &name)));
-    }
-
-    /// The forwarded marker lives inside the one local id, so a forwarded
-    /// subscription identifier still has no colon after its kind.
-    #[test]
-    fn a_forwarded_subscription_identifier_keeps_a_single_local_id() {
-        let id = SubscriptionId::mint_forwarded().expect("a forwarded identifier").to_string();
-        let local_id = id
-            .strip_prefix("urn:ngsi-ld:Subscription:forwarded-")
-            .expect("the forwarded marker opens the local id");
-
-        pretty_assertions::assert_eq!(Uuid::parse_str(local_id).expect("a hyphenated UUID").get_version(), Some(Version::Random));
-    }
-
-    #[test]
-    fn a_minted_snapshot_notification_identifier_carries_a_version_4_uuid() {
-        pretty_assertions::assert_eq!(SnapshotNotificationId::mint().as_uuid().get_version(), Some(Version::Random));
-    }
-
-    #[test]
-    fn snapshot_id_accepts_valid_value() {
-        let id: SnapshotId = "urn:ngsi-ld:Snapshot:abc".parse().expect("valid snapshot id");
-        pretty_assertions::assert_eq!(id.to_string(), "urn:ngsi-ld:Snapshot:abc");
-    }
-
-    #[test]
-    fn snapshot_id_rejects_wrong_constant() {
-        let parsed = "urn:ngsi-ld:EntityMap:abc".parse::<SnapshotId>();
-        assert!(parsed.is_err());
-    }
-
-    #[test]
-    fn snapshot_id_rejects_empty_suffix() {
-        let parsed = "urn:ngsi-ld:Snapshot:".parse::<SnapshotId>();
-        assert!(parsed.is_err());
-    }
-
-    #[test]
-    fn snapshot_id_rejects_extra_colon() {
-        let parsed = "urn:ngsi-ld:Snapshot:abc:def".parse::<SnapshotId>();
-        assert!(parsed.is_err());
-    }
-
-    #[test]
-    fn serde_round_trip() {
-        let id: EntityMapId = "urn:ngsi-ld:EntityMap:test".parse().expect("valid entity map id");
-        let serialized = sonic_rs::to_string(&id).expect("serialize id");
-        let decoded: EntityMapId = sonic_rs::from_str(&serialized).expect("deserialize id");
-        pretty_assertions::assert_eq!(decoded, id);
-    }
-
-    #[test]
-    fn try_from_urn() {
-        let id = AttributeListId::try_from(Urn::from(urn!("urn:ngsi-ld:AttributeList:1"))).expect("valid typed id");
-        pretty_assertions::assert_eq!(id.to_string(), "urn:ngsi-ld:AttributeList:1");
     }
 
     #[test]
     fn a_kind_and_a_local_id_build_the_urn_under_the_ngsi_ld_namespace() {
         pretty_assertions::assert_eq!(ngsi_ld_urn("Snapshot", "abc"), Ok(Urn::from(urn!("urn:ngsi-ld:Snapshot:abc"))));
-        assert!(ngsi_ld_urn("Snapshot", "a b").is_err(), "a space is no namespace-specific string character");
+        pretty_assertions::assert_eq!(
+            ngsi_ld_urn("Snapshot", "a b"),
+            Err(urn_rs::Error::InvalidNss),
+            "a space is no namespace-specific string character"
+        );
     }
 
     /// The kind is the whole first segment of the namespace-specific string,
-    /// in the `ngsi-ld` namespace only.
+    /// matched case-sensitively, in the `ngsi-ld` namespace only.
     #[test]
-    fn another_namespace_or_a_kind_that_only_shares_a_prefix_is_the_wrong_constant() {
+    fn a_urn_of_another_namespace_or_kind_is_the_wrong_constant() {
         for other in [
             urn!("urn:example:Snapshot:abc"),
             urn!("urn:ngsi-ld:SnapshotList:abc"),
             urn!("urn:ngsi-ld:snapshot:abc"),
+            urn!("urn:ngsi-ld:EntityMap:abc"),
         ] {
             pretty_assertions::assert_eq!(SnapshotId::try_from(Urn::from(other)), Err(SnapshotIdParseError::WrongConstant));
         }
-    }
-
-    /// RFC 8141 section 2: the r-, q- and f-components follow the
-    /// namespace-specific string, so a colon in one is no part of the local id.
-    #[test]
-    fn a_component_after_the_local_id_leaves_the_local_id_as_it_is() {
-        let id = SnapshotId::try_from(Urn::from(urn!("urn:ngsi-ld:Snapshot:abc?=at:noon"))).expect("a Snapshot identifier");
-        pretty_assertions::assert_eq!(id.as_urn().q_component(), Some("at:noon"));
-    }
-
-    #[test]
-    fn all_types_parse() {
-        assert!("urn:ngsi-ld:EntityTypeList:t1".parse::<EntityTypeListId>().is_ok());
-        assert!("urn:ngsi-ld:Notification:n1".parse::<NotificationId>().is_ok());
-        assert!("urn:ngsi-ld:ContextSourceIdentity:cs1".parse::<ContextSourceId>().is_ok());
-    }
-
-    #[test]
-    fn snapshot_notification_id_renders_the_uuid_urn() {
-        let uuid = Uuid::parse_str("123e4567-e89b-12d3-a456-426614174000").expect("valid UUID fixture");
-        let id = SnapshotNotificationId::from_uuid(uuid);
-
-        pretty_assertions::assert_eq!(id.to_string(), "urn:ngsi-ld:SnapshotNotification:123e4567-e89b-12d3-a456-426614174000");
+        for other in ["urn:ngsi-ld:Context:x", "urn:ngsi-ld:jsonldcontext:x"] {
+            pretty_assertions::assert_eq!(other.parse::<JsonLdContextId>(), Err(JsonLdContextIdParseError::WrongConstant), "{other}");
+        }
+        pretty_assertions::assert_eq!("urn:ngsi-ld:Snapshot:x".parse::<NotificationId>(), Err(NotificationIdParseError::WrongConstant));
         pretty_assertions::assert_eq!(
-            sonic_rs::to_value(&id).expect("serializable identifier"),
-            "urn:ngsi-ld:SnapshotNotification:123e4567-e89b-12d3-a456-426614174000"
+            "urn:ngsi-ld:Notification:x".parse::<ContextSourceId>(),
+            Err(ContextSourceIdParseError::WrongConstant)
         );
     }
 
     #[test]
-    fn notification_and_context_source_reject_wrong_constant() {
-        assert!("urn:ngsi-ld:Snapshot:x".parse::<NotificationId>().is_err());
-        assert!("urn:ngsi-ld:Notification:x".parse::<ContextSourceId>().is_err());
+    fn a_queued_notification_identifier_changes_with_each_component_of_its_name() {
+        let identifiers = [
+            (Uuid::from_u128(1), 0, "a"),
+            (Uuid::from_u128(2), 0, "a"),
+            (Uuid::from_u128(1), 1, "a"),
+            (Uuid::from_u128(1), 0, "b"),
+        ]
+        .map(|(write, ordinal, local)| NotificationId::queued(write, ordinal, &subscription(local)).expect("a derived identifier"));
+        for (index, first) in identifiers.iter().enumerate() {
+            for second in identifiers.iter().skip(index + 1) {
+                assert_ne!(first, second);
+            }
+        }
     }
 
-    /// Every UUID a mint can meet: the nil and the max UUID, then ten thousand
-    /// random ones of the three versions the broker mints (4, 5 and 7).
-    fn every_uuid_a_mint_can_meet() -> Vec<Uuid> {
-        let mut uuids = vec![Uuid::nil(), Uuid::max()];
-        uuids.extend((0_u32..10_000).map(|index| match index % 3 {
-            0 => Uuid::new_v4(),
-            1 => Uuid::new_v5(&Uuid::NAMESPACE_URL, &index.to_be_bytes()),
-            _ => Uuid::now_v7(),
-        }));
-        uuids
+    #[test]
+    fn a_typed_identifier_is_a_json_string_spelled_as_its_urn() {
+        let id: EntityMapId = "urn:ngsi-ld:EntityMap:test".parse().expect("an EntityMap identifier");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&id).expect("serialises"), "\"urn:ngsi-ld:EntityMap:test\"");
+        let refused = sonic_rs::from_str::<EntityMapId>("\"urn:ngsi-ld:Snapshot:x\"").expect_err("another kind");
+        pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched);
     }
 
-    /// Mint `uuid` as a `$kind` identifier and require it to parse back to
+    /// Each type's own kind, as a literal, parses back as written.
+    macro_rules! assert_parses_its_own_kind {
+        ($($kind:ty => $literal:literal),+ $(,)?) => {
+            $(
+                let raw = concat!("urn:ngsi-ld:", $literal, ":t1");
+                pretty_assertions::assert_eq!(raw.parse::<$kind>().map(|id| id.to_string()), Ok(raw.to_owned()), "{}", stringify!($kind));
+                pretty_assertions::assert_eq!(<$kind>::KIND, $literal);
+            )+
+        };
+    }
+
+    #[test]
+    fn every_identifier_type_parses_its_own_kind() {
+        assert_parses_its_own_kind!(
+            SnapshotId => "Snapshot",
+            EntityMapId => "EntityMap",
+            EntityTypeListId => "EntityTypeList",
+            AttributeListId => "AttributeList",
+            NotificationId => "Notification",
+            ContextSourceId => "ContextSourceIdentity",
+            SubscriptionId => "Subscription",
+            ContextSourceRegistrationId => "ContextSourceRegistration",
+            HealthCheckId => "HealthCheck",
+            ComponentReportListId => "ComponentReportList",
+            JsonLdContextId => "JsonLdContext",
+        );
+    }
+
+    /// Mint `$minted` as a `$kind` identifier and require it to parse back to
     /// itself.
-    macro_rules! assert_round_trip {
+    macro_rules! assert_reads_back {
         ($kind:ty, $minted:expr) => {{
             let minted: $kind = $minted.expect(concat!("a ", stringify!($kind), " is minted"));
-            let reparsed: $kind = minted.to_string().parse().expect(concat!("a minted ", stringify!($kind), " parses back"));
-            assert_eq!(reparsed, minted);
+            let reparsed = minted.to_string().parse::<$kind>();
+            pretty_assertions::assert_eq!(reparsed, Ok(minted), "{}", stringify!($kind));
         }};
     }
 
-    /// The "never in practice" of every mint's error is proven rather than
-    /// asserted: every kind mints and round-trips through `FromStr` over the
-    /// nil UUID, the max UUID and ten thousand random ones, and so do the
-    /// forwarded-subscription and content-derived mints.
+    /// Every kind mints around `uuid` an identifier that reads back, and a
+    /// stored `@context`'s identifier is the IRI of its URN.
+    fn every_kind_reads_back_around(uuid: Uuid) {
+        assert_reads_back!(SnapshotId, SnapshotId::around_uuid(uuid));
+        assert_reads_back!(EntityMapId, EntityMapId::around_uuid(uuid));
+        assert_reads_back!(EntityTypeListId, EntityTypeListId::around_uuid(uuid));
+        assert_reads_back!(AttributeListId, AttributeListId::around_uuid(uuid));
+        assert_reads_back!(NotificationId, NotificationId::around_uuid(uuid));
+        assert_reads_back!(ContextSourceId, ContextSourceId::around_uuid(uuid));
+        assert_reads_back!(SubscriptionId, SubscriptionId::around_uuid(uuid));
+        assert_reads_back!(SubscriptionId, SubscriptionId::forwarded_around(uuid));
+        assert_reads_back!(ContextSourceRegistrationId, ContextSourceRegistrationId::around_uuid(uuid));
+        assert_reads_back!(HealthCheckId, HealthCheckId::around_uuid(uuid));
+        assert_reads_back!(ComponentReportListId, ComponentReportListId::around_uuid(uuid));
+        assert_reads_back!(JsonLdContextId, JsonLdContextId::around_uuid(uuid));
+        assert_reads_back!(JsonLdContextId, JsonLdContextId::content_derived(uuid.as_bytes()));
+        pretty_assertions::assert_eq!(
+            JsonLdContextId::around_uuid(uuid)
+                .expect("a minted identifier")
+                .to_iri()
+                .map(|iri| iri.as_str().to_owned())
+                .ok(),
+            Some(format!("urn:ngsi-ld:JsonLdContext:{}", uuid.hyphenated()))
+        );
+    }
+
     #[test]
-    fn every_kind_mints_and_round_trips_over_every_uuid() {
-        for uuid in every_uuid_a_mint_can_meet() {
-            assert_round_trip!(SnapshotId, SnapshotId::around_uuid(uuid));
-            assert_round_trip!(EntityMapId, EntityMapId::around_uuid(uuid));
-            assert_round_trip!(EntityTypeListId, EntityTypeListId::around_uuid(uuid));
-            assert_round_trip!(AttributeListId, AttributeListId::around_uuid(uuid));
-            assert_round_trip!(NotificationId, NotificationId::around_uuid(uuid));
-            assert_round_trip!(ContextSourceId, ContextSourceId::around_uuid(uuid));
-            assert_round_trip!(SubscriptionId, SubscriptionId::around_uuid(uuid));
-            assert_round_trip!(SubscriptionId, SubscriptionId::forwarded_around(uuid));
-            assert_round_trip!(ContextSourceRegistrationId, ContextSourceRegistrationId::around_uuid(uuid));
-            assert_round_trip!(HealthCheckId, HealthCheckId::around_uuid(uuid));
-            assert_round_trip!(ComponentReportListId, ComponentReportListId::around_uuid(uuid));
-            assert_round_trip!(JsonLdContextId, JsonLdContextId::around_uuid(uuid));
-            assert_round_trip!(JsonLdContextId, JsonLdContextId::content_derived(uuid.as_bytes()));
+    fn every_kind_mints_an_identifier_that_reads_back_for_the_nil_and_the_max_uuid() {
+        every_kind_reads_back_around(Uuid::nil());
+        every_kind_reads_back_around(Uuid::max());
+    }
+
+    proptest! {
+        #[test]
+        fn every_kind_mints_an_identifier_that_reads_back_for_any_uuid(uuid in any::<u128>().prop_map(Uuid::from_u128)) {
+            every_kind_reads_back_around(uuid);
         }
     }
 
-    /// A stored `@context` is named by its identifier as an IRI; every minted
-    /// and derived identifier converts, spelled exactly as it displays.
     #[test]
-    fn every_json_ld_context_identifier_is_an_iri() {
-        for uuid in every_uuid_a_mint_can_meet() {
-            for identifier in [
-                JsonLdContextId::around_uuid(uuid).expect("a minted identifier"),
-                JsonLdContextId::content_derived(uuid.as_bytes()).expect("a derived identifier"),
-            ] {
-                let iri = identifier.to_iri().expect("a URN is an IRI");
-                pretty_assertions::assert_eq!(iri.as_str(), identifier.to_string());
-            }
-        }
+    fn a_typed_identifier_is_the_identifier_of_its_urn() {
+        let id: SnapshotId = "urn:ngsi-ld:Snapshot:abc".parse().expect("a Snapshot identifier");
+        pretty_assertions::assert_eq!(Identifier::from(id).as_str(), "urn:ngsi-ld:Snapshot:abc");
+    }
+
+    /// `urn:ngsi-ld:Snapshot:` takes 21 octets.
+    #[test]
+    fn an_ngsi_ld_identifier_past_the_identifier_limit_is_too_long() {
+        pretty_assertions::assert_eq!(
+            ngsi_ld_identifier("Snapshot", &"a".repeat(1024 - 21 + 1)),
+            Err(NgsiLdUrnError::TooLong(IdentifierTooLong { length: 1025 }))
+        );
+        pretty_assertions::assert_eq!(ngsi_ld_identifier("Snapshot", &"a".repeat(1024 - 21)).map(|id| id.as_str().len()), Ok(1024));
     }
 }

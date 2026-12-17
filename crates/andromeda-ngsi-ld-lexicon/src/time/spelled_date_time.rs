@@ -149,9 +149,19 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_instant_and_width_make_the_value_back() {
-        let value = spelled("2025-01-27T21:02:24.250Z");
-        pretty_assertions::assert_eq!(SpelledDateTime::new(value.instant(), value.fractional_digits()), Ok(value));
+    fn a_stored_instant_with_a_wider_width_is_spelled_with_that_width() {
+        let instant = spelled("2025-01-27T21:02:24.25Z").instant();
+        for (width, text) in [
+            (2, "2025-01-27T21:02:24.25Z"),
+            (3, "2025-01-27T21:02:24.250Z"),
+            (6, "2025-01-27T21:02:24.250000Z"),
+        ] {
+            let value = SpelledDateTime::new(instant, width).expect("a width wide enough for the instant");
+            pretty_assertions::assert_eq!(
+                (value.to_string(), value.fractional_digits(), value.instant()),
+                (text.to_owned(), width, instant)
+            );
+        }
     }
 
     #[test]

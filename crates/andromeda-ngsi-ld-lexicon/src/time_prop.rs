@@ -34,28 +34,39 @@ impl TimeProp {
 mod tests {
     use crate::time_prop::TimeProp;
     use std::str::FromStr;
+    use strum::VariantNames;
 
+    /// The `timeproperty` tables of clause 6 allow `observedAt`, `createdAt`,
+    /// `modifiedAt` and `deletedAt`; `expiresAt` is in no such table.
     #[test]
     fn every_temporal_property_and_nothing_else_is_named() {
         for name in ["observedAt", "createdAt", "modifiedAt", "deletedAt"] {
             assert!(TimeProp::names(name), "{name}");
         }
-        for name in ["location", "observedat", "ObservedAt", "id", ""] {
+        for name in ["location", "observedat", "ObservedAt", "id", "", "expiresAt"] {
             assert!(!TimeProp::names(name), "{name}");
         }
     }
 
+    /// Clause 4.11: a temporal query is "applied to the default Temporal
+    /// Property observedAt".
     #[test]
-    fn time_prop_default_is_observed_at() {
+    fn an_absent_time_property_defaults_to_observed_at() {
         pretty_assertions::assert_eq!(TimeProp::default(), TimeProp::Observed);
     }
 
     #[test]
-    fn time_prop_display_and_parse_round_trip() {
-        for variant in [TimeProp::Observed, TimeProp::Created, TimeProp::Modified, TimeProp::Deleted] {
-            let rendered = variant.to_string();
-            let parsed = TimeProp::from_str(&rendered).expect("parse timeProperty");
-            pretty_assertions::assert_eq!(parsed, variant, "round-trip failed for {variant}");
+    fn each_time_property_is_spelled_as_its_query_parameter_value() {
+        for (variant, literal) in [
+            (TimeProp::Observed, "observedAt"),
+            (TimeProp::Created, "createdAt"),
+            (TimeProp::Modified, "modifiedAt"),
+            (TimeProp::Deleted, "deletedAt"),
+        ] {
+            pretty_assertions::assert_eq!(variant.to_string(), literal);
+            pretty_assertions::assert_eq!(TimeProp::from_str(literal), Ok(variant), "{literal}");
         }
+        pretty_assertions::assert_eq!(TimeProp::VARIANTS, ["observedAt", "createdAt", "modifiedAt", "deletedAt"]);
+        pretty_assertions::assert_eq!(TimeProp::from_str("observedat"), Err(strum::ParseError::VariantNotFound));
     }
 }

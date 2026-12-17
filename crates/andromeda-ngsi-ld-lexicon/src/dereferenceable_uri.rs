@@ -17,6 +17,10 @@
 //!
 //! This type therefore keeps both: the text exactly as written, which is what
 //! serializes, and the parsed URL, which is what the broker dereferences.
+//!
+//! It decides no scheme: a URI of any scheme the URL parser reads is held, and
+//! the owner of the endpoint (a notification sender, a forwarder) admits the
+//! schemes it can reach.
 
 use derive_more::{AsRef, Display};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeserializeError};
@@ -109,36 +113,66 @@ impl<'de> Deserialize<'de> for DereferenceableUri {
 #[cfg(test)]
 mod tests {
     use crate::dereferenceable_uri::DereferenceableUri;
+    use sonic_rs::error::Category;
     use url::Url;
 
-    /// A registration written without a trailing slash reads back without one,
-    /// where a bare `Url` would add the empty path it implies.
+    /// A trailing slash, a path, a query, a fragment, an IPv6 host and an
+    /// upper-case scheme and host survive as written, where a bare `Url`
+    /// would normalise them.
+    #[test]
+    fn a_written_uri_is_kept_verbatim() {
+        for row in [
+            "http://my.csource.org:1026/",
+            "http://my.csource.org:1026/ngsi-ld/v1",
+            "http://localhost:1026/broker",
+            "http://[::1]:1026/csource",
+            "http://host/path?x=1",
+            "http://host/path#top",
+            "HTTP://My.CSource.org",
+            "http://host:80/",
+        ] {
+            pretty_assertions::assert_eq!(
+                row.parse::<DereferenceableUri>().map(|uri| uri.as_str().to_owned()).ok(),
+                Some(row.to_owned()),
+                "{row}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_uri_of_any_scheme_the_url_parser_reads_is_held_as_written() {
+        for row in ["urn:ngsi-ld:x", "mailto:a@example.org", "mqtt://broker:1883/topic"] {
+            pretty_assertions::assert_eq!(
+                row.parse::<DereferenceableUri>().map(|uri| uri.as_str().to_owned()).ok(),
+                Some(row.to_owned()),
+                "{row}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dereferenceable_uri_is_a_json_string_in_its_written_spelling() {
+        let endpoint: DereferenceableUri = "http://my.csource.org:1026".parse().expect("a dereferenceable URI");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&endpoint).expect("serialises"), "\"http://my.csource.org:1026\"");
+        let decoded: DereferenceableUri = sonic_rs::from_str("\"http://my.csource.org:1026\"").expect("deserialises");
+        pretty_assertions::assert_eq!(decoded, endpoint);
+        let refused = sonic_rs::from_str::<DereferenceableUri>("\"/broker1\"").expect_err("a relative reference");
+        pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched);
+    }
+
+    #[test]
+    fn two_spellings_of_one_destination_are_two_uris_with_one_url() {
+        let written: DereferenceableUri = "http://my.csource.org:1026".parse().expect("a dereferenceable URI");
+        let slashed: DereferenceableUri = "http://my.csource.org:1026/".parse().expect("a dereferenceable URI");
+        assert_ne!(written, slashed);
+        pretty_assertions::assert_eq!(written.url(), slashed.url());
+    }
+
     #[test]
     fn an_authority_only_uri_keeps_the_spelling_it_was_written_with() {
         let endpoint: DereferenceableUri = "http://my.csource.org:1026".parse().expect("a dereferenceable URI");
-        assert_eq!(endpoint.as_str(), "http://my.csource.org:1026");
-        assert_eq!(endpoint.url().as_str(), "http://my.csource.org:1026/");
-    }
-
-    /// The trailing slash a client did write is kept too: the type records the
-    /// spelling rather than choosing one.
-    #[test]
-    fn a_trailing_slash_that_was_written_is_kept() {
-        let endpoint: DereferenceableUri = "http://my.csource.org:1026/".parse().expect("a dereferenceable URI");
-        assert_eq!(endpoint.as_str(), "http://my.csource.org:1026/");
-    }
-
-    /// A path, a query and a fragment all survive verbatim.
-    #[test]
-    fn a_path_survives_verbatim() {
-        for written in [
-            "http://my.csource.org:1026/broker1",
-            "https://my.csource.org/ngsi-ld/v1",
-            "http://[2001:db8::1]:1026/csource",
-        ] {
-            let endpoint: DereferenceableUri = written.parse().expect("a dereferenceable URI");
-            assert_eq!(endpoint.as_str(), written);
-        }
+        pretty_assertions::assert_eq!(endpoint.as_str(), "http://my.csource.org:1026");
+        pretty_assertions::assert_eq!(endpoint.url().as_str(), "http://my.csource.org:1026/");
     }
 
     /// Table 5.2.9-1 restricts the member to a dereferenceable URI, so a
@@ -149,36 +183,11 @@ mod tests {
         pretty_assertions::assert_eq!(error.source, url::ParseError::RelativeUrlWithoutBase);
     }
 
-    /// Equality is the written spelling, and the parsed URL is what says where
-    /// two spellings would send the same request.
-    #[test]
-    fn equality_is_the_spelling_and_the_url_is_the_destination() {
-        let written: DereferenceableUri = "http://my.csource.org:1026".parse().expect("a dereferenceable URI");
-        let slashed: DereferenceableUri = "http://my.csource.org:1026/".parse().expect("a dereferenceable URI");
-        assert_ne!(written, slashed, "the two spellings are two things to serve back");
-        assert_eq!(written.url(), slashed.url(), "and one place to send a request");
-        let elsewhere: DereferenceableUri = "http://other.csource.org:1026/".parse().expect("a dereferenceable URI");
-        assert_ne!(written.url(), elsewhere.url());
-    }
-
     /// A URL that reached the broker already parsed has no written spelling of
     /// its own, so it renders canonically.
     #[test]
     fn a_parsed_url_renders_canonically() {
-        let url = Url::parse("http://my.csource.org:1026").expect("a valid URL");
-        let endpoint = DereferenceableUri::from(url);
-        assert_eq!(endpoint.as_str(), "http://my.csource.org:1026/");
-    }
-
-    /// The wire form is the written spelling on the way out and is validated on
-    /// the way in.
-    #[test]
-    fn the_wire_form_round_trips_the_written_spelling() {
-        let endpoint: DereferenceableUri = "http://my.csource.org:1026".parse().expect("a dereferenceable URI");
-        let encoded = sonic_rs::to_value(&endpoint).expect("serialises");
-        pretty_assertions::assert_eq!(encoded, sonic_rs::json!("http://my.csource.org:1026"));
-        let decoded: DereferenceableUri = sonic_rs::from_value(&encoded).expect("deserialises");
-        assert_eq!(decoded.as_str(), "http://my.csource.org:1026");
-        assert!(sonic_rs::from_value::<DereferenceableUri>(&sonic_rs::json!("/broker1")).is_err());
+        let endpoint = DereferenceableUri::from(Url::parse("http://my.csource.org:1026").expect("a valid URL"));
+        pretty_assertions::assert_eq!(endpoint.as_str(), "http://my.csource.org:1026/");
     }
 }

@@ -78,6 +78,7 @@ impl TryFrom<JsonNumber> for PositiveMilliseconds {
 mod tests {
     use crate::positive_milliseconds::{PositiveMilliseconds, PositiveMillisecondsError};
     use andromeda_ngsi_ld_number::JsonNumber;
+    use sonic_rs::error::Category;
     use std::{str::FromStr, time::Duration};
 
     fn read(text: &str) -> PositiveMilliseconds {
@@ -114,14 +115,16 @@ mod tests {
                 Err(PositiveMillisecondsError::NotPositive(number)),
                 "{text}"
             );
-            assert!(sonic_rs::from_str::<PositiveMilliseconds>(text).is_err(), "{text}");
+            let refused = sonic_rs::from_str::<PositiveMilliseconds>(text).expect_err("not positive");
+            pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched, "{text}");
         }
     }
 
     #[test]
     fn a_string_or_another_value_is_no_period() {
         for text in [r#""10""#, r#""1.5""#, "true", "null", "[1]"] {
-            assert!(sonic_rs::from_str::<PositiveMilliseconds>(text).is_err(), "{text}");
+            let refused = sonic_rs::from_str::<PositiveMilliseconds>(text).expect_err("no number");
+            pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched, "{text}");
         }
     }
 

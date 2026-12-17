@@ -2,7 +2,6 @@
 
 use crate::{identifier::Identifier, ngsi_ld_urn::NgsiLdUrnError, uri::NGSI_LD_URN_NID};
 use derive_more::Display;
-use serde::{Deserialize, Serialize};
 use urn_rs::UrnBuilder;
 use uuid::Uuid;
 
@@ -20,8 +19,7 @@ use uuid::Uuid;
 /// identifier, and any older broker-minted spelling the template cannot
 /// reproduce byte for byte, is kept verbatim, because re-rendering it would
 /// hand a client a different identifier than the one it already holds.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum InstanceIdentity {
     /// The broker minted the identifier and keeps only its UUID.
     Generated(Uuid),
@@ -88,10 +86,8 @@ impl InstanceIdentity {
     ///
     /// # Errors
     ///
-    /// Never in practice: the template spells a URN within the identifier
-    /// bound for every UUID, as
-    /// `every_generated_identifier_is_the_identifier_its_rendering_spells`
-    /// proves.
+    /// Never in practice: the template spells a URN of 67 octets for every
+    /// UUID, well within the identifier bound.
     pub fn into_identifier(self) -> Result<Identifier, NgsiLdUrnError> {
         match self {
             InstanceIdentity::Generated(uuid) => Ok(Identifier::try_from(
@@ -147,17 +143,8 @@ mod tests {
         identifier::Identifier,
         instance_identity::{InstanceIdentity, RenderedInstanceId},
     };
-    use uuid::Uuid;
-
-    /// Parse a fixture identifier, reporting the text when it does not parse.
-    fn uri(text: &str) -> Result<Identifier, String> {
-        text.parse::<Identifier>().map_err(|_| format!("{text} is not an identifier"))
-    }
-
-    /// Decode a fixture identifier and render it back out.
-    fn round_trip(text: &str) -> Result<String, String> {
-        uri(text).map(|identifier| InstanceIdentity::from_identifier(identifier).rendered().to_string())
-    }
+    use proptest::prelude::*;
+    use uuid::{Uuid, Version};
 
     #[test]
     fn a_generated_identifier_renders_through_the_permanent_template() {
@@ -169,85 +156,64 @@ mod tests {
     }
 
     #[test]
-    fn a_minted_identifier_decodes_back_to_the_uuid_it_was_minted_from() {
-        let minted = InstanceIdentity::generate();
-        let rendered = minted.rendered().to_string();
-        let decoded = uri(&rendered).map(InstanceIdentity::from_identifier);
-        pretty_assertions::assert_eq!(decoded, Ok(minted), "{rendered} must decode as generated");
+    fn a_minted_identifier_carries_a_version_7_uuid() {
+        assert!(matches!(
+            InstanceIdentity::generate(),
+            InstanceIdentity::Generated(uuid) if uuid.get_version() == Some(Version::SortRand)
+        ));
     }
 
+    /// A write identifier plus an ordinal is no template spelling: the template
+    /// holds one value, so re-rendering it would change an identifier clients
+    /// hold. So is an upper-case or unhyphenated UUID.
     #[test]
-    fn a_client_supplied_identifier_is_kept_verbatim() {
-        let identifier = uri("urn:ngsi-ld:my-own:instance:42");
-        let decoded = identifier.clone().map(InstanceIdentity::from_identifier);
-
-        pretty_assertions::assert_eq!(decoded, identifier.map(InstanceIdentity::Verbatim));
-    }
-
-    #[test]
-    fn a_url_identifier_is_kept_verbatim() {
-        let identifier = uri("https://example.org/instances/1");
-        let decoded = identifier.clone().map(InstanceIdentity::from_identifier);
-
-        pretty_assertions::assert_eq!(decoded, identifier.map(InstanceIdentity::Verbatim));
-    }
-
-    #[test]
-    fn an_identifier_under_another_template_is_kept_verbatim() {
-        let identifier = uri("urn:ngsi-ld:scope:instance:01942f6c-7f00-7000-8000-000000000001");
-        let decoded = identifier.clone().map(InstanceIdentity::from_identifier);
-
-        pretty_assertions::assert_eq!(decoded, identifier.map(InstanceIdentity::Verbatim));
-    }
-
-    #[test]
-    fn every_identifier_the_template_cannot_reproduce_survives_the_round_trip_unchanged() {
-        for text in [
+    fn an_identifier_the_template_does_not_reproduce_is_held_verbatim_and_rendered_unchanged() {
+        for row in [
             "urn:ngsi-ld:my-own:instance:42",
             "https://example.org/instances/1",
+            "urn:ngsi-ld:scope:instance:01942f6c-7f00-7000-8000-000000000001",
             "urn:ngsi-ld:attribute:instance:not-a-uuid",
-            // A write identifier plus an ordinal: the template holds one value,
-            // so re-rendering it would change an identifier clients hold.
             "urn:ngsi-ld:attribute:instance:01942f6c-7f00-7000-8000-000000000001:0",
             "urn:ngsi-ld:attribute:instance:01942F6C-7F00-7000-8000-000000000001",
             "urn:ngsi-ld:attribute:instance:01942f6c7f0070008000000000000001",
         ] {
-            pretty_assertions::assert_eq!(round_trip(text), Ok(text.to_owned()), "{text} must not be rewritten");
+            let identifier: Identifier = row.parse().expect(row);
+            let identity = InstanceIdentity::from_identifier(identifier.clone());
+            pretty_assertions::assert_eq!(&identity, &InstanceIdentity::Verbatim(identifier), "{row}");
+            pretty_assertions::assert_eq!(identity.rendered().to_string(), row);
         }
     }
 
-    /// The "never in practice" of `into_identifier` is proven over the nil UUID,
-    /// the max UUID and ten thousand minted ones: each builds the identifier its
-    /// rendering spells, which reads back as the same generated identity.
+    /// The identifier a generated identity builds is the one its rendering
+    /// spells, and it reads back as the same generated identity.
+    fn spells_its_own_identifier(uuid: Uuid) {
+        let identity = InstanceIdentity::Generated(uuid);
+        let rendered = identity.rendered().to_string();
+        let identifier = identity.clone().into_identifier();
+        pretty_assertions::assert_eq!(identifier.as_ref().map(|id| id.as_str().to_owned()), Ok(rendered));
+        pretty_assertions::assert_eq!(identifier.map(InstanceIdentity::from_identifier), Ok(identity));
+    }
+
     #[test]
-    fn every_generated_identifier_is_the_identifier_its_rendering_spells() {
-        for uuid in [Uuid::nil(), Uuid::max()].into_iter().chain((0..10_000).map(|_| Uuid::now_v7())) {
-            let identity = InstanceIdentity::Generated(uuid);
-            let rendered = identity.rendered().to_string();
-            let identifier = identity.clone().into_identifier();
-            pretty_assertions::assert_eq!(identifier.as_ref().map(Identifier::as_str), Ok(rendered.as_str()));
-            pretty_assertions::assert_eq!(identifier.map(InstanceIdentity::from_identifier), Ok(identity));
+    fn the_nil_and_the_max_uuid_spell_their_own_identifiers() {
+        spells_its_own_identifier(Uuid::nil());
+        spells_its_own_identifier(Uuid::max());
+    }
+
+    proptest! {
+        #[test]
+        fn every_generated_identifier_is_the_identifier_its_rendering_spells(uuid in any::<u128>().prop_map(Uuid::from_u128)) {
+            spells_its_own_identifier(uuid);
         }
     }
 
     #[test]
     fn a_verbatim_identifier_is_handed_back_as_it_is_held() {
-        let identifier = uri("urn:ngsi-ld:my-own:instance:42");
+        let row = "urn:ngsi-ld:attribute:instance:01942F6C-7F00-7000-8000-000000000001";
+        let identifier: Identifier = row.parse().expect(row);
         pretty_assertions::assert_eq!(
-            identifier.clone().map(|held| InstanceIdentity::Verbatim(held).into_identifier()),
-            identifier.map(Ok)
+            InstanceIdentity::Verbatim(identifier).into_identifier().map(|id| id.as_str().to_owned()),
+            Ok(row.to_owned())
         );
-    }
-
-    #[test]
-    fn a_generated_identifier_serialises_as_its_uuid_and_a_verbatim_one_as_its_uri() {
-        let uuid = Uuid::from_u128(0x0194_2f6c_7f00_7000_8000_0000_0000_0001);
-        let generated = sonic_rs::to_value(&InstanceIdentity::Generated(uuid)).map_err(|error| error.to_string());
-        let verbatim = uri("https://example.org/instances/1")
-            .map(InstanceIdentity::Verbatim)
-            .and_then(|identity| sonic_rs::to_value(&identity).map_err(|error| error.to_string()));
-
-        pretty_assertions::assert_eq!(generated, Ok(sonic_rs::json!({ "generated": "01942f6c-7f00-7000-8000-000000000001" })));
-        pretty_assertions::assert_eq!(verbatim, Ok(sonic_rs::json!({ "verbatim": "https://example.org/instances/1" })));
     }
 }

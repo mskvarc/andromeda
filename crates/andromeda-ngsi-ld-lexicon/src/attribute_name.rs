@@ -48,48 +48,53 @@ impl From<AttributeIri> for AttributeName {
 
 #[cfg(test)]
 mod tests {
-    use crate::{attribute_iri::AttributeIri, attribute_name::AttributeName, identifier_length::IDENTIFIER_BYTE_LIMIT, reference::NgsiLdReferenceError};
+    use crate::{
+        attribute_iri::AttributeIri,
+        attribute_name::AttributeName,
+        identifier_length::{IDENTIFIER_BYTE_LIMIT, IdentifierTooLong},
+        reference::{NgsiLdReference, NgsiLdReferenceError},
+    };
     use indexmap::IndexMap;
     use iri_rs::IriBuf;
+    use sonic_rs::error::Category;
 
     #[test]
-    fn an_attribute_name_accepts_a_compact_short_name() {
-        let name: AttributeName = "temperature".parse().expect("short name");
-        pretty_assertions::assert_eq!(name.as_str(), "temperature");
+    fn a_term_a_prefixed_name_and_an_absolute_iri_are_attribute_names_as_written() {
+        for row in [
+            "temperature",
+            "ngsild:speed",
+            "https://uri.etsi.org/ngsi-ld/default-context/speed",
+            "M\u{fc}nchen",
+        ] {
+            pretty_assertions::assert_eq!(row.parse::<AttributeName>().map(|name| name.as_str().to_owned()), Ok(row.to_owned()), "{row:?}");
+        }
     }
 
     #[test]
-    fn an_attribute_name_accepts_a_prefixed_name() {
-        let name: AttributeName = "ngsild:speed".parse().expect("prefixed name");
-        pretty_assertions::assert_eq!(name.as_str(), "ngsild:speed");
+    fn a_text_outside_the_name_grammar_is_no_attribute_name() {
+        for (row, refused) in [
+            ("", NgsiLdReferenceError::Empty),
+            ("bad name", NgsiLdReferenceError::Invalid),
+            ("9lives", NgsiLdReferenceError::Invalid),
+            ("a-b", NgsiLdReferenceError::Invalid),
+        ] {
+            pretty_assertions::assert_eq!(row.parse::<AttributeName>(), Err(refused), "{row:?}");
+        }
     }
 
     #[test]
-    fn an_attribute_name_accepts_an_expanded_iri() {
-        let name: AttributeName = "https://uri.etsi.org/ngsi-ld/default-context/speed".parse().expect("expanded IRI");
-        pretty_assertions::assert_eq!(name.as_str(), "https://uri.etsi.org/ngsi-ld/default-context/speed");
-    }
-
-    #[test]
-    fn an_attribute_name_rejects_empty_and_whitespace_bearing_input() {
-        assert!("".parse::<AttributeName>().is_err());
-        assert!("bad name".parse::<AttributeName>().is_err());
-    }
-
-    #[test]
-    fn an_attribute_name_round_trips_as_a_json_object_key() {
+    fn an_attribute_name_is_a_json_object_key_spelled_as_written() {
         let mut map: IndexMap<AttributeName, u8> = IndexMap::new();
         map.insert("temperature".parse().expect("name"), 25);
-        let json = sonic_rs::to_value(&map).expect("serialises");
-        pretty_assertions::assert_eq!(json, sonic_rs::json!({"temperature": 25}));
-        let decoded: IndexMap<AttributeName, u8> = sonic_rs::from_value(&json).expect("deserialises");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&map).expect("serialises"), r#"{"temperature":25}"#);
+        let decoded: IndexMap<AttributeName, u8> = sonic_rs::from_str(r#"{"temperature":25}"#).expect("deserialises");
         pretty_assertions::assert_eq!(decoded.get("temperature"), Some(&25));
     }
 
     #[test]
-    fn a_malformed_attribute_key_fails_to_deserialize() {
-        let result = sonic_rs::from_value::<IndexMap<AttributeName, u8>>(&sonic_rs::json!({"bad name": 1}));
-        assert!(result.is_err());
+    fn a_json_object_key_outside_the_name_grammar_is_refused() {
+        let refused = sonic_rs::from_str::<IndexMap<AttributeName, u8>>(r#"{"bad name": 1}"#).expect_err("no attribute name");
+        pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched);
     }
 
     #[test]
@@ -97,6 +102,14 @@ mod tests {
         let iri: AttributeIri = "https://example.com/speed".parse().expect("an absolute IRI");
         let name = AttributeName::from(iri);
         pretty_assertions::assert_eq!(name, "https://example.com/speed".parse::<AttributeName>().expect("an attribute name"));
+    }
+
+    #[test]
+    fn a_reference_is_the_attribute_name_of_the_same_text() {
+        for raw in ["xsd:decimal", "https://example.com/speed", "speed"] {
+            let reference: NgsiLdReference = raw.parse().expect(raw);
+            pretty_assertions::assert_eq!(Ok(AttributeName::from(&reference)), raw.parse::<AttributeName>(), "{raw:?}");
+        }
     }
 
     name_length_tests!(AttributeName);

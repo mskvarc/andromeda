@@ -6,8 +6,9 @@ use iri_rs::{Iri, IriBuf};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Borrow, str::FromStr};
 
-/// The expanded form of an attribute name: an absolute IRI within the
-/// identifier byte bound (ETSI GS CIM 009 clause 4.6.2).
+/// The expanded form of an attribute name: the absolute IRI the JSON-LD 1.1
+/// IRI expansion makes of it (ETSI GS CIM 009 clause 3.1 NOTE 2), within the
+/// identifier byte bound.
 ///
 /// A compact attribute name is a term or a compact IRI, and JSON-LD expansion
 /// turns it into an absolute IRI. Every expanded attribute name is a key in the
@@ -89,93 +90,76 @@ mod tests {
         reference::NgsiLdReferenceError,
     };
     use indexmap::IndexMap;
-    use iri_rs::{IriBuf, iri};
+    use iri_rs::IriBuf;
+    use sonic_rs::error::Category;
     use std::collections::HashSet;
 
     #[test]
-    fn an_attribute_iri_accepts_an_absolute_iri() {
-        let iri: AttributeIri = "https://uri.etsi.org/ngsi-ld/default-context/speed".parse().expect("absolute IRI");
-        pretty_assertions::assert_eq!(iri.as_str(), "https://uri.etsi.org/ngsi-ld/default-context/speed");
-        pretty_assertions::assert_eq!(iri.as_iri().as_str(), iri.as_str());
+    fn an_absolute_iri_is_an_attribute_iri_as_written() {
+        let raw = "https://uri.etsi.org/ngsi-ld/default-context/speed";
+        let iri: AttributeIri = raw.parse().expect("absolute IRI");
+        pretty_assertions::assert_eq!(iri.as_str(), raw);
+        pretty_assertions::assert_eq!(iri.as_iri(), &IriBuf::new(raw.to_owned()).expect("absolute IRI"));
     }
 
     #[test]
-    fn an_attribute_iri_is_built_from_a_compile_time_iri() {
-        let iri = AttributeIri::from_static(iri!("https://example.com/a"));
-        pretty_assertions::assert_eq!(iri.as_str(), "https://example.com/a");
+    fn a_bare_term_is_no_attribute_iri() {
+        pretty_assertions::assert_eq!("temperature".parse::<AttributeIri>(), Err(NgsiLdReferenceError::NotAbsolute));
     }
 
     #[test]
-    fn an_attribute_iri_refuses_a_bare_term() {
-        let refused = "temperature".parse::<AttributeIri>().expect_err("a bare term");
-        pretty_assertions::assert_eq!(refused, NgsiLdReferenceError::NotAbsolute);
+    fn an_empty_text_is_no_attribute_iri() {
+        pretty_assertions::assert_eq!("".parse::<AttributeIri>(), Err(NgsiLdReferenceError::Empty));
     }
 
     #[test]
-    fn an_attribute_iri_refuses_an_empty_value() {
-        let refused = "".parse::<AttributeIri>().expect_err("empty");
-        pretty_assertions::assert_eq!(refused, NgsiLdReferenceError::Empty);
-    }
-
-    #[test]
-    fn an_attribute_iri_accepts_a_compact_iri_whose_prefix_is_a_scheme_shaped_term() {
+    fn a_compact_iri_whose_prefix_is_a_scheme_is_an_attribute_iri() {
         let iri: AttributeIri = "ex:speed".parse().expect("`ex` is a scheme to the IRI grammar");
         pretty_assertions::assert_eq!(iri.as_str(), "ex:speed");
     }
 
     #[test]
-    fn an_attribute_iri_is_built_from_an_iri_within_the_bound() {
-        let iri: IriBuf = "https://example.com/a".parse().expect("absolute IRI");
-        let attribute = AttributeIri::try_from(iri.clone()).expect("within the bound");
-        pretty_assertions::assert_eq!(IriBuf::from(attribute), iri);
-    }
-
-    #[test]
-    fn an_attribute_iri_refuses_a_parsed_iri_past_the_bound() {
+    fn a_parsed_iri_is_an_attribute_iri_up_to_the_identifier_limit() {
         let prefix = "https://example.com/";
-        let raw = format!("{prefix}{}", "a".repeat(IDENTIFIER_BYTE_LIMIT + 1 - prefix.len()));
-        let iri: IriBuf = raw.parse().expect("the IRI grammar has no length bound");
-        pretty_assertions::assert_eq!(
-            AttributeIri::try_from(iri),
-            Err(IdentifierTooLong {
-                length: IDENTIFIER_BYTE_LIMIT + 1
-            })
-        );
+        let at_limit: IriBuf = format!("{prefix}{}", "a".repeat(IDENTIFIER_BYTE_LIMIT - prefix.len()))
+            .parse()
+            .expect("absolute IRI");
+        pretty_assertions::assert_eq!(AttributeIri::try_from(at_limit.clone()).map(IriBuf::from), Ok(at_limit));
+        let past: IriBuf = format!("{prefix}{}", "a".repeat(IDENTIFIER_BYTE_LIMIT + 1 - prefix.len()))
+            .parse()
+            .expect("the IRI grammar has no length bound");
+        pretty_assertions::assert_eq!(AttributeIri::try_from(past), Err(IdentifierTooLong { length: 1025 }));
     }
 
     #[test]
-    fn an_attribute_iri_probes_a_set_by_str() {
+    fn a_set_of_attribute_iris_is_probed_by_str() {
         let set: HashSet<AttributeIri> = HashSet::from(["https://example.com/a".parse().expect("absolute IRI")]);
         assert!(set.contains("https://example.com/a"));
         assert!(!set.contains("https://example.com/b"));
     }
 
     #[test]
-    fn an_attribute_iri_round_trips_as_a_json_string() {
+    fn an_attribute_iri_is_a_json_string_spelled_as_its_iri() {
         let iri: AttributeIri = "https://example.com/a".parse().expect("absolute IRI");
-        let json = sonic_rs::to_value(&iri).expect("serialises");
-        pretty_assertions::assert_eq!(json, sonic_rs::json!("https://example.com/a"));
-        pretty_assertions::assert_eq!(sonic_rs::from_value::<AttributeIri>(&json).expect("deserialises"), iri);
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&iri).expect("serialises"), r#""https://example.com/a""#);
+        pretty_assertions::assert_eq!(sonic_rs::from_str::<AttributeIri>(r#""https://example.com/a""#).expect("deserialises"), iri);
     }
 
     #[test]
-    fn an_attribute_iri_refuses_a_bare_term_when_deserialising() {
-        assert!(sonic_rs::from_value::<AttributeIri>(&sonic_rs::json!("temperature")).is_err());
-    }
-
-    #[test]
-    fn an_attribute_iri_round_trips_as_a_json_object_key() {
+    fn an_attribute_iri_is_a_json_object_key_spelled_as_its_iri() {
         let mut map: IndexMap<AttributeIri, u8> = IndexMap::new();
         map.insert("https://example.com/a".parse().expect("absolute IRI"), 25);
-        let json = sonic_rs::to_value(&map).expect("serialises");
-        pretty_assertions::assert_eq!(json, sonic_rs::json!({"https://example.com/a": 25}));
-        let decoded: IndexMap<AttributeIri, u8> = sonic_rs::from_value(&json).expect("deserialises");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&map).expect("serialises"), r#"{"https://example.com/a":25}"#);
+        let decoded: IndexMap<AttributeIri, u8> = sonic_rs::from_str(r#"{"https://example.com/a":25}"#).expect("deserialises");
         pretty_assertions::assert_eq!(decoded.get("https://example.com/a"), Some(&25));
     }
 
     #[test]
-    fn a_bare_term_key_fails_to_deserialize_as_an_attribute_iri_map() {
-        assert!(sonic_rs::from_value::<IndexMap<AttributeIri, u8>>(&sonic_rs::json!({"temperature": 1})).is_err());
+    fn a_bare_term_is_refused_as_a_json_string_and_as_a_json_object_key() {
+        let as_string = sonic_rs::from_str::<AttributeIri>(r#""temperature""#).expect_err("a bare term");
+        pretty_assertions::assert_eq!(as_string.classify(), Category::TypeUnmatched);
+        let as_key = sonic_rs::from_str::<IndexMap<AttributeIri, u8>>(r#"{"temperature": 1}"#).expect_err("a bare term");
+        pretty_assertions::assert_eq!(as_key.classify(), Category::TypeUnmatched);
     }
 
     name_length_tests!(AttributeIri);

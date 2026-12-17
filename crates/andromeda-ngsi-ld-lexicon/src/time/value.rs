@@ -207,13 +207,68 @@ pub enum TimeValueError {
 mod tests {
     use crate::time::value::TimeValueForm;
     use andromeda_ngsi_ld_vocabulary::expanded::classes as expanded_classes;
+    use regex::Regex;
+
+    /// The three forms, each with its NGSI-LD class IRI and a text of its own.
+    const FORMS: [(TimeValueForm, &str, &str); 3] = [
+        (TimeValueForm::DateTime, "https://uri.etsi.org/ngsi-ld/DateTime", "2024-01-01T00:00:00Z"),
+        (TimeValueForm::Date, "https://uri.etsi.org/ngsi-ld/Date", "2024-01-01"),
+        (TimeValueForm::Time, "https://uri.etsi.org/ngsi-ld/Time", "08:00:00Z"),
+    ];
+
+    /// Each row past the first nine misses exactly one of the three shape
+    /// checks of the form its other characters suggest.
+    #[test]
+    fn each_bare_operand_form_is_classified_by_its_shape() {
+        for (operand, form) in [
+            ("2024-01-01T00:00:00Z", Some(TimeValueForm::DateTime)),
+            ("2024-01-01T01:00:00+01:00", Some(TimeValueForm::DateTime)),
+            ("2024-01-01", Some(TimeValueForm::Date)),
+            ("12:00:00.5Z", Some(TimeValueForm::Time)),
+            ("13:00:00+01:00", Some(TimeValueForm::Time)),
+            ("12:00:00 in the morning", None),
+            ("urn:ngsi-ld:Vehicle:A4567", None),
+            ("atrium", None),
+            ("", None),
+            ("2024-01-01Z00:00:00Z", None),
+            ("2024-01:01", None),
+            ("12:00-00Z", None),
+            ("2024-01-01T", None),
+            ("12:00:0", None),
+            ("2024-1-01T00:00:00Z", None),
+        ] {
+            pretty_assertions::assert_eq!(TimeValueForm::of(operand), form, "{operand}");
+        }
+    }
+
+    /// The core `@context` expands each form's term to the form's IRI.
+    #[test]
+    fn each_form_term_expands_to_its_iri() {
+        for (form, iri, _) in FORMS {
+            pretty_assertions::assert_eq!(form.iri().as_str(), iri);
+            pretty_assertions::assert_eq!(andromeda_ngsi_ld_vocabulary::compact_to_expanded(form.term()), Some(iri));
+        }
+    }
 
     #[test]
-    fn each_time_value_class_iri_names_its_own_form() {
-        for form in [TimeValueForm::DateTime, TimeValueForm::Date, TimeValueForm::Time] {
-            pretty_assertions::assert_eq!(TimeValueForm::named_by(form.iri().as_str()), Some(form));
+    fn a_datatype_iri_names_its_form_and_any_other_iri_names_none() {
+        for (form, iri, _) in FORMS {
+            pretty_assertions::assert_eq!(TimeValueForm::named_by(iri), Some(form), "{iri}");
         }
-        pretty_assertions::assert_eq!(TimeValueForm::named_by(expanded_classes::PROPERTY.as_str()), None);
+        for iri in [expanded_classes::PROPERTY.as_str(), "http://www.w3.org/2001/XMLSchema#dateTime"] {
+            pretty_assertions::assert_eq!(TimeValueForm::named_by(iri), None, "{iri}");
+        }
+    }
+
+    #[test]
+    fn each_form_names_the_pattern_its_own_texts_match() {
+        for (form, _, own) in FORMS {
+            let pattern = Regex::new(form.lexical_pattern()).expect("a regular expression");
+            for (other, _, text) in FORMS {
+                pretty_assertions::assert_eq!(pattern.is_match(text), other == form, "{form:?} on {text}");
+            }
+            assert!(pattern.is_match(own));
+        }
     }
 
     #[test]
@@ -224,14 +279,6 @@ mod tests {
         }
         for datatype in ["Property", "dateTime", "http://www.w3.org/2001/XMLSchema#dateTime", ""] {
             pretty_assertions::assert_eq!(TimeValueForm::declared_by(datatype), None, "{datatype}");
-        }
-    }
-
-    /// The core `@context` expands each form's term to the form's IRI.
-    #[test]
-    fn each_form_term_expands_to_its_iri() {
-        for form in [TimeValueForm::DateTime, TimeValueForm::Date, TimeValueForm::Time] {
-            pretty_assertions::assert_eq!(andromeda_ngsi_ld_vocabulary::compact_to_expanded(form.term()), Some(form.iri().as_str()));
         }
     }
 
@@ -249,23 +296,6 @@ mod tests {
             (TimeValueForm::Date, "2024-01-01", "2024-01-01"),
         ] {
             pretty_assertions::assert_eq!(form.parse(written).expect("a time value").to_string(), served, "{written}");
-        }
-    }
-
-    #[test]
-    fn each_bare_operand_form_is_classified_by_its_shape() {
-        for (operand, form) in [
-            ("2024-01-01T00:00:00Z", Some(TimeValueForm::DateTime)),
-            ("2024-01-01T01:00:00+01:00", Some(TimeValueForm::DateTime)),
-            ("2024-01-01", Some(TimeValueForm::Date)),
-            ("12:00:00.5Z", Some(TimeValueForm::Time)),
-            ("13:00:00+01:00", Some(TimeValueForm::Time)),
-            ("12:00:00 in the morning", None),
-            ("urn:ngsi-ld:Vehicle:A4567", None),
-            ("atrium", None),
-            ("", None),
-        ] {
-            pretty_assertions::assert_eq!(TimeValueForm::of(operand), form, "{operand}");
         }
     }
 }

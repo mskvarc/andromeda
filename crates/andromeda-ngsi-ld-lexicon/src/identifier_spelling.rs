@@ -76,17 +76,17 @@ mod tests {
 
     #[test]
     fn a_spelling_parses_back_into_the_identifier_it_was_made_from() {
-        for raw in [
-            "urn:ngsi-ld:Vehicle:A",
-            "URN:NGSI-LD:Vehicle:A",
-            "HTTPS://Example.com/vehicles/1",
-            "urn:ngsi-ld:Ciudad:Par\u{ed}s",
-            "https://example.com/Ciudad/Par\u{ed}s",
+        for (written, stored) in [
+            ("urn:ngsi-ld:Vehicle:A", "urn:ngsi-ld:Vehicle:A"),
+            ("URN:NGSI-LD:Vehicle:A", "urn:ngsi-ld:Vehicle:A"),
+            ("HTTPS://Example.com/vehicles/1", "https://example.com/vehicles/1"),
+            ("urn:ngsi-ld:Ciudad:Par\u{ed}s", "urn:ngsi-ld:Ciudad:Par\u{ed}s"),
+            ("https://example.com/Ciudad/Par\u{ed}s", "https://example.com/Ciudad/Par\u{ed}s"),
         ] {
-            let original = identifier(raw);
+            let original = identifier(written);
             let spelling = IdentifierSpelling::from(&original);
-            assert_eq!(spelling.as_str(), original.as_str(), "{raw}");
-            assert_eq!(Identifier::try_from(&spelling), Ok(original), "{raw}");
+            assert_eq!(spelling.as_str(), stored, "{written}");
+            assert_eq!(Identifier::try_from(&spelling), Ok(original), "{written}");
         }
     }
 
@@ -97,13 +97,11 @@ mod tests {
         assert!(ptr::eq(spelling.as_str(), clone.as_str()));
     }
 
-    /// IETF RFC 8141 section 3 leaves the f-component out of URN equivalence,
-    /// while the store compares the text.
+    /// The store compares the text, and the f-component is part of it.
     #[test]
-    fn urns_differing_only_in_an_f_component_are_one_identifier_and_two_spellings() {
+    fn urns_differing_only_in_an_f_component_are_two_spellings() {
         let plain = identifier("urn:ngsi-ld:Vehicle:A");
         let fragment = identifier("urn:ngsi-ld:Vehicle:A#front");
-        assert_eq!(plain, fragment);
         assert_ne!(IdentifierSpelling::from(&plain), IdentifierSpelling::from(&fragment));
     }
 

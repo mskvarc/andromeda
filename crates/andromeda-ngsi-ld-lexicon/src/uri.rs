@@ -1,4 +1,4 @@
-//! The URI every NGSI-LD resource is named and referenced by (ETSI GS CIM 009 clause 4.6.2).
+//! The URI every NGSI-LD resource is named and referenced by (ETSI GS CIM 009 clause 4.6.3).
 
 use crate::parsed_text::ParsedText;
 use derive_more::Display;
@@ -12,10 +12,10 @@ use urn_rs::Urn;
 /// The Namespace Identifier for NGSI-LD URNs.
 pub const NGSI_LD_URN_NID: &str = "ngsi-ld";
 
-/// A URI as ETSI GS CIM 009 clause 4.6.2 admits it.
+/// A URI, the data type ETSI GS CIM 009 clause 4.6.3 lists.
 ///
 /// A URI is a URN (e.g. `urn:ngsi-ld:Building:001`) or a URL
-/// (e.g. `https://example.com/entity/1`). Clause 4.6.2 NOTE 2 makes the term
+/// (e.g. `https://example.com/entity/1`). Clause 3.1 NOTE 2 makes the term
 /// "URI" also cover an Internationalized Resource Identifier (IETF RFC 3987),
 /// so an identifier whose characters run beyond ASCII (`urn:ngsi-ld:Ciudad:PARIS`
 /// with a non-ASCII vowel, or a Relationship object naming such an entity) is
@@ -24,7 +24,7 @@ pub const NGSI_LD_URN_NID: &str = "ngsi-ld";
 /// non-ASCII octet as a percent escape, so those identifiers are held verbatim
 /// as an [`IriBuf`] instead.
 ///
-/// Neither clause 4.6.2 nor IETF RFC 3986 and RFC 3987 bound a URI's length,
+/// Neither clause 4.6.3 nor IETF RFC 3986 and RFC 3987 bound a URI's length,
 /// and neither does this type: a `Uri` is whatever the grammar admits, and only
 /// the request-body limit bounds how long one can be. The URI a stored resource
 /// is named by is an [`Identifier`], which holds a `Uri` to the bound its index
@@ -48,7 +48,7 @@ enum UriForm {
     Url(Url),
     /// An identifier that is neither a URN nor an all-ASCII URL: an IRI carried
     /// verbatim so its non-ASCII characters are neither lost nor escaped
-    /// (clause 4.6.2 NOTE 2, IETF RFC 3987).
+    /// (clause 3.1 NOTE 2, IETF RFC 3987).
     #[display("{_0}")]
     Iri(IriBuf),
 }
@@ -62,7 +62,7 @@ pub enum UriView<'a> {
     /// A URL identifier (e.g., `https://example.com/entity/1`).
     #[display("{_0}")]
     Url(&'a Url),
-    /// A non-ASCII identifier held verbatim as an IRI (clause 4.6.2 NOTE 2).
+    /// A non-ASCII identifier held verbatim as an IRI (clause 3.1 NOTE 2).
     #[display("{_0}")]
     Iri(&'a IriBuf),
 }
@@ -121,7 +121,7 @@ impl AsRef<str> for Uri {
 }
 
 /// Hold `raw` to the IETF RFC 3986 grammar, or the IETF RFC 3987 one when it
-/// carries non-ASCII (clause 4.6.2 NOTE 2).
+/// carries non-ASCII (clause 3.1 NOTE 2).
 ///
 /// The WHATWG URL parser behind [`Url`] is not a URI validator: it keeps a
 /// literal space in the opaque path of a scheme such as `urn`, strips tabs and
@@ -132,7 +132,7 @@ fn well_formed(raw: &str) -> Result<(), UriParseError> {
     Iri::parse(raw).map(drop).map_err(|_| UriParseError)
 }
 
-// Validating parser: clause 4.6.2 admits a URN or a URL, and NOTE 2 extends
+// Validating parser: a URI is a URN or a URL, and clause 3.1 NOTE 2 extends
 // both to IRIs. Once the grammar admits the string, a URN is tried first so its
 // NID case-folding (Annex A.3) applies. An all-ASCII remainder is a URL, whose
 // parser normalises scheme and authority; a remainder carrying non-ASCII is kept
@@ -174,7 +174,7 @@ impl TryFrom<Url> for Uri {
     }
 }
 
-// An IRI is always a URI (clause 4.6.2 NOTE 2). It is held in the form its
+// An IRI is always a URI (clause 3.1 NOTE 2). It is held in the form its
 // spelling parses into, for the same reason as a URL; only a spelling the
 // parser refuses, which no other construction can produce, stays an IRI.
 impl From<IriBuf> for Uri {
@@ -202,50 +202,11 @@ mod tests {
     use iri_rs::IriBuf;
     use std::hash::{DefaultHasher, Hash, Hasher};
     use url::Url;
-    use urn_rs::{Urn, urn};
+    use urn_rs::Urn;
 
     /// A string of exactly `length` octets that starts with `prefix`.
     fn of_length(prefix: &str, length: usize) -> String {
         format!("{prefix}{}", "a".repeat(length - prefix.len()))
-    }
-
-    #[test]
-    fn uri_urn_json_round_trip() {
-        let uri: Uri = "urn:ngsi-ld:Building:001".parse().unwrap();
-        let json = sonic_rs::to_string(&uri).unwrap();
-        pretty_assertions::assert_eq!(json, "\"urn:ngsi-ld:Building:001\"");
-        let parsed: Uri = sonic_rs::from_str(&json).unwrap();
-        pretty_assertions::assert_eq!(parsed, uri);
-    }
-
-    #[test]
-    fn uri_url_json_round_trip() {
-        let uri: Uri = "https://example.com/entity/1".parse().unwrap();
-        assert!(matches!(uri.view(), UriView::Url(_)));
-        let json = sonic_rs::to_string(&uri).unwrap();
-        let parsed: Uri = sonic_rs::from_str(&json).unwrap();
-        pretty_assertions::assert_eq!(parsed, uri);
-    }
-
-    #[test]
-    fn uri_display_format() {
-        let urn_uri: Uri = "urn:ngsi-ld:Thing:1".parse().unwrap();
-        pretty_assertions::assert_eq!(urn_uri.to_string(), "urn:ngsi-ld:Thing:1");
-    }
-
-    #[test]
-    fn uri_from_urn() {
-        let uri = Uri::from(Urn::from(urn!("urn:ngsi-ld:Building:001")));
-        assert!(matches!(uri.view(), UriView::Urn(_)));
-        assert!(uri.as_urn().is_some());
-    }
-
-    #[test]
-    fn uri_from_url() {
-        let url: Url = "https://example.com/entity/1".parse().unwrap();
-        let uri = Uri::try_from(url).unwrap();
-        assert!(matches!(uri.view(), UriView::Url(_)));
-        assert!(uri.as_url().is_some());
     }
 
     fn hash_of(uri: &Uri) -> u64 {
@@ -255,26 +216,80 @@ mod tests {
     }
 
     #[test]
-    fn a_urn_spelling_is_one_uri_whether_it_arrives_as_a_string_a_url_or_an_iri() {
+    fn a_uri_is_a_json_string_spelled_as_written() {
+        for (written, json) in [
+            ("urn:ngsi-ld:Building:001", "\"urn:ngsi-ld:Building:001\""),
+            ("https://example.com/entity/1", "\"https://example.com/entity/1\""),
+            ("urn:ngsi-ld:Ciudad:Par\u{ed}s", "\"urn:ngsi-ld:Ciudad:Par\u{ed}s\""),
+        ] {
+            let uri: Uri = written.parse().expect(written);
+            pretty_assertions::assert_eq!(sonic_rs::to_string(&uri).expect("serialises"), json, "{written:?}");
+            pretty_assertions::assert_eq!(sonic_rs::from_str::<Uri>(json).expect("deserialises"), uri, "{written:?}");
+        }
+    }
+
+    #[test]
+    fn a_spelling_is_held_in_one_form_whatever_it_is_converted_from() {
         let raw = "urn:ngsi-ld:FedTrip:001";
         let parsed: Uri = raw.parse().expect("a URN");
         let from_url = Uri::try_from(Url::parse(raw).expect("a URL")).expect("a URI");
         let from_iri = Uri::from(IriBuf::new(raw.to_owned()).expect("an IRI"));
-        for other in [&from_url, &from_iri] {
+        let from_held_urn = Uri::from(raw.parse::<Urn>().expect("a URN"));
+        for other in [&parsed, &from_url, &from_iri, &from_held_urn] {
             assert!(matches!(other.view(), UriView::Urn(_)), "{other:?}");
+            assert!(other.as_urn().is_some(), "{other:?}");
+            pretty_assertions::assert_eq!(other, &parsed);
+            pretty_assertions::assert_eq!(hash_of(other), hash_of(&parsed));
+        }
+        let raw = "https://example.com/entity/1";
+        let parsed: Uri = raw.parse().expect("a URL");
+        let from_url = Uri::try_from(Url::parse(raw).expect("a URL")).expect("a URI");
+        let from_iri = Uri::from(IriBuf::new(raw.to_owned()).expect("an IRI"));
+        for other in [&parsed, &from_url, &from_iri] {
+            assert!(matches!(other.view(), UriView::Url(_)), "{other:?}");
+            assert!(other.as_url().is_some() && other.as_urn().is_none(), "{other:?}");
             pretty_assertions::assert_eq!(other, &parsed);
             pretty_assertions::assert_eq!(hash_of(other), hash_of(&parsed));
         }
     }
 
     #[test]
-    fn an_ascii_iri_is_held_as_the_url_its_spelling_parses_into() {
-        let raw = "https://example.com/entity/1";
-        let parsed: Uri = raw.parse().expect("a URL");
-        let from_iri = Uri::from(IriBuf::new(raw.to_owned()).expect("an IRI"));
-        assert!(matches!(from_iri.view(), UriView::Url(_)), "{from_iri:?}");
-        pretty_assertions::assert_eq!(from_iri, parsed);
-        pretty_assertions::assert_eq!(hash_of(&from_iri), hash_of(&parsed));
+    fn a_non_ascii_identifier_is_held_verbatim_as_an_iri() {
+        for row in ["urn:ngsi-ld:Ciudad:Par\u{ed}s", "https://example.com/Ciudad/Par\u{ed}s"] {
+            let parsed: Uri = row.parse().expect(row);
+            assert!(matches!(parsed.view(), UriView::Iri(_)), "{parsed:?}");
+            pretty_assertions::assert_eq!(parsed.as_str(), row);
+        }
+    }
+
+    /// IETF RFC 3986 and RFC 3987 set no length on a URI, and clause 3.1 NOTE 2
+    /// brings the IRI under the term: each survives the round trip byte for
+    /// byte, a URN of one mebibyte included.
+    #[test]
+    fn a_uri_of_any_length_is_a_uri() {
+        let read_back_as_json = [
+            of_length("urn:ngsi-ld:Building:", 6000),
+            of_length("https://example.com/entity/", 6000),
+            format!("https://example.com/Ciudad/Par\u{ed}s/{}", "\u{e9}".repeat(3000)),
+        ];
+        for raw in &read_back_as_json {
+            let parsed: Uri = raw.parse().expect("a URI of any length");
+            pretty_assertions::assert_eq!(parsed.as_str(), raw);
+            let json = sonic_rs::to_string(&parsed).expect("serialises");
+            pretty_assertions::assert_eq!(sonic_rs::from_str::<Uri>(&json).expect("deserialises"), parsed);
+        }
+        let mebibyte = of_length("urn:ngsi-ld:Building:", 1 << 20);
+        pretty_assertions::assert_eq!(mebibyte.parse::<Uri>().map(|uri| uri.as_str() == mebibyte), Ok(true));
+    }
+
+    #[test]
+    fn a_foreign_urn_url_or_iri_of_any_length_becomes_a_uri() {
+        let urn = of_length("urn:ngsi-ld:Building:", 6000);
+        pretty_assertions::assert_eq!(Uri::from(urn.parse::<Urn>().expect("a URN")).as_str(), urn);
+        let url = of_length("https://example.com/", 6000);
+        pretty_assertions::assert_eq!(Uri::try_from(Url::parse(&url).expect("a URL")).map(|uri| uri.as_str().to_owned()), Ok(url));
+        let iri = format!("https://example.com/{}", "\u{e9}".repeat(3000));
+        pretty_assertions::assert_eq!(Uri::from(IriBuf::new(iri.clone()).expect("an IRI")).as_str(), iri);
     }
 
     #[test]
@@ -290,28 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn a_non_ascii_urn_round_trips_verbatim_rather_than_percent_encoded() {
-        let raw = "urn:ngsi-ld:Ciudad:Par\u{00ed}s";
-        let parsed: Uri = raw.parse().expect("a non-ASCII URN is a valid IRI");
-        assert!(matches!(parsed.view(), UriView::Iri(_)), "a non-ASCII identifier is held as an IRI: {parsed:?}");
-        pretty_assertions::assert_eq!(parsed.as_str(), raw);
-
-        let json = sonic_rs::to_string(&parsed).expect("serialises");
-        pretty_assertions::assert_eq!(json, format!("{raw:?}"), "no percent-encoding on the way out");
-        let reparsed: Uri = sonic_rs::from_str(&json).expect("deserialises");
-        pretty_assertions::assert_eq!(reparsed, parsed);
-    }
-
-    #[test]
-    fn a_non_ascii_http_identifier_is_kept_verbatim_as_an_iri() {
-        let raw = "https://example.com/Ciudad/Par\u{00ed}s";
-        let parsed: Uri = raw.parse().expect("a non-ASCII URL is a valid IRI");
-        assert!(matches!(parsed.view(), UriView::Iri(_)), "{parsed:?}");
-        pretty_assertions::assert_eq!(parsed.as_str(), raw);
-    }
-
-    #[test]
-    fn whitespace_in_a_urn_a_url_or_an_iri_is_malformed() {
+    fn a_urn_a_url_or_an_iri_holding_whitespace_is_malformed() {
         for raw in [
             "urn:ngsi-ld:Building:has space",
             "urn:ngsi-ld:Building:has\ttab",
@@ -362,45 +356,9 @@ mod tests {
         pretty_assertions::assert_eq!(Uri::try_from(url), Err(UriParseError));
     }
 
-    /// Clause 4.6.2 sets no length on a URI, and neither do IETF RFC 3986 and
-    /// RFC 3987: a URN, a URL and an IRI of 6000 octets are URIs, and each
-    /// survives the round trip byte for byte.
-    #[test]
-    fn a_uri_of_any_length_is_a_uri() {
-        for raw in [
-            of_length("urn:ngsi-ld:Building:", 6000),
-            of_length("https://example.com/entity/", 6000),
-            format!("https://example.com/Ciudad/Par\u{ed}s/{}", "\u{e9}".repeat(3000)),
-        ] {
-            let parsed: Uri = raw.parse().expect("a URI of any length");
-            pretty_assertions::assert_eq!(parsed.as_str(), raw);
-            let json = sonic_rs::to_string(&parsed).expect("serialises");
-            pretty_assertions::assert_eq!(sonic_rs::from_str::<Uri>(&json).expect("deserialises"), parsed);
-        }
-    }
-
-    #[test]
-    fn a_urn_of_one_mebibyte_is_a_uri() {
-        let raw = of_length("urn:ngsi-ld:Building:", 1 << 20);
-        let parsed: Uri = raw.parse().expect("a URN of any length");
-        pretty_assertions::assert_eq!(parsed.as_str().len(), 1 << 20);
-    }
-
     #[test]
     fn a_long_non_uri_is_still_malformed() {
         let raw = format!("not a uri {}", "x".repeat(6000));
         pretty_assertions::assert_eq!(raw.parse::<Uri>(), Err(UriParseError));
-    }
-
-    #[test]
-    fn a_foreign_urn_url_or_iri_of_any_length_becomes_a_uri() {
-        let urn: Urn = of_length("urn:ngsi-ld:Building:", 6000).parse().expect("a URN");
-        pretty_assertions::assert_eq!(Uri::from(urn).as_str().len(), 6000);
-
-        let url: Url = of_length("https://example.com/", 6000).parse().expect("a URL");
-        pretty_assertions::assert_eq!(Uri::try_from(url).map(|uri| uri.as_str().len()), Ok(6000));
-
-        let iri = IriBuf::new(format!("https://example.com/{}", "\u{e9}".repeat(3000))).expect("an IRI");
-        pretty_assertions::assert_eq!(Uri::from(iri).as_str().len(), 6020);
     }
 }

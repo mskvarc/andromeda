@@ -27,3 +27,4 @@ xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
+proptest = "1.12.0"

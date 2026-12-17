@@ -104,27 +104,25 @@ mod tests {
         context_source_alias::ContextSourceAlias,
         context_source_pseudonym::{ContextSourcePseudonym, ContextSourcePseudonymError},
     };
+    use proptest::prelude::*;
+    use sonic_rs::error::Category;
 
+    /// RFC 9110 section 7.6.3: `received-by = pseudonym / ( uri-host [ ":"
+    /// port ] )`, so a hop another broker names by host and port is read; a
+    /// URI-shaped token is held as written too.
     #[test]
-    fn a_bare_label_is_accepted_and_round_trips() {
-        let pseudonym = ContextSourcePseudonym::new("broker-a").expect("valid pseudonym");
-        pretty_assertions::assert_eq!(pseudonym.as_str(), "broker-a");
-        pretty_assertions::assert_eq!(pseudonym.to_string(), "broker-a");
-    }
-
-    /// RFC 7230 section 5.7.1: `received-by = ( uri-host [ ":" port ] ) /
-    /// pseudonym`, so a hop another broker names by host and port is read.
-    #[test]
-    fn a_host_and_port_or_a_uri_shaped_token_is_accepted() {
-        let urn = ContextSourcePseudonym::new("urn:ngsi-ld:ContextSourceIdentity:broker1").expect("valid pseudonym");
-        pretty_assertions::assert_eq!(urn.as_str(), "urn:ngsi-ld:ContextSourceIdentity:broker1");
-        let host = ContextSourcePseudonym::new("example.com:8080").expect("valid pseudonym");
-        pretty_assertions::assert_eq!(host.as_str(), "example.com:8080");
-    }
-
-    #[test]
-    fn an_empty_token_is_rejected() {
-        pretty_assertions::assert_eq!(ContextSourcePseudonym::new(""), Err(ContextSourcePseudonymError::Empty));
+    fn a_label_a_host_and_port_and_a_uri_shaped_token_are_pseudonyms_as_written() {
+        for row in [
+            "broker-a",
+            "example.com:8080",
+            "[2001:db8::1]:8080",
+            "urn:ngsi-ld:ContextSourceIdentity:broker1",
+        ] {
+            pretty_assertions::assert_eq!(
+                ContextSourcePseudonym::new(row).map(|pseudonym| pseudonym.as_str().to_owned()),
+                Ok(row.to_owned())
+            );
+        }
     }
 
     #[test]
@@ -133,26 +131,46 @@ mod tests {
             pretty_assertions::assert_eq!(
                 ContextSourcePseudonym::new(token),
                 Err(ContextSourcePseudonymError::NotAToken { offending }),
-                "{token:?} must name its first non-token character"
+                "{token:?}"
             );
         }
     }
 
     #[test]
-    fn parsing_and_conversion_agree_with_the_validating_constructor() {
-        let parsed: ContextSourcePseudonym = "broker-b".parse().expect("valid pseudonym");
-        pretty_assertions::assert_eq!(parsed, ContextSourcePseudonym::try_from("broker-b").expect("valid pseudonym"));
-        assert!("".parse::<ContextSourcePseudonym>().is_err());
+    fn an_empty_token_is_rejected() {
+        pretty_assertions::assert_eq!(ContextSourcePseudonym::new(""), Err(ContextSourcePseudonymError::Empty));
     }
 
     #[test]
-    fn every_alias_is_a_pseudonym_as_written() {
+    fn the_listed_aliases_are_pseudonyms_as_written() {
         for raw in ["broker-a", "broker-a~alpha", "a_b~c!#$%&'*+^`|"] {
             let alias = ContextSourceAlias::new(raw).expect("a valid alias");
-            pretty_assertions::assert_eq!(
-                ContextSourcePseudonym::from(alias),
-                ContextSourcePseudonym::new(raw).expect("a valid pseudonym")
-            );
+            pretty_assertions::assert_eq!(Ok(ContextSourcePseudonym::from(alias)), ContextSourcePseudonym::new(raw));
         }
+    }
+
+    proptest! {
+        #[test]
+        fn every_alias_is_a_pseudonym_as_written(raw in "[A-Za-z0-9!#$%&'*+.^_`|~-]{1,24}") {
+            let alias = ContextSourceAlias::new(raw.as_str()).expect("a token is an alias");
+            prop_assert_eq!(Ok(ContextSourcePseudonym::from(alias)), ContextSourcePseudonym::new(raw));
+        }
+    }
+
+    #[test]
+    fn every_entry_point_reads_a_pseudonym_as_the_validating_constructor_does() {
+        for raw in ["", "a b", "broker-b"] {
+            let constructed = ContextSourcePseudonym::new(raw);
+            pretty_assertions::assert_eq!(raw.parse::<ContextSourcePseudonym>(), constructed, "{raw:?}");
+            pretty_assertions::assert_eq!(ContextSourcePseudonym::try_from(raw), constructed, "{raw:?}");
+            pretty_assertions::assert_eq!(ContextSourcePseudonym::try_from(raw.to_owned()), constructed, "{raw:?}");
+        }
+        pretty_assertions::assert_eq!(ContextSourcePseudonym::new(""), Err(ContextSourcePseudonymError::Empty));
+        pretty_assertions::assert_eq!(
+            ContextSourcePseudonym::new("a b"),
+            Err(ContextSourcePseudonymError::NotAToken { offending: ' ' })
+        );
+        let refused = sonic_rs::from_str::<ContextSourcePseudonym>("\"a b\"").expect_err("no token");
+        pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched);
     }
 }

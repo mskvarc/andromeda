@@ -18,13 +18,17 @@ pub enum TimeRel {
 mod tests {
     use crate::time_rel::TimeRel;
     use std::str::FromStr;
+    use strum::VariantNames;
 
+    /// Clause 4.11: `beforeRel = "before"`, `afterRel = "after"`,
+    /// `betweenRel = "between"`.
     #[test]
-    fn time_rel_display_and_parse_round_trip() {
-        for variant in [TimeRel::Before, TimeRel::After, TimeRel::Between] {
-            let rendered = variant.to_string();
-            let parsed = TimeRel::from_str(&rendered).expect("parse timeRel");
-            pretty_assertions::assert_eq!(parsed, variant, "round-trip failed for {variant}");
+    fn each_temporal_relationship_is_spelled_as_the_clause_4_11_token() {
+        for (variant, literal) in [(TimeRel::Before, "before"), (TimeRel::After, "after"), (TimeRel::Between, "between")] {
+            pretty_assertions::assert_eq!(variant.to_string(), literal);
+            pretty_assertions::assert_eq!(TimeRel::from_str(literal), Ok(variant), "{literal}");
         }
+        pretty_assertions::assert_eq!(TimeRel::VARIANTS, ["before", "after", "between"]);
+        pretty_assertions::assert_eq!(TimeRel::from_str("Before"), Err(strum::ParseError::VariantNotFound));
     }
 }

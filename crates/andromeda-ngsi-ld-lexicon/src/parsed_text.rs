@@ -86,7 +86,13 @@ impl<T: FromStr> Visitor<'_> for ParsedTextVisitor<T> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{parsed_text::ParsedText, time::date_time::NgsiLdDateTime};
+    use crate::{
+        parsed_text::ParsedText,
+        time::{
+            date_time::{NgsiLdDateTime, NgsiLdDateTimeError},
+            lexical::LexicalError,
+        },
+    };
     use serde::{
         Deserialize,
         de::value::{BorrowedStrDeserializer, Error as ValueError, StringDeserializer},
@@ -105,7 +111,6 @@ mod tests {
     #[test]
     fn a_refused_string_is_handed_over_with_its_parse_error() {
         let read = ParsedText::<NgsiLdDateTime>::deserialize(BorrowedStrDeserializer::<ValueError>::new("2026-08-04")).map(ParsedText::into_result);
-        assert_eq!(read, Ok("2026-08-04".parse::<NgsiLdDateTime>()));
-        assert!(matches!(read, Ok(Err(_))));
+        assert_eq!(read, Ok(Err(NgsiLdDateTimeError::Lexical(LexicalError::Malformed))));
     }
 }

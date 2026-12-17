@@ -106,80 +106,44 @@ impl From<TenantName> for String {
 #[cfg(test)]
 mod tests {
     use crate::{
-        identifier_length::IDENTIFIER_BYTE_LIMIT,
-        ngsi_ld_urn::ngsi_ld_identifier,
+        identifier_length::{IDENTIFIER_BYTE_LIMIT, IdentifierTooLong},
+        ngsi_ld_urn::{NgsiLdUrnError, ngsi_ld_identifier},
         tenant::{InvalidTenantName, TENANT_KIND, TENANT_NAME_BYTE_LIMIT, TenantName},
     };
+    use sonic_rs::error::Category;
 
     #[test]
-    fn tenant_name_valid_plain() {
-        let tenant = match TenantName::try_from("tenant1".to_string()) {
-            Ok(value) => value,
-            Err(err) => panic!("unexpected tenant parse error: {err}"),
-        };
-        pretty_assertions::assert_eq!(tenant.as_str(), "tenant1");
+    fn a_tenant_name_follows_its_grammar_through_every_entry_point() {
+        for row in ["tenant1", "_internal", "A_B", "Tenant9", "tenant-a", "a", "_"] {
+            pretty_assertions::assert_eq!(row.parse::<TenantName>().map(|name| name.as_str().to_owned()), Ok(row.to_owned()), "{row:?}");
+            pretty_assertions::assert_eq!(
+                TenantName::try_from(row.to_owned()).map(|name| name.as_str().to_owned()),
+                Ok(row.to_owned()),
+                "{row:?}"
+            );
+        }
+        for row in ["", "1tenant", "-tenant", "a b", "a.b", "a:b", "tenant\n", "t\u{e9}n"] {
+            pretty_assertions::assert_eq!(row.parse::<TenantName>(), Err(InvalidTenantName::InvalidSyntax), "{row:?}");
+            pretty_assertions::assert_eq!(TenantName::try_from(row.to_owned()), Err(InvalidTenantName::InvalidSyntax), "{row:?}");
+        }
     }
 
     #[test]
-    fn tenant_name_valid_leading_underscore() {
-        assert!(TenantName::try_from("_internal".to_string()).is_ok());
-    }
-
-    #[test]
-    fn tenant_name_valid_mixed_case() {
-        assert!(TenantName::try_from("A_B".to_string()).is_ok());
-    }
-
-    #[test]
-    fn tenant_name_rejects_leading_digit() {
-        assert!(TenantName::try_from("1tenant".to_string()).is_err());
-    }
-
-    #[test]
-    fn tenant_name_valid_with_hyphen() {
-        assert!(TenantName::try_from("tenant-a".to_string()).is_ok());
-    }
-
-    #[test]
-    fn tenant_name_rejects_leading_hyphen() {
-        assert!(TenantName::try_from("-tenant".to_string()).is_err());
-    }
-
-    #[test]
-    fn tenant_name_rejects_space() {
-        assert!(TenantName::try_from("a b".to_string()).is_err());
-    }
-
-    #[test]
-    fn tenant_name_rejects_empty() {
-        assert!(TenantName::try_from(String::new()).is_err());
-    }
-
-    /// The identifier `urn:ngsi-ld:Tenant:{name}` of the longest tenant name is
-    /// exactly as long as an identifier may be.
-    #[test]
-    fn the_tenant_name_limit_is_the_identifier_limit_less_the_tenant_id_prefix() {
-        pretty_assertions::assert_eq!(TENANT_NAME_BYTE_LIMIT, 1005);
-        let longest = ngsi_ld_identifier(TENANT_KIND, &"t".repeat(TENANT_NAME_BYTE_LIMIT)).expect("the longest tenant identifier fits");
-        pretty_assertions::assert_eq!(longest.as_str().len(), IDENTIFIER_BYTE_LIMIT);
+    fn the_longest_tenant_name_has_an_identifier_at_the_identifier_limit() {
+        pretty_assertions::assert_eq!(
+            ngsi_ld_identifier(TENANT_KIND, &"a".repeat(TENANT_NAME_BYTE_LIMIT)).map(|id| id.as_str().len()),
+            Ok(IDENTIFIER_BYTE_LIMIT)
+        );
+        pretty_assertions::assert_eq!(
+            ngsi_ld_identifier(TENANT_KIND, &"a".repeat(TENANT_NAME_BYTE_LIMIT + 1)),
+            Err(NgsiLdUrnError::TooLong(IdentifierTooLong { length: 1025 }))
+        );
     }
 
     #[test]
     fn a_tenant_name_at_the_limit_is_accepted() {
         let at_limit = format!("t{}", "a".repeat(TENANT_NAME_BYTE_LIMIT - 1));
-        let tenant = at_limit.parse::<TenantName>().expect("a tenant name at the limit");
-        pretty_assertions::assert_eq!(tenant.as_str().len(), TENANT_NAME_BYTE_LIMIT);
-    }
-
-    #[test]
-    fn a_tenant_name_one_byte_past_the_limit_is_too_long_and_the_refusal_states_the_limit() {
-        let past_limit = "a".repeat(TENANT_NAME_BYTE_LIMIT + 1);
-        let refused = past_limit.parse::<TenantName>();
-        pretty_assertions::assert_eq!(refused, Err(InvalidTenantName::TooLong { length: 1006 }));
-        pretty_assertions::assert_eq!(
-            refused.err().map(|error| error.to_string()),
-            Some("a tenant name of 1006 bytes exceeds the 1005 bytes a tenant name may occupy".to_owned())
-        );
+        pretty_assertions::assert_eq!(at_limit.parse::<TenantName>().map(|tenant| tenant.as_str().len()), Ok(TENANT_NAME_BYTE_LIMIT));
     }
 
     /// The length is checked before the grammar, so an over-long value is
@@ -187,8 +151,13 @@ mod tests {
     #[test]
     fn an_over_long_value_breaking_the_grammar_is_refused_for_its_length() {
         let past_limit = format!("1{}", "a".repeat(TENANT_NAME_BYTE_LIMIT));
+        pretty_assertions::assert_eq!(past_limit.parse::<TenantName>(), Err(InvalidTenantName::TooLong { length: 1006 }));
+    }
+
+    #[test]
+    fn a_tenant_name_one_byte_past_the_limit_is_too_long() {
         pretty_assertions::assert_eq!(
-            past_limit.parse::<TenantName>(),
+            "a".repeat(TENANT_NAME_BYTE_LIMIT + 1).parse::<TenantName>(),
             Err(InvalidTenantName::TooLong {
                 length: TENANT_NAME_BYTE_LIMIT + 1
             })
@@ -196,8 +165,11 @@ mod tests {
     }
 
     #[test]
-    fn a_tenant_name_parses_from_a_borrowed_str() {
-        assert!("tenant1".parse::<TenantName>().is_ok());
-        assert!("1tenant".parse::<TenantName>().is_err());
+    fn a_tenant_name_is_a_json_string_spelled_as_written() {
+        let name: TenantName = "acme".parse().expect("a tenant name");
+        pretty_assertions::assert_eq!(sonic_rs::to_string(&name).expect("serialises"), "\"acme\"");
+        pretty_assertions::assert_eq!(String::from(name), "acme");
+        let refused = sonic_rs::from_str::<TenantName>("\"1acme\"").expect_err("no tenant name");
+        pretty_assertions::assert_eq!(refused.classify(), Category::TypeUnmatched);
     }
 }

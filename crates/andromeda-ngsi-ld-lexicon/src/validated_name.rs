@@ -81,37 +81,43 @@ macro_rules! validated_ngsi_name {
 ///
 /// Expands, inside the invoking test module, to one test that a name of exactly
 /// [`IDENTIFIER_BYTE_LIMIT`](crate::identifier_length::IDENTIFIER_BYTE_LIMIT)
-/// octets parses, one that an expanded IRI one octet longer is refused although
-/// the IRI grammar alone admits it, and one that a short-name term one octet
-/// longer is refused. The expansion names `IDENTIFIER_BYTE_LIMIT`, `IriBuf`
-/// and `NgsiLdReferenceError` by their short names, so the invoking module
-/// imports them.
+/// octets parses, one that an absolute IRI one octet longer is refused although
+/// the IRI grammar alone admits it, and one that a term past the limit in octets
+/// is refused. The expansion names `IDENTIFIER_BYTE_LIMIT`, `IdentifierTooLong`,
+/// `IriBuf` and `NgsiLdReferenceError` by their short names, so the invoking
+/// module imports them.
 #[cfg(test)]
 macro_rules! name_length_tests {
     ($name:ty) => {
         #[test]
-        fn a_name_of_exactly_the_limit_is_accepted() {
+        fn a_name_of_exactly_the_identifier_limit_is_accepted() {
             let prefix = "https://example.com/";
             let raw = format!("{prefix}{}", "a".repeat(IDENTIFIER_BYTE_LIMIT - prefix.len()));
-            let parsed: $name = raw.parse().expect("a name at the limit");
-            pretty_assertions::assert_eq!(parsed.as_str(), raw);
+            pretty_assertions::assert_eq!(raw.parse::<$name>().map(|name| name.as_str().to_owned()), Ok(raw.clone()));
         }
 
         #[test]
-        fn an_iri_name_past_the_limit_is_too_long_even_though_the_iri_grammar_admits_it() {
+        fn an_iri_one_octet_past_the_limit_is_too_long_though_the_iri_grammar_admits_it() {
             let prefix = "https://example.com/";
             let raw = format!("{prefix}{}", "a".repeat(IDENTIFIER_BYTE_LIMIT + 1 - prefix.len()));
             assert!(raw.parse::<IriBuf>().is_ok(), "the IRI grammar has no length bound");
-            let refused = raw.parse::<$name>().expect_err("an over-long IRI name");
-            assert!(matches!(refused, NgsiLdReferenceError::TooLong(_)), "{refused:?}");
-            assert!(refused.to_string().contains("1025 bytes"), "{refused}");
+            pretty_assertions::assert_eq!(
+                raw.parse::<$name>(),
+                Err(NgsiLdReferenceError::TooLong(IdentifierTooLong { length: 1025 }))
+            );
         }
 
+        /// The second row is 513 characters of two octets each: the bound
+        /// counts octets, not characters.
         #[test]
-        fn a_short_name_term_past_the_limit_is_too_long() {
-            let raw = "a".repeat(IDENTIFIER_BYTE_LIMIT + 1);
-            let refused = raw.parse::<$name>().expect_err("an over-long term");
-            assert!(matches!(refused, NgsiLdReferenceError::TooLong(_)), "{refused:?}");
+        fn a_term_past_the_limit_in_octets_is_too_long() {
+            for (raw, length) in [("a".repeat(IDENTIFIER_BYTE_LIMIT + 1), 1025), ("\u{e9}".repeat(513), 1026)] {
+                pretty_assertions::assert_eq!(
+                    raw.parse::<$name>(),
+                    Err(NgsiLdReferenceError::TooLong(IdentifierTooLong { length })),
+                    "{length}"
+                );
+            }
         }
     };
 }
