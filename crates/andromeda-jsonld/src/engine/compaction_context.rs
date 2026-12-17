@@ -21,6 +21,7 @@ use crate::{
         context_syntax::context_syntax,
         core_iri_terms::without_core_iri_terms,
         document_base::without_base_iri,
+        options::IdentifierCompaction,
         processing_warning::LoggedWarnings,
         rolled_back_context::{RolledBackContextError, with_core_in_rolled_back_contexts},
     },
@@ -169,7 +170,8 @@ impl CompactionContext {
         &self.terms
     }
 
-    /// Compact an expanded document against this context.
+    /// Compact an expanded document against this context, writing its
+    /// identifiers as `identifiers` says.
     ///
     /// The document is borrowed, so a caller whose compaction failed can try
     /// again against another context without having kept a copy of it.
@@ -182,6 +184,7 @@ impl CompactionContext {
         document: &ExpandedDocument<IriBuf, BlankIdBuf>,
         loader: &HttpContextLoader,
         embedding: ContextEmbedding,
+        identifiers: IdentifierCompaction,
     ) -> Result<jstrict::Value, Box<CompactError<LoaderError>>> {
         // The compaction algorithm writes whatever `@context` it is handed into
         // the output. A document that is about to lose it is handed the empty
@@ -197,7 +200,7 @@ impl CompactionContext {
                 no_vocabulary_mut(),
                 ProcessedRef::new(embedded, &self.processed),
                 loader,
-                Options::<IriBuf>::default().compaction_options(),
+                identifiers.compaction_options(),
                 LoggedWarnings,
             )
             .await

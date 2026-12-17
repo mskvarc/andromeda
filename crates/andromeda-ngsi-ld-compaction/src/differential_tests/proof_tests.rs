@@ -18,7 +18,7 @@ use crate::{
     term_context::TermContext,
     undecidable::Undecidable,
 };
-use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::options::IdentifierCompaction};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use sonic_rs::{Value, json};
 
@@ -83,7 +83,10 @@ async fn the_walk_decides_an_ngsildproof_attribute_once_its_scoped_contexts_are_
     let state = state_of(&document.expanded);
     let core_only = ContextSpec::core_only();
     let compactor = engine.compactor(&core_only);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the core context processes"));
+    let terms = TermContext::new(
+        compactor.processed_context().await.expect("the core context processes"),
+        IdentifierCompaction::Whole,
+    );
     let mut asked = 0_usize;
     let mut walked = walk_entity(&terms, &state, None, SysAttrsInclusion::Strip);
     while matches!(walked, Err(WalkError::Undecidable(Undecidable::UnpreparedScope))) && asked < 4 {

@@ -30,7 +30,10 @@ use crate::{
     state_reading::walk_entity,
     term_context::TermContext,
 };
-use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_jsonld::{
+    context_spec::ContextSpec,
+    engine::{options::IdentifierCompaction, processor::JsonLdEngine},
+};
 use andromeda_ngsi_ld_entity::document::{EntityDocument, attribute_member::AttributeMember, instance_document::InstanceDocument};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
@@ -118,7 +121,7 @@ fn rendered<T: Serialize + ?Sized>(answer: &T) -> Value {
 async fn answers(engine: &JsonLdEngine, stored: &StoredDocument, spec: &ContextSpec) -> Vec<(&'static str, Result<Value, String>)> {
     let state = state_of(&stored.expanded);
     let compactor = engine.compactor(spec);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
     let read = EntityRead {
         id_override: None,
         sys_attrs: SysAttrsInclusion::Strip,
@@ -321,7 +324,7 @@ async fn a_scope_history_reads_back_bare_under_a_default_language_or_direction()
     let expected = vec![json!("/Madrid/Gardens"), json!("urn:ngsi-ld:null")];
     for (name, spec) in defaulting_contexts() {
         let compactor = engine.compactor(&spec);
-        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
         let walked = EntityCompactor::new(&compactor)
             .scope_history(&document)
             .await
@@ -400,7 +403,7 @@ async fn a_temporal_evolution_reads_its_core_strings_bare_under_a_default_langua
     let engine = offline_engine();
     let french = body_context(&json!({"@language": "fr"}));
     let compactor = engine.compactor(&french);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
     let walked = EntityCompactor::new(&compactor)
         .temporal(
             TemporalDocument::new(evolution_document(), EntitySystemTimes::default(), IndexMap::new()),

@@ -20,7 +20,7 @@ use crate::{
 };
 use andromeda_jsonld::{
     context_spec::ContextSpec,
-    engine::{expanded_document_text::expanded_document_text, processor::JsonLdEngine},
+    engine::{expanded_document_text::expanded_document_text, options::IdentifierCompaction, processor::JsonLdEngine},
 };
 use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState};
 use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
@@ -134,7 +134,7 @@ async fn read_back(
             .expect("the state renders"),
     );
     let compactor = engine.compactor(spec);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
     let read = EntityRead {
         id_override: None,
         sys_attrs: SysAttrsInclusion::Strip,
@@ -207,7 +207,7 @@ async fn an_answer_under_a_context_redefining_core_terms_holds_no_member_as_writ
     let (expanded, _) = stored(&engine, &entity, &ContextSpec::none()).await.expect("the entity is stored");
     let state = state_of(&expanded);
     let compactor = engine.compactor(&spec);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
     let walked = walk_entity(&terms, &state, None, SysAttrsInclusion::Strip).expect("the walk reads the entity");
     let processed = entity_through_processor(&compactor, &terms, &state, None, SysAttrsInclusion::Strip)
         .await
@@ -258,14 +258,14 @@ async fn every_member_under_a_user_term_for_a_core_term_reads_back_as_an_answer_
     assert!(core_failures.is_empty(), "{}", core_failures.join("\n"));
 }
 
-/// The Core @context defines the prefix `ngsi-ld` for the Core IRI, so IRI
-/// Compaction (JSON-LD 1.1 API section 6.2), which compacts an `@id` without
-/// the vocabulary mapping, answers the identifier a term typed `@vocab`
-/// expanded against the Core vocabulary mapping as the compact IRI that prefix
-/// makes of it, under the Core @context and under the @context that wrote it
-/// alike.
+/// The Core @context defines the prefix `ngsi-ld` for the Core IRI, which
+/// begins the identifier a term typed `@vocab` expands against the Core
+/// vocabulary mapping. An `object` and a `datasetId` are valid URIs (Table
+/// 5.2.6-1) and a node reference inside a value keeps its content (clause
+/// 4.6.4), so each reads back as the URI it expanded to, under the Core
+/// @context and under the @context that wrote it alike.
 #[tokio::test]
-async fn an_identifier_expanded_against_the_core_vocabulary_mapping_reads_back_as_a_compact_iri() {
+async fn an_identifier_expanded_against_the_core_vocabulary_mapping_reads_back_as_the_uri_it_expanded_to() {
     let engine = offline_engine();
     for (iri, attribute, member, written, expected) in [
         (
@@ -273,21 +273,21 @@ async fn an_identifier_expanded_against_the_core_vocabulary_mapping_reads_back_a
             json!({"type": "Property"}),
             "value",
             "Celsius",
-            json!({"id": "ngsi-ld:default-context/Celsius"}),
+            json!({"id": "https://uri.etsi.org/ngsi-ld/default-context/Celsius"}),
         ),
         (
             format!("{NGSI}hasObject"),
             json!({"type": "Relationship"}),
             "object",
             "Building",
-            json!("ngsi-ld:default-context/Building"),
+            json!("https://uri.etsi.org/ngsi-ld/default-context/Building"),
         ),
         (
             format!("{NGSI}datasetId"),
             json!({"type": "Property", "value": 1}),
             "datasetId",
             "x",
-            json!("ngsi-ld:default-context/x"),
+            json!("https://uri.etsi.org/ngsi-ld/default-context/x"),
         ),
     ] {
         let context = json!({"t": {"@id": iri, "@type": "@vocab"}});

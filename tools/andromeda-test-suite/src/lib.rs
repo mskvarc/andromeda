@@ -118,6 +118,7 @@ pub mod held_series;
 pub mod host_name;
 pub mod hosted_context;
 pub mod hub_domains;
+pub mod identifier_prefix;
 pub mod identity_matcher;
 pub mod identity_rotation;
 pub mod in_flight;

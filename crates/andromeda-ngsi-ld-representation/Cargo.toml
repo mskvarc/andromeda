@@ -21,7 +21,7 @@ andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 derive_more = { version = "2.1.1", features = ["as_ref", "display", "is_variant"] }
 foldhash = "0.2.0"
-jsonld-syntax = "0.29.2"
+jsonld-syntax = "0.30.1"
 serde = { version = "1.0.230", features = ["derive"] }
 smallvec = "1.16.6"
 sonic-rs = "0.5.12"

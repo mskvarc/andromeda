@@ -115,7 +115,7 @@ pub(crate) enum OutgoingBody<'a> {
 
 /// `document` compacted under `naming` to the partial entity a source reads.
 async fn compacted_patch(engine: &JsonLdEngine, naming: &ContextSpec, document: &EntityDocument) -> Result<EntityPatch, FederationError> {
-    let compactor = engine.compactor(naming);
+    let compactor = engine.forwarding_compactor(naming);
     Ok(EntityCompactor::new(&compactor).patch(document).await?)
 }
 
@@ -127,7 +127,7 @@ async fn compacted_scope_history(
     naming: &ContextSpec,
     scope_history: &EntityDocument,
 ) -> Result<Option<AttributeValue>, FederationError> {
-    let compactor = engine.compactor(naming);
+    let compactor = engine.forwarding_compactor(naming);
     let history = EntityCompactor::new(&compactor).scope_history(scope_history).await?;
     Ok(history.map(TemporalAttribute::into_member))
 }
@@ -140,7 +140,7 @@ async fn compacted_fragment<M: MemberReading>(
     naming: &ContextSpec,
     document: &EntityDocument,
 ) -> Result<EntityPatch<M>, FederationError> {
-    let compactor = engine.compactor(naming);
+    let compactor = engine.forwarding_compactor(naming);
     Ok(EntityCompactor::new(&compactor).attribute_fragments(document).await?)
 }
 

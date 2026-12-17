@@ -16,7 +16,7 @@ use crate::{
     term_context::TermContext,
     walk::Walk,
 };
-use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::options::IdentifierCompaction};
 use andromeda_ngsi_ld_entity::document::EntityDocument;
 use andromeda_ngsi_ld_model::{
     entity_system_times::EntitySystemTimes,
@@ -93,7 +93,7 @@ async fn every_json_literal_of_a_temporal_evolution_reads_back_as_written_on_bot
         ("index-container", body_context(&index_container_terms()), false),
     ] {
         let compactor = engine.compactor(&spec);
-        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
         pretty_assertions::assert_eq!(Walk::new(&terms).compact_document(&document).is_ok(), walked, "{name}");
         let evolution = TemporalDocument::new(document.clone(), EntitySystemTimes::default(), IndexMap::new());
         let read = EntityCompactor::new(&compactor)

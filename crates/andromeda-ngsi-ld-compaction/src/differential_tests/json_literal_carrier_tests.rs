@@ -19,7 +19,10 @@ use crate::{
     state_reading::walk_entity,
     term_context::TermContext,
 };
-use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_jsonld::{
+    context_spec::ContextSpec,
+    engine::{options::IdentifierCompaction, processor::JsonLdEngine},
+};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use sonic_rs::{Value, json};
 
@@ -45,7 +48,7 @@ async fn both_routes(engine: &JsonLdEngine, entity: Value, read_under: &ContextS
     let stored = stamped(engine, vec![written("json-literal-carrier", entity, ContextSpec::none())]).await;
     let state = state_of(&stored[0].expanded);
     let compactor = engine.compactor(read_under);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
     let walked = walk_entity(&terms, &state, None, SysAttrsInclusion::Strip).expect("the walk decides the entity");
     let processed = entity_through_processor(&compactor, &terms, &state, None, SysAttrsInclusion::Strip)
         .await

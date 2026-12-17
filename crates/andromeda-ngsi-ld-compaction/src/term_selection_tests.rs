@@ -17,7 +17,7 @@ use crate::{
     value_shape::ValueShape,
 };
 use andromeda_json_literal::{JsonLiteral, processor_json::processor_string};
-use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::options::IdentifierCompaction};
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use jsonld::{
     BlankIdBuf,
@@ -63,7 +63,10 @@ fn shape_terms() -> Json {
 async fn terms_under(context: &Json) -> TermContext {
     let spec = ContextSpec::from_body(JsonLiteral::admit(&context.to_string()).expect("an admissible context"));
     let engine = offline_engine();
-    TermContext::new(engine.compactor(&spec).processed_context().await.expect("the context processes"))
+    TermContext::new(
+        engine.compactor(&spec).processed_context().await.expect("the context processes"),
+        IdentifierCompaction::Whole,
+    )
 }
 
 /// The terms of the core context alone.
@@ -75,6 +78,7 @@ async fn core_terms() -> TermContext {
             .processed_context()
             .await
             .expect("the core context processes"),
+        IdentifierCompaction::Whole,
     )
 }
 

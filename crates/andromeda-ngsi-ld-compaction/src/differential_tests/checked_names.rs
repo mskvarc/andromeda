@@ -12,7 +12,7 @@ use crate::{
     walk::Walk,
 };
 use andromeda_json_literal::JsonLiteral;
-use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::options::IdentifierCompaction};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use sonic_rs::{Object, Value, json};
 use std::collections::BTreeSet;
@@ -164,7 +164,7 @@ async fn the_names_the_walk_checked_reach_the_compact_entity_as_the_processor_ro
         let compactor = engine.compactor(case.context);
         let stored = stored_vehicle(case.types, case.attribute);
         let state = state_of(&stored);
-        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
         let tree = Compacted::Object(
             Walk::new(&terms)
                 .compact_state(&state, SysAttrsInclusion::Strip)

@@ -22,6 +22,7 @@ mod member_order;
 mod names;
 mod oracle;
 mod page_corpus;
+mod prefixed_identifiers;
 mod proof_tests;
 mod remembered_walk;
 mod store_reads;
@@ -37,7 +38,10 @@ use crate::{
     term_context::TermContext,
     walk::Walk,
 };
-use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_jsonld::{
+    context_spec::ContextSpec,
+    engine::{options::IdentifierCompaction, processor::JsonLdEngine},
+};
 use andromeda_ngsi_ld_entity::{
     document::{EntityDocument, attribute_member::AttributeMember, instance_document::InstanceDocument},
     entity_state::EntityState,
@@ -158,7 +162,10 @@ async fn every_document_is_read_from_the_walk_with_its_geometries_kept_typed_und
     let engine = offline_engine();
     let core = ContextSpec::core_only();
     let compactor = engine.compactor(&core);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the core context processes"));
+    let terms = TermContext::new(
+        compactor.processed_context().await.expect("the core context processes"),
+        IdentifierCompaction::Whole,
+    );
     let mut kept = 0_usize;
     for document in corpus::stored_documents(&engine).await {
         let state = state_of(&document.expanded);
@@ -180,7 +187,7 @@ async fn the_walk_decides_every_document_of_a_context_without_scoped_terms_nests
     let corpus = corpus::stored_documents(&engine).await;
     for context in test_contexts() {
         let compactor = engine.compactor(&context.spec);
-        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
         let undecided: Vec<&str> = corpus
             .iter()
             .filter(|document| {
@@ -228,7 +235,7 @@ async fn every_written_document_reads_as_the_temporal_entity_the_processor_compa
     for context in test_contexts() {
         let compactor = engine.compactor(&context.spec);
         let typed = EntityCompactor::new(&compactor);
-        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
         for (name, expanded) in documents::written_documents() {
             let document =
                 EntityDocument::from_slice(&sonic_rs::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
@@ -271,7 +278,7 @@ async fn a_scope_history_reads_as_the_processor_compacts_it_under_every_context(
     for context in test_contexts() {
         let compactor = engine.compactor(&context.spec);
         let typed = EntityCompactor::new(&compactor);
-        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
         let expected = scope_history_through_processor(&compactor, &terms, &document)
             .await
             .map(|history| format!("{history:?}"))
@@ -299,7 +306,7 @@ async fn the_processor_fallback_reads_both_instances_of_a_scope_history() {
         .find(|context| matches!(context.decision, Decision::Walk))
         .expect("a context the walk decides");
     let compactor = engine.compactor(&core.spec);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
     let history = scope_history_through_processor(&compactor, &terms, &document)
         .await
         .expect("the history compacts")
@@ -330,7 +337,7 @@ async fn every_written_document_reads_as_the_entity_the_processor_compacts_it_to
     for context in test_contexts() {
         let compactor = engine.compactor(&context.spec);
         let typed = EntityCompactor::new(&compactor);
-        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
         for (name, expanded) in documents::written_documents() {
             let document =
                 EntityDocument::from_slice(&sonic_rs::to_vec(&expanded).expect("the document renders")).expect("the canonical codec reads the document");
@@ -357,7 +364,7 @@ async fn the_processor_fallback_reads_bytes() {
         .find(|context| context.name == "type-scoped")
         .expect("the type-scoped context");
     let compactor = engine.compactor(&scoped.spec);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
     let corpus = corpus::stored_documents(&engine).await;
     let vehicle = corpus
         .iter()

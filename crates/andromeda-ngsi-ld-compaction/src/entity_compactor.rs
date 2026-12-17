@@ -291,7 +291,7 @@ impl<'a> EntityCompactor<'a> {
             return Ok(terms);
         }
         let context = self.compactor.processed_context().await?;
-        Ok(self.terms.get_or_init(|| TermContext::new(context)))
+        Ok(self.terms.get_or_init(|| TermContext::new(context, self.compactor.identifiers())))
     }
 }
 

@@ -24,6 +24,7 @@ use crate::{
     term_context::TermContext,
     walk::Walk,
 };
+use andromeda_jsonld::engine::options::IdentifierCompaction;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use sonic_rs::json;
@@ -81,11 +82,11 @@ async fn a_page_walked_with_remembered_terms_matches_each_entity_walked_alone() 
         for sys_attrs in [SysAttrsInclusion::Include, SysAttrsInclusion::Strip] {
             let alone: Vec<_> = page
                 .iter()
-                .map(|state| walked(&TermContext::new(Arc::clone(&processed)), state, sys_attrs))
+                .map(|state| walked(&TermContext::new(Arc::clone(&processed), IdentifierCompaction::Whole), state, sys_attrs))
                 .collect();
-            let forwards_terms = TermContext::new(Arc::clone(&processed));
+            let forwards_terms = TermContext::new(Arc::clone(&processed), IdentifierCompaction::Whole);
             let forwards: Vec<_> = page.iter().map(|state| walked(&forwards_terms, state, sys_attrs)).collect();
-            let backwards_terms = TermContext::new(Arc::clone(&processed));
+            let backwards_terms = TermContext::new(Arc::clone(&processed), IdentifierCompaction::Whole);
             let mut backwards: Vec<_> = page.iter().rev().map(|state| walked(&backwards_terms, state, sys_attrs)).collect();
             backwards.reverse();
             for (index, expected) in alone.iter().enumerate() {
@@ -136,7 +137,10 @@ async fn a_relationship_object_that_is_a_term_is_written_under_the_core_object_w
         .into_iter()
         .find(|context| context.name == "reference-shapes")
         .expect("the reference-shapes context");
-    let terms = TermContext::new(engine.compactor(&context.spec).processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(
+        engine.compactor(&context.spec).processed_context().await.expect("the context processes"),
+        IdentifierCompaction::Whole,
+    );
     let object_keys: Vec<Vec<String>> = page
         .iter()
         .take(6)

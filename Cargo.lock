@@ -209,7 +209,7 @@ dependencies = [
  "h3",
  "h3-quinn",
  "http",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "pretty_assertions",
  "quinn",
@@ -416,7 +416,7 @@ dependencies = [
  "derive_more",
  "futures",
  "geo",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "langtag",
  "moka",
@@ -543,7 +543,7 @@ dependencies = [
  "futures",
  "headers",
  "http",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "mediatype",
  "pretty_assertions",
@@ -829,7 +829,7 @@ dependencies = [
  "headers",
  "http",
  "httpdate",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "langtag",
  "mediatype",
@@ -1305,7 +1305,7 @@ dependencies = [
  "derive_more",
  "enumset",
  "futures",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "pretty_assertions",
  "sonic-rs",
@@ -1345,7 +1345,7 @@ dependencies = [
  "derive-where",
  "derive_more",
  "foldhash",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "jsonld",
  "jsonld-syntax",
@@ -1379,7 +1379,7 @@ dependencies = [
  "either",
  "foldhash",
  "hashbrown 0.17.2",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "langtag",
  "pretty_assertions",
@@ -1411,7 +1411,7 @@ dependencies = [
  "chrono",
  "compact_str",
  "derive_more",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "jsonld",
  "langtag",
@@ -1463,7 +1463,7 @@ dependencies = [
  "compact_str",
  "derive_more",
  "heapless 0.9.4",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "iso8601-duration",
  "pretty_assertions",
@@ -1507,7 +1507,7 @@ dependencies = [
  "foldhash",
  "geo",
  "http",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "langtag",
  "mediatype",
@@ -1629,7 +1629,7 @@ dependencies = [
  "chrono",
  "enumset",
  "geojson",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "langtag",
  "pretty_assertions",
@@ -1877,7 +1877,7 @@ dependencies = [
  "cefact-units",
  "chrono",
  "foldhash",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "langtag",
  "pretty_assertions",
  "serde",
@@ -1999,7 +1999,7 @@ dependencies = [
  "foldhash",
  "futures",
  "hex",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "insta",
  "iri-rs",
  "mediatype",
@@ -2333,7 +2333,7 @@ dependencies = [
  "chrono",
  "derive_more",
  "futures",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "mediatype",
  "pretty_assertions",
@@ -2408,7 +2408,7 @@ dependencies = [
  "chrono",
  "derive_more",
  "futures",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "pretty_assertions",
  "sonic-rs",
  "thiserror 2.0.21",
@@ -2551,7 +2551,7 @@ dependencies = [
  "chrono",
  "futures",
  "http",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "lockable",
  "pretty_assertions",
  "serde",
@@ -2632,7 +2632,7 @@ dependencies = [
  "chrono",
  "derive_more",
  "futures",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "langtag",
  "pretty_assertions",
@@ -2688,7 +2688,7 @@ dependencies = [
  "httparse",
  "hyper",
  "hyper-util",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "jsonpath-rust",
  "mediatype",
@@ -3474,9 +3474,9 @@ dependencies = [
 
 [[package]]
 name = "chrono"
-version = "0.4.45"
+version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
  "js-sys",
@@ -5492,7 +5492,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "http",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "slab",
  "tokio",
  "tokio-util",
@@ -6168,9 +6168,9 @@ dependencies = [
 
 [[package]]
 name = "indexmap"
-version = "2.14.2"
+version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
+checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.2",
@@ -6521,9 +6521,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ab304f041d9b1437d06dc03735c4991c39d86fdee40ebe7058fef22e28c6aae"
+checksum = "c4eeb48256154151f74083370cda5a81d035e06f85143fa6cabd1e614f43ee54"
 dependencies = [
  "contextual",
  "iri-rs",
@@ -6543,9 +6543,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-compaction"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb6e561fe22a8b685f7568ec5e7b068526835daa97f18817eb36196186a8065c"
+checksum = "a34e3c43410c581aa4d94c9f81adc4b04de36242d5dc60e245e242cfd4ef3a6a"
 dependencies = [
  "contextual",
  "derive-where",
@@ -6561,9 +6561,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-context-processing"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c117a29b6180f401ef7374a4b8de9bc8ef93e138c881966408951e473e0684a"
+checksum = "386b81f3aa76872e1e779c3b6e6b9f2c607a94993c4f92f8e9acc35776ce9a99"
 dependencies = [
  "contextual",
  "foldhash",
@@ -6576,15 +6576,15 @@ dependencies = [
 
 [[package]]
 name = "jsonld-core"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed28944545c581b8ae26ce42de62ae8773de95f1d8da314f301c3716f0e409eb"
+checksum = "b5af61cb21da7f647be33874bbc30a57d5776d5798bac6498175b2887d468bfe"
 dependencies = [
  "contextual",
  "derive-where",
  "foldhash",
  "hashbrown 0.17.2",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "jsonld-syntax",
  "jstrict",
@@ -6604,9 +6604,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expandable"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08d91afdea43db6b8a8447b1349409f37320b8a331a7e3147ddff387b1b8101b"
+checksum = "a0f8af115e9a12754f4d23f9c60ee883de4cd1ffb0e5cc534e4f82ee382e4892"
 dependencies = [
  "jsonld-expandable-core",
  "proc-macro-crate",
@@ -6617,9 +6617,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expandable-core"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af982b45fa6d5179802258ecc5e9334e08f5ea61ddeb9d9e06dd74929206cfab"
+checksum = "017b1b39b3aba60e994a63a3d5f34b36391a45ecd169e31da92d4f44ef53a6a7"
 dependencies = [
  "chrono",
  "proc-macro2",
@@ -6629,9 +6629,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expansion"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5bf4503253ca9124b9b85b3e2145ea05d3a691334b6daaae46d1b0b077f1132f"
+checksum = "23230061d2f8d432355144c8d37d1e58bcb4be7e2238af15114ce5b5b8f22493"
 dependencies = [
  "contextual",
  "jsonld-context-processing",
@@ -6646,9 +6646,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-serialization"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "347fbf1cdae8df45a710073c7e11e86929accc27cf0340c20482eca042d5f955"
+checksum = "148ff77160fd017c67ca1d1942d0defb80d57b6cf97256f63e4f07f4402c7f58"
 dependencies = [
  "iri-rs",
  "jsonld-core",
@@ -6661,13 +6661,13 @@ dependencies = [
 
 [[package]]
 name = "jsonld-syntax"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d588adb41b1ce1878d0c3719597c420c0bd79e3b385bd3ccad1b2c553de632c5"
+checksum = "67f06b4fbe553dbd99c0e7185e5fce15cbf220dca17d12e63e49a612a5765dc6"
 dependencies = [
  "contextual",
  "hashbrown 0.17.2",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "jstrict",
  "langtag",
@@ -6680,9 +6680,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-vocab"
-version = "0.29.2"
+version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f45c7cb2022346ef71a6eff78cfc7ae376c1329094e4aad99fade69d5e439fd4"
+checksum = "a7c0ff5f0b8a5074ffe960b2b37a4d16aef1872bfeb63e43724e083ec6ec8764"
 dependencies = [
  "heck 0.5.0",
  "proc-macro-crate",
@@ -7096,7 +7096,7 @@ checksum = "35b1bf7b78f45da08f1b25d6ca972ba8ea827ecb212ce84ea9356ccc0d34887f"
 dependencies = [
  "base64 0.23.1",
  "evmap",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "metrics",
  "metrics-util",
  "quanta",
@@ -7257,7 +7257,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "headers",
  "http",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "jiff 0.2.46",
  "jstrict",
@@ -7684,7 +7684,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3672b37090dbd86368a4145bc067582552b29c27377cad4e0a306c97f9bd7772"
 dependencies = [
  "fixedbitset",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
 ]
 
 [[package]]
@@ -8218,7 +8218,7 @@ dependencies = [
  "educe",
  "equivalent",
  "hashbrown 0.17.2",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "iri-rs",
  "itoa",
  "langtag",
@@ -8385,7 +8385,7 @@ checksum = "d9776093b7ca170454ab1406954f7b7d97a57c51dc6c0642957fb2ef25c2d399"
 dependencies = [
  "bytes",
  "hashbrown 0.17.2",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "munge",
  "ptr_meta",
  "rancor",
@@ -8971,7 +8971,7 @@ dependencies = [
  "chrono",
  "hex",
  "indexmap 1.9.3",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "jiff 0.2.46",
  "jiff 1.1.1",
  "schemars 0.9.0",
@@ -9280,7 +9280,7 @@ dependencies = [
  "futures-util",
  "hashbrown 0.16.1",
  "hashlink",
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "log",
  "memchr",
  "percent-encoding",
@@ -9934,7 +9934,7 @@ version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "serde_core",
  "serde_spanned",
  "toml_datetime",
@@ -9958,7 +9958,7 @@ version = "0.25.21+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
 dependencies = [
- "indexmap 2.14.2",
+ "indexmap 2.15.0",
  "serde_core",
  "serde_spanned",
  "toml_datetime",
@@ -10054,9 +10054,9 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
+version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "log",
  "pin-project-lite",
@@ -10079,13 +10079,13 @@ dependencies = [
 
 [[package]]
 name = "tracing-attributes"
-version = "0.1.31"
+version = "0.1.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da"
+checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
