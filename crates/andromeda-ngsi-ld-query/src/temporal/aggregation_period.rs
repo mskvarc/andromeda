@@ -2,7 +2,8 @@
 //! (clause 4.5.19).
 
 use crate::temporal::{period_grid::PeriodGrid, window::TimeInterval};
-use andromeda_ngsi_ld_lexicon::duration::{Iso8601Duration, Iso8601DurationError};
+use andromeda_ngsi_ld_lexicon::duration::{Iso8601Duration, error::Iso8601DurationError};
+use std::num::NonZeroU128;
 use thiserror::Error;
 
 /// Why an `aggrPeriodDuration` value is refused.
@@ -20,7 +21,7 @@ pub enum AggregationPeriodError {
 /// one thing, so they all compile to no period at all and this type can only
 /// ever hold a width that actually buckets. A SQL builder needs no
 /// `"" | "PT0S" | "P0D"` test: a zero period cannot reach it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AggregationPeriod(Iso8601Duration);
 
 impl AggregationPeriod {
@@ -46,32 +47,27 @@ impl AggregationPeriod {
         Ok(Some(AggregationPeriod(duration)))
     }
 
-    /// The ISO 8601 rendering of the bucket width.
-    ///
-    /// This is the clause 4.5.19 form the client wrote.
+    /// The ISO 8601 rendering of the bucket width, in the clause 4.5.19.1
+    /// form normalized from its months, days and microseconds.
     #[must_use]
     pub fn as_iso8601(&self) -> String {
         self.0.to_string()
     }
 
-    /// How the periods of this duration lie on the timeline: exact for a
-    /// duration of days and time, calendar for one with a year or month part,
-    /// fractional ones included.
+    /// How the periods of this duration lie on the timeline: calendar for a
+    /// duration with months, exact otherwise. A fraction of a month is held
+    /// as 30 days, so `P0.5M` lays an exact grid.
     #[must_use]
     pub const fn grid(&self) -> PeriodGrid {
-        if self.0.years() == 0.0 && self.0.months() == 0.0 {
-            PeriodGrid::Exact
-        } else {
-            PeriodGrid::Calendar
-        }
+        if self.0.has_months() { PeriodGrid::Calendar } else { PeriodGrid::Exact }
     }
 
     /// Whether no grid of this duration, wherever its origin lies, lays more
     /// than `periods` periods over `interval`: never for an interval open at
     /// either end or a calendar grid, whose periods have no fixed length.
     ///
-    /// An interval of span s overlaps at most ⌈s / w⌉ + 1 periods of width w;
-    /// one more is allowed for the rounding of a fractional width.
+    /// An interval of span s overlaps at most ⌈s / w⌉ + 1 periods of width w,
+    /// both counted in whole microseconds.
     #[must_use]
     pub fn spans_at_most(&self, interval: TimeInterval, periods: u32) -> bool {
         let (Some(from), Some(to)) = (interval.opening(), interval.closing()) else {
@@ -80,15 +76,14 @@ impl AggregationPeriod {
         let (Some(width), Ok(span)) = (self.0.to_std(), (*to - *from).to_std()) else {
             return false;
         };
-        (span.as_secs_f64() / width.as_secs_f64()).ceil() + 2.0 <= f64::from(periods)
+        NonZeroU128::new(width.as_micros()).is_some_and(|width| span.as_micros().div_ceil(width.get()) < u128::from(periods))
     }
 
-    /// Whether the duration is a whole number of months and nothing else, so
-    /// every boundary of its grid is the origin moved by whole months.
+    /// Whether the duration is months and nothing else, so every boundary of
+    /// its grid is the origin moved by whole months.
     #[must_use]
-    pub fn is_whole_months(&self) -> bool {
-        let months = self.0.years() * 12.0 + self.0.months();
-        self.0.days() == 0.0 && self.0.hours() == 0.0 && self.0.minutes() == 0.0 && self.0.seconds() == 0.0 && months.fract() == 0.0
+    pub const fn is_whole_months(&self) -> bool {
+        self.0.days() == 0 && self.0.microseconds() == 0
     }
 }
 
@@ -144,12 +139,21 @@ mod tests {
         period_grid::PeriodGrid,
         window::TimeInterval,
     };
+    use andromeda_ngsi_ld_lexicon::duration::error::Iso8601DurationError;
     use pretty_assertions::assert_eq;
 
     #[test]
     fn a_period_of_one_hour_renders_as_an_iso_8601_interval() {
         let period = AggregationPeriod::of_parameter("PT1H").expect("parses").expect("non-zero");
         assert_eq!(period.as_iso8601(), "PT1H");
+    }
+
+    #[test]
+    fn a_period_renders_normalized_from_its_parts() {
+        for (raw, rendered) in [("PT0,5H", "PT30M"), ("P1.5M", "P1M15D")] {
+            let period = AggregationPeriod::of_parameter(raw).expect("parses").expect("non-zero");
+            assert_eq!(period.as_iso8601(), rendered, "{raw}");
+        }
     }
 
     #[test]
@@ -164,7 +168,24 @@ mod tests {
     #[test]
     fn a_value_that_is_not_an_iso_8601_duration_is_rejected() {
         let error = AggregationPeriod::of_parameter("one hour").expect_err("must reject");
-        assert!(matches!(error, AggregationPeriodError::InvalidDuration(_)), "got {error:?}");
+        assert!(
+            matches!(error, AggregationPeriodError::InvalidDuration(Iso8601DurationError::Malformed { position: 0 })),
+            "got {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_period_the_temporal_store_cannot_hold_is_rejected() {
+        for (raw, refusal) in [
+            ("P2147483648D", Iso8601DurationError::DaysOutOfRange),
+            ("PT0.0000001S", Iso8601DurationError::FinerThanMicrosecond),
+        ] {
+            let error = AggregationPeriod::of_parameter(raw).expect_err("must reject");
+            assert!(
+                matches!(error, AggregationPeriodError::InvalidDuration(held) if held == refusal),
+                "{raw}: got {error:?}"
+            );
+        }
     }
 
     #[test]
@@ -177,7 +198,7 @@ mod tests {
     /// time; a period of any of them lasts as long as the months it covers.
     #[test]
     fn a_duration_with_a_year_or_month_part_has_a_calendar_grid() {
-        for raw in ["P1M", "P1Y", "P1M1D", "P1MT2H", "P0.5M", "P2Y6M"] {
+        for raw in ["P1M", "P1Y", "P1M1D", "P1MT2H", "P0.5Y", "P2Y6M"] {
             let period = AggregationPeriod::of_parameter(raw).expect("parses").expect("non-zero");
             assert_eq!(period.grid(), PeriodGrid::Calendar, "{raw}");
         }
@@ -193,7 +214,7 @@ mod tests {
 
     #[test]
     fn a_duration_with_a_fraction_of_a_month_or_a_day_or_time_part_is_not_whole_months() {
-        for raw in ["P0.5M", "P1M1D", "P1MT2H", "P1W", "PT1H"] {
+        for raw in ["P1.5M", "P0.5M", "P1M1D", "P1MT2H", "P1W", "PT1H"] {
             let period = AggregationPeriod::of_parameter(raw).expect("parses").expect("non-zero");
             assert!(!period.is_whole_months(), "{raw}");
         }
@@ -207,17 +228,19 @@ mod tests {
     }
 
     /// A day overlaps at most 25 hourly periods (24 plus one the origin may
-    /// split), so it fits a page of 26 and not one of 25, which keeps the
-    /// one-period allowance for a fractional width.
+    /// split), so it fits a page of 25 and not one of 24.
     #[test]
-    fn a_bounded_window_on_an_exact_grid_spans_its_periods_plus_two() {
+    fn a_bounded_window_on_an_exact_grid_spans_its_periods_plus_one() {
         let hourly = AggregationPeriod::of_parameter("PT1H").expect("parses").expect("non-zero");
         let day = between("2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z");
-        assert!(hourly.spans_at_most(day, 26));
-        assert!(!hourly.spans_at_most(day, 25));
+        assert!(hourly.spans_at_most(day, 25));
+        assert!(!hourly.spans_at_most(day, 24));
+        let ten_hours = between("2026-01-01T00:00:00Z", "2026-01-01T10:00:00Z");
+        assert!(hourly.spans_at_most(ten_hours, 11));
+        assert!(!hourly.spans_at_most(ten_hours, 10));
         let quarter_hours = AggregationPeriod::of_parameter("PT15M").expect("parses").expect("non-zero");
-        assert!(quarter_hours.spans_at_most(between("2024-01-01T00:00:00Z", "2024-01-01T00:20:00Z"), 4));
-        assert!(!quarter_hours.spans_at_most(between("2024-01-01T00:00:00Z", "2024-01-01T00:20:00Z"), 3));
+        assert!(quarter_hours.spans_at_most(between("2024-01-01T00:00:00Z", "2024-01-01T00:20:00Z"), 3));
+        assert!(!quarter_hours.spans_at_most(between("2024-01-01T00:00:00Z", "2024-01-01T00:20:00Z"), 2));
     }
 
     /// The count of an open window or a calendar grid is not known before the
@@ -235,7 +258,7 @@ mod tests {
 
     #[test]
     fn a_duration_of_days_and_time_has_an_exact_grid() {
-        for raw in ["PT1H", "P1D", "PT1H30M", "P1DT12H", "PT0.5S"] {
+        for raw in ["PT1H", "P1D", "P2W", "P1.5D", "P0.5M", "PT1H30M", "P1DT12H", "PT0.5S"] {
             let period = AggregationPeriod::of_parameter(raw).expect("parses").expect("non-zero");
             assert_eq!(period.grid(), PeriodGrid::Exact, "{raw}");
         }

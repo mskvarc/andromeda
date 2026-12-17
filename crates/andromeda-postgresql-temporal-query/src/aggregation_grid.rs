@@ -83,7 +83,7 @@ impl AggregationGrid {
     /// exact boundary, and a calendar boundary only where the duration is whole
     /// months or years. A grid mixing months with days or time has no boundary
     /// a continuation could lay its grid from, so its reads are never paged.
-    pub(crate) fn pages_by_periods(&self) -> bool {
+    pub(crate) const fn pages_by_periods(&self) -> bool {
         match self.period.grid() {
             PeriodGrid::Exact => true,
             PeriodGrid::Calendar => self.period.is_whole_months(),

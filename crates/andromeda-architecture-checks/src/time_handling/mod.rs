@@ -30,25 +30,22 @@
 //!   value;
 //! - a name of, or a dependency on, the XSD datatype library outside the
 //!   lexicon's datatype module, which reads XSD datatypes and never an NGSI-LD
-//!   time value.
+//!   time value, or the ISO 8601 duration library outside the lexicon's
+//!   duration module, which holds every NGSI-LD duration member alike.
 //!
 //! The reading is syntactic, so it sees what a source names, not the types an
 //! expression has: a `chrono` value written through its own `Display` or read
 //! through an inferred `FromStr` is not caught by name. `chrono`'s `serde`
 //! feature being off closes the serde half of that at compile time.
 
+mod confined_library;
 mod manifest_reading;
 mod source_reading;
-mod xsd_reading;
 
 use crate::{
     dependencies::workspace_manifest_paths,
     source_scan::every_workspace_source,
-    time_handling::{
-        manifest_reading::date_time_library_findings,
-        source_reading::time_handling_findings,
-        xsd_reading::{xsd_dependency_findings, xsd_names},
-    },
+    time_handling::{confined_library::CONFINED_LIBRARIES, manifest_reading::date_time_library_findings, source_reading::time_handling_findings},
 };
 use std::{fs, path::Path};
 
@@ -64,12 +61,6 @@ const GUARD_MANIFEST: &str = "crates/andromeda-architecture-checks/Cargo.toml";
 
 /// The date-time libraries [`GUARD_MANIFEST`] may depend on.
 const GUARD_DATE_TIME_LIBRARIES: [&str; 1] = ["jiff"];
-
-/// The module that reads XSD datatypes, the one source naming the XSD library.
-const XSD_OWNER: &str = "crates/andromeda-ngsi-ld-lexicon/src/datatype/";
-
-/// The manifest of the crate holding [`XSD_OWNER`].
-const XSD_OWNER_MANIFEST: &str = "crates/andromeda-ngsi-ld-lexicon/Cargo.toml";
 
 /// The PostgreSQL lift of stored time text, which renders a time of day with `to_char`.
 const SQL_LIFT_OWNER: &str = "crates/andromeda-postgresql-query/src/temporal_operand.rs";
@@ -109,11 +100,11 @@ pub fn time_handling_sites(workspace_root: &str) -> Vec<TimeHandlingSite> {
         if source.workspace_path.starts_with(GUARD_SOURCES) || source.is_black_box_suite() {
             continue;
         }
-        if !source.workspace_path.starts_with(XSD_OWNER) {
-            sites.extend(xsd_names(&source.syntax).into_iter().map(|line| TimeHandlingSite {
+        for library in CONFINED_LIBRARIES.iter().filter(|library| !source.workspace_path.starts_with(library.owner)) {
+            sites.extend(library.names(&source.syntax).into_iter().map(|line| TimeHandlingSite {
                 path: source.workspace_path.clone(),
                 line,
-                subject: "names the XSD datatype library outside the lexicon's datatype module".to_owned(),
+                subject: library.name_finding(),
             }));
         }
         if source.workspace_path.starts_with(TIME_OWNER) {
@@ -134,10 +125,14 @@ pub fn time_handling_sites(workspace_root: &str) -> Vec<TimeHandlingSite> {
         let path = manifest.strip_prefix(root).unwrap_or(&manifest).to_string_lossy().replace('\\', "/");
         let admitted: &[&str] = if path == GUARD_MANIFEST { &GUARD_DATE_TIME_LIBRARIES } else { &[] };
         let findings = match fs::read_to_string(&manifest) {
-            Ok(text) if path == XSD_OWNER_MANIFEST => date_time_library_findings(&text, admitted),
             Ok(text) => date_time_library_findings(&text, admitted)
                 .into_iter()
-                .chain(xsd_dependency_findings(&text))
+                .chain(
+                    CONFINED_LIBRARIES
+                        .iter()
+                        .filter(|library| path != library.owner_manifest)
+                        .flat_map(|library| library.dependency_findings(&text)),
+                )
                 .collect(),
             Err(error) => vec![format!("could not be read: {error}")],
         };

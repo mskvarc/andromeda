@@ -24,8 +24,8 @@ pub enum Snapshots {
     SnapshotTemporalQueries,
     /// The durable JSON-LD context used by preparation workers.
     QueryContext,
-    /// The snapshot's lifetime as an ISO 8601 duration.
-    SnapshotLifetime,
+    /// The snapshot's lifetime, as months, days and microseconds.
+    SnapshotLifetimeInterval,
     /// The snapshot's scheduling priority.
     SnapshotPriority,
     /// The endpoint the snapshot is delivered to.

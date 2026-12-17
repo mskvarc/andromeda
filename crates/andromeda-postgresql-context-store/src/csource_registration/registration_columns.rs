@@ -15,6 +15,7 @@ use crate::{
         stored_scopes,
     },
     store_fault::persistence_error,
+    stored_duration::interval_value,
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_geometry::geometry::Geometry;
@@ -214,9 +215,9 @@ pub(super) fn registration_columns<'a>(
         (Csr::Mode, Expr::val(mode_code(members.mode))),
         (Csr::Operations, Expr::val(members.operations.and_then(operation_codes))),
         (Csr::ScopePaths, cast(Expr::val(scopes.label_paths), PostgresType::LtreeArray)),
-        (Csr::RefreshRate, Expr::val(members.refresh_rate.map(ToString::to_string))),
+        (Csr::RefreshRateInterval, interval_value(members.refresh_rate)),
         (Csr::IsManagementDeclared, Expr::val(management.declared)),
-        (Csr::ManagementCacheDuration, Expr::val(management.cache_duration)),
+        (Csr::ManagementCacheDurationInterval, interval_value(management.cache_duration.as_ref())),
         (Csr::ManagementCooldownMilliseconds, Expr::val(management.cooldown)),
         (Csr::ManagementLocalOnly, Expr::val(management.local_only)),
         (Csr::ManagementTimeoutMilliseconds, Expr::val(management.timeout)),

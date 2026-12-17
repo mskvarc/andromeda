@@ -87,12 +87,12 @@ pub enum Csr {
     ScopePaths,
     /// The registration's scopes as they were written, in the order of `scope_paths`.
     VerbatimScopePaths,
-    /// The refresh rate the source advertises.
-    RefreshRate,
+    /// The refresh rate the source advertises, as months, days and microseconds.
+    RefreshRateInterval,
     /// Whether the registration declares a `management` member, empty or not.
     IsManagementDeclared,
-    /// `management.cacheDuration`, the ISO 8601 duration text.
-    ManagementCacheDuration,
+    /// `management.cacheDuration`, as months, days and microseconds.
+    ManagementCacheDurationInterval,
     /// `management.cooldown`, the exact number of milliseconds.
     ManagementCooldownMilliseconds,
     /// `management.localOnly`.

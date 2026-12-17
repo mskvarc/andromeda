@@ -4,7 +4,7 @@ use crate::{
     csource_registration::{mode_code::stored_mode, operation_code::stored_operation, status_code::stored_status},
     store_fault::persistence_error,
 };
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, positive_milliseconds::PositiveMilliseconds, scope::path::ScopePath};
+use andromeda_ngsi_ld_lexicon::{duration::Iso8601Duration, identifier::Identifier, positive_milliseconds::PositiveMilliseconds, scope::path::ScopePath};
 use andromeda_ngsi_ld_model::{
     key_value_pair::KeyValuePair,
     registration::{forwarding_mode::ForwardingMode, operation::CsrOperation, status::CsrStatus},
@@ -152,8 +152,8 @@ pub(super) fn interval_columns(interval: Option<&TimeInterval>) -> (Option<DateT
 pub(super) struct ManagementColumns {
     /// Whether the member is present, empty or not.
     pub(super) declared: bool,
-    /// `cacheDuration`, as the ISO 8601 text its type writes.
-    pub(super) cache_duration: Option<String>,
+    /// `cacheDuration`.
+    pub(super) cache_duration: Option<Iso8601Duration>,
     /// `cooldown`, the exact number of milliseconds.
     pub(super) cooldown: Option<BigDecimal>,
     /// `localOnly`.
@@ -167,7 +167,7 @@ impl ManagementColumns {
     pub(super) fn of(management: Option<&RegistrationManagementInfo>) -> ManagementColumns {
         ManagementColumns {
             declared: management.is_some(),
-            cache_duration: management.and_then(|management| management.cache_duration.as_ref()).map(ToString::to_string),
+            cache_duration: management.and_then(|management| management.cache_duration),
             cooldown: management.and_then(|management| management.cooldown.as_ref()).map(stored_milliseconds),
             local_only: management.and_then(|management| management.local_only).map(bool::from),
             timeout: management.and_then(|management| management.timeout.as_ref()).map(stored_milliseconds),
@@ -403,7 +403,7 @@ mod tests {
             ManagementColumns::of(Some(&management)),
             ManagementColumns {
                 declared: true,
-                cache_duration: Some("PT10S".to_owned()),
+                cache_duration: Some("PT10S".parse().expect("a duration")),
                 cooldown: Some(BigDecimal::from(500)),
                 local_only: Some(true),
                 timeout: Some(BigDecimal::from(3000)),

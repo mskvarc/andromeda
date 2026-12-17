@@ -1,9 +1,8 @@
 //! The invariants Snapshot policy relies on, and how each one broke.
 
 use andromeda_json_literal::admission::JsonLiteralError;
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::SnapshotIdParseError};
+use andromeda_ngsi_ld_lexicon::{duration::error::Iso8601DurationError, identifier::Identifier, ngsi_ld_urn::SnapshotIdParseError};
 use andromeda_retry::retry_number::RetryNumberError;
-use chrono::OutOfRangeError;
 use thiserror::Error;
 
 /// A Snapshot policy invariant that did not hold.
@@ -19,10 +18,10 @@ pub enum SnapshotInvariant {
     /// A freshly minted Snapshot identifier is not an identifier.
     #[error("a minted Snapshot identifier is invalid: {0}")]
     MintedIdentifier(#[source] SnapshotIdParseError),
-    /// The end of a Snapshot's maximum lifetime precedes its start, which a
-    /// start before the last instant a `DateTime` spells never makes.
-    #[error("the maximum Snapshot lifetime ends before the Snapshot starts: {0}")]
-    MaximumLifetime(#[source] OutOfRangeError),
+    /// The configured default Snapshot lifetime spans more days than an ISO
+    /// 8601 duration holds.
+    #[error("the configured default Snapshot lifetime is no ISO 8601 duration the broker holds: {0}")]
+    DefaultLifetime(#[source] Iso8601DurationError),
     /// A Snapshot that is being prepared owns no durable staging branch.
     #[error("Snapshot {snapshot} has no durable staging context target")]
     NoStagingTarget {

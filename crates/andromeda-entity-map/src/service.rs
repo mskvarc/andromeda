@@ -14,7 +14,7 @@ use andromeda_ngsi_ld_model::{
     lifetime_expiry::expiry,
 };
 use chrono::{DateTime, Utc};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 /// Manages NGSI-LD Entity Maps independently of their storage backend.
 pub struct EntityMapService {
@@ -238,7 +238,7 @@ impl EntityMapService {
 
 /// The one-hour Entity Map lifetime a request suggesting none is given.
 fn default_lifetime() -> Iso8601Duration {
-    Iso8601Duration::from_std(Duration::from_secs(3_600))
+    Iso8601Duration::from_seconds(3_600)
 }
 
 /// Mint a new Entity Map identifier in the NGSI-LD URN namespace.

@@ -98,6 +98,11 @@ impl SnapshotService {
         }
     }
 
+    /// The lifetime a Snapshot requesting none is given.
+    fn default_lifetime(&self) -> Result<Iso8601Duration, SnapshotError> {
+        Ok(Iso8601Duration::try_from(self.config.default_lifetime).map_err(SnapshotInvariant::DefaultLifetime)?)
+    }
+
     /// Create a new snapshot from the given input parameters.
     ///
     /// # Errors
@@ -138,7 +143,7 @@ impl SnapshotService {
         let now = system_now();
         let requested_lifetime = match input.snapshot_lifetime {
             Some(lifetime) => lifetime,
-            None => Iso8601Duration::from_std(self.config.default_lifetime),
+            None => self.default_lifetime()?,
         };
         let (snapshot_lifetime, expires_at) = effective_snapshot_lifetime(now, &requested_lifetime, self.config.maximum_lifetime)?;
 
@@ -295,7 +300,7 @@ impl SnapshotService {
 
         let requested_lifetime = match input.snapshot_lifetime.or(source.snapshot_lifetime) {
             Some(lifetime) => lifetime,
-            None => Iso8601Duration::from_std(self.config.default_lifetime),
+            None => self.default_lifetime()?,
         };
         let now = system_now();
         let (lifetime, expires_at) = effective_snapshot_lifetime(now, &requested_lifetime, self.config.maximum_lifetime)?;

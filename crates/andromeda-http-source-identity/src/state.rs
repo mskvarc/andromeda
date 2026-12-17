@@ -7,7 +7,7 @@ use andromeda_ngsi_ld_lexicon::{duration::Iso8601Duration, identifier::Identifie
 use andromeda_ngsi_ld_model::context_source_identity::{ContextSourceIdentity, ContextSourceIdentityType};
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use chrono::{DateTime, Utc};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 /// What the identity binding knows about this context source.
 ///
@@ -90,12 +90,11 @@ impl SourceIdentityState {
     /// (clause 6.3.14), or the default tenant when it named none.
     #[must_use]
     pub fn identity_at(&self, tenant: &TenantRef, now: DateTime<Utc>) -> ContextSourceIdentity {
-        let elapsed = (now - self.configured.started_at).to_std().unwrap_or(Duration::ZERO);
         ContextSourceIdentity {
             id: self.configured.id.clone(),
             type_: ContextSourceIdentityType,
             context_source_alias: self.configured.aliases.for_tenant(tenant),
-            context_source_uptime: Iso8601Duration::from_std(elapsed),
+            context_source_uptime: Iso8601Duration::between(self.configured.started_at, now),
             context_source_time_at: now,
             context_source_extras: self.configured.extras.clone(),
         }

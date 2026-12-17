@@ -1,12 +1,12 @@
-//! Calendar-aware expiry of an NGSI-LD lifetime.
+//! The instant an NGSI-LD lifetime ends.
 //!
 //! Snapshots (clause 5.13) and Entity Maps (clause 5.5.14) carry a lifetime
 //! expressed as an ISO 8601 duration and derive an `expiresAt` instant from it.
-//! An ISO 8601 duration mixes calendar components (years, months) with fixed
-//! ones (days and below): a month spans 28 to 31 days and a year 365 or 366, so
-//! the year and month parts only have a length once anchored to the instant
-//! they start from. [`expiry`] advances the calendar month by month for the
-//! year and month parts and adds the day-and-below part as a fixed offset.
+//! A lifetime is held as months, days and microseconds, and [`expiry`] moves
+//! its start as the temporal store moves an instant by a period: by the months
+//! at once, the day held to the last day of a shorter month, then by the days,
+//! then by the time. A month spans 28 to 31 days and a year 365 or 366, so only
+//! the start gives the months a length.
 //!
 //! An `expiresAt` is a clause 4.6.3 `DateTime`, whose year has four digits, so
 //! an end past [`NgsiLdDateTime::LATEST`] is reported as
@@ -18,8 +18,7 @@ use andromeda_ngsi_ld_lexicon::{
     duration::Iso8601Duration,
     time::{date_time::NgsiLdDateTime, resolution::to_microsecond},
 };
-use chrono::{DateTime, Datelike, Months, TimeDelta, Utc};
-use std::time::Duration as StdDuration;
+use chrono::{DateTime, Months, TimeDelta, Utc};
 
 /// Where a lifetime ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,17 +42,11 @@ impl LifetimeEnd {
     }
 }
 
-/// The year of [`NgsiLdDateTime::LATEST`].
-const LATEST_YEAR: i32 = 9999;
-
 /// The instant a lifetime starting at `start` and lasting `lifetime` ends.
 ///
-/// Whole years and months advance the calendar one month at a time, so `P1M`
-/// from 31 January lands on the last day of February and `P3M` covers three
-/// real months rather than three times the starting month's length. A
-/// fractional month or year is charged against the length of the calendar month
-/// the whole-month advance lands in, and the day, hour, minute and second parts
-/// are added as a fixed offset.
+/// The months are added at once, so `P1M` from 31 January lands on the last
+/// day of February and `P3M` from 31 January on 30 April, then the days and
+/// the time as a fixed offset.
 ///
 /// An end after [`NgsiLdDateTime::LATEST`] is [`LifetimeEnd::PastLatest`],
 /// however far past it the lifetime reaches.
@@ -66,45 +59,13 @@ pub fn expiry(start: DateTime<Utc>, lifetime: &Iso8601Duration) -> LifetimeEnd {
 }
 
 /// The instant a lifetime starting at `start` and lasting `lifetime` ends, or
-/// `None` when it ends after the year of [`NgsiLdDateTime::LATEST`] or past
-/// the range of `DateTime<Utc>`.
+/// `None` when it ends past the range of `DateTime<Utc>`.
 fn end(start: DateTime<Utc>, lifetime: &Iso8601Duration) -> Option<DateTime<Utc>> {
-    // The components of an ISO 8601 duration are finite and not negative.
-    let total_months = f64::from(lifetime.years()) * 12.0 + f64::from(lifetime.months());
-    let whole_months = total_months.trunc();
-    let fractional_months = total_months - whole_months;
-    // Months enough to leave the latest year from `start` bound the
-    // month-by-month advance, so no lifetime spins it.
-    let months_to_leave_latest_year = (LATEST_YEAR + 1).checked_sub(start.year())?.checked_mul(12)?;
-    if whole_months > f64::from(months_to_leave_latest_year) {
-        return None;
-    }
-
-    // One calendar month per step keeps each month its real length without a
-    // fallible float-to-integer conversion; `remaining` is a non-negative,
-    // integer-valued count bounded by MAX_WHOLE_MONTHS.
-    let mut advanced = start;
-    let mut remaining = whole_months;
-    while remaining >= 1.0 {
-        advanced = advanced.checked_add_months(Months::new(1))?;
-        remaining -= 1.0;
-    }
-
-    let mut offset_seconds =
-        f64::from(lifetime.days()) * 86_400.0 + f64::from(lifetime.hours()) * 3_600.0 + f64::from(lifetime.minutes()) * 60.0 + f64::from(lifetime.seconds());
-    if fractional_months > 0.0 {
-        offset_seconds += fractional_months * f64::from(days_in_month(advanced)?) * 86_400.0;
-    }
-
-    let offset = StdDuration::try_from_secs_f64(offset_seconds).ok()?;
-    advanced.checked_add_signed(TimeDelta::from_std(offset).ok()?).map(to_microsecond)
-}
-
-/// The number of days in the calendar month `instant` falls in.
-fn days_in_month(instant: DateTime<Utc>) -> Option<u32> {
-    let first_of_month = instant.date_naive().with_day(1)?;
-    let first_of_next = first_of_month.checked_add_months(Months::new(1))?;
-    u32::try_from(first_of_next.signed_duration_since(first_of_month).num_days()).ok()
+    start
+        .checked_add_months(Months::new(lifetime.months()))?
+        .checked_add_signed(TimeDelta::try_days(i64::from(lifetime.days()))?)?
+        .checked_add_signed(TimeDelta::microseconds(i64::try_from(lifetime.microseconds()).ok()?))
+        .map(to_microsecond)
 }
 
 #[cfg(test)]
@@ -145,6 +106,19 @@ mod tests {
         pretty_assertions::assert_eq!(expiry(start, &lifetime), LifetimeEnd::At(at(2021, 4, 1, 0, 0, 0)));
     }
 
+    /// The months are added at once, so the day is held to the last day of the
+    /// month they land in, not of each month on the way.
+    #[test]
+    fn months_from_a_month_end_land_on_the_last_day_of_the_month_reached() {
+        let start = at(2021, 1, 31, 0, 0, 0);
+        let lifetime: Iso8601Duration = "P3M".parse().expect("valid duration");
+        pretty_assertions::assert_eq!(expiry(start, &lifetime), LifetimeEnd::At(at(2021, 4, 30, 0, 0, 0)));
+        let leap: Iso8601Duration = "P1M".parse().expect("valid duration");
+        pretty_assertions::assert_eq!(expiry(at(2020, 1, 31, 0, 0, 0), &leap), LifetimeEnd::At(at(2020, 2, 29, 0, 0, 0)));
+        let then_a_day: Iso8601Duration = "P1M1D".parse().expect("valid duration");
+        pretty_assertions::assert_eq!(expiry(start, &then_a_day), LifetimeEnd::At(at(2021, 3, 1, 0, 0, 0)));
+    }
+
     #[test]
     fn one_year_from_leap_day_clamps_to_non_leap_year() {
         let start = at(2020, 2, 29, 12, 0, 0);
@@ -152,12 +126,20 @@ mod tests {
         pretty_assertions::assert_eq!(expiry(start, &lifetime), LifetimeEnd::At(at(2021, 2, 28, 12, 0, 0)));
     }
 
+    /// ISO 8601-1:2019 clause 3.1.2.18 note 2: a fraction of a month counts 30
+    /// days, wherever the lifetime starts.
     #[test]
-    fn fractional_month_is_charged_against_the_entered_month() {
+    fn a_fraction_of_a_month_lasts_fifteen_days_of_thirty() {
         let start = at(2001, 2, 1, 0, 0, 0);
         let lifetime: Iso8601Duration = "P0.5M".parse().expect("valid duration");
-        // Half of February's 28 days is 14 days.
-        pretty_assertions::assert_eq!(expiry(start, &lifetime), LifetimeEnd::At(at(2001, 2, 15, 0, 0, 0)));
+        pretty_assertions::assert_eq!(expiry(start, &lifetime), LifetimeEnd::At(at(2001, 2, 16, 0, 0, 0)));
+    }
+
+    #[test]
+    fn a_day_count_past_the_twenty_four_bit_range_is_added_whole() {
+        let start = at(2020, 1, 1, 0, 0, 0);
+        let lifetime: Iso8601Duration = "P2900000D".parse().expect("valid duration");
+        pretty_assertions::assert_eq!(expiry(start, &lifetime), LifetimeEnd::At(start + TimeDelta::days(2_900_000)));
     }
 
     #[test]
@@ -190,7 +172,16 @@ mod tests {
     #[test]
     fn a_lifetime_ending_after_year_9999_ends_past_the_latest_instant() {
         let start = at(2026, 12, 8, 10, 0, 0);
-        for lifetime in ["P10000Y", "P300000Y", "P1000000000Y", "P120000M", "P3000000D", "PT300000000000S", "P7973Y1M"] {
+        for lifetime in [
+            "P10000Y",
+            "P300000Y",
+            "P178956970Y",
+            "P120000M",
+            "P3000000D",
+            "P16777217D",
+            "PT300000000000S",
+            "P7973Y1M",
+        ] {
             let lifetime: Iso8601Duration = lifetime.parse().expect("valid duration");
             pretty_assertions::assert_eq!(expiry(start, &lifetime), LifetimeEnd::PastLatest, "{lifetime}");
         }

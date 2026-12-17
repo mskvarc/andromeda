@@ -17,6 +17,7 @@ use crate::{
         unencodable_snapshot_error::UnencodableSnapshotError,
     },
     store_fault::{persistence_error, undecodable},
+    stored_duration::interval_value,
 };
 use andromeda_context_commit::lease_holder::LeaseHolder;
 use andromeda_context_space::{snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
@@ -44,7 +45,7 @@ pub(crate) fn apply_snapshot_projection(select: &mut SelectStatement) {
         .column((Snapshots::Table, Snapshots::SnapshotQueries))
         .column((Snapshots::Table, Snapshots::SnapshotTemporalQueries))
         .column((Snapshots::Table, Snapshots::QueryContext))
-        .column((Snapshots::Table, Snapshots::SnapshotLifetime))
+        .column((Snapshots::Table, Snapshots::SnapshotLifetimeInterval))
         .column((Snapshots::Table, Snapshots::SnapshotPriority))
         .column((Snapshots::Table, Snapshots::Endpoint))
         .column((Snapshots::Table, Snapshots::ReceiverInfo))
@@ -168,8 +169,8 @@ pub(crate) async fn update_snapshot_metadata(
     statement
         .table(Snapshots::Table)
         .value(
-            Snapshots::SnapshotLifetime,
-            Func::coalesce([Expr::val(lifetime.map(ToString::to_string)), Expr::col(Snapshots::SnapshotLifetime)]),
+            Snapshots::SnapshotLifetimeInterval,
+            Func::coalesce([interval_value(lifetime), Expr::col(Snapshots::SnapshotLifetimeInterval)]),
         )
         .value(
             Snapshots::SnapshotPriority,
@@ -294,7 +295,12 @@ pub(crate) async fn update_status(
 /// Every snapshot, as the purge filter (clause 5.16.7) reads it.
 pub(crate) async fn read_purge_candidates(pool: &PgPool) -> Result<Vec<PurgeCandidate>, SnapshotError> {
     let select = &Query::select()
-        .columns([Snapshots::Id, Snapshots::SnapshotLifetime, Snapshots::SnapshotPriority, Snapshots::Endpoint])
+        .columns([
+            Snapshots::Id,
+            Snapshots::SnapshotLifetimeInterval,
+            Snapshots::SnapshotPriority,
+            Snapshots::Endpoint,
+        ])
         .from(Snapshots::Table)
         .to_owned();
     let rows = read_idle(pool, |mut connection| async move { select.to_query().fetch_all(&mut *connection).await })
