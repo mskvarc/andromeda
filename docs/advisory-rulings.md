@@ -62,7 +62,7 @@ RUSTSEC-2025-0134 reports that the crate is unmaintained, not a vulnerability. r
 
 ## Unmaintained crates
 
-RUSTSEC-2024-0370, RUSTSEC-2026-0542 and RUSTSEC-2026-0543 report that proc-macro-error 1.0.4, humantime 2.4.0 and chrono 0.4.45 are unmaintained. None of them reports a vulnerability. The statements of humantime and chrono say `vulnerable_code_not_present`, and the one of proc-macro-error says `component_not_present`, because none of its code is in the binary. Neither ruling rests on what the crates linking them call, so the statements name none of those crates, and a dependency update calls for no new proof.
+RUSTSEC-2024-0370, RUSTSEC-2026-0542 and RUSTSEC-2026-0543 report that proc-macro-error 1.0.4, humantime 2.4.0 and chrono 0.4.46 are unmaintained. None of them reports a vulnerability. The statements of humantime and chrono say `vulnerable_code_not_present`, and the one of proc-macro-error says `component_not_present`, because none of its code is in the binary. Neither ruling rests on what the crates linking them call, so the statements name none of those crates, and a dependency update calls for no new proof.
 
 - **proc-macro-error.** Only the procedural macros of static-automata-macros, static-regular-grammar and str-newtype-derive use it, so it runs inside the compiler and none of its code is in the binary. The newest releases of static-automata-macros (1.1.0) and static-regular-grammar (2.0.2) still depend on it.
 - **humantime.** The advisory counts it as unmaintained because it wraps chrono. No maintained release exists.

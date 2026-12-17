@@ -42,7 +42,8 @@ const CONFIGURED_CONTEXT: &str = "https://example.org/configured-context.jsonld"
 
 /// An engine that resolves the three fixture contexts from temporary files
 /// and never the network. `speed` is `https://example.org/speed` in the
-/// user context and `velocity` in the configured one.
+/// user context and `velocity` in the configured one, which also defines the
+/// prefix `ex` for `http://example.org/vehicle/`.
 fn engine() -> JsonLdEngine {
     let documents = [
         (
@@ -52,7 +53,7 @@ fn engine() -> JsonLdEngine {
         (OTHER_CONTEXT, json!({"@context": {"brand": "https://example.org/brand"}})),
         (
             CONFIGURED_CONTEXT,
-            json!({"@context": {"velocity": "https://example.org/speed", "Car": "https://example.org/Vehicle"}}),
+            json!({"@context": {"velocity": "https://example.org/speed", "Car": "https://example.org/Vehicle", "ex": "http://example.org/vehicle/"}}),
         ),
     ];
     let mut preloads = HashMap::new();
@@ -229,6 +230,28 @@ async fn a_forwarded_entity_is_spelled_by_compaction() {
     pretty_assertions::assert_eq!(forwarded["type"], json!("Car"));
     pretty_assertions::assert_eq!(forwarded["velocity"]["value"], json!(10));
     assert!(forwarded.get("speed").is_none(), "{forwarded}");
+}
+
+/// Clause 4.3.6.6 compacts a forwarded body "as defined by the JSON-LD
+/// specification", whose IRI compaction makes a compact IRI of an identifier
+/// a prefix term of the configured context begins; the Context Source expands
+/// it back under that context.
+#[tokio::test]
+async fn a_forwarded_entity_writes_an_identifier_a_prefix_begins_as_a_compact_iri() {
+    let inbound = link_spec(USER_CONTEXT);
+    let written = json!({
+        "id": "http://example.org/vehicle/v1",
+        "type": "Vehicle",
+        "owner": {"type": "Relationship", "object": "http://example.org/vehicle/p1", "datasetId": "http://example.org/vehicle/d1"}
+    });
+    let document = expanded(&inbound, &written).await;
+    let payload = payload(&inbound, &[("jsonldContext", CONFIGURED_CONTEXT)], Some(entity(&document))).await;
+    let forwarded = forwarded_json(&payload);
+    pretty_assertions::assert_eq!(
+        [&forwarded["id"], &forwarded["owner"]["object"], &forwarded["owner"]["datasetId"]],
+        [&json!("ex:v1"), &json!("ex:p1"), &json!("ex:d1")],
+        "{forwarded}"
+    );
 }
 
 /// A body this broker already wrote in the forwarding context is sent as

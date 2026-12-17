@@ -13,7 +13,7 @@ use crate::{
     walk::Walk,
 };
 use andromeda_json_literal::JsonLiteral;
-use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::options::IdentifierCompaction};
 use andromeda_ngsi_ld_entity::document::EntityDocument;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, identifier_length::IDENTIFIER_BYTE_LIMIT, uri::Uri};
 use andromeda_ngsi_ld_model::{
@@ -76,8 +76,9 @@ fn identifiers(entity: &Entity) -> (Identifier, Vec<Uri>, Vec<Option<Identifier>
 /// are that URI. Every form a URI is held in, a URN, a URL with a port and dot
 /// segments, an IRI with characters outside ASCII and an identifier at the
 /// length bound, reaches the compact Entity as the URI the state holds, and
-/// the compact Entity is the one the processor route reads from text. Under a
-/// prefix that shortens the identifier to a compact IRI, the string is parsed.
+/// the compact Entity is the one the processor route reads from text. A
+/// prefix term that begins the identifier leaves it whole, as a response
+/// writes it (Tables 5.2.4-1 and 5.2.6-1).
 #[tokio::test]
 async fn a_stored_identifier_reaches_the_compact_entity_as_the_uri_the_state_holds() {
     let at_the_bound = format!("urn:ngsi-ld:Vehicle:{}", "a".repeat(IDENTIFIER_BYTE_LIMIT - "urn:ngsi-ld:Vehicle:".len()));
@@ -87,7 +88,7 @@ async fn a_stored_identifier_reaches_the_compact_entity_as_the_uri_the_state_hol
         ("core-only", "urn:ngsi-ld:Ciudad:Par\u{ed}s", 3),
         ("core-only", at_the_bound.as_str(), 3),
         ("prefixes", "urn:ngsi-ld:Vehicle:1", 3),
-        ("prefixes", "http://example.org/vehicle/v1", 0),
+        ("prefixes", "http://example.org/vehicle/v1", 3),
         ("base", "http://example.org/entities/e1", 3),
         ("base", "urn:ngsi-ld:Vehicle:1", 3),
     ];
@@ -98,7 +99,7 @@ async fn a_stored_identifier_reaches_the_compact_entity_as_the_uri_the_state_hol
         let compactor = engine.compactor(&context.spec);
         let stored = stored_vehicle(id);
         let state = state_of(&stored);
-        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+        let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
         let tree = Compacted::Object(
             Walk::new(&terms)
                 .compact_state(&state, SysAttrsInclusion::Strip)
@@ -193,7 +194,7 @@ async fn a_request_base_leaves_every_instance_id_of_a_temporal_evolution_as_stor
     let engine = offline_engine();
     let spec = body_context(&json!({"@base": "urn:ngsi-ld:", "ref": "https://example.org/ref"}));
     let compactor = engine.compactor(&spec);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
     let evolution = TemporalDocument::new(document.clone(), EntitySystemTimes::default(), IndexMap::new());
 
     let walked = EntityCompactor::new(&compactor)

@@ -31,7 +31,10 @@ use crate::{
     state_reading::{WalkError, walk_entity},
     term_context::TermContext,
 };
-use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_jsonld::{
+    context_spec::ContextSpec,
+    engine::{options::IdentifierCompaction, processor::JsonLdEngine},
+};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::attribute::instance::{Attribute, AttributeValue};
@@ -44,7 +47,7 @@ async fn walked(engine: &JsonLdEngine, entity: Value, written_under: ContextSpec
     let stored = stamped(engine, vec![written("json-literal", entity, written_under)]).await;
     let state = state_of(&stored[0].expanded);
     let compactor = engine.compactor(read_under);
-    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+    let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
     let walked = walk_entity(&terms, &state, None, SysAttrsInclusion::Strip).expect("the walk decides the entity");
     sonic_rs::to_string(&walked)
         .and_then(|text| sonic_rs::from_str::<Value>(&text))
@@ -131,7 +134,7 @@ async fn every_json_literal_array_reads_back_as_written_through_the_processor() 
     for (name, terms) in [("nest", nest_terms()), ("index-container", index_container_terms())] {
         let spec = body_context(&json!([terms, json_literal_terms()]));
         let compactor = engine.compactor(&spec);
-        let context = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+        let context = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
         assert!(
             matches!(walk_entity(&context, &state, None, SysAttrsInclusion::Strip), Err(WalkError::Undecidable(_))),
             "{name} leaves the entity to the processor"
@@ -223,7 +226,7 @@ async fn a_json_term_with_its_own_index_container_or_nest_writes_the_literal_as_
             ("nest", &nested, json!({"n": {"settings": literal}})),
         ] {
             let compactor = engine.compactor(context);
-            let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"));
+            let terms = TermContext::new(compactor.processed_context().await.expect("the context processes"), IdentifierCompaction::Whole);
             assert!(
                 matches!(walk_entity(&terms, &state, None, SysAttrsInclusion::Strip), Err(WalkError::Undecidable(_))),
                 "{name} leaves the entity to the processor"

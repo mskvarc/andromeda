@@ -13,7 +13,7 @@ use crate::{
         compaction_context::{CompactionContext, CompactionContextError, ContextEmbedding, ContextScope},
         expanded_text::ExpandedText,
         member_order::sort_members,
-        options::{CompactOptions, ContextStripping},
+        options::{CompactOptions, ContextStripping, IdentifierCompaction},
         processor::JsonLdEngine,
         processor_text::ProcessorTextError,
     },
@@ -51,24 +51,47 @@ pub struct ContextCompactor<'a> {
     engine: &'a JsonLdEngine,
     /// The context documents are compacted against.
     context: &'a ContextSpec,
+    /// How every document of the operation writes its identifiers.
+    identifiers: IdentifierCompaction,
     /// The processed context, once the first document needed it.
     prepared: OnceCell<Arc<CompactionContext>>,
 }
 
 impl JsonLdEngine {
-    /// A compactor for every document one operation compacts against
-    /// `context`.
+    /// A compactor for every document one operation answers or notifies under
+    /// `context`, writing identifiers whole ([`IdentifierCompaction::Whole`]).
     #[must_use]
     pub fn compactor<'a>(&'a self, context: &'a ContextSpec) -> ContextCompactor<'a> {
+        self.compactor_writing(context, IdentifierCompaction::Whole)
+    }
+
+    /// A compactor for every document of a request this broker forwards to a
+    /// Context Source under `context`, writing identifiers as JSON-LD IRI
+    /// compaction does ([`IdentifierCompaction::CompactIri`]).
+    #[must_use]
+    pub fn forwarding_compactor<'a>(&'a self, context: &'a ContextSpec) -> ContextCompactor<'a> {
+        self.compactor_writing(context, IdentifierCompaction::CompactIri)
+    }
+
+    /// A compactor against `context` writing identifiers as `identifiers`
+    /// says.
+    fn compactor_writing<'a>(&'a self, context: &'a ContextSpec, identifiers: IdentifierCompaction) -> ContextCompactor<'a> {
         ContextCompactor {
             engine: self,
             context,
+            identifiers,
             prepared: OnceCell::new(),
         }
     }
 }
 
 impl ContextCompactor<'_> {
+    /// How every document this compactor compacts writes its identifiers.
+    #[must_use]
+    pub const fn identifiers(&self) -> IdentifierCompaction {
+        self.identifiers
+    }
+
     /// Compact an expanded document.
     ///
     /// IRIs become the short names the context declares. A compaction that
@@ -94,15 +117,17 @@ impl ContextCompactor<'_> {
             ContextStripping::Keep => ContextEmbedding::Embed,
         };
 
-        let mut compacted = match prepared.compact(&expanded, self.engine.loader(), embedding).await {
+        let mut compacted = match prepared.compact(&expanded, self.engine.loader(), embedding, self.identifiers).await {
             Ok(compacted) => compacted,
             Err(error) if JsonLdError::is_protected_term_error(&error) => {
                 tracing::warn!(error = %ErrorChain(error.as_ref()), "{PROTECTED_TERM_FALLBACK}");
                 let core = self.core_context().await?;
-                core.compact(&expanded, self.engine.loader(), embedding).await.map_err(|error| {
-                    tracing::error!("Compaction failed even against the core context: {}", ErrorChain(error.as_ref()));
-                    JsonLdError::from(*error)
-                })?
+                core.compact(&expanded, self.engine.loader(), embedding, self.identifiers)
+                    .await
+                    .map_err(|error| {
+                        tracing::error!("Compaction failed even against the core context: {}", ErrorChain(error.as_ref()));
+                        JsonLdError::from(*error)
+                    })?
             }
             Err(error) => {
                 tracing::error!(error = %ErrorChain(error.as_ref()), document_id = document_id(&expanded), "Compaction failed");

@@ -15,7 +15,7 @@ use crate::{
     value_rule::ValueRule,
 };
 use andromeda_json_literal::{JsonLiteral, processor_json::processor_string};
-use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::options::IdentifierCompaction};
 use andromeda_ngsi_ld_lexicon::uri::Uri;
 use jsonld::{Container, Direction, IriBuf, LangString, Term, Value, object::Literal, syntax::LenientLangTagBuf};
 use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value as Json, json};
@@ -48,8 +48,17 @@ fn value_terms(defaults: &Json) -> Json {
 
 /// The terms of `context`, processed as a request context.
 async fn terms_under(context: &Json) -> TermContext {
+    terms_writing(context, IdentifierCompaction::Whole).await
+}
+
+/// The terms of `context`, processed as a request context whose documents
+/// write identifiers as `identifiers` says.
+async fn terms_writing(context: &Json, identifiers: IdentifierCompaction) -> TermContext {
     let spec = ContextSpec::from_body(JsonLiteral::admit(&context.to_string()).expect("an admissible context"));
-    TermContext::new(offline_engine().compactor(&spec).processed_context().await.expect("the context processes"))
+    TermContext::new(
+        offline_engine().compactor(&spec).processed_context().await.expect("the context processes"),
+        identifiers,
+    )
 }
 
 /// `key` as the walk selects it under `terms`.
@@ -207,7 +216,10 @@ async fn every_json_literal_compacts_under_every_key_as_the_processor_compacts_i
 #[tokio::test]
 async fn the_ordinates_of_a_written_geometry_compact_to_their_numbers() {
     let spec = ContextSpec::core_only();
-    let core = TermContext::new(offline_engine().compactor(&spec).processed_context().await.expect("the core context processes"));
+    let core = TermContext::new(
+        offline_engine().compactor(&spec).processed_context().await.expect("the core context processes"),
+        IdentifierCompaction::Whole,
+    );
     let ordinate = Value::Literal(Literal::Number("13.5".parse().expect("a number")), None);
     for key in ["coordinates", "bbox"] {
         let key = selected(&core, key);
@@ -217,31 +229,52 @@ async fn the_ordinates_of_a_written_geometry_compact_to_their_numbers() {
 }
 
 /// JSON-LD 1.1 API, IRI Compaction with `vocab` false: an `@id` is written as
-/// it is unless a prefix term shortens it or its scheme is a term. The walk
-/// takes an identifier for its own compaction only where the processor writes
-/// it unchanged. A `@base` the request context sets leaves no base IRI to make
-/// an identifier relative to, whatever its value, since an NGSI-LD document
-/// has none.
+/// it is unless its scheme is a term or, where identifiers are written as
+/// compact IRIs, a prefix term shortens it. The walk takes an identifier for
+/// its own compaction only where the processor writes it unchanged. A `@base`
+/// the request context sets leaves no base IRI to make an identifier relative
+/// to, whatever its value, since an NGSI-LD document has none.
 #[tokio::test]
 async fn an_identifier_taken_as_its_own_compaction_is_what_the_processor_writes() {
     let cases = [
-        (json!({}), "urn:ngsi-ld:Vehicle:1", true, true),
-        (json!({"v1": "urn:ngsi-ld:Vehicle:1"}), "urn:ngsi-ld:Vehicle:1", true, true),
-        (json!({"ex": "http://example.org/vehicle/"}), "http://example.org/vehicle/v1", false, false),
-        (json!({"ex": "http://example.org/vehicle/"}), "http://example.org/vehicle/", true, true),
-        (json!({"@base": "http://example.org/"}), "http://example.org/a", true, true),
-        (json!({"@base": "http://example.org/"}), "urn:ngsi-ld:Vehicle:1", true, true),
-        (json!({"@base": "urn:ngsi-ld:"}), "urn:ngsi-ld:Vehicle:1", true, true),
-        (json!({"@base": "things/"}), "http://example.org/things/a", true, true),
-        (json!({"@base": null}), "http://example.org/a", true, true),
-        (json!({"urn": "http://example.org/urn#"}), "urn:ngsi-ld:Vehicle:1", false, false),
+        (json!({}), "urn:ngsi-ld:Vehicle:1", (true, true), (true, true)),
+        (json!({"v1": "urn:ngsi-ld:Vehicle:1"}), "urn:ngsi-ld:Vehicle:1", (true, true), (true, true)),
+        (
+            json!({"ex": "http://example.org/vehicle/"}),
+            "http://example.org/vehicle/v1",
+            (true, true),
+            (false, false),
+        ),
+        (
+            json!({"ex": "http://example.org/vehicle/"}),
+            "http://example.org/vehicle/",
+            (true, true),
+            (true, true),
+        ),
+        (json!({"@base": "http://example.org/"}), "http://example.org/a", (true, true), (true, true)),
+        (json!({"@base": "http://example.org/"}), "urn:ngsi-ld:Vehicle:1", (true, true), (true, true)),
+        (json!({"@base": "urn:ngsi-ld:"}), "urn:ngsi-ld:Vehicle:1", (true, true), (true, true)),
+        (json!({"@base": "things/"}), "http://example.org/things/a", (true, true), (true, true)),
+        (json!({"@base": null}), "http://example.org/a", (true, true), (true, true)),
+        (
+            json!({"urn": "http://example.org/urn#"}),
+            "urn:ngsi-ld:Vehicle:1",
+            (false, false),
+            (false, false),
+        ),
     ];
-    for (context, id, own, unchanged) in cases {
-        let terms = terms_under(&context).await;
-        let uri: Uri = id.parse().expect("a URI");
-        let term: IriTerm = Term::Id(node_identifier(id));
-        let compacted = terms.identifier(&term).map(|compacted| compacted.map(|text| text.to_string()));
-        pretty_assertions::assert_eq!(terms.is_own_identifier_compaction(&uri), own, "{id} under {context}");
-        pretty_assertions::assert_eq!(compacted == Ok(Some(id.to_owned())), unchanged, "{id} under {context}: {compacted:?}");
+    for (context, id, whole, compact_iri) in cases {
+        for (identifiers, (own, unchanged)) in [(IdentifierCompaction::Whole, whole), (IdentifierCompaction::CompactIri, compact_iri)] {
+            let terms = terms_writing(&context, identifiers).await;
+            let uri: Uri = id.parse().expect("a URI");
+            let term: IriTerm = Term::Id(node_identifier(id));
+            let compacted = terms.identifier(&term).map(|compacted| compacted.map(|text| text.to_string()));
+            pretty_assertions::assert_eq!(terms.is_own_identifier_compaction(&uri), own, "{id} under {context}, {identifiers}");
+            pretty_assertions::assert_eq!(
+                compacted == Ok(Some(id.to_owned())),
+                unchanged,
+                "{id} under {context}, {identifiers}: {compacted:?}"
+            );
+        }
     }
 }

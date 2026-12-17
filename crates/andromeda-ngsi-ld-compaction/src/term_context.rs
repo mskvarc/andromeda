@@ -19,6 +19,7 @@
 
 #![expect(clippy::absolute_paths, reason = "clippy reads a nested item of a grouped import as an inline path")]
 
+mod identifier_compaction;
 mod scoped_contexts;
 
 use crate::{
@@ -39,8 +40,7 @@ use crate::{
     value_shape::{NodeIdentity, ShapeClass, ValueShape},
 };
 use andromeda_json_literal::processor_json::read_processor_json;
-use andromeda_jsonld::engine::compaction_context::CompactionContext;
-use andromeda_ngsi_ld_lexicon::uri::Uri;
+use andromeda_jsonld::engine::{compaction_context::CompactionContext, options::IdentifierCompaction};
 use andromeda_ngsi_ld_representation::compact_node::context_node::ContextNode;
 use jsonld::{
     BlankIdBuf,
@@ -49,7 +49,6 @@ use jsonld::{
     Context,
     Id,
     IriBuf,
-    Options,
     Term,
     ValidId,
     Value,
@@ -76,6 +75,8 @@ const MAP_CONTAINERS: [ContainerKind; 4] = [ContainerKind::Index, ContainerKind:
 pub(crate) struct TermContext {
     /// The processed context every decision is taken in.
     context: Arc<CompactionContext>,
+    /// How the identifiers of the request's documents are written.
+    identifiers: IdentifierCompaction,
     /// The options the processor compacts with.
     options: CompactionOptions,
     /// The keys the keywords are written under.
@@ -89,12 +90,14 @@ pub(crate) struct TermContext {
 }
 
 impl TermContext {
-    /// Ask `context` with the options the processor compacts with.
-    pub(crate) fn new(context: Arc<CompactionContext>) -> TermContext {
-        let options = Options::<IriBuf>::default().compaction_options();
+    /// Ask `context` with the options the processor compacts with when it
+    /// writes identifiers as `identifiers` says.
+    pub(crate) fn new(context: Arc<CompactionContext>, identifiers: IdentifierCompaction) -> TermContext {
+        let options = identifiers.compaction_options();
         TermContext {
             keywords: KeywordKeys::of(context.active_context(), options),
             context,
+            identifiers,
             options,
             reserved: ReservedSelections::boxed(),
             names: NamedTerms::new(),
@@ -229,30 +232,6 @@ impl TermContext {
             self.admit_property_term(key)?;
         }
         Ok(key)
-    }
-
-    /// What an `@id` value compacts to: the IRI it is, or a compact IRI a
-    /// prefix term makes of it. The processed context holds no base IRI, so no
-    /// `@id` is made relative.
-    pub(crate) fn identifier(&self, id: &IriTerm) -> Result<Option<Arc<str>>, Undecidable> {
-        compact_iri(no_vocabulary(), self.context(), id, false, false, self.options).map_err(confused)
-    }
-
-    /// Whether the `@id` value `id` is known to be its own IRI compaction with
-    /// `vocab` false (JSON-LD 1.1 API, IRI Compaction): no prefix term's IRI
-    /// mapping starts it, so no compact IRI is made of it, and its scheme is no
-    /// term, which the library refuses as an IRI confused with a prefix. The
-    /// processed context holds no base IRI to make it relative to. The check
-    /// is sufficient, not necessary: an identifier it leaves out is compacted
-    /// by the library.
-    pub(crate) fn is_own_identifier_compaction(&self, id: &Uri) -> bool {
-        let id = id.as_str();
-        let context = self.context();
-        id.split_once(':').is_some_and(|(scheme, _)| !context.contains_term(scheme))
-            && !context
-                .prefix_terms()
-                .iter()
-                .any(|(_, mapping)| id.strip_prefix(mapping.as_str()).is_some_and(|suffix| !suffix.is_empty()))
     }
 
     /// A value object compacted under `key` (JSON-LD 1.1 API section 6.3):

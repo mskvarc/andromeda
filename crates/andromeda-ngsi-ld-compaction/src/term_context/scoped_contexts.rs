@@ -102,7 +102,7 @@ impl TermContext {
     pub(crate) async fn prepare_wanted(&self, compactor: &ContextCompactor<'_>) -> Result<(), JsonLdError> {
         for (scope, term) in self.scopes.take_wanted() {
             if let Some(context) = compactor.scoped_context(&self.context, &term, scope).await? {
-                self.scopes.insert(scope, term, Arc::new(TermContext::new(context)));
+                self.scopes.insert(scope, term, Arc::new(TermContext::new(context, self.identifiers)));
             }
         }
         for scoped in self.scopes.prepared() {

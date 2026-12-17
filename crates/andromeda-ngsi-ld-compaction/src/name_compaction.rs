@@ -19,7 +19,7 @@
 //! compacted for them.
 
 use crate::{compacted::Compacted, node_target::NodeIdentifier, term_context::TermContext};
-use andromeda_jsonld::engine::{compaction_context::CompactionContext, context_url::is_full_iri};
+use andromeda_jsonld::engine::{compaction_context::CompactionContext, context_url::is_full_iri, options::IdentifierCompaction};
 use andromeda_ngsi_ld_vocabulary::{compact_to_expanded, expanded::properties};
 use dashmap::DashMap;
 use jsonld::{
@@ -50,7 +50,9 @@ impl NameCompaction {
     #[must_use]
     pub fn new(context: Arc<CompactionContext>) -> NameCompaction {
         NameCompaction {
-            terms: TermContext::new(context),
+            // A name is compacted in vocabulary position, which the identifier
+            // choice never reaches.
+            terms: TermContext::new(context, IdentifierCompaction::Whole),
             carrier: Term::Id(Id::iri(IriBuf::from(properties::ATTRIBUTE_LIST))),
             names: DashMap::new(),
         }
