@@ -14,6 +14,8 @@ The same attribute names and entity types repeat across millions of rows, and st
 
 A dictionary only grows. A name gets its key the first time it's written and keeps it for the life of the tenant, and the database refuses to update or delete an entry. A write is never refused for bringing a new name. Each broker process caches the dictionaries within a memory budget, and a name missing from the cache costs one indexed read.
 
+The caches are checked against the tenant's schema stamp, which every fresh migration writes anew. A tenant schema dropped and recreated under the same name numbers its names from the start again, so a key cached from before would name a row that no longer exists, or another name. The first resolution after five seconds without a check reads the stamp again, and when it has changed the caches of both dictionaries are emptied before either answers again. The two dictionaries of a tenant share the check, so a write that resolves attribute names and entity types after an idle spell reads the stamp once.
+
 ## Entities as typed rows
 
 There is no stored entity document. An entity is spread over a few tables that share one entity key.

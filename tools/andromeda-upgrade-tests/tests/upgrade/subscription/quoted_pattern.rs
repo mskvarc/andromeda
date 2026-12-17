@@ -12,7 +12,7 @@ use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_postgresql_context_store::subscription::repo::SubscriptionRepository;
-use andromeda_postgresql_name_dictionary::name_cache::NameCache;
+use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
 use andromeda_subscription::store::SubscriptionStore;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
@@ -78,7 +78,8 @@ async fn a_q_holding_quoted_patterns_reads_back_with_each_pattern_bare_unless_th
 
     database.migrate_to_current().await?;
 
-    let attribute_names = Arc::new(NameCache::<AttributeName>::new(database.pool(), &NameCacheConfig::default()));
+    let epoch = Arc::new(SchemaEpoch::new());
+    let attribute_names = Arc::new(NameCache::<AttributeName>::new(database.pool(), &NameCacheConfig::default(), &epoch));
     let store = SubscriptionRepository::new(database.pool(), attribute_names);
     for (index, (stored, read)) in STORED_AND_READ.iter().enumerate() {
         let id = subscription_id(index).parse::<Identifier>()?;

@@ -26,7 +26,7 @@ use andromeda_notification::{
     held_events::HeldEvents,
 };
 use andromeda_postgresql_context_store::notification_delivery::queue::NotificationDeliveryQueue;
-use andromeda_postgresql_name_dictionary::name_cache::NameCache;
+use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
 use andromeda_postgresql_seaquery::{
     cast::cast,
     clock::span_after_transaction_start,
@@ -117,10 +117,11 @@ async fn hold(pool: &PgPool, subscription: i64) -> Result<(), UpgradeTestError> 
 
 /// The tenant's delivery queue, reading names through dictionaries of its own.
 fn queue(pool: &PgPool) -> NotificationDeliveryQueue {
+    let epoch = Arc::new(SchemaEpoch::new());
     NotificationDeliveryQueue::new(
         pool,
-        Arc::new(NameCache::<AttributeName>::new(pool, &NameCacheConfig::default())),
-        Arc::new(NameCache::<EntityTypeName>::new(pool, &NameCacheConfig::default())),
+        Arc::new(NameCache::<AttributeName>::new(pool, &NameCacheConfig::default(), &epoch)),
+        Arc::new(NameCache::<EntityTypeName>::new(pool, &NameCacheConfig::default(), &epoch)),
     )
 }
 

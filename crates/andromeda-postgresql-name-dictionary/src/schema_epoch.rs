@@ -1,10 +1,14 @@
-//! The tenant schema stamp a name cache is warmed against.
+//! The tenant schema stamp the name caches of a tenant are warmed against.
 //!
 //! A tenant schema dropped and recreated under the same name comes back with
 //! fresh `IDENTITY` sequences, so every name->key mapping a cache published
 //! against the previous generation points at a dictionary row that no longer
 //! exists. `schema_metadata.applied_at` is re-stamped by every fresh migration,
 //! so it is the generation marker a cache compares against to notice that.
+//!
+//! Every dictionary of a tenant reads the same row, so one [`SchemaEpoch`]
+//! serves them all: a write that resolves attribute and type names after an
+//! idle spell waits for one read of the stamp, not one per dictionary.
 
 use crate::name_lookup::NameLookupError;
 use andromeda_postgresql_schema::tenancy::SchemaMetadata;
@@ -13,7 +17,11 @@ use chrono::{DateTime, Utc};
 use sea_query::{Expr, ExprTrait, Query, SelectStatement};
 use sqlx::{Executor, Postgres, postgres::PgPool};
 use std::{
-    sync::LazyLock,
+    future::Future,
+    sync::{
+        LazyLock,
+        atomic::{AtomicI64, AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -64,22 +72,151 @@ pub(crate) async fn read_schema_epoch<'e, E: Executor<'e, Database = Postgres>>(
     Ok(stamped.map(|applied_at| applied_at.timestamp_micros()))
 }
 
-/// Read the tenant schema stamp once over the tenant pool, for a caller warming
-/// several dictionaries against the same database so they share one read rather
-/// than each issuing its own. Feed the result to
-/// [`NameCache::adopt_epoch`](crate::name_cache::NameCache::adopt_epoch).
+/// [`EPOCH_CHECK_INTERVAL`] in the milliseconds [`now_millis`] counts.
+const EPOCH_CHECK_MILLIS: u64 = EPOCH_CHECK_INTERVAL.as_secs() * 1_000;
+
+/// The schema generation every name dictionary of one tenant checks its
+/// cached keys against.
 ///
-/// # Errors
-///
-/// Returns [`NameLookupError::Statement`] when the stamp read fails.
-pub async fn read_established_epoch(pool: &PgPool) -> Result<Option<i64>, NameLookupError> {
-    Ok(read_schema_epoch(pool).await?)
+/// It re-reads the tenant schema stamp at most once per
+/// [`EPOCH_CHECK_INTERVAL`], whichever dictionary resolves when the check
+/// falls due, and counts the stamps that replaced a known one. A dictionary
+/// holding keys from before the latest replacement clears them, at its next
+/// resolution, with no read of its own.
+#[derive(Debug)]
+pub struct SchemaEpoch {
+    /// The stamp last read, as microseconds since the Unix epoch, or
+    /// [`UNKNOWN_EPOCH`] while none has been read.
+    stamp: AtomicI64,
+    /// The [`now_millis`] reading from which the next check is due.
+    next_check_at: AtomicU64,
+    /// How many stamps read differed from the known stamp before them: the
+    /// generations that replaced the one the tenant was warmed against.
+    replacements: AtomicU64,
+}
+
+impl SchemaEpoch {
+    /// An epoch with no stamp yet, its first check due one interval from now,
+    /// so the dictionaries built with it serve cached hits without a read
+    /// until then.
+    #[must_use]
+    pub fn new() -> SchemaEpoch {
+        SchemaEpoch {
+            stamp: AtomicI64::new(UNKNOWN_EPOCH),
+            next_check_at: AtomicU64::new(now_millis().saturating_add(EPOCH_CHECK_MILLIS)),
+            replacements: AtomicU64::new(0),
+        }
+    }
+
+    /// Read the tenant schema stamp over `pool` and adopt it as the baseline,
+    /// before the dictionaries hold any key.
+    ///
+    /// A later drop and recreate is then a change from a known stamp: an
+    /// epoch that only learned its stamp at its first check could adopt the
+    /// recreated schema's stamp while its dictionaries still hold keys of the
+    /// previous generation. A schema migrated but not yet stamped leaves the
+    /// stamp unknown and only defers the next check.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NameLookupError::Statement`] when the stamp read fails.
+    pub async fn establish(&self, pool: &PgPool) -> Result<(), NameLookupError> {
+        self.adopt(read_schema_epoch(pool).await?);
+        Ok(())
+    }
+
+    /// Adopt `stamp` as the baseline and defer the next check by an interval.
+    fn adopt(&self, stamp: Option<i64>) {
+        if let Some(stamp) = stamp {
+            self.stamp.store(stamp, Ordering::Relaxed);
+        }
+        self.next_check_at.store(now_millis().saturating_add(EPOCH_CHECK_MILLIS), Ordering::Relaxed);
+    }
+
+    /// How many generations have replaced the one the tenant was warmed
+    /// against, re-reading the stamp through `stamp` first when the check is
+    /// due.
+    ///
+    /// `stamp` is awaited only by the one resolution that claims a due check;
+    /// every other resolution, of any dictionary of the tenant, answers from
+    /// what the last check found. A minting resolution passes a read on its own
+    /// connection, so it never reaches into the pool for a second connection
+    /// while its transaction holds one; a read passes one on an idle
+    /// connection of the pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns the driver's error when the claimed read fails. The check stays
+    /// deferred by an interval all the same.
+    pub(crate) async fn replacements(&self, stamp: impl Future<Output = Result<Option<i64>, sqlx::Error>>) -> Result<u64, sqlx::Error> {
+        let now = now_millis();
+        let due = self.next_check_at.load(Ordering::Relaxed);
+        // Claimed before the read is sent, so the resolutions that arrive while
+        // it runs answer from the last check instead of reading again.
+        let claimed = now >= due
+            && self
+                .next_check_at
+                .compare_exchange(due, now.saturating_add(EPOCH_CHECK_MILLIS), Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok();
+        // A schema migrated but not yet stamped says nothing about staleness,
+        // so the known stamp stays as it is until one appears.
+        if claimed && let Some(observed) = stamp.await? {
+            let previous = self.stamp.swap(observed, Ordering::Relaxed);
+            if previous != UNKNOWN_EPOCH && previous != observed {
+                self.replacements.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Ok(self.replacements.load(Ordering::Relaxed))
+    }
+
+    /// How many generations replaced the baseline by the last check, without
+    /// a check.
+    pub(crate) fn replaced(&self) -> u64 {
+        self.replacements.load(Ordering::Relaxed)
+    }
+}
+
+// Hand-written because the first check falls due one interval after the clock
+// reads now, which a derive cannot.
+impl Default for SchemaEpoch {
+    fn default() -> SchemaEpoch {
+        SchemaEpoch::new()
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::schema_epoch::{UNKNOWN_EPOCH, now_millis, schema_epoch_query};
+pub(crate) mod tests {
+    use crate::schema_epoch::{EPOCH_CHECK_INTERVAL, EPOCH_CHECK_MILLIS, SchemaEpoch, UNKNOWN_EPOCH, now_millis, schema_epoch_query};
     use sea_query::PostgresQueryBuilder;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::task::yield_now;
+
+    impl SchemaEpoch {
+        /// Make the next check due now.
+        fn fall_due(&self) {
+            self.next_check_at.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// A tenant schema generation warmed against `baseline`, its next check
+    /// due now.
+    pub(crate) fn due_epoch(baseline: Option<i64>) -> Arc<SchemaEpoch> {
+        let epoch = SchemaEpoch::new();
+        epoch.adopt(baseline);
+        epoch.fall_due();
+        Arc::new(epoch)
+    }
+
+    /// A stamp read that answers `stamp` and counts itself in `reads` when it
+    /// is awaited, yielding once first as a read on a connection does.
+    pub(crate) async fn counted_stamp(reads: &AtomicUsize, stamp: Option<i64>) -> Result<Option<i64>, sqlx::Error> {
+        yield_now().await;
+        reads.fetch_add(1, Ordering::Relaxed);
+        Ok(stamp)
+    }
 
     #[test]
     fn the_schema_stamp_is_read_from_the_singleton_metadata_row() {
@@ -91,5 +228,88 @@ mod tests {
     fn the_monotonic_clock_never_reads_as_the_unknown_epoch_sentinel() {
         let now = now_millis();
         assert!(i64::try_from(now).is_ok_and(|millis| millis != UNKNOWN_EPOCH));
+    }
+
+    #[test]
+    fn the_check_interval_counts_whole_milliseconds() {
+        assert_eq!(u128::from(EPOCH_CHECK_MILLIS), EPOCH_CHECK_INTERVAL.as_millis());
+    }
+
+    #[tokio::test]
+    async fn a_new_epoch_reads_no_stamp_within_its_first_interval() -> Result<(), sqlx::Error> {
+        let (epoch, reads) = (SchemaEpoch::new(), AtomicUsize::new(0));
+        assert_eq!(epoch.replacements(counted_stamp(&reads, Some(1))).await?, 0);
+        assert_eq!(reads.load(Ordering::Relaxed), 0);
+        Ok(())
+    }
+
+    /// The point of one epoch per tenant: the resolutions that follow a due
+    /// check, of whichever dictionary, answer from it.
+    #[tokio::test]
+    async fn a_due_check_reads_the_stamp_once_for_every_resolution_that_follows() -> Result<(), sqlx::Error> {
+        let (epoch, reads) = (SchemaEpoch::new(), AtomicUsize::new(0));
+        epoch.adopt(Some(1));
+        epoch.fall_due();
+        for _ in 0..3 {
+            assert_eq!(epoch.replacements(counted_stamp(&reads, Some(1))).await?, 0);
+        }
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        Ok(())
+    }
+
+    /// Both resolutions find the check due; only the one that claims it reads.
+    #[tokio::test]
+    async fn concurrent_resolutions_at_a_due_check_read_the_stamp_once() -> Result<(), sqlx::Error> {
+        let (epoch, reads) = (SchemaEpoch::new(), AtomicUsize::new(0));
+        epoch.adopt(Some(1));
+        epoch.fall_due();
+        let (first, second) = tokio::join!(
+            epoch.replacements(counted_stamp(&reads, Some(1))),
+            epoch.replacements(counted_stamp(&reads, Some(1)))
+        );
+        assert_eq!((first?, second?), (0, 0));
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_changed_stamp_counts_one_replacement() -> Result<(), sqlx::Error> {
+        let (epoch, reads) = (SchemaEpoch::new(), AtomicUsize::new(0));
+        epoch.adopt(Some(1));
+        epoch.fall_due();
+        assert_eq!(epoch.replacements(counted_stamp(&reads, Some(2))).await?, 1);
+        epoch.fall_due();
+        assert_eq!(
+            epoch.replacements(counted_stamp(&reads, Some(2))).await?,
+            1,
+            "the same stamp again replaces nothing"
+        );
+        assert_eq!(epoch.replaced(), 1);
+        Ok(())
+    }
+
+    /// A schema stamped after the tenant was warmed had no generation before
+    /// it to replace.
+    #[tokio::test]
+    async fn the_first_stamp_after_an_unstamped_baseline_replaces_nothing() -> Result<(), sqlx::Error> {
+        let (epoch, reads) = (SchemaEpoch::new(), AtomicUsize::new(0));
+        epoch.adopt(None);
+        epoch.fall_due();
+        assert_eq!(epoch.replacements(counted_stamp(&reads, None)).await?, 0);
+        epoch.fall_due();
+        assert_eq!(epoch.replacements(counted_stamp(&reads, Some(1))).await?, 0);
+        epoch.fall_due();
+        assert_eq!(epoch.replacements(counted_stamp(&reads, Some(2))).await?, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_failed_stamp_read_is_reported_and_defers_the_next_check() {
+        let (epoch, reads) = (SchemaEpoch::new(), AtomicUsize::new(0));
+        epoch.fall_due();
+        let failed = epoch.replacements(async { Err::<Option<i64>, _>(sqlx::Error::PoolTimedOut) }).await;
+        assert!(matches!(failed, Err(sqlx::Error::PoolTimedOut)), "{failed:?}");
+        assert!(epoch.replacements(counted_stamp(&reads, Some(1))).await.is_ok_and(|replaced| replaced == 0));
+        assert_eq!(reads.load(Ordering::Relaxed), 0);
     }
 }

@@ -19,7 +19,7 @@ use andromeda_postgresql_attribute_instance::{
     sub_attribute_keys::stored_tree_keys,
 };
 use andromeda_postgresql_context_store::current_attribute::sub_attribute_rekey::{TreeNames, rekey_listed_sub_attributes};
-use andromeda_postgresql_name_dictionary::{name_cache::NameCache, name_lookup::NameLookup};
+use andromeda_postgresql_name_dictionary::{name_cache::NameCache, name_lookup::NameLookup, schema_epoch::SchemaEpoch};
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_postgresql_stored_values::{
     attribute_name_key::AttributeNameKey,
@@ -35,6 +35,7 @@ use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Order, Query};
 use sonic_rs::{Value, json};
 use sqlx::PgPool;
+use std::sync::Arc;
 
 /// The Snapshot whose branch holds a listed row of its own.
 const SNAPSHOT: &str = "urn:ngsi-ld:Snapshot:rekeyed";
@@ -85,8 +86,13 @@ async fn listed(pool: &PgPool) -> Result<Vec<(i64, i32, String)>, UpgradeTestErr
 async fn tree_names(pool: &PgPool, attributes: &[i32], types: &[i32]) -> Result<KeyNames, UpgradeTestError> {
     let attributes: Vec<AttributeNameKey> = attributes.iter().copied().map(AttributeNameKey::from).collect();
     let types: Vec<EntityTypeNameKey> = types.iter().copied().map(EntityTypeNameKey::from).collect();
-    let attribute_names = NameCache::<AttributeName>::new(pool, &NameCacheConfig::default()).names_of(&attributes).await?;
-    let type_names = NameCache::<EntityTypeName>::new(pool, &NameCacheConfig::default()).names_of(&types).await?;
+    let epoch = Arc::new(SchemaEpoch::new());
+    let attribute_names = NameCache::<AttributeName>::new(pool, &NameCacheConfig::default(), &epoch)
+        .names_of(&attributes)
+        .await?;
+    let type_names = NameCache::<EntityTypeName>::new(pool, &NameCacheConfig::default(), &epoch)
+        .names_of(&types)
+        .await?;
     Ok(KeyNames::from_pairs(
         attribute_names,
         type_names.into_iter().map(|(key, name)| (key, NgsiLdReference::from(&name))),
@@ -182,8 +188,9 @@ async fn a_row_holding_a_json_literal_is_listed_and_keyed_again_in_the_live_bran
     let (stale, computed) = stored_and_computed(database.pool(), declared, keys.temperature, &names).await?;
     assert_ne!(stale, computed, "the sealed release keyed the literal \"4\" as the number 4");
 
-    let attribute_names = NameCache::<AttributeName>::new(database.pool(), &NameCacheConfig::default());
-    let entity_type_names = NameCache::<EntityTypeName>::new(database.pool(), &NameCacheConfig::default());
+    let epoch = Arc::new(SchemaEpoch::new());
+    let attribute_names = NameCache::<AttributeName>::new(database.pool(), &NameCacheConfig::default(), &epoch);
+    let entity_type_names = NameCache::<EntityTypeName>::new(database.pool(), &NameCacheConfig::default(), &epoch);
     let dictionaries = TreeNames {
         attribute_names: &attribute_names,
         entity_type_names: &entity_type_names,
