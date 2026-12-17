@@ -14,6 +14,10 @@ use derive_more::Display;
 use std::str::FromStr;
 
 /// A broker-stamped instant, held at microsecond resolution.
+///
+/// Its instant is the broker's clock, an instant derived from it, a stamp the
+/// store wrote from it, or an [`NgsiLdDateTime`], so its year has four digits
+/// and its spelling is a clause 4.6.3 `DateTime`.
 #[derive(Clone, Copy, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[display("{}", InstantSpelling::of(*_0))]
 pub struct SystemInstant(DateTime<Utc>);
@@ -43,7 +47,7 @@ impl FromStr for SystemInstant {
 
 #[cfg(test)]
 mod tests {
-    use crate::time::system_instant::SystemInstant;
+    use crate::time::{date_time::NgsiLdDateTimeError, lexical::LexicalError, system_instant::SystemInstant};
     use chrono::{TimeDelta, TimeZone, Utc};
 
     #[test]
@@ -57,10 +61,9 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_system_time_reads_back_to_its_own_text() {
+    fn a_canonical_instant_text_is_read_and_spelled_unchanged() {
         for text in ["2026-10-01T17:39:35.497983Z", "2026-10-01T17:39:35.500Z", "2026-10-01T17:39:35Z"] {
-            let instant: SystemInstant = text.parse().expect("a stored system time");
-            pretty_assertions::assert_eq!(instant.to_string(), text);
+            pretty_assertions::assert_eq!(text.parse::<SystemInstant>().map(|instant| instant.to_string()), Ok(text.to_owned()));
         }
     }
 
@@ -72,7 +75,10 @@ mod tests {
     }
 
     #[test]
-    fn a_text_that_is_not_a_date_time_is_refused() {
-        assert!("2026-10-01T17:39:35+00:00".parse::<SystemInstant>().is_err());
+    fn an_offset_spelling_is_refused_when_a_system_time_is_read() {
+        pretty_assertions::assert_eq!(
+            "2026-10-01T17:39:35+00:00".parse::<SystemInstant>(),
+            Err(NgsiLdDateTimeError::Lexical(LexicalError::ZoneDesignator))
+        );
     }
 }

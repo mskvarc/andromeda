@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn the_reading_of_a_member_is_spliced_for_every_operand_kind() {
         let instant = "2024-01-01T00:00:00Z".parse::<NgsiLdDateTime>().expect("valid date-time").get();
-        let date = "2024-01-01".parse::<NgsiLdDate>().expect("valid full-date").get();
+        let date = "2024-01-01".parse::<NgsiLdDate>().expect("valid full-date");
         let time = "12:00:00Z".parse::<NgsiLdTime>().expect("valid time").get();
         for operand in [
             Operand::Number(JsonNumber::from(4)),

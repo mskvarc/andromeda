@@ -164,6 +164,7 @@ mod n_qry_qlg_9674;
 mod n_qry_qlg_9675;
 mod n_qry_qlg_9676;
 mod n_qry_qlg_9677;
+mod n_qry_qlg_9678;
 mod o_qry_qlg_0008;
 mod o_qry_qlg_0009;
 mod o_qry_qlg_0011;

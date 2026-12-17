@@ -27,10 +27,7 @@ use crate::{
     namespace_expander::EXAMPLE_NAMESPACE,
 };
 use andromeda_architecture_checks::assert_named_snapshot;
-use andromeda_ngsi_ld_lexicon::time::{
-    date::NgsiLdDate,
-    rendering::{instant_text, time_of_day_text},
-};
+use andromeda_ngsi_ld_lexicon::time::rendering::{instant_text, time_of_day_text};
 use pretty_assertions::assert_eq;
 use std::fmt::Write;
 use strum::IntoEnumIterator;
@@ -417,7 +414,7 @@ fn spelled_operand(operand: &Operand) -> String {
         Operand::Uri(uri) => format!("{:?} or the object {:?}", uri.written(), uri.against(TargetKind::RelationshipObject)),
         Operand::Boolean(value) => value.to_string(),
         Operand::DateTime(instant) => instant_text(*instant),
-        Operand::Date(date) => NgsiLdDate::from(*date).to_string(),
+        Operand::Date(date) => date.to_string(),
         Operand::Time(time) => time_of_day_text(*time),
     }
 }

@@ -94,7 +94,7 @@ mod tests {
     /// order of its own.
     #[test]
     fn a_non_string_operand_is_not_collated() {
-        let date = "2024-01-15".parse::<NgsiLdDate>().expect("a date").get();
+        let date = "2024-01-15".parse::<NgsiLdDate>().expect("a date");
         let time = "12:00:00Z".parse::<NgsiLdTime>().expect("a time").get();
         for operand in [Operand::Date(date), Operand::Time(time), Operand::Number(1.into()), Operand::Boolean(true)] {
             assert!(

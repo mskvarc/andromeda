@@ -5,7 +5,7 @@ use crate::{
     declared_operand::{boolean_reading, number_reading, string_reading},
     temporal_operand::{declared_date, declared_date_time, declared_time},
 };
-use andromeda_ngsi_ld_lexicon::time::{date::NgsiLdDate, time_of_day::NgsiLdTime};
+use andromeda_ngsi_ld_lexicon::time::time_of_day::NgsiLdTime;
 use andromeda_ngsi_ld_query::filter::reading::{operand::Operand, target_kind::TargetKind};
 use andromeda_postgresql_seaquery::{cast::cast, json_type::jsonb_whole_text, pg_type::PostgresType};
 use sea_query::{Expr as SeaExpr, SimpleExpr};
@@ -80,7 +80,7 @@ pub fn lift_comparison(operand: &Operand, stored: SimpleExpr, datatype: SimpleEx
         },
         Operand::Date(date) => LiftedComparison {
             stored: declared_date(jsonb_whole_text(stored), datatype),
-            operand: SeaExpr::val(NgsiLdDate::from(*date).to_string()),
+            operand: SeaExpr::val(date.to_string()),
         },
         Operand::Time(time) => LiftedComparison {
             stored: declared_time(jsonb_whole_text(stored), datatype),
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn a_date_is_compared_as_text_because_its_one_spelling_already_sorts_chronologically() {
-        let date = "2024-01-01".parse::<NgsiLdDate>().expect("valid full-date").get();
+        let date = "2024-01-01".parse::<NgsiLdDate>().expect("valid full-date");
         let lifted = lift_comparison(&Operand::Date(date), stored(), datatype());
         assert_statement_snapshot!(
             "jsonb-a-date-is-compared-as-text-because-its-one-spelling-already-sorts-chronologically-1",

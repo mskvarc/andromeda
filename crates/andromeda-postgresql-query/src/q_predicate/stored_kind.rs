@@ -105,7 +105,7 @@ mod tests {
             compared_kinds(&Operand::DateTime(instant), Comparison::Order).collect::<Vec<_>>(),
             [ValueKind::DateTime]
         );
-        let date = "2024-01-01".parse::<NgsiLdDate>().expect("a date").get();
+        let date = "2024-01-01".parse::<NgsiLdDate>().expect("a date");
         assert_eq!(
             compared_kinds(&Operand::Date(date), Comparison::Equality).collect::<Vec<_>>(),
             [ValueKind::Date]

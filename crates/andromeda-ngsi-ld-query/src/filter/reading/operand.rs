@@ -4,14 +4,10 @@ use crate::filter::{
     reading::{target_kind::TargetKind, uri_operand::UriOperand},
     scalar::Scalar,
 };
-use andromeda_ngsi_ld_lexicon::time::{
-    calendar_serde::{date, time_of_day},
-    instant_serde::required,
-    value::TimeValueForm,
-};
+use andromeda_ngsi_ld_lexicon::time::{calendar_serde::time_of_day, date::NgsiLdDate, instant_serde::required, value::TimeValueForm};
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_value_order::string_order::StringRelation;
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, NaiveTime, Utc};
 
 /// A lowered operand, in the value types the grammar's scalar carries.
 ///
@@ -34,7 +30,7 @@ pub enum Operand {
     /// A clause 4.6.3 `DateTime`, normalised to UTC.
     DateTime(#[serde(serialize_with = "required::serialize")] DateTime<Utc>),
     /// A clause 4.6.3 `Date`.
-    Date(#[serde(serialize_with = "date::serialize")] NaiveDate),
+    Date(NgsiLdDate),
     /// A clause 4.6.3 `Time`, normalised to UTC.
     Time(#[serde(serialize_with = "time_of_day::serialize")] NaiveTime),
 }
@@ -160,7 +156,7 @@ mod tests {
             Some(TimeValueForm::DateTime)
         );
         assert_eq!(
-            Operand::Date("2024-01-01".parse::<NgsiLdDate>().expect("a date").get()).time_form(),
+            Operand::Date("2024-01-01".parse::<NgsiLdDate>().expect("a date")).time_form(),
             Some(TimeValueForm::Date)
         );
         assert_eq!(
