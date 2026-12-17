@@ -16,7 +16,7 @@ use crate::{
     dictionary_rows::{CachePublication, decode},
     dictionary_statements::preload_query,
     name_lookup::NameLookupError,
-    schema_epoch::{EPOCH_CHECK_INTERVAL, UNKNOWN_EPOCH, now_millis},
+    schema_epoch::SchemaEpoch,
 };
 use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
 use andromeda_postgresql_seaquery::statement::Statement;
@@ -29,9 +29,8 @@ use std::{
     future::Future,
     sync::{
         Arc,
-        atomic::{AtomicI64, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
 };
 
 /// The dictionary reads behind each lookup the cache cannot answer from memory.
@@ -70,18 +69,17 @@ pub struct NameCache<N: DictionaryRelation> {
     names: Cache<N::Key, N>,
     /// How many rows a preload reads at most, derived from the byte budget.
     preload_rows: u64,
-    /// The tenant schema stamp (`schema_metadata.applied_at`, microseconds) this
-    /// cache was warmed against, or [`UNKNOWN_EPOCH`] before it has been
-    /// established. A fresh migration re-stamps it, so it advances whenever the
-    /// schema was dropped and recreated, whether by dropping the database or
-    /// the schema, which is exactly when every cached key goes stale. See
-    /// [`NameCache::revalidate_epoch`]. One stamp for the memory, whichever
-    /// pool probed it.
-    schema_epoch: Arc<AtomicI64>,
-    /// The [`now_millis`] reading at the last schema-stamp probe through any
-    /// pool, throttling the staleness check to at most once per
-    /// [`EPOCH_CHECK_INTERVAL`].
-    epoch_checked_at: Arc<AtomicU64>,
+    /// The tenant's schema generation, shared by every dictionary of the
+    /// tenant, so one read of the stamp serves them all. A fresh migration
+    /// re-stamps the schema, so the stamp advances whenever the schema was
+    /// dropped and recreated, whether by dropping the database or the schema,
+    /// which is exactly when every cached key goes stale. See
+    /// [`NameCache::revalidate_epoch`].
+    epoch: Arc<SchemaEpoch>,
+    /// The count of replaced generations, as [`SchemaEpoch`] reports it, that
+    /// the memory was last cleared for: it holds no key of a generation before
+    /// that one. One count for the memory, whichever pool resolved.
+    cleared_for: Arc<AtomicU64>,
     /// This cache's share of the dictionary's entries gauge, taken back out
     /// when the last handle on the memory is dropped with its tenant.
     entries: Arc<DictionaryEntries>,
@@ -89,19 +87,17 @@ pub struct NameCache<N: DictionaryRelation> {
 
 impl<N: DictionaryRelation> NameCache<N> {
     /// Create a cache backed by the given tenant pool, holding as much of the
-    /// dictionary as `config` budgets for.
+    /// dictionary as `config` budgets for, and checked against the tenant's
+    /// schema generation `epoch`.
     #[must_use]
-    pub fn new(pool: &PgPool, config: &NameCacheConfig) -> NameCache<N> {
+    pub fn new(pool: &PgPool, config: &NameCacheConfig, epoch: &Arc<SchemaEpoch>) -> NameCache<N> {
         NameCache {
             pool: pool.clone(),
             keys: bounded_keys(config),
             names: bounded_names(config),
             preload_rows: preload_row_limit(config),
-            schema_epoch: Arc::new(AtomicI64::new(UNKNOWN_EPOCH)),
-            // Seeded to now, not zero: a cache is inside its check interval the
-            // moment it is built, so its first resolutions serve cached hits
-            // without a catalogue probe until the interval first elapses.
-            epoch_checked_at: Arc::new(AtomicU64::new(now_millis())),
+            epoch: Arc::clone(epoch),
+            cleared_for: Arc::new(AtomicU64::new(epoch.replaced())),
             entries: Arc::new(DictionaryEntries::new(N::KIND.into())),
         }
     }
@@ -110,9 +106,9 @@ impl<N: DictionaryRelation> NameCache<N> {
     /// probes through `pool` instead.
     ///
     /// Both answer from one memory: a name either publishes is a hit for the
-    /// other, a stamp either sees changed clears it for both, and the
-    /// throttle counts the probes of both. `pool` reaches the same tenant
-    /// database, through its own connections.
+    /// other, and a generation either finds replaced clears it for both. Both
+    /// are checked against the same tenant schema generation. `pool` reaches
+    /// the same tenant database, through its own connections.
     #[must_use]
     pub fn through(&self, pool: &PgPool) -> NameCache<N> {
         NameCache {
@@ -120,8 +116,8 @@ impl<N: DictionaryRelation> NameCache<N> {
             keys: self.keys.clone(),
             names: self.names.clone(),
             preload_rows: self.preload_rows,
-            schema_epoch: Arc::clone(&self.schema_epoch),
-            epoch_checked_at: Arc::clone(&self.epoch_checked_at),
+            epoch: Arc::clone(&self.epoch),
+            cleared_for: Arc::clone(&self.cleared_for),
             entries: Arc::clone(&self.entries),
         }
     }
@@ -206,26 +202,9 @@ impl<N: DictionaryRelation> NameCache<N> {
         }
     }
 
-    /// Adopt a schema stamp read once at warm-up as this cache's baseline.
-    ///
-    /// Called after construction so that a later drop-and-recreate is a change
-    /// from a known baseline rather than the first value ever observed: a cache
-    /// that only learned its stamp lazily could adopt the recreated schema's
-    /// stamp as its baseline while still holding the previous generation's keys.
-    /// The stamp is read once by
-    /// [`read_established_epoch`](crate::schema_epoch::read_established_epoch) and handed to every
-    /// dictionary the tenant opens, so the caches share one catalogue read. A
-    /// `None` (a schema migrated but not yet stamped) leaves the sentinel in
-    /// place and only records that the baseline probe ran.
-    pub fn adopt_epoch(&self, epoch: Option<i64>) {
-        if let Some(epoch) = epoch {
-            self.schema_epoch.store(epoch, Ordering::Relaxed);
-        }
-        self.epoch_checked_at.store(now_millis(), Ordering::Relaxed);
-    }
-
-    /// Re-read the tenant schema stamp when the throttle interval has elapsed,
-    /// discarding every cached key if it changed.
+    /// Clear the memory when the tenant schema was replaced since it was last
+    /// cleared, re-reading the schema stamp through `stamp` first when the
+    /// tenant's check is due.
     ///
     /// A tenant database dropped and recreated under the same name comes back
     /// with fresh `IDENTITY` sequences, so every name->key mapping this cache
@@ -234,31 +213,17 @@ impl<N: DictionaryRelation> NameCache<N> {
     /// `fk_temporal_attribute_streams_attribute_name`. The broker performs
     /// no such drop itself and nothing evicts a runtime whose registry row still
     /// stands, so only operator surgery opens this window; the check closes it
-    /// by clearing the cache the moment the schema stamp it was warmed against
+    /// by clearing the cache once the schema stamp the tenant was warmed against
     /// changes.
     ///
-    /// The check is throttled so a steady-state resolution that touches nothing
-    /// but cached hits still pays at most one catalogue read per
-    /// [`EPOCH_CHECK_INTERVAL`], and `stamp` is awaited only when the check is
-    /// due. A minting resolution reads the stamp on its own connection, so it
-    /// never reaches into the pool for a second connection while its
-    /// transaction holds one; a read takes an idle connection of the pool.
+    /// The tenant's [`SchemaEpoch`] reads the stamp at most once per check
+    /// interval for all of its dictionaries, so a resolution that touches
+    /// nothing but cached hits pays at most that one catalogue read, and a
+    /// dictionary learns of a replacement another dictionary's read found with
+    /// no read of its own.
     async fn revalidate_epoch(&self, stamp: impl Future<Output = Result<Option<i64>, sqlx::Error>>) -> Result<(), NameLookupError> {
-        let now = now_millis();
-        let last = self.epoch_checked_at.load(Ordering::Relaxed);
-        if Duration::from_millis(now.saturating_sub(last)) < EPOCH_CHECK_INTERVAL {
-            return Ok(());
-        }
-        // Stamp the check before issuing the probe so concurrent resolutions
-        // inside the same interval do not each pay for it.
-        self.epoch_checked_at.store(now, Ordering::Relaxed);
-        // A schema migrated but not yet stamped answers nothing about staleness;
-        // leave the cache and the baseline as they are until a stamp appears.
-        let Some(observed) = stamp.await? else {
-            return Ok(());
-        };
-        let previous = self.schema_epoch.swap(observed, Ordering::Relaxed);
-        if previous != UNKNOWN_EPOCH && previous != observed {
+        let replaced = self.epoch.replacements(stamp).await?;
+        if self.cleared_for.fetch_max(replaced, Ordering::Relaxed) < replaced {
             self.keys.invalidate_all();
             self.names.invalidate_all();
         }
@@ -276,6 +241,10 @@ mod tests {
         name_batch::{distinct_text, names_not_yet_held},
         name_cache::NameCache,
         name_lookup::NameLookup,
+        schema_epoch::{
+            SchemaEpoch,
+            tests::{counted_stamp, due_epoch},
+        },
     };
     use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName};
@@ -286,7 +255,14 @@ mod tests {
     };
     use sea_query::PostgresQueryBuilder;
     use sqlx::postgres::{PgConnectOptions, PgPool};
-    use std::{error::Error, slice};
+    use std::{
+        error::Error,
+        slice,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
 
     /// A cache over a pool that can never connect.
     ///
@@ -296,10 +272,33 @@ mod tests {
     /// `connect_lazy_with` does not dial on construction, so building it is
     /// infallible.
     fn cache<N: DictionaryRelation>() -> NameCache<N> {
+        cache_of(&Arc::new(SchemaEpoch::new()))
+    }
+
+    /// A cache over a pool that can never connect, checked against `epoch`.
+    fn cache_of<N: DictionaryRelation>(epoch: &Arc<SchemaEpoch>) -> NameCache<N> {
         NameCache::new(
             &PgPool::connect_lazy_with(PgConnectOptions::new().host("invalid.invalid").port(1)),
             &NameCacheConfig::default(),
+            epoch,
         )
+    }
+
+    /// The two dictionaries of one tenant, each holding one published name,
+    /// checked against one schema generation warmed against stamp 1 whose
+    /// check is due.
+    fn filled_tenant() -> Result<(NameCache<AttributeName>, NameCache<EntityTypeName>), Box<dyn Error>> {
+        let epoch = due_epoch(Some(1));
+        let (attributes, types) = (cache_of::<AttributeName>(&epoch), cache_of::<EntityTypeName>(&epoch));
+        attributes.absorb(
+            &[("https://example.com/speed".parse::<AttributeName>()?, AttributeNameKey::from(7))],
+            CachePublication::Publish,
+        );
+        types.absorb(
+            &[("https://example.com/Vehicle".parse::<EntityTypeName>()?, EntityTypeNameKey::from(3))],
+            CachePublication::Publish,
+        );
+        Ok((attributes, types))
     }
 
     /// The behaviour every dictionary shares, stated once and instantiated per
@@ -592,6 +591,62 @@ mod tests {
         recorder.record_locally(|| cache.probe(&[cached]).1.len());
         let rendered = recorder.render();
         assert!(!rendered.contains(NAME_DICTIONARY_ENTRIES), "{rendered}");
+        Ok(())
+    }
+
+    /// A write that resolves attribute names and then type names after an idle
+    /// spell waits for one read of the stamp, and a schema the first read
+    /// finds replaced is cleared from both dictionaries.
+    #[tokio::test]
+    async fn a_replacement_one_dictionary_reads_clears_the_other_without_a_read_of_its_own() -> Result<(), Box<dyn Error>> {
+        let (attributes, types) = filled_tenant()?;
+        let reads = AtomicUsize::new(0);
+        attributes.revalidate_epoch(counted_stamp(&reads, Some(2))).await?;
+        types.revalidate_epoch(counted_stamp(&reads, Some(2))).await?;
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        assert!(!attributes.keys.contains_key(&"https://example.com/speed".parse::<AttributeName>()?));
+        assert!(!types.names.contains_key(&EntityTypeNameKey::from(3)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_stamp_read_by_one_dictionary_leaves_both_filled() -> Result<(), Box<dyn Error>> {
+        let (attributes, types) = filled_tenant()?;
+        let reads = AtomicUsize::new(0);
+        types.revalidate_epoch(counted_stamp(&reads, Some(1))).await?;
+        attributes.revalidate_epoch(counted_stamp(&reads, Some(1))).await?;
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            attributes.keys.get(&"https://example.com/speed".parse::<AttributeName>()?),
+            Some(AttributeNameKey::from(7))
+        );
+        assert_eq!(
+            types.keys.get(&"https://example.com/Vehicle".parse::<EntityTypeName>()?),
+            Some(EntityTypeNameKey::from(3))
+        );
+        Ok(())
+    }
+
+    /// A handle made through the background pool holds the same memory, so a
+    /// replacement either finds clears it once for both.
+    #[tokio::test]
+    async fn a_replacement_found_through_another_pool_clears_the_shared_memory() -> Result<(), Box<dyn Error>> {
+        let (attributes, _) = filled_tenant()?;
+        let other = attributes.through(&PgPool::connect_lazy_with(PgConnectOptions::new().host("invalid.invalid").port(2)));
+        let reads = AtomicUsize::new(0);
+        other.revalidate_epoch(counted_stamp(&reads, Some(2))).await?;
+        assert!(!attributes.keys.contains_key(&"https://example.com/speed".parse::<AttributeName>()?));
+        attributes.absorb(
+            &[("https://example.com/speed".parse::<AttributeName>()?, AttributeNameKey::from(9))],
+            CachePublication::Publish,
+        );
+        attributes.revalidate_epoch(counted_stamp(&reads, Some(2))).await?;
+        assert_eq!(
+            attributes.keys.get(&"https://example.com/speed".parse::<AttributeName>()?),
+            Some(AttributeNameKey::from(9)),
+            "a key of the new generation outlives the replacement it was published after"
+        );
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
         Ok(())
     }
 

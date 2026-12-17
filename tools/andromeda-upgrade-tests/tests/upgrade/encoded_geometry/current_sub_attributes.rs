@@ -21,13 +21,14 @@ use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName};
 use andromeda_postgresql_attribute_instance::{name_keys::KeyNames, sub_attribute_keys::stored_tree_keys};
 use andromeda_postgresql_context_store::current_attribute::sub_attribute_rekey::{TreeNames, rekey_listed_sub_attributes};
-use andromeda_postgresql_name_dictionary::name_cache::NameCache;
+use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
 use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType, statement::Statement};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::{Expr, ExprTrait, Order, Query};
 use sqlx::PgPool;
+use std::sync::Arc;
 
 /// The grains `sub_attribute_rekeys` lists, by Entity.
 async fn listed(pool: &PgPool) -> Result<Vec<(i64, i32, String)>, UpgradeTestError> {
@@ -72,8 +73,9 @@ async fn a_string_sub_attribute_becomes_its_geometry_and_its_row_is_keyed_again(
     assert!(geometry.bbox().is_some());
     assert_eq!(geometry.foreign_members(), 0, "the title is dropped");
 
-    let attribute_names = NameCache::<AttributeName>::new(database.pool(), &NameCacheConfig::default());
-    let entity_type_names = NameCache::<EntityTypeName>::new(database.pool(), &NameCacheConfig::default());
+    let epoch = Arc::new(SchemaEpoch::new());
+    let attribute_names = NameCache::<AttributeName>::new(database.pool(), &NameCacheConfig::default(), &epoch);
+    let entity_type_names = NameCache::<EntityTypeName>::new(database.pool(), &NameCacheConfig::default(), &epoch);
     let dictionaries = TreeNames {
         attribute_names: &attribute_names,
         entity_type_names: &entity_type_names,

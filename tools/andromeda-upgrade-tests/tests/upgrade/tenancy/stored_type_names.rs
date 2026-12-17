@@ -6,9 +6,10 @@
 use crate::fixtures::{rehearsal::at, statements::insert, test_error::UpgradeTestError};
 use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
 use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
-use andromeda_postgresql_name_dictionary::name_cache::NameCache;
+use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use sea_query::Expr;
+use std::sync::Arc;
 
 /// The type v1.0.0 interned for the `objectType` `ex:a{b`, which it expanded
 /// against the default vocabulary.
@@ -34,6 +35,9 @@ async fn a_type_name_v1_0_0_interned_that_is_no_iri_is_read_back_by_the_type_dic
 
     database.migrate_to_current().await?;
 
-    NameCache::<EntityTypeName>::new(database.pool(), &NameCacheConfig::default()).preload().await?;
+    let epoch = Arc::new(SchemaEpoch::new());
+    NameCache::<EntityTypeName>::new(database.pool(), &NameCacheConfig::default(), &epoch)
+        .preload()
+        .await?;
     Ok(())
 }

@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_query::{
     name_stage::{Expanded, Written},
 };
 use andromeda_postgresql_context_store::{snapshot::repo::SnapshotRepository, subscription::repo::SubscriptionRepository};
-use andromeda_postgresql_name_dictionary::name_cache::NameCache;
+use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_snapshot::store::SnapshotStore;
 use andromeda_subscription::store::SubscriptionStore;
@@ -182,7 +182,8 @@ fn read_as_stored(text: &str) -> Result<Filter<Expanded>, UpgradeTestError> {
 
 /// Expects every Subscription of `SUBSCRIPTIONS` in the branch `rows` reaches to hold the texts the upgrade leaves, and each entity Subscription to read back through the broker's own repository on the tenant `pool`, from the branch `target` names, as the filters they spell, written back as this build writes them.
 async fn expect_upgraded_subscriptions(pool: &PgPool, rows: &PgPool, target: &ContextTarget) -> Result<(), UpgradeTestError> {
-    let attribute_names = Arc::new(NameCache::<AttributeName>::new(pool, &NameCacheConfig::default()));
+    let epoch = Arc::new(SchemaEpoch::new());
+    let attribute_names = Arc::new(NameCache::<AttributeName>::new(pool, &NameCacheConfig::default(), &epoch));
     let store = SubscriptionRepository::new(pool, attribute_names);
     for subscription in &SUBSCRIPTIONS {
         let (q, written_members, csf) = stored_texts(rows, subscription.id).await?;

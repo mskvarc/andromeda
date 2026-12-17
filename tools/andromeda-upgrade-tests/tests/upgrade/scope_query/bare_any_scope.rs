@@ -15,7 +15,7 @@ use andromeda_context_space::{context_target::ContextTarget, snapshot_branch::Sn
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::query::body::Query;
 use andromeda_postgresql_context_store::{snapshot::repo::SnapshotRepository, subscription::repo::SubscriptionRepository};
-use andromeda_postgresql_name_dictionary::name_cache::NameCache;
+use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
 use andromeda_snapshot::store::SnapshotStore;
 use andromeda_subscription::store::SubscriptionStore;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
@@ -91,7 +91,8 @@ async fn insert_scoped_subscriptions(pool: &PgPool) -> Result<(), UpgradeTestErr
 /// Expects each subscription of the branch `target` names to read back
 /// through the broker's own repository with the `scopeQ` this build reads.
 async fn expect_scoped_subscriptions_read_back(pool: &PgPool, target: &ContextTarget) -> Result<(), UpgradeTestError> {
-    let attribute_names = Arc::new(NameCache::<AttributeName>::new(pool, &NameCacheConfig::default()));
+    let epoch = Arc::new(SchemaEpoch::new());
+    let attribute_names = Arc::new(NameCache::<AttributeName>::new(pool, &NameCacheConfig::default(), &epoch));
     let store = SubscriptionRepository::new(pool, attribute_names);
     for (index, (stored, read)) in STORED_AND_READ.iter().enumerate() {
         let id = subscription_id(index).parse::<Identifier>()?;
