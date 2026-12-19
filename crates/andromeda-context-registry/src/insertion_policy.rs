@@ -16,7 +16,7 @@ use crate::{
     hosted_context_locator::HostedContextLocator,
     insertion::ContextInsertion,
     registry_invariant::RegistryInvariant,
-    store::ContextRegistryStore,
+    store::context_entries::ContextEntries,
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
@@ -25,15 +25,15 @@ use andromeda_ngsi_ld_model::jsonld_context::ContextKind;
 /// Stores new Contexts under the identifier clause 5.13 leaves to the broker.
 pub(crate) struct InsertionPolicy<'a> {
     /// Where the Contexts are stored.
-    store: &'a dyn ContextRegistryStore,
+    entries: &'a dyn ContextEntries,
     /// Names the URL each new entry is served under, recorded as its `url`.
     locator: &'a dyn HostedContextLocator,
 }
 
 impl<'a> InsertionPolicy<'a> {
-    /// The policy over `store`, recording the serving URLs `locator` names.
-    pub(crate) const fn over(store: &'a dyn ContextRegistryStore, locator: &'a dyn HostedContextLocator) -> InsertionPolicy<'a> {
-        InsertionPolicy { store, locator }
+    /// The policy over `entries`, recording the serving URLs `locator` names.
+    pub(crate) const fn over(entries: &'a dyn ContextEntries, locator: &'a dyn HostedContextLocator) -> InsertionPolicy<'a> {
+        InsertionPolicy { entries, locator }
     }
 
     /// Store `document` under a fresh random identifier.
@@ -46,7 +46,7 @@ impl<'a> InsertionPolicy<'a> {
     pub(crate) async fn fresh(&self, document: &JsonLiteral, kind: ContextCreationKind) -> Result<JsonLdContextId, ContextRegistryError> {
         let identifier = JsonLdContextId::mint().map_err(RegistryInvariant::MintedIdentifier)?;
         let serving_url = self.locator.serving_url(&identifier);
-        match self.store.insert(&identifier, document, &serving_url, kind).await? {
+        match self.entries.insert(&identifier, document, &serving_url, kind).await? {
             ContextInsertion::Inserted => Ok(identifier),
             ContextInsertion::Occupied => Err(RegistryInvariant::MintedIdentifierTaken { identifier }.into()),
         }
@@ -100,7 +100,7 @@ impl<'a> InsertionPolicy<'a> {
     ) -> Result<DerivedInsertion, ContextRegistryError> {
         let serving_url = self.locator.serving_url(derived);
         match self
-            .store
+            .entries
             .insert(derived, document, &serving_url, ContextCreationKind::ImplicitlyCreated)
             .await?
         {
@@ -115,13 +115,13 @@ impl<'a> InsertionPolicy<'a> {
     /// What holds `identifier`, relative to a document whose content is
     /// `canonical`.
     async fn held_entry(&self, identifier: &Identifier, canonical: &CanonicalContextDocument) -> Result<DerivedInsertion, ContextRegistryError> {
-        let Some(stored) = self.store.lookup(identifier).await? else {
+        let Some(stored) = self.entries.lookup(identifier).await? else {
             return Ok(DerivedInsertion::Vanished);
         };
         if stored.kind != ContextKind::ImplicitlyCreated {
             return Ok(DerivedInsertion::HeldByAnother);
         }
-        Ok(match self.store.get(identifier, ContextDetailLevel::Summary).await? {
+        Ok(match self.entries.get(identifier, ContextDetailLevel::Summary).await? {
             Some(FetchedContext::Payload(held)) if CanonicalContextDocument::of(&held).is_ok_and(|held| held == *canonical) => DerivedInsertion::Stored,
             Some(FetchedContext::Payload(_) | FetchedContext::Detailed(_)) => DerivedInsertion::HeldByAnother,
             None => DerivedInsertion::Vanished,
@@ -176,23 +176,17 @@ enum DerivedInsertion {
 #[cfg(test)]
 mod tests {
     use crate::{
-        context_page::ContextPage,
         creation_kind::ContextCreationKind,
         detail_level::ContextDetailLevel,
         fetched_context::FetchedContext,
         hosted_context_locator::HostedContextLocator,
         insertion::ContextInsertion,
         insertion_policy::{ContentIdentity, InsertionPolicy},
-        list_query::ContextListQuery,
-        listed_contexts::ListedContexts,
-        mutation::ContextMutation,
-        store::{ContextRegistryFuture, ContextRegistryStore},
+        store::{ContextRegistryFuture, context_entries::ContextEntries},
         stored_context::StoredContext,
     };
     use andromeda_json_literal::JsonLiteral;
-    use andromeda_jsonld::context_cache::DownloadedContext;
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
-    use andromeda_ngsi_ld_query::page_reach::PageReach;
     use sonic_rs::{Value, json};
     use std::sync::Mutex;
     use url::Url;
@@ -221,7 +215,7 @@ mod tests {
         }
     }
 
-    impl ContextRegistryStore for VanishingStore {
+    impl ContextEntries for VanishingStore {
         fn insert<'a>(
             &'a self,
             identifier: &'a JsonLdContextId,
@@ -236,34 +230,12 @@ mod tests {
             })
         }
 
-        fn list<'a>(&'a self, _query: ContextListQuery<'a>) -> ContextRegistryFuture<'a, ContextPage> {
-            Box::pin(async move {
-                Ok(ContextPage {
-                    contexts: ListedContexts::Summary(Vec::new()),
-                    boundary: None,
-                    reach: PageReach::Exhausted,
-                })
-            })
-        }
-
         fn get<'a>(&'a self, _identifier: &'a Identifier, _detail_level: ContextDetailLevel) -> ContextRegistryFuture<'a, Option<FetchedContext>> {
             Box::pin(async move { Ok(None) })
         }
 
-        fn record_access<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
-            Box::pin(async move { Ok(ContextMutation::Missing) })
-        }
-
         fn lookup<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
             Box::pin(async move { Ok(None) })
-        }
-
-        fn delete<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
-            Box::pin(async move { Ok(ContextMutation::Missing) })
-        }
-
-        fn replace_download<'a>(&'a self, _identifier: &'a Identifier, _download: &'a DownloadedContext) -> ContextRegistryFuture<'a, ContextMutation> {
-            Box::pin(async move { Ok(ContextMutation::Missing) })
         }
     }
 

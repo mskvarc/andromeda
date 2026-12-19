@@ -12,7 +12,7 @@ use crate::{
     listed_contexts::ListedContexts,
     mutation::ContextMutation,
     service::ContextRegistryService,
-    store::{ContextRegistryFuture, ContextRegistryStore},
+    store::{ContextRegistryFuture, context_entries::ContextEntries, context_entry_upkeep::ContextEntryUpkeep},
     stored_context::StoredContext,
 };
 use andromeda_json_literal::JsonLiteral;
@@ -92,7 +92,7 @@ impl MemoryStore {
     }
 }
 
-impl ContextRegistryStore for MemoryStore {
+impl ContextEntries for MemoryStore {
     fn insert<'a>(
         &'a self,
         identifier: &'a JsonLdContextId,
@@ -113,22 +113,8 @@ impl ContextRegistryStore for MemoryStore {
         })
     }
 
-    fn list<'a>(&'a self, _query: ContextListQuery<'a>) -> ContextRegistryFuture<'a, ContextPage> {
-        Box::pin(async move {
-            Ok(ContextPage {
-                contexts: ListedContexts::Summary(Vec::new()),
-                boundary: None,
-                reach: PageReach::Exhausted,
-            })
-        })
-    }
-
     fn get<'a>(&'a self, identifier: &'a Identifier, _detail_level: ContextDetailLevel) -> ContextRegistryFuture<'a, Option<FetchedContext>> {
         Box::pin(async move { Ok(self.read(identifier.as_str(), |row| FetchedContext::Payload(row.payload.clone()))) })
-    }
-
-    fn record_access<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
-        Box::pin(async move { Ok(ContextMutation::Applied) })
     }
 
     fn lookup<'a>(&'a self, identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
@@ -139,6 +125,22 @@ impl ContextRegistryStore for MemoryStore {
                 source_url: row.source_url.clone(),
             }))
         })
+    }
+}
+
+impl ContextEntryUpkeep for MemoryStore {
+    fn list<'a>(&'a self, _query: ContextListQuery<'a>) -> ContextRegistryFuture<'a, ContextPage> {
+        Box::pin(async move {
+            Ok(ContextPage {
+                contexts: ListedContexts::Summary(Vec::new()),
+                boundary: None,
+                reach: PageReach::Exhausted,
+            })
+        })
+    }
+
+    fn record_access<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
+        Box::pin(async move { Ok(ContextMutation::Applied) })
     }
 
     fn delete<'a>(&'a self, identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
@@ -171,11 +173,19 @@ impl ContextRegistryStore for MemoryStore {
 /// A service over `store`, with an engine that never reaches the network.
 pub(super) fn service(store: &Arc<MemoryStore>) -> ContextRegistryService {
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("the offline engine builds");
-    ContextRegistryService::new(Arc::clone(store) as Arc<dyn ContextRegistryStore>, engine)
+    ContextRegistryService::new(
+        Arc::clone(store) as Arc<dyn ContextEntries>,
+        Arc::clone(store) as Arc<dyn ContextEntryUpkeep>,
+        engine,
+    )
 }
 
 /// A service over `store`, with an engine that downloads remote contexts.
 pub(super) fn downloading_service(store: &Arc<MemoryStore>) -> ContextRegistryService {
     let engine = JsonLdEngine::builder().allow_remote(true).build().expect("the downloading engine builds");
-    ContextRegistryService::new(Arc::clone(store) as Arc<dyn ContextRegistryStore>, engine)
+    ContextRegistryService::new(
+        Arc::clone(store) as Arc<dyn ContextEntries>,
+        Arc::clone(store) as Arc<dyn ContextEntryUpkeep>,
+        engine,
+    )
 }

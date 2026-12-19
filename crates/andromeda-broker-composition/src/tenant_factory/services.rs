@@ -18,7 +18,10 @@ use crate::{
     tenant_services::TenantServices,
 };
 use andromeda_context_commit::committer::ContextCommitter;
-use andromeda_context_registry::{service::ContextRegistryService, store::ContextRegistryStore};
+use andromeda_context_registry::{
+    service::ContextRegistryService,
+    store::{context_entries::ContextEntries, context_entry_upkeep::ContextEntryUpkeep},
+};
 use andromeda_delivery::dispatch::TransportDispatcher;
 use andromeda_entity::{
     EntityService,
@@ -129,8 +132,11 @@ pub(super) fn construct_services(
     );
     let temporal = compose_temporal_service(config, storage, temporal_ports, &notifier, writes, &forwarding);
     let entity_query = compose_entity_query_service(config, storage, &forwarding);
-    let context_store = Arc::clone(&storage.serving.contexts) as Arc<dyn ContextRegistryStore>;
-    let contexts = Arc::new(ContextRegistryService::new(context_store, storage.serving.engine.clone()));
+    let contexts = Arc::new(ContextRegistryService::new(
+        Arc::clone(&storage.serving.contexts) as Arc<dyn ContextEntries>,
+        Arc::clone(&storage.serving.contexts) as Arc<dyn ContextEntryUpkeep>,
+        storage.serving.engine.clone(),
+    ));
     let context_hosting = TenantContextHosting::new(contexts);
     let (snapshot_preparation, snapshots) = compose_snapshot_services(
         config,

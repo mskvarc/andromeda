@@ -17,7 +17,7 @@ use crate::{
     registry_invariant::RegistryInvariant,
     removal::ContextRemoval,
     served_context::ServedContext,
-    store::ContextRegistryStore,
+    store::{context_entries::ContextEntries, context_entry_upkeep::ContextEntryUpkeep},
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{
@@ -34,8 +34,10 @@ use std::sync::Arc;
 
 /// Manages hosted and cached JSON-LD Contexts independently of persistence.
 pub struct ContextRegistryService {
-    /// The selected hosted-context persistence implementation.
-    store: Arc<dyn ContextRegistryStore>,
+    /// Where Contexts are stored and read by identifier.
+    entries: Arc<dyn ContextEntries>,
+    /// Where the stored Contexts are listed, counted, deleted and reloaded.
+    upkeep: Arc<dyn ContextEntryUpkeep>,
     /// JSON-LD resolver used for cache reload and in-process invalidation.
     engine: JsonLdEngine,
     /// The `ImplicitlyCreated` Contexts the broker hosts on its own initiative.
@@ -48,9 +50,14 @@ impl ContextRegistryService {
     /// A stored `ImplicitlyCreated` identifier is remembered for as long as the
     /// engine trusts its copy of a hosted document before reading it again.
     #[must_use]
-    pub fn new(store: Arc<dyn ContextRegistryStore>, engine: JsonLdEngine) -> ContextRegistryService {
-        let hosting = ImplicitContextHosting::new(Arc::clone(&store), engine.hosted_context_revalidation().as_duration());
-        ContextRegistryService { store, engine, hosting }
+    pub fn new(entries: Arc<dyn ContextEntries>, upkeep: Arc<dyn ContextEntryUpkeep>, engine: JsonLdEngine) -> ContextRegistryService {
+        let hosting = ImplicitContextHosting::new(Arc::clone(&entries), engine.hosted_context_revalidation().as_duration());
+        ContextRegistryService {
+            entries,
+            upkeep,
+            engine,
+            hosting,
+        }
     }
 
     /// Create an explicitly hosted Context resource.
@@ -73,7 +80,7 @@ impl ContextRegistryService {
     pub async fn create(&self, payload: &JsonLiteral, locator: &dyn HostedContextLocator) -> Result<JsonLdContextId, ContextRegistryError> {
         let document = hosted_context_subtree(payload)?;
         check_context_document(&document).await.map_err(ContextRegistryError::InvalidContext)?;
-        InsertionPolicy::over(self.store.as_ref(), locator)
+        InsertionPolicy::over(self.entries.as_ref(), locator)
             .fresh(&document, ContextCreationKind::Hosted)
             .await
     }
@@ -128,7 +135,7 @@ impl ContextRegistryService {
             (Some(_) | None, ContextDetailLevel::Full | ContextDetailLevel::Summary) => None,
         };
         let mut page = self
-            .store
+            .upkeep
             .list(ContextListQuery {
                 kind: kind.as_ref(),
                 detail_level,
@@ -171,7 +178,7 @@ impl ContextRegistryService {
         // `OperationNotSupported`. Metadata (`details=true`) is unrestricted, so
         // only the payload projection asks.
         if detail_level == ContextDetailLevel::Summary
-            && let Some(stored) = self.store.lookup(identifier).await?
+            && let Some(stored) = self.entries.lookup(identifier).await?
             && stored.kind == ContextKind::Cached
         {
             return Err(ContextRegistryError::CachedContextNotServed {
@@ -183,11 +190,15 @@ impl ContextRegistryService {
             (Some(counter), ContextDetailLevel::Full) => Some(counter.read_settled().await),
             (Some(_) | None, ContextDetailLevel::Full | ContextDetailLevel::Summary) => None,
         };
-        let fetched = self.store.get(identifier, detail_level).await?.ok_or_else(|| ContextRegistryError::NotFound {
-            identifier: ContextIdentifier::from(identifier.clone()), // clone: the error must own the identifier after this call returns.
-        })?;
+        let fetched = self
+            .entries
+            .get(identifier, detail_level)
+            .await?
+            .ok_or_else(|| ContextRegistryError::NotFound {
+                identifier: ContextIdentifier::from(identifier.clone()), // clone: the error must own the identifier after this call returns.
+            })?;
         if detail_level == ContextDetailLevel::Summary {
-            let access = self.store.record_access(identifier).await?;
+            let access = self.upkeep.record_access(identifier).await?;
             if access == ContextMutation::Missing {
                 return Err(ContextRegistryError::NotFound {
                     identifier: ContextIdentifier::from(identifier.clone()), // clone: the error must own the identifier after this call returns.
@@ -242,8 +253,8 @@ impl ContextRegistryService {
 
     /// Delete one stored Context and invalidate every in-process lookup key.
     async fn delete(&self, identifier: &Identifier) -> Result<(), ContextRegistryError> {
-        let source_url = self.store.lookup(identifier).await?.and_then(|stored| stored.source_url);
-        if self.store.delete(identifier).await? == ContextMutation::Missing {
+        let source_url = self.entries.lookup(identifier).await?.and_then(|stored| stored.source_url);
+        if self.upkeep.delete(identifier).await? == ContextMutation::Missing {
             return Err(ContextRegistryError::NotFound {
                 identifier: ContextIdentifier::from(identifier.clone()), // clone: the error must own the identifier after this call returns.
             });
@@ -264,7 +275,7 @@ impl ContextRegistryService {
         // then an error of type ResourceNotFound shall be raised" comes before
         // the kind is considered, because an identifier naming nothing has no
         // kind to object to.
-        let stored = self.store.lookup(identifier).await?.ok_or_else(|| ContextRegistryError::NotFound {
+        let stored = self.entries.lookup(identifier).await?.ok_or_else(|| ContextRegistryError::NotFound {
             identifier: ContextIdentifier::from(identifier.clone()), // clone: the error must own the identifier after this call returns.
         })?;
         if stored.kind != ContextKind::Cached {
@@ -291,7 +302,7 @@ impl ContextRegistryService {
         // elsewhere than it did at the first download. Wrapping it in a second
         // `@context` would give a document no expansion can use, and clause
         // 5.13.5 offers no operation that could undo that.
-        if self.store.replace_download(&stored.identifier, &downloaded).await? == ContextMutation::Missing {
+        if self.upkeep.replace_download(&stored.identifier, &downloaded).await? == ContextMutation::Missing {
             return Err(ContextRegistryError::NotFound {
                 identifier: ContextIdentifier::from(stored.identifier),
             });

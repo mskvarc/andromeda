@@ -23,7 +23,7 @@ use crate::{
     hosted_context_locator::HostedContextLocator,
     insertion_policy::{ContentIdentity, InsertionPolicy},
     registry_invariant::RegistryInvariant,
-    store::ContextRegistryStore,
+    store::context_entries::ContextEntries,
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::compound_context_host::WrapperUse;
@@ -40,7 +40,7 @@ const REMEMBERED_IDENTIFIERS: u64 = 10_000;
 pub struct ImplicitContextHosting {
     /// Where the tenant's `@context`s are stored.
     #[debug(skip)]
-    store: Arc<dyn ContextRegistryStore>,
+    entries: Arc<dyn ContextEntries>,
     /// The identifier each content-derived identifier is known to be stored
     /// under: itself, or the random one a hash collision fell back to.
     #[debug(skip)]
@@ -48,11 +48,11 @@ pub struct ImplicitContextHosting {
 }
 
 impl ImplicitContextHosting {
-    /// Hosting over `store`, remembering a stored identifier for `remembered`.
+    /// Hosting over `entries`, remembering a stored identifier for `remembered`.
     #[must_use]
-    pub fn new(store: Arc<dyn ContextRegistryStore>, remembered: Duration) -> ImplicitContextHosting {
+    pub fn new(entries: Arc<dyn ContextEntries>, remembered: Duration) -> ImplicitContextHosting {
         ImplicitContextHosting {
-            store,
+            entries,
             stored: Cache::builder()
                 .max_capacity(REMEMBERED_IDENTIFIERS)
                 .time_to_live(remembered)
@@ -72,7 +72,7 @@ impl ImplicitContextHosting {
     /// record or read the Context, and [`ContextRegistryError::Invariant`] when
     /// an identifier cannot be built or a freshly minted one is already held.
     pub async fn host(&self, document: &JsonLiteral, locator: &dyn HostedContextLocator, usage: WrapperUse) -> Result<JsonLdContextId, ContextRegistryError> {
-        let policy = InsertionPolicy::over(self.store.as_ref(), locator);
+        let policy = InsertionPolicy::over(self.entries.as_ref(), locator);
         let identity = ContentIdentity::of(document)?;
         // A document with no canonical form cannot be shared, so it is stored
         // under a fresh identifier every time and never remembered.
@@ -110,23 +110,18 @@ impl ImplicitContextHosting {
 #[cfg(test)]
 mod tests {
     use crate::{
-        context_page::ContextPage,
         creation_kind::ContextCreationKind,
         detail_level::ContextDetailLevel,
         fetched_context::FetchedContext,
         hosted_context_locator::HostedContextLocator,
         implicit_context_hosting::ImplicitContextHosting,
         insertion::ContextInsertion,
-        list_query::ContextListQuery,
-        listed_contexts::ListedContexts,
-        mutation::ContextMutation,
-        store::{ContextRegistryFuture, ContextRegistryStore},
+        store::{ContextRegistryFuture, context_entries::ContextEntries},
         stored_context::StoredContext,
     };
     use andromeda_json_literal::JsonLiteral;
-    use andromeda_jsonld::{compound_context_host::WrapperUse, context_cache::DownloadedContext};
+    use andromeda_jsonld::compound_context_host::WrapperUse;
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::JsonLdContextId};
-    use andromeda_ngsi_ld_query::page_reach::PageReach;
     use sonic_rs::{Value, json};
     use std::{
         sync::{Arc, Mutex},
@@ -151,7 +146,7 @@ mod tests {
         }
     }
 
-    impl ContextRegistryStore for CountingStore {
+    impl ContextEntries for CountingStore {
         fn insert<'a>(
             &'a self,
             _identifier: &'a JsonLdContextId,
@@ -165,34 +160,12 @@ mod tests {
             })
         }
 
-        fn list<'a>(&'a self, _query: ContextListQuery<'a>) -> ContextRegistryFuture<'a, ContextPage> {
-            Box::pin(async move {
-                Ok(ContextPage {
-                    contexts: ListedContexts::Summary(Vec::new()),
-                    boundary: None,
-                    reach: PageReach::Exhausted,
-                })
-            })
-        }
-
         fn get<'a>(&'a self, _identifier: &'a Identifier, _detail_level: ContextDetailLevel) -> ContextRegistryFuture<'a, Option<FetchedContext>> {
             Box::pin(async move { Ok(None) })
         }
 
-        fn record_access<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
-            Box::pin(async move { Ok(ContextMutation::Missing) })
-        }
-
         fn lookup<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
             Box::pin(async move { Ok(None) })
-        }
-
-        fn delete<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
-            Box::pin(async move { Ok(ContextMutation::Missing) })
-        }
-
-        fn replace_download<'a>(&'a self, _identifier: &'a Identifier, _download: &'a DownloadedContext) -> ContextRegistryFuture<'a, ContextMutation> {
-            Box::pin(async move { Ok(ContextMutation::Missing) })
         }
     }
 
@@ -212,7 +185,7 @@ mod tests {
     #[tokio::test]
     async fn hosting_the_same_document_twice_stores_it_once() {
         let store = Arc::new(CountingStore::default());
-        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextRegistryStore>, Duration::from_secs(60));
+        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextEntries>, Duration::from_secs(60));
 
         let first = hosting.host(&wrapper(), &FixedRoot, WrapperUse::Response).await.expect("stored");
         let second = hosting.host(&wrapper(), &FixedRoot, WrapperUse::Response).await.expect("remembered");
@@ -224,7 +197,7 @@ mod tests {
     #[tokio::test]
     async fn the_entry_records_the_url_the_locator_names() {
         let store = Arc::new(CountingStore::default());
-        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextRegistryStore>, Duration::from_secs(60));
+        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextEntries>, Duration::from_secs(60));
 
         let identifier = hosting.host(&wrapper(), &FixedRoot, WrapperUse::Response).await.expect("stored");
 
@@ -241,7 +214,7 @@ mod tests {
     #[tokio::test]
     async fn a_stored_reference_confirms_the_entry_even_while_it_is_remembered() {
         let store = Arc::new(CountingStore::default());
-        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextRegistryStore>, Duration::from_secs(60));
+        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextEntries>, Duration::from_secs(60));
 
         let remembered = hosting.host(&wrapper(), &FixedRoot, WrapperUse::Response).await.expect("stored");
         let confirmed = hosting.host(&wrapper(), &FixedRoot, WrapperUse::StoredReference).await.expect("confirmed");
@@ -257,7 +230,7 @@ mod tests {
     #[tokio::test]
     async fn a_document_is_stored_again_once_the_remembered_span_is_over() {
         let store = Arc::new(CountingStore::default());
-        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextRegistryStore>, Duration::from_millis(20));
+        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextEntries>, Duration::from_millis(20));
 
         let first = hosting.host(&wrapper(), &FixedRoot, WrapperUse::Response).await.expect("stored");
         sleep(Duration::from_millis(60)).await;
@@ -270,7 +243,7 @@ mod tests {
     #[tokio::test]
     async fn a_forgotten_identifier_is_stored_again_at_once() {
         let store = Arc::new(CountingStore::default());
-        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextRegistryStore>, Duration::from_secs(60));
+        let hosting = ImplicitContextHosting::new(Arc::clone(&store) as Arc<dyn ContextEntries>, Duration::from_secs(60));
 
         let identifier = hosting.host(&wrapper(), &FixedRoot, WrapperUse::Response).await.expect("stored");
         hosting.forget(&Identifier::from(identifier)).expect("forgotten");
