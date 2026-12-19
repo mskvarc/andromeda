@@ -11,6 +11,7 @@ use andromeda_entity::query::EntityQueryService;
 use andromeda_federation::FederationService;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_postgresql_context_store::{subscription::repo::SubscriptionRepository, subscription_forwarding::repo::SubscriptionForwardingRepository};
+use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
     entity::EntitySubscriptionVariant,
@@ -218,6 +219,7 @@ fn compose_subscription_forwarding(
             .mappings(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn SubscriptionForwardingStore>)
             .redirects(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn RedirectLedger>)
             .router(Arc::clone(edge.router))
+            .directory(Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationDirectory>)
             .federation(Arc::clone(edge.federation))
             .entity_query(Arc::clone(entity_query))
             .transport(Arc::clone(dispatcher))

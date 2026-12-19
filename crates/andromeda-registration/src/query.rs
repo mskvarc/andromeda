@@ -87,7 +87,7 @@ impl RegistrationService {
             .validate()
             .map_err(|error| RegistrationError::Validation(RegistrationValidationReason::QueryParameters(error)))?;
         let compiled = self.compile_csr_query(params, encountered_sources, context).await?;
-        let page = self.repo.query_compiled(&compiled, &window.with_lookahead()).await?;
+        let page = self.records.query_compiled(&compiled, &window.with_lookahead()).await?;
         let total = page.total;
         let (scanned, reach) = window.settle(page.registrations);
         // Clause 5.5.9.1: the cursor pointers are read from the raw store page,
@@ -248,7 +248,6 @@ mod tests {
         error::RegistrationError,
         fixed_store::{FixedStore, registration},
         service_fixture::{offline_engine, service_over},
-        store::RegistrationStore,
     };
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
@@ -259,7 +258,7 @@ mod tests {
     use std::sync::Arc;
 
     fn service(store: FixedStore) -> RegistrationService {
-        service_over(Arc::new(store) as Arc<dyn RegistrationStore>, offline_engine(), None)
+        service_over(Arc::new(store), offline_engine(), None)
     }
 
     fn of_type(id: &str, entity_type: &str) -> ContextSourceRegistration {

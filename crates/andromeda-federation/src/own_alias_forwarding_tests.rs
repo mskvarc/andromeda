@@ -15,6 +15,7 @@ use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngin
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, tenant::TenantName};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
+use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
 use sonic_rs::json;
@@ -56,6 +57,7 @@ async fn query_over(source: &MockServer, registration: ContextSourceRegistration
     let store = Arc::new(FixedRegistrationStore::new(vec![registration]));
     let census = store.census();
     let service = FederationService::new(
+        Arc::clone(&store) as Arc<dyn RegistrationDirectory>,
         store,
         census,
         Arc::new(NoLocalEntities),

@@ -23,7 +23,12 @@ use crate::{
     local_entity_question::{LocalQuestion, local_questions},
     registration_conflict_reason::RegistrationConflictReason,
     registration_validation_reason::RegistrationValidationReason,
-    store::{RegistrationStore, entity_presence::EntityPresence, registration_claim::RegistrationClaim, registration_write::RegistrationWrite},
+    store::{
+        entity_presence::EntityPresence,
+        registration_claim::RegistrationClaim,
+        registration_records::RegistrationRecords,
+        registration_write::RegistrationWrite,
+    },
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
@@ -193,13 +198,13 @@ async fn reject_conflicts(
 /// its footprint passes the overlap rules, read in the write itself. The
 /// registered types are expanded with `engine` before the write begins.
 pub(super) async fn begin_conflict_free_write<'store>(
-    repo: &'store dyn RegistrationStore,
+    records: &'store dyn RegistrationRecords,
     engine: &JsonLdEngine,
     mode: ForwardingMode,
     information: &[RegistrationInfo],
 ) -> Result<Box<dyn RegistrationWrite + 'store>, RegistrationError> {
     let questions = local_questions(engine, mode, information).await?;
-    let mut write = repo.begin_write(RegistrationClaim::of(mode)).await?;
+    let mut write = records.begin_write(RegistrationClaim::of(mode)).await?;
     reject_conflicts(write.as_mut(), questions, mode, information, None).await?;
     Ok(write)
 }
@@ -228,7 +233,12 @@ mod tests {
         fixed_store::{FixedStore, WriteStep, registration},
         mode_rules::{begin_conflict_free_write, claim_conflict_free, default_operations, validate_structure},
         service_fixture::offline_engine,
-        store::{RegistrationStore, entity_presence::EntityPresence, held_registration::HeldRegistration, registration_claim::RegistrationClaim},
+        store::{
+            entity_presence::EntityPresence,
+            held_registration::HeldRegistration,
+            registration_claim::RegistrationClaim,
+            registration_records::RegistrationRecords,
+        },
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::{forwarding_mode::ForwardingMode, info::RegistrationInfo, operation::CsrOperation};

@@ -20,7 +20,7 @@ impl RegistrationService {
     /// rejects the deletion. A removal hook that cannot finish its teardown
     /// reports that itself: the registration is deleted either way.
     pub async fn delete(&self, id: &Identifier) -> Result<(), RegistrationError> {
-        let DeletedRegistration { revision, removed } = self.repo.delete(id).await?.require_applied(id)?;
+        let DeletedRegistration { revision, removed } = self.records.delete(id).await?.require_applied(id)?;
         self.census.release(1);
         if let Some(hook) = self.removal_hook.as_deref() {
             hook.removed(&removed).await;
@@ -46,10 +46,7 @@ mod tests {
         registration_census::RegistrationCensus,
         removal_hook::RegistrationRemovalHook,
         service_fixture::{RecordingSink, offline_engine, service_counting, service_over},
-        store::{
-            RegistrationStore,
-            removed_registration::{ForwardedSubscriptionCopy, RemovedRegistration},
-        },
+        store::removed_registration::{ForwardedSubscriptionCopy, RemovedRegistration},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{notification::CsrChange, registration::ContextSourceRegistration};
@@ -120,8 +117,7 @@ mod tests {
     async fn a_deletion_hands_the_hook_the_copies_the_store_removed_once_the_row_is_gone() {
         let store = Arc::new(FixedStore::new(vec![removed_registration()]).forwarding(vec![forwarded_copy()]));
         let hook = RecordingHook::over(&store);
-        let service = service_over(Arc::clone(&store) as Arc<dyn RegistrationStore>, offline_engine(), None)
-            .with_removal_hook(Arc::clone(&hook) as Arc<dyn RegistrationRemovalHook>);
+        let service = service_over(Arc::clone(&store), offline_engine(), None).with_removal_hook(Arc::clone(&hook) as Arc<dyn RegistrationRemovalHook>);
 
         let id: Identifier = REGISTRATION_ID.parse().expect("valid URI");
         service.delete(&id).await.expect("the registration is deleted");
@@ -152,12 +148,8 @@ mod tests {
         );
         let hook = RecordingHook::over(&store);
         let sink = Arc::new(RecordingSink::default());
-        let service = service_over(
-            Arc::clone(&store) as Arc<dyn RegistrationStore>,
-            offline_engine(),
-            Some(Arc::clone(&sink) as Arc<dyn RegistrationChangeSink>),
-        )
-        .with_removal_hook(Arc::clone(&hook) as Arc<dyn RegistrationRemovalHook>);
+        let service = service_over(Arc::clone(&store), offline_engine(), Some(Arc::clone(&sink) as Arc<dyn RegistrationChangeSink>))
+            .with_removal_hook(Arc::clone(&hook) as Arc<dyn RegistrationRemovalHook>);
 
         service
             .delete(&REGISTRATION_ID.parse().expect("valid URI"))
@@ -183,8 +175,7 @@ mod tests {
     async fn deleting_an_unknown_registration_hands_the_hook_nothing() {
         let store = Arc::new(FixedStore::new(Vec::new()));
         let hook = RecordingHook::over(&store);
-        let service = service_over(Arc::clone(&store) as Arc<dyn RegistrationStore>, offline_engine(), None)
-            .with_removal_hook(Arc::clone(&hook) as Arc<dyn RegistrationRemovalHook>);
+        let service = service_over(Arc::clone(&store), offline_engine(), None).with_removal_hook(Arc::clone(&hook) as Arc<dyn RegistrationRemovalHook>);
 
         let id: Identifier = "urn:ngsi-ld:ContextSourceRegistration:unknown".parse().expect("valid URI");
         let outcome = service.delete(&id).await;
@@ -197,7 +188,7 @@ mod tests {
     async fn a_deleted_registration_is_no_longer_counted() {
         let store = Arc::new(FixedStore::new(vec![removed_registration()]));
         let census = RegistrationCensus::new(1);
-        let service = service_counting(store as Arc<dyn RegistrationStore>, census.clone(), offline_engine(), None);
+        let service = service_counting(store, census.clone(), offline_engine(), None);
 
         let id: Identifier = REGISTRATION_ID.parse().expect("valid URI");
         service.delete(&id).await.expect("the registration is deleted");
@@ -210,12 +201,7 @@ mod tests {
     #[tokio::test]
     async fn deleting_an_unknown_registration_keeps_the_count() {
         let census = RegistrationCensus::new(1);
-        let service = service_counting(
-            Arc::new(FixedStore::new(Vec::new())) as Arc<dyn RegistrationStore>,
-            census.clone(),
-            offline_engine(),
-            None,
-        );
+        let service = service_counting(Arc::new(FixedStore::new(Vec::new())), census.clone(), offline_engine(), None);
 
         let id: Identifier = "urn:ngsi-ld:ContextSourceRegistration:unknown".parse().expect("valid URI");
         let outcome = service.delete(&id).await;

@@ -4,21 +4,14 @@
 use crate::reassembly_harness::{default_iri, sender_registration};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
-use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
 use andromeda_registration::{
     error::RegistrationError,
     registration_census::RegistrationCensus,
     store::{
-        RegistrationStore,
-        expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
-        held_registration::HeldRegistration,
-        mutation::RegistrationMutation,
-        page::RegistrationPage,
         preselect::RegistrationPreselect,
-        registration_claim::RegistrationClaim,
-        registration_write::RegistrationWrite,
-        removed_registration::DeletedRegistration,
+        registration_directory::RegistrationDirectory,
+        registration_routing::RegistrationRouting,
     },
 };
 use async_trait::async_trait;
@@ -51,9 +44,9 @@ pub(crate) fn sender_of(information: &Value) -> ContextSourceRegistration {
 /// A registration store that answers every matching query with its fixed list,
 /// except for the first few, which it fails, a listing of the active
 /// registrations from the same list, and a lookup by identifier from the same
-/// list and the registration of the source that sends the notifications. A
-/// creation is refused as an unavailable store, and an update or deletion
-/// finds no registration.
+/// list and the registration of the source that sends the notifications. The
+/// committed change revision is the first one, and a forwarding outcome is
+/// accepted and forgotten.
 pub(crate) struct ScriptedRegistrations {
     /// The registrations every matching query answers.
     registrations: Vec<ContextSourceRegistration>,
@@ -87,27 +80,7 @@ impl ScriptedRegistrations {
 }
 
 #[async_trait]
-impl RegistrationStore for ScriptedRegistrations {
-    async fn delete_expired(&self, _cutoff: DateTime<Utc>) -> Result<Option<ExpiredDeletion>, RegistrationError> {
-        Ok(None)
-    }
-
-    async fn exists(&self, _id: &Identifier) -> Result<bool, RegistrationError> {
-        Ok(false)
-    }
-
-    async fn begin_write(&self, _claim: RegistrationClaim) -> Result<Box<dyn RegistrationWrite + '_>, RegistrationError> {
-        Err(RegistrationError::StoreUnavailable)
-    }
-
-    async fn begin_update(&self, _id: &Identifier) -> Result<Option<HeldRegistration<'_>>, RegistrationError> {
-        Err(RegistrationError::StoreUnavailable)
-    }
-
-    async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {
-        Ok(CsourceChangeRevision::from(1))
-    }
-
+impl RegistrationDirectory for ScriptedRegistrations {
     async fn get(&self, id: &Identifier) -> Result<Option<ContextSourceRegistration>, RegistrationError> {
         Ok(self
             .registrations
@@ -115,24 +88,6 @@ impl RegistrationStore for ScriptedRegistrations {
             .chain([&self.sender])
             .find(|registration| registration.id == *id)
             .cloned())
-    }
-
-    async fn query_compiled(&self, _compiled: &CompiledCsrQuery, _window: &PageWindow) -> Result<RegistrationPage, RegistrationError> {
-        Ok(RegistrationPage {
-            registrations: Vec::new(),
-            total: 0,
-        })
-    }
-
-    async fn find_matching(&self, _preselect: &RegistrationPreselect<'_>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-        let failing = self
-            .failures_left
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
-            .is_ok();
-        if failing {
-            return Err(RegistrationError::StoreUnavailable);
-        }
-        Ok(self.registrations.clone())
     }
 
     /// Pages through the fixed list, which a scene names in identifier order.
@@ -145,9 +100,23 @@ impl RegistrationStore for ScriptedRegistrations {
             .cloned()
             .collect())
     }
+}
 
-    async fn delete(&self, _id: &Identifier) -> Result<RegistrationMutation<DeletedRegistration>, RegistrationError> {
-        Ok(RegistrationMutation::Missing)
+#[async_trait]
+impl RegistrationRouting for ScriptedRegistrations {
+    async fn find_matching(&self, _preselect: &RegistrationPreselect<'_>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+        let failing = self
+            .failures_left
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+            .is_ok();
+        if failing {
+            return Err(RegistrationError::StoreUnavailable);
+        }
+        Ok(self.registrations.clone())
+    }
+
+    async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {
+        Ok(CsourceChangeRevision::from(1))
     }
 
     async fn record_forwarding_outcome(&self, _id: &Identifier, _outcome: ForwardingOutcome, _at: DateTime<Utc>) -> Result<(), RegistrationError> {

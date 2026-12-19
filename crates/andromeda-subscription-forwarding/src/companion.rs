@@ -152,10 +152,10 @@ impl SubscriptionForwardingService {
         encountered_sources: &[ContextSourcePseudonym],
     ) -> Result<(), SubscriptionForwardingError> {
         let compiled = self.compiled_companion(companion).await?;
-        let store = self.federation.registration_store();
         let mut after: Option<Identifier> = None;
         loop {
-            let page = store
+            let page = self
+                .directory
                 .find_all_active(after.as_ref(), REGISTRATION_PAGE)
                 .await
                 .map_err(SubscriptionForwardingError::from)?;
@@ -216,7 +216,7 @@ impl SubscriptionForwardingService {
         };
         let compiled = self.compiled_companion(&companion).await?;
         for copy in self.mappings.forwarded_of(&subscription.id).await? {
-            if let Some(registration) = self.federation_registration(&copy.registration).await? {
+            if let Some(registration) = self.stored_registration(&copy.registration).await? {
                 let decision = Self::decision_after_update(&compiled, &registration, &copy);
                 self.apply_forward_decision(subscription, &registration, decision, deleted).await?;
             }

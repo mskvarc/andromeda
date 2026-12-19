@@ -209,7 +209,7 @@ impl FederationService {
         let footprint = BatchFootprint::of(request.entities);
         // Per spec 4.3.6.2: auxiliary CSRs only supplement retrieval, never receive writes.
         let candidates = self
-            .csr_repo
+            .routing
             .find_matching(&RegistrationPreselect {
                 entities: &[footprint.specification()],
                 geo: None,

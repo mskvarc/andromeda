@@ -43,7 +43,7 @@ use andromeda_postgresql_context_store::csource_subscription::{
     repo::CsourceSubscriptionRepository,
     revision_ledger::CsourceRevisionLedger,
 };
-use andromeda_registration::store::RegistrationStore;
+use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_retry::schedule::BackoffSchedule;
 use andromeda_subscription::{
     change::CsourceSubscriptionChange,
@@ -105,7 +105,7 @@ struct CsourceNotificationPorts {
     /// outcome.
     accounting: Arc<dyn NotificationAccounting>,
     /// The registrations a notification reports.
-    registrations: Arc<dyn RegistrationStore>,
+    directory: Arc<dyn RegistrationDirectory>,
     /// The registrations each subscription was notified of.
     notified: Arc<dyn NotifiedRegistrationStore>,
     /// The order the registrations and subscriptions were written in.
@@ -149,7 +149,7 @@ pub(super) fn register_csource_notification_workers(
             target: storage.live_target.clone(),
             lookup: Arc::clone(&serving_subscriptions) as Arc<dyn SubscriptionLookup>,
             accounting: serving_subscriptions,
-            registrations: Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationStore>,
+            directory: Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationDirectory>,
             notified: Arc::new(NotifiedRegistrationLedger::new(&storage.serving.pool)),
             order: Arc::new(CsourceRevisionLedger::new(&storage.serving.pool)),
             engine: storage.serving.engine.clone(),
@@ -163,7 +163,7 @@ pub(super) fn register_csource_notification_workers(
             storage.live_target.clone(),
             Arc::clone(&csource_subscriptions) as Arc<dyn IntervalSchedule>,
             csource_subscriptions,
-            Arc::clone(&storage.background.registrations) as Arc<dyn RegistrationStore>,
+            Arc::clone(&storage.background.registrations) as Arc<dyn RegistrationDirectory>,
             storage.background.engine.clone(),
             Arc::clone(transport),
             storage.tenant.clone(),
@@ -212,7 +212,7 @@ fn register_csource_notification_processor(
         target,
         lookup,
         accounting,
-        registrations: registration_store,
+        directory,
         notified,
         order,
         engine,
@@ -236,7 +236,7 @@ fn register_csource_notification_processor(
             target: target.clone(), // clone: the closure runs once per attempt, so each attempt takes its own target.
             lookup: Arc::clone(&lookup),
             accounting: Arc::clone(&accounting),
-            csr_repo: Arc::clone(&registration_store),
+            directory: Arc::clone(&directory),
             notified: Arc::clone(&notified),
             order: Arc::clone(&order),
             engine: engine.clone(),

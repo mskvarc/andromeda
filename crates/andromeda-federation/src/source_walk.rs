@@ -408,6 +408,7 @@ mod tests {
         temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
     };
     use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
+    use andromeda_registration::store::registration_directory::RegistrationDirectory;
     use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
     use http::StatusCode;
     use sonic_rs::json;
@@ -466,6 +467,7 @@ mod tests {
     fn service_configured(store: Arc<FixedRegistrationStore>, config: &FederationConfig) -> FederationService {
         let census = store.census();
         FederationService::new(
+            Arc::clone(&store) as Arc<dyn RegistrationDirectory>,
             store,
             census,
             Arc::new(NoLocalEntities),

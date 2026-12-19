@@ -21,6 +21,7 @@ use andromeda_configuration::schema::federation::FederationConfig;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, identifier::Identifier};
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription_request::SubscriptionRequest};
+use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
 use sonic_rs::json;
@@ -59,6 +60,7 @@ fn service(registration: &ContextSourceRegistration) -> FederationService {
     let store = Arc::new(FixedRegistrationStore::new(vec![registration.clone()]));
     let census = store.census();
     FederationService::new(
+        Arc::clone(&store) as Arc<dyn RegistrationDirectory>,
         store,
         census,
         Arc::new(NoLocalEntities),

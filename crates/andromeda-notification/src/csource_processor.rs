@@ -30,7 +30,7 @@ use andromeda_ngsi_ld_model::{
     notification::{CsrChangeEvent, CsrTriggerReason},
     registration::ContextSourceRegistration,
 };
-use andromeda_registration::store::RegistrationStore;
+use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_subscription::{
     change::{CsourceSubscriptionChange, UpsertKind},
     compilation::compile_csource_subscription,
@@ -55,7 +55,7 @@ pub struct CsourceNotificationProcessor {
     /// The tenant's subscriptions, read to refresh the cache.
     lookup: Arc<dyn SubscriptionLookup>,
     /// The tenant's registrations, matched against each subscription.
-    csr_repo: Arc<dyn RegistrationStore>,
+    directory: Arc<dyn RegistrationDirectory>,
     /// The write order that decides which change notifies a subscription.
     order: Arc<dyn CsourceChangeOrder>,
     /// The compiled active context source subscriptions, keyed by id.
@@ -77,7 +77,7 @@ pub struct CsourceNotificationProcessorDeps {
     /// outcome.
     pub accounting: Arc<dyn NotificationAccounting>,
     /// The tenant's context source registrations.
-    pub csr_repo: Arc<dyn RegistrationStore>,
+    pub directory: Arc<dyn RegistrationDirectory>,
     /// The registrations each subscription was notified of.
     pub notified: Arc<dyn NotifiedRegistrationStore>,
     /// The order the tenant's registrations and subscriptions were written in.
@@ -98,7 +98,7 @@ impl CsourceNotificationProcessor {
             target,
             lookup,
             accounting,
-            csr_repo,
+            directory,
             notified,
             order,
             engine,
@@ -108,7 +108,7 @@ impl CsourceNotificationProcessor {
         CsourceNotificationProcessor {
             target: target.clone(),
             lookup,
-            csr_repo,
+            directory,
             order,
             cache: CsourceSubscriptionCache::new(),
             membership: CsourceMembership::new(notified),
@@ -204,7 +204,7 @@ impl CsourceNotificationProcessor {
             return;
         }
 
-        let matching = match matching_registrations(self.csr_repo.as_ref(), compiled_sub).await {
+        let matching = match matching_registrations(self.directory.as_ref(), compiled_sub).await {
             Ok(matching) => matching,
             Err(error) => {
                 error!("Failed to fetch CSRs for subscription {} notification: {}", sub_id, error);
@@ -278,7 +278,7 @@ impl CsourceNotificationProcessor {
         };
         let mut current = Vec::with_capacity(beyond.len());
         for identifier in beyond {
-            match self.csr_repo.get(&identifier).await {
+            match self.directory.get(&identifier).await {
                 Ok(state) => current.push((identifier, state)),
                 // A record that cannot be re-read is kept rather than withdrawn
                 // on a guess.
@@ -294,7 +294,7 @@ impl CsourceNotificationProcessor {
     async fn current_states(&self, registrations: &[&ContextSourceRegistration]) -> Vec<(Identifier, Option<ContextSourceRegistration>)> {
         let mut current = Vec::with_capacity(registrations.len());
         for registration in registrations {
-            let state = match self.csr_repo.get(&registration.id).await {
+            let state = match self.directory.get(&registration.id).await {
                 Ok(state) => state,
                 Err(error) => {
                     error!("Failed to re-read CSR {} for its initial notification: {}", registration.id, error);

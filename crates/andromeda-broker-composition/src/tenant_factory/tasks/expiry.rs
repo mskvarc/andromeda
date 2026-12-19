@@ -33,7 +33,7 @@ use andromeda_registration::{
     expiry::RegistrationExpiry,
     registration_census::RegistrationCensus,
     removal_hook::RegistrationRemovalHook,
-    store::RegistrationStore,
+    store::expired_registrations::ExpiredRegistrations,
 };
 use andromeda_retry::schedule::BackoffSchedule;
 use andromeda_subscription::{expiry::SubscriptionExpiry, lifecycle::SubscriptionService, variant::SubscriptionVariant};
@@ -95,7 +95,7 @@ pub(super) fn register_expiry_workers(
     register_registration_expiry(
         supervisor,
         shared_pacer(),
-        Arc::clone(&storage.background.registrations) as Arc<dyn RegistrationStore>,
+        Arc::clone(&storage.background.registrations) as Arc<dyn ExpiredRegistrations>,
         storage.registration_census.clone(),
         Arc::new(registration_changes.clone()),
         tenant_services
@@ -260,7 +260,7 @@ where
 fn register_registration_expiry(
     supervisor: &TaskSupervisor,
     pacer: Arc<BackgroundPacer>,
-    store: Arc<dyn RegistrationStore>,
+    expired: Arc<dyn ExpiredRegistrations>,
     census: RegistrationCensus,
     change_sink: Arc<dyn RegistrationChangeSink>,
     removal_hook: Option<Arc<dyn RegistrationRemovalHook>>,
@@ -274,7 +274,7 @@ fn register_registration_expiry(
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(cadence)),
         ShutdownPolicy::new(cadence),
     );
-    let expiry = Arc::new(RegistrationExpiry::new(store, census, Some(change_sink), removal_hook));
+    let expiry = Arc::new(RegistrationExpiry::new(expired, census, Some(change_sink), removal_hook));
     let task = ScheduledTask::new(registration, schedule, move |execution| {
         let expiry = Arc::clone(&expiry);
         let pacer = Arc::clone(&pacer);

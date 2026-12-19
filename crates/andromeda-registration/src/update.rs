@@ -53,7 +53,7 @@ impl RegistrationService {
         fragment.additional_properties = properties;
         // Nothing is modified, so `modifiedAt` stays and no change is announced (clause 4.8).
         if fragment.is_empty() {
-            return self.repo.get(id).await?.map(drop).ok_or_else(|| RegistrationError::not_found(id));
+            return self.directory.get(id).await?.map(drop).ok_or_else(|| RegistrationError::not_found(id));
         }
         // A stored `jsonldContext` the fragment leaves in place was admitted
         // when it was written; an update touching nothing else is not refused
@@ -67,7 +67,7 @@ impl RegistrationService {
         let HeldRegistration {
             registration: before,
             mut write,
-        } = self.repo.begin_update(id).await?.ok_or_else(|| RegistrationError::not_found(id))?;
+        } = self.records.begin_update(id).await?.ok_or_else(|| RegistrationError::not_found(id))?;
         let resolved = apply_fragment(before.clone(), &fragment);
         // Clause 5.9.3.4 evaluates the rules against the registration as it
         // will be after the merge, not against the fragment alone.
@@ -103,7 +103,6 @@ mod tests {
         fixed_store::{FixedStore, registration},
         registration_body::RegistrationBody,
         service_fixture::{RecordingSink, offline_engine, service_over},
-        store::RegistrationStore,
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{
@@ -126,7 +125,7 @@ mod tests {
 
     /// A service over `store` publishing its change events to `sink`.
     fn service_publishing_to(store: &Arc<FixedStore>, sink: Option<Arc<dyn RegistrationChangeSink>>) -> RegistrationService {
-        service_over(Arc::clone(store) as Arc<dyn RegistrationStore>, offline_engine(), sink)
+        service_over(Arc::clone(store), offline_engine(), sink)
     }
 
     /// `context` as the request handler admits it.
