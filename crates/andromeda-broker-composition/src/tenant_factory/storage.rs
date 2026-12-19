@@ -200,7 +200,7 @@ pub(super) async fn initialize_storage(
             BuiltCache::Unloaded
         }
     };
-    load_snapshot_subscriptions(&subscription_cache, background.snapshot_store.as_ref(), &subscription_repository).await;
+    load_snapshot_subscriptions(&subscription_cache, background.snapshot_ports.records.as_ref(), &subscription_repository).await;
     let spatial = compose_spatial(
         config.entity.spatial_index.consistency,
         &serving.entity_ports.spatial_snapshots,

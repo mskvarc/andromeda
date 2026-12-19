@@ -35,7 +35,7 @@ use andromeda_postgresql_context_store::{
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookup;
 use andromeda_postgresql_pool::pool_share::PoolShare;
 use andromeda_postgresql_temporal_store::{columnstore_capability::ColumnstoreSupport, repo::TemporalRepository};
-use andromeda_snapshot::store::SnapshotStore;
+use andromeda_snapshot::store::{preparation_jobs::PreparationJobs, snapshot_lifetime::SnapshotLifetime, snapshot_records::SnapshotRecords};
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -64,8 +64,8 @@ pub(super) struct TenantStores {
     pub(super) entity_map_store: Arc<dyn EntityMapStore>,
     /// The paged queries sent by POST the tenant holds for their page links.
     pub(super) posted_query_store: Arc<dyn PostedQueryStore>,
-    /// Snapshot control records and their lifecycle state.
-    pub(super) snapshot_store: Arc<dyn SnapshotStore>,
+    /// Capabilities of the tenant's Snapshot repository.
+    pub(super) snapshot_ports: SnapshotStoragePorts,
     /// The tenant's stored `@context`s, their hit counts and cache entries.
     pub(super) contexts: Arc<JsonLdContextRepository>,
     /// The tenant's JSON-LD engine, reading the stored and cached `@context`s
@@ -130,7 +130,7 @@ impl TenantStores {
             entity_ports: EntityStoragePorts::of(&entity_repository),
             entity_map_store: Arc::new(EntityMapRepository::new(pool)),
             posted_query_store: Arc::new(PostedQueryRepository::new(pool)),
-            snapshot_store: Arc::new(SnapshotRepository::new(pool)),
+            snapshot_ports: SnapshotStoragePorts::of(&Arc::new(SnapshotRepository::new(pool))),
             contexts: contexts.repository,
             engine: contexts.engine,
         }
@@ -178,6 +178,27 @@ impl EntityStoragePorts {
             spatial_snapshots: Arc::clone(repository) as Arc<dyn EntitySpatialSnapshotSource>,
             deletion_outline: Arc::clone(repository) as Arc<dyn DeletionOutlineReader>,
             entity_types: Arc::clone(repository) as Arc<dyn EntityTypeReader>,
+        }
+    }
+}
+
+/// Focused capabilities supplied by the tenant's Snapshot repository.
+pub(super) struct SnapshotStoragePorts {
+    /// Snapshot control records, and the branches they publish.
+    pub(super) records: Arc<dyn SnapshotRecords>,
+    /// Preparation claims, carried out of `preparing`.
+    pub(super) preparation_jobs: Arc<dyn PreparationJobs>,
+    /// Expiry, purges and the tenant quotas.
+    pub(super) lifetime: Arc<dyn SnapshotLifetime>,
+}
+
+impl SnapshotStoragePorts {
+    /// Every capability of `repository`.
+    fn of(repository: &Arc<SnapshotRepository>) -> SnapshotStoragePorts {
+        SnapshotStoragePorts {
+            records: Arc::clone(repository) as Arc<dyn SnapshotRecords>,
+            preparation_jobs: Arc::clone(repository) as Arc<dyn PreparationJobs>,
+            lifetime: Arc::clone(repository) as Arc<dyn SnapshotLifetime>,
         }
     }
 }

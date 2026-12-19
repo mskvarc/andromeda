@@ -25,9 +25,11 @@ pub(super) fn compose_snapshot_services(
     delivery_signal: Arc<dyn StatusDeliverySignal>,
 ) -> (Arc<SnapshotPreparation>, Arc<SnapshotService>) {
     let snapshot = &config.snapshot;
+    let ports = &storage.serving.snapshot_ports;
     let preparation = Arc::new(SnapshotPreparation::new(
         sources,
-        Arc::clone(&storage.serving.snapshot_store),
+        Arc::clone(&ports.preparation_jobs),
+        Arc::clone(&ports.lifetime),
         Arc::clone(writes),
         SnapshotPreparationConfig {
             capture_page_size: snapshot.preparation.page_size.get(),
@@ -39,7 +41,8 @@ pub(super) fn compose_snapshot_services(
         },
     ));
     let service = Arc::new(SnapshotService::new(
-        Arc::clone(&storage.serving.snapshot_store),
+        Arc::clone(&ports.records),
+        Arc::clone(&ports.lifetime),
         Some(slotted_preparation_start(slots, Arc::clone(&preparation), Arc::clone(&delivery_signal))),
         Some(delivery_signal),
         SnapshotServiceConfig {

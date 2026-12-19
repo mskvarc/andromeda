@@ -20,7 +20,7 @@ use andromeda_snapshot::{
     executor::{SnapshotPreparation, SnapshotPreparationOutcome},
     expiry::SnapshotExpiry,
     status_delivery_signal::StatusDeliverySignal,
-    store::SnapshotStore,
+    store::snapshot_lifetime::SnapshotLifetime,
 };
 use andromeda_task_runtime::{
     criticality::TaskCriticality,
@@ -115,10 +115,10 @@ pub(super) fn register_snapshot_workers(
 pub(super) fn register_snapshot_expiry(
     supervisor: &TaskSupervisor,
     pacer: Arc<BackgroundPacer>,
-    store: Arc<dyn SnapshotStore>,
+    lifetime: Arc<dyn SnapshotLifetime>,
     cadence: Duration,
 ) -> Result<(), TenantAssemblyError> {
-    let expiry = Arc::new(SnapshotExpiry::new(store));
+    let expiry = Arc::new(SnapshotExpiry::new(lifetime));
     register_expiry_sweep(supervisor, pacer, Obligation::SnapshotExpiry, "snapshot-expiry", cadence, move |cutoff| {
         let expiry = Arc::clone(&expiry);
         async move { expiry.execute(cutoff).await.map_err(classify_snapshot_failure) }

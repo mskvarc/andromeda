@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Ident
 use andromeda_ngsi_ld_model::query::body::Query;
 use andromeda_postgresql_context_store::{snapshot::repo::SnapshotRepository, subscription::repo::SubscriptionRepository};
 use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
-use andromeda_snapshot::store::SnapshotStore;
+use andromeda_snapshot::store::snapshot_records::SnapshotRecords;
 use andromeda_subscription::store::subscription_lookup::SubscriptionLookup;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;

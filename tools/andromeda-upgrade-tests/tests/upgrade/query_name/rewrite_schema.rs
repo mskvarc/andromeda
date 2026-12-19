@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::snapshot::SnapshotStatus;
 use andromeda_postgresql_context_store::snapshot::repo::SnapshotRepository;
 use andromeda_postgresql_seaquery::statement::Statement;
-use andromeda_snapshot::store::{InsertSnapshotParams, SnapshotStore};
+use andromeda_snapshot::store::{InsertSnapshotParams, snapshot_records::SnapshotRecords};
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use chrono::{TimeDelta, Utc};
 use pretty_assertions::assert_eq;

@@ -21,7 +21,7 @@ use crate::{
     snapshot_invariant::SnapshotInvariant,
     snapshot_validation_reason::SnapshotValidationReason,
     status_delivery_signal::StatusDeliverySignal,
-    store::SnapshotStore,
+    store::{snapshot_lifetime::SnapshotLifetime, snapshot_records::SnapshotRecords},
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, user_context_admission::AdmittedContext};
@@ -54,8 +54,11 @@ pub struct SnapshotServiceConfig {
 
 /// Service for managing NGSI-LD entity snapshots.
 pub struct SnapshotService {
-    /// The Snapshot store.
-    repo: Arc<dyn SnapshotStore>,
+    /// Where the Snapshot control records are created, read, patched and
+    /// deleted.
+    records: Arc<dyn SnapshotRecords>,
+    /// Where purges and the tenant quotas remove Snapshots.
+    lifetime: Arc<dyn SnapshotLifetime>,
     /// Starts a created or cloned Snapshot's preparation ahead of the
     /// scheduled sweep.
     preparation: Option<Arc<dyn PreparationStart>>,
@@ -66,20 +69,23 @@ pub struct SnapshotService {
 }
 
 impl SnapshotService {
-    /// Create a new snapshot service backed by the given store. `preparation`
-    /// is what [`SnapshotService::prepare_created`] starts a freshly created
+    /// Create a new snapshot service keeping its records in `records` and
+    /// removing Snapshots through `lifetime`. `preparation` is what
+    /// [`SnapshotService::prepare_created`] starts a freshly created
     /// snapshot's preparation on, so it does not wait for the next scheduled
     /// sweep. `delivery_signal` wakes the durable status-delivery drain after a
     /// metadata update enqueues notifications, so they are not left to the
     /// drain's idle fallback interval.
     pub const fn new(
-        repo: Arc<dyn SnapshotStore>,
+        records: Arc<dyn SnapshotRecords>,
+        lifetime: Arc<dyn SnapshotLifetime>,
         preparation: Option<Arc<dyn PreparationStart>>,
         delivery_signal: Option<Arc<dyn StatusDeliverySignal>>,
         config: SnapshotServiceConfig,
     ) -> SnapshotService {
         SnapshotService {
-            repo,
+            records,
+            lifetime,
             preparation,
             delivery_signal,
             config,
@@ -134,7 +140,7 @@ impl SnapshotService {
             None => build_snapshot_id()?,
         };
 
-        if self.repo.exists(&id).await? {
+        if self.records.exists(&id).await? {
             return Err(SnapshotError::already_exists(&id));
         }
 
@@ -165,7 +171,7 @@ impl SnapshotService {
             .build();
 
         let query_context = JsonLiteral::admit(context.resolved_context().text()).map_err(SnapshotInvariant::QueryContextText)?;
-        self.repo.create(to_insert_params(&snapshot, query_context)).await?;
+        self.records.create(to_insert_params(&snapshot, query_context)).await?;
         self.enforce_quotas(&snapshot.id).await;
 
         Ok(snapshot)
@@ -180,16 +186,16 @@ impl SnapshotService {
     /// Failing to delete an expired record or to touch `last_used_at` is logged
     /// rather than returned.
     pub async fn get(&self, id: &Identifier) -> Result<Snapshot, SnapshotError> {
-        let snapshot = self.repo.get(id).await?.ok_or_else(|| SnapshotError::not_found(id))?;
+        let snapshot = self.records.get(id).await?.ok_or_else(|| SnapshotError::not_found(id))?;
 
         if snapshot.expires_at < Utc::now() {
-            if let Err(e) = self.repo.delete(id).await {
+            if let Err(e) = self.records.delete(id).await {
                 tracing::error!(error = %e, snapshot_id = %id, "Failed to delete expired snapshot");
             }
             return Err(SnapshotError::not_found(id));
         }
 
-        if let Err(e) = self.repo.touch_last_used(id).await {
+        if let Err(e) = self.records.touch_last_used(id).await {
             tracing::warn!(error = %e, snapshot_id = %id, "Failed to update snapshot last_used_at");
         }
 
@@ -248,7 +254,7 @@ impl SnapshotService {
         let persisted_lifetime = effective_lifetime.as_ref().map(|(lifetime, _)| lifetime);
         let new_expires_at = effective_lifetime.as_ref().map(|(_, expires_at)| *expires_at);
 
-        self.repo
+        self.records
             .update_metadata(id, persisted_lifetime, patch_priority, endpoint, receiver_info, new_expires_at)
             .await?;
 
@@ -269,7 +275,7 @@ impl SnapshotService {
     /// Returns [`SnapshotError::NotFound`] when no row was removed, and the
     /// store's own failure when the deletion does not complete.
     pub async fn delete(&self, id: &Identifier) -> Result<(), SnapshotError> {
-        let deleted = self.repo.delete(id).await?;
+        let deleted = self.records.delete(id).await?;
         if deleted == 0 {
             return Err(SnapshotError::not_found(id));
         }
@@ -294,7 +300,7 @@ impl SnapshotService {
             Some(id) => id,
             None => build_snapshot_id()?,
         };
-        if self.repo.exists(&new_id).await? {
+        if self.records.exists(&new_id).await? {
             return Err(SnapshotError::already_exists(&new_id));
         }
 
@@ -323,7 +329,7 @@ impl SnapshotService {
         let query_context = JsonLiteral::admit(ContextSpec::core_only().resolved_context().text()).map_err(SnapshotInvariant::QueryContextText)?;
         let mut params = to_insert_params(&cloned, query_context);
         params.clone_source_id = Some(source_id);
-        self.repo.create(params).await?;
+        self.records.create(params).await?;
         self.enforce_quotas(&cloned.id).await;
 
         Ok(cloned)
@@ -335,7 +341,11 @@ impl SnapshotService {
     /// that fails is logged rather than answered: the create or clone itself
     /// succeeded, and the next create or clone checks again.
     async fn enforce_quotas(&self, created: &Identifier) {
-        match self.repo.enforce_quotas(self.config.tenant_count_quota, self.config.tenant_byte_quota).await {
+        match self
+            .lifetime
+            .enforce_quotas(self.config.tenant_count_quota, self.config.tenant_byte_quota)
+            .await
+        {
             Ok(evicted) => {
                 for id in evicted {
                     info!(snapshot_id = %id, "Snapshot evicted by tenant resource quota");

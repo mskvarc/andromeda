@@ -87,7 +87,7 @@ impl SnapshotExecutor {
                 CaptureRound::Spoiled(position, failure) => {
                     warn!(snapshot_id = %snapshot.id, query = ?position, "Snapshot query failed after staging part of its result; capturing every query again without it");
                     held.hold(position, failure);
-                    if !restart_staging(self.snapshot_repo.as_ref(), &snapshot.id, claimed_by, self.lease).await? {
+                    if !restart_staging(self.jobs.as_ref(), &snapshot.id, claimed_by, self.lease).await? {
                         return Err(SnapshotInvariant::ClaimLost {
                             snapshot: snapshot.id.clone(), // clone: the error owns the Snapshot it names.
                         }

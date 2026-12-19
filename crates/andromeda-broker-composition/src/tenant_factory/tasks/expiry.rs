@@ -113,7 +113,7 @@ pub(super) fn register_expiry_workers(
         interval,
         EntityExpiryBatchSize::from(config.expiry.batch_size),
     )?;
-    register_snapshot_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.snapshot_store), interval)?;
+    register_snapshot_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.snapshot_ports.lifetime), interval)?;
     register_entity_map_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.entity_map_store), interval)?;
     register_posted_query_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.posted_query_store), interval)?;
     // Clause 5.13.1: "Implementations shall periodically invalidate the "Cached"

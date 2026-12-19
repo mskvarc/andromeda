@@ -9,7 +9,7 @@
 //! go unnotified (clause 5.8.6).
 
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_snapshot::store::SnapshotStore;
+use andromeda_snapshot::store::snapshot_records::SnapshotRecords;
 use andromeda_subscription::{cache::SubscriptionCache, store::subscription_lookup::SubscriptionLookup};
 
 /// Load the active Subscriptions of every Snapshot the tenant holds into
@@ -17,7 +17,7 @@ use andromeda_subscription::{cache::SubscriptionCache, store::subscription_looku
 ///
 /// A branch that cannot be listed is logged and skipped, as the live target's
 /// load is: the runtime still serves, and each other branch is loaded.
-pub(super) async fn load_snapshot_subscriptions(cache: &SubscriptionCache, snapshots: &dyn SnapshotStore, lookup: &(impl SubscriptionLookup + ?Sized)) {
+pub(super) async fn load_snapshot_subscriptions(cache: &SubscriptionCache, snapshots: &dyn SnapshotRecords, lookup: &(impl SubscriptionLookup + ?Sized)) {
     let targets = match snapshots.published_targets().await {
         Ok(targets) => targets,
         Err(error) => {

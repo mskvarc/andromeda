@@ -1,6 +1,6 @@
-//! `SnapshotStore` trait implementation for `SnapshotRepository`.
+//! The snapshot store ports, answered by `SnapshotRepository`.
 //!
-//! The implementation dispatches to the statement modules by concern: creation,
+//! Each port dispatches to the statement modules by concern: creation,
 //! the control record and its preparation state, reaping, preparation claims,
 //! publication and quotas.
 
@@ -34,14 +34,20 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_snapshot::{
     error::SnapshotError,
-    store::{InsertSnapshotParams, SnapshotPreparationJob, SnapshotStore},
+    store::{
+        InsertSnapshotParams,
+        SnapshotPreparationJob,
+        preparation_jobs::PreparationJobs,
+        snapshot_lifetime::SnapshotLifetime,
+        snapshot_records::SnapshotRecords,
+    },
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use std::time::Duration;
 
 #[async_trait]
-impl SnapshotStore for SnapshotRepository {
+impl SnapshotRecords for SnapshotRepository {
     async fn create(&self, params: InsertSnapshotParams<'_>) -> Result<(), SnapshotError> {
         create_snapshot(self.pool(), params).await
     }
@@ -62,6 +68,38 @@ impl SnapshotStore for SnapshotRepository {
         read_published_targets(self.pool()).await
     }
 
+    async fn update_metadata(
+        &self,
+        id: &Identifier,
+        lifetime: Option<&Iso8601Duration>,
+        priority: Option<SnapshotPriority>,
+        endpoint: Option<Option<&url::Url>>,
+        receiver_info: Option<Option<Vec<KeyValuePair>>>,
+        new_expires_at: Option<DateTime<Utc>>,
+    ) -> Result<u64, SnapshotError> {
+        update_snapshot_metadata(
+            self.pool(),
+            id,
+            lifetime,
+            priority,
+            MetadataChange::from(endpoint),
+            MetadataChange::from(receiver_info),
+            new_expires_at,
+        )
+        .await
+    }
+
+    async fn delete(&self, id: &Identifier) -> Result<u64, SnapshotError> {
+        delete_snapshot(self.pool(), id).await
+    }
+
+    async fn touch_last_used(&self, id: &Identifier) -> Result<(), SnapshotError> {
+        touch_last_used(self.pool(), id).await
+    }
+}
+
+#[async_trait]
+impl PreparationJobs for SnapshotRepository {
     async fn staging_target(&self, id: &Identifier) -> Result<Option<SnapshotTarget>, SnapshotError> {
         resolve_snapshot_staging_target(self.pool(), id).await
     }
@@ -86,27 +124,6 @@ impl SnapshotStore for SnapshotRepository {
         release_preparation(self.pool(), id, claimed_by).await
     }
 
-    async fn update_metadata(
-        &self,
-        id: &Identifier,
-        lifetime: Option<&Iso8601Duration>,
-        priority: Option<SnapshotPriority>,
-        endpoint: Option<Option<&url::Url>>,
-        receiver_info: Option<Option<Vec<KeyValuePair>>>,
-        new_expires_at: Option<DateTime<Utc>>,
-    ) -> Result<u64, SnapshotError> {
-        update_snapshot_metadata(
-            self.pool(),
-            id,
-            lifetime,
-            priority,
-            MetadataChange::from(endpoint),
-            MetadataChange::from(receiver_info),
-            new_expires_at,
-        )
-        .await
-    }
-
     async fn update_status(
         &self,
         id: &Identifier,
@@ -129,10 +146,13 @@ impl SnapshotStore for SnapshotRepository {
         promote_staged_branch(self.pool(), id, claimed_by, status, queries_details, temporal_queries_details).await
     }
 
-    async fn delete(&self, id: &Identifier) -> Result<u64, SnapshotError> {
-        delete_snapshot(self.pool(), id).await
+    async fn promote_clone(&self, source_id: &Identifier, target_id: &Identifier, claimed_by: LeaseHolder) -> Result<(), SnapshotError> {
+        promote_context_clone(self.pool(), source_id, target_id, claimed_by).await
     }
+}
 
+#[async_trait]
+impl SnapshotLifetime for SnapshotRepository {
     async fn purge_candidates(&self) -> Result<Vec<PurgeCandidate>, SnapshotError> {
         read_purge_candidates(self.pool()).await
     }
@@ -141,19 +161,11 @@ impl SnapshotStore for SnapshotRepository {
         delete_snapshot(self.pool(), id).await
     }
 
-    async fn promote_clone(&self, source_id: &Identifier, target_id: &Identifier, claimed_by: LeaseHolder) -> Result<(), SnapshotError> {
-        promote_context_clone(self.pool(), source_id, target_id, claimed_by).await
-    }
-
     async fn delete_expired(&self, cutoff: DateTime<Utc>) -> Result<u64, SnapshotError> {
         delete_expired_snapshots(self.pool(), cutoff).await
     }
 
     async fn enforce_quotas(&self, count_quota: Option<usize>, byte_quota: Option<u64>) -> Result<Vec<Identifier>, SnapshotError> {
         enforce_snapshot_quotas(self.pool(), count_quota, byte_quota).await
-    }
-
-    async fn touch_last_used(&self, id: &Identifier) -> Result<(), SnapshotError> {
-        touch_last_used(self.pool(), id).await
     }
 }
