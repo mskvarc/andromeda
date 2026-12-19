@@ -18,19 +18,12 @@ use andromeda_context_commit::{
     write_outcome::WriteOutcome,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity::{
-    entity_snapshot::EntitySnapshot,
-    error::EntityError,
-    port::{reader::EntityReader, retrieved_entity::RetrievedEntity},
-};
-use andromeda_ngsi_ld_entity::entity_state::EntityState;
+use andromeda_entity::{entity_snapshot::EntitySnapshot, error::EntityError, port::entity_snapshot_reader::EntitySnapshotReader};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
-use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
-use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use async_trait::async_trait;
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 
 /// What one commit attempted for the Entity.
@@ -92,25 +85,7 @@ impl DeletedWhileFolding {
 }
 
 #[async_trait]
-impl EntityReader for DeletedWhileFolding {
-    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
-        panic!("a Temporal Evolution write reads the Entity's snapshot")
-    }
-
-    async fn get_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
-        panic!("a Temporal Evolution write reads the Entity's snapshot")
-    }
-
-    async fn get_with_sys_attrs(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _returned: &ReturnedAttributes<'_>,
-        _instance_times: InstanceSystemTimes,
-    ) -> Result<Option<RetrievedEntity>, EntityError> {
-        panic!("a Temporal Evolution write reads the Entity's snapshot")
-    }
-
+impl EntitySnapshotReader for DeletedWhileFolding {
     async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
         Ok(self
             .reads
@@ -122,10 +97,6 @@ impl EntityReader for DeletedWhileFolding {
 
     async fn get_snapshot_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
         panic!("a Temporal Evolution write reads one Entity's snapshot")
-    }
-
-    async fn get_sys_attrs_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
-        panic!("a Temporal Evolution write reads the Entity's snapshot")
     }
 }
 

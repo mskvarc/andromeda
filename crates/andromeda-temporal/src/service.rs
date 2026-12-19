@@ -8,7 +8,7 @@ use crate::{
     temporal_write_admission::TemporalWriteAdmission,
 };
 use andromeda_context_commit::committer::ContextCommitter;
-use andromeda_entity::{change_notifier::ChangeNotifier, port::reader::EntityReader};
+use andromeda_entity::{change_notifier::ChangeNotifier, port::entity_snapshot_reader::EntitySnapshotReader};
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_linked_retrieval::admission::TemporalJoin;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -48,7 +48,7 @@ pub struct TemporalService {
     /// Atomic semantic write boundary used by create and append operations.
     pub(crate) writes: Arc<dyn ContextCommitter>,
     /// The current state of the Entity a Temporal Evolution write folds into.
-    pub(crate) entity_reader: Arc<dyn EntityReader>,
+    pub(crate) entity_snapshots: Arc<dyn EntitySnapshotReader>,
     /// The wait between two attempts of a write a concurrent writer superseded.
     pub(crate) retry_delay: Arc<dyn RetryDelay>,
     /// The clause 5.5.4 screening a created or updated evolution passes, whose
@@ -145,7 +145,7 @@ pub struct TemporalQueryResult {
 impl TemporalService {
     /// Create a new temporal service.
     ///
-    /// The reader and mutator ports decouple policy from concrete storage. The write coordinator owns atomic append composition, while the entity reader provides base entity lookups.
+    /// The reader and mutator ports decouple policy from concrete storage. The write coordinator owns atomic append composition, while the entity snapshot reader provides the current state a Temporal Evolution write folds into.
     ///
     /// `notifier` is the one the Core API notifies through, so a change to
     /// current state is notified the same way whichever API made it.
@@ -165,7 +165,7 @@ impl TemporalService {
         linked_retrieval: TemporalJoin,
     ) -> TemporalService {
         let TemporalServicePorts {
-            entity_reader,
+            entity_snapshots,
             reader,
             mutation_barrier,
             mutator,
@@ -177,7 +177,7 @@ impl TemporalService {
             mutation_barrier,
             mutator,
             writes,
-            entity_reader,
+            entity_snapshots,
             retry_delay,
             write_admission,
             notifier,

@@ -69,7 +69,7 @@ mod streamed_page_tests;
 
 use crate::{
     compiled_cache::CompiledQueryCache,
-    port::{query::EntityQueryStore, reader::EntityReader},
+    port::{query::EntityQueryStore, retrieved_entity_reader::RetrievedEntityReader},
     query::remote_linked::RemoteLinkedEntitySource,
     spatial_acceleration::SpatialAcceleration,
 };
@@ -89,8 +89,9 @@ use typed_builder::TypedBuilder;
 /// hold, `None` resolving links against the local store alone.
 #[derive(TypedBuilder)]
 pub struct EntityQueryService {
-    /// The store entities are retrieved from.
-    reader: Arc<dyn EntityReader>,
+    /// The store entities are retrieved from, each with its system times: one
+    /// for a retrieval, many for the Linked Entities a query follows.
+    retrieved_entities: Arc<dyn RetrievedEntityReader>,
     /// The store queries are answered from.
     query_store: Arc<dyn EntityQueryStore>,
     /// The JSON-LD engine every term is expanded and compacted with.

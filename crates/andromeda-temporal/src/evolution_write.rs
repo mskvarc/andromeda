@@ -77,7 +77,7 @@ impl TemporalService {
         let settled = loop {
             let outcome = async {
                 let current = self
-                    .entity_reader
+                    .entity_snapshots
                     .get_snapshot(target, entity_id)
                     .await
                     .map_err(TemporalError::from_entity_failure)?;

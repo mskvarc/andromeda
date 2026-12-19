@@ -233,7 +233,8 @@ fn compose_entity_service(
     let attribute_history = Arc::clone(&storage.serving.temporal_repo) as Arc<dyn AttributeDatasetHistory>;
     Arc::new(EntityService::new(
         EntityServicePorts {
-            reader: Arc::clone(&storage.serving.entity_ports.reader),
+            states: Arc::clone(&storage.serving.entity_ports.states),
+            snapshots: Arc::clone(&storage.serving.entity_ports.snapshots),
             retry_delay: Arc::new(TokioRetryDelay),
             attribute_history,
             writes: Arc::clone(writes),
@@ -256,7 +257,7 @@ fn compose_temporal_service(
 ) -> Arc<TemporalService> {
     Arc::new(TemporalService::new(
         TemporalServicePorts {
-            entity_reader: Arc::clone(&storage.serving.entity_ports.reader),
+            entity_snapshots: Arc::clone(&storage.serving.entity_ports.snapshots),
             reader: Arc::clone(&ports.reader),
             mutation_barrier: Arc::clone(&ports.mutation_barrier),
             mutator: Arc::clone(&storage.serving.temporal_repo) as Arc<dyn TemporalMutator>,
@@ -300,7 +301,7 @@ fn temporal_linked_retrieval(enabled: EnabledExtensions) -> TemporalJoin {
 fn compose_entity_query_service(config: &TenantFactoryConfig, storage: &TenantStorage, forwarding: &Arc<FederationService>) -> Arc<EntityQueryService> {
     Arc::new(
         EntityQueryService::builder()
-            .reader(Arc::clone(&storage.serving.entity_ports.reader))
+            .retrieved_entities(Arc::clone(&storage.serving.entity_ports.retrieved_entities))
             .query_store(Arc::clone(&storage.serving.entity_ports.query))
             .engine(storage.serving.engine.clone())
             .spatial(storage.spatial.clone())

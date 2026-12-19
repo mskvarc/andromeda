@@ -232,7 +232,7 @@ impl ReassemblyScene {
         let store = Arc::new(ScriptedRegistrations::new(registrations, sender_of(&sender_information), registration_failures));
         let federation = federation_over(&store);
         let entity_query = EntityQueryService::builder()
-            .reader(held.clone())
+            .retrieved_entities(held.clone())
             .query_store(held)
             .engine(offline_engine())
             .spatial(SpatialAcceleration::StoreVerified)

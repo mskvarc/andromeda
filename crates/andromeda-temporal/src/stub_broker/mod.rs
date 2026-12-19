@@ -21,7 +21,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
     change_notifier::{ChangeNotifier, SubscriptionMatching},
     configured_policy::{filter_complexity_limits, payload_budget},
-    port::reader::EntityReader,
+    port::entity_snapshot_reader::EntitySnapshotReader,
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_linked_retrieval::admission::TemporalJoin;
@@ -337,11 +337,11 @@ pub(crate) fn service_reading_under(reader: Arc<dyn TemporalHistoryReader>, limi
 
 /// A service reading and writing current state through `entities`, every
 /// other port of it an empty stubbed broker.
-pub(crate) fn service_over_entities<E: EntityReader + ContextCommitter>(entities: Arc<E>) -> TemporalService {
+pub(crate) fn service_over_entities<E: EntitySnapshotReader + ContextCommitter>(entities: Arc<E>) -> TemporalService {
     let broker = Arc::new(StubBroker::new([]));
     TemporalService::new(
         TemporalServicePorts {
-            entity_reader: Arc::clone(&entities) as Arc<dyn EntityReader>,
+            entity_snapshots: Arc::clone(&entities) as Arc<dyn EntitySnapshotReader>,
             reader: Arc::clone(&broker) as Arc<dyn TemporalHistoryReader>,
             mutation_barrier: Arc::clone(&broker) as Arc<dyn TemporalMutationBarrier>,
             mutator: Arc::clone(&broker) as Arc<dyn TemporalMutator>,
@@ -369,7 +369,7 @@ fn service_over_reader(
 ) -> TemporalService {
     TemporalService::new(
         TemporalServicePorts {
-            entity_reader: Arc::clone(&broker) as Arc<dyn EntityReader>,
+            entity_snapshots: Arc::clone(&broker) as Arc<dyn EntitySnapshotReader>,
             reader,
             mutation_barrier: Arc::clone(&broker) as Arc<dyn TemporalMutationBarrier>,
             mutator: Arc::clone(&broker) as Arc<dyn TemporalMutator>,

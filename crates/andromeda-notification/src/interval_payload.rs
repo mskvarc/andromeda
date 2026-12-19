@@ -19,7 +19,7 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
-    port::reader::EntityReader,
+    port::entity_system_times_reader::EntitySystemTimesReader,
     query::{
         EntityQueryService,
         notification_join::{NotificationJoin, linked_attribute_index, notification_linked_graph},
@@ -51,7 +51,7 @@ pub(crate) struct PeriodicPayload<'a> {
     /// The tenant's JSON-LD processor.
     pub(crate) engine: &'a JsonLdEngine,
     /// Entity system-attribute reads.
-    pub(crate) entity_reader: &'a dyn EntityReader,
+    pub(crate) entity_system_times: &'a dyn EntitySystemTimesReader,
     /// Linked-entity resolution for `join`.
     pub(crate) entity_query: &'a EntityQueryService,
 }
@@ -143,7 +143,7 @@ impl PeriodicPayload<'_> {
             SysAttrsInclusion::Strip => return HashMap::new(),
         }
         let ids: Vec<Identifier> = entities.iter().map(|entity| entity.id().clone()).collect();
-        match self.entity_reader.get_sys_attrs_batch(self.target, &ids).await {
+        match self.entity_system_times.get_sys_attrs_batch(self.target, &ids).await {
             Ok(instants) => instants,
             Err(error) => {
                 debug!("Failed to fetch the system attributes of a periodic notification: {}", error);

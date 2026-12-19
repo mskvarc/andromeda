@@ -29,7 +29,8 @@ use crate::{
         attribute_history::AttributeDatasetHistory,
         blocking_executor::BlockingExecutor,
         deletion_outline::DeletionOutlineReader,
-        reader::EntityReader,
+        entity_snapshot_reader::EntitySnapshotReader,
+        entity_state_reader::EntityStateReader,
         service_ports::EntityServicePorts,
     },
     recording_ports::{RecordedCommits, RecordingCommitter, SnapshotReader, UnusedAttributeHistory, UnusedBlockingExecutor},
@@ -284,14 +285,16 @@ fn recording_service_with(notifier: ChangeNotifier, probe: ProbeAnswer, budget: 
         prepare_blocking_threshold: 1024,
         async_side_effect_threshold: 1,
     };
+    let reader = Arc::new(SnapshotReader {
+        state: Arc::clone(&building),
+        modified_at,
+        version,
+        payload_reads: Arc::clone(&payload_reads),
+    });
     let service = EntityService::new(
         EntityServicePorts {
-            reader: Arc::new(SnapshotReader {
-                state: Arc::clone(&building),
-                modified_at,
-                version,
-                payload_reads: Arc::clone(&payload_reads),
-            }) as Arc<dyn EntityReader>,
+            states: Arc::clone(&reader) as Arc<dyn EntityStateReader>,
+            snapshots: reader as Arc<dyn EntitySnapshotReader>,
             retry_delay: Arc::new(ImmediateRetryDelay) as Arc<dyn RetryDelay>,
             attribute_history: Arc::new(UnusedAttributeHistory) as Arc<dyn AttributeDatasetHistory>,
             writes: Arc::new(committer) as Arc<dyn ContextCommitter>,

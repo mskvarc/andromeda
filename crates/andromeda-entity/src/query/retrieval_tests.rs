@@ -7,13 +7,12 @@
 
 use crate::{
     configured_policy::{filter_complexity_limits, geometry_census_limits},
-    entity_snapshot::EntitySnapshot,
     error::EntityError,
     port::{
         page_heads::{EntryStream, PageHead, PageHeads, StoredRow},
         query::{EntityQueryStore, PageRead},
-        reader::EntityReader,
         retrieved_entity::RetrievedEntity,
+        retrieved_entity_reader::RetrievedEntityReader,
         stored_entry::StoredEntry,
     },
     query::{
@@ -83,11 +82,7 @@ fn unexpected(method: &str) -> EntityError {
 }
 
 #[async_trait]
-impl EntityReader for RetrievalStore {
-    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
-        Err(unexpected("get"))
-    }
-
+impl RetrievedEntityReader for RetrievalStore {
     async fn get_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
         Err(unexpected("get_batch"))
     }
@@ -101,18 +96,6 @@ impl EntityReader for RetrievalStore {
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         self.note(instance_times);
         Ok((self.retrieved.state.id() == id).then(|| self.retrieved.clone()))
-    }
-
-    async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
-        Err(unexpected("get_snapshot"))
-    }
-
-    async fn get_snapshot_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
-        Err(unexpected("get_snapshot_batch"))
-    }
-
-    async fn get_sys_attrs_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
-        Err(unexpected("get_sys_attrs_batch"))
     }
 }
 
@@ -212,7 +195,7 @@ fn store_holding(document: &sonic_rs::Value) -> Arc<RetrievalStore> {
 /// A service reading through `store`.
 fn service_over(store: &Arc<RetrievalStore>) -> EntityQueryService {
     EntityQueryService::builder()
-        .reader(Arc::clone(store) as Arc<dyn EntityReader>)
+        .retrieved_entities(Arc::clone(store) as Arc<dyn RetrievedEntityReader>)
         .query_store(Arc::clone(store) as Arc<dyn EntityQueryStore>)
         .engine(JsonLdEngine::builder().allow_remote(false).build().expect("build engine"))
         .spatial(SpatialAcceleration::StoreVerified)

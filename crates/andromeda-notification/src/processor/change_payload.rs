@@ -8,7 +8,7 @@
 
 use andromeda_context_commit::change_event::ChangeEvent;
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity::port::reader::EntityReader;
+use andromeda_entity::port::entity_state_reader::EntityStateReader;
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, entity_types::EntityTypes};
 use andromeda_ngsi_ld_model::entity_change::EntityLifecycle;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use tracing::{debug, error};
 
 /// The entity state a notification of `event` is built from, or `None` when
 /// there is nothing left to notify about.
-pub(super) async fn notified_state(reader: &dyn EntityReader, target: &ContextTarget, event: &ChangeEvent) -> Option<Arc<EntityState>> {
+pub(super) async fn notified_state(reader: &dyn EntityStateReader, target: &ContextTarget, event: &ChangeEvent) -> Option<Arc<EntityState>> {
     match event.change.lifecycle {
         EntityLifecycle::Created | EntityLifecycle::Modified => current_state(reader, target, event).await,
         EntityLifecycle::Deleted => removed_state(event),
@@ -25,7 +25,7 @@ pub(super) async fn notified_state(reader: &dyn EntityReader, target: &ContextTa
 
 /// The entity as the write left it: the state the event carries, or the
 /// stored entity when the event carries none.
-async fn current_state(reader: &dyn EntityReader, target: &ContextTarget, event: &ChangeEvent) -> Option<Arc<EntityState>> {
+async fn current_state(reader: &dyn EntityStateReader, target: &ContextTarget, event: &ChangeEvent) -> Option<Arc<EntityState>> {
     match event.current_payload.as_ref() {
         Some(state) => Some(Arc::clone(state)),
         None => read_entity(reader, target, event).await,
@@ -50,7 +50,7 @@ fn removed_state(event: &ChangeEvent) -> Option<Arc<EntityState>> {
 
 /// Read the entity the event names from the store, reporting a read failure
 /// and answering `None` for an entity that no longer exists.
-async fn read_entity(reader: &dyn EntityReader, target: &ContextTarget, event: &ChangeEvent) -> Option<Arc<EntityState>> {
+async fn read_entity(reader: &dyn EntityStateReader, target: &ContextTarget, event: &ChangeEvent) -> Option<Arc<EntityState>> {
     match reader.get(target, &event.entity_id).await {
         Ok(Some(state)) => Some(state),
         Ok(None) => {

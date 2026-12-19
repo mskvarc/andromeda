@@ -2,7 +2,7 @@
 
 use crate::port::{history_reader::TemporalHistoryReader, mutation_barrier::TemporalMutationBarrier, mutator::TemporalMutator};
 use andromeda_context_commit::committer::ContextCommitter;
-use andromeda_entity::port::reader::EntityReader;
+use andromeda_entity::port::entity_snapshot_reader::EntitySnapshotReader;
 use andromeda_retry::retry_delay::RetryDelay;
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// immediate mutation against deferred work, is not a working service.
 pub struct TemporalServicePorts {
     /// The current state of the Entity a Temporal Evolution write folds into.
-    pub entity_reader: Arc<dyn EntityReader>,
+    pub entity_snapshots: Arc<dyn EntitySnapshotReader>,
     /// Temporal history reads.
     pub reader: Arc<dyn TemporalHistoryReader>,
     /// Ordering of an immediate mutation against deferred temporal work.

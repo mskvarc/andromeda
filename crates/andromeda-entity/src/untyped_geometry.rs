@@ -122,7 +122,7 @@ impl EntityService {
     /// `context` its attribute names are expanded with; `None` when no such
     /// entity exists.
     async fn held_attributes(&self, target: &ContextTarget, id: &Identifier, context: &AdmittedContext) -> Result<Option<HeldAttributes>, EntityError> {
-        Ok(self.reader.get(target, id).await?.map(|existing| HeldAttributes {
+        Ok(self.states.get(target, id).await?.map(|existing| HeldAttributes {
             existing,
             terms: self.write_admission.engine().prepare_term_context(context),
         }))

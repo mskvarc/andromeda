@@ -52,7 +52,7 @@ impl EntityService {
         let id = entity.id;
         let timer = entity::start(EntityOperation::Replace);
         let result: Result<(), EntityError> = async {
-            if self.reader.get_snapshot(target, id).await?.is_none() {
+            if self.snapshots.get_snapshot(target, id).await?.is_none() {
                 return Err(EntityError::not_found(id));
             }
             let mut replacement = Arc::new(EntityState::try_from(identified_as(admitted.into_document(), id)?)?);

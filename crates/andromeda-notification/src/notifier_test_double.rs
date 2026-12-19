@@ -8,13 +8,14 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_delivery::{dispatch::TransportDispatcher, http::config::HttpTransportConfig, mqtt::config::MqttPoolConfig};
 use andromeda_entity::{
     configured_policy::{filter_complexity_limits, geometry_census_limits},
-    entity_snapshot::EntitySnapshot,
     error::EntityError,
     port::{
+        entity_state_reader::EntityStateReader,
+        entity_system_times_reader::EntitySystemTimesReader,
         page_heads::{EntryStream, PageHead, PageHeads},
         query::{EntityQueryStore, PageRead},
-        reader::EntityReader,
         retrieved_entity::RetrievedEntity,
+        retrieved_entity_reader::RetrievedEntityReader,
     },
     query::EntityQueryService,
     spatial_acceleration::SpatialAcceleration,
@@ -109,24 +110,20 @@ impl IntervalSchedule for NoSubscriptions {
     }
 }
 
-/// An entity store holding no entity, read through every entity port.
+/// An entity store holding no entity, read through every entity port a
+/// notifier reads.
 pub(crate) struct NoEntities;
 
 #[async_trait]
-impl EntityReader for NoEntities {
+impl EntityStateReader for NoEntities {
     async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
         Ok(None)
     }
+}
 
+#[async_trait]
+impl RetrievedEntityReader for NoEntities {
     async fn get_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
-        Ok(HashMap::new())
-    }
-
-    async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
-        Ok(None)
-    }
-
-    async fn get_snapshot_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
         Ok(HashMap::new())
     }
 
@@ -139,7 +136,10 @@ impl EntityReader for NoEntities {
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         Ok(None)
     }
+}
 
+#[async_trait]
+impl EntitySystemTimesReader for NoEntities {
     async fn get_sys_attrs_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
         Ok(HashMap::new())
     }
@@ -204,7 +204,7 @@ pub(crate) fn transport() -> Arc<TransportDispatcher> {
 pub(crate) fn entity_query(query_store: Arc<dyn EntityQueryStore>) -> Arc<EntityQueryService> {
     Arc::new(
         EntityQueryService::builder()
-            .reader(Arc::new(NoEntities))
+            .retrieved_entities(Arc::new(NoEntities))
             .query_store(query_store)
             .engine(offline_engine())
             .spatial(SpatialAcceleration::StoreVerified)

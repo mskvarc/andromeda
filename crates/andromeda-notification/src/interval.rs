@@ -11,7 +11,7 @@ use crate::{
 };
 use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
 use andromeda_delivery::{dispatch::TransportDispatcher, endpoint::transport::parse_endpoint_transport, request::NotificationDelivery};
-use andromeda_entity::{port::reader::EntityReader, query::EntityQueryService};
+use andromeda_entity::{port::entity_system_times_reader::EntitySystemTimesReader, query::EntityQueryService};
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_model::subscription::Subscription;
@@ -42,7 +42,7 @@ pub struct IntervalNotificationOperation {
     /// Slot claims and outcome records.
     accounting: Arc<dyn NotificationAccounting>,
     /// System-attribute reads of the matched entities.
-    entity_reader: Arc<dyn EntityReader>,
+    entity_system_times: Arc<dyn EntitySystemTimesReader>,
     /// The paged read of the candidate entities a subscription matches,
     /// language targeting, and linked-entity resolution for the payload.
     entity_query: Arc<EntityQueryService>,
@@ -65,7 +65,7 @@ pub struct IntervalNotificationDeps {
     /// outcome.
     pub accounting: Arc<dyn NotificationAccounting>,
     /// Entity system-attribute reads.
-    pub entity_reader: Arc<dyn EntityReader>,
+    pub entity_system_times: Arc<dyn EntitySystemTimesReader>,
     /// The paged read of the entities a subscription matches, and
     /// linked-entity resolution for `join`, composed as a change-driven
     /// notification's is.
@@ -86,7 +86,7 @@ impl IntervalNotificationOperation {
             target: deps.target,
             schedule: deps.schedule,
             accounting: deps.accounting,
-            entity_reader: deps.entity_reader,
+            entity_system_times: deps.entity_system_times,
             entity_query: deps.entity_query,
             transport: deps.transport,
             engine: deps.engine,
@@ -297,7 +297,7 @@ impl IntervalNotificationOperation {
         PeriodicPayload {
             target: &self.target,
             engine: &self.engine,
-            entity_reader: self.entity_reader.as_ref(),
+            entity_system_times: self.entity_system_times.as_ref(),
             entity_query: &self.entity_query,
         }
     }
@@ -334,7 +334,7 @@ mod tests {
             target: ContextTarget::Live,
             schedule: Arc::new(NoSubscriptions),
             accounting: Arc::<ClaimRecordingStore>::clone(store),
-            entity_reader: Arc::<NoEntities>::clone(&entities),
+            entity_system_times: Arc::<NoEntities>::clone(&entities),
             entity_query: entity_query(entities),
             engine: offline_engine(),
             transport: transport(),

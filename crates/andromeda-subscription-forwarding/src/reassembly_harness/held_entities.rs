@@ -3,13 +3,12 @@
 
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
-    entity_snapshot::EntitySnapshot,
     error::EntityError,
     port::{
         page_heads::{EntryStream, PageHead, PageHeads},
         query::{EntityQueryStore, PageRead},
-        reader::EntityReader,
         retrieved_entity::RetrievedEntity,
+        retrieved_entity_reader::RetrievedEntityReader,
     },
 };
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -52,11 +51,7 @@ impl HeldEntities {
 }
 
 #[async_trait]
-impl EntityReader for HeldEntities {
-    async fn get(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
-        Ok(self.states.get(id).map(Arc::clone))
-    }
-
+impl RetrievedEntityReader for HeldEntities {
     async fn get_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
         Ok(ids
             .iter()
@@ -85,22 +80,6 @@ impl EntityReader for HeldEntities {
             state: Arc::clone(state),
             sys_attrs: HeldEntities::system_times(),
         }))
-    }
-
-    async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
-        Ok(None)
-    }
-
-    async fn get_snapshot_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
-        Ok(HashMap::new())
-    }
-
-    async fn get_sys_attrs_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
-        Ok(ids
-            .iter()
-            .filter(|id| self.states.contains_key(*id))
-            .map(|id| (id.clone(), HeldEntities::system_times()))
-            .collect())
     }
 }
 

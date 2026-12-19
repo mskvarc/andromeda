@@ -8,6 +8,12 @@ pub mod blocking_executor;
 pub mod deletion_outline;
 /// Entity discovery reads.
 pub mod discovery;
+/// Stored states with the version token an optimistic write commits against.
+pub mod entity_snapshot_reader;
+/// One stored Entity state.
+pub mod entity_state_reader;
+/// Entity-level system times, read without their states.
+pub mod entity_system_times_reader;
 /// The types an entity carries, read without its payload.
 pub mod entity_types;
 /// Entity expiry candidates.
@@ -16,12 +22,13 @@ pub mod expiry;
 pub mod page_heads;
 /// Compiled entity queries and capability reporting.
 pub mod query;
-/// Entity payload and snapshot reads.
-pub mod reader;
 /// The Context Registry's view of possibly available types and attributes.
 pub mod registry_types;
 /// One entity read for a retrieval, with its clause 4.8 system times.
 pub mod retrieved_entity;
+/// Stored states with their system times, for a retrieval and the Linked
+/// Entities a query follows.
+pub mod retrieved_entity_reader;
 /// The caller-owned ports entity policy is constructed over.
 pub mod service_ports;
 /// The wake that asks for a background spatial catch-up pass.
