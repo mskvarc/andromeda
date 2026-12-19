@@ -196,7 +196,7 @@ impl EntityService {
             state: removed,
             version,
             sys_attrs,
-        }) = self.reader.get_snapshot(target, id).await?
+        }) = self.snapshots.get_snapshot(target, id).await?
         else {
             return Ok(AfterAttempt::Vanished);
         };

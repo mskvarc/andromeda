@@ -12,10 +12,13 @@ use andromeda_configuration::schema::database::write_reserve::WriteReserve;
 use andromeda_entity::port::{
     deletion_outline::DeletionOutlineReader,
     discovery::EntityDiscoveryStore,
+    entity_snapshot_reader::EntitySnapshotReader,
+    entity_state_reader::EntityStateReader,
+    entity_system_times_reader::EntitySystemTimesReader,
     entity_types::EntityTypeReader,
     expiry::EntityExpirySource,
     query::EntityQueryStore,
-    reader::EntityReader,
+    retrieved_entity_reader::RetrievedEntityReader,
     spatial_snapshot::EntitySpatialSnapshotSource,
 };
 use andromeda_entity_map::store::EntityMapStore;
@@ -151,8 +154,16 @@ impl TenantStores {
 
 /// Focused capabilities supplied by the tenant's entity repository.
 pub(super) struct EntityStoragePorts {
-    /// Entity states and the snapshots optimistic writes check against.
-    pub(super) reader: Arc<dyn EntityReader>,
+    /// One stored state, read for a merge, an untyped geometry check and a
+    /// change notification.
+    pub(super) states: Arc<dyn EntityStateReader>,
+    /// Stored states with the version token optimistic writes commit against.
+    pub(super) snapshots: Arc<dyn EntitySnapshotReader>,
+    /// Stored states with their system times, for a retrieval and the Linked
+    /// Entities a query follows.
+    pub(super) retrieved_entities: Arc<dyn RetrievedEntityReader>,
+    /// Entity-level system times alone, for the periodic notification payload.
+    pub(super) system_times: Arc<dyn EntitySystemTimesReader>,
     /// Paged entity query, shared by request handling and notification evaluation.
     pub(super) query: Arc<dyn EntityQueryStore>,
     /// What the existing entities carry, for clause 5.7 discovery.
@@ -171,7 +182,10 @@ impl EntityStoragePorts {
     /// Every capability of `repository`.
     fn of(repository: &Arc<EntityRepository>) -> EntityStoragePorts {
         EntityStoragePorts {
-            reader: Arc::clone(repository) as Arc<dyn EntityReader>,
+            states: Arc::clone(repository) as Arc<dyn EntityStateReader>,
+            snapshots: Arc::clone(repository) as Arc<dyn EntitySnapshotReader>,
+            retrieved_entities: Arc::clone(repository) as Arc<dyn RetrievedEntityReader>,
+            system_times: Arc::clone(repository) as Arc<dyn EntitySystemTimesReader>,
             query: Arc::clone(repository) as Arc<dyn EntityQueryStore>,
             discovery: Arc::clone(repository) as Arc<dyn EntityDiscoveryStore>,
             expiry: Arc::clone(repository) as Arc<dyn EntityExpirySource>,

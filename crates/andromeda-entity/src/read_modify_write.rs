@@ -111,7 +111,7 @@ impl EntityService {
             let outcome = async {
                 // The commit's transaction depends on nothing the read answers,
                 // so it is made ready beside it.
-                let (snapshot, prepared) = futures::join!(self.reader.get_snapshot(target, id), self.writes.prepare(target, fence));
+                let (snapshot, prepared) = futures::join!(self.snapshots.get_snapshot(target, id), self.writes.prepare(target, fence));
                 let Some(snapshot) = snapshot? else {
                     return Ok(None);
                 };

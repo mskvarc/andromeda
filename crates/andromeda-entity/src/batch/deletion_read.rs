@@ -70,7 +70,7 @@ impl ChunkRead for DeletionRead {
             }
         }
         if !watched.is_empty() {
-            let removed = service.reader.get_snapshot_batch(target, &watched).await?;
+            let removed = service.snapshots.get_snapshot_batch(target, &watched).await?;
             reads.extend(removed.into_iter().map(|(id, snapshot)| (id, DeletionRead::Removed(snapshot))));
         }
         Ok(reads)

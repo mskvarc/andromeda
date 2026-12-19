@@ -40,7 +40,7 @@ use andromeda_delivery::{
     },
     failure_class::FailureClass,
 };
-use andromeda_entity::{error::EntityError, port::reader::EntityReader, query::EntityQueryService};
+use andromeda_entity::{error::EntityError, port::entity_state_reader::EntityStateReader, query::EntityQueryService};
 use andromeda_fan_out::bounded::fan_out_unordered;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_entity::queried::linked_states::LinkedStates;
@@ -115,7 +115,7 @@ pub struct NotificationProcessor {
     /// Records each delivery's outcome, one write in flight per subscription.
     outcomes: OutcomeBatcher,
     /// Reads the changed entity once per change, shared by every notification.
-    entity_reader: Arc<dyn EntityReader>,
+    entity_states: Arc<dyn EntityStateReader>,
     /// Language targeting, linked-entity reads for `rel{…}` hops and `join`.
     entity_query: Arc<EntityQueryService>,
     /// The compiled subscriptions, with the superseded selections still held.
@@ -142,7 +142,7 @@ pub struct NotificationProcessorDeps {
     /// outcome.
     pub accounting: Arc<dyn NotificationAccounting>,
     /// Current entity reads used to assemble notification data.
-    pub entity_reader: Arc<dyn EntityReader>,
+    pub entity_states: Arc<dyn EntityStateReader>,
     /// Linked-entity query policy used by join projection.
     pub entity_query: Arc<EntityQueryService>,
     /// Tenant JSON-LD processor.
@@ -188,7 +188,7 @@ impl NotificationProcessor {
             outcomes: OutcomeBatcher::new(Arc::clone(&deps.accounting)),
             lookup: deps.lookup,
             accounting: deps.accounting,
-            entity_reader: deps.entity_reader,
+            entity_states: deps.entity_states,
             entity_query: deps.entity_query,
             cache: deps.subscription_cache,
             transport: deps.transport,
@@ -260,7 +260,7 @@ impl NotificationProcessor {
         // subscription is a candidate.
         let read_first = matches!(audience, ChangeAudience::Live) && self.cache.places_by_geo(&target, &event.entity_types);
         let early = if read_first {
-            notified_state(self.entity_reader.as_ref(), &target, &event).await
+            notified_state(self.entity_states.as_ref(), &target, &event).await
         } else {
             None
         };
@@ -273,7 +273,7 @@ impl NotificationProcessor {
         let notified = if read_first {
             early
         } else {
-            notified_state(self.entity_reader.as_ref(), &target, &event).await
+            notified_state(self.entity_states.as_ref(), &target, &event).await
         };
         let states = changed_states(&event, notified.as_deref());
         let mut readings = ChangeReadings::of(&event.change, states, Utc::now());

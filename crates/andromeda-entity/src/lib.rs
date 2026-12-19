@@ -181,7 +181,13 @@ use crate::{
     batch::execution::BatchExecutionConfig,
     change_notifier::ChangeNotifier,
     id_lock::IdLocks,
-    port::{attribute_history::AttributeDatasetHistory, deletion_outline::DeletionOutlineReader, reader::EntityReader, service_ports::EntityServicePorts},
+    port::{
+        attribute_history::AttributeDatasetHistory,
+        deletion_outline::DeletionOutlineReader,
+        entity_snapshot_reader::EntitySnapshotReader,
+        entity_state_reader::EntityStateReader,
+        service_ports::EntityServicePorts,
+    },
     side_effect::{AsyncPreference, SideEffectPlacement, resolve_side_effect_placement},
     write_admission::EntityWriteAdmission,
 };
@@ -200,8 +206,11 @@ pub struct NotificationWriteConfig {
 
 /// Policy for NGSI-LD entity CRUD and batch operations.
 pub struct EntityService {
-    /// Reads entity states and the snapshots optimistic writes compare against.
-    reader: Arc<dyn EntityReader>,
+    /// Reads the stored state a merge starts from and an untyped geometry
+    /// check compares against.
+    states: Arc<dyn EntityStateReader>,
+    /// Reads the snapshots optimistic writes compare against.
+    snapshots: Arc<dyn EntitySnapshotReader>,
     /// Waits between attempts of a write lost to a concurrent writer.
     retry_delay: Arc<dyn RetryDelay>,
     /// Dataset identifiers an attribute has history for, read by attribute deletion.
@@ -236,7 +245,8 @@ impl EntityService {
         batch_config: BatchExecutionConfig,
     ) -> EntityService {
         let EntityServicePorts {
-            reader,
+            states,
+            snapshots,
             retry_delay,
             attribute_history,
             writes,
@@ -245,7 +255,8 @@ impl EntityService {
         let batch_execution = batch_config.clamped_to_usable_limits();
 
         EntityService {
-            reader,
+            states,
+            snapshots,
             retry_delay,
             attribute_history,
             writes,

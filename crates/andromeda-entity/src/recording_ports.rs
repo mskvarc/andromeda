@@ -8,8 +8,8 @@ use crate::{
     port::{
         attribute_history::AttributeDatasetHistory,
         blocking_executor::{BlockingExecutor, BlockingTask},
-        reader::EntityReader,
-        retrieved_entity::RetrievedEntity,
+        entity_snapshot_reader::EntitySnapshotReader,
+        entity_state_reader::EntityStateReader,
         spatial_catch_up_signal::SpatialCatchUpSignal,
     },
 };
@@ -29,7 +29,6 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
-use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use async_lock::{RwLock, RwLockWriteGuardArc};
 use async_trait::async_trait;
@@ -163,26 +162,15 @@ impl SnapshotReader {
 }
 
 #[async_trait]
-impl EntityReader for SnapshotReader {
+impl EntityStateReader for SnapshotReader {
     async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
         self.payload_reads.fetch_add(1, Ordering::Relaxed);
         Ok(Some(Arc::clone(&self.state)))
     }
+}
 
-    async fn get_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
-        self.payload_reads.fetch_add(1, Ordering::Relaxed);
-        Ok(ids
-            .iter()
-            .map(|id| {
-                let retrieved = RetrievedEntity {
-                    state: Arc::clone(&self.state),
-                    sys_attrs: self.sys_attrs(),
-                };
-                (id.clone(), retrieved) // clone: the answer owns its keys
-            })
-            .collect())
-    }
-
+#[async_trait]
+impl EntitySnapshotReader for SnapshotReader {
     async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
         self.payload_reads.fetch_add(1, Ordering::Relaxed);
         Ok(Some(EntitySnapshot {
@@ -207,24 +195,6 @@ impl EntityReader for SnapshotReader {
                 )
             })
             .collect())
-    }
-
-    async fn get_with_sys_attrs(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _returned: &ReturnedAttributes<'_>,
-        _instance_times: InstanceSystemTimes,
-    ) -> Result<Option<RetrievedEntity>, EntityError> {
-        self.payload_reads.fetch_add(1, Ordering::Relaxed);
-        Ok(Some(RetrievedEntity {
-            state: Arc::clone(&self.state),
-            sys_attrs: self.sys_attrs(),
-        }))
-    }
-
-    async fn get_sys_attrs_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
-        Ok(ids.iter().map(|id| (id.clone(), self.sys_attrs())).collect())
     }
 }
 

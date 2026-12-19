@@ -89,7 +89,11 @@ impl EntityQueryService {
             // Clause 4.8: the entity-level system times sit on the stored row
             // beside the state, so they are read with it rather than asked for
             // in a second read.
-            let Some(RetrievedEntity { state, sys_attrs }) = self.reader.get_with_sys_attrs(target, id, &returned, narrowing.instance_times).await? else {
+            let Some(RetrievedEntity { state, sys_attrs }) = self
+                .retrieved_entities
+                .get_with_sys_attrs(target, id, &returned, narrowing.instance_times)
+                .await?
+            else {
                 return Err(EntityError::not_found(id));
             };
             let now = Utc::now();

@@ -86,7 +86,7 @@ impl<'s> CoreLinkedSource<'s> {
         let ids: Vec<Identifier> = candidates.iter().map(|candidate| candidate.id.clone()).collect();
         // Clause 4.8: the entity-level system times come back with each state
         // from the same read.
-        let retrieved = self.service.reader.get_batch(self.target, &ids).await?;
+        let retrieved = self.service.retrieved_entities.get_batch(self.target, &ids).await?;
 
         let compactor = self.service.engine().compactor(self.context);
         let entity_compactor = EntityCompactor::new(&compactor);
@@ -225,11 +225,10 @@ impl LinkedSource for CoreLinkedSource<'_> {
 mod tests {
     use crate::{
         configured_policy::{filter_complexity_limits, geometry_census_limits},
-        entity_snapshot::EntitySnapshot,
         port::{
             page_heads::{EntryStream, PageHead, PageHeads},
             query::{EntityQueryStore, PageRead},
-            reader::EntityReader,
+            retrieved_entity_reader::RetrievedEntityReader,
         },
         query::{core_linked_source::*, remote_linked::RemoteLinkedEntitySource},
         spatial_acceleration::SpatialAcceleration,
@@ -332,11 +331,7 @@ mod tests {
     }
 
     #[async_trait]
-    impl EntityReader for StubStore {
-        async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
-            Err(unsupported("get"))
-        }
-
+    impl RetrievedEntityReader for StubStore {
         async fn get_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
             Ok(ids
                 .iter()
@@ -364,18 +359,6 @@ mod tests {
             _instance_times: InstanceSystemTimes,
         ) -> Result<Option<RetrievedEntity>, EntityError> {
             Err(unsupported("get_with_sys_attrs"))
-        }
-
-        async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
-            Err(unsupported("get_snapshot"))
-        }
-
-        async fn get_snapshot_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
-            Err(unsupported("get_snapshot_batch"))
-        }
-
-        async fn get_sys_attrs_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
-            Err(unsupported("get_sys_attrs_batch"))
         }
     }
 
@@ -526,7 +509,7 @@ mod tests {
     fn build_service(store: StubStore, remote_linked: Option<Arc<dyn RemoteLinkedEntitySource>>) -> EntityQueryService {
         let store = Arc::new(store);
         EntityQueryService::builder()
-            .reader(store.clone() as Arc<dyn EntityReader>)
+            .retrieved_entities(store.clone() as Arc<dyn RetrievedEntityReader>)
             .query_store(store as Arc<dyn EntityQueryStore>)
             .engine(JsonLdEngine::builder().allow_remote(false).build().expect("build engine"))
             .spatial(SpatialAcceleration::StoreVerified)

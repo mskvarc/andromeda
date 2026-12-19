@@ -73,7 +73,7 @@ pub(super) fn compose_notification_query(
 ) -> Arc<EntityQueryService> {
     Arc::new(
         EntityQueryService::builder()
-            .reader(Arc::clone(&stores.entity_ports.reader))
+            .retrieved_entities(Arc::clone(&stores.entity_ports.retrieved_entities))
             .query_store(Arc::clone(&stores.entity_ports.query))
             .engine(stores.engine.clone())
             // The index is the tenant's one; a geo query's bounded step reads
@@ -117,7 +117,7 @@ pub(super) fn compose_notification_processor(
         live_target: storage.live_target.clone(),
         lookup: Arc::clone(subscriptions) as Arc<dyn SubscriptionLookup>,
         accounting: Arc::clone(subscriptions) as Arc<dyn NotificationAccounting>,
-        entity_reader: Arc::clone(&stores.entity_ports.reader),
+        entity_states: Arc::clone(&stores.entity_ports.states),
         entity_query: notification_query,
         engine: stores.engine.clone(),
         transport: Arc::clone(transport),
@@ -230,7 +230,7 @@ pub(super) fn register_interval_notification(
         target: storage.live_target.clone(),
         schedule: Arc::clone(&delivery.subscriptions) as Arc<dyn IntervalSchedule>,
         accounting: delivery.subscriptions,
-        entity_reader: Arc::clone(&storage.background.entity_ports.reader),
+        entity_system_times: Arc::clone(&storage.background.entity_ports.system_times),
         entity_query: delivery.notification_query,
         engine: storage.background.engine.clone(),
         transport: delivery.transport,

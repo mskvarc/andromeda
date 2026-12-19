@@ -10,7 +10,7 @@ mod entity_types;
 mod expiry;
 /// Compiled entity-query execution.
 mod query;
-/// Entity payload and snapshot reads.
+/// The Entity state, snapshot, retrieval and system time reads.
 mod reader;
 /// Typed entity spatial snapshots.
 mod spatial_snapshot;
@@ -80,15 +80,21 @@ mod tests {
         error::EntityError,
         port::{
             discovery::EntityDiscoveryStore,
+            entity_snapshot_reader::EntitySnapshotReader,
+            entity_state_reader::EntityStateReader,
+            entity_system_times_reader::EntitySystemTimesReader,
             expiry::EntityExpirySource,
             query::EntityQueryStore,
-            reader::EntityReader,
+            retrieved_entity_reader::RetrievedEntityReader,
             spatial_snapshot::EntitySpatialSnapshotSource,
         },
     };
     use andromeda_postgresql_pool::fake_database_error::FakeDatabaseError;
 
-    fn assert_reader<T: EntityReader>() {}
+    fn assert_state_reader<T: EntityStateReader>() {}
+    fn assert_snapshot_reader<T: EntitySnapshotReader>() {}
+    fn assert_retrieved_entity_reader<T: RetrievedEntityReader>() {}
+    fn assert_system_times_reader<T: EntitySystemTimesReader>() {}
     fn assert_query_store<T: EntityQueryStore>() {}
     fn assert_discovery_store<T: EntityDiscoveryStore>() {}
     fn assert_expiry_source<T: EntityExpirySource>() {}
@@ -96,7 +102,10 @@ mod tests {
 
     #[test]
     fn entity_repository_implements_every_focused_entity_port() {
-        assert_reader::<EntityRepository>();
+        assert_state_reader::<EntityRepository>();
+        assert_snapshot_reader::<EntityRepository>();
+        assert_retrieved_entity_reader::<EntityRepository>();
+        assert_system_times_reader::<EntityRepository>();
         assert_query_store::<EntityRepository>();
         assert_discovery_store::<EntityRepository>();
         assert_expiry_source::<EntityRepository>();

@@ -11,7 +11,8 @@ use crate::{
         attribute_history::AttributeDatasetHistory,
         blocking_executor::BlockingExecutor,
         deletion_outline::DeletionOutlineReader,
-        reader::EntityReader,
+        entity_snapshot_reader::EntitySnapshotReader,
+        entity_state_reader::EntityStateReader,
         service_ports::EntityServicePorts,
     },
     recording_ports::{UnusedAttributeHistory, UnusedBlockingExecutor},
@@ -39,7 +40,8 @@ pub(crate) fn in_memory_service(store: &Arc<InMemoryStore>, writes: Arc<dyn Cont
     };
     EntityService::new(
         EntityServicePorts {
-            reader: Arc::clone(store) as Arc<dyn EntityReader>,
+            states: Arc::clone(store) as Arc<dyn EntityStateReader>,
+            snapshots: Arc::clone(store) as Arc<dyn EntitySnapshotReader>,
             deletion_outline: Arc::clone(store) as Arc<dyn DeletionOutlineReader>,
             retry_delay: Arc::new(ImmediateRetryDelay) as Arc<dyn RetryDelay>,
             attribute_history: Arc::new(UnusedAttributeHistory) as Arc<dyn AttributeDatasetHistory>,

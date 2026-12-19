@@ -27,14 +27,11 @@ use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     commit_replay::CommitReplay,
     committer::{CommitFuture, ContextCommitter},
+    entity_version::EntityVersion,
     registration_fence::RegistrationFence,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity::{
-    entity_snapshot::EntitySnapshot,
-    error::EntityError,
-    port::{reader::EntityReader, retrieved_entity::RetrievedEntity},
-};
+use andromeda_entity::{entity_snapshot::EntitySnapshot, error::EntityError, port::entity_snapshot_reader::EntitySnapshotReader};
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, entity_types::EntityTypes};
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
@@ -50,7 +47,6 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
-    projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
     split_filter::LeafTruths,
     temporal::{compiled::CompiledTemporalQuery, history_delete::TemporalHistoryDeleteScope, instance_page::DirectedPage},
 };
@@ -221,56 +217,36 @@ impl TemporalHistoryReader for StubBroker {
     }
 }
 
-/// The current state of one known entity: a `Thing` holding no attribute.
-fn thing(id: &Identifier) -> Arc<EntityState> {
+/// The current state of one known entity: a `Thing` holding no attribute, at
+/// its first version.
+fn thing(id: &Identifier) -> EntitySnapshot {
     let thing = "https://example.com/Thing".parse::<EntityTypeName>().expect("valid type IRI");
-    Arc::new(EntityState::new(id.clone(), EntityTypes::one(thing)))
+    EntitySnapshot {
+        state: Arc::new(EntityState::new(id.clone(), EntityTypes::one(thing))),
+        version: EntityVersion::new(1, 1),
+        sys_attrs: SysAttrsSnapshot {
+            created_at: DateTime::<Utc>::UNIX_EPOCH,
+            modified_at: DateTime::<Utc>::UNIX_EPOCH,
+            expires_at: None,
+        },
+    }
+}
+
+impl StubBroker {
+    /// Whether `id` names a known entity that has current state.
+    fn holds_current_state(&self, id: &Identifier) -> bool {
+        matches!(self.current_state, CurrentState::Held) && self.links.contains_key(id)
+    }
 }
 
 #[async_trait]
-impl EntityReader for StubBroker {
-    async fn get(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
-        Ok(self.links.contains_key(id).then(|| thing(id)))
+impl EntitySnapshotReader for StubBroker {
+    async fn get_snapshot(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
+        Ok(self.holds_current_state(id).then(|| thing(id)))
     }
 
-    async fn get_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
-        Ok(ids
-            .iter()
-            .filter(|id| matches!(self.current_state, CurrentState::Held) && self.links.contains_key(*id))
-            .map(|id| {
-                let retrieved = RetrievedEntity {
-                    state: thing(id),
-                    sys_attrs: SysAttrsSnapshot {
-                        created_at: DateTime::<Utc>::UNIX_EPOCH,
-                        modified_at: DateTime::<Utc>::UNIX_EPOCH,
-                        expires_at: None,
-                    },
-                };
-                (id.clone(), retrieved)
-            })
-            .collect())
-    }
-
-    async fn get_with_sys_attrs(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _returned: &ReturnedAttributes<'_>,
-        _instance_times: InstanceSystemTimes,
-    ) -> Result<Option<RetrievedEntity>, EntityError> {
-        panic!("get_with_sys_attrs is not exercised by the traversal harness")
-    }
-
-    async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
-        panic!("get_snapshot is not exercised by the traversal harness")
-    }
-
-    async fn get_snapshot_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
-        panic!("get_snapshot_batch is not exercised by the traversal harness")
-    }
-
-    async fn get_sys_attrs_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
-        panic!("get_sys_attrs_batch is not exercised by the traversal harness")
+    async fn get_snapshot_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
+        Ok(ids.iter().filter(|id| self.holds_current_state(id)).map(|id| (id.clone(), thing(id))).collect())
     }
 }
 

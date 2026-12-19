@@ -8,13 +8,12 @@
 
 use crate::{
     configured_policy::{filter_complexity_limits, geometry_census_limits},
-    entity_snapshot::EntitySnapshot,
     error::EntityError,
     port::{
         page_heads::{EntryStream, PageHead, PageHeads},
         query::{EntityQueryStore, PageRead},
-        reader::EntityReader,
         retrieved_entity::RetrievedEntity,
+        retrieved_entity_reader::RetrievedEntityReader,
     },
     query::EntityQueryService,
     spatial_acceleration::SpatialAcceleration,
@@ -22,10 +21,8 @@ use crate::{
 use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
-use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryCensusLimits;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
@@ -64,11 +61,7 @@ fn unused(method: &str) -> EntityError {
 }
 
 #[async_trait]
-impl EntityReader for UnusedStore {
-    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
-        Err(unused("get"))
-    }
-
+impl RetrievedEntityReader for UnusedStore {
     async fn get_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
         Err(unused("get_batch"))
     }
@@ -81,18 +74,6 @@ impl EntityReader for UnusedStore {
         _instance_times: InstanceSystemTimes,
     ) -> Result<Option<RetrievedEntity>, EntityError> {
         Err(unused("get_with_sys_attrs"))
-    }
-
-    async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
-        Err(unused("get_snapshot"))
-    }
-
-    async fn get_snapshot_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
-        Err(unused("get_snapshot_batch"))
-    }
-
-    async fn get_sys_attrs_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
-        Err(unused("get_sys_attrs_batch"))
     }
 }
 
@@ -168,7 +149,7 @@ pub(crate) fn service_expanding_through(engine: JsonLdEngine) -> EntityQueryServ
 /// through `spatial`; its reader is never called.
 pub(crate) fn service_querying_through(queries: Arc<dyn EntityQueryStore>, spatial: SpatialAcceleration) -> EntityQueryService {
     EntityQueryService::builder()
-        .reader(Arc::new(UnusedStore) as Arc<dyn EntityReader>)
+        .retrieved_entities(Arc::new(UnusedStore) as Arc<dyn RetrievedEntityReader>)
         .query_store(queries)
         .engine(JsonLdEngine::builder().allow_remote(false).build().expect("build engine"))
         .spatial(spatial)
@@ -198,7 +179,7 @@ fn service_with(spatial: SpatialAcceleration, reference_limits: GeometryCensusLi
 fn service_over(spatial: SpatialAcceleration, reference_limits: GeometryCensusLimits, engine: JsonLdEngine) -> EntityQueryService {
     let store = Arc::new(UnusedStore);
     EntityQueryService::builder()
-        .reader(store.clone() as Arc<dyn EntityReader>)
+        .retrieved_entities(store.clone() as Arc<dyn RetrievedEntityReader>)
         .query_store(store as Arc<dyn EntityQueryStore>)
         .engine(engine)
         .spatial(spatial)

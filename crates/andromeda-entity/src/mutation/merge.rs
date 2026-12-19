@@ -133,7 +133,7 @@ impl EntityService {
         key_terms: &ExpansionKeyTerms,
         options: MergeOptions<'_>,
     ) -> Result<(), EntityError> {
-        let Some(existing) = self.reader.get(target, id).await? else {
+        let Some(existing) = self.states.get(target, id).await? else {
             return Ok(());
         };
         for (member, value) in fragment.attribute_members_mut() {

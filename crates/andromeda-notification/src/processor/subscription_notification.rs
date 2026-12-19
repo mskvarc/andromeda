@@ -224,7 +224,7 @@ mod tests {
             live_target: ContextTarget::Live,
             lookup: Arc::new(NoSubscriptions),
             accounting: Arc::<ClaimRecordingStore>::clone(store),
-            entity_reader: Arc::<NoEntities>::clone(&entities),
+            entity_states: Arc::<NoEntities>::clone(&entities),
             entity_query: entity_query(entities),
             engine: offline_engine(),
             transport: transport(),

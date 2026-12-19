@@ -68,7 +68,7 @@ impl EntityQueryService {
             if !unread.is_empty() {
                 // Clause 4.22: an Entity past its `expiresAt` is invalid, so no
                 // hop lands on it.
-                for (_, retrieved) in self.reader.get_batch(target, &unread).await? {
+                for (_, retrieved) in self.retrieved_entities.get_batch(target, &unread).await? {
                     if !retrieved.state.expired_at(at) {
                         linked.insert(standing(retrieved.state, at));
                     }
@@ -108,13 +108,12 @@ fn standing(state: Arc<EntityState>, at: DateTime<Utc>) -> Arc<EntityState> {
 mod tests {
     use crate::{
         configured_policy::{filter_complexity_limits, geometry_census_limits},
-        entity_snapshot::EntitySnapshot,
         error::EntityError,
         port::{
             page_heads::{EntryStream, PageHead, PageHeads},
             query::{EntityQueryStore, PageRead},
-            reader::EntityReader,
             retrieved_entity::RetrievedEntity,
+            retrieved_entity_reader::RetrievedEntityReader,
         },
         query::EntityQueryService,
         spatial_acceleration::SpatialAcceleration,
@@ -157,11 +156,7 @@ mod tests {
     }
 
     #[async_trait]
-    impl EntityReader for Held {
-        async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
-            Err(unread("get"))
-        }
-
+    impl RetrievedEntityReader for Held {
         async fn get_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
             self.batches
                 .lock()
@@ -194,18 +189,6 @@ mod tests {
             _instance_times: InstanceSystemTimes,
         ) -> Result<Option<RetrievedEntity>, EntityError> {
             Err(unread("get_with_sys_attrs"))
-        }
-
-        async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
-            Err(unread("get_snapshot"))
-        }
-
-        async fn get_snapshot_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
-            Err(unread("get_snapshot_batch"))
-        }
-
-        async fn get_sys_attrs_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
-            Err(unread("get_sys_attrs_batch"))
         }
     }
 
@@ -276,7 +259,7 @@ mod tests {
 
     fn service(held: &Arc<Held>) -> EntityQueryService {
         EntityQueryService::builder()
-            .reader(Arc::clone(held) as Arc<dyn EntityReader>)
+            .retrieved_entities(Arc::clone(held) as Arc<dyn RetrievedEntityReader>)
             .query_store(Arc::clone(held) as Arc<dyn EntityQueryStore>)
             .engine(JsonLdEngine::builder().allow_remote(false).build().expect("build engine"))
             .spatial(SpatialAcceleration::StoreVerified)

@@ -110,7 +110,7 @@ impl ChunkRead for EntitySnapshot {
         target: &'a ContextTarget,
         ids: &'a [Identifier],
     ) -> impl Future<Output = Result<HashMap<Identifier, EntitySnapshot>, EntityError>> + Send + 'a {
-        service.reader.get_snapshot_batch(target, ids)
+        service.snapshots.get_snapshot_batch(target, ids)
     }
 
     fn version(&self) -> EntityVersion {

@@ -11,7 +11,7 @@ use crate::{
     entity_snapshot::EntitySnapshot,
     error::EntityError,
     in_memory_rows::{StoredRow, StoredRows},
-    port::{deletion_outline::DeletionOutlineReader, reader::EntityReader, retrieved_entity::RetrievedEntity},
+    port::{deletion_outline::DeletionOutlineReader, entity_snapshot_reader::EntitySnapshotReader, entity_state_reader::EntityStateReader},
 };
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
@@ -24,7 +24,6 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
-use andromeda_ngsi_ld_query::projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use std::{
@@ -214,26 +213,14 @@ impl DeletionOutlineReader for InMemoryStore {
 }
 
 #[async_trait]
-impl EntityReader for InMemoryStore {
+impl EntityStateReader for InMemoryStore {
     async fn get(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<Arc<EntityState>>, EntityError> {
         Ok(self.read(id).map(|row| row.state))
     }
+}
 
-    async fn get_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, RetrievedEntity>, EntityError> {
-        Ok(ids
-            .iter()
-            .filter_map(|id| {
-                self.read(id).map(|row| {
-                    let retrieved = RetrievedEntity {
-                        state: row.state,
-                        sys_attrs: sys_attrs(row.modified_at),
-                    };
-                    (id.clone(), retrieved) // clone: the answer owns the identifiers it is keyed by
-                })
-            })
-            .collect())
-    }
-
+#[async_trait]
+impl EntitySnapshotReader for InMemoryStore {
     async fn get_snapshot(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
         Ok(self.read(id).map(snapshot_of))
     }
@@ -249,27 +236,6 @@ impl EntityReader for InMemoryStore {
                     )
                 })
             })
-            .collect())
-    }
-
-    async fn get_with_sys_attrs(
-        &self,
-        _target: &ContextTarget,
-        id: &Identifier,
-        _returned: &ReturnedAttributes<'_>,
-        _instance_times: InstanceSystemTimes,
-    ) -> Result<Option<RetrievedEntity>, EntityError> {
-        Ok(self.read(id).map(|row| RetrievedEntity {
-            state: row.state,
-            sys_attrs: sys_attrs(row.modified_at),
-        }))
-    }
-
-    async fn get_sys_attrs_batch(&self, _target: &ContextTarget, ids: &[Identifier]) -> Result<HashMap<Identifier, SysAttrsSnapshot>, EntityError> {
-        Ok(ids
-            .iter()
-            // clone: the answer owns the identifiers it is keyed by
-            .filter_map(|id| self.modified_at(id).map(|modified_at| (id.clone(), sys_attrs(modified_at))))
             .collect())
     }
 }
