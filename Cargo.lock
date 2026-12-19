@@ -414,11 +414,11 @@ dependencies = [
  "criterion",
  "dashmap",
  "derive_more",
+ "endonym",
  "futures",
  "geo",
  "indexmap 2.15.0",
  "iri-rs",
- "langtag",
  "moka",
  "pretty_assertions",
  "serde_urlencoded",
@@ -826,12 +826,12 @@ dependencies = [
  "andromeda-ngsi-ld-lexicon",
  "chrono",
  "derive_more",
+ "endonym",
  "headers",
  "http",
  "httpdate",
  "indexmap 2.15.0",
  "iri-rs",
- "langtag",
  "mediatype",
  "pretty_assertions",
  "serde_with",
@@ -1377,11 +1377,11 @@ dependencies = [
  "compact_str",
  "derive_more",
  "either",
+ "endonym",
  "foldhash",
  "hashbrown 0.17.2",
  "indexmap 2.15.0",
  "iri-rs",
- "langtag",
  "pretty_assertions",
  "serde",
  "smallvec",
@@ -1411,10 +1411,10 @@ dependencies = [
  "chrono",
  "compact_str",
  "derive_more",
+ "endonym",
  "indexmap 2.15.0",
  "iri-rs",
  "jsonld",
- "langtag",
  "pretty_assertions",
  "rdfx",
  "serde",
@@ -1504,12 +1504,12 @@ dependencies = [
  "chrono",
  "compact_str",
  "derive_more",
+ "endonym",
  "foldhash",
  "geo",
  "http",
  "indexmap 2.15.0",
  "iri-rs",
- "langtag",
  "mediatype",
  "pretty_assertions",
  "serde",
@@ -1570,9 +1570,9 @@ dependencies = [
  "criterion",
  "derive-where",
  "derive_more",
+ "endonym",
  "insta",
  "iri-rs",
- "langtag",
  "pretty_assertions",
  "proptest",
  "regex",
@@ -1600,7 +1600,7 @@ dependencies = [
  "andromeda-ngsi-ld-value-order",
  "andromeda-ngsi-ld-vocabulary",
  "andromeda-q-corpus",
- "langtag",
+ "endonym",
  "pretty_assertions",
  "proptest",
  "sonic-rs",
@@ -1627,11 +1627,11 @@ dependencies = [
  "andromeda-ngsi-ld-representation",
  "andromeda-ngsi-ld-vocabulary",
  "chrono",
+ "endonym",
  "enumset",
  "geojson",
  "indexmap 2.15.0",
  "iri-rs",
- "langtag",
  "pretty_assertions",
  "serde",
  "sonic-rs",
@@ -1680,9 +1680,9 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "derive_more",
+ "endonym",
  "form_urlencoded",
  "iri-rs",
- "langtag",
  "pretty_assertions",
  "serde",
  "serde_urlencoded",
@@ -1876,9 +1876,9 @@ dependencies = [
  "bigdecimal",
  "cefact-units",
  "chrono",
+ "endonym",
  "foldhash",
  "indexmap 2.15.0",
- "langtag",
  "pretty_assertions",
  "serde",
  "sonic-rs",
@@ -2145,9 +2145,9 @@ dependencies = [
  "cefact-units",
  "chrono",
  "derive_more",
+ "endonym",
  "insta",
  "iri-rs",
- "langtag",
  "pretty_assertions",
  "regex",
  "sea-query",
@@ -2284,10 +2284,10 @@ dependencies = [
  "cefact-units",
  "chrono",
  "derive_more",
+ "endonym",
  "futures",
  "insta",
  "iri-rs",
- "langtag",
  "pretty_assertions",
  "sea-query",
  "sonic-rs",
@@ -2631,10 +2631,10 @@ dependencies = [
  "async-trait",
  "chrono",
  "derive_more",
+ "endonym",
  "futures",
  "indexmap 2.15.0",
  "iri-rs",
- "langtag",
  "pretty_assertions",
  "proptest",
  "serde_urlencoded",
@@ -4249,6 +4249,7 @@ dependencies = [
  "endonym-grammar",
  "endonym-macros",
  "ref-cast",
+ "serde",
  "smol_str",
  "thiserror 2.0.21",
  "tinystr",
@@ -4333,7 +4334,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6562,9 +6563,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4eeb48256154151f74083370cda5a81d035e06f85143fa6cabd1e614f43ee54"
+checksum = "cf6d8e82cc9888de4ca004c2067cd39de1b5f3b53245d7cf2ce46b0801988be9"
 dependencies = [
  "contextual",
  "iri-rs",
@@ -6584,9 +6585,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-compaction"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a34e3c43410c581aa4d94c9f81adc4b04de36242d5dc60e245e242cfd4ef3a6a"
+checksum = "571f1cb9591b9eee849d0d451dc66ef06d3dd46f653f07062f37b3c409467b7e"
 dependencies = [
  "contextual",
  "derive-where",
@@ -6602,9 +6603,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-context-processing"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "386b81f3aa76872e1e779c3b6e6b9f2c607a94993c4f92f8e9acc35776ce9a99"
+checksum = "8c372fc916cdba50e4ad0299de6179e4816d173ceffaf8053926229d0784e85a"
 dependencies = [
  "contextual",
  "foldhash",
@@ -6617,9 +6618,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-core"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5af61cb21da7f647be33874bbc30a57d5776d5798bac6498175b2887d468bfe"
+checksum = "2f8889c73f3acf6098266e77d51dab85ff9552f771ee5305895c85b38bc9a7d3"
 dependencies = [
  "contextual",
  "derive-where",
@@ -6629,7 +6630,6 @@ dependencies = [
  "iri-rs",
  "jsonld-syntax",
  "jstrict",
- "langtag",
  "ld-core",
  "mediatype",
  "once_cell",
@@ -6645,9 +6645,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expandable"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0f8af115e9a12754f4d23f9c60ee883de4cd1ffb0e5cc534e4f82ee382e4892"
+checksum = "ced4b9e6554e02eb55fa54c0d7cb207216f8b4dc7474ea9a87144fb101f0dfad"
 dependencies = [
  "jsonld-expandable-core",
  "proc-macro-crate",
@@ -6658,9 +6658,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expandable-core"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "017b1b39b3aba60e994a63a3d5f34b36391a45ecd169e31da92d4f44ef53a6a7"
+checksum = "1f78a0629083e78010f6cf4fb5ccbbc04a624585f76ead9c0c8998c701afa557"
 dependencies = [
  "chrono",
  "proc-macro2",
@@ -6670,16 +6670,16 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expansion"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23230061d2f8d432355144c8d37d1e58bcb4be7e2238af15114ce5b5b8f22493"
+checksum = "b5722f84dff4a8139e4e63f9c96649c0ae4d9f8543927a803fde07c00e271b6e"
 dependencies = [
  "contextual",
+ "endonym",
  "jsonld-context-processing",
  "jsonld-core",
  "jsonld-syntax",
  "jstrict",
- "langtag",
  "rdfx",
  "smallvec",
  "thiserror 2.0.21",
@@ -6687,9 +6687,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-serialization"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "148ff77160fd017c67ca1d1942d0defb80d57b6cf97256f63e4f07f4402c7f58"
+checksum = "2a8fe0c8323221578ab8d5d7dc469b76d4b3909e5fc1bf9ba342fe0edccea385"
 dependencies = [
  "iri-rs",
  "jsonld-core",
@@ -6702,16 +6702,16 @@ dependencies = [
 
 [[package]]
 name = "jsonld-syntax"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67f06b4fbe553dbd99c0e7185e5fce15cbf220dca17d12e63e49a612a5765dc6"
+checksum = "c85f6d4a10417a902cd55d6279e07c3ae069e529d7d40ce60b7a6b848e8f1a73"
 dependencies = [
  "contextual",
+ "endonym",
  "hashbrown 0.17.2",
  "indexmap 2.15.0",
  "iri-rs",
  "jstrict",
- "langtag",
  "rdfx",
  "serde",
  "smallvec",
@@ -6721,9 +6721,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-vocab"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7c0ff5f0b8a5074ffe960b2b37a4d16aef1872bfeb63e43724e083ec6ec8764"
+checksum = "d560d05f12528bc9a230f2983cfe0009484dd07fa3ce81e9cbf127ef40af8a55"
 dependencies = [
  "heck 0.5.0",
  "proc-macro-crate",
@@ -6810,18 +6810,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "langtag"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "183070c6fb642bfa4b1c2d3113d0342e69a2f3f583bd3f43ed7772aea411d40c"
-dependencies = [
- "serde",
- "static-automata",
- "str-newtype",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6835,9 +6823,9 @@ checksum = "830d08ce1d1d941e6b30645f1a0eb5643013d835ce3779a5fc208261dbe10f55"
 
 [[package]]
 name = "ld-core"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c113dc5dcbeaad9f46ea9952d59d4b1b0324edc15ee76c12a9f5717d3b1b7fa9"
+checksum = "ee76bc86cf773ab6d3a20da47e5cb7fdd6a53e75ea9a7e930c61e96f544b2e42"
 dependencies = [
  "derive-where",
  "derive_more",
@@ -6853,9 +6841,9 @@ dependencies = [
 
 [[package]]
 name = "ld-core-derive"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6242b9ebe449e04a80d39aad5554244f1f2842bc849c36ad047fcf69e6ad207"
+checksum = "4c0d0da3d5b52d64175ae707494128ae46903a5aa66b8e3c3a1239fcb05fe6a6"
 dependencies = [
  "iri-rs",
  "proc-macro2",
@@ -8117,7 +8105,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -8254,17 +8242,17 @@ dependencies = [
 
 [[package]]
 name = "rdfx"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e66a14574118bad0545463965801bf6fbe8d9d8f29e9c0103e87aee91fa979c8"
+checksum = "89787a478a3c686d110f6d17a7d1e6f338914dbf24550bc80ccf58658079f063"
 dependencies = [
  "educe",
+ "endonym",
  "equivalent",
  "hashbrown 0.17.2",
  "indexmap 2.15.0",
  "iri-rs",
  "itoa",
- "langtag",
  "memchr",
  "raw-btree",
  "replace_with",
@@ -8625,7 +8613,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -8692,7 +8680,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -9208,6 +9196,9 @@ name = "smol_str"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eeb7109d23f319619d4cc0de5464613c8b7b1a09db2774a58101459cf6be2f10"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "socket2"
@@ -9492,28 +9483,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "static-automata"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee5c486951167e860ee5c58f6ea5eb2539b25462e4f3e93e710f2f9519211477"
-dependencies = [
- "static-automata-macros",
-]
-
-[[package]]
-name = "static-automata-macros"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b7777c1c80c6e706e66043b9475739afef00a8a3cadbe703f8fc4ae3c4e091a"
-dependencies = [
- "proc-macro-error",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "static-regular-grammar"
 version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9538,28 +9507,6 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
-
-[[package]]
-name = "str-newtype"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ae04885ca2475d7ab569df6dfd14238c2ec736464866ec45da54009a8cd7ec8"
-dependencies = [
- "str-newtype-derive",
-]
-
-[[package]]
-name = "str-newtype-derive"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee0d70ab7f0bc2dcd347d558a4305d979d407d1941e536e986e05d55c661e751"
-dependencies = [
- "proc-macro-error",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "thiserror 1.0.69",
-]
 
 [[package]]
 name = "stringprep"
@@ -9741,7 +9688,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -10675,7 +10622,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

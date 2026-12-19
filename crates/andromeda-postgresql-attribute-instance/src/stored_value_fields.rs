@@ -17,7 +17,7 @@ use andromeda_postgresql_encoding::ewkb::Ewkb;
 use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, value_kind::ValueKind};
 use chrono::{DateTime, Utc};
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 
 /// The value fields of one instance.
 pub(crate) struct ValueFields {
@@ -57,7 +57,7 @@ impl ValueFields {
     pub(crate) fn into_value(
         self,
         kind: ValueKind,
-        (datatype, language): (Option<EntityTypeNameKey>, Option<LangTagBuf>),
+        (datatype, language): (Option<EntityTypeNameKey>, Option<LanguageTag>),
     ) -> Result<StoredValue, StoredInstanceError> {
         let populated = usize::from(self.number.is_some())
             + usize::from(self.string.is_some())

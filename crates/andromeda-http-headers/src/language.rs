@@ -8,22 +8,30 @@
 //! owned here rather than by any carrier.
 
 use crate::quality::{Quality, QualityParseError, QualityValue};
+use endonym::{
+    range::BasicRange,
+    tag::{LanguageTag, ParseError},
+};
 use http::{
     HeaderValue,
     header::{InvalidHeaderValue, ToStrError},
 };
-use langtag::{InvalidLangTag, LangTag, LangTagBuf};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 use std::{cmp::Reverse, fmt, str::FromStr};
 use thiserror::Error;
 
 /// A language preference: either a wildcard or a typed BCP 47 language tag.
+///
+/// Clause 4.15 writes the filter as `lang = langtag`, the RFC 5646 production,
+/// in the list syntax of RFC 3282, which adds `*`. A range is therefore a
+/// well-formed tag or `*`, and never one of the RFC 4647 basic ranges no tag
+/// spells, such as `de-a`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LanguageRange {
     /// Wildcard `*`, matching any available language.
     Wildcard,
     /// A validated BCP 47 language tag.
-    Tag(LangTagBuf),
+    Tag(LanguageTag),
 }
 
 impl LanguageRange {
@@ -38,7 +46,7 @@ impl LanguageRange {
             return Ok(LanguageRange::Wildcard);
         }
 
-        let tag = LangTagBuf::new(raw.to_string()).map_err(LanguageFilterError::InvalidLanguageTag)?;
+        let tag = raw.parse::<LanguageTag>().map_err(LanguageFilterError::InvalidLanguageTag)?;
 
         Ok(LanguageRange::Tag(tag))
     }
@@ -86,30 +94,21 @@ impl LanguageRange {
     /// A wildcard matches any tag; a tag range matches only an equal tag,
     /// case-insensitively per BCP 47.
     #[must_use]
-    pub fn exact_matches(&self, available: &LangTag) -> bool {
+    pub fn exact_matches<T: AsRef<str>>(&self, available: &LanguageTag<T>) -> bool {
         match self {
             LanguageRange::Wildcard => true,
-            LanguageRange::Tag(requested) => {
-                let requested: &LangTag = requested;
-                requested == available
-            }
+            LanguageRange::Tag(requested) => requested == available,
         }
     }
 
-    /// RFC 4647 section 3.3 basic filtering prefix match.
-    ///
-    /// True when this range is a case-insensitive prefix of `available`
-    /// followed by a `-` subtag separator. Exact matches are excluded: use
-    /// [`exact_matches`](Self::exact_matches) for those.
+    /// Whether this range matches `available` under RFC 4647 section 3.3.1
+    /// basic filtering: a wildcard matches any tag, and a tag matches itself
+    /// and every longer tag it is a prefix of, subtag by subtag.
     #[must_use]
-    pub fn prefix_matches(&self, available: &LangTag) -> bool {
+    pub fn matches<T: AsRef<str>>(&self, available: &LanguageTag<T>) -> bool {
         match self {
-            LanguageRange::Wildcard => false,
-            LanguageRange::Tag(requested) => {
-                let range = requested.as_str();
-                let tag = available.as_str();
-                tag.len() > range.len() && tag.as_bytes()[range.len()] == b'-' && tag[..range.len()].eq_ignore_ascii_case(range)
-            }
+            LanguageRange::Wildcard => true,
+            LanguageRange::Tag(requested) => BasicRange::from(requested.as_borrowed()).matches(available),
         }
     }
 }
@@ -264,7 +263,7 @@ pub enum LanguageFilterError {
     InvalidQuality(#[source] QualityParseError),
     /// A language tag was invalid.
     #[error("invalid language tag")]
-    InvalidLanguageTag(#[source] InvalidLangTag<String>),
+    InvalidLanguageTag(#[source] ParseError),
     /// A header carrying the list is not visible ASCII text.
     #[error("a language preference header is not visible ASCII text")]
     NotVisibleText(#[source] ToStrError),
@@ -276,15 +275,15 @@ mod tests {
         language::{LanguageFilter, LanguageFilterError, LanguageRange},
         quality::{Quality, QualityParseError, QualityValue},
     };
+    use endonym::tag::LanguageTag;
     use http::HeaderValue;
-    use langtag::{LangTag, LangTagBuf};
 
     fn range(raw: &str) -> LanguageRange {
-        LanguageRange::Tag(LangTagBuf::new(raw.to_string()).expect("valid tag"))
+        LanguageRange::Tag(raw.parse().expect("valid tag"))
     }
 
-    fn tag(raw: &str) -> &LangTag {
-        LangTag::new(raw).expect("valid tag")
+    fn tag(raw: &str) -> LanguageTag<&str> {
+        LanguageTag::try_from(raw).expect("valid tag")
     }
 
     fn ranked(range: LanguageRange, quality: u16) -> QualityValue<LanguageRange> {
@@ -292,24 +291,28 @@ mod tests {
     }
 
     #[test]
-    fn a_wildcard_matches_any_tag_exactly_and_none_by_prefix() {
-        assert!(LanguageRange::Wildcard.exact_matches(tag("fr")));
-        assert!(LanguageRange::Wildcard.exact_matches(tag("en-US")));
-        assert!(!LanguageRange::Wildcard.prefix_matches(tag("fr")));
+    fn a_wildcard_matches_any_tag() {
+        assert!(LanguageRange::Wildcard.exact_matches(&tag("fr")));
+        assert!(LanguageRange::Wildcard.exact_matches(&tag("en-US")));
+        assert!(LanguageRange::Wildcard.matches(&tag("fr")));
     }
 
     #[test]
     fn an_exact_match_ignores_case_but_not_subtags() {
-        assert!(range("fr-CA").exact_matches(tag("fr-CA")));
-        assert!(range("fr-CA").exact_matches(tag("FR-ca")));
-        assert!(!range("fr").exact_matches(tag("fr-CA")));
+        assert!(range("fr-CA").exact_matches(&tag("fr-CA")));
+        assert!(range("fr-CA").exact_matches(&tag("FR-ca")));
+        assert!(!range("fr").exact_matches(&tag("fr-CA")));
     }
 
+    /// RFC 4647 section 3.3.1: a range matches the tags it is a prefix of,
+    /// subtag by subtag.
     #[test]
-    fn a_prefix_match_requires_a_subtag_separator() {
-        assert!(range("fr").prefix_matches(tag("fr-CA")));
-        assert!(!range("fr").prefix_matches(tag("fra")));
-        assert!(!range("fr").prefix_matches(tag("de")));
+    fn basic_filtering_matches_the_tag_and_the_longer_tags_it_prefixes() {
+        assert!(range("fr").matches(&tag("fr")));
+        assert!(range("fr").matches(&tag("FR-ca")));
+        assert!(!range("fr").matches(&tag("fra")));
+        assert!(!range("fr").matches(&tag("de")));
+        assert!(!range("fr-CA").matches(&tag("fr")));
     }
 
     #[test]
@@ -468,5 +471,17 @@ mod tests {
     #[test]
     fn an_invalid_language_tag_is_rejected() {
         assert!(matches!(LanguageFilter::parse("123"), Err(LanguageFilterError::InvalidLanguageTag(_))));
+    }
+
+    /// Clause 4.15 takes RFC 5646 tags, so an RFC 4647 basic range that no
+    /// tag spells is no preference.
+    #[test]
+    fn a_basic_range_that_is_no_language_tag_is_rejected() {
+        for written in ["de-a", "en-GB-a-b", "*-CH"] {
+            assert!(
+                matches!(LanguageFilter::parse(written), Err(LanguageFilterError::InvalidLanguageTag(_))),
+                "{written}"
+            );
+        }
     }
 }

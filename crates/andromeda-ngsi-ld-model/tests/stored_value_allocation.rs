@@ -24,7 +24,7 @@ use andromeda_ngsi_ld_model::temporal::structured_value::StructuredValue;
 const ATTRIBUTES: usize = 50;
 
 /// Allocations decoding the stored values of 50 and of 100 Attributes.
-const STORED_STRUCTURED_VALUE_ALLOCATIONS: [u64; 2] = [314, 625];
+const STORED_STRUCTURED_VALUE_ALLOCATIONS: [u64; 2] = [302, 600];
 
 /// Allocations decoding the stored targets and terms of 50 and of 100
 /// Attributes: the vector holding each value's targets or terms and the text

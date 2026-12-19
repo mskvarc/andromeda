@@ -12,13 +12,13 @@ use crate::{
     value_mode::{Fragment, FragmentText, Stored, ValueMode},
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 
 /// One entry of a language map.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LanguageEntry<M: ValueMode = Stored> {
     /// The language, or `None` for the `@none` entry.
-    language: Option<LangTagBuf>,
+    language: Option<LanguageTag>,
     /// The text in that language.
     text: M::Text,
 }
@@ -26,13 +26,13 @@ pub struct LanguageEntry<M: ValueMode = Stored> {
 impl<M: ValueMode> LanguageEntry<M> {
     /// One entry.
     #[must_use]
-    pub const fn new(language: Option<LangTagBuf>, text: M::Text) -> LanguageEntry<M> {
+    pub const fn new(language: Option<LanguageTag>, text: M::Text) -> LanguageEntry<M> {
         LanguageEntry { language, text }
     }
 
     /// The language, or `None` for the `@none` entry.
     #[must_use]
-    pub const fn language(&self) -> Option<&LangTagBuf> {
+    pub const fn language(&self) -> Option<&LanguageTag> {
         self.language.as_ref()
     }
 
@@ -44,7 +44,7 @@ impl<M: ValueMode> LanguageEntry<M> {
 
     /// Give the entry up as its parts.
     #[must_use]
-    pub fn into_parts(self) -> (Option<LangTagBuf>, M::Text) {
+    pub fn into_parts(self) -> (Option<LanguageTag>, M::Text) {
         (self.language, self.text)
     }
 }

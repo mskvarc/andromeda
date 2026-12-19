@@ -1,6 +1,5 @@
 ---
 source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
-assertion_line: 96
 ---
 "a"
   accepted ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None }
@@ -149,7 +148,7 @@ assertion_line: 96
   variant UnexpectedCharacter
   detail "q expression: unexpected character '(' at position 2"
 "name[en-GB]"
-  accepted ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) }
+  accepted ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) }
   written "name[en-GB]", read back to the same tree
 "name[en-GB]}"
   refused UnexpectedCharacter { character: '}', position: 11 }
@@ -160,7 +159,7 @@ assertion_line: 96
   variant Expected
   detail "q expression: expected ], found '~' at position 7"
 "Zname[en-GB]"
-  accepted ValuePath { attribute: AttributeName("Zname"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) }
+  accepted ValuePath { attribute: AttributeName("Zname"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) }
   written "Zname[en-GB]", read back to the same tree
 "name[en-G+B]"
   refused InvalidAttributeName(Invalid)

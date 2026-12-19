@@ -1,6 +1,6 @@
 //! Deserialization of a single BCP 47 language tag query parameter.
 
-use langtag::{InvalidLangTag, LangTagBuf};
+use endonym::tag::{LanguageTag, Rejected};
 use serde::{Deserialize, Deserializer, de::Error as DeserializeError};
 use thiserror::Error;
 
@@ -13,12 +13,12 @@ use thiserror::Error;
 ///
 /// Returns a deserialization error when the value is not a well-formed BCP 47
 /// language tag.
-pub fn deserialize_optional_language_tag<'de, D>(deserializer: D) -> Result<Option<LangTagBuf>, D::Error>
+pub fn deserialize_optional_language_tag<'de, D>(deserializer: D) -> Result<Option<LanguageTag>, D::Error>
 where
     D: Deserializer<'de>,
 {
     Option::<String>::deserialize(deserializer)?
-        .map(|raw| LangTagBuf::new(raw).map_err(|error| DeserializeError::custom(LanguageTagParameterError::Malformed(error))))
+        .map(|raw| LanguageTag::try_from(raw).map_err(|error| DeserializeError::custom(LanguageTagParameterError::Malformed(error))))
         .transpose()
 }
 
@@ -26,20 +26,20 @@ where
 #[derive(Debug, Error)]
 pub enum LanguageTagParameterError {
     /// The value does not satisfy the BCP 47 grammar.
-    #[error("invalid BCP47 language tag: {0}")]
-    Malformed(#[source] InvalidLangTag<String>),
+    #[error("invalid BCP47 language tag '{}': {}", .0.input(), .0)]
+    Malformed(#[source] Rejected<String>),
 }
 
 #[cfg(test)]
 mod tests {
     use crate::language_tag::deserialize_optional_language_tag;
-    use langtag::LangTagBuf;
+    use endonym::tag::LanguageTag;
     use serde::Deserialize;
 
     #[derive(Deserialize)]
     struct Parameters {
         #[serde(default, deserialize_with = "deserialize_optional_language_tag")]
-        lang: Option<LangTagBuf>,
+        lang: Option<LanguageTag>,
     }
 
     #[test]

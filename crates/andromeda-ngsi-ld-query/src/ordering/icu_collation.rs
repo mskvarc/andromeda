@@ -3,7 +3,10 @@
 use crate::ordering::unicode_collation_keyword::{CollationKeyword, UnregisteredKeyword, unregistered_collation_keyword};
 use andromeda_ngsi_ld_lexicon::parsed_text::ParsedText;
 use derive_more::Display;
-use langtag::{InvalidLangTag, LangTagBuf};
+use endonym::{
+    extension::UnicodeParseError,
+    tag::{LanguageTag, Rejected},
+};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use thiserror::Error;
@@ -14,7 +17,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, Display, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[display("{}", _0.as_str())]
 #[serde(try_from = "ParsedText<Self>", into = "String")]
-pub struct IcuCollation(LangTagBuf);
+pub struct IcuCollation(LanguageTag);
 
 impl IcuCollation {
     /// The ICU "root" collation identifier, the default collation order for strings under clause 4.23.1. A query that names no collation sorts under it.
@@ -40,16 +43,16 @@ impl FromStr for IcuCollation {
     ///
     /// # Errors
     ///
-    /// Returns [`IcuCollationError::Empty`] when `raw` is blank, [`IcuCollationError::InvalidTag`] when it is not a BCP 47 language tag, [`IcuCollationError::UnknownCollationKeyword`] when its Unicode extension declares a key RFC 6067 does not define for collation, and [`IcuCollationError::UnknownCollationKeywordType`] when a collation key carries an unregistered type.
+    /// Returns [`IcuCollationError::Empty`] when `raw` is blank, [`IcuCollationError::InvalidTag`] when it is not a BCP 47 language tag, [`IcuCollationError::MalformedUnicodeExtension`] when its Unicode extension is outside the RFC 6067 grammar, [`IcuCollationError::UnknownCollationKeyword`] when its Unicode extension declares a key RFC 6067 does not define for collation, and [`IcuCollationError::UnknownCollationKeywordType`] when a collation key carries an unregistered type.
     fn from_str(raw: &str) -> Result<IcuCollation, IcuCollationError> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return Err(IcuCollationError::Empty);
         }
 
-        let tag = LangTagBuf::new(trimmed.to_string()).map_err(IcuCollationError::InvalidTag)?;
+        let tag = LanguageTag::try_from(trimmed.to_owned()).map_err(IcuCollationError::InvalidTag)?;
 
-        match unregistered_collation_keyword(trimmed) {
+        match unregistered_collation_keyword(&tag).map_err(IcuCollationError::MalformedUnicodeExtension)? {
             Some(UnregisteredKeyword::Key(_)) => Err(IcuCollationError::UnknownCollationKeyword),
             Some(UnregisteredKeyword::Type { key, value: _ }) => Err(IcuCollationError::UnknownCollationKeywordType { keyword: key }),
             None => Ok(IcuCollation(tag)),
@@ -61,7 +64,7 @@ andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(IcuCollation);
 
 impl From<IcuCollation> for String {
     fn from(value: IcuCollation) -> String {
-        value.0.into_string()
+        String::from(value.0)
     }
 }
 
@@ -84,7 +87,10 @@ pub enum IcuCollationError {
     },
     /// The identifier was not a well-formed BCP47 language tag.
     #[error("invalid BCP47 collation identifier")]
-    InvalidTag(#[source] InvalidLangTag<String>),
+    InvalidTag(#[source] Rejected<String>),
+    /// The identifier's Unicode extension is outside the RFC 6067 grammar.
+    #[error("collation identifier holds a Unicode extension outside the RFC 6067 grammar")]
+    MalformedUnicodeExtension(#[source] UnicodeParseError),
 }
 
 #[cfg(test)]
@@ -149,6 +155,12 @@ mod tests {
     fn a_value_that_is_not_a_language_tag_is_rejected() {
         let error = "not a tag".parse::<IcuCollation>().expect_err("must reject");
         assert!(matches!(error, IcuCollationError::InvalidTag(_)), "got {error:?}");
+    }
+
+    #[test]
+    fn a_unicode_extension_outside_its_grammar_is_rejected() {
+        let error = "de-u-a1".parse::<IcuCollation>().expect_err("must reject");
+        assert!(matches!(error, IcuCollationError::MalformedUnicodeExtension(_)), "got {error:?}");
     }
 
     /// A keyword selecting a numbering system or a calendar expresses no collation preference (clause 5.7.2.4).

@@ -31,7 +31,7 @@ use andromeda_ngsi_ld_entity::{
 use andromeda_ngsi_ld_geometry::geojson::GeometryError;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, reference::NgsiLdReference, uri::Uri};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 
 /// Read the values of the value member `carrier` of an instance of `family`.
 ///
@@ -176,7 +176,7 @@ fn language_entry(attribute: &AttributeName, item: ExpandedItem) -> Result<Langu
         return Err(malformed(attribute, MemberShape::LanguageMap));
     };
     let language = language
-        .map(LangTagBuf::new)
+        .map(LanguageTag::try_from)
         .transpose()
         .map_err(|_| malformed(attribute, MemberShape::LanguageMap))?;
     let text = if deletion { FragmentText::Remove } else { FragmentText::Text(text) };

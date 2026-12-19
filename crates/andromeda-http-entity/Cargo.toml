@@ -56,7 +56,7 @@ url = "2.5.9"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
-jsonld-syntax = "0.30.1"
+jsonld-syntax = "0.31.0"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt"] }

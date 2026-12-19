@@ -98,7 +98,7 @@ pub fn exact_tag_pattern(tag: &str, folding: CaseFolding) -> String {
 mod tests {
     use crate::q_predicate::extended_filter_pattern::{CaseFolding, exact_tag_pattern, extended_filter_pattern};
     use andromeda_ngsi_ld_query::filter::{language_matching::LanguageMatching, target_language::TargetLanguage};
-    use langtag::LangTag;
+    use endonym::tag::LanguageTag;
     use pretty_assertions::assert_eq;
     use regex::RegexBuilder;
 
@@ -170,8 +170,8 @@ mod tests {
                 .build()
                 .expect("a valid pattern");
             for tag in tags {
-                let parsed = LangTag::new(tag).expect("a valid tag");
-                let admitted = selector.admits(parsed, LanguageMatching::ExtendedFiltering);
+                let parsed = LanguageTag::try_from(tag).expect("a valid tag");
+                let admitted = selector.admits(&parsed, LanguageMatching::ExtendedFiltering);
                 assert_eq!(folded.is_match(tag), admitted, "{range} against {tag}");
                 assert_eq!(closed.is_match(tag), admitted, "{range} against {tag}, case folded in the pattern");
             }
@@ -191,7 +191,7 @@ mod tests {
             .build()
             .expect("a valid pattern");
         for tag in ["en-GB", "en-gb", "EN-GB", "en", "en-GB-x", "en-US"] {
-            let expected = LangTag::new(tag).is_ok_and(|parsed| holder.selector().admits(parsed, LanguageMatching::TagEquality));
+            let expected = LanguageTag::try_from(tag).is_ok_and(|parsed| holder.selector().admits(&parsed, LanguageMatching::TagEquality));
             assert_eq!(folded.is_match(tag), expected, "{tag}");
             assert_eq!(closed.is_match(tag), expected, "{tag}, case folded in the pattern");
         }

@@ -17,8 +17,8 @@ use crate::{
     value_mode::{Fragment, FragmentMember, FragmentText},
 };
 use andromeda_json_literal::admission::JsonLiteralError;
+use endonym::tag::LanguageTag;
 use indexmap::IndexMap;
-use langtag::LangTagBuf;
 use std::mem;
 
 /// A written value with every deletion it carries left out.
@@ -156,7 +156,7 @@ fn merge_node(base: &mut ValueNode, patch: &ValueNode<Fragment>) -> Result<(), J
 /// language set to the NGSI-LD Null loses every entry. Languages compare
 /// case-insensitively and keep the written spelling.
 pub(crate) fn merge_language_entries(base: &mut LanguageEntries, patch: &LanguageEntries<Fragment>) {
-    let mut merged: Vec<Option<&LangTagBuf>> = Vec::new();
+    let mut merged: Vec<Option<&LanguageTag>> = Vec::new();
     for language in patch.entries().iter().map(LanguageEntry::language) {
         if merged.contains(&language) {
             continue;
@@ -191,15 +191,15 @@ mod tests {
         value_mode::{Fragment, FragmentMember, FragmentText},
     };
     use andromeda_json_literal::JsonLiteral;
+    use endonym::tag::LanguageTag;
     use indexmap::IndexMap;
-    use langtag::LangTagBuf;
 
     fn literal(text: &str) -> JsonLiteral {
         JsonLiteral::admit(text).expect("a JSON literal")
     }
 
-    fn tag(raw: &str) -> LangTagBuf {
-        LangTagBuf::new(raw.to_owned()).expect("a language tag")
+    fn tag(raw: &str) -> LanguageTag {
+        LanguageTag::try_from(raw.to_owned()).expect("a language tag")
     }
 
     /// A JSON literal merged into nothing loses the keys set to the NGSI-LD
@@ -303,7 +303,7 @@ mod tests {
 
         merge_language_entries(&mut held, &written);
 
-        let languages: Vec<_> = held.entries().iter().map(|entry| entry.language().map(LangTagBuf::as_str)).collect();
+        let languages: Vec<_> = held.entries().iter().map(|entry| entry.language().map(LanguageTag::as_str)).collect();
         pretty_assertions::assert_eq!(languages, vec![Some("EN"), Some("fr")]);
         pretty_assertions::assert_eq!(held.entries().first().map(LanguageEntry::text).map(AsRef::as_ref), Some("x"));
     }

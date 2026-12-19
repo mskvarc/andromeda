@@ -24,7 +24,7 @@ compact_str = { version = "0.10.0", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "deref", "display", "from", "from_str", "into"] }
 heapless = "0.9.4"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
-rdfx = "0.25.0"
+rdfx = "0.26.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_with = "3.25.0"
 static-regular-grammar = "2.0.2"

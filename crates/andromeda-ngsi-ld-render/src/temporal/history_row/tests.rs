@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_model::temporal::{
 use andromeda_ngsi_ld_number::{JsonNumber, declared_number::DeclaredNumber};
 use andromeda_ngsi_ld_vocabulary::{expanded::properties as expanded_properties, ngsi_ld_null::NULL_URI};
 use chrono::{DateTime, TimeZone, Utc};
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 use uuid::Uuid;
 
@@ -594,7 +594,7 @@ fn an_untyped_string_in_a_time_value_form_renders_as_recorded() {
 fn a_language_tagged_string_renders_with_its_language() {
     let rendered = rendered(row(TemporalValue::String {
         text: "hola".to_owned(),
-        annotation: TextAnnotation::Language(LangTagBuf::new("es".to_owned()).expect("a language tag")),
+        annotation: TextAnnotation::Language(LanguageTag::try_from("es".to_owned()).expect("a language tag")),
     }));
     pretty_assertions::assert_eq!(
         member(&rendered, AttributeType::Property.value_key_str()),

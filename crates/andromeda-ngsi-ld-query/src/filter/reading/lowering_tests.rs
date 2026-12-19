@@ -23,7 +23,7 @@ use crate::{
     namespace_expander::EXAMPLE_NAMESPACE,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName, entity_type_iri::EntityTypeIri};
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 use pretty_assertions::assert_eq;
 use std::slice;
 
@@ -142,7 +142,7 @@ fn a_one_member_group_spelled_like_a_tag_is_read_by_family() {
     assert_eq!(
         term("a[en]==\"x\"").terminal(),
         &Terminal::ByFamily {
-            language: LangTagBuf::new("en".to_owned()).expect("a tag"),
+            language: LanguageTag::try_from("en".to_owned()).expect("a tag"),
             matching: LanguageMatching::TagEquality,
             members: members(&["en"]),
         }
@@ -277,7 +277,7 @@ fn a_target_language_carries_the_matching_it_was_lowered_under() {
     assert_eq!(
         term_under("a[en]==\"x\"", LanguageMatching::ExtendedFiltering).terminal(),
         &Terminal::ByFamily {
-            language: LangTagBuf::new("en".to_owned()).expect("a tag"),
+            language: LanguageTag::try_from("en".to_owned()).expect("a tag"),
             matching: LanguageMatching::ExtendedFiltering,
             members: members(&["en"]),
         }

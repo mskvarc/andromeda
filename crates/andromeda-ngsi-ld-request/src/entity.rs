@@ -37,7 +37,7 @@ use andromeda_ngsi_ld_representation::{
     response_format::ResponseFormat,
     sys_attrs::SysAttrsInclusion,
 };
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 use serde::Deserialize;
 use std::num::NonZeroU32;
 
@@ -102,7 +102,7 @@ pub struct MergeParams {
     /// The natural language of string values merged into a pre-existing
     /// `LanguageProperty`: the `languageMap` key they update.
     #[serde(default, deserialize_with = "deserialize_optional_language_tag")]
-    pub lang: Option<LangTagBuf>,
+    pub lang: Option<LanguageTag>,
     /// The `observedAt` a merged attribute that previously carried one takes
     /// when the fragment names none.
     #[serde(rename = "observedAt", default)]

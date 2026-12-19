@@ -46,9 +46,9 @@ async-trait = "0.1.92"
 cefact-units = "1.0.0"
 chrono = "0.4.45"
 derive_more = { version = "2.1.1", features = ["as_ref", "display", "from"] }
+endonym = "0.1.0"
 futures = "0.3.34"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
-langtag = "1.1.0"
 sea-query = { version = "1.0.2", features = ["backend-postgres", "postgres-array", "with-chrono", "with-uuid"] }
 sonic-rs = "0.5.12"
 sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "derive", "postgres", "runtime-tokio", "uuid"] }

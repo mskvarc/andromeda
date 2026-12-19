@@ -1,44 +1,38 @@
-//! RFC 4647 extended language ranges and the extended filtering that matches
-//! them against language tags.
+//! RFC 4647 extended language ranges holding a wildcard, the target
+//! languages of a `q` bracket that no language tag spells.
 //!
 //! The `language-ranges` level of the `q_target_languages` extension reads
-//! every target language of a `q` bracket as an RFC 4647 section 2.2 extended language range. A range
-//! without a `*` subtag is spelled exactly like the RFC 5646 tag it names, so
-//! [`LanguageRange`] holds only the ranges no tag can spell, and
-//! [`extended_filter`] takes a range by its text so that a tag read as a range
-//! filters the same way.
+//! every target language of a `q` bracket as an RFC 4647 section 2.2 extended
+//! language range. A range without a `*` subtag is spelled exactly like the
+//! RFC 5646 tag it names, so [`LanguageRange`] holds only the ranges no tag
+//! can spell, and a tag read as a range filters through the extended range it
+//! spells.
 
-use langtag::LangTag;
+use endonym::{
+    range::{ExtendedRange, ParseError},
+    tag::LanguageTag,
+};
 use thiserror::Error;
 
-/// The wildcard subtag of an extended language range (RFC 4647 section 2.2).
-const WILDCARD: &str = "*";
-
-/// The longest subtag an extended language range admits: `1*8ALPHA` and
-/// `1*8alphanum` in RFC 4647 section 2.2.
-const MAX_SUBTAG_LENGTH: usize = 8;
+/// The text of the extended language range that is the wildcard alone, which
+/// clause 4.9 gives to the every-language marker `[*]`.
+const LONE_WILDCARD: &str = "*";
 
 /// An RFC 4647 section 2.2 extended language range holding at least one `*`
 /// subtag: `de-*-DE`, `*-GB`, `en-*`.
 ///
-/// The grammar is `(1*8ALPHA / "*") *("-" (1*8alphanum / "*"))`. A `*` alone
-/// is not one: clause 4.9 gives `[*]` to the every-language marker.
+/// A `*` alone is not one: clause 4.9 gives `[*]` to the every-language
+/// marker. Ranges compare case-insensitively (RFC 4647 section 2).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, derive_more::Display, serde::Serialize)]
 #[display("{_0}")]
-pub struct LanguageRange(String);
+pub struct LanguageRange(ExtendedRange);
 
 /// Why a text is not an extended language range with a wildcard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum LanguageRangeError {
-    /// The first subtag is neither 1 to 8 letters nor `*`.
-    #[error("the first subtag of a language range is 1 to 8 letters or '*'")]
-    FirstSubtag,
-    /// A later subtag is neither 1 to 8 letters and digits nor `*`.
-    #[error("subtag {index} of a language range is neither 1 to 8 letters and digits nor '*'")]
-    Subtag {
-        /// One-based position of the subtag.
-        index: usize,
-    },
+    /// The text is outside the RFC 4647 section 2.2 extended range grammar.
+    #[error("not an extended language range: {0}")]
+    Malformed(#[source] ParseError),
     /// No subtag is `*`, so the text is a language tag or nothing.
     #[error("a language range without a '*' subtag is a language tag")]
     NoWildcard,
@@ -52,101 +46,71 @@ impl LanguageRange {
     ///
     /// # Errors
     ///
-    /// Returns the [`LanguageRangeError`] naming the RFC 4647 section 2.2 rule
-    /// the text breaks, [`LanguageRangeError::NoWildcard`] for a text with no
-    /// `*` subtag and [`LanguageRangeError::LoneWildcard`] for `*` alone.
+    /// Returns [`LanguageRangeError::Malformed`] with the first defect of a
+    /// text outside the RFC 4647 section 2.2 grammar,
+    /// [`LanguageRangeError::NoWildcard`] for a text with no `*` subtag and
+    /// [`LanguageRangeError::LoneWildcard`] for `*` alone.
     pub fn new(text: String) -> Result<LanguageRange, LanguageRangeError> {
-        let mut subtags = text.split('-');
-        if !subtags
-            .next()
-            .is_some_and(|first| first == WILDCARD || is_subtag(first, u8::is_ascii_alphabetic))
-        {
-            return Err(LanguageRangeError::FirstSubtag);
-        }
-        if let Some(index) = subtags.position(|subtag| subtag != WILDCARD && !is_subtag(subtag, u8::is_ascii_alphanumeric)) {
-            return Err(LanguageRangeError::Subtag { index: index + 2 });
-        }
-        if text == WILDCARD {
+        let range = ExtendedRange::try_from(text).map_err(|rejected| LanguageRangeError::Malformed(rejected.error()))?;
+        if range.as_str() == LONE_WILDCARD {
             return Err(LanguageRangeError::LoneWildcard);
         }
-        if !text.split('-').any(|subtag| subtag == WILDCARD) {
+        if !range.has_wildcard() {
             return Err(LanguageRangeError::NoWildcard);
         }
-        Ok(LanguageRange(text))
+        Ok(LanguageRange(range))
     }
 
     /// The range as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
-}
 
-/// Whether `subtag` is 1 to 8 characters each satisfying `admitted`.
-fn is_subtag(subtag: &str, admitted: fn(&u8) -> bool) -> bool {
-    (1..=MAX_SUBTAG_LENGTH).contains(&subtag.len()) && subtag.bytes().all(|byte| admitted(&byte))
-}
-
-/// Whether the extended language range spelled `range` matches `tag` under
-/// RFC 4647 section 3.3.2 extended filtering.
-///
-/// The first subtags match or the range's is `*`; then each later range
-/// subtag that is not `*` is looked for further along the tag, skipping tag
-/// subtags until a singleton, which no range subtag reaches past. Subtags
-/// compare case-insensitively (RFC 4647 section 2).
-#[must_use]
-pub fn extended_filter(range: &str, tag: &LangTag) -> bool {
-    let mut range_subtags = range.split('-');
-    let mut tag_subtags = tag.as_str().split('-');
-    let first_matches = match (range_subtags.next(), tag_subtags.next()) {
-        (Some(range_first), Some(tag_first)) => range_first == WILDCARD || range_first.eq_ignore_ascii_case(tag_first),
-        (None, _) | (_, None) => false,
-    };
-    first_matches
-        && range_subtags
-            .filter(|subtag| *subtag != WILDCARD)
-            .all(|wanted| tag_subtags.by_ref().find_map(|held| next_step(wanted, held)).unwrap_or(false))
-}
-
-/// The RFC 4647 section 3.3.2 step one tag subtag `held` takes against the
-/// range subtag `wanted`: `Some(true)` when it matches, `Some(false)` when it
-/// is a singleton the match fails at, and `None` to skip it.
-fn next_step(wanted: &str, held: &str) -> Option<bool> {
-    if wanted.eq_ignore_ascii_case(held) {
-        return Some(true);
+    /// Whether the range matches `tag` under RFC 4647 section 3.3.2 extended
+    /// filtering.
+    #[must_use]
+    pub fn matches<T: AsRef<str>>(&self, tag: &LanguageTag<T>) -> bool {
+        self.0.matches(tag)
     }
-    (held.len() == 1).then_some(false)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::filter::language_range::{LanguageRange, LanguageRangeError, extended_filter};
-    use langtag::LangTag;
+    use crate::filter::language_range::{LanguageRange, LanguageRangeError};
+    use endonym::{range::ParseErrorKind, tag::LanguageTag};
     use pretty_assertions::assert_eq;
 
-    fn admits(range: &str, tag: &str) -> bool {
-        extended_filter(range, LangTag::new(tag).expect("a valid tag"))
+    fn range(text: &str) -> LanguageRange {
+        LanguageRange::new(text.to_owned()).expect("a wildcard range")
+    }
+
+    fn admits(written: &str, tag: &str) -> bool {
+        range(written).matches(&LanguageTag::try_from(tag).expect("a valid tag"))
     }
 
     #[test]
     fn a_wildcard_range_parses_in_every_position() {
-        for range in ["de-*-DE", "*-GB", "en-*", "*-*", "de-*-DE-1996"] {
-            assert_eq!(
-                LanguageRange::new(range.to_owned()).map(|parsed| parsed.to_string()),
-                Ok(range.to_owned()),
-                "{range}"
-            );
+        for written in ["de-*-DE", "*-GB", "en-*", "*-*", "de-*-DE-1996"] {
+            assert_eq!(range(written).to_string(), written);
         }
     }
 
     #[test]
     fn a_text_outside_the_extended_range_grammar_is_refused() {
-        assert_eq!(LanguageRange::new("e*".to_owned()), Err(LanguageRangeError::FirstSubtag));
-        assert_eq!(LanguageRange::new("de1-*".to_owned()), Err(LanguageRangeError::FirstSubtag));
-        assert_eq!(LanguageRange::new("toolongsub-*".to_owned()), Err(LanguageRangeError::FirstSubtag));
-        assert_eq!(LanguageRange::new("de-*-".to_owned()), Err(LanguageRangeError::Subtag { index: 3 }));
-        assert_eq!(LanguageRange::new("de--*".to_owned()), Err(LanguageRangeError::Subtag { index: 2 }));
-        assert_eq!(LanguageRange::new("de-*x".to_owned()), Err(LanguageRangeError::Subtag { index: 2 }));
+        for (written, defect) in [
+            ("e*", ParseErrorKind::InvalidCharacter('*')),
+            ("de1-*", ParseErrorKind::DigitInFirstSubtag),
+            ("toolongsub-*", ParseErrorKind::SubtagTooLong),
+            ("de-*-", ParseErrorKind::EmptySubtag),
+            ("de--*", ParseErrorKind::EmptySubtag),
+            ("de-*x", ParseErrorKind::InvalidCharacter('*')),
+        ] {
+            assert!(
+                matches!(LanguageRange::new(written.to_owned()), Err(LanguageRangeError::Malformed(error)) if error.kind() == defect),
+                "{written}"
+            );
+        }
         assert_eq!(LanguageRange::new("en-GB".to_owned()), Err(LanguageRangeError::NoWildcard));
         assert_eq!(LanguageRange::new("*".to_owned()), Err(LanguageRangeError::LoneWildcard));
     }
@@ -171,15 +135,9 @@ mod tests {
         assert!(!admits("en-*", "fr"));
     }
 
-    /// A range without a wildcard is a language tag read as a range: it
-    /// matches the tags it is a prefix of, subtag by subtag.
+    /// RFC 4647 section 2: ranges that differ only in case are one range.
     #[test]
-    fn a_tag_read_as_a_range_matches_the_tags_it_prefixes() {
-        assert!(admits("en", "en"));
-        assert!(admits("en", "en-GB"));
-        assert!(admits("EN", "en-gb"));
-        assert!(!admits("en-GB", "en"));
-        assert!(!admits("en", "eng"));
-        assert!(admits("de-DE", "de-Latn-DE"));
+    fn ranges_compare_without_case() {
+        assert_eq!(range("de-*-DE"), range("DE-*-de"));
     }
 }

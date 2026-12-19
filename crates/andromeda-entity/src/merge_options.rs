@@ -3,7 +3,7 @@
 use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_representation::merge_representation::MergeRepresentation;
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 
 /// How one Merge Entity request asked for its fragment to be applied.
 ///
@@ -18,7 +18,7 @@ pub struct MergeOptions<'a> {
     pub representation: MergeRepresentation,
     /// The `languageMap` key a string merged into a pre-existing
     /// `LanguageProperty` updates.
-    pub lang: Option<&'a LangTagBuf>,
+    pub lang: Option<&'a LanguageTag>,
     /// The `observedAt` a merged instance takes when the fragment names none
     /// and the instance it merges into previously carried one.
     pub observed_at: Option<NgsiLdDateTime>,
@@ -48,12 +48,12 @@ impl MergeOptions<'_> {
 mod tests {
     use crate::merge_options::MergeOptions;
     use andromeda_ngsi_ld_representation::merge_representation::MergeRepresentation;
-    use langtag::LangTagBuf;
+    use endonym::tag::LanguageTag;
 
     #[test]
     fn only_a_normalized_fragment_without_lang_is_merged_as_written() {
         assert!(!MergeOptions::default().rewrites_fragment());
-        let lang: LangTagBuf = "en".parse().expect("a valid language tag");
+        let lang: LanguageTag = "en".parse().expect("a valid language tag");
         let keyed = MergeOptions {
             lang: Some(&lang),
             ..MergeOptions::default()

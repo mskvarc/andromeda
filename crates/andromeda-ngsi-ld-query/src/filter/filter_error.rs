@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_lexicon::{
     time::{date::NgsiLdDateError, date_time::NgsiLdDateTimeError, time_of_day::NgsiLdTimeError},
 };
 use andromeda_ngsi_ld_number::{JsonNumberError, held_text::UnholdableCharacter};
-use langtag::{InvalidLangTag, LangTagBuf};
+use endonym::tag::{LanguageTag, Rejected};
 use std::num::NonZeroUsize;
 use thiserror::Error;
 
@@ -112,11 +112,11 @@ pub enum FilterError {
     },
     /// A one-member bracket held a name that is neither an attribute name nor
     /// an RFC 5646 language tag, nor an RFC 4647 extended range.
-    #[error("q expression: '{}' is neither a member name nor an RFC 5646 language tag ({range})", .tag.0)]
+    #[error("q expression: '{}' is neither a member name nor an RFC 5646 language tag ({range})", .tag.input())]
     InvalidTrailingMember {
-        /// The language tag reading the bracket failed.
+        /// The member as written, refused as a language tag.
         #[source]
-        tag: InvalidLangTag<String>,
+        tag: Rejected<String>,
         /// Why the bracket is no extended language range either.
         range: LanguageRangeError,
     },
@@ -124,7 +124,7 @@ pub enum FilterError {
     /// while the `q_target_languages` extension stays below `language-tags`:
     /// the clause 4.9 `AttrName` admits no `-`.
     #[error("q expression: the target language '{0}' is a full language tag, which needs the q_target_languages extension at language-tags")]
-    LanguageTagNotAdmitted(LangTagBuf),
+    LanguageTagNotAdmitted(LanguageTag),
     /// A bracket held an RFC 4647 extended language range while the
     /// `q_target_languages` extension stays below `language-ranges`.
     #[error("q expression: the language range '{0}' needs the q_target_languages extension at language-ranges")]

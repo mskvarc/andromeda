@@ -1,6 +1,5 @@
 ---
 source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
-assertion_line: 91
 ---
 "datasetId"
   accepted Member(DatasetId)
@@ -275,7 +274,7 @@ assertion_line: 91
   variant Expected
   detail "q expression: expected ], found ';' at position 6"
 "name[en-GB]"
-  accepted Path(ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) })
+  accepted Path(ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) })
 "name[en-[GB]"
   refused InvalidAttributeName(Invalid)
   variant InvalidAttributeName/Invalid
@@ -285,7 +284,7 @@ assertion_line: 91
   variant InvalidAttributeName/Invalid
   detail "invalid attribute name: a name must be a term, a compact IRI or an absolute IRI"
 "ame[en-GB]"
-  accepted Path(ValuePath { attribute: AttributeName("ame"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) })
+  accepted Path(ValuePath { attribute: AttributeName("ame"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) })
 "\"ex:q\""
   accepted Path(ValuePath { attribute: AttributeName("ex:q"), sub_attributes: [], trailing: None })
 "\"ex:q#\""

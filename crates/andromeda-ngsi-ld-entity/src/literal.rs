@@ -9,7 +9,7 @@
 use andromeda_ngsi_ld_lexicon::{datatype::primitive_literal::PrimitiveLiteral, reference::NgsiLdReference};
 use andromeda_ngsi_ld_number::JsonNumber;
 use compact_str::CompactString;
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 use strum::{Display, EnumString, IntoStaticStr};
 use thiserror::Error;
 
@@ -81,7 +81,7 @@ enum Annotation {
     /// The `@language` and `@direction` of a string, at least one of them.
     Tagged {
         /// The language of `@language`.
-        language: Option<LangTagBuf>,
+        language: Option<LanguageTag>,
         /// The base direction of `@direction`.
         direction: Option<Direction>,
     },
@@ -112,7 +112,7 @@ impl Literal {
     pub fn try_new(
         value: LiteralValue,
         datatype: Option<NgsiLdReference>,
-        language: Option<LangTagBuf>,
+        language: Option<LanguageTag>,
         direction: Option<Direction>,
     ) -> Result<Literal, LiteralError> {
         let tagged = language.is_some() || direction.is_some();
@@ -158,7 +158,7 @@ impl Literal {
 
     /// The language, when the value object carries one.
     #[must_use]
-    pub fn language(&self) -> Option<&LangTagBuf> {
+    pub fn language(&self) -> Option<&LanguageTag> {
         match self.annotation.as_deref()? {
             Annotation::Tagged { language, .. } => language.as_ref(),
             Annotation::Datatype(_) => None,
@@ -179,10 +179,11 @@ impl Literal {
 mod tests {
     use crate::literal::{Direction, Literal, LiteralError, LiteralValue};
     use andromeda_ngsi_ld_number::JsonNumber;
+    use endonym::tag::LanguageTag;
 
     #[test]
     fn a_language_on_a_number_is_refused() {
-        let language = langtag::LangTagBuf::new("en".to_owned()).expect("a language tag");
+        let language: LanguageTag = "en".parse().expect("a language tag");
         pretty_assertions::assert_eq!(
             Literal::try_new(LiteralValue::Number(JsonNumber::from(1_u8)), None, Some(language), None),
             Err(LiteralError::TaggedNonString)
