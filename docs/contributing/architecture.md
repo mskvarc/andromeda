@@ -68,7 +68,7 @@ When two places need the same functionality, it moves into the module that owns 
 
 ## What the gates catch
 
-The gates below run over the whole workspace. Most of them check production code only, not tests, build scripts or test-only code. Test-only code is what only a test build compiles: code under a `cfg` that no build without `test` satisfies, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`. Code behind `#[cfg(any(test, feature = "test-support"))]` or a `test-support` feature is production code, and the gates check it. `time_handling` reads test code too, because a test that parses a time some other way asserts behaviour the broker doesn't have, and so do `module_naming`, `super_import` and the part of `raw_sql` that looks for statement text handed to the driver. Some gates have a baseline, which tolerates only the entries listed on it and can only shrink. One baseline has an entry today. `type_erased_error` lists the DNS resolver in `andromeda-outbound-http`, because `reqwest`'s `Resolve` trait hands errors back boxed. Every other gate fails on the first violation.
+The gates below run over the whole workspace. Most of them check production code only, not tests, build scripts or test-only code. Test-only code is what only a test build compiles: code under a `cfg` that no build without `test` satisfies, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`. Code behind `#[cfg(any(test, feature = "test-support"))]` or a `test-support` feature is production code, and the gates check it. `time_handling` reads test code too, because a test that parses a time some other way asserts behaviour the broker doesn't have, and so do `module_naming`, `super_import` and the part of `raw_sql` that looks for statement text handed to the driver. Some gates have a baseline, which tolerates only the entries listed on it and can only shrink. Two baselines have entries today. `type_erased_error` lists the DNS resolver in `andromeda-outbound-http`, because `reqwest`'s `Resolve` trait hands errors back boxed. `trait_capability` lists the holders still to be given the trait of the capability they use. Every other gate fails on the first violation.
 
 | Gate | Fails on | Why |
 |---|---|---|
@@ -87,6 +87,7 @@ The gates below run over the whole workspace. Most of them check production code
 | `raw_constant` | an IRI or media type kept as a plain string constant | A constant is validated when it compiles. |
 | `configuration_layering`, `configuration_ownership`, `configuration_description` | the configuration rules above | |
 | `god_file`, `module_naming` | the file size and module name rules below | |
+| `trait_capability` | a holder of a trait with six or more methods that calls fewer than half of them | The number of methods doesn't tell a menu from one capability, and how much of the trait each holder uses does. A holder is a struct field or a function parameter typed as the trait object, as `impl` the trait or as a type parameter bounded by it. A field's calls are read across every `impl` block of its struct, and a holder that calls none of the methods only passes the trait on and isn't measured. |
 | `super_import` | a `use` whose path starts at `super`, in production or test code | A `crate::` path names an item the same way from every module, so moving a module leaves its imports meaning what they did. A `use` inside a `macro_rules!` body isn't read, because a declarative macro has no `crate::` spelling of the module that invokes it. |
 | `comment_hygiene` | a spaced `--` or an em or en dash in any comment, or a `clone:` note in test code or one that points at another line or names a shared handle | A comment states a reason in words of its own, with commas, colons or parentheses in place of dash asides. |
 | `manifest_hygiene`, `package_metadata` | the manifest rules in [Dependencies](dependencies.md) | |
@@ -131,7 +132,7 @@ A module's name says what it owns. These names describe nothing and are not allo
 
 - A struct models one concept and holds only what that concept owns. Don't pass a bag-of-everything struct around so callees can reach whatever they need. A function takes the specific values it uses.
 - A struct whose fields fall into clusters that never interact is really two or three structs.
-- A trait declares one capability, so no implementor has to stub half its methods.
+- A trait declares one capability, so no implementor has to stub half its methods. Each holder of a trait with six or more methods calls at least half of them (gate `trait_capability`).
 - A function does one thing at one level of abstraction. Extract the phases of a multi-phase function into named functions.
 
 The test is reasons to change. If two parts of a file, type or function change for unrelated reasons, they belong apart.
