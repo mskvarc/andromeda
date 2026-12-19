@@ -20,7 +20,7 @@ use andromeda_subscription::{
     compilation::compile_subscription,
     notification_slot::{NotificationCadence, NotificationOutcome, NotificationSlot, NotificationSlotGate, OutcomeRecord},
     outcome_tally::OutcomeTally,
-    store::SubscriptionStore,
+    store::{interval_schedule::IntervalSchedule, notification_accounting::NotificationAccounting},
     stored_subscription::StoredSubscription,
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
@@ -37,8 +37,10 @@ pub struct IntervalNotificationOperation {
     /// The branch the due subscriptions are read, claimed and evaluated on;
     /// its Snapshot, when it has one, is stamped on each delivery.
     target: ContextTarget,
-    /// Due-subscription reads, slot claims, outcome and tick records.
-    sub_repo: Arc<dyn SubscriptionStore>,
+    /// Due-subscription reads and tick records.
+    schedule: Arc<dyn IntervalSchedule>,
+    /// Slot claims and outcome records.
+    accounting: Arc<dyn NotificationAccounting>,
     /// System-attribute reads of the matched entities.
     entity_reader: Arc<dyn EntityReader>,
     /// The paged read of the candidate entities a subscription matches,
@@ -56,8 +58,12 @@ pub struct IntervalNotificationOperation {
 pub struct IntervalNotificationDeps {
     /// The branch the due subscriptions are evaluated on.
     pub target: ContextTarget,
-    /// Entity-subscription persistence.
-    pub sub_repo: Arc<dyn SubscriptionStore>,
+    /// The entity subscriptions due, and the grid points they answered
+    /// without a notification.
+    pub schedule: Arc<dyn IntervalSchedule>,
+    /// Where each notification claims its subscription's slot and records its
+    /// outcome.
+    pub accounting: Arc<dyn NotificationAccounting>,
     /// Entity system-attribute reads.
     pub entity_reader: Arc<dyn EntityReader>,
     /// The paged read of the entities a subscription matches, and
@@ -78,7 +84,8 @@ impl IntervalNotificationOperation {
     pub fn new(deps: IntervalNotificationDeps) -> IntervalNotificationOperation {
         IntervalNotificationOperation {
             target: deps.target,
-            sub_repo: deps.sub_repo,
+            schedule: deps.schedule,
+            accounting: deps.accounting,
             entity_reader: deps.entity_reader,
             entity_query: deps.entity_query,
             transport: deps.transport,
@@ -98,7 +105,7 @@ impl IntervalNotificationOperation {
     /// Returns [`NotificationError::Subscription`] when the subscription store
     /// cannot report the due interval subscriptions.
     pub async fn due(&self, cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, NotificationError> {
-        Ok(self.sub_repo.find_due_interval_subscriptions(&self.target, cutoff).await?)
+        Ok(self.schedule.find_due_interval_subscriptions(&self.target, cutoff).await?)
     }
 
     /// Prepare the notification of one subscription found due at `cutoff`:
@@ -129,7 +136,7 @@ impl IntervalNotificationOperation {
             Err(e) => {
                 error!("IntervalWorker failed to fetch entities for {}: {}", sub.id, e);
                 if let Err(e) = self
-                    .sub_repo
+                    .accounting
                     .record_outcomes(
                         &self.target,
                         &sub.id,
@@ -182,7 +189,7 @@ impl IntervalNotificationOperation {
         // follow too soon after a failure. A periodic claim records the tick
         // itself, so the send path needs no separate write.
         let gate = NotificationSlotGate::at(cutoff, NotificationCadence::Periodic, sub.notification.endpoint.cooldown.as_ref());
-        let record = match self.sub_repo.claim_notification_slot(&self.target, &sub.id, gate).await {
+        let record = match self.accounting.claim_notification_slot(&self.target, &sub.id, gate).await {
             Ok(NotificationSlot::Claimed(record)) => record,
             Ok(NotificationSlot::Suppressed(_)) => return None,
             Err(error) => {
@@ -206,7 +213,7 @@ impl IntervalNotificationOperation {
         let context = claimed_notification_context(
             &self.engine,
             sub.delivery.jsonld_context.as_ref(),
-            self.sub_repo.as_ref(),
+            self.accounting.as_ref(),
             &self.target,
             &sub.id,
             record,
@@ -260,7 +267,7 @@ impl IntervalNotificationOperation {
     /// Record the outcome `delivered` on its subscription (clause 5.8.6),
     /// logging a store failure rather than aborting the sweep.
     pub async fn record(&self, delivered: DeliveredNotification) {
-        if let Err(e) = self.sub_repo.record_outcomes(&self.target, &delivered.subscription_id, delivered.tally).await {
+        if let Err(e) = self.accounting.record_outcomes(&self.target, &delivered.subscription_id, delivered.tally).await {
             debug!("Failed to record the notification outcome for {}: {}", delivered.subscription_id, e);
         }
     }
@@ -273,7 +280,7 @@ impl IntervalNotificationOperation {
     /// Returns [`NotificationError::Subscription`] when the store cannot report
     /// the next due instant.
     pub async fn next_due(&self, cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, NotificationError> {
-        self.sub_repo.next_interval_due(&self.target, cutoff).await.map_err(NotificationError::from)
+        self.schedule.next_interval_due(&self.target, cutoff).await.map_err(NotificationError::from)
     }
 
     /// The entities a due subscription's notification considers.
@@ -299,7 +306,7 @@ impl IntervalNotificationOperation {
     /// without a notification, logging a store failure rather than aborting
     /// the sweep.
     async fn record_tick(&self, sub: &Subscription, cutoff: DateTime<Utc>) {
-        if let Err(error) = self.sub_repo.record_interval_tick(&self.target, &sub.id, cutoff).await {
+        if let Err(error) = self.schedule.record_interval_tick(&self.target, &sub.id, cutoff).await {
             debug!("Failed to record the interval tick of {}: {}", sub.id, error);
         }
     }
@@ -309,7 +316,7 @@ impl IntervalNotificationOperation {
 mod tests {
     use crate::{
         interval::{IntervalNotificationDeps, IntervalNotificationOperation},
-        notifier_test_double::{ClaimRecordingStore, NoEntities, entity_query, offline_engine, transport},
+        notifier_test_double::{ClaimRecordingStore, NoEntities, NoSubscriptions, entity_query, offline_engine, transport},
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -325,7 +332,8 @@ mod tests {
         let entities = Arc::new(NoEntities);
         IntervalNotificationOperation::new(IntervalNotificationDeps {
             target: ContextTarget::Live,
-            sub_repo: Arc::<ClaimRecordingStore>::clone(store),
+            schedule: Arc::new(NoSubscriptions),
+            accounting: Arc::<ClaimRecordingStore>::clone(store),
             entity_reader: Arc::<NoEntities>::clone(&entities),
             entity_query: entity_query(entities),
             engine: offline_engine(),

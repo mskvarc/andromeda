@@ -55,7 +55,7 @@ impl SubscriptionForwardingService {
     /// creation of subscriptions, has the copy withdrawn.
     async fn resume_placement(&self, claim: &StaleClaim) -> Result<(), SubscriptionForwardingError> {
         let _step = self.lifecycle_steps.async_lock(claim.local.clone()).await;
-        let Some(stored) = self.subscriptions.get(&self.live_target, &claim.local).await? else {
+        let Some(stored) = self.lookup.get(&self.live_target, &claim.local).await? else {
             debug!(subscription = %claim.local, "an abandoned copy claim names a subscription that no longer exists");
             return Ok(());
         };

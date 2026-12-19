@@ -13,7 +13,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_postgresql_context_store::subscription::repo::SubscriptionRepository;
 use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
-use andromeda_subscription::store::SubscriptionStore;
+use andromeda_subscription::store::subscription_lookup::SubscriptionLookup;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
 use sea_query::Expr;

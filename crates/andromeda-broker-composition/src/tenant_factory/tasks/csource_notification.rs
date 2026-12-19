@@ -38,10 +38,17 @@ use andromeda_notification::{
     csource_processor::{CsourceNotificationProcessor, CsourceNotificationProcessorDeps},
     notified_registration_store::NotifiedRegistrationStore,
 };
-use andromeda_postgresql_context_store::csource_subscription::{notified_registrations::NotifiedRegistrationLedger, revision_ledger::CsourceRevisionLedger};
+use andromeda_postgresql_context_store::csource_subscription::{
+    notified_registrations::NotifiedRegistrationLedger,
+    repo::CsourceSubscriptionRepository,
+    revision_ledger::CsourceRevisionLedger,
+};
 use andromeda_registration::store::RegistrationStore;
 use andromeda_retry::schedule::BackoffSchedule;
-use andromeda_subscription::{change::CsourceSubscriptionChange, store::SubscriptionStore};
+use andromeda_subscription::{
+    change::CsourceSubscriptionChange,
+    store::{interval_schedule::IntervalSchedule, notification_accounting::NotificationAccounting, subscription_lookup::SubscriptionLookup},
+};
 use andromeda_task_runtime::{
     criticality::TaskCriticality,
     detached_work::DetachedWork,
@@ -93,7 +100,10 @@ struct CsourceNotificationPorts {
     /// The tenant branch the subscriptions and registrations are read from.
     target: ContextTarget,
     /// The context source subscriptions evaluated against every change.
-    subscriptions: Arc<dyn SubscriptionStore>,
+    lookup: Arc<dyn SubscriptionLookup>,
+    /// Where each notification claims its subscription's slot and records its
+    /// outcome.
+    accounting: Arc<dyn NotificationAccounting>,
     /// The registrations a notification reports.
     registrations: Arc<dyn RegistrationStore>,
     /// The registrations each subscription was notified of.
@@ -120,7 +130,7 @@ pub(super) fn register_csource_notification_workers(
     supervisor: &TaskSupervisor,
     storage: &TenantStorage,
     transport: &Arc<TransportDispatcher>,
-    csource_subscriptions: Arc<dyn SubscriptionStore>,
+    csource_subscriptions: Arc<CsourceSubscriptionRepository>,
     streams: CsourceNotificationStreams,
     drive: PeriodicSweepDrive,
 ) -> Result<(), TenantAssemblyError> {
@@ -130,13 +140,15 @@ pub(super) fn register_csource_notification_workers(
     // queue, wakes the sweep on each registration change; the wake coalesces.
     let (interval_wake, interval_receiver) = wake_channel();
     let subscription_changes = streams.subscriptions.clone();
+    let serving_subscriptions = Arc::new(storage.serving.csource_subscription_repository());
     register_csource_notification_processor(
         supervisor,
         streams,
         interval_wake.clone(),
         CsourceNotificationPorts {
             target: storage.live_target.clone(),
-            subscriptions: Arc::new(storage.serving.csource_subscription_repository()) as Arc<dyn SubscriptionStore>,
+            lookup: Arc::clone(&serving_subscriptions) as Arc<dyn SubscriptionLookup>,
+            accounting: serving_subscriptions,
             registrations: Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationStore>,
             notified: Arc::new(NotifiedRegistrationLedger::new(&storage.serving.pool)),
             order: Arc::new(CsourceRevisionLedger::new(&storage.serving.pool)),
@@ -149,6 +161,7 @@ pub(super) fn register_csource_notification_workers(
         supervisor,
         Arc::new(CsourceIntervalNotificationOperation::new(
             storage.live_target.clone(),
+            Arc::clone(&csource_subscriptions) as Arc<dyn IntervalSchedule>,
             csource_subscriptions,
             Arc::clone(&storage.background.registrations) as Arc<dyn RegistrationStore>,
             storage.background.engine.clone(),
@@ -197,7 +210,8 @@ fn register_csource_notification_processor(
     } = streams;
     let CsourceNotificationPorts {
         target,
-        subscriptions: subscription_store,
+        lookup,
+        accounting,
         registrations: registration_store,
         notified,
         order,
@@ -220,7 +234,8 @@ fn register_csource_notification_processor(
         let mut subscription_receiver = subscription_changes.subscribe();
         let processor = CsourceNotificationProcessor::new(CsourceNotificationProcessorDeps {
             target: target.clone(), // clone: the closure runs once per attempt, so each attempt takes its own target.
-            sub_repo: Arc::clone(&subscription_store),
+            lookup: Arc::clone(&lookup),
+            accounting: Arc::clone(&accounting),
             csr_repo: Arc::clone(&registration_store),
             notified: Arc::clone(&notified),
             order: Arc::clone(&order),

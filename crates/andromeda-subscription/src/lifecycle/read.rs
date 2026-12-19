@@ -30,7 +30,7 @@ where
     /// subscription under `id`, and [`SubscriptionError::Persistence`] when
     /// the store cannot be read.
     pub async fn get(&self, target: &ContextTarget, id: &Identifier) -> Result<Subscription, SubscriptionError> {
-        self.repo
+        self.lookup
             .get(target, id)
             .await?
             .map(|stored| stored.subscription)
@@ -74,7 +74,7 @@ where
         window: &PageWindow,
         context: &ContextSpec,
     ) -> Result<SubscriptionListing, SubscriptionError> {
-        let (read, total) = self.repo.list(target, &window.with_lookahead()).await?;
+        let (read, total) = self.records.list(target, &window.with_lookahead()).await?;
         let (subscriptions, reach) = window.settle(read);
         // clone: the boundary owns the two identifiers the cursor pointers are
         // built from, while the subscriptions themselves are consumed by the

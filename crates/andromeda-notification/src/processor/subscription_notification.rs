@@ -90,7 +90,7 @@ impl NotificationProcessor {
         let context = match unclaimed_notification_context(
             &self.engine,
             compiled_sub.jsonld_context.as_ref(),
-            self.sub_repo.as_ref(),
+            self.accounting.as_ref(),
             change.target,
             subscription_id,
             gate,
@@ -101,7 +101,7 @@ impl NotificationProcessor {
             UnclaimedContext::Failed => return SubscriptionNotified::Failed(NotificationAttemptFailure::ContextUnloadable),
             UnclaimedContext::Suppressed(suppression) => return suppressed(gate, generated_at, suppression),
         };
-        let record = match self.sub_repo.claim_notification_slot(change.target, subscription_id, gate).await {
+        let record = match self.accounting.claim_notification_slot(change.target, subscription_id, gate).await {
             Ok(NotificationSlot::Claimed(record)) => record,
             Ok(NotificationSlot::Suppressed(suppression)) => return suppressed(gate, generated_at, suppression),
             Err(error) => {
@@ -187,7 +187,7 @@ fn suppressed(gate: NotificationSlotGate, generated_at: DateTime<Utc>, suppressi
 #[cfg(test)]
 mod tests {
     use crate::{
-        notifier_test_double::{ClaimRecordingStore, NoEntities, entity_query, offline_engine, transport},
+        notifier_test_double::{ClaimRecordingStore, NoEntities, NoSubscriptions, entity_query, offline_engine, transport},
         pending_change::PendingCommits,
         processor::{
             NotificationProcessor,
@@ -222,7 +222,8 @@ mod tests {
         let entities = Arc::new(NoEntities);
         NotificationProcessor::new(NotificationProcessorDeps {
             live_target: ContextTarget::Live,
-            sub_repo: Arc::<ClaimRecordingStore>::clone(store),
+            lookup: Arc::new(NoSubscriptions),
+            accounting: Arc::<ClaimRecordingStore>::clone(store),
             entity_reader: Arc::<NoEntities>::clone(&entities),
             entity_query: entity_query(entities),
             engine: offline_engine(),

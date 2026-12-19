@@ -37,7 +37,7 @@ use andromeda_subscription::{
     compiled::CompiledCsrSubscription,
     csource_cache::CsourceSubscriptionCache,
     csource_notification_cadence::CsourceNotificationCadence,
-    store::SubscriptionStore,
+    store::{notification_accounting::NotificationAccounting, subscription_lookup::SubscriptionLookup},
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
@@ -53,7 +53,7 @@ pub struct CsourceNotificationProcessor {
     /// The live branch of the tenant the subscriptions are listed on.
     target: ContextTarget,
     /// The tenant's subscriptions, read to refresh the cache.
-    sub_repo: Arc<dyn SubscriptionStore>,
+    lookup: Arc<dyn SubscriptionLookup>,
     /// The tenant's registrations, matched against each subscription.
     csr_repo: Arc<dyn RegistrationStore>,
     /// The write order that decides which change notifies a subscription.
@@ -71,8 +71,11 @@ pub struct CsourceNotificationProcessor {
 pub struct CsourceNotificationProcessorDeps {
     /// The live branch of the tenant.
     pub target: ContextTarget,
-    /// The tenant's subscriptions.
-    pub sub_repo: Arc<dyn SubscriptionStore>,
+    /// The tenant's subscriptions, read to refresh the cache.
+    pub lookup: Arc<dyn SubscriptionLookup>,
+    /// Where each notification claims its subscription's slot and records its
+    /// outcome.
+    pub accounting: Arc<dyn NotificationAccounting>,
     /// The tenant's context source registrations.
     pub csr_repo: Arc<dyn RegistrationStore>,
     /// The registrations each subscription was notified of.
@@ -93,7 +96,8 @@ impl CsourceNotificationProcessor {
     pub fn new(deps: CsourceNotificationProcessorDeps) -> CsourceNotificationProcessor {
         let CsourceNotificationProcessorDeps {
             target,
-            sub_repo,
+            lookup,
+            accounting,
             csr_repo,
             notified,
             order,
@@ -103,12 +107,12 @@ impl CsourceNotificationProcessor {
         } = deps;
         CsourceNotificationProcessor {
             target: target.clone(),
-            sub_repo: Arc::clone(&sub_repo),
+            lookup,
             csr_repo,
             order,
             cache: CsourceSubscriptionCache::new(),
             membership: CsourceMembership::new(notified),
-            delivery: CsourceNotificationDelivery::new(target, sub_repo, engine, transport, tenant),
+            delivery: CsourceNotificationDelivery::new(target, accounting, engine, transport, tenant),
         }
     }
 
@@ -119,7 +123,7 @@ impl CsourceNotificationProcessor {
     /// Returns [`NotificationError::Subscription`] when the subscription store cannot
     /// list the tenant's active subscriptions; the cache is then left as it was.
     pub async fn reload_cache(&self) -> Result<(), NotificationError> {
-        let subscriptions = self.sub_repo.list_active(&self.target).await?;
+        let subscriptions = self.lookup.list_active(&self.target).await?;
         self.cache.clear();
         // A context-source notification is delivered as the change is applied
         // and never enqueues a delivery, so the surrogate key each stored
@@ -141,7 +145,7 @@ impl CsourceNotificationProcessor {
         match change {
             CsourceSubscriptionChange::Upserted { target, id, kind } => {
                 let owed = self.claim_owed_write(&id).await;
-                match self.sub_repo.get(&target, &id).await {
+                match self.lookup.get(&target, &id).await {
                     Ok(Some(stored)) if stored.subscription.lifecycle.standing.notifies_at(Utc::now()) => {
                         let compiled = Arc::new(compile_csource_subscription(&stored.subscription));
                         self.cache.insert(id, Arc::clone(&compiled));

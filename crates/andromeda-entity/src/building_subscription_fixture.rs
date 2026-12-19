@@ -8,20 +8,17 @@
 use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
-use andromeda_ngsi_ld_query::{filter::language_matching::LanguageMatching, page_window::PageWindow};
+use andromeda_ngsi_ld_model::subscription::Subscription;
+use andromeda_ngsi_ld_query::filter::language_matching::LanguageMatching;
 use andromeda_subscription::{
     cache::SubscriptionCache,
     error::SubscriptionError,
-    notification_slot::{NotificationSlot, NotificationSlotGate},
-    notifying_since::{NotifyingRestart, NotifyingSince},
-    outcome_tally::OutcomeTally,
-    store::{SubscriptionFields, SubscriptionStore},
+    notifying_since::NotifyingSince,
+    store::subscription_lookup::SubscriptionLookup,
     stored_subscription::StoredSubscription,
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use sonic_rs::json;
 use std::sync::Arc;
 
@@ -82,18 +79,14 @@ async fn subscription_cache_of(subscriptions: Vec<(&'static str, i64)>, triggers
     cache
 }
 
-/// A subscription store whose only exercised method is `list_active`, which the
-/// cache reloads once to learn the matching Building subscriptions.
+/// A subscription store holding the Building subscriptions the cache reloads
+/// once to learn.
 struct FixtureSubscriptionStore {
-    /// The identifier and key of each Building subscription `list_active`
-    /// answers with.
+    /// The identifier and key of each Building subscription held, all of them
+    /// active.
     subscriptions: Vec<(&'static str, i64)>,
     /// The triggers every one of them listens for.
     triggers: &'static [&'static str],
-}
-
-fn unused_store_call(method: &str) -> SubscriptionError {
-    panic!("FixtureSubscriptionStore::{method} is not exercised by the notification tests")
 }
 
 /// Build a stored Building subscription the cache matches against, identified
@@ -132,21 +125,13 @@ pub(crate) fn subscription_key() -> SubscriptionKey {
 }
 
 #[async_trait]
-impl SubscriptionStore for FixtureSubscriptionStore {
-    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
-        Err(unused_store_call("get"))
-    }
-
-    async fn list(&self, _target: &ContextTarget, _window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
-        Err(unused_store_call("list"))
-    }
-
-    async fn delete(&self, _target: &ContextTarget, _id: &Identifier) -> Result<u64, SubscriptionError> {
-        Err(unused_store_call("delete"))
-    }
-
-    async fn exists(&self, _target: &ContextTarget, _id: &Identifier) -> Result<bool, SubscriptionError> {
-        Err(unused_store_call("exists"))
+impl SubscriptionLookup for FixtureSubscriptionStore {
+    async fn get(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
+        Ok(self
+            .subscriptions
+            .iter()
+            .find(|(held, _)| *held == id.as_str())
+            .map(|(held, key)| stored_building_subscription(held, *key, self.triggers)))
     }
 
     async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
@@ -155,55 +140,5 @@ impl SubscriptionStore for FixtureSubscriptionStore {
             .iter()
             .map(|(id, key)| stored_building_subscription(id, *key, self.triggers))
             .collect())
-    }
-
-    async fn claim_notification_slot(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _gate: NotificationSlotGate,
-    ) -> Result<NotificationSlot, SubscriptionError> {
-        Err(unused_store_call("claim_notification_slot"))
-    }
-
-    async fn record_outcomes(&self, _target: &ContextTarget, _id: &Identifier, _tally: OutcomeTally) -> Result<(), SubscriptionError> {
-        Err(unused_store_call("record_outcomes"))
-    }
-
-    async fn expire_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-        Err(unused_store_call("expire_due"))
-    }
-
-    async fn find_due_interval_subscriptions(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(unused_store_call("find_due_interval_subscriptions"))
-    }
-
-    async fn next_interval_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, SubscriptionError> {
-        Err(unused_store_call("next_interval_due"))
-    }
-
-    async fn record_interval_tick(&self, _target: &ContextTarget, _id: &Identifier, _cutoff: DateTime<Utc>) -> Result<(), SubscriptionError> {
-        Err(unused_store_call("record_interval_tick"))
-    }
-
-    async fn create_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-    ) -> Result<(), SubscriptionError> {
-        Err(unused_store_call("create_subscription"))
-    }
-
-    async fn update_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-        _restart: NotifyingRestart,
-    ) -> Result<u64, SubscriptionError> {
-        Err(unused_store_call("update_subscription"))
     }
 }

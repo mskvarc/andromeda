@@ -54,7 +54,7 @@ use andromeda_subscription::{
     error::SubscriptionError,
     geo_routing::Placement,
     notification_slot::Withholding,
-    store::SubscriptionStore,
+    store::{notification_accounting::NotificationAccounting, subscription_lookup::SubscriptionLookup},
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
@@ -107,8 +107,11 @@ fn aggregate_delivery_outcomes(notified: Vec<SubscriptionNotified>) -> Notificat
 pub struct NotificationProcessor {
     /// The tenant's live branch, the one the cache is reloaded from.
     live_target: ContextTarget,
-    /// Subscription reads, notification records and cache refreshes.
-    sub_repo: Arc<dyn SubscriptionStore>,
+    /// The subscription reads the cache is loaded and refreshed with.
+    lookup: Arc<dyn SubscriptionLookup>,
+    /// Slot claims and the outcomes of notifications that fail before they
+    /// are sent.
+    accounting: Arc<dyn NotificationAccounting>,
     /// Records each delivery's outcome, one write in flight per subscription.
     outcomes: OutcomeBatcher,
     /// Reads the changed entity once per change, shared by every notification.
@@ -133,8 +136,11 @@ pub struct NotificationProcessor {
 pub struct NotificationProcessorDeps {
     /// Tenant live branch loaded during worker startup.
     pub live_target: ContextTarget,
-    /// Entity-subscription persistence.
-    pub sub_repo: Arc<dyn SubscriptionStore>,
+    /// The entity subscriptions the cache is loaded and refreshed from.
+    pub lookup: Arc<dyn SubscriptionLookup>,
+    /// Where each notification claims its subscription's slot and records its
+    /// outcome.
+    pub accounting: Arc<dyn NotificationAccounting>,
     /// Current entity reads used to assemble notification data.
     pub entity_reader: Arc<dyn EntityReader>,
     /// Linked-entity query policy used by join projection.
@@ -179,8 +185,9 @@ impl NotificationProcessor {
     pub fn new(deps: NotificationProcessorDeps) -> NotificationProcessor {
         NotificationProcessor {
             live_target: deps.live_target,
-            outcomes: OutcomeBatcher::new(Arc::clone(&deps.sub_repo)),
-            sub_repo: deps.sub_repo,
+            outcomes: OutcomeBatcher::new(Arc::clone(&deps.accounting)),
+            lookup: deps.lookup,
+            accounting: deps.accounting,
             entity_reader: deps.entity_reader,
             entity_query: deps.entity_query,
             cache: deps.subscription_cache,
@@ -198,13 +205,13 @@ impl NotificationProcessor {
     /// Returns [`NotificationError::Subscription`] when the subscription store
     /// cannot list the tenant's subscriptions; the cache is then left as it was.
     pub async fn reload_cache(&self) -> Result<(), NotificationError> {
-        self.cache.reload(&self.live_target, self.sub_repo.as_ref()).await.map_err(Into::into)
+        self.cache.reload(&self.live_target, self.lookup.as_ref()).await.map_err(Into::into)
     }
 
     /// Read again the subscriptions whose store the cache could not reach
     /// when they changed, retrying on `delay`.
     pub async fn reconcile_subscriptions(&self, delay: &dyn RetryDelay) {
-        self.cache.reconcile_dirty(self.sub_repo.as_ref(), delay).await;
+        self.cache.reconcile_dirty(self.lookup.as_ref(), delay).await;
     }
 
     /// Evaluate and deliver notifications for one committed entity change,
@@ -333,7 +340,7 @@ impl NotificationProcessor {
     /// Returns the store's failure when the subscription cannot be read back;
     /// the cache is then left as it was.
     async fn refresh_cached_subscription(&self, target: &ContextTarget, subscription_id: &Identifier) -> Result<(), SubscriptionError> {
-        let refreshed = self.cache.refresh(target, subscription_id, self.sub_repo.as_ref()).await;
+        let refreshed = self.cache.refresh(target, subscription_id, self.lookup.as_ref()).await;
         self.release_superseded();
         refreshed
     }

@@ -4,32 +4,28 @@
 
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
-use andromeda_ngsi_ld_query::page_window::PageWindow;
 use andromeda_subscription::{
     error::SubscriptionError,
-    notification_slot::{NotificationSlot, NotificationSlotGate},
-    notifying_since::NotifyingRestart,
+    notification_slot::{NotificationSlot, NotificationSlotGate, OutcomeRecord},
     outcome_tally::OutcomeTally,
-    store::{SubscriptionFields, SubscriptionStore},
-    stored_subscription::StoredSubscription,
+    store::notification_accounting::NotificationAccounting,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use std::sync::Mutex;
 use tokio::sync::{Notify, Semaphore};
 
-/// Whether the store answers an outcome write as written or as failed.
+/// Whether the store answers its writes as written or as failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WriteAnswer {
-    /// Every write is recorded and answered as written.
+    /// Every outcome write is recorded and answered as written, and every
+    /// slot is free to claim.
     Written,
-    /// Every write is recorded and answered as a saturated store.
+    /// Every outcome write is recorded and answered as a saturated store, and
+    /// so is every slot claim.
     Saturated,
 }
 
-/// The store; every operation other than recording outcomes answers a
-/// saturated store.
+/// The store, answering every write as its [`WriteAnswer`] says.
 pub(crate) struct OutcomeRecordingStore {
     /// The writes asked for, in the order they started.
     writes: Mutex<Vec<(Identifier, OutcomeTally)>>,
@@ -73,34 +69,17 @@ impl OutcomeRecordingStore {
 }
 
 #[async_trait]
-impl SubscriptionStore for OutcomeRecordingStore {
-    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn list(&self, _target: &ContextTarget, _window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn delete(&self, _target: &ContextTarget, _id: &Identifier) -> Result<u64, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn exists(&self, _target: &ContextTarget, _id: &Identifier) -> Result<bool, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
+impl NotificationAccounting for OutcomeRecordingStore {
     async fn claim_notification_slot(
         &self,
         _target: &ContextTarget,
         _id: &Identifier,
         _gate: NotificationSlotGate,
     ) -> Result<NotificationSlot, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
+        match self.answer {
+            WriteAnswer::Written => Ok(NotificationSlot::Claimed(OutcomeRecord::OutcomeOnly)),
+            WriteAnswer::Saturated => Err(SubscriptionError::StoreSaturated),
+        }
     }
 
     async fn record_outcomes(&self, _target: &ContextTarget, id: &Identifier, tally: OutcomeTally) -> Result<(), SubscriptionError> {
@@ -113,42 +92,5 @@ impl SubscriptionStore for OutcomeRecordingStore {
             WriteAnswer::Written => Ok(()),
             WriteAnswer::Saturated => Err(SubscriptionError::StoreSaturated),
         }
-    }
-
-    async fn expire_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn find_due_interval_subscriptions(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn next_interval_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn record_interval_tick(&self, _target: &ContextTarget, _id: &Identifier, _cutoff: DateTime<Utc>) -> Result<(), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn create_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-    ) -> Result<(), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn update_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-        _restart: NotifyingRestart,
-    ) -> Result<u64, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
     }
 }

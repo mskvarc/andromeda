@@ -19,7 +19,7 @@ use crate::{
     notifying_since::{NotifyingRestart, SinceRestart},
     request_validation,
     status::{compute_updated_status, requested_status_change},
-    store::SubscriptionStore,
+    store::{subscription_lookup::SubscriptionLookup, subscription_records::SubscriptionRecords},
     subscription_admission::{AdmittedSubscription, SubscriptionAdmission},
     subscription_context::SubscriptionContext,
     subscription_invariant::SubscriptionInvariant,
@@ -44,8 +44,11 @@ fn generate_id() -> Result<Identifier, SubscriptionError> {
 
 /// Generic subscription service providing CRUD operations shared by entity and CSR subscriptions.
 pub struct SubscriptionService<V: SubscriptionVariant> {
-    /// Subscription persistence backend.
-    repo: Arc<dyn SubscriptionStore>,
+    /// Reads a subscription back for retrieval and for the merge an update
+    /// writes.
+    lookup: Arc<dyn SubscriptionLookup>,
+    /// Lists, creates, updates, deletes and expires the subscriptions.
+    records: Arc<dyn SubscriptionRecords>,
     /// The store-free validation of a create, whose engine, variant, endpoint
     /// validator and filter admission every other operation uses too.
     admission: Arc<SubscriptionAdmission<V>>,
@@ -67,15 +70,18 @@ where
         }
     }
 
-    /// Construct subscription lifecycle policy around one persistence port,
-    /// validating every request with `admission`.
+    /// Construct subscription lifecycle policy reading subscriptions through
+    /// `lookup` and writing them through `records`, validating every request
+    /// with `admission`.
     pub fn new(
-        repo: Arc<dyn SubscriptionStore>,
+        lookup: Arc<dyn SubscriptionLookup>,
+        records: Arc<dyn SubscriptionRecords>,
         admission: Arc<SubscriptionAdmission<V>>,
         change_sink: Option<Arc<dyn SubscriptionChangeSink<V::Change>>>,
     ) -> SubscriptionService<V> {
         SubscriptionService {
-            repo,
+            lookup,
+            records,
             admission,
             change_sink,
             forwarding_hook: None,
@@ -140,7 +146,7 @@ where
         let result: Result<Identifier, SubscriptionError> = async {
             let id = match request.id.take() {
                 Some(provided_id) => {
-                    if self.repo.exists(target, &provided_id).await? {
+                    if self.records.exists(target, &provided_id).await? {
                         return Err(SubscriptionError::already_exists(&provided_id));
                     }
                     provided_id
@@ -158,7 +164,7 @@ where
             let values = SubscriptionWriteValues::from_create(request, expanded)?;
             let fields = values.to_fields();
 
-            self.repo.create_subscription(target, &id, &fields, status).await?;
+            self.records.create_subscription(target, &id, &fields, status).await?;
             self.emit_change(self.admission.variant.make_upserted(target.clone(), id.clone(), UpsertKind::Created))
                 .await; // clone: the caller and change event each own the branch and identifier.
             if self.forwarding_hook.is_some() && target.permits_federation() {
@@ -231,7 +237,7 @@ where
             validate_merged_subscription(&merged)?;
             let fields = merged.to_fields();
 
-            let updated = self.repo.update_subscription(target, id, &fields, status, restart).await?;
+            let updated = self.records.update_subscription(target, id, &fields, status, restart).await?;
             if updated == 0 {
                 return Err(SubscriptionError::not_found(id));
             }
@@ -269,7 +275,7 @@ where
                     .ok(),
                 Some(_) | None => None,
             };
-            let deleted = self.repo.delete(target, id).await?;
+            let deleted = self.records.delete(target, id).await?;
             if deleted == 0 {
                 return Err(SubscriptionError::not_found(id));
             }
@@ -290,7 +296,7 @@ where
     /// sources. A failing forwarding hook is logged rather than returned: the
     /// transition stands either way.
     pub(crate) async fn expire_due(&self, target: &ContextTarget, cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-        let identifiers = self.repo.expire_due(target, cutoff).await?;
+        let identifiers = self.records.expire_due(target, cutoff).await?;
         for identifier in &identifiers {
             self.emit_change(self.admission.variant.make_deleted(target.clone(), identifier.clone())).await; // clone: the policy outcome and change sink each own the branch and identifier.
             if target.permits_federation() {

@@ -1,13 +1,13 @@
-//! Subscription store trait implementations for both entity and context-source
-//! subscriptions.
+//! The subscription store port implementations for both entity and
+//! context-source subscriptions.
 //!
-//! The `SubscriptionStore` trait and the `SubscriptionFields` type it
-//! references belong to the policy crate; the statements a subscription's row
+//! The four ports and the `SubscriptionFields` type the records port takes
+//! belong to the policy crate; the statements a subscription's row
 //! is created and replaced with live in `entity_statements` and
 //! `csource_statements`, the delivery
 //! counters and their statements in `delivery_state`, and the projection every
-//! read shares in `projection`. This module owns the port implementation
-//! itself.
+//! read shares in `projection`. This module owns the port implementations
+//! themselves.
 
 use crate::{
     csource_subscription::repo::CsourceSubscriptionRepository,
@@ -46,7 +46,13 @@ use andromeda_subscription::{
     notification_slot::{NotificationSlot, NotificationSlotGate, Suppression},
     notifying_since::NotifyingRestart,
     outcome_tally::OutcomeTally,
-    store::{SubscriptionFields, SubscriptionStore},
+    store::{
+        SubscriptionFields,
+        interval_schedule::IntervalSchedule,
+        notification_accounting::NotificationAccounting,
+        subscription_lookup::SubscriptionLookup,
+        subscription_records::SubscriptionRecords,
+    },
     stored_subscription::StoredSubscription,
 };
 use sea_query::{Expr, ExprTrait, Iden, Query};
@@ -62,9 +68,9 @@ fn is_reaped_snapshot_branch(target: &ContextTarget, error: &sqlx::Error) -> boo
     }
 }
 
-/// Generates a `SubscriptionStore` implementation backed by the `subscriptions`
-/// table and its `subscription_delivery_state` row, its statements built
-/// through sea-query.
+/// Generates the implementations of the four subscription store ports backed
+/// by the `subscriptions` table and its `subscription_delivery_state` row,
+/// their statements built through sea-query.
 ///
 /// `writes` names the repository field a create or a replacement begins its
 /// transaction on, and `begin` how it begins there, on an idle connection
@@ -83,7 +89,7 @@ macro_rules! impl_subscription_store {
         commit: $commit:path
     ) => {
         #[async_trait::async_trait]
-        impl SubscriptionStore for $type {
+        impl SubscriptionLookup for $type {
             async fn get(&self, target: &ContextTarget, id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
                 let mut select = projected_select(target);
                 select.cond_where(one_of(id, $kind));
@@ -102,6 +108,20 @@ macro_rules! impl_subscription_store {
                 }
             }
 
+            async fn list_active(&self, target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
+                let mut select = projected_select(target);
+                select.and_where(status_is(SubscriptionStatus::Active)).and_where(of_kind($kind));
+                let pg_rows = select
+                    .to_query()
+                    .fetch_all(&self.pool)
+                    .await
+                    .map_err(|error| persistence_error::<SubscriptionError>(error))?;
+                rows_to_stored_subscriptions(&pg_rows).map_err(|error| persistence_error::<SubscriptionError>(error))
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl SubscriptionRecords for $type {
             async fn list(&self, target: &ContextTarget, window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
                 let total = count_of_kind(&self.pool, target, $kind).await?;
 
@@ -152,56 +172,6 @@ macro_rules! impl_subscription_store {
                 .await
                 .map_err(|error| persistence_error::<SubscriptionError>(error))?;
                 Ok(row.0)
-            }
-
-            async fn list_active(&self, target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-                let mut select = projected_select(target);
-                select.and_where(status_is(SubscriptionStatus::Active)).and_where(of_kind($kind));
-                let pg_rows = select
-                    .to_query()
-                    .fetch_all(&self.pool)
-                    .await
-                    .map_err(|error| persistence_error::<SubscriptionError>(error))?;
-                rows_to_stored_subscriptions(&pg_rows).map_err(|error| persistence_error::<SubscriptionError>(error))
-            }
-
-            async fn claim_notification_slot(
-                &self,
-                target: &ContextTarget,
-                id: &Identifier,
-                gate: NotificationSlotGate,
-            ) -> Result<NotificationSlot, SubscriptionError> {
-                // Only an active subscription's state row answers, with
-                // whether the gate admitted the claim, so no row is a
-                // subscription no longer active. A Snapshot branch reaped since
-                // the delivery was claimed takes its subscriptions with it, so
-                // its slot is refused as for a subscription deleted meanwhile.
-                let statement = slot_claim_statement(target, id, $kind, gate);
-                let answer = match &statement {
-                    SlotClaimStatement::Stamping(claim) => claim.to_query_as::<SlotClaimRow>().fetch_optional(&self.pool).await,
-                    SlotClaimStatement::Checking(claim) => {
-                        read_idle(&self.pool, |mut connection| async move {
-                            claim.to_query_as::<SlotClaimRow>().fetch_optional(&mut *connection).await
-                        })
-                        .await
-                    }
-                };
-                match answer {
-                    Ok(Some(row)) => Ok(row.into_slot(&statement)),
-                    Ok(None) => Ok(NotificationSlot::Suppressed(Suppression::Inactive)),
-                    Err(error) if is_reaped_snapshot_branch(target, &error) => Ok(NotificationSlot::Suppressed(Suppression::Inactive)),
-                    Err(error) => Err(persistence_error::<SubscriptionError>(error)),
-                }
-            }
-
-            async fn record_outcomes(&self, target: &ContextTarget, id: &Identifier, tally: OutcomeTally) -> Result<(), SubscriptionError> {
-                // A Snapshot branch reaped since the slot was claimed leaves no
-                // subscription to record the outcome on, as a deleted one does.
-                match outcome_statement(tally, target, id, $kind).to_query().execute(&self.pool).await {
-                    Ok(_) => Ok(()),
-                    Err(error) if is_reaped_snapshot_branch(target, &error) => Ok(()),
-                    Err(error) => Err(persistence_error::<SubscriptionError>(error)),
-                }
             }
 
             async fn expire_due(&self, target: &ContextTarget, cutoff: chrono::DateTime<chrono::Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
@@ -294,7 +264,52 @@ macro_rules! impl_subscription_store {
                 $commit(transaction, target, subscription_key).await?;
                 Ok(1)
             }
+        }
 
+        #[async_trait::async_trait]
+        impl NotificationAccounting for $type {
+            async fn claim_notification_slot(
+                &self,
+                target: &ContextTarget,
+                id: &Identifier,
+                gate: NotificationSlotGate,
+            ) -> Result<NotificationSlot, SubscriptionError> {
+                // Only an active subscription's state row answers, with
+                // whether the gate admitted the claim, so no row is a
+                // subscription no longer active. A Snapshot branch reaped since
+                // the delivery was claimed takes its subscriptions with it, so
+                // its slot is refused as for a subscription deleted meanwhile.
+                let statement = slot_claim_statement(target, id, $kind, gate);
+                let answer = match &statement {
+                    SlotClaimStatement::Stamping(claim) => claim.to_query_as::<SlotClaimRow>().fetch_optional(&self.pool).await,
+                    SlotClaimStatement::Checking(claim) => {
+                        read_idle(&self.pool, |mut connection| async move {
+                            claim.to_query_as::<SlotClaimRow>().fetch_optional(&mut *connection).await
+                        })
+                        .await
+                    }
+                };
+                match answer {
+                    Ok(Some(row)) => Ok(row.into_slot(&statement)),
+                    Ok(None) => Ok(NotificationSlot::Suppressed(Suppression::Inactive)),
+                    Err(error) if is_reaped_snapshot_branch(target, &error) => Ok(NotificationSlot::Suppressed(Suppression::Inactive)),
+                    Err(error) => Err(persistence_error::<SubscriptionError>(error)),
+                }
+            }
+
+            async fn record_outcomes(&self, target: &ContextTarget, id: &Identifier, tally: OutcomeTally) -> Result<(), SubscriptionError> {
+                // A Snapshot branch reaped since the slot was claimed leaves no
+                // subscription to record the outcome on, as a deleted one does.
+                match outcome_statement(tally, target, id, $kind).to_query().execute(&self.pool).await {
+                    Ok(_) => Ok(()),
+                    Err(error) if is_reaped_snapshot_branch(target, &error) => Ok(()),
+                    Err(error) => Err(persistence_error::<SubscriptionError>(error)),
+                }
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl IntervalSchedule for $type {
             async fn find_due_interval_subscriptions(
                 &self,
                 target: &ContextTarget,
@@ -383,7 +398,12 @@ mod tests {
     };
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
     use andromeda_postgresql_pool::fake_database_error::FakeDatabaseError;
-    use andromeda_subscription::store::SubscriptionStore;
+    use andromeda_subscription::store::{
+        interval_schedule::IntervalSchedule,
+        notification_accounting::NotificationAccounting,
+        subscription_lookup::SubscriptionLookup,
+        subscription_records::SubscriptionRecords,
+    };
 
     fn snapshot_branch() -> ContextTarget {
         ContextTarget::Snapshot(SnapshotTarget::published(
@@ -418,15 +438,15 @@ mod tests {
         ));
     }
 
-    fn assert_subscription_store<T: SubscriptionStore>() {}
+    fn assert_subscription_store<T: SubscriptionLookup + SubscriptionRecords + NotificationAccounting + IntervalSchedule>() {}
 
     #[test]
-    fn entity_subscription_repository_implements_the_policy_port_directly() {
+    fn entity_subscription_repository_implements_every_policy_port_directly() {
         assert_subscription_store::<SubscriptionRepository>();
     }
 
     #[test]
-    fn csource_subscription_repository_implements_the_policy_port_directly() {
+    fn csource_subscription_repository_implements_every_policy_port_directly() {
         assert_subscription_store::<CsourceSubscriptionRepository>();
     }
 }

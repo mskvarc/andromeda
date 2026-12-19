@@ -28,7 +28,7 @@ use crate::{
     geo_routing::Placement,
     indexed_subscription::IndexedSubscription,
     refresh_order::{RefreshOrder, RefreshTicket},
-    store::SubscriptionStore,
+    store::subscription_lookup::SubscriptionLookup,
 };
 use andromeda_context_commit::{change_event::ChangeEvent, store_instant::StoreInstant};
 use andromeda_context_space::context_target::ContextTarget;
@@ -125,9 +125,9 @@ impl SubscriptionCache {
     /// failure, [`SubscriptionError::Representation`] for a stored row that no
     /// longer reads back as a subscription). The cache is left untouched in
     /// either case.
-    pub async fn reload(&self, target: &ContextTarget, repo: &(impl SubscriptionStore + ?Sized)) -> Result<(), SubscriptionError> {
+    pub async fn reload(&self, target: &ContextTarget, lookup: &(impl SubscriptionLookup + ?Sized)) -> Result<(), SubscriptionError> {
         let mut pass = ReloadPass::begin(self, target);
-        let subscriptions = repo.list_active(target).await?;
+        let subscriptions = lookup.list_active(target).await?;
         let mut built = CandidateIndex::built(
             self.tenant.clone(),
             subscriptions
@@ -153,9 +153,9 @@ impl SubscriptionCache {
     ///
     /// Returns the read failure, as [`SubscriptionCache::refresh`] reports it.
     /// The cached entry is left as it was.
-    pub async fn handle_change(&self, change: &SubscriptionChange, repo: &(impl SubscriptionStore + ?Sized)) -> Result<(), SubscriptionError> {
+    pub async fn handle_change(&self, change: &SubscriptionChange, lookup: &(impl SubscriptionLookup + ?Sized)) -> Result<(), SubscriptionError> {
         match change {
-            SubscriptionChange::Upserted { target, id } => self.refresh(target, id, repo).await,
+            SubscriptionChange::Upserted { target, id } => self.refresh(target, id, lookup).await,
             SubscriptionChange::Deleted { target, id } => {
                 let removal = self.refreshes.begin(target, id);
                 let ticket = removal.ticket();
@@ -182,10 +182,10 @@ impl SubscriptionCache {
     /// [`SubscriptionError::Representation`] for a stored row that no longer
     /// reads back as a subscription. The cached entry is left as it was, so a
     /// caller can tell a subscription that is gone from one it could not see.
-    pub async fn refresh(&self, target: &ContextTarget, id: &Identifier, repo: &(impl SubscriptionStore + ?Sized)) -> Result<(), SubscriptionError> {
+    pub async fn refresh(&self, target: &ContextTarget, id: &Identifier, lookup: &(impl SubscriptionLookup + ?Sized)) -> Result<(), SubscriptionError> {
         let read = self.refreshes.begin(target, id);
         let ticket = read.ticket();
-        match repo.get(target, id).await {
+        match lookup.get(target, id).await {
             Ok(stored) => {
                 let notified = stored
                     .filter(|stored| stored.subscription.lifecycle.standing.notifies_at(Utc::now()))
@@ -211,7 +211,7 @@ impl SubscriptionCache {
     /// pass. One whose read fails with a fault no retry mends (an unreadable
     /// stored row) is read once and no longer dirty: it stays as cached until
     /// it changes again or the cache is reloaded.
-    pub async fn reconcile_dirty(&self, repo: &(impl SubscriptionStore + ?Sized), delay: &dyn RetryDelay) {
+    pub async fn reconcile_dirty(&self, lookup: &(impl SubscriptionLookup + ?Sized), delay: &dyn RetryDelay) {
         for (target, id) in self.refreshes.unreachable() {
             let retryable = |error: &SubscriptionError, retry| {
                 warn!("Failed to load subscription {} for cache reconcile (retry {}): {}", id, retry, error);
@@ -219,7 +219,7 @@ impl SubscriptionCache {
             };
             let mut run = REFRESH_RETRY.start(delay);
             let outcome = loop {
-                let outcome = self.refresh(&target, &id, repo).await;
+                let outcome = self.refresh(&target, &id, lookup).await;
                 if let ControlFlow::Break(settled) = run.settle(outcome, &retryable).await {
                     break settled;
                 }
