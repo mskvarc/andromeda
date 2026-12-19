@@ -59,7 +59,8 @@ fn service_holding(snapshot: Snapshot) -> SnapshotService {
 }
 
 fn service_over(store: StoreDouble) -> SnapshotService {
-    SnapshotService::new(Arc::new(store), None, None, service_config())
+    let store = Arc::new(store);
+    SnapshotService::new(Arc::<StoreDouble>::clone(&store), store, None, None, service_config())
 }
 
 fn service_config() -> SnapshotServiceConfig {
@@ -85,8 +86,10 @@ impl PreparationStart for StartedPreparations {
 #[test]
 fn preparing_a_created_snapshot_starts_its_preparation_through_the_port() {
     let started = Arc::new(StartedPreparations::default());
+    let store = Arc::new(StoreDouble::new(stored_snapshot(None, None), ClaimHold::Held));
     let service = SnapshotService::new(
-        Arc::new(StoreDouble::new(stored_snapshot(None, None), ClaimHold::Held)),
+        Arc::<StoreDouble>::clone(&store),
+        store,
         Some(Arc::clone(&started) as Arc<dyn PreparationStart>),
         None,
         service_config(),

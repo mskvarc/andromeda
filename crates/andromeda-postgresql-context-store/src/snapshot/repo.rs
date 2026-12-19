@@ -1,7 +1,7 @@
 //! SQL-only repository for snapshot records.
 //!
-//! This module provides the struct and constructor; the `SnapshotStore` trait
-//! impl is in a separate module.
+//! The struct and its constructor; the snapshot store ports it answers are
+//! implemented beside it.
 
 use sqlx::postgres::PgPool;
 

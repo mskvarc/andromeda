@@ -1,4 +1,4 @@
-//! An in-memory [`SnapshotStore`] double for the policy tests.
+//! An in-memory double of the snapshot store ports for the policy tests.
 //!
 //! It holds a few Snapshots, answers what scoping reads of them, hands out
 //! preparation jobs the way the store does (a clone only once its source has
@@ -8,7 +8,7 @@
 
 /// Where one stored Snapshot's preparation stands.
 mod entry;
-/// The double's answers to the snapshot store port.
+/// The double's answers to the snapshot store ports.
 mod port;
 
 use crate::{

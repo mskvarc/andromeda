@@ -25,7 +25,7 @@ impl SnapshotService {
     /// outcome instead of aborting the purge.
     pub async fn purge_by_query(&self, filter: &SnapshotPurgeFilter) -> Result<PurgeOutcome, SnapshotError> {
         let matched: Vec<Identifier> = self
-            .repo
+            .lifetime
             .purge_candidates()
             .await?
             .into_iter()
@@ -40,7 +40,7 @@ impl SnapshotService {
         let mut failures = Vec::new();
 
         for id in matched {
-            match self.repo.delete_one(&id).await {
+            match self.lifetime.delete_one(&id).await {
                 Ok(n) if n > 0 => successes.push(id),
                 Ok(_) => failures.push(SnapshotPurgeFailure {
                     error: SnapshotError::not_found(&id),

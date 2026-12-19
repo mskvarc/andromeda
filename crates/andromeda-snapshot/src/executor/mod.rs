@@ -59,7 +59,7 @@ use crate::{
     },
     snapshot_invariant::SnapshotInvariant,
     status::validate_preparing_transition,
-    store::{SnapshotPreparationJob, SnapshotStore},
+    store::{SnapshotPreparationJob, preparation_jobs::PreparationJobs, snapshot_lifetime::SnapshotLifetime},
 };
 use andromeda_context_commit::{committer::ContextCommitter, lease_holder::LeaseHolder};
 use andromeda_context_space::context_target::ContextTarget;
@@ -77,8 +77,9 @@ pub struct SnapshotExecutor {
     /// The live branch and the entity, temporal and forwarding queries the
     /// captured results are read from.
     sources: SnapshotCaptureSources,
-    /// Records the final status and execution details of each capture.
-    snapshot_repo: Arc<dyn SnapshotStore>,
+    /// Resolves each capture's staging branch, restarts it, and publishes it
+    /// with its final status and execution details.
+    jobs: Arc<dyn PreparationJobs>,
     /// Commits the captured entities and history into the Snapshot's branch.
     writes: Arc<dyn ContextCommitter>,
     /// Entities read per local page and per forwarded source page.
@@ -95,7 +96,7 @@ impl SnapshotExecutor {
     /// Creates a snapshot executor wired to the query services.
     pub fn new(
         sources: SnapshotCaptureSources,
-        snapshot_repo: Arc<dyn SnapshotStore>,
+        jobs: Arc<dyn PreparationJobs>,
         writes: Arc<dyn ContextCommitter>,
         capture_page_size: usize,
         attribute_nesting: AttributeNestingLimit,
@@ -103,7 +104,7 @@ impl SnapshotExecutor {
     ) -> SnapshotExecutor {
         SnapshotExecutor {
             sources,
-            snapshot_repo,
+            jobs,
             writes,
             capture_page_size: u32::try_from(capture_page_size).unwrap_or(u32::MAX),
             attribute_nesting,
@@ -125,7 +126,7 @@ impl SnapshotExecutor {
     pub async fn execute(&self, snapshot: &Snapshot, query_context: &JsonLiteral, claimed_by: LeaseHolder) -> Result<(), SnapshotError> {
         info!(snapshot_id = %snapshot.id, "Starting snapshot query execution");
         let target = self
-            .snapshot_repo
+            .jobs
             .staging_target(&snapshot.id)
             .await?
             .map(ContextTarget::Snapshot)
@@ -140,7 +141,7 @@ impl SnapshotExecutor {
         validate_preparing_transition(final_status)?;
 
         let (query_details, temporal_query_details) = aggregate.detail_slices();
-        self.snapshot_repo
+        self.jobs
             .promote_capture(&snapshot.id, claimed_by, final_status, query_details, temporal_query_details)
             .await
     }
@@ -184,9 +185,10 @@ impl SnapshotPreparationOutcome {
 
 /// Bounded operation that executes the next persisted preparing snapshot.
 pub struct SnapshotPreparation {
-    /// Claims, renews, releases and promotes preparations, and enforces the
-    /// tenant quotas after each round.
-    store: Arc<dyn SnapshotStore>,
+    /// Claims, renews, releases and promotes preparations.
+    jobs: Arc<dyn PreparationJobs>,
+    /// Enforces the tenant quotas after each preparation ends.
+    lifetime: Arc<dyn SnapshotLifetime>,
     /// Runs the queries of each claimed preparation that is not a clone.
     executor: SnapshotExecutor,
     /// Preparations claimed per round, at least one.
@@ -223,20 +225,22 @@ impl SnapshotPreparation {
     /// Construct preparation from focused policy ports and query operations.
     pub fn new(
         sources: SnapshotCaptureSources,
-        store: Arc<dyn SnapshotStore>,
+        jobs: Arc<dyn PreparationJobs>,
+        lifetime: Arc<dyn SnapshotLifetime>,
         writes: Arc<dyn ContextCommitter>,
         config: SnapshotPreparationConfig,
     ) -> SnapshotPreparation {
         SnapshotPreparation {
             executor: SnapshotExecutor::new(
                 sources,
-                Arc::clone(&store),
+                Arc::clone(&jobs),
                 writes,
                 config.capture_page_size,
                 config.attribute_nesting,
                 config.lease_duration,
             ),
-            store,
+            jobs,
+            lifetime,
             max_per_pass: config.max_per_pass.max(1),
             worker_id: LeaseHolder::mint(),
             lease_duration: config.lease_duration,
@@ -287,7 +291,7 @@ impl SnapshotPreparation {
     /// The worker a pass drains claimable preparations as.
     fn drain_worker(&self) -> DrainWorker<'_> {
         DrainWorker {
-            store: self.store.as_ref(),
+            jobs: self.jobs.as_ref(),
             worker: self.worker_id,
             lease: self.lease_duration,
             max_per_round: self.max_per_pass,
@@ -301,7 +305,7 @@ impl SnapshotPreparation {
         let identifier = &job.snapshot.id;
         match self.execute_with_lease_renewal(&job).await {
             Ok(end @ (PreparationEnd::Completed | PreparationEnd::Failed)) => {
-                if let Err(error) = self.store.enforce_quotas(self.tenant_count_quota, self.tenant_byte_quota).await {
+                if let Err(error) = self.lifetime.enforce_quotas(self.tenant_count_quota, self.tenant_byte_quota).await {
                     warn!(snapshot_id = %identifier, %error, "Snapshot quota enforcement after preparation failed");
                 }
                 Some(end)
@@ -312,7 +316,7 @@ impl SnapshotPreparation {
             }
             Err(error) => {
                 warn!(snapshot_id = %identifier, %error, "Snapshot preparation could not record a terminal status; releasing its claim");
-                if let Err(error) = self.store.release_preparation(identifier, self.worker_id).await {
+                if let Err(error) = self.jobs.release_preparation(identifier, self.worker_id).await {
                     warn!(snapshot_id = %identifier, %error, "Snapshot preparation claim could not be released; it is reclaimable once its lease expires");
                 }
                 None
@@ -323,14 +327,14 @@ impl SnapshotPreparation {
     /// Execute one claimed job while periodically extending this replica's durable claim.
     async fn execute_with_lease_renewal(&self, job: &SnapshotPreparationJob) -> Result<PreparationEnd, SnapshotError> {
         let claim = PreparationClaim {
-            store: self.store.as_ref(),
+            jobs: self.jobs.as_ref(),
             id: &job.snapshot.id,
             worker: self.worker_id,
             lease: self.lease_duration,
             queries: QueryCounts::of(job),
         };
         let renewal = LeaseRenewal {
-            store: self.store.as_ref(),
+            jobs: self.jobs.as_ref(),
             id: &job.snapshot.id,
             worker: self.worker_id,
             lease: self.lease_duration,
@@ -343,7 +347,7 @@ impl SnapshotPreparation {
     /// future is far too large to hold inline in the retry loop.
     fn attempt<'a>(&'a self, job: &'a SnapshotPreparationJob) -> BoxFuture<'a, Result<(), SnapshotError>> {
         match &job.clone_source_id {
-            Some(source_id) => self.store.promote_clone(source_id, &job.snapshot.id, self.worker_id),
+            Some(source_id) => self.jobs.promote_clone(source_id, &job.snapshot.id, self.worker_id),
             None => Box::pin(self.executor.execute(&job.snapshot, &job.query_context, self.worker_id)),
         }
     }

@@ -12,7 +12,7 @@
 use crate::{
     error::SnapshotError,
     executor::attempts::PreparationEnd,
-    store::{SnapshotPreparationJob, SnapshotStore},
+    store::{SnapshotPreparationJob, preparation_jobs::PreparationJobs},
 };
 use andromeda_context_commit::lease_holder::LeaseHolder;
 use andromeda_fan_out::bounded::fan_out_unordered;
@@ -23,8 +23,8 @@ use tracing::{info, warn};
 
 /// The worker a drain claims preparations for, and how many it runs at once.
 pub(crate) struct DrainWorker<'a> {
-    /// The store the preparations are claimed from.
-    pub(crate) store: &'a dyn SnapshotStore,
+    /// Where the preparations are claimed.
+    pub(crate) jobs: &'a dyn PreparationJobs,
     /// The worker the claims are held by.
     pub(crate) worker: LeaseHolder,
     /// How long a claim is leased for.
@@ -115,7 +115,7 @@ impl DrainWorker<'_> {
         id: &Identifier,
         prepare: impl Fn(SnapshotPreparationJob) -> BoxFuture<'f, Option<PreparationEnd>> + Sync,
     ) -> Result<usize, SnapshotError> {
-        let moved = if let Some(job) = self.store.claim_created(id, self.worker, self.lease).await? {
+        let moved = if let Some(job) = self.jobs.claim_created(id, self.worker, self.lease).await? {
             usize::from(prepare(job).await.is_some_and(PreparationEnd::left_preparing))
         } else {
             info!(
@@ -132,7 +132,7 @@ impl DrainWorker<'_> {
     async fn claim_round(&self) -> ClaimedRound {
         let mut jobs = Vec::with_capacity(self.max_per_round);
         while jobs.len() < self.max_per_round {
-            match self.store.next_preparing(self.worker, self.lease).await {
+            match self.jobs.next_preparing(self.worker, self.lease).await {
                 Ok(Some(job)) => jobs.push(job),
                 Ok(None) => break,
                 Err(failure) => {

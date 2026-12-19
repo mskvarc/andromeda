@@ -6,7 +6,7 @@
 //! while it publishes, a clone while it copies. The renewal therefore has to be
 //! polled beside the execution, never in its place.
 
-use crate::{error::SnapshotError, executor::attempts::PreparationEnd, store::SnapshotStore};
+use crate::{error::SnapshotError, executor::attempts::PreparationEnd, store::preparation_jobs::PreparationJobs};
 use andromeda_context_commit::lease_holder::LeaseHolder;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use std::{future::Future, time::Duration};
@@ -19,8 +19,8 @@ pub(crate) struct LeaseLost;
 
 /// The renewal of one preparation claim, driven side by side with its execution.
 pub(crate) struct LeaseRenewal<'a> {
-    /// The store the claim is held in.
-    pub(crate) store: &'a dyn SnapshotStore,
+    /// Where the claim is held.
+    pub(crate) jobs: &'a dyn PreparationJobs,
     /// The Snapshot being prepared.
     pub(crate) id: &'a Identifier,
     /// The worker holding the claim.
@@ -61,7 +61,7 @@ impl LeaseRenewal<'_> {
         renewals.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             renewals.tick().await;
-            if !self.store.renew_preparation_lease(self.id, self.worker, self.lease).await? {
+            if !self.jobs.renew_preparation_lease(self.id, self.worker, self.lease).await? {
                 return Ok(LeaseLost);
             }
         }

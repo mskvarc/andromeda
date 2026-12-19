@@ -3,7 +3,7 @@ use crate::{
     executor::attempts::{PREPARATION_ATTEMPTS, PreparationClaim, PreparationEnd, QueryCounts},
     snapshot_invariant::SnapshotInvariant,
     snapshot_validation_reason::SnapshotValidationReason,
-    store::SnapshotStore,
+    store::preparation_jobs::PreparationJobs,
     store_double::{ClaimHold, StoreDouble},
 };
 use andromeda_context_commit::lease_holder::LeaseHolder;
@@ -45,7 +45,7 @@ async fn store(claim: ClaimHold) -> StoreDouble {
 
 fn claim<'a>(store: &'a StoreDouble, id: &'a Identifier) -> PreparationClaim<'a> {
     PreparationClaim {
-        store,
+        jobs: store,
         id,
         worker: LeaseHolder::mint(),
         lease: LEASE,

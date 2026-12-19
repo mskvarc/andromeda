@@ -27,10 +27,10 @@ impl SnapshotService {
     /// `preparing` at the scoped-operation deadline, and the store's own failure
     /// when the read does not complete.
     pub async fn validate_for_scoping(&self, id: &Identifier) -> Result<Snapshot, SnapshotError> {
-        let snapshot = self.repo.get(id).await?.ok_or_else(|| SnapshotError::not_found(id))?;
+        let snapshot = self.records.get(id).await?.ok_or_else(|| SnapshotError::not_found(id))?;
 
         if snapshot.expires_at < Utc::now() {
-            if let Err(e) = self.repo.delete(id).await {
+            if let Err(e) = self.records.delete(id).await {
                 tracing::error!(error = %e, snapshot_id = %id, "Failed to delete expired snapshot");
             }
             return Err(SnapshotError::not_found(id));
@@ -41,7 +41,7 @@ impl SnapshotService {
             ScopingEligibility::Preparing => self.wait_for_terminal(id).await?,
         };
 
-        if let Err(e) = self.repo.touch_last_used(id).await {
+        if let Err(e) = self.records.touch_last_used(id).await {
             tracing::warn!(error = %e, snapshot_id = %id, "Failed to update snapshot last_used_at");
         }
 
@@ -57,7 +57,7 @@ impl SnapshotService {
     /// context branch.
     pub async fn resolve_context_target(&self, id: &Identifier) -> Result<ContextTarget, SnapshotError> {
         self.validate_for_scoping(id).await?;
-        let target = self.repo.target(id).await?.ok_or_else(|| SnapshotError::not_found(id))?;
+        let target = self.records.target(id).await?.ok_or_else(|| SnapshotError::not_found(id))?;
         Ok(ContextTarget::Snapshot(target))
     }
 
@@ -68,7 +68,7 @@ impl SnapshotService {
             poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
             loop {
                 poll.tick().await;
-                let snapshot = self.repo.get(id).await?.ok_or_else(|| SnapshotError::not_found(id))?;
+                let snapshot = self.records.get(id).await?.ok_or_else(|| SnapshotError::not_found(id))?;
                 if snapshot.expires_at < Utc::now() {
                     return Err(SnapshotError::not_found(id));
                 }

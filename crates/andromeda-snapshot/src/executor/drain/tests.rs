@@ -4,7 +4,7 @@ use crate::{
         attempts::{PreparationClaim, PreparationEnd, QueryCounts},
         drain::DrainWorker,
     },
-    store::{SnapshotPreparationJob, SnapshotStore},
+    store::{SnapshotPreparationJob, preparation_jobs::PreparationJobs, snapshot_records::SnapshotRecords},
     store_double::{ClaimHold, CloneCopy, StoreDouble},
 };
 use andromeda_context_commit::lease_holder::LeaseHolder;
@@ -58,7 +58,7 @@ fn prepare<'a>(
                 claimed.push(job.snapshot.id.clone());
             }
             let claim = PreparationClaim {
-                store,
+                jobs: store,
                 id: &job.snapshot.id,
                 worker,
                 lease: LEASE,
@@ -79,7 +79,7 @@ fn prepare<'a>(
 
 fn drain_worker(store: &StoreDouble, worker: LeaseHolder) -> DrainWorker<'_> {
     DrainWorker {
-        store,
+        jobs: store,
         worker,
         lease: LEASE,
         max_per_round: 2,

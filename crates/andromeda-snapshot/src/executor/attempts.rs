@@ -11,7 +11,7 @@
 use crate::{
     error::{Recurrence, SnapshotError},
     executor::{execution_failure::ExecutionFailure, status::failure_detail},
-    store::{SnapshotPreparationJob, SnapshotStore},
+    store::{SnapshotPreparationJob, preparation_jobs::PreparationJobs},
 };
 use andromeda_context_commit::{lease_holder::LeaseHolder, write_retry::WRITE_BACKOFF};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -98,8 +98,8 @@ impl QueryCounts {
 
 /// One preparation claimed by this worker.
 pub(crate) struct PreparationClaim<'a> {
-    /// The store the claim is held in.
-    pub(crate) store: &'a dyn SnapshotStore,
+    /// Where the claim is held.
+    pub(crate) jobs: &'a dyn PreparationJobs,
     /// The Snapshot being prepared.
     pub(crate) id: &'a Identifier,
     /// The worker holding the claim.
@@ -161,7 +161,7 @@ impl PreparationClaim<'_> {
 
     /// Restart the claim from an empty staging branch before another attempt.
     async fn restart(&self) -> Result<(), PreparationFailure> {
-        match restart_staging(self.store, self.id, self.worker, self.lease).await {
+        match restart_staging(self.jobs, self.id, self.worker, self.lease).await {
             Ok(true) => Ok(()),
             Ok(false) => Err(PreparationFailure::ClaimLost),
             Err(error) => Err(PreparationFailure::Restart(error)),
@@ -175,7 +175,7 @@ impl PreparationClaim<'_> {
         let entity = failure_details(self.queries.entity, &problem);
         let temporal = failure_details(self.queries.temporal, &problem);
         let recorded = self
-            .store
+            .jobs
             .update_status(self.id, self.worker, SnapshotStatus::Failure, entity.as_deref(), temporal.as_deref())
             .await?;
         Ok(if recorded == 0 { PreparationEnd::ClaimLost } else { PreparationEnd::Failed })
@@ -189,8 +189,8 @@ impl PreparationClaim<'_> {
 /// # Errors
 ///
 /// Returns the store's own failure when the restart does not complete.
-pub(super) async fn restart_staging(store: &dyn SnapshotStore, id: &Identifier, worker: LeaseHolder, lease: Duration) -> Result<bool, SnapshotError> {
-    store.restart_preparation(id, worker, lease).await
+pub(super) async fn restart_staging(jobs: &dyn PreparationJobs, id: &Identifier, worker: LeaseHolder, lease: Duration) -> Result<bool, SnapshotError> {
+    jobs.restart_preparation(id, worker, lease).await
 }
 
 /// One failed execution result per query, or none when there are no queries.

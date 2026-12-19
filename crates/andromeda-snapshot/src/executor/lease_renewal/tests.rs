@@ -1,7 +1,7 @@
 use crate::{
     error::SnapshotError,
     executor::{attempts::PreparationEnd, lease_renewal::LeaseRenewal},
-    store::SnapshotStore,
+    store::preparation_jobs::PreparationJobs,
     store_double::{ClaimHold, Renewal, StoreDouble},
 };
 use andromeda_context_commit::lease_holder::LeaseHolder;
@@ -43,7 +43,7 @@ async fn store(renewal: Renewal) -> StoreDouble {
 
 fn renewal<'a>(store: &'a StoreDouble, id: &'a Identifier) -> LeaseRenewal<'a> {
     LeaseRenewal {
-        store,
+        jobs: store,
         id,
         worker: LeaseHolder::mint(),
         lease: LEASE,
