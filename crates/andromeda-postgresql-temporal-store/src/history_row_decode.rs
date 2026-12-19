@@ -59,7 +59,7 @@ use andromeda_postgresql_stored_values::{
 };
 use andromeda_temporal::port::history_reader::TemporalHistoryObservation;
 use cefact_units::UnitCode;
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 use sea_query::Iden;
 use sqlx::{Row, postgres::PgRow};
 
@@ -318,7 +318,7 @@ fn decode_value(row: &PgRow, attribute_type: AttributeType, attribute_name: &Att
         ValueKind::String => Ok(TemporalValue::String {
             text: required_column(row, TABLE, HistoryColumn::ValueString)?,
             annotation: match row.try_get::<Option<String>, _>("value_language")? {
-                Some(tag) => TextAnnotation::Language(LangTagBuf::new(tag).map_err(StoredHistoryError::ValueLanguage)?),
+                Some(tag) => TextAnnotation::Language(LanguageTag::try_from(tag).map_err(StoredHistoryError::ValueLanguage)?),
                 None => TextAnnotation::Plain,
             },
         }),

@@ -27,9 +27,9 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReference};
 use andromeda_ngsi_ld_vocabulary::{expanded::classes, keyword, ngsi_ld_null::is_ngsi_ld_null};
+use endonym::tag::LanguageTag;
 use foldhash::fast::RandomState;
 use indexmap::IndexMap;
-use langtag::LangTagBuf;
 use serde::{
     Deserialize,
     Deserializer,
@@ -47,7 +47,7 @@ pub(crate) enum Decoded {
     Null,
     /// The NGSI-LD Null as the text of one language: a merge deletes that
     /// language (clause 5.5.12).
-    TaggedNull(LangTagBuf),
+    TaggedNull(LanguageTag),
     /// A list object holding the NGSI-LD Null alone: the deletion encoding of
     /// the two list families (clauses 4.5.21.2, 4.5.22.2).
     NullList,
@@ -257,7 +257,7 @@ impl ElementParts<'_> {
         };
         if value.text().is_some_and(is_ngsi_ld_null) {
             return match language {
-                Some(tag) => LangTagBuf::new(tag).map(Decoded::TaggedNull).map_err(|_| malformed(owner)),
+                Some(tag) => LanguageTag::try_from(tag).map(Decoded::TaggedNull).map_err(|_| malformed(owner)),
                 None => Ok(Decoded::Null),
             };
         }
@@ -280,7 +280,7 @@ impl ElementParts<'_> {
             ScalarContent::String(text) => LiteralValue::String(text),
             ScalarContent::Boolean(flag) => LiteralValue::Boolean(flag),
         };
-        let language = language.map(|tag| LangTagBuf::new(tag).map_err(|_| malformed(owner))).transpose()?;
+        let language = language.map(|tag| LanguageTag::try_from(tag).map_err(|_| malformed(owner))).transpose()?;
         let direction = direction.map(|text| text.parse::<Direction>().map_err(|_| malformed(owner))).transpose()?;
         Literal::try_new(scalar, datatype, language, direction)
             .map(|literal| Decoded::Value(ExpandedValue::Literal(literal)))

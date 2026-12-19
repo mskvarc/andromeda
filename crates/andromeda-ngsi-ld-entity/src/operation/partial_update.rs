@@ -103,8 +103,8 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier_length::IDENTIFIER_BYTE_LIMIT, uri::Uri};
     use cefact_units::UnitCode;
+    use endonym::tag::LanguageTag;
     use indexmap::IndexMap;
-    use langtag::LangTagBuf;
     use sonic_rs::json;
 
     const WEATHER: &str = "https://example.org/hasWeatherObserved";
@@ -279,7 +279,7 @@ mod tests {
     /// included.
     #[test]
     fn a_language_map_is_replaced_whole_rather_than_merged() {
-        let tag = |raw: &str| Some(LangTagBuf::new(raw.to_owned()).expect("a language tag"));
+        let tag = |raw: &str| Some(LanguageTag::try_from(raw.to_owned()).expect("a language tag"));
         let stored = Instance::builder()
             .value(FamilyValue::LanguageProperty {
                 entries: LanguageEntries::new(vec![

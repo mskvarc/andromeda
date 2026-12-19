@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLd
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::is_ngsi_ld_null;
 use compact_str::CompactString;
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 
 /// How one member of a structured value is held in a value mode.
 pub(crate) trait MemberMode: ValueMode {
@@ -115,7 +115,7 @@ pub(crate) fn literal(attribute: &AttributeName, value: ValueObject) -> Result<L
         .map(|datatype| datatype.parse::<NgsiLdReference>())
         .transpose()
         .map_err(|_| malformed())?;
-    let language = value.language.map(LangTagBuf::new).transpose().map_err(|_| malformed())?;
+    let language = value.language.map(LanguageTag::try_from).transpose().map_err(|_| malformed())?;
     Literal::try_new(scalar, datatype, language, value.direction).map_err(|_| malformed())
 }
 

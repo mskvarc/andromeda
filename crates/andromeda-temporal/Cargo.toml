@@ -52,7 +52,7 @@ uuid = { version = "1.29.3", features = ["serde", "v4"] }
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 andromeda-ngsi-ld-compaction = { workspace = true, features = ["test-support"] }
-langtag = "1.1.0"
+endonym = "0.1.0"
 pretty_assertions = "1.4.1"
 proptest = "1.12.0"
 serde_urlencoded = "0.7.1"

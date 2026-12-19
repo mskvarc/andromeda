@@ -211,7 +211,7 @@ fn compile_local(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>, guard: Option
         // instances (a `languageMap` has no IRI-keyed members, a compound
         // value no `@language`), so both are compiled and disjoined.
         Terminal::ByFamily { language, matching, members } => Condition::any()
-            .add(language_reading(test, LanguageSelector::Tag(language), *matching, holder))
+            .add(language_reading(test, LanguageSelector::Tag(language.as_borrowed()), *matching, holder))
             .add(member_term(test, members, holder)),
         Terminal::Members(members) => member_term(test, members, holder),
         Terminal::Language { language, matching } => language_reading(test, language.selector(), *matching, holder),

@@ -27,9 +27,9 @@ andromeda-postgresql-stored-values.workspace = true
 bigdecimal = "0.4.11"
 cefact-units = "1.0.0"
 chrono = "0.4.45"
+endonym = "0.1.0"
 foldhash = "0.2.0"
 indexmap = "2.14.2"
-langtag = "1.1.0"
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = "0.5.12"
 sqlx = { version = "0.9.1", default-features = false, features = ["bigdecimal", "chrono", "derive", "postgres", "runtime-tokio"] }

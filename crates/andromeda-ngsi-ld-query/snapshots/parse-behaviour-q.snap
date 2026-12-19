@@ -1,6 +1,5 @@
 ---
 source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
-assertion_line: 46
 ---
 "a==1"
   accepted Term(Equality { path: Local(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None }), membership: Within, value: Scalar(Number(JsonNumber(BigDecimal(sign=Plus, scale=0, digits=[1])))) })
@@ -1145,7 +1144,7 @@ assertion_line: 46
   accepted Term(Equality { path: Local(ValuePath { attribute: AttributeName("address"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("city")], written: [AttributeName("city")] })) }), membership: Within, value: Scalar(Str("Berlin")) })
   written "address[city]==\"Berlin\"", read back to the same tree
 "address[ci-y]==\"Berlin\""
-  refused InvalidTrailingMember { tag: LangTag("ci-y"), range: NoWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "ci-y", error: ParseError { offset: 3, kind: EmptyExtension } }, range: NoWildcard }
   variant InvalidTrailingMember
   detail "q expression: 'ci-y' is neither a member name nor an RFC 5646 language tag (a language range without a '*' subtag is a language tag)"
 "address[ci[ty]==\"Berlin\""
@@ -1231,19 +1230,19 @@ assertion_line: 46
   variant InvalidAttributeName/Invalid
   detail "invalid attribute name: a name must be a term, a compact IRI or an absolute IRI"
 "name[en-GB]"
-  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) })))
+  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) })))
   written "name[en-GB]", read back to the same tree
 "nme[en-GB]"
-  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("nme"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) })))
+  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("nme"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) })))
   written "nme[en-GB]", read back to the same tree
 "naame[en-GB]"
-  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("naame"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) })))
+  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("naame"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) })))
   written "naame[en-GB]", read back to the same tree
 "name[en-GB\t]"
-  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) })))
+  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) })))
   written "name[en-GB]", read back to the same tree
 "nae[en-GB]"
-  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("nae"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) })))
+  accepted Term(Exists(Local(ValuePath { attribute: AttributeName("nae"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) })))
   written "nae[en-GB]", read back to the same tree
 "a . b"
   accepted Term(Exists(Local(ValuePath { attribute: AttributeName("a"), sub_attributes: [AttributeName("b")], trailing: None })))
@@ -2370,9 +2369,9 @@ assertion_line: 46
   variant Expected
   detail "q expression: expected ], found '}' at position 3"
 "a[en--*]"
-  refused InvalidTrailingMember { tag: LangTag("en--*"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en--*", error: ParseError { offset: 3, kind: EmptySubtag } }, range: Malformed(ParseError { offset: 3, kind: EmptySubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en--*' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en--*' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty subtag at byte 3)"
 "a[-]"
   refused Expected { expected: AttributeName, found: Character('-'), position: 2 }
   variant Expected

@@ -26,11 +26,11 @@ andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-representation.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 chrono = "0.4.45"
+endonym = "0.1.0"
 enumset = "1.1.15"
 geojson = "1.0.0"
 indexmap = { version = "2.14.2", features = ["serde"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
-langtag = { version = "1.1.0", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }

@@ -5,8 +5,8 @@ use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
 use andromeda_ngsi_ld_representation::value_budget::ValueBudget;
 use andromeda_ngsi_ld_vocabulary::keyword;
 use derive_more::{Deref, DerefMut, From};
+use endonym::tag::{LanguageTag, Rejected};
 use indexmap::IndexMap;
-use langtag::{InvalidLangTag, LangTagBuf};
 use serde::{
     Deserialize,
     Deserializer,
@@ -24,7 +24,7 @@ pub enum LanguageMapKey {
     /// Default untagged language entry.
     None,
     /// Valid BCP 47 language tag.
-    Tag(LangTagBuf),
+    Tag(LanguageTag),
 }
 
 impl LanguageMapKey {
@@ -43,7 +43,7 @@ impl LanguageMapKey {
         if text == keyword::NONE {
             return Ok(LanguageMapKey::None);
         }
-        LangTagBuf::new(text.into_owned())
+        LanguageTag::try_from(text.into_owned())
             .map(LanguageMapKey::Tag)
             .map_err(|error| E::custom(InvalidLanguageMapKey(error)))
     }
@@ -57,7 +57,7 @@ impl fmt::Display for LanguageMapKey {
 
 // Hand-written on both halves: the key is either the JSON-LD keyword `@none`
 // or a BCP 47 tag, and no derive can express that split over a foreign
-// `LangTagBuf` whose validation has to run on the way in. The key is written
+// `LanguageTag` whose validation has to run on the way in. The key is written
 // as the text it holds, and read from a borrowed string without a copy when
 // it is `@none`.
 impl Serialize for LanguageMapKey {
@@ -93,8 +93,8 @@ impl Visitor<'_> for LanguageMapKeyVisitor {
 
 /// A language-map key that is neither `@none` nor a BCP 47 language tag.
 #[derive(Debug, Error)]
-#[error("invalid BCP47 language tag: {0}")]
-struct InvalidLanguageMapKey(#[source] InvalidLangTag<String>);
+#[error("invalid BCP47 language tag '{}': {}", .0.input(), .0)]
+struct InvalidLanguageMapKey(#[source] Rejected<String>);
 
 /// Value in an NGSI-LD language map: a string or an array of strings
 /// (clause 4.5.18).

@@ -9,12 +9,8 @@
 //! tag can spell. Which of them a request may carry is the
 //! `q_target_languages` level's to say.
 
-use crate::filter::{
-    filter_error::FilterError,
-    language_matching::LanguageMatching,
-    language_range::{LanguageRange, extended_filter},
-};
-use langtag::{LangTag, LangTagBuf};
+use crate::filter::{filter_error::FilterError, language_matching::LanguageMatching, language_range::LanguageRange};
+use endonym::{range::ExtendedRange, tag::LanguageTag};
 use std::str::FromStr;
 
 /// A target language as a `q` bracket carries it.
@@ -22,7 +18,7 @@ use std::str::FromStr;
 #[serde(rename_all = "kebab-case")]
 pub enum TargetLanguage {
     /// An RFC 5646 language tag: `en-GB`, `zh-Hant-TW`, `x-private`.
-    Tag(LangTagBuf),
+    Tag(LanguageTag),
     /// An RFC 4647 extended range holding a `*` subtag: `de-*-DE`.
     Range(LanguageRange),
 }
@@ -32,7 +28,7 @@ impl TargetLanguage {
     #[must_use]
     pub fn selector(&self) -> LanguageSelector<'_> {
         match self {
-            TargetLanguage::Tag(tag) => LanguageSelector::Tag(tag),
+            TargetLanguage::Tag(tag) => LanguageSelector::Tag(tag.as_borrowed()),
             TargetLanguage::Range(range) => LanguageSelector::Range(range),
         }
     }
@@ -48,7 +44,7 @@ impl FromStr for TargetLanguage {
     ///
     /// Returns [`FilterError::InvalidTrailingMember`] when the text is neither.
     fn from_str(text: &str) -> Result<TargetLanguage, FilterError> {
-        LangTagBuf::new(text.to_owned()).map(TargetLanguage::Tag).or_else(|tag| {
+        LanguageTag::try_from(text.to_owned()).map(TargetLanguage::Tag).or_else(|tag| {
             LanguageRange::new(text.to_owned())
                 .map(TargetLanguage::Range)
                 .map_err(|range| FilterError::InvalidTrailingMember { tag, range })
@@ -61,7 +57,7 @@ impl FromStr for TargetLanguage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LanguageSelector<'a> {
     /// A language tag.
-    Tag(&'a LangTag),
+    Tag(LanguageTag<&'a str>),
     /// An extended range holding a `*` subtag.
     Range(&'a LanguageRange),
 }
@@ -71,16 +67,17 @@ impl<'a> LanguageSelector<'a> {
     /// selects under `matching`.
     ///
     /// Tag equality compares the two tags case-insensitively, which RFC 5646
-    /// section 2.1.1 makes the only comparison a tag has. A range has no
+    /// section 2.1.1 makes the only comparison a tag has. Under extended
+    /// filtering a tag reads as the extended range it spells. A range has no
     /// equality reading, so it filters under either mode: one only reaches a
     /// filter evaluated by tag equality when it was admitted under the
     /// `language-ranges` level, as a stored subscription's `q` is.
     #[must_use]
-    pub fn admits(self, tag: &LangTag, matching: LanguageMatching) -> bool {
+    pub fn admits<T: AsRef<str>>(self, tag: &LanguageTag<T>, matching: LanguageMatching) -> bool {
         match (self, matching) {
-            (LanguageSelector::Tag(wanted), LanguageMatching::TagEquality) => wanted == tag,
-            (LanguageSelector::Tag(_) | LanguageSelector::Range(_), LanguageMatching::ExtendedFiltering)
-            | (LanguageSelector::Range(_), LanguageMatching::TagEquality) => extended_filter(self.as_str(), tag),
+            (LanguageSelector::Tag(wanted), LanguageMatching::TagEquality) => wanted == *tag,
+            (LanguageSelector::Tag(wanted), LanguageMatching::ExtendedFiltering) => ExtendedRange::from(wanted).matches(tag),
+            (LanguageSelector::Range(range), LanguageMatching::TagEquality | LanguageMatching::ExtendedFiltering) => range.matches(tag),
         }
     }
 
@@ -88,7 +85,7 @@ impl<'a> LanguageSelector<'a> {
     #[must_use]
     pub fn as_str(self) -> &'a str {
         match self {
-            LanguageSelector::Tag(tag) => tag.as_str(),
+            LanguageSelector::Tag(tag) => tag.into_inner(),
             LanguageSelector::Range(range) => range.as_str(),
         }
     }
@@ -113,14 +110,14 @@ mod tests {
         language_matching::LanguageMatching,
         target_language::{LanguageSelector, TargetLanguage},
     };
-    use langtag::LangTag;
+    use endonym::tag::LanguageTag;
 
     fn parsed(text: &str) -> TargetLanguage {
         text.parse::<TargetLanguage>().expect("a target language")
     }
 
-    fn tag(text: &str) -> &LangTag {
-        LangTag::new(text).expect("a valid tag")
+    fn tag(text: &str) -> LanguageTag<&str> {
+        LanguageTag::try_from(text).expect("a valid tag")
     }
 
     #[test]
@@ -158,17 +155,31 @@ mod tests {
     #[test]
     fn tag_equality_ignores_case_and_nothing_else() {
         let lower = parsed("en-gb");
-        assert!(lower.selector().admits(tag("en-GB"), LanguageMatching::TagEquality));
+        assert!(lower.selector().admits(&tag("en-GB"), LanguageMatching::TagEquality));
         let english = parsed("en");
-        assert!(!english.selector().admits(tag("en-GB"), LanguageMatching::TagEquality));
-        assert!(english.selector().admits(tag("EN"), LanguageMatching::TagEquality));
+        assert!(!english.selector().admits(&tag("en-GB"), LanguageMatching::TagEquality));
+        assert!(english.selector().admits(&tag("EN"), LanguageMatching::TagEquality));
     }
 
+    /// A tag read as a range matches the tags it is a prefix of, subtag by
+    /// subtag (RFC 4647 section 3.3.2).
     #[test]
     fn extended_filtering_reads_a_tag_as_a_range() {
-        let english = parsed("en");
-        assert!(english.selector().admits(tag("en-GB"), LanguageMatching::ExtendedFiltering));
-        assert!(!english.selector().admits(tag("fr"), LanguageMatching::ExtendedFiltering));
+        for (target, matched, admitted) in [
+            ("en", "en", true),
+            ("en", "en-GB", true),
+            ("EN", "en-gb", true),
+            ("de-DE", "de-Latn-DE", true),
+            ("en", "fr", false),
+            ("en-GB", "en", false),
+            ("en", "eng", false),
+        ] {
+            pretty_assertions::assert_eq!(
+                parsed(target).selector().admits(&tag(matched), LanguageMatching::ExtendedFiltering),
+                admitted,
+                "{target} against {matched}"
+            );
+        }
     }
 
     /// A range has no equality reading, so it filters even under tag equality.
@@ -176,8 +187,8 @@ mod tests {
     fn a_range_filters_under_either_mode() {
         let range = parsed("de-*-DE");
         for matching in [LanguageMatching::TagEquality, LanguageMatching::ExtendedFiltering] {
-            assert!(range.selector().admits(tag("de-Latn-DE"), matching), "{matching:?}");
-            assert!(!range.selector().admits(tag("de-Deva"), matching), "{matching:?}");
+            assert!(range.selector().admits(&tag("de-Latn-DE"), matching), "{matching:?}");
+            assert!(!range.selector().admits(&tag("de-Deva"), matching), "{matching:?}");
         }
     }
 

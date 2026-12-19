@@ -1,6 +1,5 @@
 ---
 source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
-assertion_line: 76
 ---
 "a"
   accepted WrittenOrderingTerm { path: ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None }, direction: Asc }
@@ -410,7 +409,7 @@ assertion_line: 76
   variant Path/InvalidAttributeName/Invalid
   detail "invalid orderBy member: invalid attribute name: a name must be a term, a compact IRI or an absolute IRI"
 "name[en-GB];desc"
-  accepted WrittenOrderingTerm { path: ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag(en-GB))) }, direction: Desc }
+  accepted WrittenOrderingTerm { path: ValuePath { attribute: AttributeName("name"), sub_attributes: [], trailing: Some(Language(Tag("en-GB"))) }, direction: Desc }
   written "name[en-GB];desc", read back to the same tree
 "name[en-GB];de{sc"
   refused InvalidDirection(VariantNotFound)

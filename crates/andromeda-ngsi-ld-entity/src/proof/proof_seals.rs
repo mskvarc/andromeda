@@ -134,8 +134,8 @@ mod tests {
         },
     };
     use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
+    use endonym::tag::LanguageTag;
     use indexmap::IndexMap;
-    use langtag::LangTagBuf;
 
     fn type_name(raw: &str) -> EntityTypeName {
         raw.parse().expect("a type name")
@@ -162,7 +162,7 @@ mod tests {
             let literal = Literal::try_new(
                 LiteralValue::String(text.into()),
                 None,
-                language.map(|tag| tag.parse::<LangTagBuf>().expect("a language tag")),
+                language.map(|tag| tag.parse::<LanguageTag>().expect("a language tag")),
                 direction,
             )
             .expect("a tagged string");

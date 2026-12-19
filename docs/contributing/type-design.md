@@ -7,7 +7,7 @@
 - A URL is a `url::Url`.
 - An IRI is an `IriBuf` or a borrowed `Iri` from `iri-rs`, and an IRI reference is an `IriRefBuf`.
 - A URN is an `urn_rs::Urn`. A `urn:ngsi-ld:<Kind>:<id>` URN is built with the lexicon's `ngsi_ld_urn` and read through its namespace and namespace-specific string, never by a string prefix.
-- A language tag is a `langtag::LangTagBuf`.
+- A language tag is an `endonym::tag::LanguageTag`, and an RFC 4647 extended language range an `endonym::range::ExtendedRange`.
 - A media type is a `mediatype::MediaType`.
 - Everything the specification gives a grammar has a validated type in `andromeda-ngsi-ld-lexicon`, such as `Identifier`, `Uri`, `Name`, `Scope`, `ScopePath`, `TenantName`, `NgsiLdDateTime` and `NonEmptyText`. The resources built from them live in `andromeda-ngsi-ld-model`. Follow the patterns of both crates when you add a type.
 - Anything else with structure gets a newtype.

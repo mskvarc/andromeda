@@ -2,338 +2,338 @@
 source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 ---
 "en"
-  accepted Tag(en)
+  accepted Tag("en")
 ")n"
-  refused InvalidTrailingMember { tag: LangTag(")n"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: ")n", error: ParseError { offset: 0, kind: InvalidCharacter(')') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter(')') }) }
   variant InvalidTrailingMember
-  detail "q expression: ')n' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: ')n' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ')' at byte 0)"
 "{en"
-  refused InvalidTrailingMember { tag: LangTag("{en"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "{en", error: ParseError { offset: 0, kind: InvalidCharacter('{') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('{') }) }
   variant InvalidTrailingMember
-  detail "q expression: '{en' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '{en' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '{' at byte 0)"
 "n"
-  refused InvalidTrailingMember { tag: LangTag("n"), range: NoWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "n", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: NoWildcard }
   variant InvalidTrailingMember
   detail "q expression: 'n' is neither a member name nor an RFC 5646 language tag (a language range without a '*' subtag is a language tag)"
 "enZ"
-  accepted Tag(enZ)
+  accepted Tag("enZ")
 "en-GB"
-  accepted Tag(en-GB)
+  accepted Tag("en-GB")
 "en-G|"
-  refused InvalidTrailingMember { tag: LangTag("en-G|"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en-G|", error: ParseError { offset: 4, kind: InvalidCharacter('|') } }, range: Malformed(ParseError { offset: 4, kind: InvalidCharacter('|') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en-G|' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en-G|' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '|' at byte 4)"
 "en-G\t"
-  refused InvalidTrailingMember { tag: LangTag("en-G\t"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en-G\t", error: ParseError { offset: 4, kind: InvalidCharacter('\t') } }, range: Malformed(ParseError { offset: 4, kind: InvalidCharacter('\t') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en-G\t' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en-G\t' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '\\t' at byte 4)"
 "en{GB"
-  refused InvalidTrailingMember { tag: LangTag("en{GB"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "en{GB", error: ParseError { offset: 2, kind: InvalidCharacter('{') } }, range: Malformed(ParseError { offset: 2, kind: InvalidCharacter('{') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en{GB' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'en{GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '{' at byte 2)"
 "en-GB+"
-  refused InvalidTrailingMember { tag: LangTag("en-GB+"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en-GB+", error: ParseError { offset: 5, kind: InvalidCharacter('+') } }, range: Malformed(ParseError { offset: 5, kind: InvalidCharacter('+') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en-GB+' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en-GB+' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '+' at byte 5)"
 "zh-Hant-TW"
-  accepted Tag(zh-Hant-TW)
+  accepted Tag("zh-Hant-TW")
 "z-Hant-TW"
-  refused InvalidTrailingMember { tag: LangTag("z-Hant-TW"), range: NoWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "z-Hant-TW", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: NoWildcard }
   variant InvalidTrailingMember
   detail "q expression: 'z-Hant-TW' is neither a member name nor an RFC 5646 language tag (a language range without a '*' subtag is a language tag)"
 "zh-Hant-T!W"
-  refused InvalidTrailingMember { tag: LangTag("zh-Hant-T!W"), range: Subtag { index: 3 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "zh-Hant-T!W", error: ParseError { offset: 9, kind: InvalidCharacter('!') } }, range: Malformed(ParseError { offset: 9, kind: InvalidCharacter('!') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'zh-Hant-T!W' is neither a member name nor an RFC 5646 language tag (subtag 3 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'zh-Hant-T!W' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '!' at byte 9)"
 "zh-ant-TW"
-  accepted Tag(zh-ant-TW)
+  accepted Tag("zh-ant-TW")
 "zh-0Hant-TW"
-  refused InvalidTrailingMember { tag: LangTag("zh-0Hant-TW"), range: NoWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "zh-0Hant-TW", error: ParseError { offset: 9, kind: Misplaced { expected: {Variant, Singleton, PrivateUse, End} } } }, range: NoWildcard }
   variant InvalidTrailingMember
   detail "q expression: 'zh-0Hant-TW' is neither a member name nor an RFC 5646 language tag (a language range without a '*' subtag is a language tag)"
 "x-private"
-  accepted Tag(x-private)
+  accepted Tag("x-private")
 "x*-private"
-  refused InvalidTrailingMember { tag: LangTag("x*-private"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "x*-private", error: ParseError { offset: 1, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 1, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'x*-private' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'x*-private' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 1)"
 "x-prvate"
-  accepted Tag(x-prvate)
+  accepted Tag("x-prvate")
 "x-|private"
-  refused InvalidTrailingMember { tag: LangTag("x-|private"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "x-|private", error: ParseError { offset: 2, kind: InvalidCharacter('|') } }, range: Malformed(ParseError { offset: 2, kind: InvalidCharacter('|') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'x-|private' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'x-|private' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '|' at byte 2)"
 "x-pr@vate"
-  refused InvalidTrailingMember { tag: LangTag("x-pr@vate"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "x-pr@vate", error: ParseError { offset: 4, kind: InvalidCharacter('@') } }, range: Malformed(ParseError { offset: 4, kind: InvalidCharacter('@') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'x-pr@vate' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'x-pr@vate' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '@' at byte 4)"
 "de-*-DE"
   accepted Range(LanguageRange("de-*-DE"))
 "de%-*-DE"
-  refused InvalidTrailingMember { tag: LangTag("de%-*-DE"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "de%-*-DE", error: ParseError { offset: 2, kind: InvalidCharacter('%') } }, range: Malformed(ParseError { offset: 2, kind: InvalidCharacter('%') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'de%-*-DE' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'de%-*-DE' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '%' at byte 2)"
 "de--DE"
-  refused InvalidTrailingMember { tag: LangTag("de--DE"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "de--DE", error: ParseError { offset: 3, kind: EmptySubtag } }, range: Malformed(ParseError { offset: 3, kind: EmptySubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: 'de--DE' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'de--DE' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty subtag at byte 3)"
 "de-;-DE"
-  refused InvalidTrailingMember { tag: LangTag("de-;-DE"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "de-;-DE", error: ParseError { offset: 3, kind: InvalidCharacter(';') } }, range: Malformed(ParseError { offset: 3, kind: InvalidCharacter(';') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'de-;-DE' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'de-;-DE' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ';' at byte 3)"
 "*-GB"
   accepted Range(LanguageRange("*-GB"))
 "*- B"
-  refused InvalidTrailingMember { tag: LangTag("*- B"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "*- B", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 2, kind: InvalidCharacter(' ') }) }
   variant InvalidTrailingMember
-  detail "q expression: '*- B' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: '*- B' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ' ' at byte 2)"
 "*-B"
   accepted Range(LanguageRange("*-B"))
 "=-GB"
-  refused InvalidTrailingMember { tag: LangTag("=-GB"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "=-GB", error: ParseError { offset: 0, kind: InvalidCharacter('=') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('=') }) }
   variant InvalidTrailingMember
-  detail "q expression: '=-GB' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '=-GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '=' at byte 0)"
 "*GB"
-  refused InvalidTrailingMember { tag: LangTag("*GB"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "*GB", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: '*GB' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '*GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 0)"
 "en-*"
   accepted Range(LanguageRange("en-*"))
 "en-*+"
-  refused InvalidTrailingMember { tag: LangTag("en-*+"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en-*+", error: ParseError { offset: 3, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 3, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en-*+' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en-*+' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 3)"
 "e.-*"
-  refused InvalidTrailingMember { tag: LangTag("e.-*"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "e.-*", error: ParseError { offset: 1, kind: InvalidCharacter('.') } }, range: Malformed(ParseError { offset: 1, kind: InvalidCharacter('.') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'e.-*' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'e.-*' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '.' at byte 1)"
 "en*"
-  refused InvalidTrailingMember { tag: LangTag("en*"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "en*", error: ParseError { offset: 2, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 2, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en*' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'en*' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 2)"
 "en--*"
-  refused InvalidTrailingMember { tag: LangTag("en--*"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en--*", error: ParseError { offset: 3, kind: EmptySubtag } }, range: Malformed(ParseError { offset: 3, kind: EmptySubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en--*' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en--*' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty subtag at byte 3)"
 "*"
-  refused InvalidTrailingMember { tag: LangTag("*"), range: LoneWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "*", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: LoneWildcard }
   variant InvalidTrailingMember
   detail "q expression: '*' is neither a member name nor an RFC 5646 language tag ('*' alone selects every language, it is not a language range)"
 "<"
-  refused InvalidTrailingMember { tag: LangTag("<"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "<", error: ParseError { offset: 0, kind: InvalidCharacter('<') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('<') }) }
   variant InvalidTrailingMember
-  detail "q expression: '<' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '<' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '<' at byte 0)"
 "\t*"
-  refused InvalidTrailingMember { tag: LangTag("\t*"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "\t*", error: ParseError { offset: 0, kind: InvalidCharacter('\t') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('\t') }) }
   variant InvalidTrailingMember
-  detail "q expression: '\t*' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '\t*' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '\\t' at byte 0)"
 "*{"
-  refused InvalidTrailingMember { tag: LangTag("*{"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "*{", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: '*{' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '*{' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 0)"
 "(*"
-  refused InvalidTrailingMember { tag: LangTag("(*"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "(*", error: ParseError { offset: 0, kind: InvalidCharacter('(') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('(') }) }
   variant InvalidTrailingMember
-  detail "q expression: '(*' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '(*' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '(' at byte 0)"
 ""
-  refused InvalidTrailingMember { tag: LangTag(""), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "", error: ParseError { offset: 0, kind: Empty } }, range: Malformed(ParseError { offset: 0, kind: Empty }) }
   variant InvalidTrailingMember
-  detail "q expression: '' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty input at byte 0)"
 "}"
-  refused InvalidTrailingMember { tag: LangTag("}"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "}", error: ParseError { offset: 0, kind: InvalidCharacter('}') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('}') }) }
   variant InvalidTrailingMember
-  detail "q expression: '}' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '}' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '}' at byte 0)"
 "~"
-  refused InvalidTrailingMember { tag: LangTag("~"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "~", error: ParseError { offset: 0, kind: InvalidCharacter('~') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('~') }) }
   variant InvalidTrailingMember
-  detail "q expression: '~' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '~' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '~' at byte 0)"
 "Z"
-  refused InvalidTrailingMember { tag: LangTag("Z"), range: NoWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "Z", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: NoWildcard }
   variant InvalidTrailingMember
   detail "q expression: 'Z' is neither a member name nor an RFC 5646 language tag (a language range without a '*' subtag is a language tag)"
 "+"
-  refused InvalidTrailingMember { tag: LangTag("+"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "+", error: ParseError { offset: 0, kind: InvalidCharacter('+') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('+') }) }
   variant InvalidTrailingMember
-  detail "q expression: '+' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '+' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '+' at byte 0)"
 "en_GB"
-  refused InvalidTrailingMember { tag: LangTag("en_GB"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "en_GB", error: ParseError { offset: 2, kind: InvalidCharacter('_') } }, range: Malformed(ParseError { offset: 2, kind: InvalidCharacter('_') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en_GB' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'en_GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '_' at byte 2)"
 "en _GB"
-  refused InvalidTrailingMember { tag: LangTag("en _GB"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "en _GB", error: ParseError { offset: 2, kind: InvalidCharacter(' ') } }, range: Malformed(ParseError { offset: 2, kind: InvalidCharacter(' ') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en _GB' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'en _GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ' ' at byte 2)"
 "[en_GB"
-  refused InvalidTrailingMember { tag: LangTag("[en_GB"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "[en_GB", error: ParseError { offset: 0, kind: InvalidCharacter('[') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('[') }) }
   variant InvalidTrailingMember
-  detail "q expression: '[en_GB' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '[en_GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '[' at byte 0)"
 "*en_GB"
-  refused InvalidTrailingMember { tag: LangTag("*en_GB"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "*en_GB", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: '*en_GB' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '*en_GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 0)"
 "enGB"
-  accepted Tag(enGB)
+  accepted Tag("enGB")
 "e"
-  refused InvalidTrailingMember { tag: LangTag("e"), range: NoWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "e", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: NoWildcard }
   variant InvalidTrailingMember
   detail "q expression: 'e' is neither a member name nor an RFC 5646 language tag (a language range without a '*' subtag is a language tag)"
 "-"
-  refused InvalidTrailingMember { tag: LangTag("-"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "-", error: ParseError { offset: 0, kind: EmptySubtag } }, range: Malformed(ParseError { offset: 0, kind: EmptySubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: '-' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '-' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty subtag at byte 0)"
 ">e"
-  refused InvalidTrailingMember { tag: LangTag(">e"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: ">e", error: ParseError { offset: 0, kind: InvalidCharacter('>') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('>') }) }
   variant InvalidTrailingMember
-  detail "q expression: '>e' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '>e' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '>' at byte 0)"
 "toolongsubtag"
-  refused InvalidTrailingMember { tag: LangTag("toolongsubtag"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "toolongsubtag", error: ParseError { offset: 0, kind: SubtagTooLong } }, range: Malformed(ParseError { offset: 0, kind: SubtagTooLong }) }
   variant InvalidTrailingMember
-  detail "q expression: 'toolongsubtag' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'toolongsubtag' is neither a member name nor an RFC 5646 language tag (not an extended language range: subtag longer than eight characters at byte 0)"
 "toolonsubtag"
-  refused InvalidTrailingMember { tag: LangTag("toolonsubtag"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "toolonsubtag", error: ParseError { offset: 0, kind: SubtagTooLong } }, range: Malformed(ParseError { offset: 0, kind: SubtagTooLong }) }
   variant InvalidTrailingMember
-  detail "q expression: 'toolonsubtag' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'toolonsubtag' is neither a member name nor an RFC 5646 language tag (not an extended language range: subtag longer than eight characters at byte 0)"
 "toolongsubt#ag"
-  refused InvalidTrailingMember { tag: LangTag("toolongsubt#ag"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "toolongsubt#ag", error: ParseError { offset: 11, kind: InvalidCharacter('#') } }, range: Malformed(ParseError { offset: 11, kind: InvalidCharacter('#') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'toolongsubt#ag' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'toolongsubt#ag' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '#' at byte 11)"
 "toolongsubt=g"
-  refused InvalidTrailingMember { tag: LangTag("toolongsubt=g"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "toolongsubt=g", error: ParseError { offset: 11, kind: InvalidCharacter('=') } }, range: Malformed(ParseError { offset: 11, kind: InvalidCharacter('=') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'toolongsubt=g' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'toolongsubt=g' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '=' at byte 11)"
 "tool)ongsubtag"
-  refused InvalidTrailingMember { tag: LangTag("tool)ongsubtag"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "tool)ongsubtag", error: ParseError { offset: 4, kind: InvalidCharacter(')') } }, range: Malformed(ParseError { offset: 4, kind: InvalidCharacter(')') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'tool)ongsubtag' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'tool)ongsubtag' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ')' at byte 4)"
 "en--GB"
-  refused InvalidTrailingMember { tag: LangTag("en--GB"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en--GB", error: ParseError { offset: 3, kind: EmptySubtag } }, range: Malformed(ParseError { offset: 3, kind: EmptySubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en--GB' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en--GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty subtag at byte 3)"
 "en-}GB"
-  refused InvalidTrailingMember { tag: LangTag("en-}GB"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en-}GB", error: ParseError { offset: 3, kind: InvalidCharacter('}') } }, range: Malformed(ParseError { offset: 3, kind: InvalidCharacter('}') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en-}GB' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en-}GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '}' at byte 3)"
 "en--9GB"
-  refused InvalidTrailingMember { tag: LangTag("en--9GB"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en--9GB", error: ParseError { offset: 3, kind: EmptySubtag } }, range: Malformed(ParseError { offset: 3, kind: EmptySubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en--9GB' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en--9GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty subtag at byte 3)"
 "e--GB"
-  refused InvalidTrailingMember { tag: LangTag("e--GB"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "e--GB", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: Malformed(ParseError { offset: 2, kind: EmptySubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: 'e--GB' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'e--GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty subtag at byte 2)"
 "en->-GB"
-  refused InvalidTrailingMember { tag: LangTag("en->-GB"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en->-GB", error: ParseError { offset: 3, kind: InvalidCharacter('>') } }, range: Malformed(ParseError { offset: 3, kind: InvalidCharacter('>') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en->-GB' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en->-GB' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '>' at byte 3)"
 "i-klingon"
-  accepted Tag(i-klingon)
+  accepted Tag("i-klingon")
 "i-kling{n"
-  refused InvalidTrailingMember { tag: LangTag("i-kling{n"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "i-kling{n", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: Malformed(ParseError { offset: 7, kind: InvalidCharacter('{') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'i-kling{n' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'i-kling{n' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '{' at byte 7)"
 "i-klingo{n"
-  refused InvalidTrailingMember { tag: LangTag("i-klingo{n"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "i-klingo{n", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: Malformed(ParseError { offset: 8, kind: InvalidCharacter('{') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'i-klingo{n' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'i-klingo{n' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '{' at byte 8)"
 "i-kligon"
-  refused InvalidTrailingMember { tag: LangTag("i-kligon"), range: NoWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "i-kligon", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: NoWildcard }
   variant InvalidTrailingMember
   detail "q expression: 'i-kligon' is neither a member name nor an RFC 5646 language tag (a language range without a '*' subtag is a language tag)"
 "i<-klingon"
-  refused InvalidTrailingMember { tag: LangTag("i<-klingon"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "i<-klingon", error: ParseError { offset: 1, kind: InvalidCharacter('<') } }, range: Malformed(ParseError { offset: 1, kind: InvalidCharacter('<') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'i<-klingon' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: 'i<-klingon' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '<' at byte 1)"
 "en-GB-oed"
-  accepted Tag(en-GB-oed)
+  accepted Tag("en-GB-oed")
 "en-GB{-oed"
-  refused InvalidTrailingMember { tag: LangTag("en-GB{-oed"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en-GB{-oed", error: ParseError { offset: 5, kind: InvalidCharacter('{') } }, range: Malformed(ParseError { offset: 5, kind: InvalidCharacter('{') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en-GB{-oed' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en-GB{-oed' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '{' at byte 5)"
 "en-GB-oe"
-  refused InvalidTrailingMember { tag: LangTag("en-GB-oe"), range: NoWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "en-GB-oe", error: ParseError { offset: 6, kind: Misplaced { expected: {Variant, Singleton, PrivateUse, End} } } }, range: NoWildcard }
   variant InvalidTrailingMember
   detail "q expression: 'en-GB-oe' is neither a member name nor an RFC 5646 language tag (a language range without a '*' subtag is a language tag)"
 "enGB-oed"
-  refused InvalidTrailingMember { tag: LangTag("enGB-oed"), range: NoWildcard }
+  refused InvalidTrailingMember { tag: Rejected { input: "enGB-oed", error: ParseError { offset: 5, kind: Misplaced { expected: {Script, Region, Variant, Singleton, PrivateUse, End} } } }, range: NoWildcard }
   variant InvalidTrailingMember
   detail "q expression: 'enGB-oed' is neither a member name nor an RFC 5646 language tag (a language range without a '*' subtag is a language tag)"
 "en-GB-~oed"
-  refused InvalidTrailingMember { tag: LangTag("en-GB-~oed"), range: Subtag { index: 3 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "en-GB-~oed", error: ParseError { offset: 6, kind: InvalidCharacter('~') } }, range: Malformed(ParseError { offset: 6, kind: InvalidCharacter('~') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'en-GB-~oed' is neither a member name nor an RFC 5646 language tag (subtag 3 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'en-GB-~oed' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '~' at byte 6)"
 "1"
-  refused InvalidTrailingMember { tag: LangTag("1"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "1", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: Malformed(ParseError { offset: 0, kind: DigitInFirstSubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: '1' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '1' is neither a member name nor an RFC 5646 language tag (not an extended language range: digit in the first subtag at byte 0)"
 " 1"
-  refused InvalidTrailingMember { tag: LangTag(" 1"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: " 1", error: ParseError { offset: 0, kind: InvalidCharacter(' ') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter(' ') }) }
   variant InvalidTrailingMember
-  detail "q expression: ' 1' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: ' 1' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ' ' at byte 0)"
 "19"
-  refused InvalidTrailingMember { tag: LangTag("19"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "19", error: ParseError { offset: 0, kind: Misplaced { expected: {Language, PrivateUse} } } }, range: Malformed(ParseError { offset: 0, kind: DigitInFirstSubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: '19' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '19' is neither a member name nor an RFC 5646 language tag (not an extended language range: digit in the first subtag at byte 0)"
 "de-DE-u-co-phonebk"
-  accepted Tag(de-DE-u-co-phonebk)
+  accepted Tag("de-DE-u-co-phonebk")
 "de-DE-u-co-ponebk"
-  accepted Tag(de-DE-u-co-ponebk)
+  accepted Tag("de-DE-u-co-ponebk")
 "de-DE--co-phonebk"
-  refused InvalidTrailingMember { tag: LangTag("de-DE--co-phonebk"), range: Subtag { index: 3 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "de-DE--co-phonebk", error: ParseError { offset: 6, kind: EmptySubtag } }, range: Malformed(ParseError { offset: 6, kind: EmptySubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: 'de-DE--co-phonebk' is neither a member name nor an RFC 5646 language tag (subtag 3 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'de-DE--co-phonebk' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty subtag at byte 6)"
 "de-DE-u-co-phonek"
-  accepted Tag(de-DE-u-co-phonek)
+  accepted Tag("de-DE-u-co-phonek")
 "de-DE-u-co-phone;k"
-  refused InvalidTrailingMember { tag: LangTag("de-DE-u-co-phone;k"), range: Subtag { index: 5 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "de-DE-u-co-phone;k", error: ParseError { offset: 16, kind: InvalidCharacter(';') } }, range: Malformed(ParseError { offset: 16, kind: InvalidCharacter(';') }) }
   variant InvalidTrailingMember
-  detail "q expression: 'de-DE-u-co-phone;k' is neither a member name nor an RFC 5646 language tag (subtag 5 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: 'de-DE-u-co-phone;k' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ';' at byte 16)"
 "**"
-  refused InvalidTrailingMember { tag: LangTag("**"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "**", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: '**' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '**' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 0)"
 "**["
-  refused InvalidTrailingMember { tag: LangTag("**["), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "**[", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: '**[' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '**[' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 0)"
 "#*"
-  refused InvalidTrailingMember { tag: LangTag("#*"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "#*", error: ParseError { offset: 0, kind: InvalidCharacter('#') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('#') }) }
   variant InvalidTrailingMember
-  detail "q expression: '#*' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '#*' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '#' at byte 0)"
 "*]"
-  refused InvalidTrailingMember { tag: LangTag("*]"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "*]", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: '*]' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '*]' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 0)"
 "*-*"
   accepted Range(LanguageRange("*-*"))
 "*-*#"
-  refused InvalidTrailingMember { tag: LangTag("*-*#"), range: Subtag { index: 2 } }
+  refused InvalidTrailingMember { tag: Rejected { input: "*-*#", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 2, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: '*-*#' is neither a member name nor an RFC 5646 language tag (subtag 2 of a language range is neither 1 to 8 letters and digits nor '*')"
+  detail "q expression: '*-*#' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 2)"
 "-*"
-  refused InvalidTrailingMember { tag: LangTag("-*"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "-*", error: ParseError { offset: 0, kind: EmptySubtag } }, range: Malformed(ParseError { offset: 0, kind: EmptySubtag }) }
   variant InvalidTrailingMember
-  detail "q expression: '-*' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '-*' is neither a member name nor an RFC 5646 language tag (not an extended language range: empty subtag at byte 0)"
 "*,*"
-  refused InvalidTrailingMember { tag: LangTag("*,*"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "*,*", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: '*,*' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '*,*' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 0)"
 "*{*"
-  refused InvalidTrailingMember { tag: LangTag("*{*"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: "*{*", error: ParseError { offset: 0, kind: InvalidCharacter('*') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter('*') }) }
   variant InvalidTrailingMember
-  detail "q expression: '*{*' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: '*{*' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character '*' at byte 0)"
 " en"
-  refused InvalidTrailingMember { tag: LangTag(" en"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: " en", error: ParseError { offset: 0, kind: InvalidCharacter(' ') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter(' ') }) }
   variant InvalidTrailingMember
-  detail "q expression: ' en' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: ' en' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ' ' at byte 0)"
 ":en"
-  refused InvalidTrailingMember { tag: LangTag(":en"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: ":en", error: ParseError { offset: 0, kind: InvalidCharacter(':') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter(':') }) }
   variant InvalidTrailingMember
-  detail "q expression: ':en' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: ':en' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ':' at byte 0)"
 " en:"
-  refused InvalidTrailingMember { tag: LangTag(" en:"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: " en:", error: ParseError { offset: 0, kind: InvalidCharacter(' ') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter(' ') }) }
   variant InvalidTrailingMember
-  detail "q expression: ' en:' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: ' en:' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ' ' at byte 0)"
 " ~en"
-  refused InvalidTrailingMember { tag: LangTag(" ~en"), range: FirstSubtag }
+  refused InvalidTrailingMember { tag: Rejected { input: " ~en", error: ParseError { offset: 0, kind: InvalidCharacter(' ') } }, range: Malformed(ParseError { offset: 0, kind: InvalidCharacter(' ') }) }
   variant InvalidTrailingMember
-  detail "q expression: ' ~en' is neither a member name nor an RFC 5646 language tag (the first subtag of a language range is 1 to 8 letters or '*')"
+  detail "q expression: ' ~en' is neither a member name nor an RFC 5646 language tag (not an extended language range: invalid character ' ' at byte 0)"

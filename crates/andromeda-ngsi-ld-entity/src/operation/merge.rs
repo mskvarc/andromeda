@@ -105,8 +105,8 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, scope::path::ScopePath, time::date_time::NgsiLdDateTime};
     use andromeda_ngsi_ld_vocabulary::expanded::properties;
     use cefact_units::UnitCode;
+    use endonym::tag::LanguageTag;
     use indexmap::IndexMap;
-    use langtag::LangTagBuf;
     use sonic_rs::json;
 
     const ADDRESS: &str = "https://example.com/address";
@@ -613,7 +613,7 @@ mod tests {
     fn deep_merge_of_a_language_tag_keeps_the_other_tags() {
         // A LanguageProperty merge naming one tag replaces that tag and leaves
         // the rest of the language map standing (clause 4.5.18).
-        let tag = |raw: &str| Some(LangTagBuf::new(raw.to_owned()).expect("a language tag"));
+        let tag = |raw: &str| Some(LanguageTag::try_from(raw.to_owned()).expect("a language tag"));
         let stored = Instance::builder()
             .value(FamilyValue::LanguageProperty {
                 entries: LanguageEntries::new(vec![LanguageEntry::new(tag("en"), "hi".into()), LanguageEntry::new(tag("de"), "hallo".into())]),
@@ -647,7 +647,7 @@ mod tests {
     /// it (clause 5.5.12, IETF RFC 7396 replaces an array whole).
     #[test]
     fn deep_merge_of_several_strings_replaces_every_stored_string_of_the_language() {
-        let tag = |raw: &str| Some(LangTagBuf::new(raw.to_owned()).expect("a language tag"));
+        let tag = |raw: &str| Some(LanguageTag::try_from(raw.to_owned()).expect("a language tag"));
         let stored = Instance::builder()
             .value(FamilyValue::LanguageProperty {
                 entries: LanguageEntries::new(vec![LanguageEntry::new(tag("en"), "one".into()), LanguageEntry::new(tag("en"), "two".into())]),
@@ -677,7 +677,7 @@ mod tests {
     /// A language set to the NGSI-LD Null loses its entry (clause 5.5.12).
     #[test]
     fn deep_merge_of_a_language_deletion_removes_only_that_language() {
-        let tag = |raw: &str| Some(LangTagBuf::new(raw.to_owned()).expect("a language tag"));
+        let tag = |raw: &str| Some(LanguageTag::try_from(raw.to_owned()).expect("a language tag"));
         let stored = Instance::builder()
             .value(FamilyValue::LanguageProperty {
                 entries: LanguageEntries::new(vec![LanguageEntry::new(tag("en"), "hi".into()), LanguageEntry::new(tag("de"), "hallo".into())]),

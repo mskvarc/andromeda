@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::Att
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_query::filter::{instance_metadata::InstanceMetadata, language_matching::LanguageMatching, target_language::LanguageSelector};
 use andromeda_ngsi_ld_vocabulary::expanded::properties::OBJECT;
-use langtag::LangTag;
+use endonym::tag::LanguageTag;
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Object, Value, ValueRef};
 use std::{borrow::Cow, str::FromStr};
 use strum::IntoEnumIterator;
@@ -316,7 +316,7 @@ impl<'a> QueriedInstance<'a> for &'a FixtureInstance {
             .filter(move |item| {
                 family == AttributeType::LanguageProperty
                     && matches!(item, FixtureItem::Literal(FixtureLiteral::Tagged { language: tag, .. })
-                        if LangTag::new(tag.as_str()).is_ok_and(|tag| wanted.admits(tag, matching)))
+                        if LanguageTag::try_from(tag.as_str()).is_ok_and(|tag| wanted.admits(&tag, matching)))
             })
             .map(FixtureItem::view)
     }

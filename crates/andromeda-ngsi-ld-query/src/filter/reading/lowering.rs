@@ -186,7 +186,7 @@ fn trailing_group_terminal(path: &ValuePath<Expanded>, matching: LanguageMatchin
         },
         Some(TrailingGroup::Members(members)) => match path.target_language() {
             Some(LanguageSelector::Tag(tag)) => Terminal::ByFamily {
-                language: tag.to_owned(),
+                language: tag.to_owned_tag(),
                 matching,
                 members: members.clone(),
             },

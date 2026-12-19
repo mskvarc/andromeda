@@ -1084,7 +1084,9 @@ fn the_keys_of_a_language_map_are_read_as_language_tags() {
     let payload = entity(&json!({"label": {"type": "LanguageProperty", "languageMap": {"": "x", "@foo": "y"}}}));
     assert_eq!(
         outcome(&payload),
-        Outcome::Refused("the value at /label/languageMap is refused: invalid 'languageMap' member: invalid BCP47 language tag: invalid langtag: ".to_owned())
+        Outcome::Refused(
+            "the value at /label/languageMap is refused: invalid 'languageMap' member: invalid BCP47 language tag '': empty input at byte 0".to_owned()
+        )
     );
 }
 

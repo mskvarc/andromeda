@@ -4,16 +4,12 @@
 //!
 //! Only keys whose registered types are a closed list are decided here. The reordering key `kr` and the deprecated `vt` take open-ended sequences that ICU refuses outright when unusable, so restating those sets would only risk a stale copy refusing a valid request.
 
+use endonym::{
+    extension::{Key, Keyword, UnicodeParseError},
+    subtag::ExtensionSubtag,
+    tag::LanguageTag,
+};
 use strum::{Display, IntoStaticStr};
-
-/// The BCP 47 singleton introducing the Unicode locale extension (RFC 6067); clause 4.23.3's examples (`und-u-ks-identic`, `de-u-co-phonebk`) use it.
-const UNICODE_EXTENSION_SINGLETON: &str = "u";
-
-/// The length of a BCP47 singleton subtag, which introduces an extension.
-const SINGLETON_LENGTH: usize = 1;
-
-/// RFC 6067 fixes keys at two characters and keyword types and attributes at three or more, so length alone tells a key from a value.
-const KEYWORD_KEY_LENGTH: usize = 2;
 
 /// The types RFC 6067 registers for the boolean collation keys.
 ///
@@ -119,135 +115,140 @@ const COLLATION_KEYS: [CollationKey; 12] = [
     },
 ];
 
-/// The registry entry for `key`, if it names a collation setting. BCP 47 subtags are case-insensitive.
-fn collation_key(key: &str) -> Option<&'static CollationKey> {
-    COLLATION_KEYS.iter().find(|entry| key.eq_ignore_ascii_case(<&'static str>::from(entry.key)))
+/// The registry entry for `key`, if it names a collation setting.
+fn collation_key(key: Key) -> Option<&'static CollationKey> {
+    COLLATION_KEYS.iter().find(|entry| key == <&'static str>::from(entry.key))
 }
 
 /// What the Unicode extension of a tag says that RFC 6067 does not register.
-#[derive(Debug, PartialEq, Eq)]
-pub enum UnregisteredKeyword<'a> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnregisteredKeyword {
     /// A keyword key that names no collation setting (a numbering system or calendar, say).
-    Key(&'a str),
+    Key(Key),
     /// A collation key carrying a type the registry does not list. ICU silently falls back to the key's default for it, so the request would be answered in an order it did not ask for.
     Type {
         /// The collation key the type was written under.
         key: CollationKeyword,
         /// The type the registry does not list.
-        value: &'a str,
+        value: ExtensionSubtag,
     },
 }
 
 /// The first thing `tag`'s Unicode extension declares that RFC 6067 does not register, if any.
 ///
-/// The tag text is walked subtag by subtag because the language-tag crate's extension accessor indexes one byte past the end of a tag with no extension (`de-DE`, for one). A singleton closes the previous extension, so the keywords are the subtags between the `u` singleton and the next singleton: a two-character subtag opens a keyword and the longer subtags after it are its types, while longer subtags before any key are extension attributes, which carry no collation setting.
-#[must_use]
-pub fn unregistered_collation_keyword(tag: &str) -> Option<UnregisteredKeyword<'_>> {
-    let mut in_unicode_extension = false;
-    let mut current: Option<&'static CollationKey> = None;
-    for subtag in tag.split('-') {
-        if subtag.len() == SINGLETON_LENGTH {
-            in_unicode_extension = subtag.eq_ignore_ascii_case(UNICODE_EXTENSION_SINGLETON);
-            current = None;
-        } else if in_unicode_extension && subtag.len() == KEYWORD_KEY_LENGTH {
-            let Some(entry) = collation_key(subtag) else {
-                return Some(UnregisteredKeyword::Key(subtag));
-            };
-            current = Some(entry);
-        } else if in_unicode_extension
-            && let Some(entry) = current
-            && let Some(types) = entry.types
-            && !types.iter().any(|registered| subtag.eq_ignore_ascii_case(registered))
-        {
-            return Some(UnregisteredKeyword::Type { key: entry.key, value: subtag });
-        }
-    }
-    None
+/// Attributes carry no collation setting, so only the keywords are read: each key, and the types written after it. A key written with no type selects `true`.
+///
+/// # Errors
+///
+/// Returns the [`UnicodeParseError`] of a `-u-` extension outside the RFC 6067 grammar, such as one holding a two-character subtag that is no key.
+pub fn unregistered_collation_keyword<S: AsRef<str>>(tag: &LanguageTag<S>) -> Result<Option<UnregisteredKeyword>, UnicodeParseError> {
+    Ok(tag.unicode_extension()?.and_then(|unicode| unicode.keywords().find_map(unregistered_in)))
+}
+
+/// What `keyword` declares that RFC 6067 does not register, if anything.
+fn unregistered_in(keyword: Keyword<'_>) -> Option<UnregisteredKeyword> {
+    let Some(entry) = collation_key(keyword.key()) else {
+        return Some(UnregisteredKeyword::Key(keyword.key()));
+    };
+    let types = entry.types?;
+    keyword
+        .types()
+        .find(|written| !types.iter().any(|registered| written.as_str().eq_ignore_ascii_case(registered)))
+        .map(|value| UnregisteredKeyword::Type { key: entry.key, value })
 }
 
 #[cfg(test)]
 mod tests {
     use crate::ordering::unicode_collation_keyword::{CollationKeyword, UnregisteredKeyword, unregistered_collation_keyword};
+    use endonym::{extension::UnicodeParseErrorKind, tag::LanguageTag};
+
+    fn unregistered(text: &str) -> Option<UnregisteredKeyword> {
+        unregistered_collation_keyword(&LanguageTag::try_from(text).expect("a language tag")).expect("a well-formed -u- extension")
+    }
+
+    fn is_key(found: Option<UnregisteredKeyword>, key: &str) -> bool {
+        matches!(found, Some(UnregisteredKeyword::Key(found)) if found == key)
+    }
+
+    fn is_type(found: Option<UnregisteredKeyword>, key: CollationKeyword, value: &str) -> bool {
+        matches!(found, Some(UnregisteredKeyword::Type { key: found_key, value: found }) if found_key == key && found == value)
+    }
 
     /// Clause 4.23.3 EXAMPLE 6 and EXAMPLE 7 are the two collations the
     /// specification demonstrates the parameter with.
     #[test]
     fn the_collations_the_specification_gives_as_examples_declare_only_registered_keywords() {
         for example in ["und-u-ks-identic", "de-u-co-phonebk", "und-x-icu", "de-DE"] {
-            pretty_assertions::assert_eq!(unregistered_collation_keyword(example), None, "{example}");
+            pretty_assertions::assert_eq!(unregistered(example), None, "{example}");
         }
     }
 
     /// A numbering system or calendar key states no collation preference.
     #[test]
     fn a_keyword_key_that_is_not_a_collation_setting_is_reported() {
-        pretty_assertions::assert_eq!(unregistered_collation_keyword("de-u-nu-latn"), Some(UnregisteredKeyword::Key("nu")));
-        pretty_assertions::assert_eq!(unregistered_collation_keyword("de-u-ca-buddhist"), Some(UnregisteredKeyword::Key("ca")));
+        assert!(is_key(unregistered("de-u-nu-latn"), "nu"));
+        assert!(is_key(unregistered("de-u-ca-buddhist"), "ca"));
     }
 
     /// ICU silently substitutes the key's default for an unregistered type, so the tag has to be refused here.
     #[test]
     fn a_collation_key_carrying_an_unregistered_type_is_reported() {
-        pretty_assertions::assert_eq!(
-            unregistered_collation_keyword("de-u-co-nonsense"),
-            Some(UnregisteredKeyword::Type {
-                key: CollationKeyword::Co,
-                value: "nonsense"
-            })
-        );
-        pretty_assertions::assert_eq!(
-            unregistered_collation_keyword("de-u-ks-zzz"),
-            Some(UnregisteredKeyword::Type {
-                key: CollationKeyword::Ks,
-                value: "zzz"
-            })
-        );
+        assert!(is_type(unregistered("de-u-co-nonsense"), CollationKeyword::Co, "nonsense"));
+        assert!(is_type(unregistered("de-u-ks-zzz"), CollationKeyword::Ks, "zzz"));
     }
 
     /// The registry's aliases are types too: `primary` names `level1` and `yes` names `true`.
     #[test]
     fn the_registry_aliases_are_admitted_beside_the_canonical_type_names() {
         for accepted in ["de-u-ks-primary", "de-u-ks-tertiary", "de-u-kn-yes", "de-u-kn-true", "de-u-kf-false"] {
-            pretty_assertions::assert_eq!(unregistered_collation_keyword(accepted), None, "{accepted}");
+            pretty_assertions::assert_eq!(unregistered(accepted), None, "{accepted}");
         }
     }
 
     /// RFC 6067 fixes a type at three to eight characters, so the two-character `no` alias for `false` cannot be spelled as one and reads as a second key.
     #[test]
     fn a_two_character_alias_is_read_as_a_key_because_no_type_is_that_short() {
-        pretty_assertions::assert_eq!(unregistered_collation_keyword("de-u-kf-no"), Some(UnregisteredKeyword::Key("no")));
+        assert!(is_key(unregistered("de-u-kf-no"), "no"));
     }
 
     /// A boolean key written with no type at all selects `true`, which the
     /// registry admits.
     #[test]
     fn a_boolean_key_written_without_a_type_is_admitted() {
-        pretty_assertions::assert_eq!(unregistered_collation_keyword("de-u-kn"), None);
+        pretty_assertions::assert_eq!(unregistered("de-u-kn"), None);
     }
 
     /// `kr` and `vt` are open-ended sequences, not closed lists.
     #[test]
     fn the_open_ended_keys_admit_their_sequences() {
         for accepted in ["de-u-kr-latn-digit", "de-u-kr-grek", "de-u-vt-0020"] {
-            pretty_assertions::assert_eq!(unregistered_collation_keyword(accepted), None, "{accepted}");
+            pretty_assertions::assert_eq!(unregistered(accepted), None, "{accepted}");
         }
     }
 
     /// BCP 47 subtags are case-insensitive.
     #[test]
     fn keys_and_types_are_recognised_whatever_case_they_are_written_in() {
-        pretty_assertions::assert_eq!(unregistered_collation_keyword("de-U-CO-PHONEBK"), None);
+        pretty_assertions::assert_eq!(unregistered("de-U-CO-PHONEBK"), None);
     }
 
     /// A subtag before the first key is an extension attribute, not a type.
     #[test]
     fn an_extension_attribute_before_the_first_key_is_not_read_as_a_type() {
-        pretty_assertions::assert_eq!(unregistered_collation_keyword("de-u-attr-co-phonebk"), None);
+        pretty_assertions::assert_eq!(unregistered("de-u-attr-co-phonebk"), None);
     }
 
     /// A singleton closes the extension before it.
     #[test]
     fn a_later_extension_closes_the_unicode_one() {
-        pretty_assertions::assert_eq!(unregistered_collation_keyword("de-u-co-phonebk-x-private"), None);
+        pretty_assertions::assert_eq!(unregistered("de-u-co-phonebk-x-private"), None);
+    }
+
+    /// A key is a letter or a digit followed by a letter, so a two-character subtag outside that shape stands where only a key can and is refused.
+    #[test]
+    fn a_two_character_subtag_that_is_no_key_is_refused() {
+        let tag = LanguageTag::try_from("de-u-a1").expect("a language tag");
+        let refused = unregistered_collation_keyword(&tag).expect_err("no key");
+        pretty_assertions::assert_eq!(refused.kind(), UnicodeParseErrorKind::InvalidKey);
     }
 }

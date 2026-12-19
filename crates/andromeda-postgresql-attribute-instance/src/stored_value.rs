@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_number::{JsonNumber, declared_number::DeclaredNumber};
 use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, value_kind::ValueKind};
 use chrono::{DateTime, Utc};
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 
 /// What a string literal carries beside its text.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +25,7 @@ pub enum LiteralAnnotation {
     /// A typed literal: the `entity_type_names` key of its datatype IRI.
     Datatype(EntityTypeNameKey),
     /// A language-tagged string.
-    Language(LangTagBuf),
+    Language(LanguageTag),
 }
 
 /// The value of one instance, in the column or field that holds it.
@@ -156,7 +156,7 @@ impl StoredValue {
 
     /// The language tag the value carries.
     #[must_use]
-    pub const fn language(&self) -> Option<&LangTagBuf> {
+    pub const fn language(&self) -> Option<&LanguageTag> {
         match self {
             StoredValue::String {
                 annotation: LiteralAnnotation::Language(language),

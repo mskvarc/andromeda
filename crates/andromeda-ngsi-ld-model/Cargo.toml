@@ -34,12 +34,12 @@ cefact-units = { version = "1.0.0", features = ["serde"] }
 chrono = "0.4.45"
 compact_str = { version = "0.10.0", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "deref", "deref_mut", "display", "from", "into"] }
+endonym = "0.1.0"
 foldhash = "0.2.0"
 geo = "0.34.0"
 http = "1.6.0"
 indexmap = { version = "2.14.2", features = ["serde"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
-langtag = { version = "1.1.0", features = ["serde"] }
 mediatype = { version = "0.23.0", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_with = "3.25.0"

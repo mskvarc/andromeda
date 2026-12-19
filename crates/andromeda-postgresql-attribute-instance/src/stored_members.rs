@@ -33,7 +33,7 @@ use andromeda_postgresql_stored_values::{
 };
 use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
-use langtag::{InvalidLangTag, LangTagBuf};
+use endonym::tag::{LanguageTag, Rejected};
 use thiserror::Error;
 
 /// The members of one attribute instance a row and an element both hold.
@@ -129,8 +129,8 @@ pub enum StoredInstanceError {
     #[error(transparent)]
     Uri(#[from] UriParseError),
     /// The language tag is not a BCP 47 tag.
-    #[error("the instance's language tag is not a BCP 47 tag: {0}")]
-    Language(#[source] InvalidLangTag<String>),
+    #[error("the instance's language tag '{}' is not a BCP 47 tag: {}", .0.input(), .0)]
+    Language(#[source] Rejected<String>),
     /// The number is not one the JSON number model carries: a non-finite
     /// value, or one past the range it holds.
     #[error(transparent)]
@@ -218,7 +218,7 @@ impl InstanceMembers {
         };
         let annotation = (
             value_datatype_key.map(EntityTypeNameKey::from),
-            value_language.map(LangTagBuf::new).transpose().map_err(StoredInstanceError::Language)?,
+            value_language.map(LanguageTag::try_from).transpose().map_err(StoredInstanceError::Language)?,
         );
         Ok(InstanceMembers {
             attribute_name_key: AttributeNameKey::from(attribute_name_key),

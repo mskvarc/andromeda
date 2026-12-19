@@ -24,7 +24,7 @@ use andromeda_postgresql_stored_values::{
     stored_unit_code::UnknownStoredUnitCode,
     value_kind::ValueKind,
 };
-use langtag::InvalidLangTag;
+use endonym::tag::Rejected;
 use strum::{Display, IntoStaticStr};
 use thiserror::Error;
 
@@ -174,8 +174,8 @@ pub enum StoredHistoryError {
     #[error("a stored attribute_history time is not an NGSI-LD Time: {0}")]
     ValueTime(#[source] NgsiLdTimeError),
     /// A stored `value_language` is not a language tag.
-    #[error("a stored attribute_history value_language is not a language tag: {0}")]
-    ValueLanguage(#[source] InvalidLangTag<String>),
+    #[error("a stored attribute_history value_language '{}' is not a language tag: {}", .0.input(), .0)]
+    ValueLanguage(#[source] Rejected<String>),
     /// A stored `value_datatype_key` names no type in the dictionary.
     #[error("a stored attribute_history value_datatype_key {} names no type", .0.get())]
     ValueDatatype(EntityTypeNameKey),

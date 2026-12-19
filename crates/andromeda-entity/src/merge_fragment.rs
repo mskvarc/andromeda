@@ -28,8 +28,8 @@ use andromeda_ngsi_ld_model::{
     node_refusal::RefusedNode,
 };
 use andromeda_ngsi_ld_representation::merge_representation::MergeRepresentation;
+use endonym::tag::LanguageTag;
 use indexmap::IndexMap;
-use langtag::LangTagBuf;
 use std::mem::replace;
 use thiserror::Error;
 
@@ -93,7 +93,7 @@ pub fn adapt_member(
     member: &mut MergeMember,
     existing: Option<AttributeType>,
     representation: MergeRepresentation,
-    lang: Option<&LangTagBuf>,
+    lang: Option<&LanguageTag>,
 ) -> Result<(), MergeFragmentError> {
     let Some(existing) = existing else {
         return Ok(());
@@ -136,7 +136,7 @@ fn adapt_language_instance(
     attribute: &AttributeName,
     instance: &mut MergeInstance,
     existing: AttributeType,
-    lang: Option<&LangTagBuf>,
+    lang: Option<&LanguageTag>,
 ) -> Result<(), MergeFragmentError> {
     if existing != AttributeType::LanguageProperty {
         return Ok(());
@@ -168,15 +168,15 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
     use andromeda_ngsi_ld_model::attribute::{member_reading::MemberReading, merge_member::MergeMember};
     use andromeda_ngsi_ld_representation::merge_representation::MergeRepresentation;
-    use langtag::LangTagBuf;
+    use endonym::tag::LanguageTag;
     use sonic_rs::{Value, json};
 
     fn attr() -> AttributeName {
         "attr".parse().expect("a valid attribute name")
     }
 
-    fn tag(raw: &str) -> LangTagBuf {
-        LangTagBuf::new(raw.to_string()).expect("valid tag")
+    fn tag(raw: &str) -> LanguageTag {
+        LanguageTag::try_from(raw.to_string()).expect("valid tag")
     }
 
     /// The member `written` adapts to, as the JSON it writes.
@@ -184,7 +184,7 @@ mod tests {
         written: &Value,
         existing: Option<AttributeType>,
         representation: MergeRepresentation,
-        lang: Option<&LangTagBuf>,
+        lang: Option<&LanguageTag>,
     ) -> Result<Value, MergeFragmentError> {
         let text = written.to_string();
         let mut member = MergeMember::from_node(attr().as_str(), JsonPiece::new(&text)).expect("a merge member");

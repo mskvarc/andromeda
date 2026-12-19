@@ -9,7 +9,7 @@ use crate::{
     name_stage::{Expanded, NameStage},
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use langtag::LangTag;
+use endonym::tag::LanguageTag;
 
 /// A value path within a `q` filter: an attribute, its sub-attributes and a
 /// trailing `[…]` group.
@@ -86,7 +86,7 @@ impl<S: NameStage> ValuePath<S> {
         match &self.trailing {
             Some(TrailingGroup::Language(language)) => Some(language.selector()),
             Some(TrailingGroup::Members(members)) => match members.written.as_slice() {
-                [only] => LangTag::new(only.as_str()).ok().map(LanguageSelector::Tag),
+                [only] => LanguageTag::try_from(only.as_str()).ok().map(LanguageSelector::Tag),
                 [] | [_, _, ..] => None,
             },
             Some(TrailingGroup::AllLanguages) | None => None,

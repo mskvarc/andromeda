@@ -204,7 +204,7 @@ fn terminal_target<'a, I: QueriedInstance<'a>>(instance: I, terminal: &Terminal)
         Terminal::Members(members) => resolve_compound_member(instance, members),
         Terminal::ByFamily { language, matching, members } => {
             if keyed_by_language(instance) {
-                language_target(instance, LanguageSelector::Tag(language), *matching)
+                language_target(instance, LanguageSelector::Tag(language.as_borrowed()), *matching)
             } else {
                 resolve_compound_member(instance, members)
             }
@@ -225,7 +225,10 @@ fn terminal_exists<'a, I: QueriedInstance<'a>>(instance: I, terminal: &Terminal)
         Terminal::Members(members) => resolve_compound_member(instance, members).is_some(),
         Terminal::ByFamily { language, matching, members } => {
             if keyed_by_language(instance) {
-                instance.language_values(LanguageSelector::Tag(language), *matching).next().is_some()
+                instance
+                    .language_values(LanguageSelector::Tag(language.as_borrowed()), *matching)
+                    .next()
+                    .is_some()
             } else {
                 resolve_compound_member(instance, members).is_some()
             }

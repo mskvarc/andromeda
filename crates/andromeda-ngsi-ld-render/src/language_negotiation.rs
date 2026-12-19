@@ -8,8 +8,8 @@
 
 use andromeda_http_headers::language::{LanguageFilter, LanguageRange};
 use andromeda_ngsi_ld_model::attribute::language_property::{LanguageMapKey, LanguageMapValue, LanguageProperty};
+use endonym::tag::LanguageTag;
 use indexmap::IndexMap;
-use langtag::LangTagBuf;
 
 /// The language-map entry clause 4.15 answers a `LanguageProperty` with under
 /// a `lang` filter: the entry the filter selects by RFC 4647 basic filtering,
@@ -67,10 +67,7 @@ fn negotiate_entry<'a, 'b>(available: &'b [AvailableLanguage<'a>], filter: &Lang
                 if let Some(entry) = available.iter().find(|entry| entry.matches_exact(range)) {
                     return Some(entry);
                 }
-                // Prefix match. RFC 4647 basic filtering places no restriction to
-                // basic ranges, so an extended range like `fr-CA` still matches a
-                // longer tag such as `fr-CA-1994`.
-                if let Some(entry) = available.iter().find(|entry| entry.matches_prefix(range)) {
+                if let Some(entry) = available.iter().find(|entry| entry.matches_filtering(range)) {
                     return Some(entry);
                 }
             }
@@ -124,10 +121,11 @@ impl<'a> AvailableLanguage<'a> {
         }
     }
 
-    /// RFC 4647 basic filtering prefix match using [`LanguageRange::prefix_matches`].
-    fn matches_prefix(&self, range: &LanguageRange) -> bool {
+    /// RFC 4647 section 3.3.1 basic filtering using [`LanguageRange::matches`],
+    /// which an entry keyed by a longer tag the range prefixes passes too.
+    fn matches_filtering(&self, range: &LanguageRange) -> bool {
         match &self.range {
-            AvailableLanguageRange::Tag(tag) => range.prefix_matches(tag),
+            AvailableLanguageRange::Tag(tag) => range.matches(tag),
             AvailableLanguageRange::Default => false,
         }
     }
@@ -139,7 +137,7 @@ enum AvailableLanguageRange {
     /// The `@none` key: text with no language stated.
     Default,
     /// A BCP 47 language tag.
-    Tag(LangTagBuf),
+    Tag(LanguageTag),
 }
 
 #[cfg(test)]
@@ -192,13 +190,26 @@ mod tests {
         pretty_assertions::assert_eq!(lang, "fr");
     }
 
+    /// RFC 4647 section 3.3.1: a range matches a longer tag it is a prefix of.
     #[test]
-    fn an_extended_range_prefix_matches_a_longer_tag() {
-        // RFC 4647 basic filtering places no basic-range restriction, so `fr-CA`
-        // matches the longer tag `fr-CA-1994`.
+    fn a_range_matches_a_longer_tag_it_prefixes() {
         let (value, lang) = negotiated(&json!({"fr-CA-1994": "quebecois"}), "fr-CA");
         pretty_assertions::assert_eq!(value, "quebecois");
         pretty_assertions::assert_eq!(lang, "fr-CA-1994");
+    }
+
+    #[test]
+    fn the_tag_a_range_names_wins_over_a_longer_tag_whatever_the_order() {
+        let (value, lang) = negotiated(&json!({"fr-CA": "quebecois", "FR": "francais"}), "fr");
+        pretty_assertions::assert_eq!(value, "francais");
+        pretty_assertions::assert_eq!(lang, "FR");
+    }
+
+    #[test]
+    fn a_range_matches_no_tag_that_only_shares_its_letters() {
+        let (value, lang) = negotiated(&json!({"fra": "francais", "@none": "x"}), "fr");
+        pretty_assertions::assert_eq!(value, "x");
+        pretty_assertions::assert_eq!(lang, "@none");
     }
 
     #[test]

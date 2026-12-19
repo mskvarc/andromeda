@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_model::temporal::{TemporalValue, text_annotation::TextAnnotation};
 use andromeda_ngsi_ld_number::{JsonNumber, declared_number::DeclaredNumber};
 use andromeda_ngsi_ld_vocabulary::expanded::{classes as expanded_classes, properties as expanded_properties};
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 use sonic_rs::{Value, json};
 
 const PROPERTY: &str = "https://uri.etsi.org/ngsi-ld/Property";
@@ -597,7 +597,7 @@ fn a_language_tagged_string_is_recorded_with_its_language() {
         value,
         TemporalValue::String {
             text: "hola".to_owned(),
-            annotation: TextAnnotation::Language(LangTagBuf::new("es".to_owned()).expect("a language tag")),
+            annotation: TextAnnotation::Language(LanguageTag::try_from("es".to_owned()).expect("a language tag")),
         }
     );
 }

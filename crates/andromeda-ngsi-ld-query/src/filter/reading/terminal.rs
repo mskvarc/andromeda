@@ -1,7 +1,7 @@
 //! What a Query Term's path ends on.
 
 use crate::filter::{instance_metadata::InstanceMetadata, language_matching::LanguageMatching, target_language::TargetLanguage, trailing_group::MemberPath};
-use langtag::LangTagBuf;
+use endonym::tag::LanguageTag;
 
 /// The target a path reaches at the last instance it walks to.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -28,7 +28,7 @@ pub enum Terminal {
     /// compound member on every other.
     ByFamily {
         /// The member read as a target language.
-        language: LangTagBuf,
+        language: LanguageTag,
         /// How it selects languageMap keys, the tenant's language-targeting
         /// level.
         matching: LanguageMatching,

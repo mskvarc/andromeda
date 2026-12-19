@@ -13,7 +13,7 @@ const STRING_PRESERVING_METHODS: &[&str] = &["into", "into_boxed_str", "to_owned
 /// error carries.
 ///
 /// A string argument of any other generic type is that type's business: a
-/// foreign typed parse error such as `InvalidLangTag<String>` or
+/// foreign typed parse error such as `Rejected<String>` or
 /// `InvalidIri<String>` is exactly the typed source an error should chain, and
 /// the string it holds is the input it rejected.
 const STRING_CONTAINERS: &[&str] = &[
@@ -155,7 +155,7 @@ mod tests {
         assert!(!string_type("ParseIntError"));
         assert!(!string_type("Option<EntityId>"));
         assert!(!string_type("Box<ParseError>"));
-        assert!(!string_type("langtag::InvalidLangTag<String>"));
+        assert!(!string_type("endonym::tag::Rejected<String>"));
         assert!(!string_type("InvalidIri<String>"));
     }
 

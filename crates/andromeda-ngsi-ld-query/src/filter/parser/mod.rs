@@ -1465,7 +1465,7 @@ mod tests {
             r#"(r{Building,Vehicle,Building:r{Building,Vehicle,T1:brandName.a[*]}}!=http://example.com/a;(isParked{"ex:q.brandName.observedAt[zip]}~="[e_9-9]+";r{Building:observedAt.x_1};"ex:q".observedAt~="a.*"))"#,
         );
         assert!(
-            matches!(&error, FilterError::InvalidTrailingMember { tag, range: LanguageRangeError::FirstSubtag } if tag.0 == "e_9-9"),
+            matches!(&error, FilterError::InvalidTrailingMember { tag, range: LanguageRangeError::Malformed(_) } if tag.input() == "e_9-9"),
             "got {error:?}"
         );
     }
