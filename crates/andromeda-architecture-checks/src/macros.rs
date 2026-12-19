@@ -269,6 +269,15 @@ macro_rules! workspace_architecture {
                 );
             }
 
+            /// No holder off the baseline calls fewer than half of the methods of a trait of six or more.
+            #[test]
+            fn traits_are_held_for_one_capability() {
+                $crate::trait_capability::assert_traits_are_held_for_one_capability(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root),
+                    $crate::trait_capability_baseline::TRAIT_CAPABILITY_BASELINE,
+                );
+            }
+
             /// Every manifest pins full versions, stays ordered, and places each dependency kind correctly.
             #[test]
             fn manifests_follow_dependency_hygiene() {

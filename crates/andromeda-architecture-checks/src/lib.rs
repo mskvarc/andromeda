@@ -50,6 +50,8 @@ pub mod task_runtime_boundary;
 mod test_only;
 pub mod time_handling;
 pub mod toolchain_pin;
+pub mod trait_capability;
+pub mod trait_capability_baseline;
 pub mod type_erased_error;
 pub mod untyped_json;
 mod workspace_file;
