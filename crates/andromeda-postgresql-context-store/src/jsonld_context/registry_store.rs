@@ -1,4 +1,4 @@
-//! Direct PostgreSQL implementation of the hosted-context persistence port.
+//! Direct PostgreSQL implementation of the hosted-context persistence ports.
 
 use crate::{
     jsonld_context::{
@@ -21,7 +21,7 @@ use andromeda_context_registry::{
     list_query::ContextListQuery,
     listed_contexts::ListedContexts,
     mutation::ContextMutation,
-    store::{ContextRegistryFuture, ContextRegistryStore},
+    store::{ContextRegistryFuture, context_entries::ContextEntries, context_entry_upkeep::ContextEntryUpkeep},
     stored_context::StoredContext,
 };
 use andromeda_json_literal::JsonLiteral;
@@ -36,7 +36,7 @@ use iri_rs::IriBuf;
 use sea_query::{InsertStatement, error::Error as SeaQueryError};
 use url::Url;
 
-impl ContextRegistryStore for JsonLdContextRepository {
+impl ContextEntries for JsonLdContextRepository {
     fn insert<'a>(
         &'a self,
         identifier: &'a JsonLdContextId,
@@ -47,6 +47,61 @@ impl ContextRegistryStore for JsonLdContextRepository {
         Box::pin(async move { insert_context(self, identifier, payload, serving_url, kind).await })
     }
 
+    fn get<'a>(&'a self, identifier: &'a Identifier, detail_level: ContextDetailLevel) -> ContextRegistryFuture<'a, Option<FetchedContext>> {
+        Box::pin(async move {
+            match detail_level {
+                ContextDetailLevel::Full => {
+                    let statement = &metadata_by_identifier_query(identifier.as_str());
+                    let row: Option<ContextMetadataRow> = read_idle(&self.pool, |mut connection| async move {
+                        statement.to_query_as().fetch_optional(&mut *connection).await
+                    })
+                    .await
+                    .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
+                    let metadata = row
+                        .as_ref()
+                        .map(row_to_metadata)
+                        .transpose()
+                        .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
+                    Ok(metadata.map(|value| FetchedContext::Detailed(Box::new(value))))
+                }
+                ContextDetailLevel::Summary => {
+                    let statement = &payload_by_identifier_query(identifier.as_str());
+                    let row: Option<(JsonColumn<JsonLiteral>,)> = read_idle(&self.pool, |mut connection| async move {
+                        statement.to_query_as().fetch_optional(&mut *connection).await
+                    })
+                    .await
+                    .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
+                    Ok(row.map(|value| FetchedContext::Payload(value.0.0)))
+                }
+            }
+        })
+    }
+
+    fn lookup<'a>(&'a self, identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
+        Box::pin(async move {
+            let statement = &stored_context_query(identifier.as_str());
+            let row: Option<(String, i16, Option<String>)> = read_idle(&self.pool, |mut connection| async move {
+                statement.to_query_as().fetch_optional(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
+            row.map(|(identifier, kind, source_url)| {
+                let identifier = identifier
+                    .parse::<Identifier>()
+                    .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
+                let kind = kind_of(JsonldContextKindCode::try_from(kind).map_err(|error| persistence_error::<ContextRegistryError>(error))?);
+                let source_url = source_url
+                    .map(IriBuf::new)
+                    .transpose()
+                    .map_err(|error| ContextRegistryError::from(undecodable(&error)))?;
+                Ok(StoredContext { identifier, kind, source_url })
+            })
+            .transpose()
+        })
+    }
+}
+
+impl ContextEntryUpkeep for JsonLdContextRepository {
     fn list<'a>(&'a self, query: ContextListQuery<'a>) -> ContextRegistryFuture<'a, ContextPage> {
         Box::pin(async move {
             let kind = query.kind.map(stored_kind);
@@ -101,36 +156,6 @@ impl ContextRegistryStore for JsonLdContextRepository {
         })
     }
 
-    fn get<'a>(&'a self, identifier: &'a Identifier, detail_level: ContextDetailLevel) -> ContextRegistryFuture<'a, Option<FetchedContext>> {
-        Box::pin(async move {
-            match detail_level {
-                ContextDetailLevel::Full => {
-                    let statement = &metadata_by_identifier_query(identifier.as_str());
-                    let row: Option<ContextMetadataRow> = read_idle(&self.pool, |mut connection| async move {
-                        statement.to_query_as().fetch_optional(&mut *connection).await
-                    })
-                    .await
-                    .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
-                    let metadata = row
-                        .as_ref()
-                        .map(row_to_metadata)
-                        .transpose()
-                        .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
-                    Ok(metadata.map(|value| FetchedContext::Detailed(Box::new(value))))
-                }
-                ContextDetailLevel::Summary => {
-                    let statement = &payload_by_identifier_query(identifier.as_str());
-                    let row: Option<(JsonColumn<JsonLiteral>,)> = read_idle(&self.pool, |mut connection| async move {
-                        statement.to_query_as().fetch_optional(&mut *connection).await
-                    })
-                    .await
-                    .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
-                    Ok(row.map(|value| FetchedContext::Payload(value.0.0)))
-                }
-            }
-        })
-    }
-
     fn record_access<'a>(&'a self, identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
         Box::pin(async move {
             let result = record_access_update(identifier.as_str())
@@ -139,29 +164,6 @@ impl ContextRegistryStore for JsonLdContextRepository {
                 .await
                 .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
             Ok(mutation(result.rows_affected()))
-        })
-    }
-
-    fn lookup<'a>(&'a self, identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
-        Box::pin(async move {
-            let statement = &stored_context_query(identifier.as_str());
-            let row: Option<(String, i16, Option<String>)> = read_idle(&self.pool, |mut connection| async move {
-                statement.to_query_as().fetch_optional(&mut *connection).await
-            })
-            .await
-            .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
-            row.map(|(identifier, kind, source_url)| {
-                let identifier = identifier
-                    .parse::<Identifier>()
-                    .map_err(|error| persistence_error::<ContextRegistryError>(error))?;
-                let kind = kind_of(JsonldContextKindCode::try_from(kind).map_err(|error| persistence_error::<ContextRegistryError>(error))?);
-                let source_url = source_url
-                    .map(IriBuf::new)
-                    .transpose()
-                    .map_err(|error| ContextRegistryError::from(undecodable(&error)))?;
-                Ok(StoredContext { identifier, kind, source_url })
-            })
-            .transpose()
         })
     }
 

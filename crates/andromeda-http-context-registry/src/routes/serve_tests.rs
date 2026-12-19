@@ -13,7 +13,7 @@ use andromeda_context_registry::{
     listed_contexts::ListedContexts,
     mutation::ContextMutation,
     service::ContextRegistryService,
-    store::{ContextRegistryFuture, ContextRegistryStore},
+    store::{ContextRegistryFuture, context_entries::ContextEntries, context_entry_upkeep::ContextEntryUpkeep},
     stored_context::StoredContext,
 };
 use andromeda_http_extraction::{request_json_value_limit::RequestJsonValueLimit, tenant_state::TenantServicesResolver};
@@ -78,7 +78,7 @@ impl TwoEntryStore {
     }
 }
 
-impl ContextRegistryStore for TwoEntryStore {
+impl ContextEntries for TwoEntryStore {
     fn insert<'a>(
         &'a self,
         _identifier: &'a JsonLdContextId,
@@ -89,6 +89,22 @@ impl ContextRegistryStore for TwoEntryStore {
         Box::pin(async { Ok(ContextInsertion::Inserted) })
     }
 
+    fn get<'a>(&'a self, identifier: &'a Identifier, _detail_level: ContextDetailLevel) -> ContextRegistryFuture<'a, Option<FetchedContext>> {
+        Box::pin(async move { Ok(self.kind(identifier).map(|_| FetchedContext::Payload(hosted_document()))) })
+    }
+
+    fn lookup<'a>(&'a self, identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
+        Box::pin(async move {
+            Ok(self.kind(identifier).map(|kind| StoredContext {
+                identifier: identifier.clone(),
+                kind,
+                source_url: None,
+            }))
+        })
+    }
+}
+
+impl ContextEntryUpkeep for TwoEntryStore {
     fn list<'a>(&'a self, _query: ContextListQuery<'a>) -> ContextRegistryFuture<'a, ContextPage> {
         Box::pin(async {
             Ok(ContextPage {
@@ -99,26 +115,12 @@ impl ContextRegistryStore for TwoEntryStore {
         })
     }
 
-    fn get<'a>(&'a self, identifier: &'a Identifier, _detail_level: ContextDetailLevel) -> ContextRegistryFuture<'a, Option<FetchedContext>> {
-        Box::pin(async move { Ok(self.kind(identifier).map(|_| FetchedContext::Payload(hosted_document()))) })
-    }
-
     fn record_access<'a>(&'a self, identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
         Box::pin(async move {
             Ok(match self.kind(identifier) {
                 Some(_) => ContextMutation::Applied,
                 None => ContextMutation::Missing,
             })
-        })
-    }
-
-    fn lookup<'a>(&'a self, identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
-        Box::pin(async move {
-            Ok(self.kind(identifier).map(|kind| StoredContext {
-                identifier: identifier.clone(),
-                kind,
-                source_url: None,
-            }))
         })
     }
 
@@ -161,7 +163,14 @@ impl TenantServicesResolver<ContextRegistryRouteServices> for ResidentResolver {
 /// policy the API assembly installs on every NGSI-LD request.
 fn routes() -> Router {
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("an offline engine");
-    let hosting = |hosted| TenantContextHosting::new(Arc::new(ContextRegistryService::new(Arc::new(TwoEntryStore { hosted }), engine.clone())));
+    let hosting = |hosted| {
+        let store = Arc::new(TwoEntryStore { hosted });
+        TenantContextHosting::new(Arc::new(ContextRegistryService::new(
+            Arc::clone(&store) as Arc<dyn ContextEntries>,
+            store,
+            engine.clone(),
+        )))
+    };
     let acme: TenantName = "acme".parse().expect("a tenant name");
     let resolver = ResidentResolver {
         tenancy: ResidentTenancy::new(Arc::new(hosting(HOSTED)), vec![acme]),

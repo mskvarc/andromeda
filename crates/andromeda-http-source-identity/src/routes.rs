@@ -46,7 +46,7 @@ mod tests {
         listed_contexts::ListedContexts,
         mutation::ContextMutation,
         service::ContextRegistryService,
-        store::{ContextRegistryFuture, ContextRegistryStore},
+        store::{ContextRegistryFuture, context_entries::ContextEntries, context_entry_upkeep::ContextEntryUpkeep},
         stored_context::StoredContext,
     };
     use andromeda_extensions::enabled::EnabledExtensions;
@@ -99,7 +99,7 @@ mod tests {
         }
     }
 
-    impl ContextRegistryStore for RecordingStore {
+    impl ContextEntries for RecordingStore {
         fn insert<'a>(
             &'a self,
             identifier: &'a JsonLdContextId,
@@ -113,6 +113,16 @@ mod tests {
             Box::pin(async { Ok(ContextInsertion::Inserted) })
         }
 
+        fn get<'a>(&'a self, _identifier: &'a Identifier, _detail_level: ContextDetailLevel) -> ContextRegistryFuture<'a, Option<FetchedContext>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn lookup<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    impl ContextEntryUpkeep for RecordingStore {
         fn list<'a>(&'a self, _query: ContextListQuery<'a>) -> ContextRegistryFuture<'a, ContextPage> {
             Box::pin(async {
                 Ok(ContextPage {
@@ -123,16 +133,8 @@ mod tests {
             })
         }
 
-        fn get<'a>(&'a self, _identifier: &'a Identifier, _detail_level: ContextDetailLevel) -> ContextRegistryFuture<'a, Option<FetchedContext>> {
-            Box::pin(async { Ok(None) })
-        }
-
         fn record_access<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
             Box::pin(async { Ok(ContextMutation::Missing) })
-        }
-
-        fn lookup<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, Option<StoredContext>> {
-            Box::pin(async { Ok(None) })
         }
 
         fn delete<'a>(&'a self, _identifier: &'a Identifier) -> ContextRegistryFuture<'a, ContextMutation> {
@@ -164,7 +166,11 @@ mod tests {
                 .allow_remote(false)
                 .preload_contexts(HashMap::from([(Url::parse(USER_CONTEXT)?, user_context)]))
                 .build()?;
-            let contexts = Arc::new(ContextRegistryService::new(store, engine.clone()));
+            let contexts = Arc::new(ContextRegistryService::new(
+                Arc::clone(&store) as Arc<dyn ContextEntries>,
+                store,
+                engine.clone(),
+            ));
             let hosting = Arc::new(TenantContextHosting::new(contexts));
             Ok(OfflineDefaultTenant {
                 engine,

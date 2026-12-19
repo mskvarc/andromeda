@@ -42,7 +42,7 @@ pub mod removal;
 pub mod served_context;
 /// Hosted and cached Context lifecycle policy.
 pub mod service;
-/// The replaceable hosted-context persistence capability.
+/// The replaceable hosted-context persistence capabilities.
 pub mod store;
 /// Stored lifecycle information needed for delete and reload.
 pub mod stored_context;
