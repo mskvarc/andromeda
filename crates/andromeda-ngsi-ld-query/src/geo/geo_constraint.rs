@@ -7,6 +7,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, geometry_type::GeometryType, query_coordinates::QueryCoordinates};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use serde::{
     Deserialize,
     Deserializer,
@@ -159,11 +160,14 @@ where
         Z: Serializer,
     {
         let mut state = serializer.serialize_struct("GeoQuery", if self.geoproperty.is_some() { 4 } else { 3 })?;
-        state.serialize_field("georel", &self.georel)?;
-        state.serialize_field("geometry", &self.reference.geometry_type())?;
-        state.serialize_field("coordinates", &self.reference.coordinates_member().map_err(SerializeError::custom)?)?;
+        state.serialize_field(compact_properties::GEOREL, &self.georel)?;
+        state.serialize_field(compact_properties::GEOMETRY, &self.reference.geometry_type())?;
+        state.serialize_field(
+            compact_properties::COORDINATES,
+            &self.reference.coordinates_member().map_err(SerializeError::custom)?,
+        )?;
         if let Some(geoproperty) = &self.geoproperty {
-            state.serialize_field("geoproperty", geoproperty)?;
+            state.serialize_field(compact_properties::GEOPROPERTY, geoproperty)?;
         }
         state.end()
     }

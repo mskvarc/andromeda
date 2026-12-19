@@ -29,7 +29,7 @@ use andromeda_ngsi_ld_model::{
     scope_member::ScopeMember,
 };
 use andromeda_ngsi_ld_representation::redefined_members::RedefinedMembers;
-use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use chrono::{DateTime, Utc};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
@@ -74,10 +74,10 @@ impl EntityMembers<'_> {
     /// Write the members into `map`.
     fn write<M: SerializeMap>(&self, map: &mut M) -> Result<(), M::Error> {
         if let Some(id) = self.id {
-            map.serialize_entry("id", id)?;
+            map.serialize_entry(keyword::ID_ALIAS, id)?;
         }
         if let Some(type_) = self.type_ {
-            map.serialize_entry("type", type_)?;
+            map.serialize_entry(keyword::TYPE_ALIAS, type_)?;
         }
         if let Some(scope) = self.scope {
             map.serialize_entry(compact_properties::SCOPE, scope)?;

@@ -18,7 +18,9 @@ use urn_rs::{UrnSlice, urn};
 ///
 /// It appears as data rather than as an `@context` term, so the core context
 /// declares no term for it. A `static`, so the text it lends lives as long as
-/// the program and a writer can hand it on.
+/// the program and a writer can hand it on. Spelled as the literal `urn!`
+/// validates at compile time, the one spelling of the namespace outside
+/// [`NGSI_LD_URN_PREFIX`](crate::urn_namespace::NGSI_LD_URN_PREFIX).
 pub static NULL_URI: UrnSlice<'static> = urn!("urn:ngsi-ld:null");
 
 /// Whether `text` is the NGSI-LD Null.
@@ -29,12 +31,24 @@ pub fn is_ngsi_ld_null(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::ngsi_ld_null::{NULL_URI, is_ngsi_ld_null};
+    use crate::{
+        ngsi_ld_null::{NULL_URI, is_ngsi_ld_null},
+        urn_namespace::{NGSI_LD_URN_NID, NGSI_LD_URN_PREFIX},
+    };
 
     #[test]
     fn the_null_is_the_urn_clause_3_1_defines() {
         pretty_assertions::assert_eq!(NULL_URI.as_str(), "urn:ngsi-ld:null");
         assert!(is_ngsi_ld_null("urn:ngsi-ld:null"));
+    }
+
+    /// The Null is spelled as a literal, which its compile-time validation
+    /// needs, so this ties it to the namespace every other NGSI-LD URN is
+    /// built from.
+    #[test]
+    fn the_null_is_in_the_ngsi_ld_urn_namespace() {
+        assert!(NULL_URI.as_str().starts_with(NGSI_LD_URN_PREFIX), "{NULL_URI}");
+        pretty_assertions::assert_eq!(NULL_URI.nid(), NGSI_LD_URN_NID);
     }
 
     /// Clause 3.1 names one spelling. The core context's `ngsi-ld` prefix

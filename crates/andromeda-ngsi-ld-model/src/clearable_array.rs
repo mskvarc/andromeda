@@ -84,7 +84,7 @@ impl<'de, E: Deserialize<'de>> Visitor<'de> for ArrayVisitor<E> {
     type Value = Clearable<Vec<E>>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("an array or the NGSI-LD Null \"urn:ngsi-ld:null\"")
+        write!(formatter, "an array or the NGSI-LD Null \"{NULL_URI}\"")
     }
 
     fn visit_str<Er: DeserializeError>(self, text: &str) -> Result<Clearable<Vec<E>>, Er> {
@@ -119,7 +119,7 @@ impl<'de, E: Deserialize<'de>> Visitor<'de> for OneOrManyVisitor<E> {
     type Value = Clearable<Vec<E>>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a string, an array or the NGSI-LD Null \"urn:ngsi-ld:null\"")
+        write!(formatter, "a string, an array or the NGSI-LD Null \"{NULL_URI}\"")
     }
 
     fn visit_str<Er: DeserializeError>(self, text: &str) -> Result<Clearable<Vec<E>>, Er> {

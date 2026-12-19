@@ -30,6 +30,7 @@ use andromeda_ngsi_ld_model::{
     attribute::{common_fields::CommonAttributeFields, instance::Attribute},
     temporal::temporal_attribute::TemporalAttribute,
 };
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{
@@ -137,11 +138,11 @@ struct DatasetObject<'d, 'a> {
 impl Serialize for DatasetObject<'_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_map(None)?;
-        object.serialize_entry("type", &self.written_family)?;
+        object.serialize_entry(keyword::TYPE_ALIAS, &self.written_family)?;
         if let Some(dataset_id) = self.dataset.identifier
             && self.walk.keeps_instance_member(self.written_family, InstanceMember::DatasetId)
         {
-            object.serialize_entry("datasetId", dataset_id)?;
+            object.serialize_entry(compact_properties::DATASET_ID, dataset_id)?;
         }
         object.serialize_entry(self.written_family.temporal_values_key(), &Pairs { dataset: self })?;
         object.end()

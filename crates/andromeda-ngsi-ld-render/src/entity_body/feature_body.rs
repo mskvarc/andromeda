@@ -15,10 +15,11 @@ use crate::{
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_linked_retrieval::keyword::Keyword;
+use andromeda_ngsi_ld_vocabulary::{
+    compact::{classes as compact_classes, properties as compact_properties},
+    keyword,
+};
 use serde::{Serialize, Serializer, ser::SerializeMap};
-
-/// The `type` a Feature names itself by (IETF RFC 7946 section 3.2).
-const FEATURE: &str = "Feature";
 
 /// One entity as a `GeoJSON` Feature.
 #[derive(Debug)]
@@ -60,12 +61,12 @@ impl<'a> FeatureBody<'a> {
 impl Serialize for FeatureBody<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut feature = open_object(serializer, self.context, None)?;
-        feature.serialize_entry("type", FEATURE)?;
-        feature.serialize_entry("geometry", &self.geometry)?;
+        feature.serialize_entry(keyword::TYPE_ALIAS, compact_classes::FEATURE)?;
+        feature.serialize_entry(compact_properties::GEOMETRY, &self.geometry)?;
         if self.entity.keeps(Keyword::Id) {
-            feature.serialize_entry("id", &self.entity.entity.id)?;
+            feature.serialize_entry(keyword::ID_ALIAS, &self.entity.entity.id)?;
         }
-        feature.serialize_entry("properties", &self.entity)?;
+        feature.serialize_entry(compact_properties::PROPERTIES, &self.entity)?;
         feature.end()
     }
 }

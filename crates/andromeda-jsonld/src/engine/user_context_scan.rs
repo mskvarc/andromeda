@@ -120,7 +120,7 @@ fn scan_into(value: &Value, base: Option<&IriBuf>, scan: &mut UserContextScan) {
     match value {
         Value::Array(items) => items.iter().for_each(|item| scan_into(item, base, scan)),
         Value::Object(map) => {
-            if let Some(inner) = map.get("@context").next() {
+            if let Some(inner) = map.get(keyword::CONTEXT).next() {
                 scan_into(inner, base, scan);
                 return;
             }
@@ -146,7 +146,7 @@ fn scan_into(value: &Value, base: Option<&IriBuf>, scan: &mut UserContextScan) {
 fn scan_term_declaration(term: &str, declaration: &Value, scan: &mut UserContextScan) {
     match declaration {
         Value::Object(definition) => {
-            if definition.contains_key("@context") && scan.scoped_context_term.is_none() {
+            if definition.contains_key(keyword::CONTEXT) && scan.scoped_context_term.is_none() {
                 scan.scoped_context_term = Some(ContextTerm::new(term));
             }
         }

@@ -9,9 +9,6 @@ use thiserror::Error;
 use url::Url;
 use urn_rs::Urn;
 
-/// The Namespace Identifier for NGSI-LD URNs.
-pub const NGSI_LD_URN_NID: &str = "ngsi-ld";
-
 /// A URI, the data type ETSI GS CIM 009 clause 4.6.3 lists.
 ///
 /// A URI is a URN (e.g. `urn:ngsi-ld:Building:001`) or a URL

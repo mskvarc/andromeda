@@ -1,6 +1,7 @@
 //! The tenant identifier the broker keys every request by (ETSI GS CIM 009 clause 6.3.14).
 
-use crate::{identifier_length::IDENTIFIER_BYTE_LIMIT, uri::NGSI_LD_URN_NID};
+use crate::identifier_length::IDENTIFIER_BYTE_LIMIT;
+use andromeda_ngsi_ld_vocabulary::urn_namespace::NGSI_LD_URN_PREFIX;
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
 use static_regular_grammar::RegularGrammar;
@@ -11,9 +12,9 @@ use std::str::FromStr;
 pub const TENANT_KIND: &str = "Tenant";
 
 /// The octets `urn:ngsi-ld:Tenant:` takes ahead of the name in a tenant's
-/// identifier: the `urn` scheme, the namespace and the kind, each followed by
-/// its `:`.
-const TENANT_ID_PREFIX_LEN: usize = "urn".len() + NGSI_LD_URN_NID.len() + TENANT_KIND.len() + 3;
+/// identifier, which are the NGSI-LD URN prefix and the kind followed by its
+/// `:`.
+const TENANT_ID_PREFIX_LEN: usize = NGSI_LD_URN_PREFIX.len() + TENANT_KIND.len() + 1;
 
 /// The greatest length, in UTF-8 octets, a tenant name may have.
 ///

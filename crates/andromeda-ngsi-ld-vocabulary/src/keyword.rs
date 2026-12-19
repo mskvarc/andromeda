@@ -44,6 +44,10 @@ pub const LIST: &str = "@list";
 /// representation places an absent value under.
 pub const NONE: &str = "@none";
 
+/// `@protected`: the protection of the term definitions of a context
+/// (JSON-LD 1.1 section 4.1.11).
+pub const PROTECTED: &str = "@protected";
+
 /// `@type`: a node's types or a value's datatype.
 pub const TYPE: &str = "@type";
 
@@ -55,15 +59,21 @@ pub const TYPE_ALIAS: &str = "type";
 /// `@value`: the content of a value object.
 pub const VALUE: &str = "@value";
 
+/// `@version`: the processing mode a context requires (JSON-LD 1.1 section
+/// 4.1.2).
+pub const VERSION: &str = "@version";
+
 #[cfg(test)]
 mod tests {
-    use crate::keyword::{BASE, CONTEXT, DIRECTION, ID, ID_ALIAS, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, TYPE_ALIAS, VALUE};
+    use crate::keyword::{BASE, CONTEXT, DIRECTION, ID, ID_ALIAS, IMPORT, JSON, LANGUAGE, LIST, NONE, PROTECTED, TYPE, TYPE_ALIAS, VALUE, VERSION};
 
     /// JSON-LD 1.1 section 1.7 spells every keyword with a leading `@`.
     #[test]
     fn every_keyword_is_spelled_as_json_ld_1_1_defines_it() {
         pretty_assertions::assert_eq!(
-            [BASE, CONTEXT, DIRECTION, ID, IMPORT, JSON, LANGUAGE, LIST, NONE, TYPE, VALUE],
+            [
+                BASE, CONTEXT, DIRECTION, ID, IMPORT, JSON, LANGUAGE, LIST, NONE, PROTECTED, TYPE, VALUE, VERSION
+            ],
             [
                 "@base",
                 "@context",
@@ -74,8 +84,10 @@ mod tests {
                 "@language",
                 "@list",
                 "@none",
+                "@protected",
                 "@type",
-                "@value"
+                "@value",
+                "@version"
             ]
         );
     }

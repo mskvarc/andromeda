@@ -27,7 +27,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_null_encoding::NullEncoding, attribute_type::AttributeType};
 use andromeda_ngsi_ld_model::attribute::{geo_property_value::GeoPropertyValue, instance::Attribute};
-use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use serde::{
     Serialize,
     Serializer,
@@ -227,7 +227,7 @@ impl Serialize for ReifiedInstance<'_> {
         }
         let mut object = serializer.serialize_map(None)?;
         if self.declares_type(generalized.as_ref()) {
-            object.serialize_entry("type", &self.written_family())?;
+            object.serialize_entry(keyword::TYPE_ALIAS, &self.written_family())?;
         }
         self.serialize_family_members(&mut object)?;
         serialize_common_members(&mut object, self.attribute.common(), self.report.deleted_at, |member| self.keeps(member))?;

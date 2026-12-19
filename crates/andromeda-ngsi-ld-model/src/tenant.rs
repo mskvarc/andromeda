@@ -17,13 +17,13 @@ use andromeda_ngsi_ld_lexicon::{
     tenant::{TENANT_KIND, TenantName},
     tenant_database_name::TenantDatabaseName,
     time::instant_serde,
-    uri::NGSI_LD_URN_NID,
 };
+use andromeda_ngsi_ld_vocabulary::urn_namespace::NGSI_LD_URN_NID;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-constant_string!(pub TenantType, "Tenant");
+constant_string!(pub TenantType, TENANT_KIND);
 
 /// The read-only lifecycle status a tenant resource reports.
 ///

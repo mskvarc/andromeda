@@ -15,7 +15,9 @@
 //! convention (`TitleCase` classes, lowerCase properties). A handful of IRIs the
 //! core context does not declare as terms, because they appear as data
 //! values or a bare datatype rather than as `@context` term names. They are
-//! hand-written constants alongside it.
+//! hand-written constants alongside it, as are the JSON-LD keywords in
+//! [`keyword`], the NGSI-LD Null in [`ngsi_ld_null`] and the NGSI-LD URN
+//! namespace in [`urn_namespace`].
 //!
 //! This is the leaf of the workspace. It exists as its own crate so that the
 //! `jsonld` proc-macro, which nothing else in the tree needs at compile time, is
@@ -40,6 +42,7 @@ pub mod data_integrity_vocabulary;
 pub mod keyword;
 pub mod ngsi_ld_null;
 pub mod test_suite_context;
+pub mod urn_namespace;
 
 use iri_rs::{Iri, iri};
 

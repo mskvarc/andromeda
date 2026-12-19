@@ -34,7 +34,10 @@ use crate::{
     written_member::WrittenMember,
 };
 use andromeda_json_literal::piece::JsonPiece;
-use andromeda_ngsi_ld_geometry::geometry_census::{GeometryCensusError, GeometryCensusLimits, GeometryOverLimit, PositionCount, text_coordinates_census};
+use andromeda_ngsi_ld_geometry::{
+    geometry_census::{GeometryCensusError, GeometryCensusLimits, GeometryOverLimit, PositionCount, text_coordinates_census},
+    geometry_member::GeometryMember,
+};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
 use andromeda_ngsi_ld_representation::{
     payload_budget::{GeometryOwner, PayloadBudgetExceeded},
@@ -160,7 +163,9 @@ impl ModelCensus<'_> {
 /// `coordinates`, or of every geometry of its `geometries`, each counted
 /// within `limits`; none for a value that holds neither.
 fn geometry_positions(geometry: JsonPiece<'_>, limits: GeometryCensusLimits) -> Result<usize, GeometryCensusError> {
-    let [coordinates, geometries] = geometry.members_named(["coordinates", "geometries"]).unwrap_or_default();
+    let [coordinates, geometries] = geometry
+        .members_named([GeometryMember::Coordinates.as_str(), GeometryMember::Geometries.as_str()])
+        .unwrap_or_default();
     if let Some(coordinates) = coordinates {
         return text_coordinates_census(coordinates.text(), limits).map(PositionCount::get);
     }

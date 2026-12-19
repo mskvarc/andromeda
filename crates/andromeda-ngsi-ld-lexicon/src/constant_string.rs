@@ -10,7 +10,9 @@
 ///
 /// Use it for the `type` discriminators NGSI-LD fixes to a single token
 /// (`Subscription`, `Notification`, `EntityMap`, …), so no other value can be
-/// constructed or parsed.
+/// constructed or parsed. `$value` is a `&'static str` constant. For a class
+/// the core context names it is the compact term the vocabulary generates, so
+/// the discriminator is spelled where the term is.
 ///
 /// The deserializer is a visitor rather than `<&str>::deserialize` so it works
 /// through `sonic_rs::from_value` (which hands over owned strings) as well
@@ -19,13 +21,13 @@
 /// # Usage
 ///
 /// ```ignore
-/// constant_string!(pub SubscriptionType, "Subscription");
+/// constant_string!(pub SubscriptionType, compact_classes::SUBSCRIPTION);
 /// ```
 #[macro_export]
 macro_rules! constant_string {
-    ($vis:vis $name:ident, $value:literal) => {
+    ($vis:vis $name:ident, $value:expr) => {
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-        #[doc = concat!("The fixed `", $value, "` type discriminator.")]
+        #[doc = "A `type` discriminator fixed to one string, written and read as that string alone."]
         $vis struct $name;
 
         impl ::core::fmt::Display for $name {
@@ -48,7 +50,7 @@ macro_rules! constant_string {
                     type Value = $name;
 
                     fn expecting(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                        f.write_str(concat!("the string \"", $value, "\""))
+                        ::core::write!(f, "the string \"{}\"", $value)
                     }
 
                     fn visit_str<E: ::serde::de::Error>(self, v: &str) -> ::core::result::Result<$name, E> {
@@ -70,7 +72,10 @@ macro_rules! constant_string {
 mod tests {
     use sonic_rs::{Value, error::Category};
 
-    constant_string!(SampleType, "Sample");
+    /// The discriminator the sample type is fixed to.
+    const SAMPLE: &str = "Sample";
+
+    constant_string!(SampleType, SAMPLE);
 
     #[test]
     fn a_constant_string_serialises_to_exactly_its_literal() {

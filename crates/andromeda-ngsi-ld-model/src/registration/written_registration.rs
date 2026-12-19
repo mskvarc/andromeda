@@ -14,6 +14,7 @@ use crate::registration::ContextSourceRegistration;
 use andromeda_json_literal::{JsonLiteral, piece::JsonString};
 use andromeda_ngsi_ld_geometry::geometry::Geometry;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, reference::NgsiLdReferenceError};
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use indexmap::{IndexMap, map::Entry};
 use serde::{
     Deserialize,
@@ -36,32 +37,32 @@ use thiserror::Error;
 /// Registration that the derived reading reads, as they are spelled on the
 /// wire: every defined member but the geometries.
 const DERIVED_MEMBERS: [&str; 26] = [
-    "id",
-    "type",
-    "registrationName",
-    "description",
-    "tenant",
-    "information",
-    "datasetId",
-    "scope",
-    "observationInterval",
-    "managementInterval",
-    "endpoint",
-    "accept",
-    "mode",
-    "operations",
-    "refreshRate",
-    "management",
-    "contextSourceInfo",
-    "contextSourceAlias",
-    "status",
-    "timesSent",
-    "timesFailed",
-    "lastSuccess",
-    "lastFailure",
-    "expiresAt",
-    "createdAt",
-    "modifiedAt",
+    keyword::ID_ALIAS,
+    keyword::TYPE_ALIAS,
+    compact_properties::REGISTRATION_NAME,
+    compact_properties::DESCRIPTION,
+    compact_properties::TENANT,
+    compact_properties::INFORMATION,
+    compact_properties::DATASET_ID,
+    compact_properties::SCOPE,
+    compact_properties::OBSERVATION_INTERVAL,
+    compact_properties::MANAGEMENT_INTERVAL,
+    compact_properties::ENDPOINT,
+    compact_properties::ACCEPT,
+    compact_properties::MODE,
+    compact_properties::OPERATIONS,
+    compact_properties::REFRESH_RATE,
+    compact_properties::MANAGEMENT,
+    compact_properties::CONTEXT_SOURCE_INFO,
+    compact_properties::CONTEXT_SOURCE_ALIAS,
+    compact_properties::STATUS,
+    compact_properties::TIMES_SENT,
+    compact_properties::TIMES_FAILED,
+    compact_properties::LAST_SUCCESS,
+    compact_properties::LAST_FAILURE,
+    compact_properties::EXPIRES_AT,
+    compact_properties::CREATED_AT,
+    compact_properties::MODIFIED_AT,
 ];
 
 /// A geometry member of a registration (clause 5.2.9), read straight from

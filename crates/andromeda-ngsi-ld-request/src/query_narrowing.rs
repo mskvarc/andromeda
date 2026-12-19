@@ -44,6 +44,7 @@ use andromeda_ngsi_ld_query::{
     name_stage::Written,
     type_selection::TypeSelection,
 };
+use andromeda_ngsi_ld_vocabulary::keyword;
 use strum::Display;
 use typed_builder::TypedBuilder;
 
@@ -216,7 +217,7 @@ impl NarrowingInputs<'_> {
 /// structural in every representation and name no Attribute; `scope` is "a
 /// special scope Property" (clause 4.18), so it does.
 fn names_an_attribute(name: &AttributeName) -> bool {
-    !matches!(name.as_str(), "id" | "type")
+    !matches!(name.as_str(), keyword::ID_ALIAS | keyword::TYPE_ALIAS)
 }
 
 /// Require at least one of the narrowing inputs the operation's clause lists.

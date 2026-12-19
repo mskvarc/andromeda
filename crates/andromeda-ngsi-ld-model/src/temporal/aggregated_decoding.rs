@@ -26,16 +26,13 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape};
-use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::is_ngsi_ld_null};
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword, ngsi_ld_null::is_ngsi_ld_null};
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
 use std::str::FromStr;
 use strum::ParseError;
 use thiserror::Error;
-
-/// The member an aggregated attribute names its dataset in.
-const DATASET_MEMBER: &str = "datasetId";
 
 /// What is wrong with an aggregated attribute.
 #[derive(Debug, Error)]
@@ -134,7 +131,7 @@ fn aggregated_attribute<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedAtt
         let at = |error: NodeReadError| error.within_member(&name);
         match name.as_ref() {
             keyword::TYPE_ALIAS => family = Some(required(member, RefusedMember::Type).map_err(at)?),
-            DATASET_MEMBER => {
+            compact_properties::DATASET_ID => {
                 dataset_id = Some(present_member(member, RefusedMember::DatasetId).map_err(at)?);
             }
             method => {

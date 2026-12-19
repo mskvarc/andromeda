@@ -31,6 +31,7 @@ andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-render.workspace = true
 andromeda-ngsi-ld-representation.workspace = true
 andromeda-ngsi-ld-request.workspace = true
+andromeda-ngsi-ld-vocabulary.workspace = true
 andromeda-persistence-failure.workspace = true
 andromeda-registration.workspace = true
 andromeda-subscription.workspace = true
@@ -51,7 +52,6 @@ url = { version = "2.5.9", features = ["serde"] }
 andromeda-architecture-checks.workspace = true
 andromeda-configuration.workspace = true
 andromeda-context-commit.workspace = true
-andromeda-ngsi-ld-vocabulary.workspace = true
 async-trait = "0.1.92"
 http = "1.6.0"
 pretty_assertions = "1.4.1"

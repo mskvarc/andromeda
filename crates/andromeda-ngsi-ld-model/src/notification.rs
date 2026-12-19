@@ -3,13 +3,14 @@
 use crate::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_json_literal::{JsonLiteral, raw_json::RawJson};
 use andromeda_ngsi_ld_lexicon::{constant_string, identifier::Identifier, time::instant_serde};
+use andromeda_ngsi_ld_vocabulary::compact::classes as compact_classes;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumCount, EnumIter, EnumString};
 use typed_builder::TypedBuilder;
 
-constant_string!(pub NotificationType, "Notification");
-constant_string!(pub CsourceNotificationType, "ContextSourceNotification");
+constant_string!(pub NotificationType, compact_classes::NOTIFICATION);
+constant_string!(pub CsourceNotificationType, compact_classes::CONTEXT_SOURCE_NOTIFICATION);
 
 /// Origin of an entity change event (ETSI GS CIM 009 v1.9.1, clause 5.5.13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]

@@ -54,7 +54,7 @@ impl ContextTail {
     /// The tail of a context document, `{"@context": ...}`, as written.
     #[must_use]
     pub fn of_document(document: JsonPiece<'_>) -> ContextTail {
-        match document.member("@context") {
+        match document.member(keyword::CONTEXT) {
             Some(context) => ContextTail::of_context(context),
             None => ContextTail::LocalDefinitions,
         }

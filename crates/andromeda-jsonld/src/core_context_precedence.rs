@@ -41,7 +41,7 @@ use iri_rs::Iri;
 /// The keywords that define no term and change no active-context setting:
 /// `@version` states the processing mode and `@protected` protects the
 /// definitions that follow (JSON-LD 1.1 section 9.15).
-const INERT_KEYWORDS: [&str; 2] = ["@version", "@protected"];
+const INERT_KEYWORDS: [&str; 2] = [keyword::VERSION, keyword::PROTECTED];
 
 /// Whether a context definition whose members are named `keys` defines
 /// nothing but an import: every member is `@import`, `@version` or

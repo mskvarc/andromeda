@@ -15,6 +15,7 @@ use crate::{
     refusal::EntityRefusal,
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::{
     Deserialize,
     Deserializer,
@@ -49,13 +50,13 @@ impl<'de> ObjectKey<'de> {
     /// The keyword `text` is, when it is one.
     fn keyword(text: &str) -> Option<ObjectKey<'de>> {
         match text {
-            "@id" => Some(ObjectKey::Id),
-            "@type" => Some(ObjectKey::Type),
-            "@value" => Some(ObjectKey::Value),
-            "@language" => Some(ObjectKey::Language),
-            "@direction" => Some(ObjectKey::Direction),
-            "@list" => Some(ObjectKey::List),
-            keyword if keyword.starts_with('@') => Some(ObjectKey::OtherKeyword),
+            keyword::ID => Some(ObjectKey::Id),
+            keyword::TYPE => Some(ObjectKey::Type),
+            keyword::VALUE => Some(ObjectKey::Value),
+            keyword::LANGUAGE => Some(ObjectKey::Language),
+            keyword::DIRECTION => Some(ObjectKey::Direction),
+            keyword::LIST => Some(ObjectKey::List),
+            other if other.starts_with('@') => Some(ObjectKey::OtherKeyword),
             _name => None,
         }
     }

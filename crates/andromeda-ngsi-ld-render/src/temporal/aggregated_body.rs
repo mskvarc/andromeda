@@ -16,6 +16,7 @@ use crate::{
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_model::temporal::aggregated_entity::{AggregatedAttribute, AggregatedTemporalEntity, MethodAggregate};
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 /// One entity in the aggregated representation.
@@ -34,10 +35,10 @@ impl Serialize for AggregatedBody<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let entity = self.entity;
         let mut object = open_object(serializer, self.context, None)?;
-        object.serialize_entry("id", &entity.id)?;
+        object.serialize_entry(keyword::ID_ALIAS, &entity.id)?;
         match entity.type_.iter().next() {
-            Some(first) if self.walk.writes_single_type() => object.serialize_entry("type", first)?,
-            Some(_) | None => object.serialize_entry("type", &entity.type_)?,
+            Some(first) if self.walk.writes_single_type() => object.serialize_entry(keyword::TYPE_ALIAS, first)?,
+            Some(_) | None => object.serialize_entry(keyword::TYPE_ALIAS, &entity.type_)?,
         }
         for (name, attributes) in &entity.attrs {
             object.serialize_entry(name.as_str(), &AggregatedMember { attributes, walk: self.walk })?;
@@ -91,11 +92,11 @@ impl Serialize for AggregatedInstance<'_> {
         let attribute = self.attribute;
         let family = self.walk.written_family(attribute.family);
         let mut object = serializer.serialize_map(None)?;
-        object.serialize_entry("type", &family)?;
+        object.serialize_entry(keyword::TYPE_ALIAS, &family)?;
         if let Some(dataset_id) = &attribute.dataset_id
             && self.walk.keeps_instance_member(family, InstanceMember::DatasetId)
         {
-            object.serialize_entry("datasetId", dataset_id)?;
+            object.serialize_entry(compact_properties::DATASET_ID, dataset_id)?;
         }
         for MethodAggregate { method, values } in &attribute.aggregates {
             object.serialize_entry(<&'static str>::from(*method), values)?;

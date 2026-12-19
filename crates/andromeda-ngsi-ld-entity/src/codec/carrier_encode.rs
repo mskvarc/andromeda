@@ -17,6 +17,7 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{time::date_time::NgsiLdDateTime, uri::Uri};
 use andromeda_ngsi_ld_vocabulary::{
     expanded::{classes, properties},
+    keyword,
     ngsi_ld_null::NULL_URI,
 };
 use serde::{Serialize, Serializer, ser::SerializeMap};
@@ -65,9 +66,9 @@ struct LanguageEntryOut<'a, M: ValueMode>(&'a LanguageEntry<M>);
 impl<M: ModeEncoding> Serialize for LanguageEntryOut<'_, M> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("@value", M::text(self.0.text()))?;
+        map.serialize_entry(keyword::VALUE, M::text(self.0.text()))?;
         if let Some(language) = self.0.language() {
-            map.serialize_entry("@language", language.as_str())?;
+            map.serialize_entry(keyword::LANGUAGE, language.as_str())?;
         }
         map.end()
     }
@@ -110,7 +111,7 @@ impl<T: Serialize> Serialize for One<T> {
 
 /// Write `"@type": ["<family IRI>"]`.
 pub(crate) fn write_family<M: SerializeMap>(map: &mut M, family_iri: &str) -> Result<(), M::Error> {
-    map.serialize_entry("@type", &One(family_iri))
+    map.serialize_entry(keyword::TYPE, &One(family_iri))
 }
 
 /// Write a `DateTime`-typed member, set or deleted.

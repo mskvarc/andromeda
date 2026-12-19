@@ -10,10 +10,8 @@
 //! with one reason.
 
 use crate::{geojson::GeometryError, geometry_member::GeometryMember, geometry_type::GeometryType};
+use andromeda_ngsi_ld_vocabulary::compact::classes as compact_classes;
 use std::str::FromStr;
-
-/// The `type` token of a `GeometryCollection`.
-const GEOMETRY_COLLECTION: &str = "GeometryCollection";
 
 /// A geometry type RFC 7946 defines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +52,7 @@ impl FromStr for GeometryObjectType {
     type Err = strum::ParseError;
 
     fn from_str(token: &str) -> Result<GeometryObjectType, strum::ParseError> {
-        if token == GEOMETRY_COLLECTION {
+        if token == compact_classes::GEOMETRY_COLLECTION {
             return Ok(GeometryObjectType::Collection);
         }
         GeometryType::from_str(token).map(GeometryObjectType::Geometry)

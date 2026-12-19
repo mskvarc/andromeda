@@ -1,6 +1,7 @@
 //! The two shapes a temporal instance identifier is held in.
 
-use crate::{identifier::Identifier, ngsi_ld_urn::NgsiLdUrnError, uri::NGSI_LD_URN_NID};
+use crate::{identifier::Identifier, ngsi_ld_urn::NgsiLdUrnError};
+use andromeda_ngsi_ld_vocabulary::urn_namespace::{NGSI_LD_URN_NID, NGSI_LD_URN_PREFIX};
 use derive_more::Display;
 use urn_rs::UrnBuilder;
 use uuid::Uuid;
@@ -106,7 +107,7 @@ impl InstanceIdentity {
 #[derive(Clone, Copy, Debug, Display, Eq, Hash, PartialEq)]
 pub enum RenderedInstanceId<'a> {
     /// A broker-minted identifier, spelled through the template.
-    #[display("urn:{NGSI_LD_URN_NID}:{GENERATED_NSS_PREFIX}{}", _0.hyphenated())]
+    #[display("{NGSI_LD_URN_PREFIX}{GENERATED_NSS_PREFIX}{}", _0.hyphenated())]
     Generated(Uuid),
     /// A client-supplied identifier, in the exact spelling it arrived in.
     #[display("{_0}")]
@@ -117,8 +118,9 @@ pub enum RenderedInstanceId<'a> {
 const GENERATED_NSS_PREFIX: &str = "attribute:instance:";
 
 /// The UUID a generated identifier carries, when the template reproduces it
-/// exactly: the identifier is spelled `urn:`, the namespace, the prefix and the
-/// UUID's own hyphenated lowercase text, and nothing after it.
+/// exactly. The identifier is then spelled as the NGSI-LD URN prefix, the
+/// namespace-specific prefix and the UUID's own hyphenated lowercase text, with
+/// nothing after it.
 fn generated_uuid_of(identifier: &Identifier) -> Option<Uuid> {
     let urn = identifier.as_urn()?;
     if urn.nid() != NGSI_LD_URN_NID {
@@ -130,9 +132,7 @@ fn generated_uuid_of(identifier: &Identifier) -> Option<Uuid> {
     let canonical: &str = uuid.hyphenated().encode_lower(&mut buffer);
     let spelled = identifier
         .as_str()
-        .strip_prefix("urn:")
-        .and_then(|rest| rest.strip_prefix(NGSI_LD_URN_NID))
-        .and_then(|rest| rest.strip_prefix(':'))
+        .strip_prefix(NGSI_LD_URN_PREFIX)
         .and_then(|rest| rest.strip_prefix(GENERATED_NSS_PREFIX));
     (spelled == Some(canonical)).then_some(uuid)
 }
