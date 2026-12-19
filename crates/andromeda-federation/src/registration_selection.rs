@@ -155,7 +155,7 @@ impl FederationService {
                 entities: &expanded.specifications(),
                 geo: selection.geo,
             };
-            self.csr_repo.find_matching(&preselect).await?
+            self.routing.find_matching(&preselect).await?
         };
         // A forwarded operation matches by clause 5.12, which has no temporal
         // axis.
@@ -193,7 +193,7 @@ impl FederationService {
     async fn registrations_of_map(&self, map: &EntityMap) -> Result<Vec<ContextSourceRegistration>, FederationError> {
         let mut registrations = Vec::new();
         for registration_id in map.registrations() {
-            if let Some(registration) = self.csr_repo.get(registration_id).await?
+            if let Some(registration) = self.directory.get(registration_id).await?
                 && registration.lifecycle.in_force_at(Utc::now())
             {
                 registrations.push(registration);

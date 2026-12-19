@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::{entity::GetEntityParams, query::entity::parameters::EntityQueryParameters};
-use andromeda_registration::registration_census::RegistrationCensus;
+use andromeda_registration::{registration_census::RegistrationCensus, store::registration_directory::RegistrationDirectory};
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
@@ -106,6 +106,7 @@ impl Tenant {
         let shared_store: Arc<FixedRegistrationStore> = Arc::clone(&store);
         let shared_types: Arc<CountedLocalTypes> = Arc::clone(&local_types);
         let service = FederationService::new(
+            Arc::clone(&shared_store) as Arc<dyn RegistrationDirectory>,
             shared_store,
             census,
             shared_types,

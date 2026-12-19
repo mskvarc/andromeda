@@ -11,7 +11,7 @@
 use crate::error::NotificationError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use andromeda_registration::store::RegistrationStore;
+use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_subscription::{compiled::CompiledCsrSubscription, csource_matching::csource_subscription_selects_registration};
 
 /// How many registrations one page of the sweep reads.
@@ -33,13 +33,13 @@ const MATCH_SET_PAGE_SIZE: u32 = 500;
 /// Returns [`NotificationError::Registration`] when the registration store
 /// cannot be listed.
 pub(crate) async fn matching_registrations(
-    csr_repo: &dyn RegistrationStore,
+    directory: &dyn RegistrationDirectory,
     subscription: &CompiledCsrSubscription,
 ) -> Result<Vec<ContextSourceRegistration>, NotificationError> {
     let mut matching = Vec::new();
     let mut after: Option<Identifier> = None;
     loop {
-        let page = csr_repo.find_all_active(after.as_ref(), MATCH_SET_PAGE_SIZE).await?;
+        let page = directory.find_all_active(after.as_ref(), MATCH_SET_PAGE_SIZE).await?;
         let full = page.len() >= usize::try_from(MATCH_SET_PAGE_SIZE).unwrap_or(usize::MAX);
         after = page.last().map(|registration| registration.id.clone()); // clone: the page is moved into the filter that follows, so the cursor keeps its own copy of the last identifier
         matching.extend(

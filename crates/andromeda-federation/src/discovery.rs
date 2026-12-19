@@ -61,7 +61,7 @@ impl FederationService {
         let mut csrs = Vec::new();
         let mut cursor: Option<Identifier> = None;
         loop {
-            let page = match self.csr_repo.find_all_active(cursor.as_ref(), ACTIVE_REGISTRATION_PAGE).await {
+            let page = match self.directory.find_all_active(cursor.as_ref(), ACTIVE_REGISTRATION_PAGE).await {
                 Ok(page) => page,
                 Err(e) => {
                     warn!("Failed to load active CSRs for discovery forwarding: {}", e);

@@ -11,6 +11,7 @@ use andromeda_entity::query::EntityQueryService;
 use andromeda_federation::FederationService;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
     lifecycle::SubscriptionService,
@@ -43,6 +44,9 @@ pub struct SubscriptionForwardingService {
     pub(crate) redirects: Arc<dyn RedirectLedger>,
     /// The platform-wide route from minted identifiers to tenants.
     pub(crate) router: Arc<dyn ForwardedSubscriptionRouter>,
+    /// The registrations copies are placed at: one read back by identifier,
+    /// or every active one a companion selects.
+    pub(crate) directory: Arc<dyn RegistrationDirectory>,
     /// Forwarding to context sources.
     pub(crate) federation: Arc<FederationService>,
     /// Local entity reads for re-assembly.

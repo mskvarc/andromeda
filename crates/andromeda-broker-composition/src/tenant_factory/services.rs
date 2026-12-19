@@ -38,7 +38,11 @@ use andromeda_linked_retrieval::admission::TemporalJoin;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::filter::compilation::FilterAdmission;
 use andromeda_posted_query::{retention::PostedQueryRetention, service::PostedQueryService};
-use andromeda_registration::{RegistrationService, removal_hook::RegistrationRemovalHook, store::RegistrationStore};
+use andromeda_registration::{
+    RegistrationService,
+    removal_hook::RegistrationRemovalHook,
+    store::{registration_directory::RegistrationDirectory, registration_records::RegistrationRecords, registration_routing::RegistrationRouting},
+};
 use andromeda_retry::tokio_retry_delay::TokioRetryDelay;
 use andromeda_snapshot::{
     executor::{SnapshotPreparation, capture_sources::SnapshotCaptureSources},
@@ -113,7 +117,8 @@ pub(super) fn construct_services(
     // Linked Entity this broker does not hold through the same registrations.
     let forwarding = Arc::new(
         FederationService::new(
-            Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationStore>,
+            Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationDirectory>,
+            Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationRouting>,
             storage.registration_census.clone(),
             Arc::new(EntityStoreTypeResolver::new(Arc::clone(&storage.serving.entity_ports.entity_types))),
             storage.serving.engine.clone(),
@@ -322,7 +327,8 @@ fn compose_registration_service(
     filter_admission: FilterAdmission,
 ) -> Arc<RegistrationService> {
     let service = RegistrationService::new(
-        Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationStore>,
+        Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationRecords>,
+        Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationDirectory>,
         storage.registration_census.clone(),
         registration_admission(storage.serving.engine.clone(), &config.request_limits),
         Some(Arc::new(signals.registration.clone())),

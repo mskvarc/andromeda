@@ -54,6 +54,7 @@ use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
 };
+use andromeda_registration::store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting};
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
     deleted_members::DeletedMembers,
@@ -162,6 +163,24 @@ pub(crate) fn companion_subscription() -> Identifier {
     identifier("urn:ngsi-ld:Subscription:companion")
 }
 
+/// A forwarding service choosing among the registrations `store` holds, with
+/// no Entity held locally and only embedded contexts resolved.
+fn federation_over(store: &Arc<ScriptedRegistrations>) -> FederationService {
+    FederationService::new(
+        Arc::clone(store) as Arc<dyn RegistrationDirectory>,
+        Arc::clone(store) as Arc<dyn RegistrationRouting>,
+        store.census(),
+        Arc::new(NoLocalTypes),
+        offline_engine(),
+        LocalSource::new(
+            ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
+            TenantRef::UnnamedDefault,
+        ),
+        &FederationConfig::default(),
+    )
+    .expect("the federation service builds")
+}
+
 impl ReassemblyScene {
     /// The scene `spec` describes.
     pub(crate) async fn start(spec: SceneSpec) -> ReassemblyScene {
@@ -210,20 +229,8 @@ impl ReassemblyScene {
             None,
         );
         let held = Arc::new(HeldEntities::new(held));
-        let store = ScriptedRegistrations::new(registrations, sender_of(&sender_information), registration_failures);
-        let census = store.census();
-        let federation = FederationService::new(
-            Arc::new(store),
-            census,
-            Arc::new(NoLocalTypes),
-            offline_engine(),
-            LocalSource::new(
-                ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
-                TenantRef::UnnamedDefault,
-            ),
-            &FederationConfig::default(),
-        )
-        .expect("the federation service builds");
+        let store = Arc::new(ScriptedRegistrations::new(registrations, sender_of(&sender_information), registration_failures));
+        let federation = federation_over(&store);
         let entity_query = EntityQueryService::builder()
             .reader(held.clone())
             .query_store(held)
@@ -248,6 +255,7 @@ impl ReassemblyScene {
             .mappings(maps.clone())
             .redirects(maps.clone())
             .router(router.clone())
+            .directory(store)
             .federation(Arc::new(federation))
             .entity_query(Arc::new(entity_query))
             .transport(Arc::new(transport))

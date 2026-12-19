@@ -144,7 +144,7 @@ impl FederationService {
     /// 5.2.34) before the response is handed back, so a client reading the
     /// registration right after the forwarded call observes the attempt.
     async fn record_health(&self, registration: &Identifier, outcome: ForwardingOutcome) {
-        if let Err(error) = self.csr_repo.record_forwarding_outcome(registration, outcome, Utc::now()).await {
+        if let Err(error) = self.routing.record_forwarding_outcome(registration, outcome, Utc::now()).await {
             warn!(%registration, %error, "failed to record the forwarding outcome on the registration");
         }
     }

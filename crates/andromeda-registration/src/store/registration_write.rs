@@ -4,12 +4,12 @@
 //! The conflict check of a proxied registration reads the local Entities and
 //! the claims of the other proxied registrations inside the write, so what it
 //! reads is what the write commits against: once the write makes its claim,
-//! in [`RegistrationStore::begin_write`] or [`RegistrationWrite::claim`], every
+//! in [`RegistrationRecords::begin_write`] or [`RegistrationWrite::claim`], every
 //! other write that may claim, and the local part of every distributed Entity
 //! write, waits until this one ends, and the check reads every claim and every
 //! Entity committed before it.
 //!
-//! [`RegistrationStore::begin_write`]: crate::store::RegistrationStore::begin_write
+//! [`RegistrationRecords::begin_write`]: crate::store::registration_records::RegistrationRecords::begin_write
 
 use crate::{
     error::RegistrationError,
@@ -34,13 +34,13 @@ use futures::future::BoxFuture;
 /// that may claim begin.
 pub trait RegistrationWrite: Send {
     /// Make `claim` from now until the write ends, as a write
-    /// [`RegistrationStore::begin_write`] began to make it would: a
+    /// [`RegistrationRecords::begin_write`] began to make it would: a
     /// [`RegistrationClaim::Proxied`] claim waits here until the claiming
     /// write before it and every local part of a distributed Entity write
     /// committing have ended. A claim the write already makes, and a
     /// [`RegistrationClaim::Additive`] one, wait on nothing.
     ///
-    /// [`RegistrationStore::begin_write`]: crate::store::RegistrationStore::begin_write
+    /// [`RegistrationRecords::begin_write`]: crate::store::registration_records::RegistrationRecords::begin_write
     fn claim<'life0, 'async_trait>(&'life0 mut self, claim: RegistrationClaim) -> BoxFuture<'async_trait, Result<(), RegistrationError>>
     where
         'life0: 'async_trait,
@@ -67,13 +67,13 @@ pub trait RegistrationWrite: Send {
     /// no attribute at all (clauses 4.3.6.3, 5.9.2.4, 5.9.3.4), as the write
     /// reads them.
     ///
-    /// Like [`RegistrationStore::find_matching`] this is a preselect over the
+    /// Like [`RegistrationRouting::find_matching`] this is a preselect over the
     /// stored `information` and returns a superset: the typed overlap
     /// evaluation in registration policy decides whether a returned
     /// registration actually collides. A `None` identifier places no entity
     /// constraint.
     ///
-    /// [`RegistrationStore::find_matching`]: crate::store::RegistrationStore::find_matching
+    /// [`RegistrationRouting::find_matching`]: crate::store::registration_routing::RegistrationRouting::find_matching
     fn find_overlapping<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 mut self,
         entity_id: Option<&'life1 Identifier>,

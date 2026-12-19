@@ -78,12 +78,8 @@ pub(crate) fn decide(trigger: CsrTriggerReason, mode: ForwardingMode, existing: 
 
 impl SubscriptionForwardingService {
     /// Look a registration up by identifier.
-    pub(crate) async fn federation_registration(&self, registration: &Identifier) -> Result<Option<ContextSourceRegistration>, SubscriptionForwardingError> {
-        self.federation
-            .registration_store()
-            .get(registration)
-            .await
-            .map_err(SubscriptionForwardingError::from)
+    pub(crate) async fn stored_registration(&self, registration: &Identifier) -> Result<Option<ContextSourceRegistration>, SubscriptionForwardingError> {
+        self.directory.get(registration).await.map_err(SubscriptionForwardingError::from)
     }
 
     /// How every copy of `subscription` is written.
@@ -200,7 +196,7 @@ impl SubscriptionForwardingService {
                     continue;
                 }
             };
-            let Some(registration) = self.federation_registration(&notified.id).await? else {
+            let Some(registration) = self.stored_registration(&notified.id).await? else {
                 debug!(subscription = %local, registration = %notified.id, "companion notification names a registration that no longer exists");
                 continue;
             };

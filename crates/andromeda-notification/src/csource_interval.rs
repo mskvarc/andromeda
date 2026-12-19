@@ -20,7 +20,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_delivery::dispatch::TransportDispatcher;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_model::{notification::CsrTriggerReason, registration::ContextSourceRegistration};
-use andromeda_registration::store::RegistrationStore;
+use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_subscription::{
     compilation::compile_csource_subscription,
     store::{interval_schedule::IntervalSchedule, notification_accounting::NotificationAccounting},
@@ -42,20 +42,20 @@ pub struct CsourceIntervalNotificationOperation {
     /// The store the due subscriptions are read from.
     schedule: Arc<dyn IntervalSchedule>,
     /// The store the matching registrations are read from.
-    csr_repo: Arc<dyn RegistrationStore>,
+    directory: Arc<dyn RegistrationDirectory>,
     /// The delivery half every context source notification goes through.
     delivery: CsourceNotificationDelivery,
 }
 
 impl CsourceIntervalNotificationOperation {
     /// Construct interval evaluation reading the due subscriptions from
-    /// `schedule`, the registrations they match from `csr_repo`, and claiming
+    /// `schedule`, the registrations they match from `directory`, and claiming
     /// and recording each notification on `accounting`.
     pub fn new(
         target: ContextTarget,
         schedule: Arc<dyn IntervalSchedule>,
         accounting: Arc<dyn NotificationAccounting>,
-        csr_repo: Arc<dyn RegistrationStore>,
+        directory: Arc<dyn RegistrationDirectory>,
         engine: JsonLdEngine,
         transport: Arc<TransportDispatcher>,
         tenant: TenantRef,
@@ -63,7 +63,7 @@ impl CsourceIntervalNotificationOperation {
         CsourceIntervalNotificationOperation {
             target: target.clone(),
             schedule,
-            csr_repo,
+            directory,
             delivery: CsourceNotificationDelivery::new(target, accounting, engine, transport, tenant),
         }
     }
@@ -94,7 +94,7 @@ impl CsourceIntervalNotificationOperation {
     /// failures are logged, and touch no other subscription.
     pub async fn prepare(&self, stored: StoredSubscription) -> Option<PreparedNotification> {
         let compiled = compile_csource_subscription(&stored.subscription);
-        let matching = match matching_registrations(self.csr_repo.as_ref(), &compiled).await {
+        let matching = match matching_registrations(self.directory.as_ref(), &compiled).await {
             Ok(matching) => matching,
             Err(error) => {
                 error!("Failed to fetch CSRs for interval subscription {}: {}", compiled.id, error);

@@ -285,7 +285,7 @@ impl SubscriptionForwardingService {
             debug!(subscription = %local, "notification for a forwarded copy whose local subscription no longer exists");
             return Ok(());
         };
-        let Some(registration) = self.federation_registration(&sender).await? else {
+        let Some(registration) = self.stored_registration(&sender).await? else {
             debug!(subscription = %local, sender = %sender, "notification for a forwarded copy whose registration no longer exists");
             return Ok(());
         };

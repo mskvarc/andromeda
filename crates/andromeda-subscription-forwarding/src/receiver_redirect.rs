@@ -98,7 +98,7 @@ impl SubscriptionForwardingService {
     /// Update `copy` of `subscription` at its source to notify the current
     /// receiver.
     async fn redirect_copy(&self, subscription: &Subscription, copy: &ForwardedCopy) -> Result<(), SubscriptionForwardingError> {
-        let Some(registration) = self.federation_registration(&copy.registration).await? else {
+        let Some(registration) = self.stored_registration(&copy.registration).await? else {
             debug!(subscription = %subscription.id, registration = %copy.registration, "a redirect names a registration that no longer exists");
             return Ok(());
         };

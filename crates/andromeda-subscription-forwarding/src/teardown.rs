@@ -64,7 +64,7 @@ impl SubscriptionForwardingService {
     /// Delete the copy of `local` at `copy.registration`'s source, forget its
     /// mapping unless the deletion of `local` already did, and drop its route.
     async fn tear_down_forwarded_copy(&self, local: &Identifier, copy: &ForwardedCopy, mappings: CopyMappings) {
-        match self.federation_registration(&copy.registration).await {
+        match self.stored_registration(&copy.registration).await {
             Ok(Some(registration)) => {
                 let forwarded = self
                     .federation

@@ -3,9 +3,10 @@
 use crate::{
     RegistrationChangeSink,
     RegistrationService,
+    fixed_store::FixedStore,
     registration_admission::RegistrationAdmission,
     registration_census::RegistrationCensus,
-    store::RegistrationStore,
+    store::registration_records::RegistrationRecords,
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_geometry::geometry_census::{GeometryCensusLimits, GeometryPositionLimit};
@@ -50,18 +51,19 @@ pub(crate) fn geometry_limits() -> GeometryCensusLimits {
 /// default `q` limits (1000 comparisons, 16 levels) and the specification's
 /// target languages, with geometry limits no
 /// fixture reaches, counting none of the store's registrations.
-pub(crate) fn service_over(store: Arc<dyn RegistrationStore>, engine: JsonLdEngine, sink: Option<Arc<dyn RegistrationChangeSink>>) -> RegistrationService {
+pub(crate) fn service_over(store: Arc<FixedStore>, engine: JsonLdEngine, sink: Option<Arc<dyn RegistrationChangeSink>>) -> RegistrationService {
     service_counting(store, RegistrationCensus::new(0), engine, sink)
 }
 
 /// A service like [`service_over`] that counts its registrations in `census`.
 pub(crate) fn service_counting(
-    store: Arc<dyn RegistrationStore>,
+    store: Arc<FixedStore>,
     census: RegistrationCensus,
     engine: JsonLdEngine,
     sink: Option<Arc<dyn RegistrationChangeSink>>,
 ) -> RegistrationService {
     RegistrationService::new(
+        Arc::clone(&store) as Arc<dyn RegistrationRecords>,
         store,
         census,
         RegistrationAdmission::new(engine, geometry_limits()),

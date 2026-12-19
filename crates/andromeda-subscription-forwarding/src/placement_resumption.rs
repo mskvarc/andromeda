@@ -63,7 +63,7 @@ impl SubscriptionForwardingService {
             debug!(subscription = %claim.local, "an abandoned copy claim names a subscription out of distributed operations");
             return Ok(());
         }
-        let Some(registration) = self.federation_registration(&claim.registration).await? else {
+        let Some(registration) = self.stored_registration(&claim.registration).await? else {
             debug!(subscription = %claim.local, registration = %claim.registration, "an abandoned copy claim names a registration that no longer exists");
             return Ok(());
         };

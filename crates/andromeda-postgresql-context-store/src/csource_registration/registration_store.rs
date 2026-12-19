@@ -1,4 +1,4 @@
-//! PostgreSQL implementation of the registration persistence port, with the error and outcome translation its reads and writes share.
+//! PostgreSQL implementation of the registration persistence ports, with the error and outcome translation its reads and writes share.
 
 use crate::{
     csource_registration::{
@@ -17,14 +17,17 @@ use andromeda_postgresql_pool::{pool_share::PoolShare, sql_state::violates_uniqu
 use andromeda_registration::{
     error::RegistrationError,
     store::{
-        RegistrationStore,
         expired_deletion::ExpiredDeletion,
+        expired_registrations::ExpiredRegistrations,
         forwarding_outcome::ForwardingOutcome,
         held_registration::HeldRegistration,
         mutation::RegistrationMutation,
         page::RegistrationPage,
         preselect::RegistrationPreselect,
         registration_claim::RegistrationClaim,
+        registration_directory::RegistrationDirectory,
+        registration_records::RegistrationRecords,
+        registration_routing::RegistrationRouting,
         registration_write::RegistrationWrite,
         removed_registration::DeletedRegistration,
     },
@@ -117,11 +120,7 @@ pub(super) fn registration_count(total: i64) -> Result<u64, RegistrationError> {
 }
 
 #[async_trait]
-impl RegistrationStore for PostgresRegistrationStore {
-    async fn delete_expired(&self, cutoff: DateTime<Utc>) -> Result<Option<ExpiredDeletion>, RegistrationError> {
-        registration_deletion::delete_expired(self, cutoff).await
-    }
-
+impl RegistrationRecords for PostgresRegistrationStore {
     async fn exists(&self, id: &Identifier) -> Result<bool, RegistrationError> {
         registration_read::exists(self, id).await
     }
@@ -134,32 +133,45 @@ impl RegistrationStore for PostgresRegistrationStore {
         PostgresRegistrationWrite::begin_update(self, id).await
     }
 
-    async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {
-        registration_read::committed_revision(self).await
-    }
-
-    async fn get(&self, id: &Identifier) -> Result<Option<ContextSourceRegistration>, RegistrationError> {
-        registration_read::get(self, id).await
-    }
-
     async fn query_compiled(&self, compiled: &CompiledCsrQuery, window: &PageWindow) -> Result<RegistrationPage, RegistrationError> {
         registration_read::query_compiled(self, compiled, window).await
     }
 
-    async fn find_matching(&self, preselect: &RegistrationPreselect<'_>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
-        registration_read::find_matching(self, preselect).await
+    async fn delete(&self, id: &Identifier) -> Result<RegistrationMutation<DeletedRegistration>, RegistrationError> {
+        registration_deletion::delete(self, id).await
+    }
+}
+
+#[async_trait]
+impl RegistrationDirectory for PostgresRegistrationStore {
+    async fn get(&self, id: &Identifier) -> Result<Option<ContextSourceRegistration>, RegistrationError> {
+        registration_read::get(self, id).await
     }
 
     async fn find_all_active(&self, after: Option<&Identifier>, limit: u32) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
         registration_read::find_all_active(self, after, limit).await
     }
+}
+
+#[async_trait]
+impl RegistrationRouting for PostgresRegistrationStore {
+    async fn find_matching(&self, preselect: &RegistrationPreselect<'_>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+        registration_read::find_matching(self, preselect).await
+    }
+
+    async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {
+        registration_read::committed_revision(self).await
+    }
 
     async fn record_forwarding_outcome(&self, id: &Identifier, outcome: ForwardingOutcome, at: DateTime<Utc>) -> Result<(), RegistrationError> {
         registration_write::record_forwarding_outcome(self, id, outcome, at).await
     }
+}
 
-    async fn delete(&self, id: &Identifier) -> Result<RegistrationMutation<DeletedRegistration>, RegistrationError> {
-        registration_deletion::delete(self, id).await
+#[async_trait]
+impl ExpiredRegistrations for PostgresRegistrationStore {
+    async fn delete_expired(&self, cutoff: DateTime<Utc>) -> Result<Option<ExpiredDeletion>, RegistrationError> {
+        registration_deletion::delete_expired(self, cutoff).await
     }
 }
 

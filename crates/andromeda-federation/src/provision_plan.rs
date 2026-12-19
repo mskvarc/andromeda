@@ -158,7 +158,7 @@ impl FederationService {
         if self.census.holds_none() {
             return Ok(RegistrationFence::NoneHeld);
         }
-        Ok(RegistrationFence::AtRevision(self.csr_repo.committed_revision().await?))
+        Ok(RegistrationFence::AtRevision(self.routing.committed_revision().await?))
     }
 
     /// The registrations `request` matches.
@@ -214,7 +214,7 @@ impl FederationService {
             .map_err(|error| FederationError::from(FederationInvariant::ForwardedName(error)))?;
 
         let csrs = self
-            .csr_repo
+            .routing
             .find_matching(&RegistrationPreselect {
                 entities: &[ExpandedEntitySpecification {
                     entity_type: coarse_type.as_ref(),

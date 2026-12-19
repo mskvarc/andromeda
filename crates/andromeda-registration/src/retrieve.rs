@@ -17,7 +17,7 @@ impl RegistrationService {
     /// the response cannot be compacted under it, and
     /// [`RegistrationError::Persistence`] when the store rejects the read.
     pub async fn get(&self, id: &Identifier, context: &ContextSpec) -> Result<ContextSourceRegistration, RegistrationError> {
-        let registration = self.repo.get(id).await?.ok_or_else(|| RegistrationError::not_found(id))?;
+        let registration = self.directory.get(id).await?.ok_or_else(|| RegistrationError::not_found(id))?;
         let names = NameCompaction::new(self.engine().compactor(context).processed_context().await?);
         Ok(compacted_registration(&names, registration))
     }

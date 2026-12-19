@@ -1,4 +1,4 @@
-//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationStore::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, a read by identifier answers the fixed registration of that identifier as stored, expired or not, and the committed change revision is the first one; every other read answers nothing, a write cannot begin, as an unavailable store refuses it, and a deletion finds no registration.
+//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationRouting::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, a read by identifier answers the fixed registration of that identifier as stored, expired or not, the committed change revision is the first one, and a listing of the active registrations answers nothing.
 
 use crate::{FederationService, local_entity_type::LocalEntityTypeResolver, local_source::LocalSource};
 use andromeda_configuration::schema::federation::FederationConfig;
@@ -8,25 +8,15 @@ use andromeda_ngsi_ld_geometry::geometry_census::{GeometryCensusLimits, Geometry
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
-use andromeda_ngsi_ld_query::{
-    csr::compiled::CompiledCsrQuery,
-    geo::{admission::GeoQueryAdmission, compiled_geo_query::CompiledGeoQuery, near_distance_band::NearDistanceBand},
-    page_window::PageWindow,
-};
+use andromeda_ngsi_ld_query::geo::{admission::GeoQueryAdmission, compiled_geo_query::CompiledGeoQuery, near_distance_band::NearDistanceBand};
 use andromeda_registration::{
     error::RegistrationError,
     registration_census::RegistrationCensus,
     store::{
-        RegistrationStore,
-        expired_deletion::ExpiredDeletion,
         forwarding_outcome::ForwardingOutcome,
-        held_registration::HeldRegistration,
-        mutation::RegistrationMutation,
-        page::RegistrationPage,
         preselect::RegistrationPreselect,
-        registration_claim::RegistrationClaim,
-        registration_write::RegistrationWrite,
-        removed_registration::DeletedRegistration,
+        registration_directory::RegistrationDirectory,
+        registration_routing::RegistrationRouting,
     },
 };
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
@@ -53,6 +43,7 @@ pub(crate) fn offline_service(registrations: Vec<ContextSourceRegistration>) -> 
 pub(crate) fn offline_service_over(store: Arc<FixedRegistrationStore>) -> FederationService {
     let census = store.census();
     FederationService::new(
+        Arc::clone(&store) as Arc<dyn RegistrationDirectory>,
         store,
         census,
         Arc::new(NoLocalEntities),
@@ -73,6 +64,7 @@ pub(crate) fn service_holding_entity_of(registrations: Vec<ContextSourceRegistra
     let store = Arc::new(FixedRegistrationStore::new(registrations));
     let census = store.census();
     FederationService::new(
+        Arc::clone(&store) as Arc<dyn RegistrationDirectory>,
         store,
         census,
         Arc::new(LocalEntityOf(local_types)),
@@ -145,50 +137,7 @@ impl FixedRegistrationStore {
     }
 }
 
-impl RegistrationStore for FixedRegistrationStore {
-    fn delete_expired<'life0, 'async_trait>(&'life0 self, _cutoff: DateTime<Utc>) -> BoxFuture<'async_trait, Result<Option<ExpiredDeletion>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-    {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn exists<'life0, 'life1, 'async_trait>(&'life0 self, _id: &'life1 Identifier) -> BoxFuture<'async_trait, Result<bool, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-    {
-        Box::pin(async { Ok(false) })
-    }
-
-    fn begin_write<'life0, 'async_trait>(
-        &'life0 self,
-        _claim: RegistrationClaim,
-    ) -> BoxFuture<'async_trait, Result<Box<dyn RegistrationWrite + 'life0>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-    {
-        Box::pin(async { Err(RegistrationError::StoreUnavailable) })
-    }
-
-    fn begin_update<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        _id: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<Option<HeldRegistration<'life0>>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-    {
-        Box::pin(async { Err(RegistrationError::StoreUnavailable) })
-    }
-
-    fn committed_revision<'life0, 'async_trait>(&'life0 self) -> BoxFuture<'async_trait, Result<CsourceChangeRevision, RegistrationError>>
-    where
-        'life0: 'async_trait,
-    {
-        Box::pin(async { Ok(CsourceChangeRevision::from(1)) })
-    }
-
+impl RegistrationDirectory for FixedRegistrationStore {
     fn get<'life0, 'life1, 'async_trait>(
         &'life0 self,
         id: &'life1 Identifier,
@@ -201,24 +150,20 @@ impl RegistrationStore for FixedRegistrationStore {
         Box::pin(async { Ok(registration) })
     }
 
-    fn query_compiled<'life0, 'life1, 'life2, 'async_trait>(
+    fn find_all_active<'life0, 'life1, 'async_trait>(
         &'life0 self,
-        _compiled: &'life1 CompiledCsrQuery,
-        _window: &'life2 PageWindow,
-    ) -> BoxFuture<'async_trait, Result<RegistrationPage, RegistrationError>>
+        _after: Option<&'life1 Identifier>,
+        _limit: u32,
+    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
-        'life2: 'async_trait,
     {
-        Box::pin(async {
-            Ok(RegistrationPage {
-                registrations: Vec::new(),
-                total: 0,
-            })
-        })
+        Box::pin(async { Ok(Vec::new()) })
     }
+}
 
+impl RegistrationRouting for FixedRegistrationStore {
     fn find_matching<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         preselect: &'life1 RegistrationPreselect<'life2>,
@@ -237,27 +182,11 @@ impl RegistrationStore for FixedRegistrationStore {
         Box::pin(async { Ok(registrations) })
     }
 
-    fn find_all_active<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        _after: Option<&'life1 Identifier>,
-        _limit: u32,
-    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
+    fn committed_revision<'life0, 'async_trait>(&'life0 self) -> BoxFuture<'async_trait, Result<CsourceChangeRevision, RegistrationError>>
     where
         'life0: 'async_trait,
-        'life1: 'async_trait,
     {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn delete<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        _id: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<RegistrationMutation<DeletedRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-    {
-        Box::pin(async { Ok(RegistrationMutation::Missing) })
+        Box::pin(async { Ok(CsourceChangeRevision::from(1)) })
     }
 
     fn record_forwarding_outcome<'life0, 'life1, 'async_trait>(

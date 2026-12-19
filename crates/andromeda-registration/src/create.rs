@@ -28,14 +28,14 @@ impl RegistrationService {
         let AdmittedRegistration { id, params } = admitted;
         let id = match id {
             Some(id) => {
-                if self.repo.exists(&id).await? {
+                if self.records.exists(&id).await? {
                     return Err(RegistrationError::already_exists(&id));
                 }
                 id
             }
             None => generate_registration_id()?,
         };
-        let write = begin_conflict_free_write(self.repo.as_ref(), self.engine(), params.mode, &params.information).await?;
+        let write = begin_conflict_free_write(self.records.as_ref(), self.engine(), params.mode, &params.information).await?;
         // Counted before the write is sent, so a registration is never held
         // uncounted. A duplicate is refused before anything is written, so its
         // count is given back; any other failure may have committed.
@@ -66,7 +66,6 @@ mod tests {
         registration_body::RegistrationBody,
         registration_census::RegistrationCensus,
         service_fixture::{offline_engine, service_counting},
-        store::RegistrationStore,
     };
     use andromeda_jsonld::{
         context_spec::ContextSpec,
@@ -82,7 +81,7 @@ mod tests {
     /// its registrations in `census`.
     fn service(creation: CreationAnswer, census: &RegistrationCensus) -> RegistrationService {
         let store = FixedStore::new(Vec::new()).answering_creations(creation);
-        service_counting(Arc::new(store) as Arc<dyn RegistrationStore>, census.clone(), offline_engine(), None)
+        service_counting(Arc::new(store), census.clone(), offline_engine(), None)
     }
 
     /// Create a registration of Vehicles through `service`.

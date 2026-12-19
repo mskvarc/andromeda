@@ -1,4 +1,4 @@
-//! A fixed in-memory [`RegistrationStore`] for policy unit tests.
+//! A fixed in-memory registration store for policy unit tests.
 
 /// The write the store begins.
 mod fixed_write;
@@ -7,15 +7,13 @@ use crate::{
     error::RegistrationError,
     fixed_store::fixed_write::FixedWrite,
     store::{
-        RegistrationStore,
         entity_presence::EntityPresence,
-        expired_deletion::ExpiredDeletion,
-        forwarding_outcome::ForwardingOutcome,
         held_registration::HeldRegistration,
         mutation::RegistrationMutation,
         page::RegistrationPage,
-        preselect::RegistrationPreselect,
         registration_claim::RegistrationClaim,
+        registration_directory::RegistrationDirectory,
+        registration_records::RegistrationRecords,
         registration_write::RegistrationWrite,
         removed_registration::{DeletedRegistration, ForwardedSubscriptionCopy, RemovedRegistration},
     },
@@ -26,7 +24,6 @@ use andromeda_ngsi_ld_model::{
     registration::{ContextSourceRegistration, info::RegistrationInfo},
 };
 use andromeda_ngsi_ld_query::{csr::compiled::CompiledCsrQuery, page_window::PageWindow};
-use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use sonic_rs::json;
 use std::sync::Mutex;
@@ -37,7 +34,8 @@ use std::sync::Mutex;
 /// `query_compiled` answers the page a window cuts from every registration in
 /// identifier order, as a superset preselect is allowed to, leaving the
 /// clause 5.10.2.5 trim to the policy layer;
-/// `get` answers the registration carrying the requested identifier;
+/// `get` answers the registration carrying the requested identifier, and
+/// `find_all_active` answers nothing;
 /// `begin_write` records the claim the write makes, `begin_update` that it
 /// holds the registration, answering the one it holds, and the write either
 /// begins records each claim it makes later, each question it asks of the
@@ -51,8 +49,7 @@ use std::sync::Mutex;
 /// `delete` records
 /// the identifier it was asked to remove, so a test can tell what happened
 /// before the row went from what happened after, and answers the registration
-/// as an update holds it with the copies the store was given; `delete_expired`
-/// answers the registrations the store was given as expired, with no copy.
+/// as an update holds it with the copies the store was given.
 pub(crate) struct FixedStore {
     /// The registrations the store holds.
     registrations: Vec<ContextSourceRegistration>,
@@ -63,8 +60,6 @@ pub(crate) struct FixedStore {
     creation: CreationAnswer,
     /// How a write answers every question it asks of the local Entities.
     presence: EntityPresence,
-    /// The registrations the expiry sweep deletes.
-    expired: Vec<ContextSourceRegistration>,
     /// The copies a deletion removes with its registration.
     forwarded: Vec<ForwardedSubscriptionCopy>,
     /// The `information` of every update applied, in order.
@@ -109,7 +104,6 @@ impl FixedStore {
             current: None,
             creation: CreationAnswer::Written,
             presence: EntityPresence::Absent,
-            expired: Vec::new(),
             forwarded: Vec::new(),
             updated_information: Mutex::new(Vec::new()),
             deleted: Mutex::new(Vec::new()),
@@ -135,12 +129,6 @@ impl FixedStore {
     /// committed since that read.
     pub(crate) fn changed_meanwhile(mut self, current: Vec<ContextSourceRegistration>) -> FixedStore {
         self.current = Some(current);
-        self
-    }
-
-    /// The same store, its expiry sweep deleting `expired`.
-    pub(crate) fn expiring(mut self, expired: Vec<ContextSourceRegistration>) -> FixedStore {
-        self.expired = expired;
         self
     }
 
@@ -180,25 +168,7 @@ impl FixedStore {
     }
 }
 
-impl RegistrationStore for FixedStore {
-    fn delete_expired<'life0, 'async_trait>(&'life0 self, _cutoff: DateTime<Utc>) -> BoxFuture<'async_trait, Result<Option<ExpiredDeletion>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-    {
-        let deletion = (!self.expired.is_empty()).then(|| ExpiredDeletion {
-            revision: CsourceChangeRevision::from(1),
-            registrations: self
-                .expired
-                .iter()
-                .map(|registration| RemovedRegistration {
-                    registration: registration.clone(),
-                    forwarded: Vec::new(),
-                })
-                .collect(),
-        });
-        Box::pin(async { Ok(deletion) })
-    }
-
+impl RegistrationRecords for FixedStore {
     fn exists<'life0, 'life1, 'async_trait>(&'life0 self, _id: &'life1 Identifier) -> BoxFuture<'async_trait, Result<bool, RegistrationError>>
     where
         'life0: 'async_trait,
@@ -235,25 +205,6 @@ impl RegistrationStore for FixedStore {
         Box::pin(async move { Ok(held) })
     }
 
-    fn committed_revision<'life0, 'async_trait>(&'life0 self) -> BoxFuture<'async_trait, Result<CsourceChangeRevision, RegistrationError>>
-    where
-        'life0: 'async_trait,
-    {
-        Box::pin(async { Ok(CsourceChangeRevision::from(1)) })
-    }
-
-    fn get<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        id: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<Option<ContextSourceRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-    {
-        let found = self.registrations.iter().find(|registration| registration.id == *id).cloned();
-        Box::pin(async { Ok(found) })
-    }
-
     fn query_compiled<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         _compiled: &'life1 CompiledCsrQuery,
@@ -269,30 +220,6 @@ impl RegistrationStore for FixedStore {
         let total = u64::try_from(sorted.len()).unwrap_or(u64::MAX);
         let registrations = window.cut(sorted, |registration| registration.id.as_str());
         Box::pin(async move { Ok(RegistrationPage { registrations, total }) })
-    }
-
-    fn find_matching<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        _preselect: &'life1 RegistrationPreselect<'life2>,
-    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-    {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn find_all_active<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        _after: Option<&'life1 Identifier>,
-        _limit: u32,
-    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-    {
-        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn delete<'life0, 'life1, 'async_trait>(
@@ -318,18 +245,31 @@ impl RegistrationStore for FixedStore {
         };
         Box::pin(async move { Ok(mutation) })
     }
+}
 
-    fn record_forwarding_outcome<'life0, 'life1, 'async_trait>(
+impl RegistrationDirectory for FixedStore {
+    fn get<'life0, 'life1, 'async_trait>(
         &'life0 self,
-        _id: &'life1 Identifier,
-        _outcome: ForwardingOutcome,
-        _at: DateTime<Utc>,
-    ) -> BoxFuture<'async_trait, Result<(), RegistrationError>>
+        id: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Option<ContextSourceRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
     {
-        Box::pin(async { Ok(()) })
+        let found = self.registrations.iter().find(|registration| registration.id == *id).cloned();
+        Box::pin(async { Ok(found) })
+    }
+
+    fn find_all_active<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _after: Option<&'life1 Identifier>,
+        _limit: u32,
+    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

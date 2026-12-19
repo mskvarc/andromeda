@@ -21,6 +21,7 @@ use andromeda_ngsi_ld_lexicon::context_source_alias::ContextSourceAlias;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_query::{filter::Filter, geo::geo_constraint::GeoConstraint, name_stage::Written};
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
+use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::sync::Arc;
@@ -77,6 +78,7 @@ async fn registered(id: &'static str, extra: &Value) -> (Source, ContextSourceRe
 fn service(store: Arc<FixedRegistrationStore>) -> FederationService {
     let census = store.census();
     FederationService::new(
+        Arc::clone(&store) as Arc<dyn RegistrationDirectory>,
         store,
         census,
         Arc::new(NoLocalEntities),

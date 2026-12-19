@@ -19,7 +19,7 @@ use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::{batch_contexts::BatchContext, context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_lexicon::context_source_alias::ContextSourceAlias;
-use andromeda_registration::registration_census::RegistrationCensus;
+use andromeda_registration::{registration_census::RegistrationCensus, store::registration_directory::RegistrationDirectory};
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use pretty_assertions::assert_eq;
 use std::sync::Arc;
@@ -45,6 +45,7 @@ fn store() -> Arc<FixedRegistrationStore> {
 fn service(store: &Arc<FixedRegistrationStore>, census: RegistrationCensus) -> FederationService {
     let shared: Arc<FixedRegistrationStore> = Arc::clone(store);
     FederationService::new(
+        Arc::clone(&shared) as Arc<dyn RegistrationDirectory>,
         shared,
         census,
         Arc::new(NoLocalEntities),

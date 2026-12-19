@@ -241,7 +241,10 @@ use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::positive_milliseconds::PositiveMilliseconds;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_outbound_http::endpoint_guard::PrivateIpGuard;
-use andromeda_registration::{registration_census::RegistrationCensus, store::RegistrationStore};
+use andromeda_registration::{
+    registration_census::RegistrationCensus,
+    store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting},
+};
 use std::{
     num::{NonZeroU32, NonZeroUsize},
     sync::Arc,
@@ -256,8 +259,12 @@ pub struct FederationService {
     /// Refuses a Context Source endpoint resolving into address space the
     /// broker will not reach on a client's behalf.
     guard: PrivateIpGuard,
-    /// The registrations forwarded operations are matched against.
-    csr_repo: Arc<dyn RegistrationStore>,
+    /// Reads a registration back by identifier, and every active one for
+    /// discovery.
+    directory: Arc<dyn RegistrationDirectory>,
+    /// The registrations forwarded operations are matched against, fenced by
+    /// and accounted on.
+    routing: Arc<dyn RegistrationRouting>,
     /// How many registrations the tenant holds; an operation in a tenant
     /// holding none reads no registration.
     census: RegistrationCensus,
@@ -296,7 +303,9 @@ pub struct FederationService {
 }
 
 impl FederationService {
-    /// Create a forwarding service with its validated `Via` identity.
+    /// Create a forwarding service reading registrations through `directory`
+    /// and routing operations through `routing`, with its validated `Via`
+    /// identity.
     ///
     /// # Errors
     ///
@@ -305,7 +314,8 @@ impl FederationService {
     /// forwarded `Via` header carries cannot be constructed, or when the
     /// cooldown policy of `config` does not validate.
     pub fn new(
-        csr_repo: Arc<dyn RegistrationStore>,
+        directory: Arc<dyn RegistrationDirectory>,
+        routing: Arc<dyn RegistrationRouting>,
         census: RegistrationCensus,
         local_entity_types: Arc<dyn LocalEntityTypeResolver>,
         engine: JsonLdEngine,
@@ -317,7 +327,8 @@ impl FederationService {
         Ok(FederationService {
             http_client,
             guard,
-            csr_repo,
+            directory,
+            routing,
             census,
             local_entity_types,
             engine,
@@ -383,12 +394,6 @@ impl FederationService {
     #[must_use]
     pub const fn engine(&self) -> &JsonLdEngine {
         &self.engine
-    }
-
-    /// The registration store forwarding selects context sources from.
-    #[must_use]
-    pub fn registration_store(&self) -> &dyn RegistrationStore {
-        self.csr_repo.as_ref()
     }
 
     /// Check whether forwarding would create a Via loop.

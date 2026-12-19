@@ -42,7 +42,6 @@ mod tests {
         fixed_store::{FixedStore, registration},
         registration_body::RegistrationBody,
         service_fixture::{offline_engine, service_over},
-        store::RegistrationStore,
     };
     use andromeda_jsonld::{
         context_spec::ContextSpec,
@@ -107,7 +106,7 @@ mod tests {
     }
 
     fn service(store: &Arc<FixedStore>, engine: JsonLdEngine) -> RegistrationService {
-        service_over(Arc::clone(store) as Arc<dyn RegistrationStore>, engine, None)
+        service_over(Arc::clone(store), engine, None)
     }
 
     async fn core_context(service: &RegistrationService) -> AdmittedContext {

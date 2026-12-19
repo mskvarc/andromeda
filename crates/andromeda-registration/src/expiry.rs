@@ -5,7 +5,7 @@ use crate::{
     error::RegistrationError,
     registration_census::RegistrationCensus,
     removal_hook::RegistrationRemovalHook,
-    store::{RegistrationStore, expired_deletion::ExpiredDeletion},
+    store::{expired_deletion::ExpiredDeletion, expired_registrations::ExpiredRegistrations},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::notification::{CsrChange, CsrChangeEvent};
@@ -27,8 +27,8 @@ pub struct RegistrationExpiryOutcome {
 /// past its `expiresAt`, so the sweep is what frees the row and announces the
 /// deletion, not what makes it invisible.
 pub struct RegistrationExpiry {
-    /// The registration store the sweep deletes from.
-    store: Arc<dyn RegistrationStore>,
+    /// The registrations past their `expiresAt` the sweep deletes.
+    expired: Arc<dyn ExpiredRegistrations>,
     /// How many registrations the tenant holds, which the sweep's deletions
     /// lower.
     census: RegistrationCensus,
@@ -39,16 +39,16 @@ pub struct RegistrationExpiry {
 }
 
 impl RegistrationExpiry {
-    /// Construct expiry over registration-owned persistence, the census of
-    /// what it holds, and the change and removal ports.
+    /// Construct expiry deleting through `expired`, with the census of what
+    /// the tenant holds, and the change and removal ports.
     pub const fn new(
-        store: Arc<dyn RegistrationStore>,
+        expired: Arc<dyn ExpiredRegistrations>,
         census: RegistrationCensus,
         change_sink: Option<Arc<dyn RegistrationChangeSink>>,
         removal_hook: Option<Arc<dyn RegistrationRemovalHook>>,
     ) -> RegistrationExpiry {
         RegistrationExpiry {
-            store,
+            expired,
             census,
             change_sink,
             removal_hook,
@@ -70,7 +70,7 @@ impl RegistrationExpiry {
         if self.census.holds_none() {
             return Ok(RegistrationExpiryOutcome { expired: Vec::new() });
         }
-        let Some(ExpiredDeletion { revision, registrations }) = self.store.delete_expired(cutoff).await? else {
+        let Some(ExpiredDeletion { revision, registrations }) = self.expired.delete_expired(cutoff).await? else {
             return Ok(RegistrationExpiryOutcome { expired: Vec::new() });
         };
         self.census.release(registrations.len());
@@ -101,24 +101,53 @@ impl RegistrationExpiry {
 #[cfg(test)]
 mod tests {
     use crate::{
+        error::RegistrationError,
         expiry::RegistrationExpiry,
-        fixed_store::{FixedStore, registration},
+        fixed_store::registration,
         registration_census::RegistrationCensus,
-        store::RegistrationStore,
+        store::{expired_deletion::ExpiredDeletion, expired_registrations::ExpiredRegistrations, removed_registration::RemovedRegistration},
     };
+    use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
     use chrono::{DateTime, Utc};
+    use futures::future::BoxFuture;
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
     use std::sync::Arc;
 
-    /// A sweep over a store whose expiry deletes `count` registrations.
+    /// Registrations past their `expiresAt`, which every sweep deletes in one
+    /// revision, each with no copy held at its context source.
+    struct DueRegistrations(Vec<ContextSourceRegistration>);
+
+    impl ExpiredRegistrations for DueRegistrations {
+        fn delete_expired<'life0, 'async_trait>(
+            &'life0 self,
+            _cutoff: DateTime<Utc>,
+        ) -> BoxFuture<'async_trait, Result<Option<ExpiredDeletion>, RegistrationError>>
+        where
+            'life0: 'async_trait,
+        {
+            let deletion = (!self.0.is_empty()).then(|| ExpiredDeletion {
+                revision: CsourceChangeRevision::from(1),
+                registrations: self
+                    .0
+                    .iter()
+                    .map(|registration| RemovedRegistration {
+                        registration: registration.clone(),
+                        forwarded: Vec::new(),
+                    })
+                    .collect(),
+            });
+            Box::pin(async { Ok(deletion) })
+        }
+    }
+
+    /// A sweep whose expiry deletes `count` registrations.
     fn sweep_deleting(count: usize, census: &RegistrationCensus) -> RegistrationExpiry {
         let information = json!([{"entities": [{"type": "https://example.org/Vehicle"}]}]);
-        let expired = (0..count)
+        let due = (0..count)
             .map(|index| registration(&format!("urn:ngsi-ld:ContextSourceRegistration:expired-{index}"), "inclusive", &information))
             .collect();
-        let store = FixedStore::new(Vec::new()).expiring(expired);
-        RegistrationExpiry::new(Arc::new(store) as Arc<dyn RegistrationStore>, census.clone(), None, None)
+        RegistrationExpiry::new(Arc::new(DueRegistrations(due)), census.clone(), None, None)
     }
 
     fn cutoff() -> DateTime<Utc> {

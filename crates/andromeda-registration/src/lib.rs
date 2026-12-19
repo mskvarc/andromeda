@@ -4,7 +4,7 @@ use crate::{
     registration_admission::RegistrationAdmission,
     registration_census::RegistrationCensus,
     removal_hook::RegistrationRemovalHook,
-    store::RegistrationStore,
+    store::{registration_directory::RegistrationDirectory, registration_records::RegistrationRecords},
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_model::notification::CsrChangeEvent;
@@ -53,7 +53,6 @@ pub mod resolved_update;
 mod retrieve;
 #[cfg(test)]
 mod service_fixture;
-/// The registration store port, and the parameter shapes it takes.
 pub mod store;
 mod update;
 mod validation;
@@ -61,8 +60,11 @@ mod value_object_watch;
 
 /// Service for managing NGSI-LD context source registrations.
 pub struct RegistrationService {
-    /// Persists and reads the registrations.
-    repo: Arc<dyn RegistrationStore>,
+    /// Creates, queries, updates and deletes the registrations.
+    records: Arc<dyn RegistrationRecords>,
+    /// Reads a registration back for retrieval and for the existence check an
+    /// update without changes answers.
+    directory: Arc<dyn RegistrationDirectory>,
     /// How many registrations the tenant holds, counted as they are created
     /// and deleted.
     census: RegistrationCensus,
@@ -94,13 +96,15 @@ pub trait RegistrationChangeSink: Send + Sync + 'static {
 }
 
 impl RegistrationService {
-    /// Create a context-source registration service backed by the supplied
-    /// store and the census of what it holds, and the store-free validation
-    /// `admission`, whose JSON-LD processor every operation uses, a discovery
-    /// query admitted under `geo_admission` and `filter_admission`.
+    /// Create a context-source registration service writing registrations
+    /// through `records`, reading them back through `directory`, with the
+    /// census of what it holds, and the store-free validation `admission`,
+    /// whose JSON-LD processor every operation uses, a discovery query
+    /// admitted under `geo_admission` and `filter_admission`.
     #[must_use]
     pub fn new(
-        repo: Arc<dyn RegistrationStore>,
+        records: Arc<dyn RegistrationRecords>,
+        directory: Arc<dyn RegistrationDirectory>,
         census: RegistrationCensus,
         admission: RegistrationAdmission,
         change_sink: Option<Arc<dyn RegistrationChangeSink>>,
@@ -108,7 +112,8 @@ impl RegistrationService {
         filter_admission: FilterAdmission,
     ) -> RegistrationService {
         RegistrationService {
-            repo,
+            records,
+            directory,
             census,
             admission,
             change_sink,
