@@ -18,7 +18,7 @@
 //! entities across the reads that make up one response (the entities read
 //! locally and the ones rendered over merged instances).
 
-use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, aggregated_entity::AggregatedTemporalEntity};
+use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow};
 use chrono::{DateTime, Utc};
 
 /// The start and end every whole-range period of one response reports.
@@ -78,7 +78,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
     use andromeda_ngsi_ld_model::{
         entity_type::EntityTypeValue,
-        temporal::{StreamExtent, TemporalAggregationRow, aggregated_entity::AggregatedTemporalEntity},
+        temporal::{StreamExtent, aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow},
     };
     use chrono::{DateTime, Utc};
 

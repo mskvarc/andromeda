@@ -19,7 +19,10 @@
 //! holds it, such as `S::Attribute`, or through `Self`, names no type of its
 //! own.
 
-use crate::source_scan::{is_broker_production, is_test_only, item_is_test_only, workspace_sources};
+use crate::{
+    source_scan::{is_broker_production, workspace_sources},
+    test_only::{is_test_only, item_is_test_only},
+};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
     path::Path,

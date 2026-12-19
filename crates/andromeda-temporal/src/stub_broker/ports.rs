@@ -45,7 +45,7 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_model::{
     notification::SysAttrsSnapshot,
-    temporal::{TemporalAggregationRow, TemporalHistoryRow},
+    temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow},
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,

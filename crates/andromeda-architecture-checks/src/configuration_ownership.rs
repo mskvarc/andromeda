@@ -10,7 +10,10 @@
 //!   composition and the binary names the root `BrokerConfig`, so a domain
 //!   crate receives the one section it reads and never the whole configuration.
 
-use crate::source_scan::{is_build_script, is_test_only, workspace_sources};
+use crate::{
+    source_scan::{is_build_script, workspace_sources},
+    test_only::is_test_only,
+};
 use std::{collections::BTreeSet, path::Path};
 use syn::{
     Attribute,

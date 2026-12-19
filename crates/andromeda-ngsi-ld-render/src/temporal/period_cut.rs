@@ -19,7 +19,7 @@
 
 use crate::temporal::{history_row::TimeRange, page_cut::PageCut};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalAggregationRow};
+use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow};
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, period_grid::lays_the_grid};
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
@@ -139,7 +139,10 @@ pub fn period_time_range<'a>(rows: impl IntoIterator<Item = &'a TemporalAggregat
 mod tests {
     use crate::temporal::{page_cut::PageCut, period_cut::period_time_range};
     use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
-    use andromeda_ngsi_ld_model::temporal::{GroupKeyValue, StreamExtent, TemporalAggregationRow};
+    use andromeda_ngsi_ld_model::temporal::{
+        StreamExtent,
+        aggregation_row::{GroupKeyValue, TemporalAggregationRow},
+    };
     use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
     use chrono::{DateTime, Duration, TimeZone, Utc};
     use std::num::NonZeroU32;

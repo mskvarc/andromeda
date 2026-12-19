@@ -18,7 +18,10 @@
 //! are tolerated, a new violation anywhere fails immediately, and a baseline
 //! entry that no longer violates fails too, so the list can only shrink.
 
-use crate::source_scan::{is_build_script, item_is_test_only, workspace_sources};
+use crate::{
+    source_scan::{is_build_script, workspace_sources},
+    test_only::item_is_test_only,
+};
 use andromeda_ngsi_ld_vocabulary::COMPACT_TO_EXPANDED;
 use std::{collections::BTreeSet, path::Path};
 use syn::{

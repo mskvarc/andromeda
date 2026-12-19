@@ -17,7 +17,11 @@ mod row_triples;
 
 use crate::{
     entity_type::EntityTypeValue,
-    temporal::{GroupKeyValue, TemporalAggregationRow, aggregated_entity::row_triples::nested, temporal_document::MergeMode},
+    temporal::{
+        aggregated_entity::row_triples::nested,
+        aggregation_row::{GroupKeyValue, TemporalAggregationRow},
+        temporal_document::MergeMode,
+    },
 };
 use andromeda_ngsi_ld_lexicon::{
     aggr_method::AggrMethod,

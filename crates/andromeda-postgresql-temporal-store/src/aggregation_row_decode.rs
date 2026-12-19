@@ -20,7 +20,7 @@ use crate::{
     stored_history_error::{StoredHistoryError, UnitCodeColumn},
 };
 use andromeda_ngsi_ld_lexicon::time::time_of_day::NgsiLdTime;
-use andromeda_ngsi_ld_model::temporal::{AggregationAverage, AggregationMinMax, TemporalAggregationRow};
+use andromeda_ngsi_ld_model::temporal::aggregation_row::{AggregationAverage, AggregationMinMax, TemporalAggregationRow};
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_postgresql_attribute_instance::stored_number::StoredNumber;
 use andromeda_postgresql_stored_values::{
@@ -297,7 +297,7 @@ mod tests {
         aggregation_row_decode::{ExtremumColumn, boolean_extremum, exact_aggregate, extremum_column},
         stored_aggregation_error::{AggregationColumn, StoredAggregationError},
     };
-    use andromeda_ngsi_ld_model::temporal::AggregationMinMax;
+    use andromeda_ngsi_ld_model::temporal::aggregation_row::AggregationMinMax;
     use andromeda_ngsi_ld_number::{JsonNumber, JsonNumberError, declared_number::NonFinite};
     use andromeda_postgresql_attribute_instance::stored_number::StoredNumber;
     use andromeda_postgresql_stored_values::recorded_shape::RecordedShape;

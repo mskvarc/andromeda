@@ -10,7 +10,7 @@
 //! segment of another path).
 
 use crate::{
-    source_scan::{impl_item_is_test_only, item_is_test_only},
+    test_only::{impl_item_is_test_only, item_is_test_only},
     untyped_json::forbidden_name::{UntypedTree, names_the_json_macro, untyped_tree_of},
 };
 use proc_macro2::{Spacing, TokenStream, TokenTree};

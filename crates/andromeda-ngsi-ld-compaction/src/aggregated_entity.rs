@@ -12,7 +12,7 @@ use crate::name_compaction::NameCompaction;
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
     entity_type::EntityTypeValue,
-    temporal::{TemporalAggregationRow, aggregated_entity::AggregatedTemporalEntity},
+    temporal::{aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow},
 };
 use std::str::FromStr;
 
@@ -54,7 +54,7 @@ mod tests {
     use crate::{aggregated_entity::aggregated_entity, name_compaction::NameCompaction};
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
-    use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalAggregationRow};
+    use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow};
 
     /// A row of one attribute, every aggregate absent.
     fn row(attribute: &str) -> TemporalAggregationRow {

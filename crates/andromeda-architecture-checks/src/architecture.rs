@@ -1,6 +1,6 @@
 //! Permanent source guards for broker-wide structural invariants.
 
-use crate::source_scan::{item_is_test_only, workspace_sources};
+use crate::{source_scan::workspace_sources, test_only::item_is_test_only};
 use quote::ToTokens;
 use std::{collections::BTreeSet, path::Path};
 use syn::{

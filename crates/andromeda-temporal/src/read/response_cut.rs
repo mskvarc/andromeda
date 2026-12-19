@@ -90,7 +90,13 @@ mod tests {
         response_cut::ResponseCut,
     };
     use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, instance_identity::InstanceIdentity, time_prop::TimeProp};
-    use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalAggregationRow, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
+    use andromeda_ngsi_ld_model::temporal::{
+        StreamExtent,
+        TemporalHistoryRow,
+        TemporalValue,
+        aggregation_row::TemporalAggregationRow,
+        evolution_instance::EvolutionInstance,
+    };
     use andromeda_ngsi_ld_number::JsonNumber;
     use andromeda_ngsi_ld_query::temporal::{continuation::TemporalContinuation, instance_page::PageDirection, window::TimeInterval};
     use andromeda_ngsi_ld_render::temporal::page_cut::PageCut;

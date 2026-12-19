@@ -68,7 +68,7 @@ When two places need the same functionality, it moves into the module that owns 
 
 ## What the gates catch
 
-The gates below run over the whole workspace. Most of them check production code only, not tests, build scripts or test-only items. `time_handling` reads test code too, because a test that parses a time some other way asserts behaviour the broker doesn't have, and so do `module_naming`, `super_import` and the part of `raw_sql` that looks for statement text handed to the driver. Some gates have a baseline, which tolerates only the entries listed on it and can only shrink. One baseline has an entry today. `type_erased_error` lists the DNS resolver in `andromeda-outbound-http`, because `reqwest`'s `Resolve` trait hands errors back boxed. Every other gate fails on the first violation.
+The gates below run over the whole workspace. Most of them check production code only, not tests, build scripts or test-only code. Test-only code is what only a test build compiles: code under a `cfg` that no build without `test` satisfies, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`. Code behind `#[cfg(any(test, feature = "test-support"))]` or a `test-support` feature is production code, and the gates check it. `time_handling` reads test code too, because a test that parses a time some other way asserts behaviour the broker doesn't have, and so do `module_naming`, `super_import` and the part of `raw_sql` that looks for statement text handed to the driver. Some gates have a baseline, which tolerates only the entries listed on it and can only shrink. One baseline has an entry today. `type_erased_error` lists the DNS resolver in `andromeda-outbound-http`, because `reqwest`'s `Resolve` trait hands errors back boxed. Every other gate fails on the first violation.
 
 | Gate | Fails on | Why |
 |---|---|---|
@@ -115,7 +115,7 @@ The same tests also refuse `pub use` re-exports, the identifiers and paths of re
 
 A module file holds one cohesive concept, which is one type and its impls or a family of closely related small types. When a file starts to host a second concern, that concern moves to its own file straight away.
 
-Not counting `#[cfg(test)]` code, no production file passes 400 lines (gate `god_file`). The gate leaves out integration tests, `*tests.rs` files and package build scripts, which are files named exactly `build.rs` at the root of a package.
+Not counting test-only code, no production file passes 400 lines (gate `god_file`). Test-only code is left out wherever it sits in the file, whether it is the test module at the bottom, a test module declared near the top, or a test-only member, field, variant, match arm, statement or expression, each from its first line to its last, its doc comments and attributes included. The gate also leaves out integration tests, `*tests.rs` files, modules declared test-only and package build scripts, which are files named exactly `build.rs` at the root of a package.
 
 A module's name says what it owns. These names describe nothing and are not allowed (gate `module_naming`).
 

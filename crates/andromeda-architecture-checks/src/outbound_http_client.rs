@@ -10,7 +10,8 @@
 
 use crate::{
     source_imports::{Imports, TestCode},
-    source_scan::{collect_use_paths, is_broker_production, item_is_test_only, workspace_sources},
+    source_scan::{collect_use_paths, is_broker_production, workspace_sources},
+    test_only::item_is_test_only,
 };
 use std::path::Path;
 use syn::{

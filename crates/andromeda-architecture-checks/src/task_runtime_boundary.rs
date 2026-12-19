@@ -10,7 +10,8 @@
 
 use crate::{
     dependencies::{declarations, workspace_manifest_paths},
-    source_scan::{PACKAGE_DIRECTORIES, item_is_test_only, workspace_sources},
+    source_scan::{PACKAGE_DIRECTORIES, workspace_sources},
+    test_only::item_is_test_only,
     workspace_file::read_workspace_file,
 };
 use std::path::Path;

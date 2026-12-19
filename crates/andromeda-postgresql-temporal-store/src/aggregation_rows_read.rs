@@ -8,7 +8,7 @@ use crate::{
     stored_aggregation_error::AggregationColumn,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::temporal::TemporalAggregationRow;
+use andromeda_ngsi_ld_model::temporal::aggregation_row::TemporalAggregationRow;
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_temporal_query::{
     aggregation_group::{PromotedGroupFacets, ensure_uniform_aggregation_groups},

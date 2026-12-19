@@ -26,7 +26,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, name_compaction::NameCompaction};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::temporal::{aggregation_row::TemporalAggregationRow, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, period_grid::PeriodGrid};
 use andromeda_ngsi_ld_render::temporal::{page_cut::PageCut, period_cut::period_time_range, whole_range::WholeRange};
 use chrono::{DateTime, Utc};
@@ -297,7 +297,7 @@ mod tests {
         result_bound::ResultBound,
     };
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_type::AttributeType, temporal_format::TemporalFormat, time_prop::TimeProp};
-    use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalAggregationRow};
+    use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow};
     use andromeda_ngsi_ld_query::{
         entity_selection::EntitySelection,
         temporal::{

@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_lexicon::{
     temporal_format::TemporalFormat,
     time_rel::TimeRel,
 };
-use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, TemporalHistoryRow};
+use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow};
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     filter::language_targeting::LanguageTargeting,

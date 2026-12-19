@@ -5,6 +5,7 @@ use crate::compaction_error::CompactionError;
 use andromeda_ngsi_ld_model::node_refusal::{NodeRefusal, RefusedNode};
 use andromeda_ngsi_ld_number::json_value::json_pointer::JsonPointer;
 use serde::ser::Error as _;
+use thiserror::Error;
 
 /// The compact model refusing a stored entity at its top, where a node that is
 /// no JSON object stands.
@@ -20,5 +21,10 @@ pub const fn refused_stored_entity() -> CompactionError {
 /// processor, the failure its serialisation reports.
 #[must_use]
 pub fn unencodable_stored_entity() -> CompactionError {
-    CompactionError::Encode(sonic_rs::Error::custom("the stored entity could not be serialised"))
+    CompactionError::Encode(sonic_rs::Error::custom(UnserialisableStoredEntity))
 }
+
+/// The serialisation failure [`unencodable_stored_entity`] reports.
+#[derive(Debug, Error)]
+#[error("the stored entity could not be serialised")]
+struct UnserialisableStoredEntity;

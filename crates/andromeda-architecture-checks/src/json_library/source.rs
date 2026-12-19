@@ -13,7 +13,8 @@ use crate::{
         names_the_raw_number,
     },
     source_imports::{Imports, TestCode},
-    source_scan::{collect_use_paths, is_production_path, is_test_only, item_is_test_only},
+    source_scan::{collect_use_paths, is_production_path},
+    test_only::{is_test_only, item_is_test_only},
 };
 use syn::{
     File,

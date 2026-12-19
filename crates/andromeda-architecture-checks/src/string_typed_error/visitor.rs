@@ -1,7 +1,6 @@
 //! The syntax-tree walk that finds string-typed error sites in one source.
 
 use crate::{
-    source_scan::{is_test_only, item_is_test_only},
     string_typed_error::{
         StringTypedErrorKind,
         StringTypedErrorSite,
@@ -9,6 +8,7 @@ use crate::{
         string_shape::{is_string_conversion_path, is_string_expression, type_mentions_string},
         workspace_index::{TEXT_MEMBER_NAMES, WorkspaceIndex},
     },
+    test_only::{is_test_only, item_is_test_only},
 };
 use quote::ToTokens;
 use std::{collections::BTreeSet, mem};
