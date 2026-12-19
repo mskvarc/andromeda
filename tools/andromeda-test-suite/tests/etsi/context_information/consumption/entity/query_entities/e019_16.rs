@@ -26,7 +26,6 @@ use ngsi_ld::{
     query::Join,
 };
 use sonic_rs::json;
-use std::num::NonZeroU32;
 
 /// The terms of the `@context` the cases register.
 const TERMS: [&str; 4] = ["Building", "locatedAt", "City", "Country"];
@@ -90,7 +89,7 @@ async fn e019_16_01_query_inline_normalized() -> Result<()> {
         .query()
         .entity_type("Building")
         .join(Join::Inline)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -161,7 +160,7 @@ async fn e019_16_02_query_flat_normalized() -> Result<()> {
         .query()
         .entity_type("Building")
         .join(Join::Flat)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -232,7 +231,7 @@ async fn e019_16_03_query_inline_simplified() -> Result<()> {
         .entity_type("Building")
         .spelling(RepresentationSpelling::default().in_options().key_values())
         .join(Join::Inline)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -283,7 +282,7 @@ async fn e019_16_04_query_flat_simplified() -> Result<()> {
         .entity_type("Building")
         .spelling(RepresentationSpelling::default().in_options().key_values())
         .join(Join::Flat)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

@@ -13,6 +13,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{UncheckedDocument, headers::Accept, operation::UpdateEntityMap},
     model::{DateTime, Entity, NgsiLdMediaType, RawJson},
+    registration::EntityMapFragment,
 };
 
 /// Pins: Update `EntityMap` as application/ld+json under a body @context defining `exp` for `expiresAt` with an `@set`
@@ -46,10 +47,8 @@ async fn n_map_upd_9500_an_expiry_under_a_term_redefining_expires_at_is_read_as_
         .expecting(StatusCode::CREATED)?;
     let map_id = &created.body().id;
     let expiry = "2099-01-01T00:00:00Z".parse::<DateTime>()?;
-    let update = UpdateEntityMap {
-        id: map_id,
-        expires_at: &expiry,
-    };
+    let moved = EntityMapFragment::new(expiry);
+    let update = UpdateEntityMap::builder().id(map_id).fragment(&moved).build();
     let set_term = under_inline_context(&broker, r#"{"exp": {"@id": "https://uri.etsi.org/ngsi-ld/expiresAt", "@container": "@set"}}"#)?;
     // The update model writes `expiresAt` under its core term only, so the member under the term is written as text.
     let expiries: RawJson = r#"["2099-01-01T00:00:00Z"]"#.parse()?;

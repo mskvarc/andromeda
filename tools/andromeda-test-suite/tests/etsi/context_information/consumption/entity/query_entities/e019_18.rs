@@ -86,7 +86,7 @@ async fn e019_18_02_retrieve_with_pick_and_attrs() -> Result<()> {
         .entities()
         .query_projected()
         .entity_type("Building,Vehicle".parse::<SelectorType>()?)
-        .attrs(vec!["category".parse()?])
+        .attrs(vec!["category"])
         .pick(projection::attributes(["name"]).build()?)
         .send()
         .await;
@@ -111,7 +111,7 @@ async fn e019_18_03_retrieve_with_omit_and_attrs() -> Result<()> {
         .entities()
         .query()
         .entity_type("Building,Vehicle".parse::<SelectorType>()?)
-        .attrs(vec!["category".parse()?])
+        .attrs(vec!["category"])
         .omit(projection::attributes(["name"]).build()?)
         .send()
         .await;

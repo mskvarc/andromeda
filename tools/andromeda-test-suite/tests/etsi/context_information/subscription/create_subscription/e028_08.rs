@@ -24,7 +24,9 @@ async fn refused_notification(namespace: &Namespace, members: &str) -> Result<()
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("notification", &notification);
     let client = broker.with_context(vocabulary.context())?;
     let _subscription = Cleanup::of(&client).subscription_of(&subscription);
-    let request = client.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = client
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     refused(&client, request, ErrorType::BadRequestData).await
 }
 

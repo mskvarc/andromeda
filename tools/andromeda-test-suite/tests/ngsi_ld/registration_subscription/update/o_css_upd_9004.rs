@@ -38,10 +38,7 @@ async fn o_css_upd_9004_an_update_leaving_no_entities_or_watched_attributes_is_b
     let entities: RawJson = r#""urn:ngsi-ld:null""#.parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("entities", &entities);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

@@ -61,7 +61,7 @@ async fn n_fed_ret_7602_attrs_is_expanded_with_the_request_context_before_the_re
         .with_accept(Accept::any())
         .entities()
         .retrieve(&vehicle_id)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     let entity = retrieved.body();
@@ -71,7 +71,7 @@ async fn n_fed_ret_7602_attrs_is_expanded_with_the_request_context_before_the_re
         .with_accept(Accept::any())
         .entities()
         .retrieve(&vehicle_id)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));

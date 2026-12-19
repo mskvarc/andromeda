@@ -65,7 +65,7 @@ async fn o_fed_dsc_6600_a_type_listing_answered_in_a_configured_context_is_read_
     source
         .answer_when(
             SourceRequest::new(Method::GET, "/ngsi-ld/v1/types").priority(5),
-            source_discovery::entity_type_list(&EntityTypeList::new(list_id.clone(), Vec::new())),
+            source_discovery::entity_type_list(&EntityTypeList::builder().id(list_id.clone()).build()),
         )
         .await?;
     source
@@ -73,7 +73,7 @@ async fn o_fed_dsc_6600_a_type_listing_answered_in_a_configured_context_is_read_
             SourceRequest::new(Method::GET, "/ngsi-ld/v1/types")
                 .header(HeaderCondition::Contains(HeaderName::from_static("link"), configured.to_string()))
                 .priority(1),
-            source_discovery::entity_type_list(&EntityTypeList::new(list_id, vec![car_type.clone()])),
+            source_discovery::entity_type_list(&EntityTypeList::builder().id(list_id).type_list([car_type.clone()]).build()),
         )
         .await?;
     let registration = CSourceRegistration::builder(source.root_endpoint()?)

@@ -88,7 +88,7 @@ async fn a_lim_dep_9001_every_shape_at_the_limit_is_recorded_and_reads_back() ->
             .with_accept(Accept::new(NgsiLdMediaType::Json))
             .temporal()
             .retrieve(entity_id)
-            .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+            .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
             .send()
             .await?;
         expect_that!(retrieved.body(), has_evolution("p", nth(0, matcher.clone())));

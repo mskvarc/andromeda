@@ -1,12 +1,11 @@
 //! A snapshot lifetime of any length past the configured maximum is given the maximum.
 
-use andromeda_test_suite::{broker, namespace::Namespace, problem::answered};
+use andromeda_test_suite::{broker, namespace::Namespace};
 use chrono::{TimeDelta, Utc};
 use googletest::prelude::*;
-use http::StatusCode;
 use ngsi_ld::{
-    http::{UncheckedDocument, headers::Accept, operation::CreateSnapshot},
-    model::{NgsiLdMediaType, RawJson},
+    http::headers::Accept,
+    model::{Duration, NgsiLdMediaType},
     snapshot::{QueryDocument, Snapshot, SnapshotId},
 };
 
@@ -30,13 +29,10 @@ async fn n_snp_cre_9501_a_snapshot_lifetime_of_any_length_past_the_maximum_is_gi
         let snapshot = Snapshot::builder()
             .id(snapshot_id.clone())
             .query(QueryDocument::builder().entities([vehicle_type.as_str()]).build()?)
+            .lifetime(lifetime.parse::<Duration>()?)
             .build()?;
-        // The model holds no duration of 300000 years, so `snapshotLifetime` is written as text.
-        let requested: RawJson = format!("\"{lifetime}\"").parse()?;
-        let document = UncheckedDocument::try_from(snapshot.render())?.set_member("snapshotLifetime", &requested);
-        let request = broker.unchecked(&CreateSnapshot { snapshot: &snapshot })?.document(&document);
         let sent = Utc::now();
-        expect_that!(&broker.send_unchecked(request).await, answered(StatusCode::CREATED), "{lifetime}");
+        broker.snapshots().create(&snapshot).send().await?;
         let replied = Utc::now();
         let retrieved = broker
             .with_accept(Accept::new(NgsiLdMediaType::Json))

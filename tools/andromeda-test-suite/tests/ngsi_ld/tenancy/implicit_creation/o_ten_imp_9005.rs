@@ -36,7 +36,7 @@ async fn o_ten_imp_9005_a_refused_subscription_create_creates_no_tenant() -> Res
     let q: RawJson = r#""(invalidQuery""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("q", &q);
     let request = refused_tenant
-        .unchecked(&CreateSubscription { subscription: &subscription })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
         .document(&document);
     let answer = refused_tenant.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

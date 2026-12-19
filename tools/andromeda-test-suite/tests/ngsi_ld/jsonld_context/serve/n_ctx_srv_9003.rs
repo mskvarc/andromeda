@@ -34,7 +34,7 @@ async fn n_ctx_srv_9003_an_identifier_naming_no_entry_is_resource_not_found() ->
         expect_that!(&plain, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound).with_title());
         let details = wire::send_to(
             &broker,
-            &ServeContextDetails { id: &placeholder },
+            &ServeContextDetails::builder().id(&placeholder).build(),
             &format!("jsonldContexts/{segment}?details=true"),
         )
         .await;

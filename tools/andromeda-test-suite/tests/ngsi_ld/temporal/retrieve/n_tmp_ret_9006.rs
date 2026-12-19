@@ -44,7 +44,7 @@ async fn n_tmp_ret_9006_a_temporal_evolution_keeps_relationship_objects() -> Res
     let retrieved = client
         .temporal()
         .retrieve(&building_object_list_temporal_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(

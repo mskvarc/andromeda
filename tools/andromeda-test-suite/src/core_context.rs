@@ -5,8 +5,8 @@ use crate::{broker::BrokerClient, config::SuiteConfig, config_error::ConfigError
 use iri_rs::{IriBuf, IriRefBuf};
 use ngsi_ld::{
     http::{
+        ApiEndpointError,
         ContextDelivery,
-        EndpointError,
         headers::{Link, LinkBuildError},
     },
     model::{Context, ContextEntry, InlineContext, InlineContextError},
@@ -72,7 +72,7 @@ pub enum InlineContextClientError {
     Core(#[from] CoreContextError),
     /// The client refused the `@context`.
     #[error("the client refused the @context")]
-    Endpoint(#[from] EndpointError),
+    Endpoint(#[from] ApiEndpointError),
 }
 
 /// `broker` writing every body as `application/ld+json` under the inline `@context` `definition` followed by the core

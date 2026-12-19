@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: max over the numbers 100, 200 and 300 answers 300
@@ -38,7 +39,7 @@ async fn n_tmp_agg_0009_max_of_numbers() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("max".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Max]))
         .send()
         .await?;
     let aggregated = retrieved.body();

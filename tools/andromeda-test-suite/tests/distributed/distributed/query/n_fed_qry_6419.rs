@@ -53,7 +53,9 @@ async fn n_fed_qry_6419_each_tenant_forwards_in_the_tenant_its_own_registration_
     // The model refuses it (a registration tenant), so `tenant` is written as text.
     let tenant_2: RawJson = format!(r#""remote{namespace}""#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("tenant", &tenant_2);
-    let request = tenant.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = tenant
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = tenant.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let _registration_cleanup = Cleanup::of(&tenant).registration(&registration_id);

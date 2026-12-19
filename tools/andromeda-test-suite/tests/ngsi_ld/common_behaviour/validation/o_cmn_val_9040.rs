@@ -42,7 +42,9 @@ async fn o_cmn_val_9040_a_body_member_written_with_a_token_it_does_not_take_is_n
     // The model refuses it (unknown notification trigger), so `notificationTrigger` is written as text.
     let triggers: RawJson = r#"["bogus"]"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("notificationTrigger", &triggers);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(
         &answer,
@@ -65,7 +67,9 @@ async fn o_cmn_val_9040_a_body_member_written_with_a_token_it_does_not_take_is_n
         .build()?;
     // The model refuses it (unknown mode), so `mode` is written as text.
     let document = UncheckedDocument::try_from(registration.render())?.set_text("mode", "bogus");
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(
         &answer,

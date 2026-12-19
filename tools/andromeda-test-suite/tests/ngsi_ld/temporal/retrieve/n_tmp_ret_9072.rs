@@ -19,7 +19,10 @@ use ngsi_ld::{
         operation::{EntityMapRequest, NormalizedTemporal, RetrieveTemporalEvolution, TemporalSelection},
     },
     model::{ErrorType, NgsiLdMediaType, Property, evolution::TemporalEntity},
-    query::projection::Projection,
+    query::{
+        projection::Projection,
+        temporal_query::{self, DefaultRange},
+    },
 };
 
 /// Pins: Retrieve Temporal Evolution of an Entity with type, q, limit, count or csf answers 400 `InvalidRequest`, while
@@ -56,7 +59,7 @@ async fn n_tmp_ret_9072_retrieve_temporal_evolution_refuses_the_query_only_param
     let retrieved = client
         .temporal()
         .retrieve_projected(&vehicle_id)
-        .last_n(1)
+        .selection(temporal_query::default_range().last_n(1))
         .pick("speed".parse::<Projection>()?)
         .send()
         .await?;
@@ -66,14 +69,10 @@ async fn n_tmp_ret_9072_retrieve_temporal_evolution_refuses_the_query_only_param
     let speed = projected.attributes.get(&"speed".parse()?).or_fail()?;
     expect_that!(speed.as_slice(), all!(len(eq(1)), nth(0, any_attribute().value(2))));
     let map_request = EntityMapRequest::returned();
+    let whole = DefaultRange::default();
     let operation = RetrieveTemporalEvolution::builder()
         .id(&vehicle_id)
-        .selection(TemporalSelection::Unbounded {
-            time_property: None,
-            last_n: None,
-            aggregation_methods: None,
-            aggregation_period: None,
-        })
+        .selection(TemporalSelection::Default(&whole))
         .entity_map(&map_request)
         .format(NormalizedTemporal)
         .build();

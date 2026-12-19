@@ -25,6 +25,7 @@ use ngsi_ld::{
         operation::{NormalizedTemporal, RetrieveTemporalEvolution, TemporalSelection},
     },
     model::{NgsiLdMediaType, Output, evolution::TemporalEntity},
+    query::temporal_query,
 };
 use std::{num::NonZeroU64, ops::RangeInclusive};
 
@@ -98,15 +99,10 @@ async fn o_tmp_ret_9068_following_next_links_walks_a_backward_last_n_serving_eve
     ];
     // A page can hold an attribute as an empty array, which the typed client refuses, so the first page is requested
     // through the operation and read as untyped JSON.
-    let window = TemporalSelection::Unbounded {
-        time_property: None,
-        last_n: NonZeroU64::new(50),
-        aggregation_methods: None,
-        aggregation_period: None,
-    };
+    let last_fifty = temporal_query::default_range().last_n(50).build()?;
     let operation = RetrieveTemporalEvolution::builder()
         .id(&paged_series_backward_id)
-        .selection(window)
+        .selection(TemporalSelection::Default(&last_fifty))
         .format(NormalizedTemporal)
         .build();
     let client = broker.with_accept(Accept::new(NgsiLdMediaType::JsonLd));

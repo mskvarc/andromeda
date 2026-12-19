@@ -15,7 +15,11 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::UpsertMode},
     model::{Entity, NgsiLdMediaType, Property},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Batch Entity Upsert with options=update and temperature 100 over temperature 25 CEL answers 204; the
@@ -55,8 +59,8 @@ async fn o_tmp_cwh_9014_a_batch_upsert_in_update_mode_records_the_whole_new_inst
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_batch_upsert_update_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["temperature".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let evolution = retrieved_2.body();

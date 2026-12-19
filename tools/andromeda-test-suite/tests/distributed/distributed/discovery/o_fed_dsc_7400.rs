@@ -33,7 +33,9 @@ async fn o_fed_dsc_7400_a_type_only_a_registration_promises_is_listed() -> Resul
     // The model refuses it (a registration tenant), so `tenant` is written as text.
     let tenant_2: RawJson = format!(r#""{namespace}""#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("tenant", &tenant_2);
-    let request = tenant.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = tenant
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = tenant.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let _registration_cleanup = Cleanup::of(&tenant).registration(&registration_id);

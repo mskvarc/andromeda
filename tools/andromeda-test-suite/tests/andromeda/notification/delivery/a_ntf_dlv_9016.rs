@@ -78,7 +78,7 @@ async fn a_ntf_dlv_9016_a_write_whose_notification_event_is_refused_leaves_its_e
         .temporal()
         .query_values(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
         .entity_type(&room_type)
-        .attrs(vec!["temperature".parse()?])
+        .attrs(vec!["temperature"])
         .limit(100)
         .send()
         .await?;

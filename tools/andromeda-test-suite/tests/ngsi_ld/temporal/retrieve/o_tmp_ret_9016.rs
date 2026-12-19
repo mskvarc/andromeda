@@ -105,7 +105,7 @@ async fn o_tmp_ret_9016_a_forward_walk_collects_every_instance_once_meeting_only
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_forward_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -176,7 +176,7 @@ async fn o_tmp_ret_9016_a_forward_walk_collects_every_instance_once_meeting_only
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_forward_id)
-        .temporal_q(temporal_query::after(end_0))
+        .selection(temporal_query::after(end_0))
         .send()
         .await?;
     expect_that!(headed_2.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -253,7 +253,7 @@ async fn o_tmp_ret_9016_a_forward_walk_collects_every_instance_once_meeting_only
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_forward_id)
-        .temporal_q(temporal_query::after(end_1))
+        .selection(temporal_query::after(end_1))
         .send()
         .await?;
     expect_that!(headed_3.head.typed::<ContentRange>(), absent());

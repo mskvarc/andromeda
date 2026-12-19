@@ -60,7 +60,9 @@ async fn n_fed_tmp_9010_a_post_temporal_query_honours_its_context_source_filter(
     // The model refuses it (a registration property), so `sourceGroup` is written as text.
     let source_group: RawJson = r#"{"type": "Property", "value": "alpha"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("sourceGroup", &source_group);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let page = broker

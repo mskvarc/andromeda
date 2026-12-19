@@ -32,7 +32,9 @@ async fn o_sub_cre_0002_refuses_an_empty_notification_trigger_and_stores_nothing
     // The model refuses it (the document breaks the rules of its data type at notificationTrigger), so `notificationTrigger` is written as text.
     let notification_trigger: RawJson = "[]".parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("notificationTrigger", &notification_trigger);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let answer_2 = broker

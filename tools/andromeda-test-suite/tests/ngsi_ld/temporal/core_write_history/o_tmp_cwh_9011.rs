@@ -15,7 +15,11 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, NgsiLdMediaType, Property},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Replace Entity of temperature 25 CEL with temperature 40 and name lobby answers 204; the recorded instance
@@ -56,8 +60,8 @@ async fn o_tmp_cwh_9011_replace_entity_records_every_attribute_of_the_replacemen
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_replace_entity_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["temperature".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let evolution = retrieved_2.body();
@@ -75,8 +79,8 @@ async fn o_tmp_cwh_9011_replace_entity_records_every_attribute_of_the_replacemen
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_replace_entity_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["name".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["name"])
         .send()
         .await?;
     let evolution_2 = retrieved_3.body();

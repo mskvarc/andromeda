@@ -86,7 +86,9 @@ async fn n_qry_qlg_0059_a_wildcard_language_range_is_bad_request_data() -> Resul
     // The model refuses it (invalid query language text at q), so `q` is written as text.
     let q: RawJson = r#""label[de-*-DE]==\"Lift\"""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("q", &q);
-    let request_4 = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request_4 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer_4 = broker.send_unchecked(request_4).await;
     expect_that!(&answer_4, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());
     Ok(())

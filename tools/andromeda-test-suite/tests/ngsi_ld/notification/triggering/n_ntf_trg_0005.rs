@@ -55,7 +55,9 @@ async fn n_ntf_trg_0005_a_within_geo_query_with_a_three_dimensional_polygon_noti
     // The model refuses it (a subscription geoQ), so `geoQ` is written as text.
     let geo_q: RawJson = r#"{"georel": "within", "geometry": "Polygon", "coordinates": [[[13.0, 52.0, 250.0], [14.0, 52.0, 250.0], [14.0, 53.0, 250.0], [13.0, 53.0, 250.0], [13.0, 52.0, 250.0]]]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("geoQ", &geo_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let building_out = Entity::builder()

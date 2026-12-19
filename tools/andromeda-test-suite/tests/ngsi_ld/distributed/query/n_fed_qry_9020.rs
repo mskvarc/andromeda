@@ -68,9 +68,7 @@ async fn n_fed_qry_9020_a_scope_query_reaches_the_matching_scoped_and_the_unscop
     let scope: RawJson = r#"["/Madrid"]"#.parse()?;
     let document = UncheckedDocument::try_from(registration_madrid.render())?.set_member("scope", &scope);
     let request = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_madrid,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_madrid).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
@@ -86,9 +84,7 @@ async fn n_fed_qry_9020_a_scope_query_reaches_the_matching_scoped_and_the_unscop
     let scope_2: RawJson = r#"["/Barcelona"]"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_barcelona.render())?.set_member("scope", &scope_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_barcelona,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_barcelona).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

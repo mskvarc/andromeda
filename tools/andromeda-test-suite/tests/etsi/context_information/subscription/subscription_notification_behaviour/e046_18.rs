@@ -30,7 +30,8 @@ async fn e046_18_01_check_that_the_response_payload_body_does_not_contain_the_sy
     let building = building_simple_attributes(&namespace, 1)?;
     // The subscription owns its identifier and keeps it private; the teardown deletes it by the same one.
     let id: SubscriptionId = namespace.urn_text("Subscription", 1).parse()?;
-    let (notification, _subscription) = first_notification_with_sys_attrs(&as_string, &as_list, &sink, &building, &id, SystemAttributeReporting::Omit).await?;
+    let (notification, _subscription) =
+        first_notification_with_sys_attrs(&as_string, &as_list, &sink, &building, &id, SystemAttributeReporting::Exclude).await?;
     let body = notification.json()?;
     expect_that!(body.pointer(&sonic_rs::pointer!["data", 0]), some(predicate(Value::is_object)));
     expect_that!(body.pointer(&sonic_rs::pointer!["data", 0, "createdAt"]), none());

@@ -18,6 +18,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
     model::{EntityId, evolution::TemporalAttributeName},
+    query::temporal_query::DefaultRange,
 };
 use sonic_rs::{Value, json};
 
@@ -39,8 +40,11 @@ async fn aggregated(
         .temporal()
         .retrieve_aggregated(id)
         .spelling(RepresentationSpelling::default().in_options())
-        .aggregation_methods(methods.parse()?)
-        .aggregation_period(period.parse()?)
+        .selection(
+            DefaultRange::default()
+                .with_aggregation_methods(methods.parse()?)
+                .with_aggregation_period(period.parse()?),
+        )
         .attrs(attrs)
         .send()
         .await;

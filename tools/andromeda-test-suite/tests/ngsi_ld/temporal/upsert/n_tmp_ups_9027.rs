@@ -11,7 +11,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
-    model::{Datatype, NgsiLdMediaType, Property, TypedValue, Value, evolution::TemporalEntity},
+    model::{Datatype, NgsiLdMediaType, Property, TaggedString, TypedValue, Value, evolution::TemporalEntity},
     query::temporal_query,
 };
 
@@ -47,7 +47,7 @@ async fn n_tmp_ups_9027_a_literal_written_to_the_temporal_evolution_keeps_its_la
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&label_temporal_literals_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -57,7 +57,11 @@ async fn n_tmp_ups_9027_a_literal_written_to_the_temporal_evolution_keeps_its_la
             "greeting",
             all!(
                 len(eq(2)),
-                contains(any_attribute().observed_at("2024-01-01T00:00:00Z".parse()?).value_member(["@language"], "es")),
+                contains(
+                    any_attribute()
+                        .observed_at("2024-01-01T00:00:00Z".parse()?)
+                        .value(Value::TaggedString(TaggedString::new("hola", "es".parse()?)))
+                ),
                 contains(any_attribute().observed_at("2024-01-01T00:00:00Z".parse()?)).times(eq(1)),
                 contains(any_attribute().observed_at("2024-01-02T00:00:00Z".parse()?).value_member_as_written(
                     [],

@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: max over the booleans true, false and true answers true
@@ -40,7 +41,7 @@ async fn o_tmp_agg_0018_max_of_booleans_answers_a_boolean() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("max".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Max]))
         .send()
         .await?;
     let aggregated = retrieved.body();

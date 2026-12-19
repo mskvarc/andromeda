@@ -8,6 +8,7 @@ use andromeda_test_suite::{
     context_source::ContextSource,
     core_context::core_context,
     forwarded_body,
+    forwarded_operation::expect_forwarded,
     namespace::Namespace,
     notification_sink::NotificationSink,
     problem::answered,
@@ -18,9 +19,11 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{
+    http::operation::UpdateSubscription,
     model::{APPLICATION_LD_JSON, Entity, NgsiLdMediaType},
     query::EntitySplitting,
-    subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
+    scripted::Strictness,
+    subscription::{Endpoint, NotificationParams, Subscription, SubscriptionFragment, SubscriptionId},
 };
 
 /// Pins: a Subscription the hub created on v1.0.0, whose copy it placed at a context source naming the receiver v1.0.0
@@ -50,7 +53,7 @@ async fn a_upg_rcv_0001_a_subscription_placed_at_a_source_before_the_upgrade_sti
         .build()?;
     hub.subscriptions().create(&subscription).send().await?;
     let placed = forwarded_body::subscription(&placed_copy(&source, "s1", &vehicle_type).await?)?;
-    let copy_id = placed.id().cloned().or_fail()?;
+    let copy_id = placed.id().clone();
     expect_that!(placed.notification().endpoint().uri().as_str(), eq(api_uri(&hub, "notifications")?.to_string()));
 
     BrokerProcess::of(BrokerRole::Front)?.upgrade().await?;
@@ -59,17 +62,17 @@ async fn a_upg_rcv_0001_a_subscription_placed_at_a_source_before_the_upgrade_sti
     let updated = source
         .wait_for_matching(&SourceRequest::matching(Method::PATCH, "/s1/ngsi-ld/v1/subscriptions/.+"), 1)
         .await?;
-    let update = forwarded_body::subscription_fragment(updated.first().or_fail()?)?;
-    expect_that!(
-        update.notification().map(|notification| notification.endpoint().uri().as_str().to_owned()),
-        some(eq(&receiver))
-    );
+    let retargeted = SubscriptionFragment::builder()
+        .notification(NotificationParams::builder(Endpoint::builder(receiver.as_str()).build()?).build()?)
+        .build()?;
+    let update = UpdateSubscription::builder().id(&copy_id).fragment(&retargeted).build();
+    expect_that!(expect_forwarded(source.api_root("s1")?, &update, Strictness::Partial, &updated), ok(anything()));
     relay_vehicle(&hub, &sink, &namespace, &copy_id, 1).await?;
 
     register_numbered_copy_source(&hub, &source, &namespace, "s2", 2).await?;
     let placed_after = forwarded_body::subscription(&placed_copy(&source, "s2", &vehicle_type).await?)?;
     expect_that!(placed_after.notification().endpoint().uri().as_str(), eq(&receiver));
-    relay_vehicle(&hub, &sink, &namespace, &placed_after.id().cloned().or_fail()?, 2).await
+    relay_vehicle(&hub, &sink, &namespace, placed_after.id(), 2).await
 }
 
 /// Relays a notification of the Vehicle numbered `number` under the copy `copy_id`, as its source sends it, and waits

@@ -46,7 +46,7 @@ async fn n_ntf_pay_9240_a_geometry_a_source_notifies_as_a_json_string_is_relayed
         .build()?;
     broker.subscriptions().create(&subscription).send().await?;
     let copy = placed_copy(&source, "s1", &vehicle_type).await?;
-    let copy_id = forwarded_body::subscription(&copy)?.id().cloned().or_fail()?;
+    let copy_id = forwarded_body::subscription(&copy)?.id().clone();
     let changed = Entity::output_builder()
         .id(vehicle_id.clone())
         .entity_type(vehicle_type)

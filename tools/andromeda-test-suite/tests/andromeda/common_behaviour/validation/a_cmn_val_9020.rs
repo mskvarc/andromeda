@@ -178,9 +178,7 @@ async fn a_cmn_val_9020_a_refused_ring_or_line_is_named_with_its_rule_and_positi
     let geo_q: RawJson = r#"{"georel": "within", "geometry": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1]]]}"#.parse()?;
     let document_6 = UncheckedDocument::try_from(subscription_open_ring.render())?.set_member("geoQ", &geo_q);
     let request_10 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_open_ring,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_open_ring).build())?
         .document(&document_6);
     let answer_10 = broker.send_unchecked(request_10).await;
     expect_that!(
@@ -198,9 +196,7 @@ async fn a_cmn_val_9020_a_refused_ring_or_line_is_named_with_its_rule_and_positi
     let location_4: RawJson = r#"{"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1]]]}"#.parse()?;
     let document_7 = UncheckedDocument::try_from(registration_open_ring.render())?.set_member("location", &location_4);
     let request_11 = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_open_ring,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_open_ring).build())?
         .document(&document_7);
     let answer_11 = broker.send_unchecked(request_11).await;
     expect_that!(

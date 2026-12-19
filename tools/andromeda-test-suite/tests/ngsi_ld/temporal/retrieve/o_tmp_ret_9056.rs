@@ -118,7 +118,7 @@ async fn o_tmp_ret_9056_a_paged_forward_walk_answers_no_instance_without_observe
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&series_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:18:00Z".parse()?))
+        .selection(temporal_query::after("2024-01-01T00:18:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed_2.head.typed::<ContentRange>(), absent());

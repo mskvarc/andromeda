@@ -43,7 +43,7 @@ async fn n_tmp_ret_9033_several_scopes_are_one_instance_holding_the_array() -> R
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_several_id)
-        .temporal_q(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
+        .selection(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

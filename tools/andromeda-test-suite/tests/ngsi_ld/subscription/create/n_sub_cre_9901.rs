@@ -44,7 +44,9 @@ async fn n_sub_cre_9901_a_notification_under_an_index_term_keyed_none_is_read_as
     let document = UncheckedDocument::try_from(subscription.render())?
         .remove_member("notification")
         .set_member("notif", &indexed);
-    let request = index_term.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = index_term
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     expect_that!(&index_term.send_unchecked(request).await, answered(StatusCode::CREATED));
     let created = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))

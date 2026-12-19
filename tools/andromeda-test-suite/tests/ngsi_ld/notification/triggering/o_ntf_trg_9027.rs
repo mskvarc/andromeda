@@ -61,7 +61,7 @@ async fn o_ntf_trg_9027_operations_on_the_temporal_evolution_alone_notify_nothin
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&history_id)
-        .attrs(vec!["v".parse()?])
+        .attrs(vec!["v"])
         .send()
         .await?;
     let instance_id = instance_id_where(retrieved.body(), &"v".parse()?, any_attribute().value(2))?;

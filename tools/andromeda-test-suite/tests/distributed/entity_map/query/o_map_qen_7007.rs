@@ -51,7 +51,7 @@ async fn o_map_qen_7007_expand_values_expands_the_quoted_word_of_q_through_the_r
         .create()
         .entity_type(&device_type)
         .q(q::attr("status").eq("active"))
-        .expand_values(vec!["status".parse()?])
+        .expand_values(vec!["status"])
         .send()
         .await?
         .expecting(StatusCode::CREATED)?;

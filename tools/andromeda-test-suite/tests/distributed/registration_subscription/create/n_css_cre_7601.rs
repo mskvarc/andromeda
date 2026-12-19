@@ -65,7 +65,9 @@ async fn n_css_cre_7601_invalid_subscriptions_are_bad_request_data_and_store_not
     // The model refuses it (invalid query language text at q), so `q` is written as text.
     let q: RawJson = r#""(invalidQuery""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_3.render())?.set_member("q", &q);
-    let request_3 = broker.unchecked(&CreateSubscription { subscription: &subscription_3 })?.document(&document);
+    let request_3 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_3).build())?
+        .document(&document);
     let answer_5 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_5, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let answer_6 = broker
@@ -84,7 +86,9 @@ async fn n_css_cre_7601_invalid_subscriptions_are_bad_request_data_and_store_not
     // The model refuses it (the member cannot be empty at watchedAttributes), so `watchedAttributes` is written as text.
     let watched_attributes: RawJson = "[]".parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_4.render())?.set_member("watchedAttributes", &watched_attributes);
-    let request_4 = broker.unchecked(&CreateSubscription { subscription: &subscription_4 })?.document(&document_2);
+    let request_4 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_4).build())?
+        .document(&document_2);
     let answer_7 = broker.send_unchecked(request_4).await;
     expect_that!(&answer_7, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let answer_8 = broker

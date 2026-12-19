@@ -48,7 +48,7 @@ async fn n_tmp_ret_9046_a_zero_last_n_is_bad_request_data() -> Result<()> {
     let retrieved = client
         .temporal()
         .retrieve(&device_id)
-        .temporal_q(temporal_query::after("2020-07-01T00:00:00Z".parse()?).last_n(1))
+        .selection(temporal_query::after("2020-07-01T00:00:00Z".parse()?).last_n(1))
         .send()
         .await?;
     expect_that!(retrieved.body(), has_evolution("speed", all!(len(eq(1)), nth(0, any_attribute().value(20)))));

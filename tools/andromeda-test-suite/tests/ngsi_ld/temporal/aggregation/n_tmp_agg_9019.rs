@@ -82,7 +82,7 @@ async fn n_tmp_agg_9019_a_whole_range_aggregation_is_one_period_however_many_ins
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-03T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum]),
         )

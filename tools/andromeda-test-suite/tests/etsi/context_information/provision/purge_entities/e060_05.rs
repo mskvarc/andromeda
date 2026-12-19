@@ -27,7 +27,7 @@ async fn e060_05_01_purge_entities_keep_only_specific_attributes() -> Result<()>
         .entities()
         .purge()
         .ids(vec![original.id.clone()])
-        .keep(vec!["name".parse()?])
+        .keep(vec!["name"])
         .send()
         .await;
     verify_that!(&purged, answered(StatusCode::NO_CONTENT))?;

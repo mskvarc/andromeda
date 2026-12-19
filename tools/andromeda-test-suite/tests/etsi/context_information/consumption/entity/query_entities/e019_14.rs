@@ -10,7 +10,6 @@ use ngsi_ld::{
     query::Join,
 };
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, json};
-use std::num::NonZeroU32;
 
 /// The terms of the `@context` the case registers.
 const TERMS: [&str; 3] = ["Building", "locatedAt", "City"];
@@ -36,7 +35,7 @@ async fn e019_14_01_query_entities_with_inline_linked_entities_and_sys_attrs() -
         .entity_type("Building")
         .system_attributes(SystemAttributes::Include)
         .join(Join::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

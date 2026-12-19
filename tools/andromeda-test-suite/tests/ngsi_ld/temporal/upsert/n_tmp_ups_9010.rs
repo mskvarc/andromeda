@@ -52,7 +52,7 @@ async fn n_tmp_ups_9010_temporal_instances_may_hold_arrays_of_objects() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_of_objects_temporal_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

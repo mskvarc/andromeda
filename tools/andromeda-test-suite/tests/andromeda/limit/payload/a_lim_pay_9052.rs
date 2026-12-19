@@ -46,7 +46,9 @@ async fn a_lim_pay_9052_a_registration_geometry_string_over_the_position_budget_
                 .build()?])
             .build()?;
         let document = UncheckedDocument::try_from(registration.render())?.set_member(member, &value.to_string().parse::<RawJson>()?);
-        let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+        let request = broker
+            .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+            .document(&document);
         let refused = broker.send_unchecked(request).await;
         expect_that!(
             &refused,

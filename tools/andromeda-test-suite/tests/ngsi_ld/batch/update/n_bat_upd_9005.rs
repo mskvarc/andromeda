@@ -24,7 +24,11 @@ use ngsi_ld::{
         operation::{Overwrite, SystemAttributes, UpsertMode},
     },
     model::{DateTime, Entity, EntityFragment, EntityId, NgsiLdMediaType, Representation},
-    query::{EntitySelector, builders::SelectorTypeBuilder, temporal_query::TemporalProperty},
+    query::{
+        EntitySelector,
+        builders::SelectorTypeBuilder,
+        temporal_query::{self, TemporalProperty},
+    },
     subscription::{Endpoint, NotificationParams, Subscription},
 };
 
@@ -86,7 +90,7 @@ async fn n_bat_upd_9005_an_entity_whose_batch_fragment_names_no_member_changes_n
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = evolution_answer.body();

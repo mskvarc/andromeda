@@ -43,7 +43,9 @@ async fn n_ntf_pay_7606_a_change_notification_carries_only_the_subscribed_datase
     // The model refuses it (a subscription datasetId), so `datasetId` is written as text.
     let dataset_id: RawJson = format!(r#"["urn:ngsi-ld:Dataset:{namespace}-one"]"#).parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("datasetId", &dataset_id);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let vehicle = Entity::builder()

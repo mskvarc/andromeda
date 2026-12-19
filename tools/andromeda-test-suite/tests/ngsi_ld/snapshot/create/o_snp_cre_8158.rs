@@ -45,7 +45,7 @@ async fn o_snp_cre_8158_a_temporal_capture_holds_the_latest_instance_a_core_writ
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_captured_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -77,7 +77,7 @@ async fn o_snp_cre_8158_a_temporal_capture_holds_the_latest_instance_a_core_writ
         .on_snapshot(&snapshot_captured_id)
         .temporal()
         .retrieve(&vehicle_captured_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();

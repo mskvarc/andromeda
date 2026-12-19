@@ -15,6 +15,7 @@ use ngsi_ld::{
         Relationship,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: `distinctCount` over a Relationship targeting P1, P2 and P1 answers 2
@@ -46,7 +47,7 @@ async fn n_tmp_agg_0029_distinct_count_of_relationships_counts_targets() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("distinctCount".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::DistinctCount]))
         .send()
         .await?;
     let aggregated = retrieved.body();

@@ -99,7 +99,7 @@ async fn n_tmp_qry_0005_q_with_an_after_window_reads_only_the_instances_inside_i
         .query(temporal_query::after(t60))
         .entity_type(&meter_type)
         .q(q::attr("power").gt(8))
-        .attrs(vec!["status".parse()?])
+        .attrs(vec!["status"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));

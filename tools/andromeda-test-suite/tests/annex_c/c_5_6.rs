@@ -35,7 +35,7 @@ async fn c_5_6_0001_the_temporal_values_of_the_speed_evolution() -> Result<()> {
             .query_values(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
             .entity_type(namespace.suffixed("Vehicle").as_str())
             .q(r#"brandName!="Mercedes""#.parse::<Query>()?)
-            .attrs(vec!["speed".parse()?])
+            .attrs(vec!["speed"])
             .send()
             .await,
     )?;

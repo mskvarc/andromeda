@@ -34,10 +34,7 @@ async fn n_sub_upd_9011_an_accept_outside_the_notification_media_types_is_bad_re
     let notification: RawJson = format!(r#"{{"endpoint": {{"uri": "{unreachable}/notify", "accept": "application/xml"}}}}"#).parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("notification", &notification);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_entity_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_entity_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -61,10 +58,12 @@ async fn n_sub_upd_9011_an_accept_outside_the_notification_media_types_is_bad_re
     let notification_2: RawJson = format!(r#"{{"endpoint": {{"uri": "{unreachable}/notify", "accept": "application/xml"}}}}"#).parse()?;
     let document_2 = UncheckedDocument::try_from(fragment_registration.render())?.set_member("notification", &notification_2);
     let request_2 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_registration_id,
-            fragment: &fragment_registration,
-        })?
+        .unchecked(
+            &UpdateSubscription::builder()
+                .id(&subscription_registration_id)
+                .fragment(&fragment_registration)
+                .build(),
+        )?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

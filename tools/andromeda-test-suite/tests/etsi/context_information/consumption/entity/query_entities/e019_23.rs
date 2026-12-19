@@ -24,7 +24,6 @@ use ngsi_ld::{
     },
 };
 use sonic_rs::json;
-use std::num::NonZeroU32;
 
 /// The pair suffix of the Buildings, Cities and Countries of the cases.
 const PAIR: &str = "019-23";
@@ -56,7 +55,7 @@ async fn e019_23_01_query_inline_with_omit_on_linked_entity() -> Result<()> {
         .entity_type("Building")
         .locality(Locality::Local)
         .join(Join::Inline)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .omit(omit)
         .send()
         .await;
@@ -136,7 +135,7 @@ async fn e019_23_02_query_flat_with_omit_on_linked_entity() -> Result<()> {
         .entity_type("Building")
         .locality(Locality::Local)
         .join(Join::Flat)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .omit(omit)
         .send()
         .await;
@@ -207,7 +206,7 @@ async fn e019_23_03_query_inline_with_omit_on_second_level_linked_entity() -> Re
         .entity_type("Building")
         .locality(Locality::Local)
         .join(Join::Inline)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .omit(omit)
         .send()
         .await;
@@ -288,7 +287,7 @@ async fn e019_23_04_query_flat_with_omit_on_second_level_linked_entity() -> Resu
         .entity_type("Building")
         .locality(Locality::Local)
         .join(Join::Flat)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .omit(omit)
         .send()
         .await;

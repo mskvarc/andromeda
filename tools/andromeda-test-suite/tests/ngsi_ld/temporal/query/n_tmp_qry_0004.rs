@@ -50,7 +50,7 @@ async fn n_tmp_qry_0004_q_on_modified_at_reads_only_the_instances_written_inside
         .query(temporal_query::after(between).time_property(TemporalProperty::ModifiedAt))
         .entity_type(&meter_type)
         .q(q::attr("power").gt(8))
-        .attrs(vec!["status".parse()?])
+        .attrs(vec!["status"])
         .send()
         .await?;
     expect_that!(by_power.items(), is_empty());
@@ -59,7 +59,7 @@ async fn n_tmp_qry_0004_q_on_modified_at_reads_only_the_instances_written_inside
         .query(temporal_query::after(between).time_property(TemporalProperty::ModifiedAt))
         .entity_type(&meter_type)
         .q(q::attr("status").eq("on"))
-        .attrs(vec!["status".parse()?])
+        .attrs(vec!["status"])
         .send()
         .await?;
     expect_that!(by_status.items(), len(eq(6)));

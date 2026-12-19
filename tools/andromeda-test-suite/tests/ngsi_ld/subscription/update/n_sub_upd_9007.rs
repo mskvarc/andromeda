@@ -35,10 +35,7 @@ async fn n_sub_upd_9007_a_json_null_is_bad_request_data_and_the_ngsi_ld_null_rem
     let empty = SubscriptionFragment::builder().build()?;
     let patch = |document: &UncheckedDocument| -> Result<UncheckedRequest> {
         Ok(broker
-            .unchecked(&UpdateSubscription {
-                id: &subscription_id,
-                fragment: &empty,
-            })?
+            .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&empty).build())?
             .document(document))
     };
     let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));

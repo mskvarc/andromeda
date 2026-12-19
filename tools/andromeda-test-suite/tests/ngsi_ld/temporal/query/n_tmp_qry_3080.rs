@@ -52,7 +52,7 @@ async fn n_tmp_qry_3080_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .query(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
-        .attrs(vec![format!("https://test.andromeda/{namespace}/power").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/power")])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));
@@ -72,7 +72,7 @@ async fn n_tmp_qry_3080_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .query(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
-        .attrs(vec!["power".parse()?])
+        .attrs(vec!["power"])
         .send()
         .await?;
     expect_that!(page_2.items(), len(eq(1)));
@@ -82,7 +82,7 @@ async fn n_tmp_qry_3080_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .query(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
-        .attrs(vec!["ex:power".parse()?])
+        .attrs(vec!["ex:power"])
         .send()
         .await?;
     expect_that!(page_3.items(), len(eq(1)));
@@ -92,7 +92,7 @@ async fn n_tmp_qry_3080_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .query(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
-        .attrs(vec![format!("https://test.andromeda/{namespace}/power").parse()?, "phase".parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/power"), "phase".to_owned()])
         .send()
         .await?;
     expect_that!(page_4.items(), contains(has_id(&meter_id)));
@@ -103,7 +103,7 @@ async fn n_tmp_qry_3080_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .temporal()
         .query(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .method(QueryMethod::Post)
-        .attrs(vec![format!("https://test.andromeda/{namespace}/power").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/power")])
         .send()
         .await?;
     expect_that!(page_5.items(), len(eq(1)));
@@ -126,7 +126,7 @@ async fn n_tmp_qry_3080_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .temporal()
         .query(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .method(QueryMethod::Post)
-        .attrs(vec![format!("https://test.andromeda/{namespace}/power").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/power")])
         .send()
         .await?;
     expect_that!(page_6.items(), len(eq(1)));

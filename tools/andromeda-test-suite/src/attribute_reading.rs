@@ -83,6 +83,6 @@ pub(crate) fn member_at<'v>(value: &'v Value, path: &[String]) -> Option<&'v Val
     path.iter().try_fold(value, |current, segment| match current {
         Value::Object(members) => members.get(segment),
         Value::Array(items) => segment.parse::<usize>().ok().and_then(|index| items.get(index)),
-        Value::Boolean(_) | Value::Number(_) | Value::Text(_) | Value::Typed(_) | Value::JsonNull => None,
+        Value::Boolean(_) | Value::Number(_) | Value::Text(_) | Value::Typed(_) | Value::TaggedString(_) | Value::JsonLiteral(_) => None,
     })
 }

@@ -76,7 +76,9 @@ async fn n_fed_wrt_6602_an_ld_json_source_receives_the_inbound_context_inline_an
     // The model refuses it (a registration contextSourceInfo), so `contextSourceInfo` is written as text.
     let context_source_info: RawJson = r#"[{"key": "contentType", "value": "application/ld+json"}]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = linked.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = linked
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = linked.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

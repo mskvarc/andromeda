@@ -43,7 +43,7 @@ async fn o_tmp_agg_9021_empty_periods_take_no_room_on_a_page() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-31T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum])
                 .aggregation_period("PT1M".parse()?),

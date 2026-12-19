@@ -62,8 +62,8 @@ async fn o_tmp_agg_9032_modifying_the_string_instance_into_a_number_makes_sum_el
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_modified_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
-        .attrs(vec![format!("reading_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .attrs(vec![format!("reading_{namespace}")])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -83,8 +83,8 @@ async fn o_tmp_agg_9032_modifying_the_string_instance_into_a_number_makes_sum_el
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_modified_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
-        .attrs(vec![format!("reading_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .attrs(vec![format!("reading_{namespace}")])
         .send()
         .await?;
     let aggregated = retrieved.body();
@@ -112,8 +112,8 @@ async fn o_tmp_agg_9032_modifying_the_string_instance_into_a_number_makes_sum_el
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_modified_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
-        .attrs(vec![format!("reading_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .attrs(vec![format!("reading_{namespace}")])
         .send()
         .await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

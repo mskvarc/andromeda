@@ -13,12 +13,12 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::Method;
 use ngsi_ld::{
-    model::{DatasetId, Input, NgsiLdMediaType},
+    model::{DatasetId, NgsiLdMediaType, Output},
     subscription::{Endpoint, NotificationParams, Subscription},
 };
 
 /// The copy of a subscription the source, beneath its root path `prefix`, received last.
-async fn latest_copy(source: &ContextSource, prefix: &str) -> Result<Subscription<Input>> {
+async fn latest_copy(source: &ContextSource, prefix: &str) -> Result<Subscription<Output>> {
     let copies = source.received_on(Method::POST, &format!("/{prefix}/ngsi-ld/v1/subscriptions")).await?;
     Ok(forwarded_body::subscription(copies.last().or_fail()?)?)
 }

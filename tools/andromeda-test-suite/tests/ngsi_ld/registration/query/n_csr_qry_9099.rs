@@ -49,7 +49,9 @@ async fn n_csr_qry_9099_a_near_geoquery_reads_a_registration_location_across_the
         // The model refuses it (a registration location), so `location` is written as text.
         let location: RawJson = location.parse()?;
         let document = UncheckedDocument::try_from(registration.render())?.set_member("location", &location);
-        let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+        let request = broker
+            .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+            .document(&document);
         let answer = broker.send_unchecked(request).await;
         expect_that!(&answer, answered(StatusCode::CREATED));
     }

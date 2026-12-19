@@ -61,8 +61,8 @@ async fn n_fed_tmp_9022_a_forwarded_temporal_retrieve_carries_only_its_own_param
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
-        .attrs(vec!["fuel".parse()?])
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .attrs(vec!["fuel"])
         .send()
         .await?;
     let evolution = retrieved.body();

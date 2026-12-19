@@ -53,7 +53,9 @@ async fn n_sub_cre_0006_a_scope_query_whose_group_holds_a_hierarchy_reads_back_a
     // The model refuses it (a subscription scopeQ), so `scopeQ` is written as text.
     let scope_q: RawJson = r#""(/Madrid/#;/CompanyA)""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("scopeQ", &scope_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // The model refuses the scopeQ this Subscription holds, so the read goes out as written.

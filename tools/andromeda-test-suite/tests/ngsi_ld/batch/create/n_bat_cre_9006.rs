@@ -70,8 +70,8 @@ async fn n_bat_cre_9006_a_batch_creation_accepts_an_array_of_objects_for_every_e
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_of_objects_batch_1_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
-        .attrs(vec!["timezones".parse()?])
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["timezones"])
         .send()
         .await?;
     let evolution = retrieved_2.body();
@@ -108,8 +108,8 @@ async fn n_bat_cre_9006_a_batch_creation_accepts_an_array_of_objects_for_every_e
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_of_objects_batch_2_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
-        .attrs(vec!["timezones".parse()?])
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["timezones"])
         .send()
         .await?;
     let evolution_2 = retrieved_4.body();

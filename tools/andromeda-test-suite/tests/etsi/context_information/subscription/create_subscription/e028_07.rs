@@ -35,7 +35,9 @@ async fn e028_07_01_subscription_with_invalid_jsonld_context() -> Result<()> {
     let client = ld_json_body_client(&broker, &vocabulary)?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_text("jsonldContext", "unknownContext");
     let _subscription = Cleanup::of(&client).subscription_of(&subscription);
-    let request = client.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = client
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     refused(&client, request, ErrorType::BadRequestData).await
 }
 
@@ -58,7 +60,9 @@ async fn e028_07_02_subscription_with_unavailable_jsonld_context() -> Result<()>
     let client = ld_json_body_client(&broker, &vocabulary)?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_text("jsonldContext", unavailable.as_str());
     let _subscription = Cleanup::of(&client).subscription_of(&subscription);
-    let request = client.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = client
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = client.send_unchecked(request).await;
     verify_that!(&answer, problem(StatusCode::GATEWAY_TIMEOUT, ErrorType::LdContextNotAvailable).with_title())
 }

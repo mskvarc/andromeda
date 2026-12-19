@@ -36,7 +36,7 @@ async fn o_tmp_ret_9069_the_next_link_is_typed_as_the_response() -> Result<()> {
             .with_accept(Accept::new(media_type))
             .temporal()
             .retrieve(&paged_series_typed_id)
-            .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
+            .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
             .send()
             .await?;
         expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));

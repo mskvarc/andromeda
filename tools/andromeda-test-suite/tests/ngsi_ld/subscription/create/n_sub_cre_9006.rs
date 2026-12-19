@@ -40,7 +40,9 @@ async fn n_sub_cre_9006_an_incomplete_geoq_is_refused_on_create_and_update() -> 
     // The model has no geoQ without geometry or coordinates, so that member is written as text.
     let georel_only: RawJson = r#"{"georel": "near;maxDistance==2000"}"#.parse()?;
     let document = UncheckedDocument::try_from(incomplete.render())?.set_member("geoQ", &georel_only);
-    let request = broker.unchecked(&CreateSubscription { subscription: &incomplete })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&incomplete).build())?
+        .document(&document);
     let refused = broker.send_unchecked(request).await;
     expect_that!(
         &refused,
@@ -59,10 +61,7 @@ async fn n_sub_cre_9006_an_incomplete_geoq_is_refused_on_create_and_update() -> 
     let no_coordinates: RawJson = r#"{"georel": "within", "geometry": "Point"}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(fragment.render())?.set_member("geoQ", &no_coordinates);
     let request_2 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document_2);
     let refused_2 = broker.send_unchecked(request_2).await;
     expect_that!(

@@ -48,7 +48,7 @@ async fn a_bat_cre_9012_deleting_the_temporal_evolution_straight_after_a_respond
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_id)
-        .temporal_q(temporal_query::after("2026-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2026-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(retrieved.body(), has_evolution("v", all!(len(eq(1)), nth(0, property().value(2)))));

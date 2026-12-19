@@ -31,7 +31,7 @@ async fn n_tmp_ret_9037_observations_spanning_a_year_written_at_once_are_each_se
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_late_id)
-        .temporal_q(temporal_query::between("2025-10-11T23:59:00Z".parse()?, "2025-10-12T00:01:00Z".parse()?))
+        .selection(temporal_query::between("2025-10-11T23:59:00Z".parse()?, "2025-10-12T00:01:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -40,7 +40,7 @@ async fn n_tmp_ret_9037_observations_spanning_a_year_written_at_once_are_each_se
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_late_id)
-        .temporal_q(temporal_query::between("2026-09-11T23:59:00Z".parse()?, "2026-09-12T00:01:00Z".parse()?))
+        .selection(temporal_query::between("2026-09-11T23:59:00Z".parse()?, "2026-09-12T00:01:00Z".parse()?))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();
@@ -49,7 +49,7 @@ async fn n_tmp_ret_9037_observations_spanning_a_year_written_at_once_are_each_se
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_late_id)
-        .temporal_q(temporal_query::between("2026-10-10T23:59:00Z".parse()?, "2026-10-11T00:01:00Z".parse()?))
+        .selection(temporal_query::between("2026-10-10T23:59:00Z".parse()?, "2026-10-11T00:01:00Z".parse()?))
         .send()
         .await?;
     let evolution_3 = retrieved_3.body();
@@ -58,7 +58,7 @@ async fn n_tmp_ret_9037_observations_spanning_a_year_written_at_once_are_each_se
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_late_id)
-        .temporal_q(temporal_query::between("2026-10-11T23:59:00Z".parse()?, "2026-10-12T00:01:00Z".parse()?))
+        .selection(temporal_query::between("2026-10-11T23:59:00Z".parse()?, "2026-10-12T00:01:00Z".parse()?))
         .send()
         .await?;
     let evolution_4 = retrieved_4.body();

@@ -80,7 +80,7 @@ async fn n_fed_tmp_9029_a_temporal_query_and_retrieval_with_a_dataset_id_reach_o
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
         .dataset_ids(vec![dataset_a.clone()])
         .send()
         .await?;

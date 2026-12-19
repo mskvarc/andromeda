@@ -10,7 +10,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::headers::Accept,
+    http::{headers::Accept, operation::TemporalSelection},
     model::{
         NgsiLdMediaType,
         Relationship,
@@ -50,7 +50,13 @@ async fn o_tmp_agg_0031_avg_of_relationships_answers_null() -> Result<()> {
     broker.temporal().create_or_update(&agg_evolution).send().await?.created()?;
     // The aggregate is a null, which the typed aggregated reader cannot hold, so the typed request is answered as received.
     let methods = AggregationMethods::new([AggregationMethod::Avg]).or_fail()?;
-    let aggregated = retrieve_unread(&broker.with_accept(Accept::new(NgsiLdMediaType::Json)), &agg_id, unbounded(&methods), &[]).await?;
+    let aggregated = retrieve_unread(
+        &broker.with_accept(Accept::new(NgsiLdMediaType::Json)),
+        &agg_id,
+        TemporalSelection::Default(&unbounded(methods)),
+        &[],
+    )
+    .await?;
     expect_that!(aggregated.status(), eq(StatusCode::OK));
     expect_that!(aggregated.body(), json_count("$.isParked.avg", 1));
     expect_that!(aggregated.body(), json_equals("$.isParked.avg[0][0]", Value::default()));

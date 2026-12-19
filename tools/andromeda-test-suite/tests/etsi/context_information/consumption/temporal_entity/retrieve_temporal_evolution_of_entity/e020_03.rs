@@ -26,7 +26,7 @@ async fn e020_03_01_with_one_attribute() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .attrs(vec!["fuelLevel".parse()?])
+        .attrs(vec!["fuelLevel"])
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -62,7 +62,7 @@ async fn e020_03_02_with_two_attributes() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .attrs(vec!["fuelLevel".parse()?, "speed".parse()?])
+        .attrs(vec!["fuelLevel", "speed"])
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

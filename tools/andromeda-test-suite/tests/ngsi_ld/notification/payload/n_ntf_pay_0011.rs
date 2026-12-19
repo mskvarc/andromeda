@@ -44,7 +44,9 @@ async fn n_ntf_pay_0011_each_flat_join_follows_only_the_dataset_instances_its_su
     // The model refuses it (a subscription datasetId), so `datasetId` is written as text.
     let dataset_id: RawJson = r#"["@none"]"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("datasetId", &dataset_id);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let subscription_2 = Subscription::builder()
@@ -61,7 +63,9 @@ async fn n_ntf_pay_0011_each_flat_join_follows_only_the_dataset_instances_its_su
     // The model refuses it (a subscription datasetId), so `datasetId` is written as text.
     let dataset_id_2: RawJson = format!(r#"["urn:ngsi-ld:Dataset:{namespace}-alternative"]"#).parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_2.render())?.set_member("datasetId", &dataset_id_2);
-    let request_2 = broker.unchecked(&CreateSubscription { subscription: &subscription_2 })?.document(&document_2);
+    let request_2 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_2).build())?
+        .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));
     let building = Entity::builder()

@@ -94,7 +94,7 @@ async fn n_qry_prj_7610_a_get_query_applies_pick_omit_and_attrs_to_the_entities_
         expect_that!(entity, has_attribute("speed", any_attribute()));
         expect_that!(entity, lacks_attribute("location"));
     }
-    let attributes = json.entities().query().entity_type(&vehicle_type).attrs(vec!["name".parse()?]).send().await?;
+    let attributes = json.entities().query().entity_type(&vehicle_type).attrs(vec!["name"]).send().await?;
     expect_that!(attributes.items(), len(eq(2)));
     for id in [&local_id, &remote_id] {
         let entity = with_id(attributes.items(), id).or_fail()?;

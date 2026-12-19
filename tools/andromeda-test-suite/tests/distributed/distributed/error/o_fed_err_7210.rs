@@ -45,7 +45,9 @@ async fn o_fed_err_7210_a_query_repeated_within_the_cache_duration_is_served_fro
     // The model refuses it (a registration management), so `management` is written as text.
     let management: RawJson = r#"{"cacheDuration": "PT10S"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("management", &management);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

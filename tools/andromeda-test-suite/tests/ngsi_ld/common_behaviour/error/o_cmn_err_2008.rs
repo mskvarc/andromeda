@@ -38,7 +38,7 @@ async fn o_cmn_err_2008_create_and_retrieve_context_source_subscription_with_an_
         .build()?;
     // The operation defines no `invalidParam` parameter; the request carries it as written.
     let request = broker
-        .unchecked(&CreateSubscription { subscription: &subscription_2 })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_2).build())?
         .uri(api_uri(&broker, "csourceSubscriptions?invalidParam=invalidValue")?);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

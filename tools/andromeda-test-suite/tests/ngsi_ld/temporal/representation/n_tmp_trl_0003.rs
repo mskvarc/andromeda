@@ -47,7 +47,7 @@ async fn n_tmp_trl_0003_the_temporal_values_representation_keeps_the_altitude_of
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&building_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await?;

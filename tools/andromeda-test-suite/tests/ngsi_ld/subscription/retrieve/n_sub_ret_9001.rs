@@ -30,9 +30,7 @@ async fn n_sub_ret_9001_a_parenthesised_scope_query_conjunction_reads_back_as_wr
     let scope_q: RawJson = r#""(/Madrid;/Barcelona)""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_scope_conjunction.render())?.set_member("scopeQ", &scope_q);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_scope_conjunction,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_scope_conjunction).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));

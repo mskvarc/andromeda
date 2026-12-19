@@ -89,7 +89,7 @@ async fn n_fed_tmp_7400_a_matching_source_answering_404_leaves_the_evolution_not
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));
@@ -105,7 +105,7 @@ async fn n_fed_tmp_7400_a_matching_source_answering_404_leaves_the_evolution_not
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_2_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .send()
         .await;
     expect_that!(&answer_2, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));
@@ -120,7 +120,7 @@ async fn n_fed_tmp_7400_a_matching_source_answering_404_leaves_the_evolution_not
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_3_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .send()
         .await;
     expect_that!(&answer_3, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));

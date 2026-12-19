@@ -41,7 +41,7 @@ async fn n_ent_ret_9034_dataset_id_none_retrieves_the_default_instance_alone() -
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_distinct_datasets_id)
-        .attrs(vec!["temperature".parse()?])
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let entity = retrieved.body();

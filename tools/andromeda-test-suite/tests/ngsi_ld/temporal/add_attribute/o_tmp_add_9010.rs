@@ -68,7 +68,7 @@ async fn o_tmp_add_9010_restating_the_held_instance_keeps_the_entity_modified_at
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_restated_instance_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved_3.body();

@@ -14,7 +14,7 @@ use ngsi_ld::{
     http::headers::Accept,
     model::NgsiLdMediaType,
     query::IdPattern,
-    registration::{CSourceRegistration, EntityInfo, EntityMap, OperationGroup, RegistrationInfo, RegistrationMode},
+    registration::{CSourceRegistration, EntityInfo, EntityMap, EntityMapId, OperationGroup, RegistrationInfo, RegistrationMode},
 };
 
 /// Pins: Create `EntityMap` for Query Entities matching only a redirect registration whose source answers an
@@ -30,7 +30,10 @@ async fn n_map_qen_9006_a_lone_redirect_source_that_answers_yields_201() -> Resu
     let source = ContextSource::start().await?;
     let registration_id = namespace.registration_id(1)?;
     let map_declined_probe_type = namespace.entity_type("MapDeclinedProbe")?;
-    let remote_map = EntityMap::new(namespace.urn("EntityMap", "remote")?.to_string().parse()?, "2099-01-01T00:00:00Z".parse()?);
+    let remote_map = EntityMap::builder()
+        .id(namespace.urn("EntityMap", "remote")?.to_string().parse::<EntityMapId>()?)
+        .expires_at("2099-01-01T00:00:00Z".parse()?)
+        .build();
     source
         .answer(
             Method::GET,

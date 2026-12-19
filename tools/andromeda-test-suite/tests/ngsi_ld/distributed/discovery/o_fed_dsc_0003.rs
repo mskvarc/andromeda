@@ -60,17 +60,17 @@ async fn o_fed_dsc_0003_type_information_adds_the_source_attribute_details_and_e
             .build()?])
         .build()?;
     broker.registrations().register(&registration).send().await?;
-    let mut air_quality_level = EntityTypeAttribute::new(
-        format!("https://uri.etsi.org/ngsi-ld/default-context/airQualityLevel_{namespace}").parse::<Uri>()?,
-        namespace.attribute("airQualityLevel")?,
-    );
-    air_quality_level.attribute_types = Some(vec![AttributeKind::Property]);
-    let source_information = EntityTypeInfo::new(
-        format!("https://uri.etsi.org/ngsi-ld/default-context/Vehicle_{namespace}").parse::<Uri>()?,
-        vehicle_type.clone(),
-        5,
-        vec![air_quality_level],
-    );
+    let air_quality_level = EntityTypeAttribute::builder()
+        .id(format!("https://uri.etsi.org/ngsi-ld/default-context/airQualityLevel_{namespace}").parse::<Uri>()?)
+        .attribute_name(namespace.attribute("airQualityLevel")?)
+        .attribute_types([AttributeKind::Property])
+        .build();
+    let source_information = EntityTypeInfo::builder()
+        .id(format!("https://uri.etsi.org/ngsi-ld/default-context/Vehicle_{namespace}").parse::<Uri>()?)
+        .type_name(vehicle_type.clone())
+        .entity_count(5)
+        .attribute_details([air_quality_level])
+        .build();
     source
         .answer_when(
             SourceRequest::matching(Method::GET, &format!("/a/ngsi-ld/v1/types/.*Vehicle_{namespace}")),

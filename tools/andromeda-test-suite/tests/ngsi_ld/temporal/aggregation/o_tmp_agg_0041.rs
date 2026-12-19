@@ -11,7 +11,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::headers::Accept,
+    http::{headers::Accept, operation::TemporalSelection},
     model::{NgsiLdMediaType, Property, Relationship, evolution::TemporalEntity},
     query::temporal_query::AggregationMethods,
 };
@@ -50,7 +50,13 @@ async fn o_tmp_agg_0041_numbers_strings_and_relationships_aggregate_each_by_its_
     // A null aggregate sits beside the numbers and strings of other attributes, which the typed aggregated reader
     // cannot hold, so the typed request is answered as received.
     let methods = "avg,min,max,totalCount,distinctCount".parse::<AggregationMethods>()?;
-    let aggregated = retrieve_unread(&broker.with_accept(Accept::new(NgsiLdMediaType::Json)), &agg_id, unbounded(&methods), &[]).await?;
+    let aggregated = retrieve_unread(
+        &broker.with_accept(Accept::new(NgsiLdMediaType::Json)),
+        &agg_id,
+        TemporalSelection::Default(&unbounded(methods)),
+        &[],
+    )
+    .await?;
     expect_that!(aggregated.status(), eq(StatusCode::OK));
     let body = aggregated.body();
     for (method, expected) in [("avg", 150.0), ("min", 100.0), ("max", 200.0), ("totalCount", 2.0), ("distinctCount", 2.0)] {

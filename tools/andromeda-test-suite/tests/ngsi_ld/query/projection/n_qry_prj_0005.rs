@@ -43,7 +43,7 @@ async fn n_qry_prj_0005_a_split_query_no_source_answers_decides_its_filters_befo
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .q(q::attr("brand").eq("Mercedes"))
         .split_entities(EntitySplitting::Split)
         .send()

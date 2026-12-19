@@ -37,7 +37,7 @@ async fn n_tmp_qry_9053_attrs_without_the_scope_leaves_it_out() -> Result<()> {
         .query(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .entity_type(&vehicle_type)
         .ids(vec![vehicle_attrs_no_scope_id.clone()])
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));

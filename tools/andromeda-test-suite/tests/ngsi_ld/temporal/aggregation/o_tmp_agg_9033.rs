@@ -61,8 +61,8 @@ async fn o_tmp_agg_9033_replacing_the_string_instance_under_its_instance_id_make
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_replaced_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
-        .attrs(vec![format!("reading_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .attrs(vec![format!("reading_{namespace}")])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -81,8 +81,8 @@ async fn o_tmp_agg_9033_replacing_the_string_instance_under_its_instance_id_make
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_replaced_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
-        .attrs(vec![format!("reading_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .attrs(vec![format!("reading_{namespace}")])
         .send()
         .await?;
     let aggregated = retrieved.body();

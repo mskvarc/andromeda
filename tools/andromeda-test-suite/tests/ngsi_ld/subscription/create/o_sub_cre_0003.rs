@@ -32,7 +32,9 @@ async fn o_sub_cre_0003_a_geo_query_with_a_four_ordinate_position_is_bad_request
     // The model refuses it (invalid geoquery at geoQ), so `geoQ` is written as text.
     let geo_q: RawJson = r#"{"georel": "near;maxDistance==100", "geometry": "Point", "coordinates": [13.4, 52.52, 300.0, 7.0]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("geoQ", &geo_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());
     // Nothing was stored.

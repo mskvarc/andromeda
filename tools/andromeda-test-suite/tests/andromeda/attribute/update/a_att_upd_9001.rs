@@ -61,7 +61,7 @@ async fn a_att_upd_9001_an_update_whose_history_insert_is_refused_leaves_the_ent
         .temporal()
         .query_values(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
         .entity_type(&room_type)
-        .attrs(vec!["temperature".parse()?])
+        .attrs(vec!["temperature"])
         .limit(100)
         .send()
         .await?;

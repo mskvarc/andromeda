@@ -36,7 +36,7 @@ async fn n_ent_prg_0009_a_drop_deletes_every_instance_of_the_attribute() -> Resu
         .purge()
         .entity_type(&vehicle_type)
         .ids(vec![vehicle_id.clone()])
-        .drop(vec!["speed".parse()?])
+        .drop(vec!["speed"])
         .send()
         .await?
         .done()?;

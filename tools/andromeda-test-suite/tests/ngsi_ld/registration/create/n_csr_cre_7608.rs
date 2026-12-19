@@ -29,7 +29,9 @@ async fn n_csr_cre_7608_a_management_interval_with_seven_fraction_digits_is_bad_
     // The model refuses it (invalid timestamp at managementInterval.endAt), so `managementInterval` is written as text.
     let management_interval: RawJson = r#"{"startAt": "2026-01-01T00:00:00Z", "endAt": "2026-03-04T05:06:07.1234567Z"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("managementInterval", &management_interval);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let answer_2 = broker

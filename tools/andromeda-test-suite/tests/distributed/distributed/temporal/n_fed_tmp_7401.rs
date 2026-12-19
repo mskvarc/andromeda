@@ -61,7 +61,7 @@ async fn n_fed_tmp_7401_the_local_evolution_is_restricted_to_the_window_before_t
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::between("2020-08-01T12:00:00Z".parse()?, "2020-08-01T12:06:00Z".parse()?))
+        .selection(temporal_query::between("2020-08-01T12:00:00Z".parse()?, "2020-08-01T12:06:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

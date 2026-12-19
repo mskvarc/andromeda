@@ -71,7 +71,7 @@ async fn e048_01_02_patch_subscription() -> Result<()> {
     let fragment = SubscriptionFragment::builder()
         .notification(NotificationParams::builder(endpoint).format(Representation::Simplified).build()?)
         .build()?;
-    let update = UpdateSubscription { id: &id, fragment: &fragment };
+    let update = UpdateSubscription::builder().id(&id).fragment(&fragment).build();
     let answer = client.send_unchecked(content_type(client.unchecked(&update)?, &XML)?).await;
     expect_that!(&answer, answered(StatusCode::UNSUPPORTED_MEDIA_TYPE));
     broker.subscriptions().delete(&id).send().await.any_answer();
@@ -117,7 +117,7 @@ async fn e048_01_04_post_subscriptions() -> Result<()> {
         .notification(NotificationParams::builder(endpoint).format(Representation::Simplified).build()?)
         .build()?;
     let _subscription = Cleanup::of(&broker).subscription_of(&subscription);
-    let create = CreateSubscription { subscription: &subscription };
+    let create = CreateSubscription::builder().subscription(&subscription).build();
     let request = content_type(client.unchecked(&create)?, &XML)?.uri(api_uri(&client, "subscriptions/")?);
     expect_that!(&client.send_unchecked(request).await, answered(StatusCode::UNSUPPORTED_MEDIA_TYPE));
     broker.subscriptions().delete(&id).send().await.any_answer();

@@ -60,7 +60,7 @@ async fn o_tmp_qry_9080_a_sparse_attribute_of_a_large_type_is_counted_and_paged_
     let page = client
         .temporal()
         .query(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
-        .attrs(vec![fault.clone().into()])
+        .attrs(vec![fault.clone()])
         .count(ResultsCount::Include)
         .locality(Locality::Local)
         .send()
@@ -77,7 +77,7 @@ async fn o_tmp_qry_9080_a_sparse_attribute_of_a_large_type_is_counted_and_paged_
     let page_2 = client
         .temporal()
         .query(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
-        .attrs(vec![fault.clone().into()])
+        .attrs(vec![fault.clone()])
         .count(ResultsCount::Include)
         .locality(Locality::Local)
         .send()
@@ -89,7 +89,7 @@ async fn o_tmp_qry_9080_a_sparse_attribute_of_a_large_type_is_counted_and_paged_
         .temporal()
         .query(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
         .entity_type(&alarm_type)
-        .attrs(vec![fault.clone().into()])
+        .attrs(vec![fault.clone()])
         .locality(Locality::Local)
         .send()
         .await?;
@@ -99,7 +99,7 @@ async fn o_tmp_qry_9080_a_sparse_attribute_of_a_large_type_is_counted_and_paged_
     let page_4 = client
         .temporal()
         .query(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
-        .attrs(vec![fault.into()])
+        .attrs(vec![fault])
         .count(ResultsCount::Include)
         .locality(Locality::Local)
         .send()

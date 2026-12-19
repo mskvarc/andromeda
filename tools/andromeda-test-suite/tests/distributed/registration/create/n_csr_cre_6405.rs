@@ -40,7 +40,9 @@ async fn n_csr_cre_6405_a_context_source_info_jsonld_context_must_be_a_url() -> 
     // The model refuses it (the document breaks the rules of its data type at contextSourceInfo), so `contextSourceInfo` is written as text.
     let context_source_info: RawJson = r####"[{"key": "jsonldContext", "value": "### not a url ###"}]"####.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let registration_2 = CSourceRegistration::builder(source.root_endpoint()?)
@@ -54,7 +56,7 @@ async fn n_csr_cre_6405_a_context_source_info_jsonld_context_must_be_a_url() -> 
     let context_source_info_2: RawJson = format!(r#"[{{"key": "jsonldContext", "value": "{core}"}}]"#).parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("contextSourceInfo", &context_source_info_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

@@ -43,7 +43,7 @@ async fn n_fed_tmp_9028_a_source_paging_100_of_250_instances_answers_a_temporal_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&vehicle_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(first.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -65,7 +65,7 @@ async fn n_fed_tmp_9028_a_source_paging_100_of_250_instances_answers_a_temporal_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&vehicle_id)
-        .temporal_q(temporal_query::after("2020-01-01T01:38:00.000001Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T01:38:00.000001Z".parse()?))
         .send()
         .await?;
     expect_that!(resumed.status, eq(StatusCode::OK));

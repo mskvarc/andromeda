@@ -17,7 +17,6 @@ use ngsi_ld::{
     },
 };
 use sonic_rs::json;
-use std::num::NonZeroU32;
 
 /// The pair suffix of the Buildings and Cities of the cases.
 const PAIR: &str = "019-20";
@@ -40,7 +39,7 @@ async fn e019_20_01_query_inline_with_pick_on_linking_entity() -> Result<()> {
         .entity_type("Building")
         .pick(projection::member(EntityMember::Id).attribute("name").build()?)
         .join(Join::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .locality(Locality::Local)
         .send()
         .await;
@@ -73,7 +72,7 @@ async fn e019_20_02_query_flat_with_pick_on_linking_entity() -> Result<()> {
         .entity_type("Building")
         .pick(projection::member(EntityMember::Id).attribute("name").build()?)
         .join(Join::Flat)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .locality(Locality::Local)
         .send()
         .await;
@@ -110,7 +109,7 @@ async fn e019_20_03_query_inline_with_pick_on_linked_entity() -> Result<()> {
                 .build()?,
         )
         .join(Join::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .locality(Locality::Local)
         .send()
         .await;
@@ -161,7 +160,7 @@ async fn e019_20_04_query_flat_with_pick_on_linked_entity() -> Result<()> {
                 .build()?,
         )
         .join(Join::Flat)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .locality(Locality::Local)
         .send()
         .await;

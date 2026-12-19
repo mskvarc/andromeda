@@ -14,7 +14,11 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, EntityFragment, NgsiLdMediaType, Property},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Merge Entity with temperature 100 over temperature 25 CEL answers 204; the Entity holds 100 CEL, the
@@ -49,8 +53,8 @@ async fn o_tmp_cwh_9010_merge_entity_records_the_instance_with_the_unit_code_it_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_merge_unit_code_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["temperature".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let evolution = retrieved_2.body();

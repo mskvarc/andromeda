@@ -55,7 +55,7 @@ async fn o_tmp_cwh_9028_the_latest_instance_has_one_modified_at_in_both_represen
     let retrieved_2 = json
         .temporal()
         .retrieve(&sensor_one_instant_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .system_attributes(SystemAttributes::Include)
         .send()
         .await?;

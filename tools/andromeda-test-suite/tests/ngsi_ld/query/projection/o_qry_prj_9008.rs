@@ -22,7 +22,7 @@ async fn o_qry_prj_9008_attrs_beside_pick_or_omit_in_a_query_body_is_bad_request
         .method(QueryMethod::Post)
         .entity_type(&namespace.entity_type("Vehicle")?)
         .pick("speed".parse::<Projection>()?)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());
@@ -33,7 +33,7 @@ async fn o_qry_prj_9008_attrs_beside_pick_or_omit_in_a_query_body_is_bad_request
         .method(QueryMethod::Post)
         .entity_type(&namespace.entity_type("Vehicle")?)
         .omit("speed".parse::<Projection>()?)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());

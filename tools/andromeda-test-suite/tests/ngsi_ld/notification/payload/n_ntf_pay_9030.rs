@@ -45,9 +45,7 @@ async fn n_ntf_pay_9030_a_subscription_lang_reduces_a_language_property_to_that_
     let lang: RawJson = r#""de""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_lang.render())?.set_member("lang", &lang);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_lang,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_lang).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));

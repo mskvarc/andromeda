@@ -24,7 +24,7 @@ async fn e006_03_01_invalid_json() -> Result<()> {
     let ids = [namespace.urn("Building", "randomUUID")?];
     let entity = Entity::builder().id(namespace.urn("Building", "randomUUID")?).entity_type("Building").build()?;
     let document = UncheckedDocument::from_entity(&entity, Lossless::Normalized);
-    let request = client.unchecked(&BatchDelete { ids: &ids })?.documents(&[document]);
+    let request = client.unchecked(&BatchDelete::builder().ids(&ids).build())?.documents(&[document]);
     let answer = client.send_unchecked(with_doubled_separator(request)).await;
     verify_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest).with_title())?;
     Ok(())

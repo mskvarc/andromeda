@@ -18,7 +18,7 @@ use indexmap::IndexMap;
 use ngsi_ld::{
     http::{headers::Accept, operation::SystemAttributes},
     model::{Entity, NgsiLdMediaType, Value},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Merge Entity whose Fragment holds an Attribute as the empty object {} merges it as a concise Property
@@ -76,7 +76,7 @@ async fn n_ent_mrg_2701_a_concise_empty_object_attribute_is_merged_as_its_value(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved_3.body();

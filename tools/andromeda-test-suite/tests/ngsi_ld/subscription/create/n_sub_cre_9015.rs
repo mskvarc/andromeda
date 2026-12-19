@@ -34,9 +34,7 @@ async fn n_sub_cre_9015_a_malformed_q_is_bad_request_data() -> Result<()> {
     let q: RawJson = r#""(invalidQuery""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_bad_q.render())?.set_member("q", &q);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_bad_q,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_bad_q).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());

@@ -49,9 +49,7 @@ async fn n_sub_cre_9016_an_ngsild_conformance_that_is_not_major_dot_minor_is_bad
     let ngsild_conformance: RawJson = r#""1""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_malformed_0.render())?.set_member("ngsildConformance", &ngsild_conformance);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_malformed_0,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_malformed_0).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -72,9 +70,7 @@ async fn n_sub_cre_9016_an_ngsild_conformance_that_is_not_major_dot_minor_is_bad
     let ngsild_conformance_2: RawJson = r#""1.2.3""#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_malformed_1.render())?.set_member("ngsildConformance", &ngsild_conformance_2);
     let request_2 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_malformed_1,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_malformed_1).build())?
         .document(&document_2);
     let answer_3 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -95,9 +91,7 @@ async fn n_sub_cre_9016_an_ngsild_conformance_that_is_not_major_dot_minor_is_bad
     let ngsild_conformance_3: RawJson = r#""abc""#.parse()?;
     let document_3 = UncheckedDocument::try_from(subscription_malformed_2.render())?.set_member("ngsildConformance", &ngsild_conformance_3);
     let request_3 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_malformed_2,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_malformed_2).build())?
         .document(&document_3);
     let answer_5 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_5, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -118,9 +112,7 @@ async fn n_sub_cre_9016_an_ngsild_conformance_that_is_not_major_dot_minor_is_bad
     let ngsild_conformance_4: RawJson = r#""""#.parse()?;
     let document_4 = UncheckedDocument::try_from(subscription_malformed_3.render())?.set_member("ngsildConformance", &ngsild_conformance_4);
     let request_4 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_malformed_3,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_malformed_3).build())?
         .document(&document_4);
     let answer_7 = broker.send_unchecked(request_4).await;
     expect_that!(&answer_7, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -141,9 +133,7 @@ async fn n_sub_cre_9016_an_ngsild_conformance_that_is_not_major_dot_minor_is_bad
     let ngsild_conformance_5: RawJson = r#""v1.4""#.parse()?;
     let document_5 = UncheckedDocument::try_from(subscription_malformed_4.render())?.set_member("ngsildConformance", &ngsild_conformance_5);
     let request_5 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_malformed_4,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_malformed_4).build())?
         .document(&document_5);
     let answer_9 = broker.send_unchecked(request_5).await;
     expect_that!(&answer_9, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -164,9 +154,7 @@ async fn n_sub_cre_9016_an_ngsild_conformance_that_is_not_major_dot_minor_is_bad
     let ngsild_conformance_6: RawJson = "1.4".parse()?;
     let document_6 = UncheckedDocument::try_from(subscription_malformed_5.render())?.set_member("ngsildConformance", &ngsild_conformance_6);
     let request_6 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_malformed_5,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_malformed_5).build())?
         .document(&document_6);
     let answer_11 = broker.send_unchecked(request_6).await;
     expect_that!(&answer_11, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -187,9 +175,7 @@ async fn n_sub_cre_9016_an_ngsild_conformance_that_is_not_major_dot_minor_is_bad
     let ngsild_conformance_7: RawJson = "null".parse()?;
     let document_7 = UncheckedDocument::try_from(subscription_malformed_6.render())?.set_member("ngsildConformance", &ngsild_conformance_7);
     let request_7 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_malformed_6,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_malformed_6).build())?
         .document(&document_7);
     let answer_13 = broker.send_unchecked(request_7).await;
     expect_that!(&answer_13, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -212,10 +198,7 @@ async fn n_sub_cre_9016_an_ngsild_conformance_that_is_not_major_dot_minor_is_bad
     let ngsild_conformance_8: RawJson = r#""1.2.3""#.parse()?;
     let document_8 = UncheckedDocument::try_from(fragment.render())?.set_member("ngsildConformance", &ngsild_conformance_8);
     let request_8 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_malformed_update_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_malformed_update_id).fragment(&fragment).build())?
         .document(&document_8);
     let answer_15 = broker.send_unchecked(request_8).await;
     expect_that!(&answer_15, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

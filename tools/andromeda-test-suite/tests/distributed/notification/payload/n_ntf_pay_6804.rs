@@ -71,7 +71,9 @@ async fn n_ntf_pay_6804_a_reassembled_notification_leaves_out_the_entities_the_s
     // The model refuses it (a subscription splitEntities Split), so `splitEntities` is written as text.
     let split_entities: RawJson = "true".parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("splitEntities", &split_entities);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let fragment = EntityFragment::builder().property("mileage", 1).build()?;

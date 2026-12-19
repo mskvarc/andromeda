@@ -29,7 +29,7 @@ async fn a_ten_prv_9029_a_registration_on_a_new_tenant_with_an_undefined_paramet
     // Register Context Source defines no parameter, so the typed registration is sent to the target as written.
     let request = new
         .client
-        .unchecked(&RegisterContextSource { registration: &registration })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
         .uri(api_uri(&new.client, "csourceRegistrations?unknownParameter=1")?);
     let answer = new.client.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

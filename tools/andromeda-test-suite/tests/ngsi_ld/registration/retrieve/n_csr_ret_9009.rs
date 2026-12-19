@@ -51,7 +51,7 @@ async fn n_csr_ret_9009_retrieve_registration_refuses_lang() -> Result<()> {
     let retrieved = broker.registrations().retrieve(&registration_id).send().await?;
     expect_that!(retrieved.id(), eq(&registration_id));
     expect_that!(
-        retrieved.properties().get(&"label".parse::<ContextSourcePropertyName>()?),
+        retrieved.property(&"label".parse::<ContextSourcePropertyName>()?),
         some(eq(&language_property_value(&[("en", "Fleet"), ("fr", "Flotte")])))
     );
     Ok(())

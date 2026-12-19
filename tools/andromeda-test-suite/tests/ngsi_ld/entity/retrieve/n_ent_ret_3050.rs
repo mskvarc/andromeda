@@ -42,7 +42,7 @@ async fn n_ent_ret_3050_attrs_naming_a_full_iri_projects_the_entity_under_a_user
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory")])
         .send()
         .await?;
     let entity = retrieved.body();
@@ -53,7 +53,7 @@ async fn n_ent_ret_3050_attrs_naming_a_full_iri_projects_the_entity_under_a_user
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec!["ex:airQualityLevel".parse()?])
+        .attrs(vec!["ex:airQualityLevel"])
         .send()
         .await?;
     let entity_2 = retrieved_2.body();
@@ -64,7 +64,7 @@ async fn n_ent_ret_3050_attrs_naming_a_full_iri_projects_the_entity_under_a_user
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec!["subCategory".parse()?])
+        .attrs(vec!["subCategory"])
         .send()
         .await?;
     let entity_3 = retrieved_3.body();
@@ -77,7 +77,7 @@ async fn n_ent_ret_3050_attrs_naming_a_full_iri_projects_the_entity_under_a_user
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec![format!("https://test.andromeda/{namespace}/floors").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/floors")])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));

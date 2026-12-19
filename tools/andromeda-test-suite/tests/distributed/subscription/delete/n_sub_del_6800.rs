@@ -85,14 +85,14 @@ async fn n_sub_del_6800_deleting_a_subscription_deletes_its_copy_on_every_suppor
     ));
     let forwarded = source.wait_for_matching(&forwarded_request, 1).await?;
     expect_that!(forwarded, len(eq(1)));
-    let copy_s1 = forwarded_body::subscription(forwarded.first().or_fail()?)?.id().or_fail()?.clone();
+    let copy_s1 = forwarded_body::subscription(forwarded.first().or_fail()?)?.id().clone();
     let forwarded_request_2 = SourceRequest::new(Method::POST, "/s2/ngsi-ld/v1/subscriptions").body(BodyPattern::SelectsBelow(
         "$.entities".parse()?,
         format!("$[?(@.type == 'https://uri.etsi.org/ngsi-ld/default-context/Vehicle_{namespace}')]").parse()?,
     ));
     let forwarded_2 = source.wait_for_matching(&forwarded_request_2, 1).await?;
     expect_that!(forwarded_2, len(eq(1)));
-    let copy_s2 = forwarded_body::subscription(forwarded_2.first().or_fail()?)?.id().or_fail()?.clone();
+    let copy_s2 = forwarded_body::subscription(forwarded_2.first().or_fail()?)?.id().clone();
     broker.subscriptions().delete(&subscription_id).send().await?;
     let forwarded_3 = source
         .wait_for_on(Method::DELETE, &format!("/s1/ngsi-ld/v1/subscriptions/{copy_s1}"), 1)

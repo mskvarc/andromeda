@@ -58,7 +58,7 @@ async fn o_tmp_adl_0010_a_deleted_core_written_evolution_restarts_with_the_next_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_restarted_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved_2.body();
@@ -72,7 +72,7 @@ async fn o_tmp_adl_0010_a_deleted_core_written_evolution_restarts_with_the_next_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_restarted_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution_2 = retrieved_3.body();

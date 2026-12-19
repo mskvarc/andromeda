@@ -37,10 +37,7 @@ async fn n_sub_upd_9016_an_update_naming_an_entity_member_in_notification_attrib
         let attributes = format!(r#"["speed", "{member}"]"#);
         let document = with_notification_members(&fragment.render(), &[("attributes", &attributes)])?;
         let request = broker
-            .unchecked(&UpdateSubscription {
-                id: &subscription_id,
-                fragment: &fragment,
-            })?
+            .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
             .document(&document);
         let refused = broker.send_unchecked(request).await;
         expect_that!(

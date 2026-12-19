@@ -56,7 +56,7 @@ async fn n_csr_qry_6609_lang_is_checked_and_leaves_a_language_map_member_as_regi
         expect_that!(registrations, len(eq(1)));
         expect_that!(registrations, nth(0, has_id(&registration_id)));
         expect_that!(
-            registrations.first().and_then(|registration| registration.properties().get(&label_name)),
+            registrations.first().and_then(|registration| registration.property(&label_name)),
             some(eq(&fleet_label))
         );
     }

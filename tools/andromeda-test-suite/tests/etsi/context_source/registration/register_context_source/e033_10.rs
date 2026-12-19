@@ -58,7 +58,9 @@ async fn e033_10_01_different_data_structure_than_csource_registration() -> Resu
         .remove_member("endpoint");
     let client = ld_json_body_client(&tenant, &vocabulary)?;
     let _registration = Cleanup::of(&client).registration_of(&placeholder);
-    let request = client.unchecked(&RegisterContextSource { registration: &placeholder })?.document(&document);
+    let request = client
+        .unchecked(&RegisterContextSource::builder().registration(&placeholder).build())?
+        .document(&document);
     refused_without_location(&tenant, request).await
 }
 
@@ -85,6 +87,8 @@ async fn e033_10_02_create_a_context_source_registration_with_a_date_in_the_past
     let document = UncheckedDocument::try_from(registration.render())?.set_member("expiresAt", &past);
     let client = ld_json_body_client(&broker, &vocabulary)?;
     let _registration = Cleanup::of(&client).registration_of(&registration);
-    let request = client.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = client
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     refused_without_location(&broker, request).await
 }

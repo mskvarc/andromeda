@@ -11,7 +11,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::headers::Accept,
+    http::{headers::Accept, operation::TemporalSelection},
     model::{NgsiLdMediaType, Property, evolution::TemporalEntity},
     query::temporal_query::AggregationMethods,
 };
@@ -47,7 +47,13 @@ async fn o_tmp_agg_0043_each_dataset_is_aggregated_on_its_own() -> Result<()> {
     // The answer holds the attribute once per dataset as an array, which the typed aggregated reader cannot hold, so
     // the typed request is answered as received.
     let methods = "avg".parse::<AggregationMethods>()?;
-    let aggregated = retrieve_unread(&broker.with_accept(Accept::new(NgsiLdMediaType::Json)), &agg_id, unbounded(&methods), &[]).await?;
+    let aggregated = retrieve_unread(
+        &broker.with_accept(Accept::new(NgsiLdMediaType::Json)),
+        &agg_id,
+        TemporalSelection::Default(&unbounded(methods)),
+        &[],
+    )
+    .await?;
     expect_that!(aggregated.status(), eq(StatusCode::OK));
     expect_that!(aggregated.body(), json_count("$.speed", 2));
     expect_that!(

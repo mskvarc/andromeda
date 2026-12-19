@@ -65,7 +65,7 @@ async fn n_ent_ret_0034_attrs_of_a_thirty_attribute_entity_answers_only_the_list
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec!["a07".parse()?, "a21".parse()?])
+        .attrs(vec!["a07", "a21"])
         .send()
         .await?;
     let entity = retrieved.body();
@@ -81,7 +81,7 @@ async fn n_ent_ret_0034_attrs_of_a_thirty_attribute_entity_answers_only_the_list
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec!["a07".parse()?, "a99".parse()?])
+        .attrs(vec!["a07", "a99"])
         .send()
         .await?;
     let entity_2 = retrieved_2.body();
@@ -93,7 +93,7 @@ async fn n_ent_ret_0034_attrs_of_a_thirty_attribute_entity_answers_only_the_list
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec!["a99".parse()?])
+        .attrs(vec!["a99"])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));

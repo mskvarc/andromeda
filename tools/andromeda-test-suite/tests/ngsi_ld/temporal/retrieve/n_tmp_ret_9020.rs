@@ -67,7 +67,7 @@ async fn n_tmp_ret_9020_the_content_range_follows_the_direction_and_the_timerel(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_content_range_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -84,7 +84,7 @@ async fn n_tmp_ret_9020_the_content_range_follows_the_direction_and_the_timerel(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_content_range_id)
-        .temporal_q(temporal_query::before("2024-01-02T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2024-01-02T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed_2.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -101,7 +101,7 @@ async fn n_tmp_ret_9020_the_content_range_follows_the_direction_and_the_timerel(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_content_range_id)
-        .temporal_q(temporal_query::between("2023-12-31T00:00:00Z".parse()?, "2024-01-02T00:00:00Z".parse()?))
+        .selection(temporal_query::between("2023-12-31T00:00:00Z".parse()?, "2024-01-02T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed_3.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -118,7 +118,7 @@ async fn n_tmp_ret_9020_the_content_range_follows_the_direction_and_the_timerel(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_content_range_id)
-        .temporal_q(temporal_query::before("2024-01-02T00:00:00Z".parse()?).last_n(25))
+        .selection(temporal_query::before("2024-01-02T00:00:00Z".parse()?).last_n(25))
         .send()
         .await?;
     expect_that!(headed_4.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -135,7 +135,7 @@ async fn n_tmp_ret_9020_the_content_range_follows_the_direction_and_the_timerel(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_content_range_id)
-        .temporal_q(temporal_query::between("2023-12-31T00:00:00Z".parse()?, "2024-01-02T00:00:00Z".parse()?).last_n(25))
+        .selection(temporal_query::between("2023-12-31T00:00:00Z".parse()?, "2024-01-02T00:00:00Z".parse()?).last_n(25))
         .send()
         .await?;
     expect_that!(headed_5.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -152,7 +152,7 @@ async fn n_tmp_ret_9020_the_content_range_follows_the_direction_and_the_timerel(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_content_range_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).last_n(25))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).last_n(25))
         .send()
         .await?;
     expect_that!(headed_6.status, eq(StatusCode::PARTIAL_CONTENT));

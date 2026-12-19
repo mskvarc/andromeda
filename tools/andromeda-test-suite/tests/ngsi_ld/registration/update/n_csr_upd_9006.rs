@@ -38,10 +38,7 @@ async fn n_csr_upd_9006_an_update_declaring_merge_patch_json_is_applied_as_json(
     let fragment = RegistrationFragment::builder().description("after").build()?;
     // No typed operation sends application/merge-patch+json, so the typed update goes out under that media type.
     let request = content_type(
-        broker.unchecked(&UpdateRegistration {
-            id: &registration_id,
-            fragment: &fragment,
-        })?,
+        broker.unchecked(&UpdateRegistration::builder().id(&registration_id).fragment(&fragment).build())?,
         &ContentType::MergePatch.media_type(),
     )?;
     let answer = broker.send_unchecked(request).await;

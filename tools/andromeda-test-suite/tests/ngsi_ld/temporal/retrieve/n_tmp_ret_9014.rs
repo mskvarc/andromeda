@@ -29,7 +29,7 @@ async fn n_tmp_ret_9014_an_observed_at_keeps_its_milliseconds() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&t_milliseconds_id)
-        .temporal_q(temporal_query::after("2026-03-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2026-03-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

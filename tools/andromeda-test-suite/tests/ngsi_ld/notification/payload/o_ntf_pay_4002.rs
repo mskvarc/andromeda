@@ -72,7 +72,7 @@ async fn o_ntf_pay_4002_a_notification_with_pick_and_omit_carries_the_picked_mem
                 .build()?,
         )
         .build()?;
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription_2 })?;
+    let request = broker.unchecked(&CreateSubscription::builder().subscription(&subscription_2).build())?;
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     Ok(())

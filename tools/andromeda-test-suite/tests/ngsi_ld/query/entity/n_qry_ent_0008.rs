@@ -82,7 +82,7 @@ async fn n_qry_ent_0008_dataset_id_none_keeps_only_the_default_instances() -> Re
         .entities()
         .query()
         .entity_type(&building_type)
-        .attrs(vec!["name".parse()?])
+        .attrs(vec!["name"])
         .dataset_ids(vec![default_dataset.clone()])
         .send()
         .await?;

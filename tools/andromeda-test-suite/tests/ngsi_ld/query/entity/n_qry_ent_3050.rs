@@ -53,7 +53,7 @@ async fn n_qry_ent_3050_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query()
-        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory")])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));
@@ -72,7 +72,7 @@ async fn n_qry_ent_3050_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query()
-        .attrs(vec!["subCategory".parse()?])
+        .attrs(vec!["subCategory"])
         .send()
         .await?;
     expect_that!(page_2.items(), len(eq(1)));
@@ -82,7 +82,7 @@ async fn n_qry_ent_3050_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query()
-        .attrs(vec!["ex:subCategory".parse()?])
+        .attrs(vec!["ex:subCategory"])
         .send()
         .await?;
     expect_that!(page_3.items(), len(eq(1)));
@@ -95,10 +95,7 @@ async fn n_qry_ent_3050_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query()
-        .attrs(vec![
-            format!("https://test.andromeda/{namespace}/subCategory").parse()?,
-            "airQualityLevel".parse()?,
-        ])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory"), "airQualityLevel".to_owned()])
         .send()
         .await?;
     expect_that!(page_4.items(), len(eq(2)));
@@ -120,8 +117,8 @@ async fn n_qry_ent_3050_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .entities()
         .query()
         .attrs(vec![
-            format!("https://test.andromeda/{namespace}/subCategory").parse()?,
-            format!("https://test.andromeda/{namespace}/airQualityLevel").parse()?,
+            format!("https://test.andromeda/{namespace}/subCategory"),
+            format!("https://test.andromeda/{namespace}/airQualityLevel"),
         ])
         .send()
         .await?;
@@ -132,7 +129,7 @@ async fn n_qry_ent_3050_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .entities()
         .query()
         .entity_type(&building_type)
-        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory")])
         .send()
         .await?;
     expect_that!(page_6.items(), len(eq(1)));
@@ -142,7 +139,7 @@ async fn n_qry_ent_3050_attrs_naming_a_full_iri_selects_the_entity_under_a_user_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query_simplified()
-        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory")])
         .spelling(RepresentationSpelling::default().in_options().key_values())
         .send()
         .await?;

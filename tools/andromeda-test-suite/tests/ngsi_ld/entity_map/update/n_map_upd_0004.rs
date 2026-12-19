@@ -15,6 +15,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{UncheckedDocument, headers::Accept, operation::UpdateEntityMap},
     model::{APPLICATION_LD_JSON, DateTime, Entity, ErrorType, NgsiLdMediaType, Property, RawJson},
+    registration::EntityMapFragment,
 };
 
 /// Pins: Update `EntityMap` answers 400 `BadRequestData` for an application/ld+json fragment without @context and
@@ -45,10 +46,8 @@ async fn n_map_upd_0004_a_context_in_the_wrong_body_or_none_in_a_json_ld_body_is
         .await?
         .expecting(StatusCode::CREATED)?;
     let map_id = &created.body().id;
-    let update = UpdateEntityMap {
-        id: map_id,
-        expires_at: &plus_4h,
-    };
+    let moved = EntityMapFragment::new(plus_4h);
+    let update = UpdateEntityMap::builder().id(map_id).fragment(&moved).build();
     // The typed update never sends an ld+json body without its context, so the media type is replaced.
     let without_context = UncheckedDocument::empty().set_text("expiresAt", &plus_4h.to_string());
     let request = content_type(broker.unchecked(&update)?.document_as_is(&without_context), &APPLICATION_LD_JSON)?;

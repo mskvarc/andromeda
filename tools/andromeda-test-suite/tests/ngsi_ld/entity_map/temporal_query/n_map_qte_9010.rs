@@ -35,9 +35,11 @@ async fn n_map_qte_9010_a_forwarded_temporal_entity_map_creation_names_only_what
     let vehicle_id = namespace.urn("Vehicle", 1)?;
     let registration_id = namespace.registration_id(1)?;
     let map_id = format!("urn:ngsi-ld:EntityMap:{namespace}-remote").parse::<EntityMapId>()?;
-    let mut map = EntityMap::new(map_id.clone(), "2099-01-01T00:00:00Z".parse()?);
-    map.entity_map.insert(vehicle_id.clone(), vec![EntitySource::Local]);
-    let map = map;
+    let map = EntityMap::builder()
+        .id(map_id.clone())
+        .expires_at("2099-01-01T00:00:00Z".parse()?)
+        .entity_map([(vehicle_id.clone(), vec![EntitySource::Local])])
+        .build();
     source
         .answer(
             Method::GET,

@@ -55,7 +55,7 @@ async fn n_ctx_exp_9084_a_relative_identifier_in_a_selector_under_a_body_base_is
         .build()?;
     let subscribing = UncheckedDocument::try_from(subscription.render())?.set_member("entities", &entities);
     let request = body_context
-        .unchecked(&CreateSubscription { subscription: &subscription })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
         .document(&subscribing);
     expect_that!(
         &body_context.send_unchecked(request).await,
@@ -69,7 +69,7 @@ async fn n_ctx_exp_9084_a_relative_identifier_in_a_selector_under_a_body_base_is
     let information: RawJson = format!(r#"[{{"entities": [{{"id": "e1", "type": "{}"}}]}}]"#, ids.entity_type).parse()?;
     let registering = UncheckedDocument::try_from(registration.render())?.set_member("information", &information);
     let request = body_context
-        .unchecked(&RegisterContextSource { registration: &registration })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
         .document(&registering);
     expect_that!(
         &body_context.send_unchecked(request).await,

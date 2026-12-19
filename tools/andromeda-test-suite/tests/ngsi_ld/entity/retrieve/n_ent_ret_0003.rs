@@ -35,7 +35,7 @@ async fn n_ent_ret_0003_attrs_naming_no_held_attribute_is_resource_not_found() -
         .with_accept(Accept::new(NgsiLdMediaType::JsonLd))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec!["property_not_found".parse()?])
+        .attrs(vec!["property_not_found"])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound).with_title());
@@ -44,7 +44,7 @@ async fn n_ent_ret_0003_attrs_naming_no_held_attribute_is_resource_not_found() -
         .with_accept(Accept::new(NgsiLdMediaType::JsonLd))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec!["color".parse()?])
+        .attrs(vec!["color"])
         .send()
         .await;
     expect_that!(&answer_2, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));
@@ -53,7 +53,7 @@ async fn n_ent_ret_0003_attrs_naming_no_held_attribute_is_resource_not_found() -
         .with_accept(Accept::new(NgsiLdMediaType::JsonLd))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec!["name".parse()?])
+        .attrs(vec!["name"])
         .send()
         .await?;
     let entity = retrieved.body();

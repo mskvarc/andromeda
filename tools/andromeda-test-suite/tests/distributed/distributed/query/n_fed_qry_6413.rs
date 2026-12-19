@@ -44,7 +44,9 @@ async fn n_fed_qry_6413_the_registration_tenant_is_sent_as_the_tenant_header() -
     // The model refuses it (a registration tenant), so `tenant` is written as text.
     let tenant: RawJson = format!(r#""remote{namespace}""#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("tenant", &tenant);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

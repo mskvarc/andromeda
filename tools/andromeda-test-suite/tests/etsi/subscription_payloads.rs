@@ -40,7 +40,7 @@ pub(crate) fn key_values_notification_reporting(uri: &Url, reporting: SystemAttr
     let sys_attrs = match reporting {
         SystemAttributeReporting::Unspecified => "",
         SystemAttributeReporting::Include => r#","sysAttrs":true"#,
-        SystemAttributeReporting::Omit => r#","sysAttrs":false"#,
+        SystemAttributeReporting::Exclude => r#","sysAttrs":false"#,
     };
     Ok(format!(r#"{{"format":"keyValues","endpoint":{{"uri":"{uri}","accept":"application/json"}}{sys_attrs}}}"#).parse()?)
 }

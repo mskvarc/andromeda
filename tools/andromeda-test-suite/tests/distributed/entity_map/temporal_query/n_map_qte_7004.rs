@@ -41,7 +41,7 @@ async fn n_map_qte_7004_an_attribute_selector_keeps_the_entities_holding_a_selec
         .entity_maps()
         .create_temporal(temporal_query::before("2022-01-01T00:00:00Z".parse()?))
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?
         .expecting(StatusCode::CREATED)?;

@@ -42,7 +42,7 @@ async fn o_tmp_agg_9016_a_month_period_before_time_at_ends_at_time_at() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::before("2026-03-15T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::Sum])
                 .aggregation_period("P1M".parse()?),

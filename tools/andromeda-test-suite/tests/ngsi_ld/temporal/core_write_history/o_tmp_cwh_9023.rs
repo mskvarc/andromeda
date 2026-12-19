@@ -5,7 +5,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, NgsiLdMediaType, Property},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: three Batch Entity Upserts of a `WeatherObserved` carrying temperature and humidity with one `observedAt`,
@@ -47,7 +47,7 @@ async fn o_tmp_cwh_9023_three_upserts_restating_humidity_record_one_humidity_and
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&weather_observed_restated_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved.body();

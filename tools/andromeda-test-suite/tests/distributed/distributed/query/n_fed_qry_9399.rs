@@ -43,7 +43,9 @@ async fn n_fed_qry_9399_the_registrations_tenant_is_forwarded_not_the_context_so
     // The model refuses it (a registration contextSourceInfo), so `contextSourceInfo` is written as text.
     let context_source_info: RawJson = r#"[{"key": "NGSILD-Tenant", "value": "evil-tenant"}, {"key": "Content-Length", "value": "999999"}]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

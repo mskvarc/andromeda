@@ -20,6 +20,7 @@ use ngsi_ld::{
         operation::{NormalizedTemporal, RetrieveEntity, RetrieveTemporalEvolution, TemporalSelection},
     },
     model::{AttributeKind, EntityId, ListRelationship, Lossless, NgsiLdMediaType, OneOrMany, Relationship, evolution::TemporalEntity},
+    query::temporal_query::DefaultRange,
 };
 
 /// Pins: A Create Temporal Evolution whose Relationship object and `ListRelationship` `objectList` percent-encode the colons
@@ -74,12 +75,8 @@ async fn n_tmp_ups_9026_a_percent_encoded_relationship_object_is_recorded_as_wri
     let retrieved_3 = client.entities().retrieve(&room_encoded_id).send().await?;
     expect_that!(retrieved_3.body(), has_attribute("locatedIn", relationship().object(building_id)));
     // The typed identifier cannot tell two spellings of one URI apart, so the answers are also read as received.
-    let selection = TemporalSelection::Unbounded {
-        time_property: None,
-        last_n: None,
-        aggregation_methods: None,
-        aggregation_period: None,
-    };
+    let whole = DefaultRange::default();
+    let selection = TemporalSelection::Default(&whole);
     let temporal = RetrieveTemporalEvolution::builder()
         .id(&room_encoded_id)
         .selection(selection)

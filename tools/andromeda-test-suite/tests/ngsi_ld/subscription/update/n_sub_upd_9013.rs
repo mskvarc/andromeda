@@ -36,10 +36,7 @@ async fn n_sub_upd_9013_an_empty_attributes_pick_or_omit_in_a_notification_fragm
         // The model builds no empty attributes, pick or omit, so the member is added to the written notification.
         let document = with_notification_members(&fragment.render(), &[(member, "[]")])?;
         let request = broker
-            .unchecked(&UpdateSubscription {
-                id: &subscription_id,
-                fragment: &fragment,
-            })?
+            .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
             .document(&document);
         let refused = broker.send_unchecked(request).await;
         expect_that!(&refused, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

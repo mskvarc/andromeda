@@ -56,7 +56,7 @@ async fn o_cmn_err_2010_temporal_write_operations_with_an_unknown_parameter_are_
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
     // The operation defines no `invalidParam` parameter; the request carries it as written.
     let request_3 = broker
-        .unchecked(&DeleteTemporalEvolution { id: &device_id })?
+        .unchecked(&DeleteTemporalEvolution::builder().id(&device_id).build())?
         .uri(api_uri(&broker, &format!("temporal/entities/{device_id}?invalidParam=invalidValue"))?);
     let answer_3 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

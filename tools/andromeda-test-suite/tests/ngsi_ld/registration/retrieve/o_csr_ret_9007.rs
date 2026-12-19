@@ -38,7 +38,9 @@ async fn o_csr_ret_9007_a_registration_location_reads_back_as_its_nearest_double
     // The ordinates carry eighteen decimals, which a double cannot hold, so `location` is written as text.
     let location: RawJson = r#"{"type": "Point", "coordinates": [13.123456789012345678, 52.123456789012345678]}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // The ordinates are pinned as the broker writes their digits, which the typed geometry reads into numbers, so the

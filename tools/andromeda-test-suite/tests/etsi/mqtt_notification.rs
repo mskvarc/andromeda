@@ -135,7 +135,7 @@ pub(crate) async fn mqtt_notification(
         .notification(NotificationParams::builder(endpoint).build()?)
         .build()?;
     let _subscription = Cleanup::of(&broker).subscription(&id);
-    let subscribed = send_to(&as_list, &CreateSubscription { subscription: &subscription }, "subscriptions/").await;
+    let subscribed = send_to(&as_list, &CreateSubscription::builder().subscription(&subscription).build(), "subscriptions/").await;
     verify_that!(&subscribed, answered(StatusCode::CREATED))?;
     sleep(Duration::from_secs(1)).await;
     observer.clear().await;

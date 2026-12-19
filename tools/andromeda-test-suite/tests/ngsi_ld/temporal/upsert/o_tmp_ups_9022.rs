@@ -77,7 +77,7 @@ async fn o_tmp_ups_9022_an_undated_scope_restated_by_a_backfill_is_one_scope_ins
         .temporal()
         .query(temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-01T01:00:00Z".parse()?))
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .scope_q(format!("/{namespace}/A").as_str().parse::<ScopeQuery>()?)
         .ids(vec![vehicle_undated_backfill_id.clone()])
         .send()

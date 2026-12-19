@@ -43,7 +43,7 @@ async fn n_csr_cre_0006_a_registration_with_a_location_reads_back_with_it() -> R
     let location: RawJson = r#"{"type": "Point", "coordinates": [-8.521, 41.2]}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("location", &location);
     let request = body_context
-        .unchecked(&RegisterContextSource { registration: &registration })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
         .document(&document);
     let answer = body_context.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));

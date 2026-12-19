@@ -60,7 +60,7 @@ async fn a_ext_lng_0009_query_context_source_registrations_ignores_the_accepted_
     expect_that!(registrations, nth(0, has_id(&registration_id)));
     let label_name = "label".parse::<ContextSourcePropertyName>()?;
     expect_that!(
-        registrations.first().and_then(|registration| registration.properties().get(&label_name)),
+        registrations.first().and_then(|registration| registration.property(&label_name)),
         some(eq(&label))
     );
     Ok(())

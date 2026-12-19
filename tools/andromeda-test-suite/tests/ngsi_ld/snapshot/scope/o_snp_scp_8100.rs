@@ -47,10 +47,12 @@ async fn o_snp_scp_8100_a_registration_operation_naming_a_snapshot_is_refused_an
     broker.registrations().register(&kept).send().await?;
     let on_snapshot = broker.on_snapshot(&snapshot_id);
     let created = broker
-        .send_unchecked(on_snapshot.unchecked(&RegisterContextSource { registration: &refused })?)
+        .send_unchecked(on_snapshot.unchecked(&RegisterContextSource::builder().registration(&refused).build())?)
         .await;
     expect_that!(&created, refused_on_snapshot(&snapshot_id));
-    let deleted = broker.send_unchecked(on_snapshot.unchecked(&DeleteRegistration { id: &kept_id })?).await;
+    let deleted = broker
+        .send_unchecked(on_snapshot.unchecked(&DeleteRegistration::builder().id(&kept_id).build())?)
+        .await;
     expect_that!(&deleted, refused_on_snapshot(&snapshot_id));
     let absent = broker
         .with_responses()

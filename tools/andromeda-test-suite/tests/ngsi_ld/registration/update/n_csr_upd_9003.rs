@@ -40,7 +40,9 @@ async fn n_csr_upd_9003_a_json_null_is_bad_request_data_and_the_ngsi_ld_null_rem
     // A plain `tier` is a Context Source Property written without its Property wrapper, so it is written as text.
     let tier: RawJson = r#""gold""#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("tier", &tier);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let path = format!("csourceRegistrations/{registration_1_id}");
@@ -77,7 +79,7 @@ async fn n_csr_upd_9003_a_json_null_is_bad_request_data_and_the_ngsi_ld_null_rem
         .await?;
     expect_that!(retrieved_2.description(), none());
     expect_that!(retrieved_2.expires_at(), none());
-    expect_that!(retrieved_2.properties().get(&"tier".parse::<ContextSourcePropertyName>()?), none());
+    expect_that!(retrieved_2.property(&"tier".parse::<ContextSourcePropertyName>()?), none());
     expect_that!(retrieved_2.endpoint().origin().ascii_serialization(), eq(&origin));
     let registration_2 = CSourceRegistration::builder(config.unreachable_origin().as_str())
         .id(registration_2_id.clone())
@@ -85,7 +87,7 @@ async fn n_csr_upd_9003_a_json_null_is_bad_request_data_and_the_ngsi_ld_null_rem
         .build()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.null_member("description");
     let request_5 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_5 = broker.send_unchecked(request_5).await;
     expect_that!(&answer_5, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

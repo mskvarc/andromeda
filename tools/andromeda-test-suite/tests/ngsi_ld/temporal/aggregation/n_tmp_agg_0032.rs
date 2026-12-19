@@ -15,6 +15,7 @@ use ngsi_ld::{
         Relationship,
         evolution::{AggregatedKind, AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: the aggregated representation of a Relationship is labelled with type Relationship
@@ -46,7 +47,7 @@ async fn n_tmp_agg_0032_a_relationship_aggregate_is_labelled_relationship() -> R
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("totalCount".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::TotalCount]))
         .send()
         .await?;
     let aggregated = retrieved.body();

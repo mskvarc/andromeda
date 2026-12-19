@@ -44,7 +44,7 @@ async fn n_fed_qry_7414_a_split_query_forwards_the_type_and_none_of_the_filters(
         .entity_type(&vehicle_type)
         .q(q::attr("speed").gt(50))
         .scope_q("/Madrid".parse::<ScopeQuery>()?)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .split_entities(EntitySplitting::Split)
         .send()
         .await?;

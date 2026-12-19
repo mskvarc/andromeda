@@ -40,9 +40,7 @@ async fn n_sub_cre_9018_a_json_null_member_is_bad_request_data_naming_it() -> Re
     let subscription_name: RawJson = "null".parse()?;
     let document = UncheckedDocument::try_from(subscription_json_null_subscriptionname.render())?.set_member("subscriptionName", &subscription_name);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_json_null_subscriptionname,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_json_null_subscriptionname).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(
@@ -66,9 +64,7 @@ async fn n_sub_cre_9018_a_json_null_member_is_bad_request_data_naming_it() -> Re
     let jsonld_context: RawJson = "null".parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_json_null_jsonldcontext.render())?.set_member("jsonldContext", &jsonld_context);
     let request_2 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_json_null_jsonldcontext,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_json_null_jsonldcontext).build())?
         .document(&document_2);
     let answer_3 = broker.send_unchecked(request_2).await;
     expect_that!(
@@ -92,9 +88,7 @@ async fn n_sub_cre_9018_a_json_null_member_is_bad_request_data_naming_it() -> Re
     let dataset_id: RawJson = "null".parse()?;
     let document_3 = UncheckedDocument::try_from(subscription_json_null_datasetid.render())?.set_member("datasetId", &dataset_id);
     let request_3 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_json_null_datasetid,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_json_null_datasetid).build())?
         .document(&document_3);
     let answer_5 = broker.send_unchecked(request_3).await;
     expect_that!(
@@ -118,9 +112,7 @@ async fn n_sub_cre_9018_a_json_null_member_is_bad_request_data_naming_it() -> Re
     let expires_at: RawJson = "null".parse()?;
     let document_4 = UncheckedDocument::try_from(subscription_json_null_expiresat.render())?.set_member("expiresAt", &expires_at);
     let request_4 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_json_null_expiresat,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_json_null_expiresat).build())?
         .document(&document_4);
     let answer_7 = broker.send_unchecked(request_4).await;
     expect_that!(
@@ -144,9 +136,7 @@ async fn n_sub_cre_9018_a_json_null_member_is_bad_request_data_naming_it() -> Re
     let is_active: RawJson = "null".parse()?;
     let document_5 = UncheckedDocument::try_from(subscription_json_null_isactive.render())?.set_member("isActive", &is_active);
     let request_5 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_json_null_isactive,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_json_null_isactive).build())?
         .document(&document_5);
     let answer_9 = broker.send_unchecked(request_5).await;
     expect_that!(
@@ -170,9 +160,7 @@ async fn n_sub_cre_9018_a_json_null_member_is_bad_request_data_naming_it() -> Re
     let ngsild_conformance: RawJson = "null".parse()?;
     let document_6 = UncheckedDocument::try_from(subscription_json_null_ngsildconformance.render())?.set_member("ngsildConformance", &ngsild_conformance);
     let request_6 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_json_null_ngsildconformance,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_json_null_ngsildconformance).build())?
         .document(&document_6);
     let answer_11 = broker.send_unchecked(request_6).await;
     expect_that!(

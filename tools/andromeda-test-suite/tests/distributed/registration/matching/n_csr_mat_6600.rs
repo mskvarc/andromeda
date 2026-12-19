@@ -132,7 +132,7 @@ async fn n_csr_mat_6600_the_entity_specification_is_matched_against_entity_info_
         .query()
         .entity_type(format!("https://test.andromeda/{namespace}/T1").as_str())
         .ids(vec![vehicle_covered_id.clone()])
-        .attrs(vec!["brandName".parse()?])
+        .attrs(vec!["brandName"])
         .send()
         .await?;
     expect_that!(page_3.items(), not(contains(has_id(&registration_id))));
@@ -157,7 +157,7 @@ async fn n_csr_mat_6600_the_entity_specification_is_matched_against_entity_info_
         .registrations()
         .query()
         .entity_type(format!("https://test.andromeda/{namespace}/T1").as_str())
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page_6.items(), contains(has_id(&registration_id)));
@@ -166,7 +166,7 @@ async fn n_csr_mat_6600_the_entity_specification_is_matched_against_entity_info_
         .registrations()
         .query()
         .entity_type(format!("https://test.andromeda/{namespace}/T1").as_str())
-        .attrs(vec!["brandName".parse()?])
+        .attrs(vec!["brandName"])
         .send()
         .await?;
     expect_that!(page_7.items(), not(contains(has_id(&registration_id))));
@@ -175,7 +175,7 @@ async fn n_csr_mat_6600_the_entity_specification_is_matched_against_entity_info_
         .registrations()
         .query()
         .entity_type(format!("https://test.andromeda/{namespace}/T2a").as_str())
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page_8.items(), contains(has_id(&registration_2_id)));
@@ -264,7 +264,7 @@ async fn n_csr_mat_6600_the_entity_specification_is_matched_against_entity_info_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .registrations()
         .query()
-        .attrs(vec![format!("attr_{namespace}").parse()?])
+        .attrs(vec![format!("attr_{namespace}")])
         .send()
         .await?;
     expect_that!(page_18.items(), contains(has_id(&registration_8_id)));

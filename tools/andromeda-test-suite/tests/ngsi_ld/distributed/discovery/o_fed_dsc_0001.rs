@@ -60,16 +60,16 @@ async fn o_fed_dsc_0001_the_type_listing_merges_the_source_types_once_and_a_loca
         .build()?;
     broker.registrations().register(&registration).send().await?;
     let drone_type = namespace.entity_type("Drone")?;
-    let source_list = EntityTypeList::new(
-        format!("urn:ngsi-ld:EntityTypeList:{namespace}").parse::<Uri>()?,
-        vec![drone_type.clone(), vehicle_type.clone()],
-    );
+    let source_list = EntityTypeList::builder()
+        .id(format!("urn:ngsi-ld:EntityTypeList:{namespace}").parse::<Uri>()?)
+        .type_list([drone_type.clone(), vehicle_type.clone()])
+        .build();
     source.answer(Method::GET, "/a/ngsi-ld/v1/types", entity_type_list(&source_list)).await?;
-    let drone_details = EntityTypeDetails::new(
-        format!("https://uri.etsi.org/ngsi-ld/default-context/Drone_{namespace}").parse::<Uri>()?,
-        drone_type.clone(),
-        vec![namespace.attribute("altitude")?],
-    );
+    let drone_details = EntityTypeDetails::builder()
+        .id(format!("https://uri.etsi.org/ngsi-ld/default-context/Drone_{namespace}").parse::<Uri>()?)
+        .type_name(drone_type.clone())
+        .attribute_names([namespace.attribute("altitude")?])
+        .build();
     source
         .answer_when(
             SourceRequest::new(Method::GET, "/a/ngsi-ld/v1/types").query("details", "true").priority(1),

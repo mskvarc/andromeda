@@ -64,7 +64,7 @@ async fn o_tmp_cwh_9026_a_bulk_upsert_of_an_unchanged_feed_adds_no_instance() ->
         .temporal()
         .query(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
         .entity_type(&weather_observed_type)
-        .attrs(vec!["temperature".parse()?])
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(3)));

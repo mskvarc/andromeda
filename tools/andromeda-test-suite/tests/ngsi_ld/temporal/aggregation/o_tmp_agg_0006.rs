@@ -16,6 +16,7 @@ use ngsi_ld::{
         Value,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: avg, min, max, sum and sumsq over the values 0.100000000000000005 and 0.200000000000000005 answer every
@@ -47,7 +48,14 @@ async fn o_tmp_agg_0006_decimal_aggregates_keep_digits_beyond_binary64() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("avg,min,max,sum,sumsq,stddev".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([
+            AggregationMethod::Avg,
+            AggregationMethod::Min,
+            AggregationMethod::Max,
+            AggregationMethod::Sum,
+            AggregationMethod::Sumsq,
+            AggregationMethod::Stddev,
+        ]))
         .send()
         .await?;
     let aggregated = retrieved.body();

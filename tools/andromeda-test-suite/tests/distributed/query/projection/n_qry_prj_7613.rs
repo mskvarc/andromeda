@@ -70,7 +70,7 @@ async fn n_qry_prj_7613_a_split_query_decides_a_geoquery_on_the_merged_entity_be
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .geo_q(geoquery::near_max(3000, madrid))
         .split_entities(EntitySplitting::Split)
         .send()

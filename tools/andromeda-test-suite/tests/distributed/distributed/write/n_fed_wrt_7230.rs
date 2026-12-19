@@ -43,7 +43,9 @@ async fn n_fed_wrt_7230_a_context_source_info_jsonld_context_becomes_the_link_of
     // The model refuses it (a registration contextSourceInfo), so `contextSourceInfo` is written as text.
     let context_source_info: RawJson = r#"[{"key": "jsonldContext", "value": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"}]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

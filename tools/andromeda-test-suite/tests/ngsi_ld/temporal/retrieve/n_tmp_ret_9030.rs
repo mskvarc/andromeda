@@ -37,7 +37,7 @@ async fn n_tmp_ret_9030_the_reified_scope_carries_its_temporal_properties() -> R
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_reified_id)
-        .temporal_q(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
+        .selection(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .system_attributes(SystemAttributes::Include)
         .send()
         .await?;

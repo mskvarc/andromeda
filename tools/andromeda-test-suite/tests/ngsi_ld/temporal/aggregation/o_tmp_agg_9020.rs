@@ -88,7 +88,7 @@ async fn o_tmp_agg_9020_an_open_whole_range_period_ends_at_the_most_recent_insta
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum]))
+        .selection(temporal_query::after("2024-01-01T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum]))
         .send()
         .await?;
     let aggregated = retrieved.body();

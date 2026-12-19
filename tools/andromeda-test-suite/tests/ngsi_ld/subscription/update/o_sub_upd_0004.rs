@@ -36,10 +36,7 @@ async fn o_sub_upd_0004_refuses_an_empty_notification_trigger_and_keeps_the_stor
     let notification_trigger: RawJson = "[]".parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("notificationTrigger", &notification_trigger);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

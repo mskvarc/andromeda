@@ -25,7 +25,7 @@ async fn n_sub_upd_9002_a_geo_q_reads_back_as_written_and_the_ngsi_ld_null_remov
     let subscription_id = namespace.subscription_id("geo-q")?;
     let probe_type = namespace.entity_type("GeoProbe")?;
     let reference = Shape::Point(Position::try_new(14.5, 46.05)?);
-    let geo_q = geoquery::near_max(2000, reference.clone()).build()?;
+    let geo_q = geoquery::near_max(2000, reference).build()?;
     let subscription = Subscription::builder()
         .id(subscription_id.clone())
         .entities([probe_type.as_str()])
@@ -36,9 +36,6 @@ async fn n_sub_upd_9002_a_geo_q_reads_back_as_written_and_the_ngsi_ld_null_remov
     let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
     let stored = json.subscriptions().retrieve(&subscription_id).send().await?;
     expect_that!(stored.geo_q(), some(eq(&geo_q)));
-    expect_that!(stored.geo_q().map(|query| query.relation().to_string()), some(eq("near;maxDistance==2000")));
-    expect_that!(stored.geo_q().map(geoquery::GeoQuery::geometry), some(eq(&reference)));
-    expect_that!(stored.geo_q().and_then(geoquery::GeoQuery::geoproperty), none());
     let removal = SubscriptionFragment::builder().delete(SubscriptionMember::GeoQ).build()?;
     broker.subscriptions().update(&subscription_id, &removal).send().await?;
     let stored_2 = json.subscriptions().retrieve(&subscription_id).send().await?;

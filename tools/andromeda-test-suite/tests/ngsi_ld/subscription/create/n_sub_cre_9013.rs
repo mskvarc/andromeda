@@ -37,7 +37,9 @@ async fn n_sub_cre_9013_a_cooldown_or_timeout_that_is_not_a_positive_number_is_b
             let notification: RawJson =
                 format!(r#"{{"endpoint": {{"uri": "{unreachable}/notify", "accept": "application/json", "{member}": {value}}}}}"#).parse()?;
             let document = UncheckedDocument::try_from(subscription.render())?.set_member("notification", &notification);
-            let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+            let request = broker
+                .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+                .document(&document);
             let answer = broker.send_unchecked(request).await;
             expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData), "{member} {value}");
             let missing = broker

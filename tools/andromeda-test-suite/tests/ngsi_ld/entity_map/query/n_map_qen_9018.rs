@@ -49,8 +49,11 @@ async fn n_map_qen_9018_a_forwarded_entity_map_creation_names_only_what_its_regi
     let a_map_id = format!("urn:ngsi-ld:EntityMap:{namespace}-a").parse::<EntityMapId>()?;
     let b_map_id = format!("urn:ngsi-ld:EntityMap:{namespace}-b").parse::<EntityMapId>()?;
     for (prefix, map_id, entity_id) in [("a", &a_map_id, &a_vehicle_id), ("b", &b_map_id, &b_vehicle_id)] {
-        let mut map = EntityMap::new(map_id.clone(), "2099-01-01T00:00:00Z".parse()?);
-        map.entity_map.insert(entity_id.clone(), vec![EntitySource::Local]);
+        let map = EntityMap::builder()
+            .id(map_id.clone())
+            .expires_at("2099-01-01T00:00:00Z".parse()?)
+            .entity_map([(entity_id.clone(), vec![EntitySource::Local])])
+            .build();
         source
             .answer(
                 Method::GET,
@@ -90,7 +93,7 @@ async fn n_map_qen_9018_a_forwarded_entity_map_creation_names_only_what_its_regi
         .entity_maps()
         .create()
         .entity_type(type_selection::entity_type(&vehicle_type).or(&building_type))
-        .attrs(vec!["speed".parse()?, "fuel".parse()?, "temperature".parse()?])
+        .attrs(vec!["speed", "fuel", "temperature"])
         .q(q::attr("speed").gt(10))
         .lifetime("PT1H".parse::<EntityMapLifetime>()?)
         .split_entities(EntitySplitting::Whole)

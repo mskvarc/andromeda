@@ -23,7 +23,6 @@ use ngsi_ld::{
     model::{Entity, EntityId, Relationship},
 };
 use sonic_rs::json;
-use std::num::NonZeroU32;
 
 /// The terms of the `@context` the multivalued cases register.
 const CITY_TERMS: [&str; 3] = ["Building", "locatedAt", "City"];
@@ -136,7 +135,7 @@ async fn e018_22_03_retrieve_normalized_with_inline_linked_entity_retrieval() ->
         .entities()
         .retrieve(&building)
         .join(InlineJoin::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -173,7 +172,7 @@ async fn e018_22_04_retrieve_normalized_with_flat_linked_entity_retrieval() -> R
         .with_responses()
         .entities()
         .retrieve_flattened(&building)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -212,7 +211,7 @@ async fn e018_22_05_retrieve_simplified_with_inline_linked_entity_retrieval() ->
         .entities()
         .retrieve_simplified(&building)
         .join(InlineJoin::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .spelling(RepresentationSpelling::default().in_options().key_values())
         .send()
         .await;

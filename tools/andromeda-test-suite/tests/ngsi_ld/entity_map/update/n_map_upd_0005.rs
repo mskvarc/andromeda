@@ -3,7 +3,10 @@
 use andromeda_test_suite::{broker, namespace::Namespace, problem::problem};
 use googletest::prelude::*;
 use http::StatusCode;
-use ngsi_ld::{model::ErrorType, registration::EntityMapId};
+use ngsi_ld::{
+    model::ErrorType,
+    registration::{EntityMapFragment, EntityMapId},
+};
 
 /// Pins: Update `EntityMap` of an identifier no `EntityMap` has answers 404 `ResourceNotFound`
 /// Clause: 5.14.2.4, 6.32.3.2
@@ -16,7 +19,7 @@ async fn n_map_upd_0005_an_unknown_map_is_resource_not_found() -> Result<()> {
     let answer = broker
         .with_responses()
         .entity_maps()
-        .update(&unknown_id, &"2099-01-01T00:00:00Z".parse()?)
+        .update(&unknown_id, &EntityMapFragment::new("2099-01-01T00:00:00Z".parse()?))
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));

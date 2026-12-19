@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: max over the strings banana, apple and cherry answers cherry
@@ -38,7 +39,7 @@ async fn n_tmp_agg_0022_max_of_strings_is_the_last_in_lexicographic_order() -> R
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("max".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Max]))
         .send()
         .await?;
     let aggregated = retrieved.body();

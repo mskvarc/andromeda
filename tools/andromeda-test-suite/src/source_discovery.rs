@@ -48,7 +48,10 @@ mod tests {
     #[gtest]
     #[tokio::test(flavor = "multi_thread")]
     async fn an_entity_type_list_is_answered_as_a_json_document() -> Result<()> {
-        let list = EntityTypeList::new("urn:ngsi-ld:EntityTypeList:1".parse::<Uri>()?, vec!["Car".parse::<EntityTypeName>()?]);
+        let list = EntityTypeList::builder()
+            .id("urn:ngsi-ld:EntityTypeList:1".parse::<Uri>()?)
+            .type_list(["Car".parse::<EntityTypeName>()?])
+            .build();
         let server = MockServer::start().await;
         Mock::given(method("GET")).respond_with(entity_type_list(&list)).mount(&server).await;
         let answer = reqwest::get(server.uri()).await?;
@@ -59,7 +62,10 @@ mod tests {
     #[gtest]
     #[tokio::test(flavor = "multi_thread")]
     async fn an_attribute_list_is_answered_as_a_json_document() -> Result<()> {
-        let list = AttributeList::new("urn:ngsi-ld:AttributeList:1".parse::<Uri>()?, vec!["speed".parse::<AttributeName>()?]);
+        let list = AttributeList::builder()
+            .id("urn:ngsi-ld:AttributeList:1".parse::<Uri>()?)
+            .attribute_list(["speed".parse::<AttributeName>()?])
+            .build();
         let server = MockServer::start().await;
         Mock::given(method("GET")).respond_with(attribute_list(&list)).mount(&server).await;
         let answer = reqwest::get(server.uri()).await?;

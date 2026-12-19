@@ -5,6 +5,7 @@ use andromeda_test_suite::{
     broker,
     cleanup::Cleanup,
     context_source::ContextSource,
+    forwarded_operation::expect_forwarded,
     identity_matcher::has_id,
     namespace::Namespace,
     source_answer,
@@ -15,19 +16,19 @@ use http::Method;
 use ngsi_ld::{
     http::{
         headers::Accept,
-        operation::{QueryEntitiesParameters, QueryEntitiesPostParameters, SystemAttributes},
+        operation::{QueryEntities, QueryMethod, SystemAttributes},
     },
     model::{
         AttributeName,
         Entity,
         GeoProperty,
+        Lossless,
         geometry::{Position, Shape},
     },
     query::{EntitySplitting, geoquery, language_filter::LanguageFilter, q, q::Query, scope_query::ScopeQuery},
     registration::{CSourceRegistration, DistributedOperation, EntityInfo, RegistrationInfo, RegistrationMode},
-    snapshot::QueryDocument,
+    scripted::Strictness,
 };
-use std::str;
 
 /// Pins: Query Entities by GET with `type`, `q`, a geoquery, `scopeQ`, `csf`, a ranked `lang`, `attrs`,
 /// `options=sysAttrs` and `splitEntities=false` over an inclusive source advertising only `queryBatch` and one
@@ -117,30 +118,33 @@ async fn n_fed_qry_9030_a_forwarded_batch_query_carries_the_client_filters() -> 
     expect_that!(page.items(), len(eq(2)));
     expect_that!(page.items(), contains(has_id(&batch_vehicle_id)));
     expect_that!(page.items(), contains(has_id(&get_vehicle_id)));
+    // The broker narrows the entities to each registration's, so the expected query names the filters alone.
+    let forwarded = |method| {
+        QueryEntities::builder()
+            .q(&speed_query)
+            .geo_q(&geo_query)
+            .scope_q(&scope_query)
+            .csf(&source_filter)
+            .lang(&lang)
+            .attrs(&attrs)
+            .system_attributes(SystemAttributes::Include)
+            .method(method)
+            .format(Lossless::Normalized)
+            .build()
+    };
     let posted = source
         .received_matching(&SourceRequest::new(Method::POST, "/b/ngsi-ld/v1/entityOperations/query").body(BodyPattern::Contains(vehicle_type.to_string())))
         .await?;
-    let posted = posted.first().or_fail()?;
-    let batch_query: QueryDocument = QueryDocument::parse(str::from_utf8(&posted.body)?)?;
-    let batch_uri = QueryEntitiesPostParameters::parse(posted.url.query().unwrap_or_default())?;
+    expect_that!(
+        expect_forwarded(source.api_root("b")?, &forwarded(QueryMethod::Post), Strictness::Partial, &posted),
+        ok(anything())
+    );
     let got = source
         .received_matching(&SourceRequest::new(Method::GET, "/g/ngsi-ld/v1/entities").query_containing("type", &vehicle_type))
         .await?;
-    let got = got.first().or_fail()?;
-    let get_uri = QueryEntitiesParameters::parse(got.url.query().unwrap_or_default())?;
-    expect_that!(batch_query.q(), some(eq(&speed_query)));
-    expect_that!(get_uri.selection.q.as_ref(), eq(batch_query.q()));
-    expect_that!(batch_query.geo_q(), some(eq(&geo_query)));
-    expect_that!(get_uri.selection.geo_q.as_ref(), eq(batch_query.geo_q()));
-    expect_that!(batch_query.scope_q(), some(eq(&scope_query)));
-    expect_that!(get_uri.selection.scope_q.as_ref(), eq(batch_query.scope_q()));
-    expect_that!(batch_query.csf(), some(eq(&source_filter)));
-    expect_that!(get_uri.selection.csf.as_ref(), eq(batch_query.csf()));
-    expect_that!(batch_query.lang(), some(eq(&lang)));
-    expect_that!(get_uri.selection.lang.as_ref(), eq(batch_query.lang()));
-    expect_that!(batch_query.attrs(), eq(attrs.as_slice()));
-    expect_that!(get_uri.selection.attrs, eq(batch_query.attrs()));
-    expect_that!(batch_uri.system_attributes, eq(SystemAttributes::Include));
-    expect_that!(get_uri.system_attributes, eq(batch_uri.system_attributes));
+    expect_that!(
+        expect_forwarded(source.api_root("g")?, &forwarded(QueryMethod::Get), Strictness::Partial, &got),
+        ok(anything())
+    );
     Ok(())
 }

@@ -36,7 +36,7 @@ async fn n_tmp_ups_9009_a_temporal_instance_carrying_a_proof_reads_back_with_bar
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&building_temporal_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(String::from_utf8_lossy(&received.body), not(contains_substring("ngsi-ld:entityIdSealed")));

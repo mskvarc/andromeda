@@ -52,7 +52,7 @@ async fn o_tmp_agg_9035_following_the_next_link_walks_aggregated_periods_on_thei
         .with_accept(Accept::new(NgsiLdMediaType::JsonLd))
         .temporal()
         .retrieve_aggregated(&walk_id)
-        .temporal_q(
+        .selection(
             temporal_query::after("2024-01-01T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount])
                 .aggregation_period("PT1H".parse()?),

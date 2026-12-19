@@ -15,7 +15,7 @@ use http::{Method, StatusCode};
 use ngsi_ld::{
     http::headers::Accept,
     model::{AttributeName, Entity, ErrorType, InstanceId, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Replace Entity with a replacement whose speed carries an `instanceId` answers 204; the Temporal Evolution
@@ -52,8 +52,8 @@ async fn n_ent_rpl_9009_a_client_instance_id_on_replace_is_not_the_history_ident
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_replaced_id)
-        .attrs(vec!["speed".parse()?])
-        .time_property(TemporalProperty::ModifiedAt)
+        .attrs(vec!["speed"])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved.body();

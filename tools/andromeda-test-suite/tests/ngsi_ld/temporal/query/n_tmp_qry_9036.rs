@@ -41,7 +41,7 @@ async fn n_tmp_qry_9036_an_attribute_observed_only_before_the_window_answers_no_
         .query(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .entity_type(&tq_brand_type)
         .q(q::attr("brand").ne("Mercedes"))
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));
@@ -52,7 +52,7 @@ async fn n_tmp_qry_9036_an_attribute_observed_only_before_the_window_answers_no_
         .query(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .entity_type(&tq_brand_type)
         .q(q::attr("brand").eq("Volvo"))
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page_2.items(), len(eq(1)));
@@ -63,7 +63,7 @@ async fn n_tmp_qry_9036_an_attribute_observed_only_before_the_window_answers_no_
         .query(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .entity_type(&tq_brand_type)
         .q(q::attr("brand").eq("Mercedes"))
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page_3.items(), len(eq(0)));

@@ -43,7 +43,7 @@ async fn o_tmp_agg_9043_a_yearly_grid_from_29_february_keeps_the_last_day_of_feb
         .with_heads()
         .temporal()
         .retrieve_aggregated(&grid_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-02-29T00:00:00Z".parse()?, "2029-02-28T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::Sum])
                 .aggregation_period("P1Y".parse()?),

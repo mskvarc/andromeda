@@ -152,7 +152,7 @@ pub async fn observation_totals(temporal: Temporal<'_, SuiteTransport>, vehicle_
                     .aggregation_period("P1D".parse()?),
             )
             .entity_type(vehicle_type)
-            .attrs(vec!["speed".parse()?])
+            .attrs(["speed"])
             .spelling(RepresentationSpelling::default().in_options())
             .limit(PAGE_SIZE)
             .offset(offset)

@@ -12,7 +12,7 @@ use ngsi_ld::{
         BatchOperationResult,
         headers::{Link, LinkBuildError, LinkValue, RelationType},
     },
-    model::{Entity, ErrorType, Input, Lossless, Output, ProblemDetails, Representation, evolution::TemporalEntity},
+    model::{Entity, ErrorType, Input, Lossless, Output, ProblemDetails, evolution::TemporalEntity},
     registration::EntityMap,
 };
 use wiremock::ResponseTemplate;
@@ -30,14 +30,14 @@ pub fn entities(entities: &[Entity<Output>]) -> ResponseTemplate {
 
 /// `entities` in normalized representation, as one JSON array.
 fn entities_body(entities: &[Entity<Output>]) -> String {
-    let items: Vec<String> = entities.iter().map(|entity| entity.render(Representation::Normalized).to_string()).collect();
+    let items: Vec<String> = entities.iter().map(|entity| entity.render(Lossless::Normalized).to_string()).collect();
     format!("[{}]", items.join(","))
 }
 
 /// 200 OK holding `entity` in normalized representation, as a source answers Retrieve Entity.
 #[must_use]
 pub fn entity(entity: &Entity<Output>) -> ResponseTemplate {
-    json(StatusCode::OK, entity.render(Representation::Normalized).to_string())
+    json(StatusCode::OK, entity.render(Lossless::Normalized).to_string())
 }
 
 /// 200 OK holding the temporal evolutions `entities` in normalized temporal representation, as a source answers Query
@@ -162,9 +162,11 @@ mod tests {
     #[gtest]
     #[tokio::test(flavor = "multi_thread")]
     async fn an_entity_map_is_answered_with_its_status_as_rendered() -> Result<()> {
-        let mut map = EntityMap::new("urn:ngsi-ld:EntityMap:1".parse()?, "2099-01-01T00:00:00Z".parse()?);
-        map.entity_map.insert("urn:ngsi-ld:Device:1".parse()?, vec![EntitySource::Local]);
-        let map = map;
+        let map = EntityMap::builder()
+            .id(iri!("urn:ngsi-ld:EntityMap:1"))
+            .expires_at("2099-01-01T00:00:00Z".parse()?)
+            .entity_map([("urn:ngsi-ld:Device:1".parse()?, vec![EntitySource::Local])])
+            .build();
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(entity_map(StatusCode::CREATED, &map))

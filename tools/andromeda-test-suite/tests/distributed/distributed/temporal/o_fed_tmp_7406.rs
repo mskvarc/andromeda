@@ -64,8 +64,8 @@ async fn o_fed_tmp_7406_last_n_lists_the_kept_instances_oldest_first() -> Result
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?).last_n(3))
-        .attrs(vec!["speed".parse()?])
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?).last_n(3))
+        .attrs(vec!["speed"])
         .send()
         .await?;
     let evolution = retrieved.body();

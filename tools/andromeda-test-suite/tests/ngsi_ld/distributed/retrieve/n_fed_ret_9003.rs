@@ -6,16 +6,18 @@ use andromeda_test_suite::{
     cleanup::Cleanup,
     context_source::ContextSource,
     entity_matcher::has_attribute,
+    forwarded_operation::expect_forwarded,
     namespace::Namespace,
     source_answer,
 };
 use googletest::prelude::*;
 use http::Method;
 use ngsi_ld::{
-    http::{headers::Accept, operation::RetrieveEntityParameters},
-    model::{Entity, LanguageMap, LanguageProperty, NgsiLdMediaType},
+    http::{headers::Accept, operation::RetrieveEntity},
+    model::{Entity, LanguageMap, LanguageProperty, Lossless, NgsiLdMediaType},
     query::language_filter::LanguageFilter,
     registration::{CSourceRegistration, DistributedOperation, EntityInfo, RegistrationInfo, RegistrationMode},
+    scripted::Strictness,
 };
 
 /// Pins: over an inclusive source advertising `retrieveEntity` for the type, Retrieve Entity with `lang` ranking
@@ -62,8 +64,7 @@ async fn n_fed_ret_9003_a_forwarded_retrieval_carries_the_client_lang() -> Resul
         .await?;
     expect_that!(retrieved.body(), has_attribute("name", property().value("Turm").lang("de")));
     let asked = source.received_on(Method::GET, &path).await?;
-    let asked = asked.first().or_fail()?;
-    let parameters = RetrieveEntityParameters::parse(asked.url.query().unwrap_or_default())?;
-    expect_that!(parameters.lang, some(eq(&lang)));
+    let forwarded = RetrieveEntity::builder().id(&vehicle_id).lang(&lang).format(Lossless::Normalized).build();
+    expect_that!(expect_forwarded(source.api_root("r")?, &forwarded, Strictness::Partial, &asked), ok(anything()));
     Ok(())
 }

@@ -37,7 +37,7 @@ async fn n_tmp_qry_2302_a_time_at_and_an_end_time_at_with_a_comma_fraction_are_a
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("2020-08-01T12:00:00,25Z".parse()?))
+        .selection(temporal_query::after("2020-08-01T12:00:00,25Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

@@ -35,6 +35,6 @@ async fn e033_08_01_no_context_with_json_ld_content_type() -> Result<()> {
         .build()?;
     // The tenant's client carries no `@context` at all: neither a `Link` nor a body member, as the case sends it.
     let _registration = Cleanup::of(&tenant).registration_of(&registration);
-    let request = tenant.unchecked(&RegisterContextSource { registration: &registration })?;
+    let request = tenant.unchecked(&RegisterContextSource::builder().registration(&registration).build())?;
     refused(&tenant, content_type(request, &APPLICATION_LD_JSON)?, ErrorType::BadRequestData).await
 }

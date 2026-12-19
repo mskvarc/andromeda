@@ -41,7 +41,9 @@ async fn n_sub_upd_4001_a_scope_query_conjunction_without_parentheses_is_bad_req
     // The model refuses it (a subscription scopeQ), so `scopeQ` is written as text.
     let scope_q: RawJson = r#""/Madrid/Gardens/ParqueNorte""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("scopeQ", &scope_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let fragment = SubscriptionFragment::builder().build()?;
@@ -49,10 +51,7 @@ async fn n_sub_upd_4001_a_scope_query_conjunction_without_parentheses_is_bad_req
     let scope_q_2: RawJson = r#""/Madrid/Gardens/ParqueNorte;/CompanyA/OrganizationB/UnitC""#.parse()?;
     let document_2 = UncheckedDocument::try_from(fragment.render())?.set_member("scopeQ", &scope_q_2);
     let request_2 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

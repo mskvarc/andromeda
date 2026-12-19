@@ -6,6 +6,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
     model::{DateTime, Entity, ErrorType, NgsiLdMediaType, Property},
+    registration::EntityMapFragment,
 };
 
 /// Pins: Update `EntityMap` with an `expiresAt` in the past answers 400 `BadRequestData`
@@ -36,7 +37,12 @@ async fn o_map_upd_0007_an_expires_at_in_the_past_is_bad_request_data() -> Resul
         .expecting(StatusCode::CREATED)?;
     let expires_at: DateTime = "2020-01-01T00:00:00Z".parse()?;
     let map_id = &created.body().id;
-    let answer = broker.with_responses().entity_maps().update(map_id, &expires_at).send().await;
+    let answer = broker
+        .with_responses()
+        .entity_maps()
+        .update(map_id, &EntityMapFragment::new(expires_at))
+        .send()
+        .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     Ok(())
 }

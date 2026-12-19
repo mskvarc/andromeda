@@ -65,16 +65,16 @@ async fn o_tmp_agg_9005_avg_over_a_date_or_a_date_time_property_is_refused() -> 
             .with_responses()
             .temporal()
             .retrieve_aggregated(&subject_id)
-            .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
-            .attrs(vec![attribute.parse()?])
+            .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
+            .attrs(vec![attribute.as_str()])
             .send()
             .await;
         expect_that!(&refused, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
         let extremes = json
             .temporal()
             .retrieve_aggregated(&subject_id)
-            .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Min, AggregationMethod::Max]))
-            .attrs(vec![attribute.parse()?])
+            .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Min, AggregationMethod::Max]))
+            .attrs(vec![attribute.as_str()])
             .send()
             .await?;
         for method in [AggregationMethod::Min, AggregationMethod::Max] {

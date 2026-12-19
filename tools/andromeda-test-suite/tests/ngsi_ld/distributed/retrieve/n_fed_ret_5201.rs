@@ -79,7 +79,7 @@ async fn n_fed_ret_5201_retrieve_entity_queries_a_registration_by_the_expanded_n
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&vehicle_id)
-        .attrs(vec!["velocity".parse()?])
+        .attrs(vec!["velocity"])
         .send()
         .await
         .any_answer();
@@ -91,7 +91,7 @@ async fn n_fed_ret_5201_retrieve_entity_queries_a_registration_by_the_expanded_n
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&vehicle_id)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await
         .any_answer();
@@ -104,7 +104,7 @@ async fn n_fed_ret_5201_retrieve_entity_queries_a_registration_by_the_expanded_n
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&vehicle_id)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await
         .any_answer();
@@ -117,7 +117,7 @@ async fn n_fed_ret_5201_retrieve_entity_queries_a_registration_by_the_expanded_n
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&vehicle_id)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await
         .any_answer();

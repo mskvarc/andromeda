@@ -39,7 +39,9 @@ async fn n_ntf_pay_6801_a_conformance_of_1_0_removes_observed_at_and_reformats_a
     // The model refuses it (a subscription ngsildConformance), so `ngsildConformance` is written as text.
     let ngsild_conformance: RawJson = r#""1.0""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("ngsildConformance", &ngsild_conformance);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let vehicle = Entity::builder()

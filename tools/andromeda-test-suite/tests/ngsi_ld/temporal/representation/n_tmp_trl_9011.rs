@@ -48,7 +48,7 @@ async fn n_tmp_trl_9011_a_multi_target_relationship_keeps_every_target() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&aggregation_subject_multi_target_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(
@@ -66,7 +66,7 @@ async fn n_tmp_trl_9011_a_multi_target_relationship_keeps_every_target() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&aggregation_subject_multi_target_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await?;

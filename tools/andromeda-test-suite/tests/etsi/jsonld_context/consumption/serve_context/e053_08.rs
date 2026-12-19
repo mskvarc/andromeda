@@ -33,7 +33,7 @@ async fn e053_08_01_number_of_hits_increases_after_using_an_implicitly_created_c
     let testing = testing_entity(&namespace, 1)?;
     post_in_context(&broker, &testing, &implicit.url).await?;
     broker
-        .send_unchecked(broker.unchecked(&ServeContextDetails { id: &implicit.id })?)
+        .send_unchecked(broker.unchecked(&ServeContextDetails::builder().id(&implicit.id).build())?)
         .await
         .any_answer();
     let details = served_details(&broker, &implicit.id).await?;

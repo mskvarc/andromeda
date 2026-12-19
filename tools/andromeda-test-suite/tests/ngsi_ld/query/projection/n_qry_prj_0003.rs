@@ -66,7 +66,7 @@ async fn n_qry_prj_0003_attrs_of_a_thirty_attribute_entity_answers_only_the_two_
         .entities()
         .query()
         .entity_type(&building_type)
-        .attrs(vec!["a07".parse()?, "a21".parse()?])
+        .attrs(vec!["a07", "a21"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));

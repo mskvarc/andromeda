@@ -40,7 +40,7 @@ async fn n_tmp_trl_9005_an_object_value_round_trips_through_every_reading() -> R
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(
@@ -67,7 +67,7 @@ async fn n_tmp_trl_9005_an_object_value_round_trips_through_every_reading() -> R
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&array_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(retrieved_2.body(), has_values("reading", nth(0, pair().value(distance).time(observed_at))));

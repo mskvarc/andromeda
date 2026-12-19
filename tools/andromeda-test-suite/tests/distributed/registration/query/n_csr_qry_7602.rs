@@ -30,7 +30,9 @@ async fn n_csr_qry_7602_a_scope_query_selects_registrations_by_their_scope() -> 
     // The model refuses it (a registration scope), so `scope` is written as text.
     let scope: RawJson = r#"["/Madrid/Gardens"]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("scope", &scope);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
@@ -46,7 +48,7 @@ async fn n_csr_qry_7602_a_scope_query_selects_registrations_by_their_scope() -> 
     let scope_2: RawJson = r#"["/Berlin/Parks"]"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("scope", &scope_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

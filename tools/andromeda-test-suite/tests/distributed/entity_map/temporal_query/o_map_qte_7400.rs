@@ -91,7 +91,7 @@ async fn o_map_qte_7400_a_named_map_fixes_the_sources_consulted_and_an_unknown_m
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .entity_map(&entity_map_request_2)
         .send()
         .await?;

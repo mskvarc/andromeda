@@ -45,7 +45,7 @@ async fn n_tmp_trl_9010_a_list_relationship_renders_as_object_lists() -> Result<
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&building_object_lists_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await?;

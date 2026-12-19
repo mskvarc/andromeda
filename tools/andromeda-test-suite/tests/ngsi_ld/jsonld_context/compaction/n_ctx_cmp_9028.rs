@@ -14,7 +14,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{AttributeName, Context, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Query Temporal Evolution of Entities by POST under a body @context defining the prefix `ex` for the base of
@@ -52,7 +52,7 @@ async fn n_ctx_cmp_9028_a_temporal_answer_under_a_prefix_context_holds_stored_id
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&ids.e1)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     ids.expect_evolution(retrieved.outcome.body(), "Retrieve Temporal Evolution");

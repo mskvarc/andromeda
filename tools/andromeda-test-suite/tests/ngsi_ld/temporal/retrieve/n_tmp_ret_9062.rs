@@ -53,7 +53,7 @@ async fn n_tmp_ret_9062_an_end_time_at_outside_a_between_window_is_bad_request_d
     let retrieved = client
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::between("2025-01-01T00:00:00Z".parse()?, "2026-02-01T00:00:00Z".parse()?))
+        .selection(temporal_query::between("2025-01-01T00:00:00Z".parse()?, "2026-02-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(retrieved.body(), has_evolution("speed", all!(len(eq(1)), nth(0, any_attribute().value(1)))));

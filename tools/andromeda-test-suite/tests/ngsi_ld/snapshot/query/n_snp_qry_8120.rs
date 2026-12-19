@@ -70,7 +70,7 @@ async fn n_snp_qry_8120_a_temporal_query_under_a_snapshot_aggregates_pages_and_c
                 .aggregation_period("PT1H".parse()?),
         )
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .spelling(RepresentationSpelling::default().in_options())
         .limit(1)
         .offset(1)

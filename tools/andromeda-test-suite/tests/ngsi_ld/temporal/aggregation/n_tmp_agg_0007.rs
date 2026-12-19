@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: avg over the numbers 100, 200 and 300 answers 200
@@ -38,7 +39,7 @@ async fn n_tmp_agg_0007_avg_of_numbers() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("avg".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Avg]))
         .send()
         .await?;
     let aggregated = retrieved.body();

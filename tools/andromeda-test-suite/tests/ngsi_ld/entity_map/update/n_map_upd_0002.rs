@@ -7,6 +7,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{UncheckedDocument, headers::Accept, operation::UpdateEntityMap},
     model::{DateTime, Entity, NgsiLdMediaType, Property, RawJson},
+    registration::EntityMapFragment,
 };
 
 /// Pins: Update `EntityMap` whose fragment also carries entityMap and linkedMaps answers 204 and leaves both
@@ -45,10 +46,7 @@ async fn n_map_upd_0002_output_only_members_are_ignored() -> Result<()> {
         .set_member("entityMap", &entity_map)
         .set_member("linkedMaps", &linked_maps);
     let request = broker
-        .unchecked(&UpdateEntityMap {
-            id: map_id,
-            expires_at: &plus_3h,
-        })?
+        .unchecked(&UpdateEntityMap::builder().id(map_id).fragment(&EntityMapFragment::new(plus_3h)).build())?
         .document_as_is(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::NO_CONTENT));

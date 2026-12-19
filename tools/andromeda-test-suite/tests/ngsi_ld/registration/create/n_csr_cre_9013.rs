@@ -36,7 +36,9 @@ async fn n_csr_cre_9013_a_management_cooldown_or_timeout_of_zero_or_below_with_a
             // The model refuses the value, so `management` is written as text.
             let management: RawJson = format!(r#"{{"{member}": {value}}}"#).parse()?;
             let document = UncheckedDocument::try_from(registration.render())?.set_member("management", &management);
-            let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+            let request = broker
+                .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+                .document(&document);
             let answer = broker.send_unchecked(request).await;
             // A registration the broker wrongly creates is deleted when its case ends, so no forward to its endpoint
             // opens a cooldown a later test's registration naming the same endpoint would meet.

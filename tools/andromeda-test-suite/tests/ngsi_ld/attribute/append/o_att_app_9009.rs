@@ -14,7 +14,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, EntityFragment, NgsiLdMediaType, OneOrMany, Value, VocabProperty, VocabTerm},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Append Attributes humidity 44 after the Temporal Evolution was deleted records a Temporal Evolution of the
@@ -43,7 +43,7 @@ async fn o_att_app_9009_a_write_after_the_history_was_deleted_records_a_new_inst
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&building_recreated_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await;
     expect_that!(&answer, answered(StatusCode::NOT_FOUND));
@@ -53,7 +53,7 @@ async fn o_att_app_9009_a_write_after_the_history_was_deleted_records_a_new_inst
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&building_recreated_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved.body();

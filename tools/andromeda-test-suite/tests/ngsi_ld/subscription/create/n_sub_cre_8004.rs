@@ -28,7 +28,9 @@ async fn n_sub_cre_8004_a_temporal_q_time_at_with_nine_fraction_digits_is_bad_re
     // The model refuses it (member `temporalQ` is not allowed here), so `temporalQ` is written as text.
     let temporal_q: RawJson = r#"{"timerel": "after", "timeAt": "2026-03-04T05:06:07.123456789Z"}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("temporalQ", &temporal_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let answer_2 = broker

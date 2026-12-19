@@ -20,7 +20,7 @@ use ngsi_ld::{
     query::{Join, geoquery::GeoQuery, q::Query, type_selection},
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionId},
 };
-use std::{collections::HashSet, num::NonZeroU32, time::Duration};
+use std::{collections::HashSet, time::Duration};
 use tokio::time::sleep;
 
 /// How long every endpoint is watched for a notification beyond the ones owed.
@@ -135,8 +135,8 @@ pub(crate) async fn subscribe(
 pub(crate) async fn queried_ids(broker: &BrokerClient, entity_type: &EntityTypeName, filter: &Filter<'_>) -> Result<HashSet<EntityId>> {
     let (join, join_level) = match filter.request.traversal {
         Traversal::Local => (None, None),
-        Traversal::OneHop => (Some(Join::Inline), Some(NonZeroU32::MIN)),
-        Traversal::TwoHops => (Some(Join::Inline), NonZeroU32::new(2)),
+        Traversal::OneHop => (Some(Join::Inline), Some(1)),
+        Traversal::TwoHops => (Some(Join::Inline), Some(2)),
     };
     let page = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))

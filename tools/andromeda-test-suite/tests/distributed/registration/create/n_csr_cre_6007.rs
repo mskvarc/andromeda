@@ -31,7 +31,9 @@ async fn n_csr_cre_6007_a_malformed_geometry_is_bad_request_data() -> Result<()>
     // The model refuses it (invalid geometry at location), so `location` is written as text.
     let location: RawJson = r#"{"type": "Point", "coordinates": "nope"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let registration_2 = CSourceRegistration::builder(source.endpoint("2")?)
@@ -44,7 +46,7 @@ async fn n_csr_cre_6007_a_malformed_geometry_is_bad_request_data() -> Result<()>
     let observation_space: RawJson = r#"{"type": "Polygon", "coordinates": 5}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("observationSpace", &observation_space);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -58,7 +60,7 @@ async fn n_csr_cre_6007_a_malformed_geometry_is_bad_request_data() -> Result<()>
     let operation_space: RawJson = r#"{"type": "Point"}"#.parse()?;
     let document_3 = UncheckedDocument::try_from(registration_3.render())?.set_member("operationSpace", &operation_space);
     let request_3 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_3 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_3).build())?
         .document(&document_3);
     let answer_3 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

@@ -109,7 +109,7 @@ async fn n_fed_tmp_9019_a_source_entity_with_nothing_in_the_window_does_not_appe
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_2_id)
-        .temporal_q(temporal_query::after("2020-08-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-08-01T00:00:00Z".parse()?))
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));

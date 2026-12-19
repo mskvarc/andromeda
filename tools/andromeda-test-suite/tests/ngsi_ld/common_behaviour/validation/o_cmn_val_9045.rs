@@ -17,7 +17,7 @@ async fn o_cmn_val_9045_a_batch_delete_of_an_empty_array_says_the_array_of_entit
     let broker = broker::front()?;
     let ids = [namespace.urn("Vehicle", 1)?];
     // The client writes no batch without an entity, so the empty array is written as text.
-    let request = broker.unchecked(&BatchDelete { ids: &ids })?.body(Bytes::from_static(b"[]"));
+    let request = broker.unchecked(&BatchDelete::builder().ids(&ids).build())?.body(Bytes::from_static(b"[]"));
     let answer = broker.send_unchecked(request).await;
     expect_that!(
         &answer,

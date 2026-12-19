@@ -33,10 +33,7 @@ async fn n_sub_upd_3040_a_type_selection_outside_the_grammar_in_an_updated_entit
     let entities: RawJson = format!(r#"[{{"type": "Home_{namespace};Vehicle_{namespace}"}}]"#).parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("entities", &entities);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());
@@ -45,10 +42,7 @@ async fn n_sub_upd_3040_a_type_selection_outside_the_grammar_in_an_updated_entit
     let entities_2: RawJson = format!(r#"[{{"type": "(Home_{namespace}|Vehicle_{namespace})"}}]"#).parse()?;
     let document_2 = UncheckedDocument::try_from(fragment_2.render())?.set_member("entities", &entities_2);
     let request_2 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment_2,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());

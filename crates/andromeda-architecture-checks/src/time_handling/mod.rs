@@ -27,7 +27,9 @@
 //!   depending on another date-time library, which would bring a reader and a
 //!   writer of its own; the guard crate may depend on `jiff`, which reads the
 //!   RFC 3339 timestamps of the broker image's VEX document, no NGSI-LD time
-//!   value;
+//!   value, and the upgrade rehearsals may take `iso8601-duration` as a
+//!   dev-dependency, the writer whose texts the sealed releases stored, to
+//!   write those texts as they were written;
 //! - a name of, or a dependency on, the XSD datatype library outside the
 //!   lexicon's datatype module, which reads XSD datatypes and never an NGSI-LD
 //!   time value, or the ISO 8601 duration library outside the lexicon's
@@ -45,7 +47,11 @@ mod source_reading;
 use crate::{
     dependencies::workspace_manifest_paths,
     source_scan::every_workspace_source,
-    time_handling::{confined_library::CONFINED_LIBRARIES, manifest_reading::date_time_library_findings, source_reading::time_handling_findings},
+    time_handling::{
+        confined_library::CONFINED_LIBRARIES,
+        manifest_reading::{AdmittedLibrary, date_time_library_findings},
+        source_reading::time_handling_findings,
+    },
 };
 use std::{fs, path::Path};
 
@@ -55,12 +61,27 @@ const TIME_OWNER: &str = "crates/andromeda-ngsi-ld-lexicon/src/time/";
 /// The guard's own sources, which spell the names they look for.
 const GUARD_SOURCES: &str = "crates/andromeda-architecture-checks/src/time_handling/";
 
-/// The manifest of the guard crate, whose VEX gate reads RFC 3339 timestamps
-/// that are no NGSI-LD time values.
-const GUARD_MANIFEST: &str = "crates/andromeda-architecture-checks/Cargo.toml";
-
-/// The date-time libraries [`GUARD_MANIFEST`] may depend on.
-const GUARD_DATE_TIME_LIBRARIES: [&str; 1] = ["jiff"];
+/// The manifests that may name another date-time library, each with the
+/// libraries it may name and where: the guard crate, whose VEX gate reads
+/// RFC 3339 timestamps that are no NGSI-LD time values, and the upgrade
+/// rehearsals, which write the duration texts the sealed releases stored with
+/// the writer that stored them.
+const ADMITTED_MANIFESTS: [(&str, &[AdmittedLibrary]); 2] = [
+    (
+        "crates/andromeda-architecture-checks/Cargo.toml",
+        &[AdmittedLibrary {
+            table: "dependencies",
+            library: "jiff",
+        }],
+    ),
+    (
+        "tools/andromeda-upgrade-tests/Cargo.toml",
+        &[AdmittedLibrary {
+            table: "dev-dependencies",
+            library: "iso8601-duration",
+        }],
+    ),
+];
 
 /// The PostgreSQL lift of stored time text, which renders a time of day with `to_char`.
 const SQL_LIFT_OWNER: &str = "crates/andromeda-postgresql-query/src/temporal_operand.rs";
@@ -123,7 +144,10 @@ pub fn time_handling_sites(workspace_root: &str) -> Vec<TimeHandlingSite> {
     }
     for manifest in workspace_manifest_paths(root) {
         let path = manifest.strip_prefix(root).unwrap_or(&manifest).to_string_lossy().replace('\\', "/");
-        let admitted: &[&str] = if path == GUARD_MANIFEST { &GUARD_DATE_TIME_LIBRARIES } else { &[] };
+        let admitted = ADMITTED_MANIFESTS
+            .iter()
+            .find(|(manifest, _)| *manifest == path)
+            .map_or(&[][..], |(_, libraries)| *libraries);
         let findings = match fs::read_to_string(&manifest) {
             Ok(text) => date_time_library_findings(&text, admitted)
                 .into_iter()

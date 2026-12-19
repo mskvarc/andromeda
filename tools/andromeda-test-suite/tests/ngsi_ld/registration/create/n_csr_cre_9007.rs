@@ -47,7 +47,9 @@ async fn n_csr_cre_9007_a_registration_geometry_written_as_a_geo_property_is_ref
     // The registration model holds `location` only as a geometry, so the GeoProperty is written as text.
     let location: RawJson = r#"{"type": "GeoProperty", "value": {"type": "Point", "coordinates": [14.5, 46.05]}}"#.parse()?;
     let document = UncheckedDocument::try_from(refused.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &refused })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&refused).build())?
+        .document(&document);
     expect_that!(
         &broker.send_unchecked(request).await,
         problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_detail_containing("location")

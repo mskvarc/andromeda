@@ -103,8 +103,8 @@ async fn o_tmp_ups_9012_a_newer_temporal_append_advances_current_state_and_a_bac
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&temporal_append_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
-        .attrs(vec!["v".parse()?])
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["v"])
         .send()
         .await?;
     let evolution = retrieved_3.body();

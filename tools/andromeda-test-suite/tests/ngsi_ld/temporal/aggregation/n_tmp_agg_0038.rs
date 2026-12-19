@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: avg over an Entity with speed 100 and 200 and fuel 50 and 30 answers 150 for speed and 40 for fuel
@@ -39,7 +40,7 @@ async fn n_tmp_agg_0038_each_attribute_is_aggregated_on_its_own() -> Result<()> 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("avg".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Avg]))
         .send()
         .await?;
     let aggregated = retrieved.body();

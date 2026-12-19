@@ -44,7 +44,7 @@ async fn n_tmp_ups_9020_a_temporal_create_records_a_deleted_instance_with_the_nu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_deleted_instance_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let first = "2024-01-01T00:00:00Z".parse::<DateTime>()?;

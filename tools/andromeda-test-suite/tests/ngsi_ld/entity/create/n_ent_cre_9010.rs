@@ -12,7 +12,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
-    model::{AttributeName, Entity, Input, Lossless, NgsiLdMediaType, Value, geometry::Geometry},
+    model::{AttributeName, Entity, Lossless, NgsiLdMediaType, Output, Value, geometry::Geometry},
 };
 
 /// The entity as the request writes it.
@@ -101,7 +101,7 @@ async fn n_ent_cre_9010_a_geometry_keeps_its_bbox_and_foreign_members_in_every_r
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let parcel_id = namespace.urn("Parcel", 1)?;
-    let parcel = Entity::<Input>::parse(&BODY.replace("{{ns}}", namespace.token()), Lossless::Normalized)?;
+    let parcel = Entity::<Output>::parse(&BODY.replace("{{ns}}", namespace.token()), Lossless::Normalized)?.into_input()?;
     broker.entities().create(&parcel).send().await?.done()?;
     let retrieved = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))

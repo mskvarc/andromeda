@@ -174,7 +174,9 @@ impl Scenario {
         }
         let writer = self.writer(hub)?;
         let document = UncheckedDocument::try_from(registration.render())?.set_text("mode", &payload.mode().to_string());
-        let request = writer.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+        let request = writer
+            .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+            .document(&document);
         let answer = writer.send_unchecked(request).await;
         verify_that!(&answer, answered(StatusCode::CREATED))
     }

@@ -85,8 +85,8 @@ async fn o_tmp_ups_9011_a_temporal_create_holds_the_most_current_instance_in_cur
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&temporal_create_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
-        .attrs(vec!["v".parse()?])
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["v"])
         .send()
         .await?;
     let evolution = retrieved_3.body();

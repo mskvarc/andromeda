@@ -59,7 +59,9 @@ async fn n_ntf_trg_0019_near_subscriptions_sharing_a_geo_property_each_notify_on
     // The model refuses it (a subscription geoQ), so `geoQ` is written as text.
     let geo_q: RawJson = r#"{"georel": "near;maxDistance==200", "geometry": "Point", "coordinates": [-29.61, -59.83]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("geoQ", &geo_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let subscription_2 = Subscription::builder()
@@ -74,7 +76,9 @@ async fn n_ntf_trg_0019_near_subscriptions_sharing_a_geo_property_each_notify_on
     // The model refuses it (a subscription geoQ), so `geoQ` is written as text.
     let geo_q_2: RawJson = r#"{"georel": "near;maxDistance==200", "geometry": "Point", "coordinates": [-29.6, -59.83]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_2.render())?.set_member("geoQ", &geo_q_2);
-    let request_2 = broker.unchecked(&CreateSubscription { subscription: &subscription_2 })?.document(&document_2);
+    let request_2 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_2).build())?
+        .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));
     let subscription_3 = Subscription::builder()
@@ -89,7 +93,9 @@ async fn n_ntf_trg_0019_near_subscriptions_sharing_a_geo_property_each_notify_on
     // The model refuses it (a subscription geoQ), so `geoQ` is written as text.
     let geo_q_3: RawJson = r#"{"georel": "near;maxDistance==200", "geometry": "Point", "coordinates": [-29.59, -59.83]}"#.parse()?;
     let document_3 = UncheckedDocument::try_from(subscription_3.render())?.set_member("geoQ", &geo_q_3);
-    let request_3 = broker.unchecked(&CreateSubscription { subscription: &subscription_3 })?.document(&document_3);
+    let request_3 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_3).build())?
+        .document(&document_3);
     let answer_3 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_3, answered(StatusCode::CREATED));
     let subscription_4 = Subscription::builder()
@@ -105,7 +111,9 @@ async fn n_ntf_trg_0019_near_subscriptions_sharing_a_geo_property_each_notify_on
     let geo_q_4: RawJson =
         r#"{"georel": "near;maxDistance==200", "geometry": "Point", "coordinates": [-29.61, -59.83], "geoproperty": "observationPoint"}"#.parse()?;
     let document_4 = UncheckedDocument::try_from(subscription_4.render())?.set_member("geoQ", &geo_q_4);
-    let request_4 = broker.unchecked(&CreateSubscription { subscription: &subscription_4 })?.document(&document_4);
+    let request_4 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_4).build())?
+        .document(&document_4);
     let answer_4 = broker.send_unchecked(request_4).await;
     expect_that!(&answer_4, answered(StatusCode::CREATED));
     let subscription_5 = Subscription::builder()
@@ -120,7 +128,9 @@ async fn n_ntf_trg_0019_near_subscriptions_sharing_a_geo_property_each_notify_on
     // The model refuses it (a subscription geoQ), so `geoQ` is written as text.
     let geo_q_5: RawJson = r#"{"georel": "near;maxDistance==200", "geometry": "Point", "coordinates": [-29.61, -59.83]}"#.parse()?;
     let document_5 = UncheckedDocument::try_from(subscription_5.render())?.set_member("geoQ", &geo_q_5);
-    let request_5 = broker.unchecked(&CreateSubscription { subscription: &subscription_5 })?.document(&document_5);
+    let request_5 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_5).build())?
+        .document(&document_5);
     let answer_5 = broker.send_unchecked(request_5).await;
     expect_that!(&answer_5, answered(StatusCode::CREATED));
     let building_none = Entity::builder()

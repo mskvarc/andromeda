@@ -33,7 +33,9 @@ async fn o_csr_cre_0001_a_location_with_a_four_ordinate_position_is_bad_request_
     // The model refuses it (invalid geometry at location), so `location` is written as text.
     let location: RawJson = r#"{"type": "Point", "coordinates": [13.4, 52.52, 300.0, 7.0]}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());
     // Nothing was stored.

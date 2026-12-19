@@ -67,7 +67,7 @@ async fn o_tmp_ret_9066_following_next_links_walks_a_forward_history_serving_eve
         .with_accept(Accept::new(NgsiLdMediaType::JsonLd))
         .temporal()
         .retrieve(&paged_series_forward_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));

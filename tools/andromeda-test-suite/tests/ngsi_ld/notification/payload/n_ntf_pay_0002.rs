@@ -67,7 +67,7 @@ async fn n_ntf_pay_0002_show_changes_on_an_entity_creation_carries_no_previous_m
     expect_that!(entity.id, eq(&building_id));
     expect_that!(entity, has_attribute("name", property().value("Eiffel Tower")));
     expect_that!(entity, has_attribute("locatedAt", relationship().object(city_id)));
-    for (name, _) in entity.attributes.iter() {
+    for (name, _) in &entity.attributes {
         expect_that!(entity, every_instance(name.as_str(), any_attribute().without(Member::Previous)));
     }
     Ok(())

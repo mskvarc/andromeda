@@ -29,7 +29,9 @@ async fn n_csr_cre_7606_an_expires_at_with_nine_fraction_digits_is_bad_request_d
     // The model refuses it (invalid timestamp at expiresAt), so `expiresAt` is written as text.
     let expires_at: RawJson = r#""2099-03-04T05:06:07.123456789Z""#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("expiresAt", &expires_at);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let answer_2 = broker

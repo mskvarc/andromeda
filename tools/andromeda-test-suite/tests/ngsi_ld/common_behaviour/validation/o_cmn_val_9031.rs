@@ -43,7 +43,7 @@ async fn o_cmn_val_9031_no_empty_fragment_records_a_temporal_instance() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -67,7 +67,7 @@ async fn o_cmn_val_9031_no_empty_fragment_records_a_temporal_instance() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();

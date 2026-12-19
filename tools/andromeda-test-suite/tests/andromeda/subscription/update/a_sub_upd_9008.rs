@@ -34,10 +34,7 @@ async fn a_sub_upd_9008_an_update_fragment_naming_an_unknown_member_is_bad_reque
     let watched_atributes: RawJson = r#"["name"]"#.parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("watchedAtributes", &watched_atributes);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_unknown_update_1_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_unknown_update_1_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(
@@ -50,7 +47,7 @@ async fn a_sub_upd_9008_an_update_fragment_naming_an_unknown_member_is_bad_reque
         .retrieve(&subscription_unknown_update_1_id)
         .send()
         .await?;
-    expect_that!(subscription.name(), some(eq("before")));
+    expect_that!(subscription.subscription_name(), some(eq("before")));
     expect_that!(subscription.watched_attributes(), is_empty());
     Ok(())
 }

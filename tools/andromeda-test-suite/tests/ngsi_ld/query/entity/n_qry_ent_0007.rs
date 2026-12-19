@@ -86,7 +86,7 @@ async fn n_qry_ent_0007_a_dataset_id_keeps_only_the_instances_carrying_it() -> R
         .entities()
         .query()
         .entity_type(&building_type)
-        .attrs(vec!["name".parse()?])
+        .attrs(vec!["name"])
         .dataset_ids(vec![german_name_dataset.clone()])
         .send()
         .await?;

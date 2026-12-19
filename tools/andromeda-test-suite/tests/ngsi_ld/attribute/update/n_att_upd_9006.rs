@@ -80,8 +80,8 @@ async fn n_att_upd_9006_update_and_append_write_arrays_of_objects() -> Result<()
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_of_objects_attrs_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
-        .attrs(vec!["timezones".parse()?])
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["timezones"])
         .send()
         .await?;
     let evolution = retrieved_2.body();
@@ -118,8 +118,8 @@ async fn n_att_upd_9006_update_and_append_write_arrays_of_objects() -> Result<()
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_of_objects_attrs_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
-        .attrs(vec!["mixed".parse()?])
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["mixed"])
         .send()
         .await?;
     let evolution_2 = retrieved_4.body();

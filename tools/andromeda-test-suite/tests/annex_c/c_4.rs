@@ -83,7 +83,7 @@ async fn c_4_0001_the_subscription_round_trips_with_an_in_range_reference() -> R
     let subscription = subscription(&namespace)?;
     let _subscription = Cleanup::of(&broker).subscription_of(&subscription);
     let request = broker
-        .unchecked(&CreateSubscription { subscription: &subscription })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
         .document(&printed_document(&subscription, [100, -1])?);
     let created = broker.send_unchecked(request).await;
     expect_that!(&created, answered(StatusCode::CREATED));
@@ -134,7 +134,7 @@ async fn c_4_0002_the_printed_reference_position_is_refused() -> Result<()> {
     // The builder refuses latitude 100, so the printed reference is written into the document.
     let _subscription = Cleanup::of(&broker).subscription_of(&subscription);
     let request = broker
-        .unchecked(&CreateSubscription { subscription: &subscription })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
         .document(&printed_document(&subscription, [-1, 100])?);
     let refused = broker.send_unchecked(request).await;
     expect_that!(&refused, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

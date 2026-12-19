@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: avg without `aggrPeriodDuration` or timerel answers one triple, 200, from the least recent instance's
@@ -42,7 +43,7 @@ async fn o_tmp_agg_0034_no_period_spans_the_least_to_the_most_recent_instant() -
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("avg".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Avg]))
         .send()
         .await?;
     let aggregated = retrieved.body();

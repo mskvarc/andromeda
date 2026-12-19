@@ -15,6 +15,7 @@ use ngsi_ld::{
         Relationship,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: `totalCount` over three Relationship instances answers 3
@@ -46,7 +47,7 @@ async fn n_tmp_agg_0030_total_count_of_relationships() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("totalCount".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::TotalCount]))
         .send()
         .await?;
     let aggregated = retrieved.body();

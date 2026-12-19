@@ -86,7 +86,7 @@ async fn o_qry_prj_9009_a_member_in_both_pick_and_omit_is_refused_at_every_entry
         .notification(notification()?)
         .build()?;
     let created = broker
-        .send_unchecked(broker.unchecked(&CreateSubscription { subscription: &subscription })?)
+        .send_unchecked(broker.unchecked(&CreateSubscription::builder().subscription(&subscription).build())?)
         .await;
     expect_that!(&created, refusal());
     let update_id = namespace.subscription_id("same-member-update")?;

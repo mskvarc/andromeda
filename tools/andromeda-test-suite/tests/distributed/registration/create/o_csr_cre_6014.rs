@@ -31,7 +31,9 @@ async fn o_csr_cre_6014_an_unknown_management_member_is_bad_request_data() -> Re
     // The model refuses it (member `managementInterval` is not allowed here at management), so `management` is written as text.
     let management: RawJson = r#"{"managementInterval": {"startAt": "2020-01-01T00:00:00Z"}}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("management", &management);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     Ok(())

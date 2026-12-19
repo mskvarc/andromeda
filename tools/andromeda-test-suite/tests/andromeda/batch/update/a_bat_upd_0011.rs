@@ -88,7 +88,7 @@ async fn a_bat_upd_0011_a_respond_async_update_is_answered_by_q_at_once_and_neve
             .temporal()
             .query_values(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
             .entity_type(&sensor_type)
-            .attrs(vec!["level".parse()?])
+            .attrs(vec!["level"])
             .limit(100)
             .send()
             .await?;

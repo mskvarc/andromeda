@@ -80,8 +80,8 @@ async fn n_bat_del_9005_a_batch_delete_reaching_an_entity_after_a_later_write_re
             .with_accept(Accept::new(NgsiLdMediaType::Json))
             .temporal()
             .retrieve(&contested_id)
-            .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
-            .attrs(vec!["level".parse()?])
+            .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+            .attrs(vec!["level"])
             .system_attributes(SystemAttributes::Include)
             .send()
             .await?;
@@ -90,8 +90,8 @@ async fn n_bat_del_9005_a_batch_delete_reaching_an_entity_after_a_later_write_re
             .with_accept(Accept::new(NgsiLdMediaType::Json))
             .temporal()
             .retrieve(&contested_id)
-            .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::DeletedAt))
-            .attrs(vec!["level".parse()?])
+            .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::DeletedAt))
+            .attrs(vec!["level"])
             .system_attributes(SystemAttributes::Include)
             .send()
             .await?;

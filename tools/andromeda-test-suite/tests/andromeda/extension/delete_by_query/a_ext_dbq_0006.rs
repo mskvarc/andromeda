@@ -48,7 +48,7 @@ async fn a_ext_dbq_0006_deleting_the_window_holding_the_string_makes_sum_eligibl
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&vehicle_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
         .attrs(vec![TemporalAttributeName::Attribute(namespace.attribute("reading")?)])
         .send()
         .await;
@@ -66,7 +66,7 @@ async fn a_ext_dbq_0006_deleting_the_window_holding_the_string_makes_sum_eligibl
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&vehicle_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
         .attrs(vec![TemporalAttributeName::Attribute(namespace.attribute("reading")?)])
         .send()
         .await?;

@@ -69,7 +69,9 @@ async fn n_fed_qry_6607_a_body_less_forward_carries_no_content_type() -> Result<
     // The model refuses it (a registration contextSourceInfo), so `contextSourceInfo` is written as text.
     let context_source_info: RawJson = r#"[{"key": "contentType", "value": "application/ld+json"}]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = linked.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = linked
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = linked.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
@@ -80,7 +82,7 @@ async fn n_fed_qry_6607_a_body_less_forward_carries_no_content_type() -> Result<
         .entities()
         .query()
         .entity_type(&veh_type)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     let forwarded_request = SourceRequest::new(Method::GET, "/ngsi-ld/v1/entities").query("type", format!("Veh_{namespace}"));

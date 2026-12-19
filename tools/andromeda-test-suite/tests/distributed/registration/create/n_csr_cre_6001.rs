@@ -61,7 +61,7 @@ async fn n_csr_cre_6001_every_optional_member_reads_back_as_written() -> Result<
         .send()
         .await?;
     expect_that!(retrieved.id(), eq(&registration_id));
-    expect_that!(retrieved.name(), some(eq(format!("Fleet_{namespace}").as_str())));
+    expect_that!(retrieved.registration_name(), some(eq(format!("Fleet_{namespace}").as_str())));
     expect_that!(retrieved.description(), some(eq(format!("Telemetry source {namespace}").as_str())));
     expect_that!(retrieved.refresh_rate(), some(eq(&"PT5M".parse::<Duration>()?)));
     expect_that!(

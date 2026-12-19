@@ -43,10 +43,7 @@ async fn n_sub_upd_7601_a_fragment_is_merged_and_a_malformed_one_refused() -> Re
     let entities: RawJson = r#""not-an-array""#.parse()?;
     let document = UncheckedDocument::try_from(fragment_3.render())?.set_member("entities", &entities);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment_3,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment_3).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

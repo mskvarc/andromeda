@@ -54,7 +54,10 @@ async fn o_ctx_exp_2002_a_relative_context_reference_in_a_subscription_or_regist
         .notification(NotificationParams::builder(Endpoint::builder(sink.endpoint(1)?).accept(NgsiLdMediaType::Json).build()?).build()?)
         .build()?;
     // The client writes no relative reference into a body, so each body's @context is replaced by the Location.
-    let request = with_context_text(body_context.unchecked(&CreateSubscription { subscription: &subscription })?, &reference)?;
+    let request = with_context_text(
+        body_context.unchecked(&CreateSubscription::builder().subscription(&subscription).build())?,
+        &reference,
+    )?;
     let created = body_context.send_unchecked(request).await;
     expect_that!(&created, answered(StatusCode::CREATED));
     let registration = CSourceRegistration::builder(source.endpoint("sources")?.as_str())
@@ -64,7 +67,10 @@ async fn o_ctx_exp_2002_a_relative_context_reference_in_a_subscription_or_regist
             .property_names(["speed"])
             .build()?])
         .build()?;
-    let request_2 = with_context_text(body_context.unchecked(&RegisterContextSource { registration: &registration })?, &reference)?;
+    let request_2 = with_context_text(
+        body_context.unchecked(&RegisterContextSource::builder().registration(&registration).build())?,
+        &reference,
+    )?;
     let registered = body_context.send_unchecked(request_2).await;
     expect_that!(&registered, answered(StatusCode::CREATED));
     let registration_subscription = Subscription::registration_builder()
@@ -73,9 +79,7 @@ async fn o_ctx_exp_2002_a_relative_context_reference_in_a_subscription_or_regist
         .notification(NotificationParams::builder(Endpoint::builder(sink.endpoint(2)?).accept(NgsiLdMediaType::Json).build()?).build()?)
         .build()?;
     let request_3 = with_context_text(
-        body_context.unchecked(&CreateSubscription {
-            subscription: &registration_subscription,
-        })?,
+        body_context.unchecked(&CreateSubscription::builder().subscription(&registration_subscription).build())?,
         &reference,
     )?;
     let registration_subscribed = body_context.send_unchecked(request_3).await;

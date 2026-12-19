@@ -36,9 +36,7 @@ async fn n_sub_upd_9003_ngsild_conformance_reads_back_and_is_replaced_only_when_
     let ngsild_conformance: RawJson = r#""1.4""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_conformance.render())?.set_member("ngsildConformance", &ngsild_conformance);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_conformance,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_conformance).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
@@ -48,16 +46,13 @@ async fn n_sub_upd_9003_ngsild_conformance_reads_back_and_is_replaced_only_when_
         .retrieve(&subscription_conformance_id)
         .send()
         .await?;
-    expect_that!(subscription.conformance(), some(eq("1.4".parse::<ConformanceVersion>()?)));
+    expect_that!(subscription.ngsild_conformance(), some(eq("1.4".parse::<ConformanceVersion>()?)));
     let fragment = SubscriptionFragment::builder().build()?;
     // The model refuses it (a subscription ngsildConformance), so `ngsildConformance` is written as text.
     let ngsild_conformance_2: RawJson = r#""1.0""#.parse()?;
     let document_2 = UncheckedDocument::try_from(fragment.render())?.set_member("ngsildConformance", &ngsild_conformance_2);
     let request_2 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_conformance_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_conformance_id).fragment(&fragment).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::NO_CONTENT));
@@ -67,7 +62,7 @@ async fn n_sub_upd_9003_ngsild_conformance_reads_back_and_is_replaced_only_when_
         .retrieve(&subscription_conformance_id)
         .send()
         .await?;
-    expect_that!(subscription_2.conformance(), some(eq("1.0".parse::<ConformanceVersion>()?)));
+    expect_that!(subscription_2.ngsild_conformance(), some(eq("1.0".parse::<ConformanceVersion>()?)));
     let fragment_2 = SubscriptionFragment::builder().description("unrelated").build()?;
     broker.subscriptions().update(&subscription_conformance_id, &fragment_2).send().await?;
     let subscription_3 = broker
@@ -76,7 +71,7 @@ async fn n_sub_upd_9003_ngsild_conformance_reads_back_and_is_replaced_only_when_
         .retrieve(&subscription_conformance_id)
         .send()
         .await?;
-    expect_that!(subscription_3.conformance(), some(eq("1.0".parse::<ConformanceVersion>()?)));
+    expect_that!(subscription_3.ngsild_conformance(), some(eq("1.0".parse::<ConformanceVersion>()?)));
     broker.subscriptions().delete(&subscription_conformance_id).send().await?;
     Ok(())
 }

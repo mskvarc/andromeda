@@ -49,7 +49,9 @@ async fn n_ntf_trg_7606_one_matching_instance_of_a_geo_property_is_enough() -> R
     // The model refuses it (a subscription geoQ), so `geoQ` is written as text.
     let geo_q: RawJson = r#"{"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [0, 0]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("geoQ", &geo_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let vehicle = Entity::builder()

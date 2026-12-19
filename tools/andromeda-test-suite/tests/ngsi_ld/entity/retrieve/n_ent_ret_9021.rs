@@ -41,7 +41,7 @@ async fn n_ent_ret_9021_attrs_pick_and_omit_reach_the_default_geo_property() -> 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_geo_projection_id)
-        .attrs(vec!["name".parse()?])
+        .attrs(vec!["name"])
         .send()
         .await?;
     let entity = retrieved.body();

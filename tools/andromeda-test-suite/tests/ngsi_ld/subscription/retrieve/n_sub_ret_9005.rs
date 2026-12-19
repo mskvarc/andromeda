@@ -51,7 +51,7 @@ async fn n_sub_ret_9005_every_member_a_client_supplies_reads_back_as_written() -
         .send()
         .await?;
     expect_that!(stored.id(), eq(&subscription_id));
-    expect_that!(stored.name(), some(eq("typed round trip")));
+    expect_that!(stored.subscription_name(), some(eq("typed round trip")));
     expect_that!(stored.description(), some(eq("every member the client may supply")));
     expect_that!(stored.entities(), len(eq(1)));
     let selector = stored.entities().first().or_fail()?;

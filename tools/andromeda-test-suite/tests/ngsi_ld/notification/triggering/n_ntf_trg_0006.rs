@@ -58,7 +58,9 @@ async fn n_ntf_trg_0006_a_geo_query_matches_a_dataset_instance_of_a_three_dimens
     let geo_q: RawJson =
         r#"{"georel": "near;maxDistance==100", "geometry": "Point", "coordinates": [13.4, 52.52, 0.0], "geoproperty": "observationPoint"}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("geoQ", &geo_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let building_off = Entity::builder()

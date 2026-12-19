@@ -7,6 +7,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{ContextDelivery, headers::Accept},
     model::{DateTime, Entity, NgsiLdMediaType, Property},
+    registration::EntityMapFragment,
 };
 
 /// Pins: Update `EntityMap` with an application/ld+json fragment naming its @context answers 204, and the
@@ -37,7 +38,7 @@ async fn n_map_upd_0003_a_json_ld_fragment_with_its_context_sets_the_expiry() ->
         .expecting(StatusCode::CREATED)?;
     let map_id = &created.body().id;
     let body_context = broker.with_context(core_context_list()?)?.with_context_delivery(ContextDelivery::LdJsonBody);
-    body_context.entity_maps().update(map_id, &plus_4h).send().await?;
+    body_context.entity_maps().update(map_id, &EntityMapFragment::new(plus_4h)).send().await?;
     let map = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entity_maps()

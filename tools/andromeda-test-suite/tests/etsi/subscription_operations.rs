@@ -24,7 +24,9 @@ use ngsi_ld::{
 /// with `client` and its `@context`: requires 201, and answers the cleanup that deletes the subscription.
 pub(crate) async fn create_subscription_document(client: &BrokerClient, subscription: &Subscription<Input>, document: &UncheckedDocument) -> Result<Cleanup> {
     let cleanup = Cleanup::of(client).subscription_of(subscription);
-    let request = client.unchecked(&CreateSubscription { subscription })?.document(document);
+    let request = client
+        .unchecked(&CreateSubscription::builder().subscription(subscription).build())?
+        .document(document);
     let answer = client.send_unchecked(request).await;
     verify_that!(&answer, answered(StatusCode::CREATED))?;
     Ok(cleanup)
@@ -76,7 +78,12 @@ pub(crate) async fn create_query_subscriptions(
         .information([RegistrationInfo::builder().entities(["ProvisioningSentinel"]).build()?])
         .build()?;
     let _provisioning = Cleanup::of(tenant).registration(&registration_id);
-    let registered = send_to(tenant, &RegisterContextSource { registration: &registration }, "csourceRegistrations").await;
+    let registered = send_to(
+        tenant,
+        &RegisterContextSource::builder().registration(&registration).build(),
+        "csourceRegistrations",
+    )
+    .await;
     verify_that!(&registered, answered(StatusCode::CREATED))?;
     let deleted = tenant.with_responses().registrations().delete(&registration_id).send().await;
     verify_that!(&deleted, answered(StatusCode::NO_CONTENT))?;
@@ -115,5 +122,7 @@ pub(crate) async fn subscription_updated(client: &BrokerClient, request: Uncheck
 /// operation supplies the target and the headers; the empty fragment it names is replaced by `document`.
 pub(crate) fn update_subscription_request(client: &BrokerClient, id: &SubscriptionId, document: &UncheckedDocument) -> Result<UncheckedRequest> {
     let placeholder = SubscriptionFragment::builder().build()?;
-    Ok(client.unchecked(&UpdateSubscription { id, fragment: &placeholder })?.document(document))
+    Ok(client
+        .unchecked(&UpdateSubscription::builder().id(id).fragment(&placeholder).build())?
+        .document(document))
 }

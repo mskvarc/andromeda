@@ -33,7 +33,7 @@ async fn n_tmp_ret_9032_a_removed_scope_reads_back_as_the_null_beside_its_delete
     let retrieved = client
         .temporal()
         .retrieve(&vehicle_removed_id)
-        .temporal_q(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
+        .selection(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .send()
         .await?;
     let removal = retrieved

@@ -44,7 +44,9 @@ async fn n_csr_ret_9004_a_registration_reads_back_every_member_it_was_written_wi
     // An additional member is not a property the model writes, so it is written as text.
     let note: RawJson = r#""an additional member the broker does not know""#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("customNote", &note);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let retrieved = broker
@@ -54,7 +56,7 @@ async fn n_csr_ret_9004_a_registration_reads_back_every_member_it_was_written_wi
         .send()
         .await?;
     expect_that!(retrieved.id(), eq(&registration_id));
-    expect_that!(retrieved.name(), some(eq("typed round trip")));
+    expect_that!(retrieved.registration_name(), some(eq("typed round trip")));
     expect_that!(retrieved.description(), some(eq("every member the client may supply")));
     expect_that!(
         retrieved.endpoint().origin().ascii_serialization(),
@@ -89,7 +91,7 @@ async fn n_csr_ret_9004_a_registration_reads_back_every_member_it_was_written_wi
     );
     expect_that!(retrieved.expires_at(), some(eq(&"2099-01-01T00:00:00Z".parse::<DateTime>()?)));
     expect_that!(
-        retrieved.properties().get(&"customNote".parse::<ContextSourcePropertyName>()?),
+        retrieved.property(&"customNote".parse::<ContextSourcePropertyName>()?),
         some(eq(&Value::from("an additional member the broker does not know")))
     );
     broker.registrations().delete(&registration_id).send().await?;

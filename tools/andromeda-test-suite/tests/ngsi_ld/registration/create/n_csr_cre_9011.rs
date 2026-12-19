@@ -39,7 +39,9 @@ async fn n_csr_cre_9011_a_registration_geometry_holding_another_json_ld_keyword_
     // The registration model holds a geometry as a geometry, so a geometry holding a keyword is written as text.
     let location: RawJson = r#"{"type": "Point", "coordinates": [1.5, 2.5], "@index": "a"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     // A registration the broker wrongly creates is deleted when the test ends: a forward to one left behind fails at
     // its endpoint, and the cooldown that opens there holds back a later test's registration naming the same endpoint.

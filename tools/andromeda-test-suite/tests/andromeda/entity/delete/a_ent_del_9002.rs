@@ -16,7 +16,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{DateTime, Entity, Lossless, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
     subscription::{Endpoint, NotificationParams, NotificationTrigger, Subscription},
 };
 
@@ -60,7 +60,7 @@ async fn a_ent_del_9002_the_expiry_sweep_deletes_an_entity_as_a_deletion_does() 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_expiring_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     expect_that!(retrieved.body(), has_evolution("speed", contains(deleted_instance())));

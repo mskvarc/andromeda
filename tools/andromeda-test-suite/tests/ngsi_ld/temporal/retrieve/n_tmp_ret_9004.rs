@@ -131,7 +131,7 @@ async fn n_tmp_ret_9004_a_cut_before_page_starts_at_its_least_recent_instance() 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_range_before_id)
-        .temporal_q(temporal_query::before("2021-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2021-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));

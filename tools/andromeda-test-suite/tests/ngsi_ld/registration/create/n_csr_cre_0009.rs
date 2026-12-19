@@ -49,7 +49,7 @@ async fn n_csr_cre_0009_an_operation_outside_the_named_operations_is_bad_request
     let operations: RawJson = r#"["partialAttrUpdate"]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("operations", &operations);
     let request = body_context
-        .unchecked(&RegisterContextSource { registration: &registration })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
         .document(&document);
     let answer = body_context.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: min over the numbers 100, 200 and 300 answers 100
@@ -38,7 +39,7 @@ async fn n_tmp_agg_0008_min_of_numbers() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("min".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Min]))
         .send()
         .await?;
     let aggregated = retrieved.body();

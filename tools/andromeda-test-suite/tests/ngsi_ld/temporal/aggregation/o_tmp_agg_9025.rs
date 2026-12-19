@@ -86,7 +86,7 @@ async fn o_tmp_agg_9025_a_last_n_above_the_maximum_pages_backwards_by_whole_peri
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-03T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum])
                 .aggregation_period("PT1H".parse()?)
@@ -125,7 +125,7 @@ async fn o_tmp_agg_9025_a_last_n_above_the_maximum_pages_backwards_by_whole_peri
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-01T21:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum])
                 .aggregation_period("PT1H".parse()?)
@@ -164,7 +164,7 @@ async fn o_tmp_agg_9025_a_last_n_above_the_maximum_pages_backwards_by_whole_peri
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-01T02:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum])
                 .aggregation_period("PT1H".parse()?)

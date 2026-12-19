@@ -34,7 +34,9 @@ async fn n_sub_cre_9034_a_subscription_entity_selector_with_an_empty_id_array_is
     // The model refuses an empty id array, so `entities` is written as text.
     let entities: RawJson = format!(r#"[{{"type": "{vehicle_type}", "id": []}}]"#).parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("entities", &entities);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let stored = broker

@@ -89,7 +89,7 @@ async fn n_fed_qry_6609_an_answer_entity_with_its_own_context_is_read_in_that_co
         .entities()
         .query()
         .entity_type(&veh_type)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     let remote9 = with_id(page.items(), &vehicle_remote9_id).or_fail()?;

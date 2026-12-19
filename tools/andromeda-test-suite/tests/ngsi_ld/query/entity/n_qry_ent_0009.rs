@@ -60,7 +60,7 @@ async fn n_qry_ent_0009_without_a_dataset_id_every_instance_is_answered() -> Res
         .entities()
         .query()
         .entity_type(&building_type)
-        .attrs(vec!["name".parse()?])
+        .attrs(vec!["name"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));

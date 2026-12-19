@@ -201,7 +201,7 @@ async fn n_lnk_qry_0004_flat_follows_exactly_join_level_hops() -> Result<()> {
             .entity_type(&building_type)
             .ids(vec![chain_ids.first().or_fail()?.clone()])
             .join(Join::Flat)
-            .join_level(level.try_into()?)
+            .join_level(level)
             .send()
             .await?;
         expect_that!(page_chain.items(), len(eq(length)));

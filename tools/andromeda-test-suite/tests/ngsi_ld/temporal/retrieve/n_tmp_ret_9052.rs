@@ -67,7 +67,7 @@ async fn n_tmp_ret_9052_a_backward_walk_over_last_n_never_reaches_the_instances_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&series_id)
-        .last_n(5000)
+        .selection(temporal_query::default_range().last_n(5000))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -117,7 +117,7 @@ async fn n_tmp_ret_9052_a_backward_walk_over_last_n_never_reaches_the_instances_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&series_id)
-        .temporal_q(temporal_query::before("2024-01-01T00:06:00Z".parse()?).last_n(5000))
+        .selection(temporal_query::before("2024-01-01T00:06:00Z".parse()?).last_n(5000))
         .send()
         .await?;
     expect_that!(headed_2.head.typed::<ContentRange>(), absent());

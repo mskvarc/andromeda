@@ -47,7 +47,9 @@ async fn n_csr_cre_9002_a_registration_geometry_off_the_axes_is_refused() -> Res
     // The position model refuses latitude 91, so `location` is written as text.
     let location: RawJson = r#"{"type": "Point", "coordinates": [0, 91]}"#.parse()?;
     let document = UncheckedDocument::try_from(refused.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &refused })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&refused).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(
         &answer,

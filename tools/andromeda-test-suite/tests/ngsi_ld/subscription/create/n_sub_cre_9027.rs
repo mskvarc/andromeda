@@ -34,9 +34,7 @@ async fn n_sub_cre_9027_an_accept_outside_the_notification_media_types_is_bad_re
     let notification: RawJson = format!(r#"{{"endpoint": {{"uri": "{unreachable}/notify", "accept": "application/xml"}}}}"#).parse()?;
     let document = UncheckedDocument::try_from(subscription_entity_xml.render())?.set_member("notification", &notification);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_entity_xml,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_entity_xml).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -78,9 +76,7 @@ async fn n_sub_cre_9027_an_accept_outside_the_notification_media_types_is_bad_re
     let notification_2: RawJson = format!(r#"{{"endpoint": {{"uri": "{unreachable}/notify", "accept": "application/xml"}}}}"#).parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_registration_xml.render())?.set_member("notification", &notification_2);
     let request_2 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_registration_xml,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_registration_xml).build())?
         .document(&document_2);
     let answer_3 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

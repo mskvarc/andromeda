@@ -52,7 +52,7 @@ async fn a_tmp_cwh_0038_a_replacement_retyping_a_respond_async_create_at_once_ke
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_id)
-        .temporal_q(temporal_query::after("2026-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2026-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

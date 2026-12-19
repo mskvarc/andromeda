@@ -29,7 +29,7 @@ async fn n_tmp_ret_9015_a_sub_second_window_selects_one_instance() -> Result<()>
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&t_window_id)
-        .temporal_q(temporal_query::between(
+        .selection(temporal_query::between(
             "2026-03-01T10:00:00.050Z".parse()?,
             "2026-03-01T10:00:00.200Z".parse()?,
         ))

@@ -70,7 +70,7 @@ async fn e021_22_02_retrieve_with_pick_and_attrs() -> Result<()> {
         .temporal()
         .query_projected(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
         .entity_type(type_selection::entity_type("Building").or("Vehicle"))
-        .attrs(vec!["fuelLevel".parse()?])
+        .attrs(vec!["fuelLevel"])
         .pick(projection::attributes(["speed"]).build()?)
         .send()
         .await;
@@ -96,7 +96,7 @@ async fn e021_22_03_retrieve_with_omit_and_attrs() -> Result<()> {
         .temporal()
         .query(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
         .entity_type(type_selection::entity_type("Building").or("Vehicle"))
-        .attrs(vec!["fuelLevel".parse()?])
+        .attrs(vec!["fuelLevel"])
         .omit(projection::attributes(["speed"]).build()?)
         .send()
         .await;

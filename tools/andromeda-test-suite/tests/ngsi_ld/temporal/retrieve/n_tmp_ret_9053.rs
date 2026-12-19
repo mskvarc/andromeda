@@ -5,7 +5,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{NgsiLdMediaType, Property, evolution::TemporalEntity},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Retrieve Temporal Evolution of speed holding 10, 20 and 30 observed hourly and 1000 and 2000 with no
@@ -32,8 +32,7 @@ async fn n_tmp_ret_9053_last_n_on_an_explicit_observed_at_time_property_answers_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ObservedAt)
-        .last_n(2)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ObservedAt).last_n(2))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -45,7 +44,7 @@ async fn n_tmp_ret_9053_last_n_on_an_explicit_observed_at_time_property_answers_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(2)
+        .selection(temporal_query::default_range().last_n(2))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();

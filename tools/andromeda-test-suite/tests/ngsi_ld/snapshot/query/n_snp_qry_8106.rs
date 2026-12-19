@@ -57,7 +57,7 @@ async fn n_snp_qry_8106_a_query_under_a_snapshot_applies_attrs_and_dataset_id() 
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .dataset_ids(vec![alternate_dataset.clone()])
         .send()
         .await?;

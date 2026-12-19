@@ -37,7 +37,9 @@ async fn o_sub_cre_2304_a_geo_query_with_mixed_arity_positions_is_refused() -> R
     // The model refuses it (a subscription geoQ), so `geoQ` is written as text.
     let geo_q: RawJson = r#"{"geometry": "LineString", "coordinates": [[13.4, 52.52], [13.5, 52.53, 250.0]], "georel": "intersects"}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("geoQ", &geo_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(
         &answer,

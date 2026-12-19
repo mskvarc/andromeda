@@ -15,7 +15,17 @@ use http::{Method, StatusCode};
 use ngsi_ld::{
     http::headers::Accept,
     model::{DateTime, Entity, ErrorType},
-    registration::{CSourceRegistration, DistributedOperation, EntityInfo, EntityMapId, EntitySource, RegistrationId, RegistrationInfo, RegistrationMode},
+    registration::{
+        CSourceRegistration,
+        DistributedOperation,
+        EntityInfo,
+        EntityMapFragment,
+        EntityMapId,
+        EntitySource,
+        RegistrationId,
+        RegistrationInfo,
+        RegistrationMode,
+    },
 };
 
 /// Pins: Update `EntityMap` on broker A with `expiresAt` 2999-01-01T00:00:00Z, an `entityMap` and `linkedMaps`
@@ -95,7 +105,12 @@ async fn n_map_upd_7601_an_update_changes_the_expiry_and_ignores_output_only_mem
     let fake_registration_id = format!("urn:ngsi-ld:ContextSourceRegistration:{namespace}-fake").parse::<RegistrationId>()?;
     expect_that!(map.linked_maps.get(&fake_registration_id), none());
     let unknown_id = format!("urn:ngsi-ld:EntityMap:{namespace}-unknown").parse::<EntityMapId>()?;
-    let unknown = broker.with_responses().entity_maps().update(&unknown_id, &expires_at).send().await;
+    let unknown = broker
+        .with_responses()
+        .entity_maps()
+        .update(&unknown_id, &EntityMapFragment::new(expires_at))
+        .send()
+        .await;
     expect_that!(&unknown, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));
     Ok(())
 }

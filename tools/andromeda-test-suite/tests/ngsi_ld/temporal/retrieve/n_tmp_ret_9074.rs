@@ -75,7 +75,7 @@ async fn n_tmp_ret_9074_a_declared_non_finite_number_reads_back_from_every_place
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = evolution_answer.body();

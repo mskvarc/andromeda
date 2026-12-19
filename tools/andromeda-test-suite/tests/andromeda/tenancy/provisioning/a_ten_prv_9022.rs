@@ -30,7 +30,10 @@ async fn a_ten_prv_9022_a_registration_subscription_create_on_a_new_tenant_whose
     // The model refuses an id that is no URI, so `id` is written as text.
     let id: RawJson = r#""bare-name""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("id", &id);
-    let request = new.client.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = new
+        .client
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = new.client.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     new.expect_unprovisioned().await

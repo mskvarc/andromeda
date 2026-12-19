@@ -48,7 +48,7 @@ async fn n_tmp_agg_9017_an_exact_period_off_the_hour_runs_from_time_at() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2026-03-15T00:00:00Z".parse()?, "2026-03-15T04:30:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount])
                 .aggregation_period("PT1H30M".parse()?),

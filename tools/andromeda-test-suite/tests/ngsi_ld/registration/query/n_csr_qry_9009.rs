@@ -40,9 +40,7 @@ async fn n_csr_qry_9009_a_geoquery_matches_a_registration_whose_location_possibl
     let location: RawJson = r#"{"type": "Polygon", "coordinates": [[[-9.0, 36.0], [3.0, 36.0], [3.0, 44.0], [-9.0, 44.0], [-9.0, 36.0]]]}"#.parse()?;
     let document = UncheckedDocument::try_from(registration_spain.render())?.set_member("location", &location);
     let request = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_spain,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_spain).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
@@ -57,9 +55,7 @@ async fn n_csr_qry_9009_a_geoquery_matches_a_registration_whose_location_possibl
     let location_2: RawJson = r#"{"type": "Polygon", "coordinates": [[[12.0, 51.0], [15.0, 51.0], [15.0, 54.0], [12.0, 54.0], [12.0, 51.0]]]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_berlin.render())?.set_member("location", &location_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_berlin,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_berlin).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));
@@ -72,9 +68,7 @@ async fn n_csr_qry_9009_a_geoquery_matches_a_registration_whose_location_possibl
     let location_3: RawJson = r#"{"type": "Point", "coordinates": [-3.7, 40.4]}"#.parse()?;
     let document_3 = UncheckedDocument::try_from(registration_madrid.render())?.set_member("location", &location_3);
     let request_3 = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_madrid,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_madrid).build())?
         .document(&document_3);
     let answer_3 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_3, answered(StatusCode::CREATED));

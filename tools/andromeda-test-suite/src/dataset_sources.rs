@@ -3,16 +3,23 @@
 //! Clause 5.12 matches a request naming a `datasetId` with a registration that lists one of its values or lists no
 //! `datasetId` at all, and clause 4.3.6.1 asks each source only for the `datasetId`s its registration lists. A test
 //! registers one source per [`DatasetBinding`], all served by one mock server and told apart by the prefix their
-//! endpoints name, sends its request, and reads which prefixes received it and the `datasetId`s each was asked for.
+//! endpoints name, sends its request, and reads which prefixes received it and the `datasetId`s each was asked for, or
+//! requires a posted query to be the one it expects.
 
-use crate::{broker::BrokerClient, cleanup::Cleanup, context_source::ContextSource, namespace::Namespace, source_request::SourceRequest};
+use crate::{
+    broker::BrokerClient,
+    cleanup::Cleanup,
+    context_source::ContextSource,
+    forwarded_operation::expect_forwarded,
+    namespace::Namespace,
+    source_request::SourceRequest,
+};
 use googletest::prelude::*;
 use ngsi_ld::{
     model::DatasetId,
     registration::{CSourceRegistration, DistributedOperation, RegistrationInfo, RegistrationMode},
-    snapshot::QueryDocument,
+    scripted::{Answerable, Strictness},
 };
-use std::str;
 use wiremock::ResponseTemplate;
 
 /// What one source was asked for: its prefix and the `datasetId`s one request it received named, `None` for a request
@@ -134,21 +141,17 @@ impl DatasetBoundSources {
         Ok(asked)
     }
 
-    /// The `datasetId`s of each batch query `request` describes for a prefix, read from the `datasetId` member of the
-    /// posted Query (Table 5.2.23-1), in registration order and once per distinct value.
+    /// Requires that the source beneath `prefix` received, among the requests `request` describes, the request of
+    /// `operation`: every parameter and body member `operation` names is there with an equal value, so a `datasetId`
+    /// list the registration narrowed must be exactly the one `operation` names.
     ///
     /// # Errors
     ///
-    /// Returns the failure of reading what a source received, or of reading a forwarded body as a Query.
-    pub async fn asked_in_body(&self, request: impl Fn(&str) -> SourceRequest) -> Result<Vec<AskedDatasets>> {
-        let mut asked = Vec::new();
-        for prefix in &self.prefixes {
-            for received in self.source.received_matching(&request(prefix)).await? {
-                let query: QueryDocument = QueryDocument::parse(str::from_utf8(&received.body)?)?;
-                push_distinct(&mut asked, (*prefix, query.dataset_ids().map(<[DatasetId]>::to_vec)));
-            }
-        }
-        Ok(asked)
+    /// Returns the failure of reading what the source received, or that no request carried `operation`.
+    pub async fn expect_forwarded<O: Answerable + Sync>(&self, prefix: &str, request: &SourceRequest, operation: &O) -> Result<()> {
+        let received = self.source.received_matching(request).await?;
+        expect_forwarded(self.source.api_root(prefix)?, operation, Strictness::Partial, &received)?;
+        Ok(())
     }
 }
 

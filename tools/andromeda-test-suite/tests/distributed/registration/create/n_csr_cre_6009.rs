@@ -30,7 +30,9 @@ async fn n_csr_cre_6009_a_time_interval_without_start_at_is_bad_request_data() -
     // The model refuses it (missing member `startAt` at managementInterval), so `managementInterval` is written as text.
     let management_interval: RawJson = r#"{"endAt": "2030-01-01T00:00:00Z"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("managementInterval", &management_interval);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let registration_2 = CSourceRegistration::builder(source.endpoint("2")?)
@@ -43,7 +45,7 @@ async fn n_csr_cre_6009_a_time_interval_without_start_at_is_bad_request_data() -
     let observation_interval: RawJson = r#"{"endAt": "2030-01-01T00:00:00Z"}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("observationInterval", &observation_interval);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

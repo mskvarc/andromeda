@@ -13,7 +13,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{DateTime, Entity, NgsiLdMediaType, Value},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: a Property whose value is an array holding a typed value object reads back with that object, type
@@ -55,7 +55,7 @@ async fn n_tmp_ret_4002_a_typed_array_element_keeps_its_type() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&building_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved_2.body();

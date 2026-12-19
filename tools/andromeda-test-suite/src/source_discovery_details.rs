@@ -33,8 +33,14 @@ mod tests {
 
     #[gtest]
     fn documents_are_answered_as_a_json_array() -> Result<()> {
-        let first = AttributeDetails::new("urn:ngsi-ld:a".parse::<Uri>()?, "speed".parse::<AttributeName>()?);
-        let second = AttributeDetails::new("urn:ngsi-ld:b".parse::<Uri>()?, "fuel".parse::<AttributeName>()?);
+        let first = AttributeDetails::builder()
+            .id("urn:ngsi-ld:a".parse::<Uri>()?)
+            .attribute_name("speed".parse::<AttributeName>()?)
+            .build();
+        let second = AttributeDetails::builder()
+            .id("urn:ngsi-ld:b".parse::<Uri>()?)
+            .attribute_name("fuel".parse::<AttributeName>()?)
+            .build();
         let text = array([first.render(), second.render()]);
         expect_that!(text, starts_with("[{"));
         expect_that!(text, contains_substring(r#""attributeName":"speed""#));

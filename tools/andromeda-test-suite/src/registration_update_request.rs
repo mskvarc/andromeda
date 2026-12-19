@@ -28,7 +28,7 @@ pub enum UpdateRequestError {
 pub fn update_without_type(broker: &BrokerClient, id: &RegistrationId, fragment: &RegistrationFragment) -> Result<UncheckedRequest, UpdateRequestError> {
     let document = UncheckedDocument::try_from(fragment.render())?.remove_member("type");
     let request = broker
-        .unchecked(&UpdateRegistration { id, fragment })
+        .unchecked(&UpdateRegistration::builder().id(id).fragment(fragment).build())
         .map_err(|error| UpdateRequestError::Request(Box::new(error)))?;
     Ok(request.document(&document))
 }

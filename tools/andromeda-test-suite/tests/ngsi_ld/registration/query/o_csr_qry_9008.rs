@@ -33,9 +33,7 @@ async fn o_csr_qry_9008_a_rooted_pattern_selects_a_registration_scope_without_th
     let scope: RawJson = format!(r#"["T{namespace}"]"#).parse()?;
     let document = UncheckedDocument::try_from(registration_bare.render())?.set_member("scope", &scope);
     let request = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_bare,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_bare).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));

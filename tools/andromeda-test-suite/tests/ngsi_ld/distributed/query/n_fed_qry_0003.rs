@@ -50,7 +50,9 @@ async fn n_fed_qry_0003_a_csf_path_forwards_a_query_by_a_compound_property_writt
     // The model refuses it (a registration property), so `coverage` is written as text.
     let property_north: RawJson = r#"{"type": "Property", "value": {"region": "north"}}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("coverage", &property_north);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let registration_2 = CSourceRegistration::builder(source.endpoint("south")?)
@@ -64,7 +66,7 @@ async fn n_fed_qry_0003_a_csf_path_forwards_a_query_by_a_compound_property_writt
     let property_south: RawJson = r#"{"type": "Property", "value": {"region": "south"}}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("coverage", &property_south);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

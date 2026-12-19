@@ -37,7 +37,7 @@ async fn n_map_qen_7005_type_and_attribute_names_are_expanded_with_the_request_c
         .entity_maps()
         .create()
         .entity_type(&vehicle_type)
-        .attrs(vec![format!("speed_{namespace}").parse()?])
+        .attrs(vec![format!("speed_{namespace}")])
         .send()
         .await?
         .expecting(StatusCode::CREATED)?;
@@ -50,7 +50,7 @@ async fn n_map_qen_7005_type_and_attribute_names_are_expanded_with_the_request_c
         .entity_maps()
         .create()
         .entity_type(&vehicle_type)
-        .attrs(vec![format!("speed_{namespace}").parse()?])
+        .attrs(vec![format!("speed_{namespace}")])
         .send()
         .await?
         .expecting(StatusCode::CREATED)?;

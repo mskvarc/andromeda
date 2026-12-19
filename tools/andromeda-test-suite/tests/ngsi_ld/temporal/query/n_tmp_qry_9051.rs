@@ -37,7 +37,7 @@ async fn n_tmp_qry_9051_a_scope_set_and_removed_inside_the_window_matches_it() -
         .temporal()
         .query(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .scope_q("/Madrid/Centro".parse::<ScopeQuery>()?)
         .ids(vec![vehicle_inside_window_id.clone()])
         .send()

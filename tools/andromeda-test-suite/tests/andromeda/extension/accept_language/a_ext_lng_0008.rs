@@ -53,7 +53,7 @@ async fn a_ext_lng_0008_temporal_retrieve_and_query_answer_the_accepted_language
         .with_header(AcceptLanguage::try_from("de".parse::<LanguageFilter>()?)?)?
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(vary(headed.head.headers()), contains(eq(&HeaderName::from_static("accept-language"))));

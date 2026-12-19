@@ -41,7 +41,9 @@ async fn n_csr_cre_9005_a_registration_spelled_with_at_id_and_at_type_is_created
         .set_text("@id", &registration_id.to_string())
         .set_text("@type", "ContextSourceRegistration")
         .set_member("information", &information);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let retrieved = broker

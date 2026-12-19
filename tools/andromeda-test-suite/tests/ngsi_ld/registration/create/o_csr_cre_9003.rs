@@ -64,7 +64,9 @@ async fn o_csr_cre_9003_a_forwarding_context_is_dereferenced_when_the_registrati
         // The forwarding context is a `contextSourceInfo` pair whose value the model need not accept, so it is written as text.
         let source_info: RawJson = format!(r#"[{{"key": "jsonldContext", "value": "{jsonld_context}"}}]"#).parse()?;
         let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &source_info);
-        let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+        let request = broker
+            .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+            .document(&document);
         let answer = broker.send_unchecked(request).await;
         match refusal {
             Some(StatusCode::GATEWAY_TIMEOUT) => expect_that!(&answer, problem(StatusCode::GATEWAY_TIMEOUT, ErrorType::LdContextNotAvailable)),

@@ -42,7 +42,12 @@ use tokio::sync::OnceCell;
 
 /// Posts `registration` to `/csourceRegistrations` with `client`, answering the broker's response whatever its status.
 pub(crate) async fn send_registration(client: &BrokerClient, registration: &CSourceRegistration<Input>) -> Result<Response<Bytes>, ClientError<ReqwestError>> {
-    send_to(client, &RegisterContextSource { registration }, "csourceRegistrations").await
+    send_to(
+        client,
+        &RegisterContextSource::builder().registration(registration).build(),
+        "csourceRegistrations",
+    )
+    .await
 }
 
 /// `Create Context Source Registration`: posts `registration` to `/csourceRegistrations` with the vocabulary as a
@@ -74,7 +79,9 @@ pub(crate) async fn csource_endpoint(namespace: &Namespace, host: &str) -> Resul
 /// `document`.
 pub(crate) fn update_registration_request(client: &BrokerClient, id: &RegistrationId, document: &UncheckedDocument) -> Result<UncheckedRequest> {
     let placeholder = RegistrationFragment::builder().build()?;
-    Ok(client.unchecked(&UpdateRegistration { id, fragment: &placeholder })?.document(document))
+    Ok(client
+        .unchecked(&UpdateRegistration::builder().id(id).fragment(&placeholder).build())?
+        .document(document))
 }
 
 /// Registers `terms` with `client`, then in that context the Vehicle

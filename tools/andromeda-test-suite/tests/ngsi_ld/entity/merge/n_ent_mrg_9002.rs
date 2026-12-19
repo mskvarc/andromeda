@@ -65,9 +65,7 @@ async fn n_ent_mrg_9002_a_merge_deletes_the_key_a_json_literal_sets_to_the_null(
         entity,
         has_attribute(
             "config",
-            any_attribute()
-                .value_member(["https://example.org/settings", "@value", "a"], 1)
-                .without_value_member(["https://example.org/settings", "@value", "b"])
+            any_attribute().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 1}"#.parse()?))
         )
     );
     let literal_probe_batch_merge_keyed = Entity::builder()
@@ -96,9 +94,7 @@ async fn n_ent_mrg_9002_a_merge_deletes_the_key_a_json_literal_sets_to_the_null(
         entity_2,
         has_attribute(
             "config",
-            any_attribute()
-                .value_member(["https://example.org/settings", "@value", "a"], 1)
-                .without_value_member(["https://example.org/settings", "@value", "b"])
+            any_attribute().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 1}"#.parse()?))
         )
     );
     let literal_probe_merge_typed = Entity::builder()
@@ -131,7 +127,7 @@ async fn n_ent_mrg_9002_a_merge_deletes_the_key_a_json_literal_sets_to_the_null(
     let entity_3 = retrieved_3.body();
     expect_that!(
         entity_3,
-        has_attribute("config", any_attribute().value_member(["@value", "a"], 1).without_value_member(["@value", "b"]))
+        has_attribute("config", any_attribute().value(Value::JsonLiteral(r#"{"a": 1}"#.parse()?)))
     );
     let literal_probe_batch_merge_typed = Entity::builder()
         .id(literal_probe_batch_merge_typed_id.clone())
@@ -165,7 +161,7 @@ async fn n_ent_mrg_9002_a_merge_deletes_the_key_a_json_literal_sets_to_the_null(
     let entity_4 = retrieved_4.body();
     expect_that!(
         entity_4,
-        has_attribute("config", any_attribute().value_member(["@value", "a"], 1).without_value_member(["@value", "b"]))
+        has_attribute("config", any_attribute().value(Value::JsonLiteral(r#"{"a": 1}"#.parse()?)))
     );
     Ok(())
 }

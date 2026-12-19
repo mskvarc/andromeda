@@ -11,7 +11,7 @@ use cefact_units::UnitCode;
 use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::RepresentationSpelling},
-    model::{Entity, Input, Lossless, NgsiLdMediaType, Value},
+    model::{Entity, Lossless, NgsiLdMediaType, Output, Value},
 };
 
 /// The entity as the request writes it.
@@ -35,7 +35,7 @@ async fn n_ent_cre_9004_a_concise_sibling_of_value_is_a_sub_attribute() -> Resul
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let device_id = namespace.urn("Device", 1)?;
-    let device = Entity::<Input>::parse(&BODY.replace("{{ns}}", namespace.token()), Lossless::Concise)?;
+    let device = Entity::<Output>::parse(&BODY.replace("{{ns}}", namespace.token()), Lossless::Concise)?.into_input()?;
     broker.entities().create(&device).form(Lossless::Concise).send().await?.done()?;
     let retrieved = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))

@@ -12,6 +12,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{NgsiLdMediaType, Property, evolution::TemporalEntity},
+    query::temporal_query,
 };
 
 /// Pins: an Entity whose speed holds 10 and 20 observed hourly and whose label holds "unobserved-1" and "unobserved-2"
@@ -37,7 +38,7 @@ async fn n_tmp_ret_9061_last_n_gives_an_attribute_holding_only_instances_without
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(1)
+        .selection(temporal_query::default_range().last_n(1))
         .send()
         .await?;
     let evolution = retrieved.body();

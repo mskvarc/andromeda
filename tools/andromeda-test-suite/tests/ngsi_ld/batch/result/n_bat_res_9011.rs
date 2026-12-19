@@ -93,9 +93,7 @@ async fn n_bat_res_9011_every_batch_write_refuses_only_the_entity_holding_a_null
         entity,
         has_attribute(
             "config",
-            any_attribute()
-                .value_member(["https://example.org/settings", "@value", "a"], 3)
-                .without_value_member(["https://example.org/settings", "@value", "b"])
+            any_attribute().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 3}"#.parse()?))
         )
     );
     let literal_probe_batch_upsert_refused = Entity::builder()
@@ -150,9 +148,7 @@ async fn n_bat_res_9011_every_batch_write_refuses_only_the_entity_holding_a_null
         entity_2,
         has_attribute(
             "config",
-            any_attribute()
-                .value_member(["https://example.org/settings", "@value", "a"], 1)
-                .value_member(["https://example.org/settings", "@value", "b"], 2)
+            any_attribute().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 1, "b": 2}"#.parse()?))
         )
     );
     let retrieved_3 = broker
@@ -166,9 +162,7 @@ async fn n_bat_res_9011_every_batch_write_refuses_only_the_entity_holding_a_null
         entity_3,
         has_attribute(
             "config",
-            any_attribute()
-                .value_member(["https://example.org/settings", "@value", "a"], 3)
-                .without_value_member(["https://example.org/settings", "@value", "b"])
+            any_attribute().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 3}"#.parse()?))
         )
     );
     let literal_probe_batch_upsert_update_refused = Entity::builder()
@@ -235,9 +229,7 @@ async fn n_bat_res_9011_every_batch_write_refuses_only_the_entity_holding_a_null
         entity_4,
         has_attribute(
             "config",
-            any_attribute()
-                .value_member(["https://example.org/settings", "@value", "a"], 1)
-                .value_member(["https://example.org/settings", "@value", "b"], 2)
+            any_attribute().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 1, "b": 2}"#.parse()?))
         )
     );
     let retrieved_5 = broker
@@ -251,9 +243,7 @@ async fn n_bat_res_9011_every_batch_write_refuses_only_the_entity_holding_a_null
         entity_5,
         has_attribute(
             "config",
-            any_attribute()
-                .value_member(["https://example.org/settings", "@value", "a"], 3)
-                .without_value_member(["https://example.org/settings", "@value", "b"])
+            any_attribute().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 3}"#.parse()?))
         )
     );
     let literal_probe_batch_update_refused = Entity::builder()
@@ -306,9 +296,7 @@ async fn n_bat_res_9011_every_batch_write_refuses_only_the_entity_holding_a_null
         entity_6,
         has_attribute(
             "config",
-            any_attribute()
-                .value_member(["https://example.org/settings", "@value", "a"], 1)
-                .value_member(["https://example.org/settings", "@value", "b"], 2)
+            any_attribute().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 1, "b": 2}"#.parse()?))
         )
     );
     let retrieved_7 = broker
@@ -322,9 +310,7 @@ async fn n_bat_res_9011_every_batch_write_refuses_only_the_entity_holding_a_null
         entity_7,
         has_attribute(
             "config",
-            any_attribute()
-                .value_member(["https://example.org/settings", "@value", "a"], 3)
-                .without_value_member(["https://example.org/settings", "@value", "b"])
+            any_attribute().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 3}"#.parse()?))
         )
     );
     Ok(())

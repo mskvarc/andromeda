@@ -39,7 +39,9 @@ async fn o_csr_hlt_6001_client_supplied_health_members_are_not_stored() -> Resul
         .set_member("timesFailed", &times_failed)
         .set_text("lastSuccess", "2000-01-01T00:00:00Z")
         .set_text("lastFailure", "2000-01-01T00:00:00Z");
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let retrieved = broker

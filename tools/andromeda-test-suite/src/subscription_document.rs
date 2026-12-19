@@ -77,7 +77,7 @@ pub fn create_request(
 ) -> Result<UncheckedRequest, SubscriptionDocumentError> {
     let document = with_notification_members(&subscription.render(), members)?;
     let request = client
-        .unchecked(&CreateSubscription { subscription })
+        .unchecked(&CreateSubscription::builder().subscription(subscription).build())
         .map_err(|error| SubscriptionDocumentError::Request(Box::new(error)))?;
     Ok(request.document(&document))
 }

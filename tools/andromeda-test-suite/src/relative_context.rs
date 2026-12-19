@@ -70,7 +70,7 @@ mod tests {
     use googletest::prelude::*;
     use iri_rs::iri;
     use ngsi_ld::{
-        http::{ContextDelivery, Endpoint, UncheckedRequest, operation::BatchCreate},
+        http::{ApiEndpoint, ContextDelivery, UncheckedRequest, operation::BatchCreate},
         model::Entity,
     };
     use sonic_rs::json;
@@ -83,7 +83,7 @@ mod tests {
             .entity_type("Vehicle")
             .property("speed", 1)
             .build()?];
-        let endpoint = Endpoint::builder()
+        let endpoint = ApiEndpoint::builder()
             .base_url(Url::parse("http://broker.test/ngsi-ld/v1/")?)
             .context_delivery(ContextDelivery::LdJsonBody)
             .build()?;

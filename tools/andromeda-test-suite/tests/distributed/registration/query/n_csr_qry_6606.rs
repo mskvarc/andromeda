@@ -31,7 +31,9 @@ async fn n_csr_qry_6606_a_context_source_filter_matches_a_source_property_of_the
     // The model refuses it (a registration a registration property), so `tier` is written as text.
     let tier: RawJson = r#"{"type": "Property", "value": "gold"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("tier", &tier);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
@@ -47,7 +49,7 @@ async fn n_csr_qry_6606_a_context_source_filter_matches_a_source_property_of_the
     let tier_2: RawJson = r#"{"type": "Property", "value": "silver"}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("tier", &tier_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

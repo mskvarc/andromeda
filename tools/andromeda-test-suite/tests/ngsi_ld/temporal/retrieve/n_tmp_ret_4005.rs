@@ -5,7 +5,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Date, Entity, NgsiLdMediaType, Time, Value},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Retrieve Temporal Evolution answers a typed Time 12:00:00.5Z as the typed 12:00:00.500Z and a typed Date
@@ -30,7 +30,7 @@ async fn n_tmp_ret_4005_a_typed_time_or_date_reads_back_typed_and_an_untyped_str
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&observation_history_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved.body();

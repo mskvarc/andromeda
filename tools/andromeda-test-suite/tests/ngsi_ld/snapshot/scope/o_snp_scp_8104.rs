@@ -63,7 +63,9 @@ async fn o_snp_scp_8104_an_entity_map_operation_naming_a_snapshot_is_refused_and
         .send_unchecked(on_snapshot.unchecked(&CreateEntityMap::builder().entity_type(&selector).build())?)
         .await;
     expect_that!(&mapped, refused_on_snapshot(&snapshot_id).without_header(LOCATION));
-    let deleted = broker.send_unchecked(on_snapshot.unchecked(&DeleteEntityMap { id: map_id })?).await;
+    let deleted = broker
+        .send_unchecked(on_snapshot.unchecked(&DeleteEntityMap::builder().id(map_id).build())?)
+        .await;
     expect_that!(&deleted, refused_on_snapshot(&snapshot_id));
     let remaining = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))

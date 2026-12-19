@@ -82,7 +82,9 @@ async fn o_fed_wrt_6605_the_attribute_segment_of_a_forwarded_path_is_spelled_in_
     let endpoint = contexts.url("jc/configured.jsonld")?;
     let context_source_info: RawJson = format!(r#"[{{"key": "jsonldContext", "value": "{endpoint}"}}]"#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = linked.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = linked
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = linked.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

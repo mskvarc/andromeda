@@ -13,7 +13,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::UpsertMode},
     model::{Entity, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Batch Entity Upsert with options=update naming a new Vehicle twice, with speed 2 and then speed 3, answers
@@ -51,7 +51,7 @@ async fn n_bat_ups_9016_an_update_upsert_naming_an_entity_twice_holds_the_later_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_batch_twice_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved_2.body();

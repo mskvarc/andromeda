@@ -49,10 +49,7 @@ async fn o_sub_upd_9006_an_update_leaving_no_entities_or_watched_attributes_is_b
     let entities: RawJson = r#""urn:ngsi-ld:null""#.parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("entities", &entities);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_entities_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_entities_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -79,10 +76,7 @@ async fn o_sub_upd_9006_an_update_leaving_no_entities_or_watched_attributes_is_b
     let entities_2: RawJson = r#""urn:ngsi-ld:null""#.parse()?;
     let document_2 = UncheckedDocument::try_from(fragment_2.render())?.set_member("entities", &entities_2);
     let request_2 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_periodic_id,
-            fragment: &fragment_2,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_periodic_id).fragment(&fragment_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -105,10 +99,7 @@ async fn o_sub_upd_9006_an_update_leaving_no_entities_or_watched_attributes_is_b
     let local_only: RawJson = r#""urn:ngsi-ld:null""#.parse()?;
     let document_3 = UncheckedDocument::try_from(fragment_3.render())?.set_member("localOnly", &local_only);
     let request_3 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_local_id,
-            fragment: &fragment_3,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_local_id).fragment(&fragment_3).build())?
         .document(&document_3);
     let answer_3 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -136,10 +127,7 @@ async fn o_sub_upd_9006_an_update_leaving_no_entities_or_watched_attributes_is_b
     let entities_3: RawJson = r#""urn:ngsi-ld:null""#.parse()?;
     let document_4 = UncheckedDocument::try_from(fragment_5.render())?.set_member("entities", &entities_3);
     let request_4 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_watched_id,
-            fragment: &fragment_5,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_watched_id).fragment(&fragment_5).build())?
         .document(&document_4);
     let answer_5 = broker.send_unchecked(request_4).await;
     expect_that!(&answer_5, answered(StatusCode::NO_CONTENT));

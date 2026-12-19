@@ -30,7 +30,7 @@ async fn n_tmp_ret_9076_a_language_filtered_evolution_answers_strings_under_a_de
         let retrieved = client
             .temporal()
             .retrieve(&building.id)
-            .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+            .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
             .lang("en".parse::<LanguageFilter>()?)
             .send()
             .await?;

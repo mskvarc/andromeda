@@ -33,9 +33,7 @@ async fn a_sub_cre_9023_an_unknown_member_of_a_subscription_body_is_bad_request_
     let watched_atributes: RawJson = r#"["name"]"#.parse()?;
     let document = UncheckedDocument::try_from(subscription_unknown_member_0.render())?.set_member("watchedAtributes", &watched_atributes);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_unknown_member_0,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_unknown_member_0).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(

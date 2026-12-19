@@ -21,7 +21,7 @@ use ngsi_ld::{
         NgsiLdMediaType,
         geometry::{Position, Shape},
     },
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: After Delete Attribute of a `GeoProperty` written without observedAt, Retrieve Temporal Evolution of the Entity
@@ -51,7 +51,7 @@ async fn n_tmp_ret_9002_a_deleted_geo_property_reads_back_in_its_temporal_evolut
     let deleted = client
         .temporal()
         .retrieve(&building_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     expect_that!(
@@ -64,7 +64,7 @@ async fn n_tmp_ret_9002_a_deleted_geo_property_reads_back_in_its_temporal_evolut
     let modified = client
         .temporal()
         .retrieve(&building_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     expect_that!(
@@ -74,7 +74,7 @@ async fn n_tmp_ret_9002_a_deleted_geo_property_reads_back_in_its_temporal_evolut
     let values = client
         .temporal()
         .retrieve_values(&building_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await?;

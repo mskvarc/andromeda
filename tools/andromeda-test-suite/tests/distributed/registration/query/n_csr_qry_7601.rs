@@ -33,7 +33,7 @@ async fn n_csr_qry_7601_an_attribute_list_matches_a_registered_relationship_name
         .registrations()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec![format!("parkedIn_{namespace}").parse()?])
+        .attrs(vec![format!("parkedIn_{namespace}")])
         .send()
         .await?;
     expect_that!(page.items(), contains(has_id(&registration_id)));
@@ -42,7 +42,7 @@ async fn n_csr_qry_7601_an_attribute_list_matches_a_registered_relationship_name
         .registrations()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec![format!("parkedIn_{namespace}").parse()?])
+        .attrs(vec![format!("parkedIn_{namespace}")])
         .send()
         .await?;
     expect_that!(page_2.items(), contains(has_id(&registration_id)));

@@ -6,7 +6,13 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
-    model::{ErrorType, NgsiLdMediaType, Property, evolution::TemporalEntity},
+    model::{
+        ErrorType,
+        NgsiLdMediaType,
+        Property,
+        evolution::{AggregationMethod, TemporalEntity},
+    },
+    query::temporal_query,
 };
 
 /// Pins: an avg aggregation over Property instances recorded under KGM and under the deleted common code KTM is
@@ -40,7 +46,7 @@ async fn o_tmp_agg_0048_avg_over_a_current_and_a_deleted_unit_code_is_bad_reques
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&scale_id)
-        .aggregation_methods("avg".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Avg]))
         .send()
         .await;
     expect_that!(

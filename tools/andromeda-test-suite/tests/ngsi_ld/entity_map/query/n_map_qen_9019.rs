@@ -100,7 +100,7 @@ async fn n_map_qen_9019_a_query_creating_a_map_links_no_map_of_a_registration_as
         .entities()
         .query()
         .entity_type(type_selection::entity_type(&vehicle_type).or(&building_type))
-        .attrs(vec!["speed".parse()?, "fuel".parse()?])
+        .attrs(vec!["speed", "fuel"])
         .entity_map(&EntityMapRequest::returned())
         .send()
         .await?
@@ -124,7 +124,7 @@ async fn n_map_qen_9019_a_query_creating_a_map_links_no_map_of_a_registration_as
         .entities()
         .query()
         .entity_type(type_selection::entity_type(&vehicle_type).or(&building_type))
-        .attrs(vec!["speed".parse()?, "fuel".parse()?])
+        .attrs(vec!["speed", "fuel"])
         .entity_map(&EntityMapRequest::reuse(map.clone()))
         .send()
         .await?;

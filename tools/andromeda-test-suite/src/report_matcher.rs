@@ -11,13 +11,13 @@ use googletest::{
 use http::StatusCode;
 use ngsi_ld::{
     http::{BatchEntityError, NotUpdatedDetails},
-    model::{EntityId, ErrorType, Uri},
+    model::{EntityId, ErrorType},
     registration::RegistrationId,
 };
 
 /// Whether the registration a report entry names is `expected`.
-fn names_registration(actual: Option<&Uri>, expected: Option<&RegistrationId>) -> bool {
-    expected.is_none_or(|expected| actual == Some(expected.as_uri()))
+fn names_registration(actual: Option<&RegistrationId>, expected: Option<&RegistrationId>) -> bool {
+    expected.is_none_or(|expected| actual == Some(expected))
 }
 
 /// The requirements on one entity in error.

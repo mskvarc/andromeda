@@ -56,7 +56,7 @@ async fn n_fed_tmp_7466_two_holders_of_one_instance_answer_the_one_modified_late
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let instance_id = instance_id_at(held_by_b.body(), &"speed".parse()?, 0)?;
@@ -64,7 +64,7 @@ async fn n_fed_tmp_7466_two_holders_of_one_instance_answer_the_one_modified_late
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_2_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let instance_2_id = instance_id_at(held_by_b_2.body(), &"speed".parse()?, 0)?;
@@ -128,7 +128,7 @@ async fn n_fed_tmp_7466_two_holders_of_one_instance_answer_the_one_modified_late
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(
@@ -139,7 +139,7 @@ async fn n_fed_tmp_7466_two_holders_of_one_instance_answer_the_one_modified_late
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_2_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(

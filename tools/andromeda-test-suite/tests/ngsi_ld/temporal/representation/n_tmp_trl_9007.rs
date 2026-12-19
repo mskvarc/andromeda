@@ -41,7 +41,7 @@ async fn n_tmp_trl_9007_an_array_in_a_sub_attribute_round_trips() -> Result<()> 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(

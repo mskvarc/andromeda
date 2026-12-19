@@ -54,7 +54,7 @@ async fn n_map_qen_3080_attrs_naming_a_full_iri_creates_the_entity_map_under_a_u
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query()
-        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory")])
         .entity_map(&entity_map_request)
         .send()
         .await?

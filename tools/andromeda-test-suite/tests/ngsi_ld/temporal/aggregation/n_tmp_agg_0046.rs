@@ -39,7 +39,7 @@ async fn n_tmp_agg_0046_one_period_over_a_bounded_query_carries_the_query_bounds
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-01T03:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
+        .selection(temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-01T03:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
         .send()
         .await?;
     let aggregated = retrieved.body();
@@ -61,7 +61,7 @@ async fn n_tmp_agg_0046_one_period_over_a_bounded_query_carries_the_query_bounds
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-01T03:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::Avg])
                 .aggregation_period("PT0S".parse()?),

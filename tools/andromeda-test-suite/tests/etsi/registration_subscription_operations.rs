@@ -38,7 +38,9 @@ pub(crate) fn registration_subscription_request(
     subscription: &Subscription<Input, RegistrationSubscription>,
     document: &UncheckedDocument,
 ) -> Result<UncheckedRequest> {
-    Ok(client.unchecked(&CreateSubscription { subscription })?.document(document))
+    Ok(client
+        .unchecked(&CreateSubscription::builder().subscription(subscription).build())?
+        .document(document))
 }
 
 /// Creates `subscription` with its notification to `uri` in the keyValues spelling ([`key_values_document`]), sent by
@@ -187,7 +189,9 @@ pub(crate) fn expect_absent_or_integer(body: &Value, name: &str) {
 /// replaced by `document`.
 pub(crate) fn update_registration_subscription_request(client: &BrokerClient, id: &SubscriptionId, document: &UncheckedDocument) -> Result<UncheckedRequest> {
     let placeholder = SubscriptionFragment::registration_builder().build()?;
-    Ok(client.unchecked(&UpdateSubscription { id, fragment: &placeholder })?.document(document))
+    Ok(client
+        .unchecked(&UpdateSubscription::builder().id(id).fragment(&placeholder).build())?
+        .document(document))
 }
 
 /// The body of an Update Context Source Registration Subscription whose only member is a keyValues `notification` to

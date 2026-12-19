@@ -16,6 +16,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregatedKind, AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: avg, min, max and `totalCount` over Property instances recorded under one `unitCode` answer one triple
@@ -49,7 +50,12 @@ async fn o_tmp_agg_0003_a_single_unit_code_answers_every_method_over_one_period(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&scale_id)
-        .aggregation_methods("avg,min,max,totalCount".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([
+            AggregationMethod::Avg,
+            AggregationMethod::Min,
+            AggregationMethod::Max,
+            AggregationMethod::TotalCount,
+        ]))
         .send()
         .await?;
     let aggregated = retrieved.body();

@@ -8,7 +8,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, teardown::AnyAnswer, wi
 use googletest::prelude::*;
 use ngsi_ld::{
     http::{ContextDelivery, UncheckedDocument, operation::CreateEntity},
-    model::Representation,
+    model::Lossless,
 };
 
 /// Pins: Check that the numberOfHits is increased after using a Hosted context
@@ -26,7 +26,7 @@ async fn e053_04_01_number_of_hits_increases_after_using_a_hosted_context() -> R
     let testing = testing_entity(&namespace, "randomUUID")?;
     // Unchecked: the body names the stored context by its relative `Location`, which a typed `@context` refuses.
     let writer = broker.with_context_delivery(ContextDelivery::LdJsonBody);
-    let document = UncheckedDocument::try_from(testing.render(Representation::Normalized))?.set_text("@context", added.location.as_str());
+    let document = UncheckedDocument::try_from(testing.render(Lossless::Normalized))?.set_text("@context", added.location.as_str());
     let request = writer
         .unchecked(&CreateEntity::builder().entity(&testing).build())?
         .uri(wire::api_uri(&writer, "entities/")?)

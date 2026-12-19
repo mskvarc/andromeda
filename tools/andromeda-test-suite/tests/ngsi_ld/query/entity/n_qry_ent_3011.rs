@@ -102,7 +102,7 @@ async fn n_qry_ent_3011_post_query_empty_attrs_pick_or_omit_array_is_bad_request
         .method(QueryMethod::Post)
         .geo_q(geoquery::near_max(1000, Shape::Point(Position::try_new(2.2945, 48.8584)?)))
         .entity_type(&building_type)
-        .attrs(vec!["height".parse()?])
+        .attrs(vec!["height"])
         .send()
         .await?;
     expect_that!(page_3.items(), len(eq(1)));

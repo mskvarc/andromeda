@@ -31,7 +31,7 @@ async fn a_ten_prv_9024_a_registration_subscription_create_on_a_new_tenant_with_
     // as written.
     let request = new
         .client
-        .unchecked(&CreateSubscription { subscription: &subscription })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
         .uri(api_uri(&new.client, "csourceSubscriptions?unknownParameter=1")?);
     let answer = new.client.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

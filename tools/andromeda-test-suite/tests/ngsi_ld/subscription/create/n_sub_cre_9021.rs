@@ -33,7 +33,9 @@ async fn n_sub_cre_9021_a_subscription_spelled_with_at_id_and_at_type_is_created
         .rename_member("id", "@id")
         .rename_member("type", "@type")
         .set_member("entities", &selectors);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let created = broker.send_unchecked(request).await;
     expect_that!(&created, answered(StatusCode::CREATED));
     let stored = broker

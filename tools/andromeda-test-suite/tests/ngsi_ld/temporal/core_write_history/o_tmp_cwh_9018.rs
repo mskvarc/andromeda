@@ -51,7 +51,7 @@ async fn o_tmp_cwh_9018_a_backdated_update_is_the_current_value_and_is_recorded_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_backdated_id)
-        .temporal_q(temporal_query::between("2020-12-31T00:00:00Z".parse()?, "2021-01-02T00:00:00Z".parse()?))
+        .selection(temporal_query::between("2020-12-31T00:00:00Z".parse()?, "2021-01-02T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved_2.body();
@@ -60,7 +60,7 @@ async fn o_tmp_cwh_9018_a_backdated_update_is_the_current_value_and_is_recorded_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_backdated_id)
-        .temporal_q(temporal_query::between("2021-02-28T00:00:00Z".parse()?, "2021-03-02T00:00:00Z".parse()?))
+        .selection(temporal_query::between("2021-02-28T00:00:00Z".parse()?, "2021-03-02T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution_2 = retrieved_3.body();

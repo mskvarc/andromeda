@@ -43,11 +43,13 @@ async fn o_tmp_idl_2700_a_dataset_id_parameter_is_invalid_request() -> Result<()
     let instance_id = instance_id_at(evolution, &"speed".parse()?, 0)?;
     // The operation defines no `datasetId` parameter; the request carries it as written.
     let request = broker
-        .unchecked(&DeleteAttributeInstance {
-            id: &vehicle_id,
-            name: &"speed".parse::<AttributeName>()?,
-            instance_id: &instance_id,
-        })?
+        .unchecked(
+            &DeleteAttributeInstance::builder()
+                .id(&vehicle_id)
+                .name(&"speed".parse::<AttributeName>()?)
+                .instance_id(&instance_id)
+                .build(),
+        )?
         .uri(api_uri(
             &broker,
             &format!("temporal/entities/{vehicle_id}/attrs/speed/{instance_id}?datasetId=urn:ngsi-ld:Dataset:{namespace}-fuel"),

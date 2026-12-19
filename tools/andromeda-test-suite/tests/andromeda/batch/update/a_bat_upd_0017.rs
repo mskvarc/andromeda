@@ -128,7 +128,7 @@ async fn a_bat_upd_0017_a_batch_answered_early_whose_queued_work_a_killed_broker
         .temporal()
         .query_values(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
         .entity_type(&room_type)
-        .attrs(vec!["temperature".parse()?])
+        .attrs(vec!["temperature"])
         .limit(100)
         .send()
         .await?;

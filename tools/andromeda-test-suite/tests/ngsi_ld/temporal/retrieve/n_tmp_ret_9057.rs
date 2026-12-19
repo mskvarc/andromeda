@@ -33,7 +33,7 @@ async fn n_tmp_ret_9057_a_temporal_query_window_leaves_out_the_instances_without
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).last_n(10))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).last_n(10))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -53,7 +53,7 @@ async fn n_tmp_ret_9057_a_temporal_query_window_leaves_out_the_instances_without
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2100-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2100-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();

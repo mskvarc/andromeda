@@ -48,7 +48,7 @@ async fn n_ntf_pay_9238_a_show_changes_subscription_places_a_copy_asking_for_pre
     broker.subscriptions().create(&subscription).send().await?;
     let copy = placed_copy(&source, "s1", &vehicle_type).await?;
     let placed = forwarded_body::subscription(&copy)?;
-    let copy_id = placed.id().cloned().or_fail()?;
+    let copy_id = placed.id().clone();
     expect_that!(placed.notification().show_changes(), eq(ChangeReporting::WithPrevious));
     let person_id = namespace.urn("Person", "a")?;
     let changed = Entity::output_builder()

@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: avg with `aggrPeriodDuration` P0D answers one triple, 200, aggregating the whole time range
@@ -38,8 +39,11 @@ async fn n_tmp_agg_0036_a_p0d_period_spans_the_whole_range() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("avg".parse()?)
-        .aggregation_period("P0D".parse()?)
+        .selection(
+            temporal_query::default_range()
+                .aggregation_methods([AggregationMethod::Avg])
+                .aggregation_period("P0D".parse()?),
+        )
         .send()
         .await?;
     let aggregated = retrieved.body();

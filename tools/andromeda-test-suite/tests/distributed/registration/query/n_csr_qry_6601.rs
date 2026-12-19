@@ -53,7 +53,7 @@ async fn n_csr_qry_6601_type_and_attribute_terms_expand_under_the_request_contex
         .registrations()
         .query()
         .entity_type(namespace.entity_type("Veh")?)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     expect_that!(page.items(), contains(has_id(&registration_id)));
@@ -62,7 +62,7 @@ async fn n_csr_qry_6601_type_and_attribute_terms_expand_under_the_request_contex
         .registrations()
         .query()
         .entity_type(namespace.entity_type("Veh")?)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     expect_that!(page_2.items(), not(contains(has_id(&registration_id))));

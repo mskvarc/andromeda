@@ -15,7 +15,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{headers::Accept, operation::SystemAttributes},
     model::{AttributeMembers, AttributeName, Entity, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Partial Attribute Update with the empty Fragment {} as application/json answers 204 and changes nothing:
@@ -77,7 +77,7 @@ async fn n_cmn_val_0013_partial_attribute_update_with_an_empty_fragment_changes_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved_3.body();

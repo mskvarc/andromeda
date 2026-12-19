@@ -54,7 +54,9 @@ async fn n_css_ntf_6600_temporal_gating_notifies_only_the_registrations_with_the
     // The model refuses it (a registration subscription temporalQ), so `temporalQ` is written as text.
     let temporal_q: RawJson = r#"{"timerel": "after", "timeAt": "2020-06-01T00:00:00Z", "timeproperty": "observedAt"}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription_2.render())?.set_member("temporalQ", &temporal_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription_2 })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_2).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let subscription_3 = Subscription::registration_builder()
@@ -65,7 +67,9 @@ async fn n_css_ntf_6600_temporal_gating_notifies_only_the_registrations_with_the
     // The model refuses it (a registration subscription temporalQ), so `temporalQ` is written as text.
     let temporal_q_2: RawJson = r#"{"timerel": "after", "timeAt": "2020-06-01T00:00:00Z", "timeproperty": "createdAt"}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_3.render())?.set_member("temporalQ", &temporal_q_2);
-    let request_2 = broker.unchecked(&CreateSubscription { subscription: &subscription_3 })?.document(&document_2);
+    let request_2 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_3).build())?
+        .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));
     let subscription_4 = Subscription::registration_builder()
@@ -76,7 +80,9 @@ async fn n_css_ntf_6600_temporal_gating_notifies_only_the_registrations_with_the
     // The model refuses it (a registration subscription temporalQ), so `temporalQ` is written as text.
     let temporal_q_3: RawJson = r#"{"timerel": "before", "timeAt": "2020-06-01T00:00:00Z", "timeproperty": "observedAt"}"#.parse()?;
     let document_3 = UncheckedDocument::try_from(subscription_4.render())?.set_member("temporalQ", &temporal_q_3);
-    let request_3 = broker.unchecked(&CreateSubscription { subscription: &subscription_4 })?.document(&document_3);
+    let request_3 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_4).build())?
+        .document(&document_3);
     let answer_3 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_3, answered(StatusCode::CREATED));
     let subscription_5 = Subscription::registration_builder()
@@ -88,7 +94,9 @@ async fn n_css_ntf_6600_temporal_gating_notifies_only_the_registrations_with_the
     let temporal_q_4: RawJson =
         r#"{"timerel": "between", "timeAt": "2020-06-01T00:00:00Z", "endTimeAt": "2020-09-01T00:00:00Z", "timeproperty": "observedAt"}"#.parse()?;
     let document_4 = UncheckedDocument::try_from(subscription_5.render())?.set_member("temporalQ", &temporal_q_4);
-    let request_4 = broker.unchecked(&CreateSubscription { subscription: &subscription_5 })?.document(&document_4);
+    let request_4 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_5).build())?
+        .document(&document_4);
     let answer_4 = broker.send_unchecked(request_4).await;
     expect_that!(&answer_4, answered(StatusCode::CREATED));
     let registration = CSourceRegistration::builder(config.unreachable_origin().as_str())

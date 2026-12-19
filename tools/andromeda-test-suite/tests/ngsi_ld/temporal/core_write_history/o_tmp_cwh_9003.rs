@@ -59,7 +59,7 @@ async fn o_tmp_cwh_9003_a_partial_attribute_update_records_the_resulting_instanc
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_partial_unit_code_id)
-        .attrs(vec!["temperature".parse()?])
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let evolution = retrieved_2.body();

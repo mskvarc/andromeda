@@ -46,7 +46,7 @@ async fn o_tmp_idl_9003_deleting_the_latest_recorded_instance_leaves_the_entity_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_trimmed_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -69,7 +69,7 @@ async fn o_tmp_idl_9003_deleting_the_latest_recorded_instance_leaves_the_entity_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_trimmed_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution_2 = retrieved_3.body();
@@ -89,7 +89,7 @@ async fn o_tmp_idl_9003_deleting_the_latest_recorded_instance_leaves_the_entity_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_trimmed_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution_3 = retrieved_4.body();

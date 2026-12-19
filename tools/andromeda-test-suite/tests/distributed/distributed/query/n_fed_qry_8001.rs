@@ -71,7 +71,9 @@ async fn n_fed_qry_8001_a_scope_query_reaches_only_the_source_registered_under_a
     // The model refuses it (a registration scope), so `scope` is written as text.
     let scope: RawJson = r#"["/Europe/Madrid"]"#.parse()?;
     let document = UncheckedDocument::try_from(registration_b.render())?.set_member("scope", &scope);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration_b })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration_b).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
@@ -89,7 +91,7 @@ async fn n_fed_qry_8001_a_scope_query_reaches_only_the_source_registered_under_a
     let scope_2: RawJson = r#"["/Europe/Berlin"]"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_c.render())?.set_member("scope", &scope_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_c })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_c).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));
@@ -106,7 +108,7 @@ async fn n_fed_qry_8001_a_scope_query_reaches_only_the_source_registered_under_a
     let scope_3: RawJson = r#"["/Europe/Nordic"]"#.parse()?;
     let document_3 = UncheckedDocument::try_from(registration_d.render())?.set_member("scope", &scope_3);
     let request_3 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_d })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_d).build())?
         .document(&document_3);
     let answer_3 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_3, answered(StatusCode::CREATED));

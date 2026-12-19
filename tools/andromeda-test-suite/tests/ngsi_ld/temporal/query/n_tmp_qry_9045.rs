@@ -35,7 +35,7 @@ async fn n_tmp_qry_9045_attrs_of_another_dataset_keep_the_entity() -> Result<()>
         .temporal()
         .query(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .entity_type(&tqds_attrs_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .dataset_ids(vec![named.clone()])
         .send()
         .await?;
@@ -48,7 +48,7 @@ async fn n_tmp_qry_9045_attrs_of_another_dataset_keep_the_entity() -> Result<()>
         .temporal()
         .query_values(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .entity_type(&tqds_attrs_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .dataset_ids(vec![named.clone()])
         .spelling(RepresentationSpelling::default().in_options())
         .send()
@@ -62,7 +62,7 @@ async fn n_tmp_qry_9045_attrs_of_another_dataset_keep_the_entity() -> Result<()>
         .temporal()
         .query(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .entity_type(&tqds_attrs_type)
-        .attrs(vec!["never".parse()?])
+        .attrs(vec!["never"])
         .dataset_ids(vec![named])
         .send()
         .await?;

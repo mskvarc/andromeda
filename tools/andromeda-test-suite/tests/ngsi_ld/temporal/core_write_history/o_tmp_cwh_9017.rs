@@ -4,7 +4,7 @@ use andromeda_test_suite::{
     attribute_matcher::property,
     body_json::json_count,
     broker,
-    evolution_answer::{retrieve_unread, whole_history},
+    evolution_answer::retrieve_unread,
     evolution_matcher::has_evolution,
     namespace::Namespace,
     nth::nth,
@@ -13,9 +13,9 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::headers::Accept,
+    http::{headers::Accept, operation::TemporalSelection},
     model::{Entity, EntityFragment, NgsiLdMediaType, Property, Relationship},
-    query::temporal_query,
+    query::temporal_query::{self, DefaultRange},
 };
 
 /// Pins: After signal, created as Property 5 observed at 2021-01-01, is updated to a Relationship observed at
@@ -55,13 +55,13 @@ async fn o_tmp_cwh_9017_a_later_kind_change_leaves_the_recorded_instance_as_it_w
     broker.entities().update_attributes(&sensor_kind_change_id, &to_amber).send().await?.done()?;
     let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
     // The typed reader holds the instances of one attribute as one kind, so the history that changes kind is read as received.
-    let history = retrieve_unread(&json, &sensor_kind_change_id, whole_history()).await?;
+    let history = retrieve_unread(&json, &sensor_kind_change_id, TemporalSelection::Default(&DefaultRange::default())).await?;
     expect_that!(history.status(), eq(StatusCode::OK));
     expect_that!(history.body(), json_count("$.signal", 3));
     let window = json
         .temporal()
         .retrieve(&sensor_kind_change_id)
-        .temporal_q(temporal_query::between("2020-12-31T00:00:00Z".parse()?, "2021-01-02T00:00:00Z".parse()?))
+        .selection(temporal_query::between("2020-12-31T00:00:00Z".parse()?, "2021-01-02T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(window.body(), has_evolution("signal", all!(len(eq(1)), nth(0, property().value(5)))));

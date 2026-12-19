@@ -14,7 +14,11 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::Overwrite},
     model::{Entity, EntityFragment, NgsiLdMediaType},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Batch Entity Update with `options=noOverwrite` naming the held temperature with 99 answers 207; the Entity
@@ -51,8 +55,8 @@ async fn o_tmp_cwh_9013_a_batch_update_without_overwrite_records_nothing() -> Re
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_batch_no_overwrite_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["temperature".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let evolution = retrieved_2.body();

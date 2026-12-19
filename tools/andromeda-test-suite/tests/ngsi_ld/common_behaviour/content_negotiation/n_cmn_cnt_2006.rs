@@ -34,7 +34,7 @@ async fn n_cmn_cnt_2006_create_registration_declaring_merge_patch_json_is_415() 
         .build()?;
     // The body goes as application/merge-patch+json, which no typed operation sends, so the media type is replaced.
     let request = content_type(
-        broker.unchecked(&RegisterContextSource { registration: &registration })?,
+        broker.unchecked(&RegisterContextSource::builder().registration(&registration).build())?,
         &ContentType::MergePatch.media_type(),
     )?;
     let answer = broker.send_unchecked(request).await;

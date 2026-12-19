@@ -13,7 +13,6 @@ use ngsi_ld::{
     },
 };
 use sonic_rs::json;
-use std::num::NonZeroU32;
 
 /// Pins: Check that an entity can be retrieved with inline join and pick on linked entity
 /// Clause: 5.7.1, 4.5.23, 4.21
@@ -34,7 +33,7 @@ async fn e018_20_01_retrieve_inline_with_pick_on_linked_entity() -> Result<()> {
         .entities()
         .retrieve_projected(&building)
         .join(InlineJoin::Inline)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .locality(Locality::Local)
         .pick(pick)
         .send()
@@ -72,7 +71,7 @@ async fn e018_20_02_retrieve_flat_with_pick_on_linked_entity() -> Result<()> {
         .with_responses()
         .entities()
         .retrieve_flattened_projected(&building)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .locality(Locality::Local)
         .pick(pick)
         .send()
@@ -115,7 +114,7 @@ async fn e018_20_03_retrieve_inline_with_pick_on_second_level_linked_entity() ->
         .entities()
         .retrieve_projected(&building)
         .join(InlineJoin::Inline)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .locality(Locality::Local)
         .pick(pick)
         .send()
@@ -169,7 +168,7 @@ async fn e018_20_04_retrieve_flat_with_pick_on_second_level_linked_entity() -> R
         .with_responses()
         .entities()
         .retrieve_flattened_projected(&building)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .locality(Locality::Local)
         .pick(pick)
         .send()

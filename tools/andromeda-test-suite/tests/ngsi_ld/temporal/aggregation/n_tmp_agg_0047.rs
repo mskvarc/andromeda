@@ -45,7 +45,7 @@ async fn n_tmp_agg_0047_a_period_holding_no_instance_has_no_triple() -> Result<(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-01T03:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::Avg])
                 .aggregation_period("PT1H".parse()?),

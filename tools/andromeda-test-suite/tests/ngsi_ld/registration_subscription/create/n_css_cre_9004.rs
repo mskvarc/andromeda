@@ -29,7 +29,9 @@ async fn n_css_cre_9004_a_periodic_csource_subscription_with_throttling_is_bad_r
     // The model refuses it (the document breaks the rules of its data type), so `timeInterval` is written as text.
     let time_interval: RawJson = "600".parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("timeInterval", &time_interval);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     Ok(())

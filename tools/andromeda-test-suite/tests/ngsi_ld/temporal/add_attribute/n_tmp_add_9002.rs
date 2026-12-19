@@ -60,7 +60,7 @@ async fn n_tmp_add_9002_a_temporal_evolution_keeps_a_one_element_json_array() ->
     let normalized = json
         .temporal()
         .retrieve(&probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(
@@ -76,7 +76,7 @@ async fn n_tmp_add_9002_a_temporal_evolution_keeps_a_one_element_json_array() ->
     let temporal_values = json
         .temporal()
         .retrieve_values(&probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let values = temporal_values.body();

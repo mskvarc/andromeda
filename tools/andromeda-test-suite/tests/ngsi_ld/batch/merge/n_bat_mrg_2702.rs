@@ -11,7 +11,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::SystemAttributes},
     model::{Entity, EntityFragment, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Batch Entity Merge whose entity holds just its id and type leaves the Entity's `modifiedAt` and the
@@ -58,7 +58,7 @@ async fn n_bat_mrg_2702_an_entity_without_attributes_moves_no_modified_at_and_re
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved_3.body();

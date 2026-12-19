@@ -51,7 +51,7 @@ async fn n_qry_ent_3052_short_names_beside_a_full_iri_in_attrs_expand_against_th
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query()
-        .attrs(vec!["meterState".parse()?])
+        .attrs(vec!["meterState"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));
@@ -60,7 +60,7 @@ async fn n_qry_ent_3052_short_names_beside_a_full_iri_in_attrs_expand_against_th
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query()
-        .attrs(vec![format!("https://test.andromeda/{namespace}/power").parse()?, "meterState".parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/power"), "meterState".to_owned()])
         .send()
         .await?;
     expect_that!(page_2.items(), len(eq(2)));
@@ -71,7 +71,7 @@ async fn n_qry_ent_3052_short_names_beside_a_full_iri_in_attrs_expand_against_th
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query()
-        .attrs(vec!["meterState".parse()?, format!("https://test.andromeda/{namespace}/power").parse()?])
+        .attrs(vec!["meterState".to_owned(), format!("https://test.andromeda/{namespace}/power")])
         .send()
         .await?;
     expect_that!(page_3.items(), len(eq(2)));

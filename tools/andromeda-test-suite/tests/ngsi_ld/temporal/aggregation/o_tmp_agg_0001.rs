@@ -6,7 +6,13 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
-    model::{ErrorType, NgsiLdMediaType, Property, evolution::TemporalEntity},
+    model::{
+        ErrorType,
+        NgsiLdMediaType,
+        Property,
+        evolution::{AggregationMethod, TemporalEntity},
+    },
+    query::temporal_query,
 };
 
 /// Pins: an avg aggregation over Property instances recorded under two `unitCodes` is refused with `BadRequestData`
@@ -40,7 +46,7 @@ async fn o_tmp_agg_0001_avg_over_two_unit_codes_is_bad_request_data() -> Result<
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&scale_id)
-        .aggregation_methods("avg".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Avg]))
         .send()
         .await;
     expect_that!(

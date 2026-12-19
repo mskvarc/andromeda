@@ -41,7 +41,7 @@ async fn n_snp_prg_8103_a_full_purge_answers_204_without_content_and_a_purge_of_
     let selection = q::attr("snapshotPriority").eq(4).and(q::attr("endpoint").eq(endpoint.as_str()));
     let query = selection.clone().build()?;
     // The typed purge keeps no body or header field of its answer, which the test states.
-    let purged = broker.send_unchecked(broker.unchecked(&PurgeSnapshots { q: &query })?).await;
+    let purged = broker.send_unchecked(broker.unchecked(&PurgeSnapshots::builder().q(&query).build())?).await;
     expect_that!(&purged, no_content());
     for id in [&snapshot_1_id, &snapshot_2_id] {
         let answer = broker

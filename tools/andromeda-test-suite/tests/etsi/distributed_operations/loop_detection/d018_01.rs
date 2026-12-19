@@ -39,10 +39,7 @@ async fn d018_01_loop_detection_with_via_header() -> Result<()> {
     create_entity_with_context_string(&broker, &vocabulary, &vehicle_parked(&namespace, 1)?).await?;
     let via = forwarded_via(&source, &rule()).await?.or_fail()?;
     let request = broker
-        .unchecked(&DeleteEntity {
-            id: &vehicle,
-            entity_type: None,
-        })?
+        .unchecked(&DeleteEntity::builder().id(&vehicle).build())?
         .append_header(VIA, HeaderValue::from_str(&via)?);
     let deleted = broker.send_unchecked(request).await;
     expect_that!(&deleted, answered(StatusCode::LOOP_DETECTED));

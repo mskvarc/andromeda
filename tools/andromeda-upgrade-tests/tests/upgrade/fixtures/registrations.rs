@@ -2,13 +2,23 @@
 //! Property document this build writes for each.
 
 use crate::fixtures::{
-    statements::{document, insert, smallint},
+    statements::{document, insert, name, smallint},
     test_error::UpgradeTestError,
 };
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use sea_query::Expr;
+use andromeda_postgresql_seaquery::{
+    pg_array::nullable_array,
+    pg_type::PostgresType,
+    statement::Statement,
+    unnest::{UnnestAliased, UnnestColumn, unnest_call},
+};
+use sea_query::{Expr, ExprTrait, Query};
 use sonic_rs::{JsonValueTrait, Value};
 use sqlx::PgPool;
+
+/// The rows one statement of [`insert_duration_registrations`] writes, so no
+/// bound array grows past what one message carries comfortably.
+const ROWS_PER_STATEMENT: usize = 50_000;
 
 /// The members of a registration whose document v1.0.0 wrote otherwise than
 /// this build: each time interval, under its core name and its expanded name.
@@ -86,4 +96,68 @@ pub(crate) async fn insert_managed_registration(pool: &PgPool, id: &str, propert
         ],
     )
     .await
+}
+
+/// A registration a sealed release stored, with the ISO 8601 duration texts
+/// it stored in their own columns.
+#[derive(Debug, Clone)]
+pub(crate) struct DurationRow {
+    /// The registration's identifier.
+    pub(crate) id: String,
+    /// The stored `refreshRate`, if the registration declares one.
+    pub(crate) refresh_rate: Option<String>,
+    /// The stored `management.cacheDuration`; a registration holding one
+    /// declares `management`.
+    pub(crate) cache_duration: Option<String>,
+}
+
+/// The source columns a batch of [`DurationRow`]s is unnested into.
+fn duration_columns() -> [UnnestColumn; 3] {
+    [
+        UnnestColumn::new(name("row_id"), PostgresType::TextArray),
+        UnnestColumn::new(name("row_refresh_rate"), PostgresType::TextArray),
+        UnnestColumn::new(name("row_cache_duration"), PostgresType::TextArray),
+    ]
+}
+
+/// Inserts one registration per row of `rows`, as a sealed release wrote it,
+/// each holding `properties` as its Context Source Property document and the
+/// row's duration texts, a statement per [`ROWS_PER_STATEMENT`] rows.
+pub(crate) async fn insert_duration_registrations(pool: &PgPool, properties: &Value, rows: &[DurationRow]) -> Result<(), UpgradeTestError> {
+    for batch in rows.chunks(ROWS_PER_STATEMENT) {
+        let columns = duration_columns();
+        let source = name("duration_rows");
+        let column = |field: &str| Expr::col((source.clone(), name(field)));
+        let ids = nullable_array(batch.iter().map(|row| Some(row.id.clone())));
+        let refresh_rates = nullable_array(batch.iter().map(|row| row.refresh_rate.clone()));
+        let cache_durations = nullable_array(batch.iter().map(|row| row.cache_duration.clone()));
+        let rows = Query::select()
+            .expr(column("row_id"))
+            .expr(Expr::val("https://source.example.com/"))
+            .expr(smallint(1))
+            .expr(column("row_cache_duration").is_not_null())
+            .expr(document(properties))
+            .expr(column("row_refresh_rate"))
+            .expr(column("row_cache_duration"))
+            .from_function(
+                unnest_call([(&columns[0], ids), (&columns[1], refresh_rates), (&columns[2], cache_durations)]),
+                source.clone(),
+            )
+            .to_owned();
+        let statement = Query::insert()
+            .into_table(name("context_source_registrations"))
+            .columns([
+                name("id"),
+                name("endpoint"),
+                name("mode"),
+                name("is_management_declared"),
+                name("context_source_properties"),
+                name("refresh_rate"),
+                name("management_cache_duration"),
+            ])
+            .select_from(rows)?
+            .to_owned();
+        UnnestAliased::new(statement).with_columns(source, &columns).to_query().execute(pool).await?;
+    }
+    Ok(())
 }

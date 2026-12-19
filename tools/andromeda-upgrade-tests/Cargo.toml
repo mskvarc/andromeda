@@ -48,6 +48,7 @@ andromeda-temporal.workspace = true
 andromeda-tenancy.workspace = true
 bigdecimal = "0.4.11"
 chrono = "0.4.45"
+iso8601-duration = "0.2.0"
 pretty_assertions = "1.4.1"
 sea-query = { version = "1.0.2", default-features = false, features = ["backend-postgres", "thread-safe"] }
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }

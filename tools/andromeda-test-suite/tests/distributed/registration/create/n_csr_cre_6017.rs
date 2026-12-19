@@ -32,7 +32,9 @@ async fn n_csr_cre_6017_an_auxiliary_registration_is_limited_to_consumption_oper
     // The model refuses it (the document breaks the rules of its data type), so `mode` is written as text.
     let mode: RawJson = r#""auxiliary""#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("mode", &mode);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let registration_2 = CSourceRegistration::builder(source.endpoint("2")?)

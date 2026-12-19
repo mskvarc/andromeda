@@ -50,7 +50,7 @@ async fn o_tmp_del_9004_a_core_write_restating_the_scope_after_delete_temporal_e
         .temporal()
         .query(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .scope_q(format!("/{namespace}/A").as_str().parse::<ScopeQuery>()?)
         .ids(vec![vehicle_reestablished_id.clone()])
         .send()

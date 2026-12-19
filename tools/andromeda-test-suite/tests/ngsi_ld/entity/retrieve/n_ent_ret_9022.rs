@@ -38,7 +38,7 @@ async fn n_ent_ret_9022_an_attrs_list_the_entity_holds_none_of_is_not_found() ->
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_empty_projection_id)
-        .attrs(vec!["unknown".parse()?])
+        .attrs(vec!["unknown"])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound).with_title());

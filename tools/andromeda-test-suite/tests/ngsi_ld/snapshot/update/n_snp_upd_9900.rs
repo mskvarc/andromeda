@@ -48,10 +48,7 @@ async fn n_snp_upd_9900_a_fragment_under_the_terms_of_its_context_is_read_as_the
     // The fragment model writes `snapshotLifetime` under its core term only, so the member is renamed to the term.
     let document = UncheckedDocument::try_from(longer.render())?.rename_member("snapshotLifetime", "life");
     let request = plain_term
-        .unchecked(&UpdateSnapshot {
-            id: &snapshot_id,
-            fragment: &longer,
-        })?
+        .unchecked(&UpdateSnapshot::builder().id(&snapshot_id).fragment(&longer).build())?
         .document(&document);
     expect_that!(&plain_term.send_unchecked(request).await, answered(StatusCode::OK));
     let lengthened = reading.snapshots().retrieve(&snapshot_id).send().await?;
@@ -68,10 +65,7 @@ async fn n_snp_upd_9900_a_fragment_under_the_terms_of_its_context_is_read_as_the
     // The model writes each pair's `value` under its core term only, so the pairs are written as text.
     let document = UncheckedDocument::try_from(informed.render())?.set_member("receiverInfo", &pairs_with_values_under("v", &pairs)?);
     let request = typed_term
-        .unchecked(&UpdateSnapshot {
-            id: &snapshot_id,
-            fragment: &informed,
-        })?
+        .unchecked(&UpdateSnapshot::builder().id(&snapshot_id).fragment(&informed).build())?
         .document(&document);
     expect_that!(&typed_term.send_unchecked(request).await, answered(StatusCode::OK));
     let informed_snapshot = reading.snapshots().retrieve(&snapshot_id).send().await?;
@@ -85,10 +79,7 @@ async fn n_snp_upd_9900_a_fragment_under_the_terms_of_its_context_is_read_as_the
     // The fragment model writes `snapshotPriority` under its core term only, so the member is renamed to the term.
     let document = UncheckedDocument::try_from(raised.render())?.rename_member("snapshotPriority", "prio");
     let request = json_term
-        .unchecked(&UpdateSnapshot {
-            id: &snapshot_id,
-            fragment: &raised,
-        })?
+        .unchecked(&UpdateSnapshot::builder().id(&snapshot_id).fragment(&raised).build())?
         .document(&document);
     expect_that!(
         &json_term.send_unchecked(request).await,

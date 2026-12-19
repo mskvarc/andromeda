@@ -52,8 +52,8 @@ async fn a_ext_dbq_0002_a_dry_run_reports_the_count_and_removes_nothing() -> Res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
-        .attrs(vec!["speed".parse()?])
+        .selection(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
+        .attrs(vec!["speed"])
         .send()
         .await?;
     let evolution = retrieved.body();

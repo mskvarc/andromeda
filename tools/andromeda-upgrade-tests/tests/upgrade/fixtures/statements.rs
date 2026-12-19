@@ -12,7 +12,11 @@ use andromeda_postgresql_seaquery::{
 };
 use sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, Order, Query, SelectStatement, SimpleExpr};
 use sonic_rs::Value;
-use sqlx::{FromRow, PgPool, postgres::PgRow};
+use sqlx::{
+    FromRow,
+    PgPool,
+    postgres::{PgRow, types::PgInterval},
+};
 
 /// A column or table name.
 pub(crate) fn name(identifier: &str) -> Alias {
@@ -128,6 +132,17 @@ pub(crate) async fn read_documents(
         .iter()
         .map(|text| text.as_deref().map(sonic_rs::from_str).transpose())
         .collect::<Result<_, _>>()?)
+}
+
+/// One `interval` column of `table`, a value per row in `order_by` order; a
+/// NULL reads as `None`.
+pub(crate) async fn read_intervals(pool: &PgPool, table: &str, column: &str, order_by: &str) -> Result<Vec<Option<PgInterval>>, UpgradeTestError> {
+    let select = Query::select()
+        .column(name(column))
+        .from(name(table))
+        .order_by(name(order_by), Order::Asc)
+        .to_owned();
+    Ok(select.to_query_scalar::<Option<PgInterval>>().fetch_all(pool).await?)
 }
 
 /// One column of `table`, a value per row, in the column's own order.

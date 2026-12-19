@@ -50,7 +50,9 @@ async fn n_fed_qry_0002_a_csf_forwards_a_query_only_to_the_matching_registration
     // The model refuses it (a registration property), so `sourceGroup` is written as text.
     let property_alpha: RawJson = r#"{"type": "Property", "value": "alpha"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("sourceGroup", &property_alpha);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let registration_2 = CSourceRegistration::builder(source.endpoint("beta")?)
@@ -64,7 +66,7 @@ async fn n_fed_qry_0002_a_csf_forwards_a_query_only_to_the_matching_registration
     let property_beta: RawJson = r#"{"type": "Property", "value": "beta"}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("sourceGroup", &property_beta);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

@@ -49,7 +49,7 @@ async fn n_sub_cre_2001_a_context_nested_in_geo_q_temporal_q_or_receiver_info_is
             .parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("geoQ", &geo_q);
     let request = core_context_body
-        .unchecked(&CreateSubscription { subscription: &subscription })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
         .document(&document);
     let answer = core_context_body.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -62,7 +62,7 @@ async fn n_sub_cre_2001_a_context_nested_in_geo_q_temporal_q_or_receiver_info_is
     let temporal_q: RawJson = r#"{"timerel": "after", "timeAt": "2020-01-01T00:00:00Z", "@context": {"Device": "https://example.org/Device"}}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_2.render())?.set_member("temporalQ", &temporal_q);
     let request_2 = core_context_body
-        .unchecked(&CreateSubscription { subscription: &subscription_2 })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_2).build())?
         .document(&document_2);
     let answer_2 = core_context_body.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

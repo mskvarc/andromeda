@@ -41,7 +41,9 @@ async fn n_fed_err_7202_a_create_whose_single_exclusive_source_does_not_answer_i
     // The model refuses it (a registration management), so `management` is written as text.
     let management: RawJson = r#"{"timeout": 500}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("management", &management);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

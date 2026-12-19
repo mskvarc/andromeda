@@ -45,7 +45,7 @@ async fn n_tmp_ups_9852_a_recorded_declared_number_is_served_in_the_spelling_of_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&ratio_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

@@ -43,7 +43,9 @@ async fn n_fed_qry_0019_a_via_entry_of_any_protocol_version_names_its_alias() ->
     // The model refuses it (a registration contextSourceAlias), so `contextSourceAlias` is written as text.
     let context_source_alias: RawJson = format!(r#""cs-{namespace}-a""#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceAlias", &context_source_alias);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

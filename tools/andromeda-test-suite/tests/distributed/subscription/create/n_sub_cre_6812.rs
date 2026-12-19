@@ -48,7 +48,7 @@ async fn n_sub_cre_6812_overlapping_id_patterns_reach_the_source_as_the_register
     let copy = forwarded_body::subscription(&placed_copy(&source, "s1", &vehicle_type).await?)?;
     let expected = copy_selector(&vehicle_type)?.with_id_pattern(namespace.id_pattern("Vehicle")?);
     expect_that!(copy.entities(), elements_are![eq(&expected)]);
-    let copy_id = copy.id().cloned().or_fail()?;
+    let copy_id = copy.id().clone();
     let notified = vec![
         Entity::output_builder()
             .id(both_id.clone())

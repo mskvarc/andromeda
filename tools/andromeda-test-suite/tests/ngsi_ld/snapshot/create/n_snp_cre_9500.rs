@@ -46,7 +46,7 @@ async fn n_snp_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
     // The model writes `snapshotLifetime` under its core term only, so the member under the term is written as text.
     let lifetime: RawJson = r#"{"@none": "PT1H"}"#.parse()?;
     let document = UncheckedDocument::try_from(indexed.render())?.set_member("life", &lifetime);
-    let request = index_term.unchecked(&CreateSnapshot { snapshot: &indexed })?.document(&document);
+    let request = index_term.unchecked(&CreateSnapshot::builder().snapshot(&indexed).build())?.document(&document);
     expect_that!(&index_term.send_unchecked(request).await, answered(StatusCode::CREATED));
     let created = reading.snapshots().retrieve(&indexed_id).send().await?;
     expect_that!(created.lifetime(), some(eq(&"PT1H".parse::<Duration>()?)));
@@ -61,7 +61,7 @@ async fn n_snp_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
     // The model writes `snapshotLifetime` under its core term only, so the member under the term is written as text.
     let lifetime: RawJson = r#""PT1H""#.parse()?;
     let document = UncheckedDocument::try_from(literal.render())?.set_member("life", &lifetime);
-    let request = json_term.unchecked(&CreateSnapshot { snapshot: &literal })?.document(&document);
+    let request = json_term.unchecked(&CreateSnapshot::builder().snapshot(&literal).build())?.document(&document);
     expect_that!(
         &json_term.send_unchecked(request).await,
         problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_detail_containing("'snapshotLifetime'")

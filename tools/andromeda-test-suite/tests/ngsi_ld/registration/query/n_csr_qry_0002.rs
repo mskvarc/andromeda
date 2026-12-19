@@ -47,9 +47,7 @@ async fn n_csr_qry_0002_a_geo_query_reads_the_footprint_of_a_three_dimensional_r
             .parse()?;
     let document = UncheckedDocument::try_from(registration_covering.render())?.set_member("location", &location);
     let request = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_covering,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_covering).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
@@ -66,9 +64,7 @@ async fn n_csr_qry_0002_a_geo_query_reads_the_footprint_of_a_three_dimensional_r
     let location_2: RawJson = r#"{"type": "Polygon", "coordinates": [[[30.0, 10.0], [31.0, 10.0], [31.0, 11.0], [30.0, 11.0], [30.0, 10.0]]]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_distant.render())?.set_member("location", &location_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_distant,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_distant).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

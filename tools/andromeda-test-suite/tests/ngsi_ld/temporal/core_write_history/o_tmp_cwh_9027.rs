@@ -11,7 +11,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::SystemAttributes},
     model::{Entity, NgsiLdMediaType, Property},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Replace Entity restating a Vehicle exactly answers 204, leaves the entity-level and the attribute-level
@@ -64,7 +64,7 @@ async fn o_tmp_cwh_9027_an_identical_replace_entity_records_no_instance_and_keep
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_identical_replace_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved_3.body();

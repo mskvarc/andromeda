@@ -67,9 +67,7 @@ async fn n_qry_geo_9002_an_open_reference_ring_is_refused_on_every_surface() -> 
     let geo_q: RawJson = r#"{"georel": "within", "geometry": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1]]]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription_open_ring.render())?.set_member("geoQ", &geo_q);
     let request_5 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_open_ring,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_open_ring).build())?
         .document(&document);
     let answer_5 = broker.send_unchecked(request_5).await;
     expect_that!(&answer_5, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -83,9 +81,7 @@ async fn n_qry_geo_9002_an_open_reference_ring_is_refused_on_every_surface() -> 
     let location: RawJson = r#"{"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1]]]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_open_ring.render())?.set_member("location", &location);
     let request_6 = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_open_ring,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_open_ring).build())?
         .document(&document_2);
     let answer_6 = broker.send_unchecked(request_6).await;
     expect_that!(&answer_6, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

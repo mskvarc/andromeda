@@ -13,7 +13,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, EntityFragment, NgsiLdMediaType, Property},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: speed created by Create Entity as 1 observed at 2024-01-01T00:00:00Z and replaced by Update Attributes
@@ -48,7 +48,7 @@ async fn o_tmp_ret_9059_last_n_skips_the_instances_core_api_writes_record_withou
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(1)
+        .selection(temporal_query::default_range().last_n(1))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -63,7 +63,7 @@ async fn o_tmp_ret_9059_last_n_skips_the_instances_core_api_writes_record_withou
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(10)
+        .selection(temporal_query::default_range().last_n(10))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();
@@ -86,7 +86,7 @@ async fn o_tmp_ret_9059_last_n_skips_the_instances_core_api_writes_record_withou
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution_4 = retrieved_4.body();

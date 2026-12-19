@@ -44,7 +44,7 @@ async fn n_csr_qry_0013_a_csf_path_reads_a_compound_context_source_property_by_i
     let coverage: RawJson = r#"{"type": "Property", "value": {"region": "north"}}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("coverage", &coverage);
     let request = core_context_list_body
-        .unchecked(&RegisterContextSource { registration: &registration })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
         .document(&document);
     let answer = core_context_list_body.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
@@ -64,7 +64,7 @@ async fn n_csr_qry_0013_a_csf_path_reads_a_compound_context_source_property_by_i
     let coverage_2: RawJson = r#"{"type": "Property", "value": {"region": "south"}}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("coverage", &coverage_2);
     let request_2 = core_context_list_body
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = core_context_list_body.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

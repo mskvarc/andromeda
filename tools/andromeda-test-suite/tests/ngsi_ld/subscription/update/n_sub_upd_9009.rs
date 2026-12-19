@@ -43,10 +43,7 @@ async fn n_sub_upd_9009_a_temporal_q_in_an_entity_subscription_fragment_is_bad_r
     let temporal_q: RawJson = r#"{"timerel": "after", "timeAt": "2020-01-01T00:00:00Z"}"#.parse()?;
     let document = UncheckedDocument::try_from(empty.render())?.set_member("temporalQ", &temporal_q);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &empty,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&empty).build())?
         .document(&document);
     let refused = broker.send_unchecked(request).await;
     expect_that!(
@@ -62,10 +59,7 @@ async fn n_sub_upd_9009_a_temporal_q_in_an_entity_subscription_fragment_is_bad_r
         .await?;
     let nulled_document = UncheckedDocument::try_from(empty.render())?.null_member("temporalQ");
     let nulled_request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &empty,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&empty).build())?
         .document(&nulled_document);
     let nulled = broker.send_unchecked(nulled_request).await;
     expect_that!(&nulled, answered(StatusCode::NO_CONTENT));

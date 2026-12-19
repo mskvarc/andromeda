@@ -45,7 +45,7 @@ async fn n_snp_cre_8101_output_members_a_client_sends_are_ignored_on_create_and_
             Ok(document.set_member(name, &member))
         },
     )?;
-    let request = broker.unchecked(&CreateSnapshot { snapshot: &snapshot })?.document(&document);
+    let request = broker.unchecked(&CreateSnapshot::builder().snapshot(&snapshot).build())?.document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let epoch = "1900-01-01T00:00:00Z".parse::<DateTime>()?;
@@ -79,10 +79,7 @@ async fn n_snp_cre_8101_output_members_a_client_sends_are_ignored_on_create_and_
         .set_member("createdAt", &created_at)
         .set_member("expiresAt", &created_at);
     let update = broker
-        .unchecked(&UpdateSnapshot {
-            id: &snapshot_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSnapshot::builder().id(&snapshot_id).fragment(&fragment).build())?
         .document(&update_document);
     let updated = broker.send_unchecked(update).await;
     expect_that!(&updated, answered(StatusCode::OK));

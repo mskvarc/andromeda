@@ -13,7 +13,11 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Attribute, AttributeName, Entity, NgsiLdMediaType, Property, Value},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Partial Attribute Update of temperature with value 26 and a sub-Property accuracy 0.5 answers 204; the
@@ -61,8 +65,8 @@ async fn o_tmp_cwh_9004_a_partial_attribute_update_records_a_sub_property_inside
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_partial_sub_property_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["temperature".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let evolution = retrieved_2.body();
@@ -84,7 +88,7 @@ async fn o_tmp_cwh_9004_a_partial_attribute_update_records_a_sub_property_inside
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_partial_sub_property_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution_2 = retrieved_3.body();

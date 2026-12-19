@@ -5,7 +5,7 @@ use googletest::prelude::*;
 use indexmap::IndexMap;
 use ngsi_ld::{
     http::headers::Accept,
-    model::{Context, ContextEntry, ExtraMemberName, InlineContext, LocalContext, Value},
+    model::{Context, ContextEntry, ExtraMemberName, InlineContext, LocalContext, RawJson},
 };
 
 /// Pins: Add @context of a document carrying an id, kind, createdAt, extraInfo and an unrelated member beside its
@@ -23,18 +23,12 @@ async fn n_ctx_add_9001_add_discards_members_outside_the_context_subtree() -> Re
     let members = IndexMap::from([
         (
             "id".parse::<ExtraMemberName>()?,
-            Value::from(format!("urn:ngsi-ld:Context:{namespace}-supplied-by-the-client")),
+            format!(r#""urn:ngsi-ld:Context:{namespace}-supplied-by-the-client""#).parse::<RawJson>()?,
         ),
-        ("kind".parse::<ExtraMemberName>()?, Value::from("Hosted")),
-        ("createdAt".parse::<ExtraMemberName>()?, Value::from("2020-01-01T00:00:00Z")),
-        (
-            "extraInfo".parse::<ExtraMemberName>()?,
-            Value::Object(IndexMap::from([("owner".to_owned(), Value::from("someone"))])),
-        ),
-        (
-            "unrelated".parse::<ExtraMemberName>()?,
-            Value::Array(vec![Value::from(1), Value::from(2), Value::from(3)]),
-        ),
+        ("kind".parse::<ExtraMemberName>()?, r#""Hosted""#.parse::<RawJson>()?),
+        ("createdAt".parse::<ExtraMemberName>()?, r#""2020-01-01T00:00:00Z""#.parse::<RawJson>()?),
+        ("extraInfo".parse::<ExtraMemberName>()?, r#"{"owner": "someone"}"#.parse::<RawJson>()?),
+        ("unrelated".parse::<ExtraMemberName>()?, "[1, 2, 3]".parse::<RawJson>()?),
     ]);
     let created = broker.contexts().add(&context).extra_members(&members).send().await?;
     let id = created.id().or_fail()?;
