@@ -24,7 +24,9 @@ async fn e028_03_01_invalid_id() -> Result<()> {
     let client = ld_json_body_client(&broker, &vocabulary)?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_text("id", "invalidId");
     let _subscription = Cleanup::of(&client).subscription_of(&subscription);
-    let request = client.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = client
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     refused(&client, request, ErrorType::BadRequestData).await
 }
 
@@ -43,6 +45,8 @@ async fn e028_03_02_empty_id() -> Result<()> {
     let client = ld_json_body_client(&broker, &vocabulary)?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_text("id", "");
     let _subscription = Cleanup::of(&client).subscription_of(&subscription);
-    let request = client.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = client
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     refused(&client, request, ErrorType::BadRequestData).await
 }

@@ -26,7 +26,7 @@ async fn e021_02_01_query_the_temporal_evolution_of_certain_attributes_of_entiti
         .temporal()
         .query(temporal_query::after("2020-07-01T12:05:00Z".parse()?))
         .entity_type("Vehicle")
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

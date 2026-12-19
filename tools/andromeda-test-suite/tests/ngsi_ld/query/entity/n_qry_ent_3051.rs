@@ -56,7 +56,7 @@ async fn n_qry_ent_3051_post_query_attrs_naming_a_full_iri_selects_the_entity_un
         .entities()
         .query()
         .method(QueryMethod::Post)
-        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory")])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));
@@ -77,7 +77,7 @@ async fn n_qry_ent_3051_post_query_attrs_naming_a_full_iri_selects_the_entity_un
         .entities()
         .query()
         .method(QueryMethod::Post)
-        .attrs(vec!["subCategory".parse()?])
+        .attrs(vec!["subCategory"])
         .send()
         .await?;
     expect_that!(page_2.items(), len(eq(1)));
@@ -88,7 +88,7 @@ async fn n_qry_ent_3051_post_query_attrs_naming_a_full_iri_selects_the_entity_un
         .entities()
         .query()
         .method(QueryMethod::Post)
-        .attrs(vec!["ex:subCategory".parse()?])
+        .attrs(vec!["ex:subCategory"])
         .send()
         .await?;
     expect_that!(page_3.items(), len(eq(1)));
@@ -99,7 +99,7 @@ async fn n_qry_ent_3051_post_query_attrs_naming_a_full_iri_selects_the_entity_un
         .entities()
         .query()
         .method(QueryMethod::Post)
-        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory")])
         .send()
         .await?;
     expect_that!(page_4.items(), len(eq(1)));
@@ -113,10 +113,7 @@ async fn n_qry_ent_3051_post_query_attrs_naming_a_full_iri_selects_the_entity_un
         .entities()
         .query()
         .method(QueryMethod::Post)
-        .attrs(vec![
-            format!("https://test.andromeda/{namespace}/subCategory").parse()?,
-            "airQualityLevel".parse()?,
-        ])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory"), "airQualityLevel".to_owned()])
         .send()
         .await?;
     expect_that!(page_5.items(), len(eq(2)));

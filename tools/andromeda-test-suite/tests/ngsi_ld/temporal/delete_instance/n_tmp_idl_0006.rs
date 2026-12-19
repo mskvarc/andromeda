@@ -51,11 +51,13 @@ async fn n_tmp_idl_0006_an_empty_attribute_name_is_bad_request_data() -> Result<
     let instance_id = instance_id_where(evolution, &"speed".parse()?, any_attribute().value(120))?;
     // The model refuses a name or an id of the path; the operation is built for a placeholder and sent to the path as written.
     let request = broker
-        .unchecked(&DeleteAttributeInstance {
-            id: &vehicle_id,
-            name: &"placeholder".parse::<AttributeName>()?,
-            instance_id: &instance_id,
-        })?
+        .unchecked(
+            &DeleteAttributeInstance::builder()
+                .id(&vehicle_id)
+                .name(&"placeholder".parse::<AttributeName>()?)
+                .instance_id(&instance_id)
+                .build(),
+        )?
         .uri(api_uri(&broker, &format!("temporal/entities/{vehicle_id}/attrs//{instance_id}"))?);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

@@ -71,7 +71,7 @@ async fn n_sub_cre_6805_a_matching_subscription_places_a_reduced_copy_on_the_sup
     expect_that!(forwarded, len(eq(1)));
     let forwarded_one = forwarded.first().or_fail()?;
     let forwarded_subscription = forwarded_body::subscription(forwarded_one)?;
-    expect_that!(forwarded_subscription.id().map(ToString::to_string), some(starts_with("urn:")));
+    expect_that!(forwarded_subscription.id().to_string(), starts_with("urn:"));
     expect_that!(
         forwarded_subscription.entities().iter().map(EntitySelector::selector_type).collect::<Vec<_>>(),
         nth(

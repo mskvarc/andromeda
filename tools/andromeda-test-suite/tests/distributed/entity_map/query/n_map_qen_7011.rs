@@ -54,12 +54,11 @@ async fn n_map_qen_7011_with_split_entities_the_filters_are_not_applied_locally_
             .build()?,
     ];
     broker.entities().batch_create(&entities).send().await?.done()?;
-    let mut source_map = EntityMap::new(
-        format!("urn:ngsi-ld:EntityMap:{namespace}-remote").parse::<EntityMapId>()?,
-        "2099-01-01T00:00:00Z".parse()?,
-    );
-    source_map.entity_map.insert(vehicle_2_id.clone(), vec![EntitySource::Local]);
-    let source_map = source_map;
+    let source_map = EntityMap::builder()
+        .id(format!("urn:ngsi-ld:EntityMap:{namespace}-remote").parse::<EntityMapId>()?)
+        .expires_at("2099-01-01T00:00:00Z".parse()?)
+        .entity_map([(vehicle_2_id.clone(), vec![EntitySource::Local])])
+        .build();
     source
         .answer(
             Method::GET,
@@ -87,7 +86,7 @@ async fn n_map_qen_7011_with_split_entities_the_filters_are_not_applied_locally_
         .entity_type(&vehicle_type)
         .id_pattern(namespace.id_pattern_ending("Vehicle", "[0-9]$")?)
         .q(q::attr("speed").gt(10))
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .split_entities(EntitySplitting::Split)
         .send()
         .await?

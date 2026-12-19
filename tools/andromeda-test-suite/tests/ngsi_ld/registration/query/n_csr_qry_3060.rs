@@ -38,7 +38,9 @@ async fn n_csr_qry_3060_a_csf_with_an_unquoted_uri_containing_dots_is_a_valid_fi
     // The model refuses it (a registration a registration property), so `site` is written as text.
     let site: RawJson = r#"{"type": "Property", "value": "http://example.org/a"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("site", &site);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

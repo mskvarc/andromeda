@@ -96,6 +96,16 @@ impl ContextSource {
         Ok(self.server.url(prefix)?)
     }
 
+    /// The API root of the source beneath `prefix`, `http://<callback host>:<port>/<prefix>/ngsi-ld/v1/`, below which
+    /// the broker sends the requests it forwards (clause 4.3.6).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SourceError::Server`] when `prefix` breaks the URL.
+    pub fn api_root(&self, prefix: &str) -> Result<Url, SourceError> {
+        Ok(self.server.url(&format!("{}{API_ROOT}", prefix.trim_end_matches('/')))?)
+    }
+
     /// The registration endpoint of the source at its root, `http://<callback host>:<port>/`, for a test with one
     /// registration.
     ///

@@ -34,10 +34,7 @@ async fn n_sub_upd_2001_a_context_nested_in_entities_geo_q_or_endpoint_is_bad_re
     let entities: RawJson = format!(r#"[{{"type": "Device_{namespace}", "@context": {{"Device": "https://example.org/Device"}}}}]"#).parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("entities", &entities);
     let request = core_context_body
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document);
     let answer = core_context_body.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -46,10 +43,7 @@ async fn n_sub_upd_2001_a_context_nested_in_entities_geo_q_or_endpoint_is_bad_re
     let geo_q: RawJson = r#"{"geometry": "Point", "coordinates": [13.4, 52.5], "georel": "near;maxDistance==1000", "@context": {}}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(fragment_2.render())?.set_member("geoQ", &geo_q);
     let request_2 = core_context_body
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment_2,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment_2).build())?
         .document(&document_2);
     let answer_2 = core_context_body.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -59,10 +53,7 @@ async fn n_sub_upd_2001_a_context_nested_in_entities_geo_q_or_endpoint_is_bad_re
     let notification: RawJson = format!(r#"{{"endpoint": {{"uri": "{endpoint}", "accept": "application/json", "@context": {{}}}}}}"#).parse()?;
     let document_3 = UncheckedDocument::try_from(fragment_3.render())?.set_member("notification", &notification);
     let request_3 = core_context_body
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment_3,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment_3).build())?
         .document(&document_3);
     let answer_3 = core_context_body.send_unchecked(request_3).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

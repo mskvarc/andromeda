@@ -56,8 +56,8 @@ async fn o_tmp_agg_9009_a_json_string_admits_ordering_but_no_arithmetic() -> Res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_string_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
-        .attrs(vec![format!("brandName_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
+        .attrs(vec![format!("brandName_{namespace}")])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -66,8 +66,8 @@ async fn o_tmp_agg_9009_a_json_string_admits_ordering_but_no_arithmetic() -> Res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_string_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Stddev]))
-        .attrs(vec![format!("brandName_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Stddev]))
+        .attrs(vec![format!("brandName_{namespace}")])
         .send()
         .await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -76,8 +76,8 @@ async fn o_tmp_agg_9009_a_json_string_admits_ordering_but_no_arithmetic() -> Res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_string_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
-        .attrs(vec![format!("brandName_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .attrs(vec![format!("brandName_{namespace}")])
         .send()
         .await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -86,8 +86,8 @@ async fn o_tmp_agg_9009_a_json_string_admits_ordering_but_no_arithmetic() -> Res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_string_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sumsq]))
-        .attrs(vec![format!("brandName_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sumsq]))
+        .attrs(vec![format!("brandName_{namespace}")])
         .send()
         .await;
     expect_that!(&answer_4, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -95,8 +95,8 @@ async fn o_tmp_agg_9009_a_json_string_admits_ordering_but_no_arithmetic() -> Res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_string_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Min, AggregationMethod::Max]))
-        .attrs(vec![format!("brandName_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Min, AggregationMethod::Max]))
+        .attrs(vec![format!("brandName_{namespace}")])
         .send()
         .await?;
     let aggregated = retrieved.body();

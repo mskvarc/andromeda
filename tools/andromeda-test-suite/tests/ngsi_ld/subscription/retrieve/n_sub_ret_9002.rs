@@ -32,7 +32,9 @@ async fn n_sub_ret_9002_a_notification_endpoint_reads_back_as_written_and_unnoti
         // The endpoint model gives an authority-only URI its path, and the subject is the spelling, so the notification is written as given.
         let notification: RawJson = format!(r#"{{"endpoint": {{"uri": "{uri}", "accept": "application/json"}}}}"#).parse()?;
         let document = UncheckedDocument::try_from(subscription.render())?.set_member("notification", &notification);
-        let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+        let request = broker
+            .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+            .document(&document);
         let created = broker.send_unchecked(request).await;
         expect_that!(&created, answered(StatusCode::CREATED));
         // The typed endpoint holds a URL, which has the path an authority-only URI lacks, so the spelling is read from the body.

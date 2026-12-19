@@ -61,7 +61,9 @@ async fn n_csr_cre_9601_a_registration_geometry_string_encoding_no_admitted_geom
                 .information([RegistrationInfo::builder().entities([EntityInfo::new(depot_type.clone())]).build()?])
                 .build()?;
             let document = UncheckedDocument::try_from(registration.render())?.set_member(member, &value.to_string().parse::<RawJson>()?);
-            let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+            let request = broker
+                .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+                .document(&document);
             expect_that!(
                 &broker.send_unchecked(request).await,
                 problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData),

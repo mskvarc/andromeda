@@ -11,10 +11,15 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::Method;
 use ngsi_ld::{
-    http::headers::Accept,
-    model::DatasetId,
+    http::{
+        headers::Accept,
+        operation::{QueryEntities, QueryMethod},
+    },
+    model::{DatasetId, Lossless},
+    query::builders::SelectorTypeBuilder,
     registration::{DistributedOperation, EntityInfo, RegistrationInfo},
 };
+use std::slice;
 
 /// Pins: over inclusive `queryBatch` registrations of `Vehicle` Entities listing the `datasetId`s [@none, A] (source
 /// d), and one listing none (source n), Query Entities by type and an Entity identifier is posted to d with the
@@ -50,6 +55,7 @@ async fn n_fed_qry_9029_a_forwarded_batch_query_names_only_the_datasets_its_regi
         ],
     )
     .await?;
+    let vehicles = SelectorTypeBuilder::from(&vehicle_type).build()?;
     let posted = |prefix: &str| SourceRequest::new(Method::POST, &format!("/{prefix}/ngsi-ld/v1/entityOperations/query"));
     sources.answer(posted, |_| source_answer::entities(&[])).await?;
     for (vehicle, dataset_ids, expected) in [
@@ -69,10 +75,26 @@ async fn n_fed_qry_9029_a_forwarded_batch_query_names_only_the_datasets_its_regi
             None => query.send().await?,
         };
         expect_that!(page.items(), is_empty());
-        let asked = sources
-            .asked_in_body(|prefix| posted(prefix).body(BodyPattern::Contains(vehicle_id.to_string())))
-            .await?;
-        expect_that!(asked, eq(&expected), "datasetId {dataset_ids:?}");
+        for (prefix, asked) in expected {
+            let forwarded = QueryEntities::builder()
+                .entity_type(&vehicles)
+                .ids(slice::from_ref(&vehicle_id))
+                .maybe_dataset_ids(asked.as_deref())
+                .method(QueryMethod::Post)
+                .format(Lossless::Normalized)
+                .build();
+            let received = posted(prefix).body(BodyPattern::Contains(vehicle_id.to_string()));
+            // A source asked for no `datasetId` is posted a Query without the member.
+            let received = match &asked {
+                Some(_) => received,
+                None => received.body(BodyPattern::DoesNotContain("datasetId".to_owned())),
+            };
+            expect_that!(
+                sources.expect_forwarded(prefix, &received, &forwarded).await,
+                ok(anything()),
+                "{prefix} for datasetId {dataset_ids:?}"
+            );
+        }
     }
     Ok(())
 }

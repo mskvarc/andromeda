@@ -71,7 +71,7 @@ async fn n_csr_qry_0015_each_discovery_dimension_returns_the_registrations_the_d
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .registrations()
         .query()
-        .attrs(vec![format!("https://test.andromeda/{namespace}/temperature").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/temperature")])
         .send()
         .await?;
     expect_that!(page_3.items(), len(eq(1)));
@@ -80,7 +80,7 @@ async fn n_csr_qry_0015_each_discovery_dimension_returns_the_registrations_the_d
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .registrations()
         .query()
-        .attrs(vec![format!("https://test.andromeda/{namespace}/installedBy").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/installedBy")])
         .send()
         .await?;
     expect_that!(page_4.items(), len(eq(1)));

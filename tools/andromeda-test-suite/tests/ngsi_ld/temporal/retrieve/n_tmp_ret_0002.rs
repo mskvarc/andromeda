@@ -16,7 +16,7 @@ use ngsi_ld::{
         RawJson,
         evolution::{ScopeValue, TemporalEntity},
     },
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: a Scope deleted through the Core API reads back under timeproperty=deletedAt as the one Property instance
@@ -49,7 +49,7 @@ async fn n_tmp_ret_0002_a_deleted_scope_reads_back_as_a_null_instance_under_dele
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -62,7 +62,7 @@ async fn n_tmp_ret_0002_a_deleted_scope_reads_back_as_a_null_instance_under_dele
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&vehicle_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await?;

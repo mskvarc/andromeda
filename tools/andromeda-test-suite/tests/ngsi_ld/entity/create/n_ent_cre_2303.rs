@@ -45,7 +45,13 @@ async fn n_ent_cre_2303_a_date_time_and_a_time_value_with_a_comma_fraction_are_a
             .and_then(|(_, instances)| match instances.first() {
                 Attribute::Property(property) => match property.value() {
                     Value::Typed(typed) => Some(typed),
-                    Value::Boolean(_) | Value::Number(_) | Value::Text(_) | Value::Array(_) | Value::Object(_) | Value::JsonNull => None,
+                    Value::Boolean(_)
+                    | Value::Number(_)
+                    | Value::Text(_)
+                    | Value::Array(_)
+                    | Value::Object(_)
+                    | Value::TaggedString(_)
+                    | Value::JsonLiteral(_) => None,
                 },
                 Attribute::GeoProperty(_)
                 | Attribute::LanguageProperty(_)

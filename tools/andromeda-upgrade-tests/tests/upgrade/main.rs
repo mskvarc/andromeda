@@ -35,6 +35,8 @@ mod scope_query;
 #[cfg(test)]
 mod seal;
 #[cfg(test)]
+mod stored_durations;
+#[cfg(test)]
 mod stream_buckets;
 #[cfg(test)]
 mod sub_attribute_rekey;

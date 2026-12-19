@@ -93,6 +93,7 @@ pub mod followed_link;
 pub mod followed_location;
 pub mod forwarded_body;
 pub mod forwarded_head;
+pub mod forwarded_operation;
 pub mod forwarded_query;
 pub mod fresh_tenant_writes;
 mod front_route;

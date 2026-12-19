@@ -45,7 +45,7 @@ async fn o_tmp_ret_9038_each_temporal_property_selects_by_its_own_instant() -> R
         .done()?;
     let client = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
     let around = || -> Result<_> { Ok(temporal_query::between("2020-12-31T23:59:59Z".parse()?, "2021-01-01T00:00:01Z".parse()?)) };
-    let observed = client.temporal().retrieve(&vehicle_axes_id).temporal_q(around()?).send().await?;
+    let observed = client.temporal().retrieve(&vehicle_axes_id).selection(around()?).send().await?;
     expect_that!(observed.body(), has_evolution("speed", all!(len(eq(1)), nth(0, any_attribute().value(55)))));
     for property in [TemporalProperty::CreatedAt, TemporalProperty::ModifiedAt, TemporalProperty::DeletedAt] {
         let answer = broker
@@ -53,7 +53,7 @@ async fn o_tmp_ret_9038_each_temporal_property_selects_by_its_own_instant() -> R
             .with_accept(Accept::new(NgsiLdMediaType::Json))
             .temporal()
             .retrieve(&vehicle_axes_id)
-            .temporal_q(around()?.time_property(property))
+            .selection(around()?.time_property(property))
             .send()
             .await;
         expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));
@@ -62,7 +62,7 @@ async fn o_tmp_ret_9038_each_temporal_property_selects_by_its_own_instant() -> R
         let since = client
             .temporal()
             .retrieve(&vehicle_axes_id)
-            .temporal_q(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(property))
+            .selection(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(property))
             .send()
             .await?;
         expect_that!(since.body(), has_evolution("speed", all!(len(eq(1)), nth(0, any_attribute().value(55)))));
@@ -70,7 +70,7 @@ async fn o_tmp_ret_9038_each_temporal_property_selects_by_its_own_instant() -> R
     let deleted = client
         .temporal()
         .retrieve(&vehicle_axes_id)
-        .temporal_q(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::DeletedAt))
+        .selection(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     expect_that!(deleted.body(), has_evolution("speed", all!(len(eq(1)), nth(0, deleted_instance()))));

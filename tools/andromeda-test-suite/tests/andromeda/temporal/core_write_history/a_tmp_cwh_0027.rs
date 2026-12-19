@@ -17,7 +17,7 @@ use ngsi_ld::{
         operation::{BatchUpsert, UpsertMode},
     },
     model::{AttributeName, Entity, EntityFragment, NgsiLdMediaType, Property},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: on the broker defaults, Create Entity and Update Attributes each add a v instance to the Temporal
@@ -79,7 +79,7 @@ async fn a_tmp_cwh_0027_the_default_records_every_core_write_that_modifies_curre
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     expect_that!(

@@ -91,7 +91,7 @@ async fn e045_01_02_retrieve_subscription() -> Result<()> {
         .notification(NotificationParams::builder(endpoint).format(Representation::Simplified).build()?)
         .build()?;
     let _subscription = Cleanup::of(&broker).subscription_of(&subscription);
-    let create = CreateSubscription { subscription: &subscription };
+    let create = CreateSubscription::builder().subscription(&subscription).build();
     let created = send_to(&in_body(&broker, &vocabulary)?, &create, "subscriptions/").await;
     verify_that!(&created, answered(StatusCode::CREATED))?;
 

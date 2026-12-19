@@ -43,7 +43,9 @@ async fn n_fed_wrt_6403_a_context_source_info_content_length_cannot_override_the
     // The model refuses it (a registration contextSourceInfo), so `contextSourceInfo` is written as text.
     let context_source_info: RawJson = r#"[{"key": "Content-Length", "value": "9999"}]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

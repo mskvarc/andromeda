@@ -81,7 +81,7 @@ async fn n_tmp_qry_0031_a_temporal_scope_query_selects_the_entity_and_keeps_ever
             .temporal()
             .query(temporal_query::between("2025-12-31T00:00:00Z".parse()?, "2026-01-02T00:00:00Z".parse()?))
             .entity_type(&vehicle_type)
-            .attrs(vec!["speed".parse()?])
+            .attrs(vec!["speed"])
             .maybe_scope_q(scope_q.map(str::parse::<ScopeQuery>).transpose()?)
             .send()
             .await?;
@@ -109,7 +109,7 @@ async fn n_tmp_qry_0031_a_temporal_scope_query_selects_the_entity_and_keeps_ever
         .temporal()
         .query(temporal_query::between("2025-12-31T00:00:00Z".parse()?, "2026-01-02T00:00:00Z".parse()?))
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .scope_q(format!("/{namespace}/Elsewhere").as_str().parse::<ScopeQuery>()?)
         .send()
         .await?;

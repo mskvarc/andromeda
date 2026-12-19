@@ -41,7 +41,7 @@ async fn n_map_qen_7012_with_split_entities_an_entity_lacking_the_attrs_attribut
         .entity_maps()
         .create()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .split_entities(EntitySplitting::Split)
         .send()
         .await?

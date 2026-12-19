@@ -87,7 +87,7 @@ async fn o_fed_qry_6600_a_client_term_is_forwarded_in_the_spelling_of_the_contex
         .entities()
         .query()
         .entity_type(&veh_type)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     let forwarded_request = SourceRequest::new(Method::GET, "/a/ngsi-ld/v1/entities")
@@ -100,7 +100,7 @@ async fn o_fed_qry_6600_a_client_term_is_forwarded_in_the_spelling_of_the_contex
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     let forwarded_request_2 = SourceRequest::new(Method::GET, "/b/ngsi-ld/v1/entities")

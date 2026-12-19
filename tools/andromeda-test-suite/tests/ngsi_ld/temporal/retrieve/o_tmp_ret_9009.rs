@@ -48,7 +48,7 @@ async fn o_tmp_ret_9009_a_temporal_pick_or_omit_leaving_no_member_is_not_found()
     let unknown = client
         .temporal()
         .retrieve_projected(&building_temporal_projection_id)
-        .temporal_q(window()?)
+        .selection(window()?)
         .pick("unknown".parse::<Projection>()?)
         .send()
         .await;
@@ -56,7 +56,7 @@ async fn o_tmp_ret_9009_a_temporal_pick_or_omit_leaving_no_member_is_not_found()
     let emptied = client
         .temporal()
         .retrieve_projected(&building_temporal_projection_id)
-        .temporal_q(window()?)
+        .selection(window()?)
         .omit("id,type,name,linkedTo,location".parse::<Projection>()?)
         .send()
         .await;
@@ -65,7 +65,7 @@ async fn o_tmp_ret_9009_a_temporal_pick_or_omit_leaving_no_member_is_not_found()
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_projected(&building_temporal_projection_id)
-        .temporal_q(window()?)
+        .selection(window()?)
         .pick("id,name".parse::<Projection>()?)
         .send()
         .await?;

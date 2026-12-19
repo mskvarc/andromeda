@@ -41,7 +41,7 @@ async fn n_tmp_trl_9002_an_array_of_numbers_round_trips_through_every_reading() 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -87,7 +87,7 @@ async fn n_tmp_trl_9002_an_array_of_numbers_round_trips_through_every_reading() 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&array_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let values = retrieved_2.body();

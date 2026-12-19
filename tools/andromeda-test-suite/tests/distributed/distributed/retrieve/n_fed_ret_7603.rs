@@ -51,7 +51,7 @@ async fn n_fed_ret_7603_attrs_and_key_values_apply_to_an_entity_served_by_the_pe
         .with_accept(Accept::any())
         .entities()
         .retrieve_simplified(&vehicle_id)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .spelling(RepresentationSpelling::default().in_options().key_values())
         .send()
         .await?;

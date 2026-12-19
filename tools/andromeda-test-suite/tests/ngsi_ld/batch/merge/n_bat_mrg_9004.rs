@@ -104,9 +104,7 @@ async fn n_bat_mrg_9004_a_value_key_a_literal_key_and_a_language_are_deleted_as_
             entity,
             has_attribute(
                 "config",
-                property()
-                    .value_member(["https://example.org/settings", "@value", "a"], 1)
-                    .without_value_member(["https://example.org/settings", "@value", "b"])
+                property().value_member(["https://example.org/settings"], Value::JsonLiteral(r#"{"a": 1}"#.parse()?))
             )
         );
     }

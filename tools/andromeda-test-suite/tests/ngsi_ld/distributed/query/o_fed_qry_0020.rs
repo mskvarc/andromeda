@@ -48,7 +48,9 @@ async fn o_fed_qry_0020_a_via_header_naming_the_broker_itself_stops_all_forwardi
     // The model refuses it (a registration contextSourceAlias), so `contextSourceAlias` is written as text.
     let context_source_alias: RawJson = format!(r#""cs-{namespace}-a""#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceAlias", &context_source_alias);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     broker.send_unchecked(request).await?;
     let source_entities = [Entity::output_builder()
         .id(vehicle_id.clone())

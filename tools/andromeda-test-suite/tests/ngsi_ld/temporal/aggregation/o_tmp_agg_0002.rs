@@ -16,6 +16,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregatedKind, AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: a `totalCount` aggregation over Property instances recorded under two `unitCodes` counts both instances in
@@ -48,7 +49,7 @@ async fn o_tmp_agg_0002_total_count_over_two_unit_codes_counts_every_instance_on
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&scale_id)
-        .aggregation_methods("totalCount".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::TotalCount]))
         .send()
         .await?;
     let aggregated = retrieved.body();

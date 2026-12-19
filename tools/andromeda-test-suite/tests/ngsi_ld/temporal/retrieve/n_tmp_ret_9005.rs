@@ -45,7 +45,7 @@ async fn n_tmp_ret_9005_a_deleted_list_property_reads_back_as_a_value_list_of_on
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&building_deleted_list_temporal_id)
-        .temporal_q(temporal_query::after("1970-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::DeletedAt))
+        .selection(temporal_query::after("1970-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     expect_that!(

@@ -15,7 +15,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
     snapshot::{QueryDocument, Snapshot, SnapshotId, SnapshotStatus},
 };
 
@@ -58,7 +58,7 @@ async fn a_snp_qry_8141_a_core_write_under_a_snapshot_is_recorded_in_the_snapsho
             .on_snapshot(&snapshot_id)
             .temporal()
             .retrieve(&vehicle_id)
-            .time_property(TemporalProperty::ModifiedAt)
+            .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
             .send()
             .await?;
         let evolution = retrieved.body();
@@ -71,7 +71,7 @@ async fn a_snp_qry_8141_a_core_write_under_a_snapshot_is_recorded_in_the_snapsho
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await;
     expect_that!(&answer, answered(StatusCode::NOT_FOUND));

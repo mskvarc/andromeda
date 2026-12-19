@@ -88,7 +88,7 @@ async fn e043_01_02_create_subscription() -> Result<()> {
         .notification(NotificationParams::builder(endpoint).format(Representation::Simplified).build()?)
         .build()?;
     let _subscription = Cleanup::of(&broker).subscription_of(&subscription);
-    let create = CreateSubscription { subscription: &subscription };
+    let create = CreateSubscription::builder().subscription(&subscription).build();
     let answer = send_to(&client, &create, "subscriptions/").await;
     expect_that!(&answer, problem(StatusCode::GATEWAY_TIMEOUT, ErrorType::LdContextNotAvailable).with_title());
     broker.subscriptions().delete(&id).send().await.any_answer();
@@ -175,7 +175,7 @@ async fn e043_01_05_create_context_source_registration() -> Result<()> {
         .information([RegistrationInfo::builder().entities(["Building"]).build()?])
         .build()?;
     let _registration = Cleanup::of(&broker).registration_of(&registration);
-    let register = RegisterContextSource { registration: &registration };
+    let register = RegisterContextSource::builder().registration(&registration).build();
     let answer = send_to(&client, &register, "csourceRegistrations").await;
     expect_that!(&answer, answered(StatusCode::GATEWAY_TIMEOUT));
     broker.registrations().delete(&id).send().await.any_answer();

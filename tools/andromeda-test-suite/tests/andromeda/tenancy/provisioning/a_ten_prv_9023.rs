@@ -30,7 +30,10 @@ async fn a_ten_prv_9023_a_registration_subscription_create_on_a_new_tenant_with_
     // The model refuses it (invalid query language text at q), so `q` is written as text.
     let q: RawJson = r#""(invalidQuery""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("q", &q);
-    let request = new.client.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = new
+        .client
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = new.client.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     new.expect_unprovisioned().await

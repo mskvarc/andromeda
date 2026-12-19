@@ -13,7 +13,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::SystemAttributes},
     model::{Entity, EntityFragment, NgsiLdMediaType, Property},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Update Attributes restating the speed value and `observedAt` a Vehicle holds answers 204, leaves the
@@ -70,7 +70,7 @@ async fn o_tmp_cwh_9024_an_identical_attribute_update_records_no_instance_and_ke
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_identical_update_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved_3.body();

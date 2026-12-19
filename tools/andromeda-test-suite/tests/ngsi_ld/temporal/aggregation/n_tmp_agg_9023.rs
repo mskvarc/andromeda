@@ -20,6 +20,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: `aggrMethods` or `aggrPeriodDuration` without `aggregatedValues` in format or options answers 400
@@ -67,7 +68,7 @@ async fn n_tmp_agg_9023_aggregation_parameters_without_the_aggregated_format_are
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("sum".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Sum]))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await?;

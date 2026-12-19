@@ -32,7 +32,7 @@ async fn e033_09_01_link_header_with_json_ld_content_type() -> Result<()> {
     let client = ld_json_body_client(&broker, &vocabulary)?;
     let _registration = Cleanup::of(&client).registration_of(&registration);
     let request = client
-        .unchecked(&RegisterContextSource { registration: &registration })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
         .append_header(LINK, context_link(&vocabulary)?);
     refused(&broker, request, ErrorType::BadRequestData).await
 }

@@ -42,10 +42,10 @@ async fn n_qry_fmt_9002_every_representation_the_tables_define_is_accepted() -> 
     let spelling = RepresentationSpelling::default();
     let mut requests = Vec::new();
     for (format, spelling, system_attributes) in [
-        (Lossless::Normalized, spelling.explicit_normalized(), SystemAttributes::Omit),
-        (Lossless::Concise, spelling, SystemAttributes::Omit),
-        (Lossless::Normalized, spelling.in_options().explicit_normalized(), SystemAttributes::Omit),
-        (Lossless::Concise, spelling.in_options(), SystemAttributes::Omit),
+        (Lossless::Normalized, spelling.explicit_normalized(), SystemAttributes::Exclude),
+        (Lossless::Concise, spelling, SystemAttributes::Exclude),
+        (Lossless::Normalized, spelling.in_options().explicit_normalized(), SystemAttributes::Exclude),
+        (Lossless::Concise, spelling.in_options(), SystemAttributes::Exclude),
         (Lossless::Normalized, spelling, SystemAttributes::Include),
     ] {
         let retrieve = RetrieveEntity::builder()
@@ -57,10 +57,10 @@ async fn n_qry_fmt_9002_every_representation_the_tables_define_is_accepted() -> 
         requests.push(json_ld.unchecked(&retrieve)?);
     }
     for (spelling, system_attributes) in [
-        (spelling, SystemAttributes::Omit),
-        (spelling.key_values(), SystemAttributes::Omit),
-        (spelling.in_options(), SystemAttributes::Omit),
-        (spelling.in_options().key_values(), SystemAttributes::Omit),
+        (spelling, SystemAttributes::Exclude),
+        (spelling.key_values(), SystemAttributes::Exclude),
+        (spelling.in_options(), SystemAttributes::Exclude),
+        (spelling.in_options().key_values(), SystemAttributes::Exclude),
         (spelling.in_options().key_values(), SystemAttributes::Include),
     ] {
         let retrieve = RetrieveEntity::builder()
@@ -73,8 +73,8 @@ async fn n_qry_fmt_9002_every_representation_the_tables_define_is_accepted() -> 
     }
     let after = TemporalQuery::after("2000-01-01T00:00:00Z".parse()?);
     for (spelling, system_attributes) in [
-        (spelling, SystemAttributes::Omit),
-        (spelling.in_options(), SystemAttributes::Omit),
+        (spelling, SystemAttributes::Exclude),
+        (spelling.in_options(), SystemAttributes::Exclude),
         (spelling.in_options(), SystemAttributes::Include),
     ] {
         let retrieve = RetrieveTemporalEvolution::builder()

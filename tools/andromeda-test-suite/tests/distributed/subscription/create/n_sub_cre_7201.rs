@@ -41,7 +41,9 @@ async fn n_sub_cre_7201_a_subscription_created_without_a_via_header_is_forwarded
     // The model refuses it (a registration contextSourceAlias), so `contextSourceAlias` is written as text.
     let context_source_alias: RawJson = format!(r#""cs-{namespace}""#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceAlias", &context_source_alias);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

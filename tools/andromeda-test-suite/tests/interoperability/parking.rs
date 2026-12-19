@@ -331,11 +331,11 @@ mod tests {
     use crate::parking::Sample;
     use andromeda_test_suite::namespace::Namespace;
     use googletest::prelude::*;
-    use ngsi_ld::model::Representation;
+    use ngsi_ld::model::Lossless;
     use sonic_rs::{JsonValueTrait, Value, json};
 
     fn rendered(sample: Sample, namespace: &Namespace) -> Result<Value> {
-        Ok(sonic_rs::from_str(&sample.entity(namespace)?.render(Representation::Normalized).to_string())?)
+        Ok(sonic_rs::from_str(&sample.entity(namespace)?.render(Lossless::Normalized).to_string())?)
     }
 
     #[gtest]

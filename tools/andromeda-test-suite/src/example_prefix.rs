@@ -7,7 +7,7 @@
 
 use crate::broker::BrokerClient;
 use ngsi_ld::{
-    http::{ContextDelivery, EndpointError},
+    http::{ApiEndpointError, ContextDelivery},
     model::{Context, ContextEntry, InlineContext, InlineContextError},
 };
 
@@ -35,7 +35,7 @@ pub enum ExamplePrefixError {
     Context(#[from] InlineContextError),
     /// The client refused the `@context`.
     #[error("the client refused the @context")]
-    Endpoint(#[from] EndpointError),
+    Endpoint(#[from] ApiEndpointError),
 }
 
 /// `client` writing under the prefix, which every request carries as its body's `@context` (clause 6.3.5).

@@ -4,7 +4,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
-    model::{Entity, Input, Lossless, NgsiLdMediaType, Output},
+    model::{Entity, Lossless, NgsiLdMediaType, Output},
 };
 
 /// The entity as the request writes it.
@@ -301,7 +301,7 @@ async fn n_ent_cre_0020_every_family_with_sub_attributes_nested_twice_reads_back
     let broker = broker::front()?;
     let building_id = namespace.urn("Building", 1)?;
     let body = BODY.replace("{{ns}}", namespace.token());
-    let building = Entity::<Input>::parse(&body, Lossless::Normalized)?;
+    let building = Entity::<Output>::parse(&body, Lossless::Normalized)?.into_input()?;
     broker.entities().create(&building).send().await?.done()?;
     let retrieved = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))

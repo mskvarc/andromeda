@@ -59,7 +59,9 @@ async fn n_fed_qry_8007_a_registration_naming_a_tenant_reads_the_peer_entity_of_
     // The model refuses it (a registration tenant), so `tenant` is written as text.
     let tenant: RawJson = format!(r#""{namespace}""#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("tenant", &tenant);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let _registration_cleanup = Cleanup::of(&broker).registration(&registration_id);

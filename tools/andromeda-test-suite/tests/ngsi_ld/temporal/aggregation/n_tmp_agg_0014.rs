@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: `distinctCount` over the numbers 10, 20 and 10 answers 2
@@ -38,7 +39,7 @@ async fn n_tmp_agg_0014_distinct_count_of_numbers() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("distinctCount".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::DistinctCount]))
         .send()
         .await?;
     let aggregated = retrieved.body();

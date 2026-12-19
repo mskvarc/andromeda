@@ -37,7 +37,7 @@ async fn n_tmp_ret_9031_the_reified_scope_collapses_into_temporal_values() -> Re
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&vehicle_reified_values_id)
-        .temporal_q(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
+        .selection(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await?;

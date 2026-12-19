@@ -48,7 +48,9 @@ async fn a_css_qry_9101_an_unquoted_prefixed_name_in_a_created_csf_reads_back_un
         .build()?;
     // The q model writes a name only as an unquoted AttrName, so `csf` is written as text.
     let document = UncheckedDocument::try_from(subscription.render())?.set_text("csf", r#"ex:tier=="gold""#);
-    let request = linked.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = linked
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     expect_that!(&linked.send_unchecked(request).await, answered(StatusCode::CREATED));
     let quoted_iri = format!(r#""https://example.org/{namespace}/tier"=="gold""#);
     // The q model reads a name only as an unquoted AttrName, so a csf naming a prefixed name or an IRI is read as

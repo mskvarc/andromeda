@@ -57,7 +57,7 @@ async fn n_csr_qry_3080_attrs_naming_a_full_iri_selects_the_registration_under_a
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .registrations()
         .query()
-        .attrs(vec!["subCategory".parse()?])
+        .attrs(vec!["subCategory"])
         .entity_type(&building_type)
         .send()
         .await?;
@@ -67,7 +67,7 @@ async fn n_csr_qry_3080_attrs_naming_a_full_iri_selects_the_registration_under_a
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .registrations()
         .query()
-        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/subCategory")])
         .entity_type(&building_type)
         .send()
         .await?;
@@ -77,7 +77,7 @@ async fn n_csr_qry_3080_attrs_naming_a_full_iri_selects_the_registration_under_a
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .registrations()
         .query()
-        .attrs(vec!["ex:subCategory".parse()?])
+        .attrs(vec!["ex:subCategory"])
         .entity_type(&building_type)
         .send()
         .await?;
@@ -87,7 +87,7 @@ async fn n_csr_qry_3080_attrs_naming_a_full_iri_selects_the_registration_under_a
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .registrations()
         .query()
-        .attrs(vec![format!("https://test.andromeda/{namespace}/airQualityLevel").parse()?])
+        .attrs(vec![format!("https://test.andromeda/{namespace}/airQualityLevel")])
         .entity_type(&building_type)
         .send()
         .await?;

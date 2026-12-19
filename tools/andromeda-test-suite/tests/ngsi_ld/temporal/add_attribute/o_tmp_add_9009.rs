@@ -80,7 +80,7 @@ async fn o_tmp_add_9009_deleting_an_instance_current_state_lacks_keeps_the_entit
     let evolution = json
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(evolution.body(), has_evolution("humidity", contains(deleted_instance())));

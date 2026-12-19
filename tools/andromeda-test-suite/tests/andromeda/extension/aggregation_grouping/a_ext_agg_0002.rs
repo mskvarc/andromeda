@@ -60,8 +60,8 @@ async fn a_ext_agg_0002_grouping_by_unit_code_answers_a_mixed_unit_aggregation()
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&vehicle_id)
-        .temporal_q(temporal_query::after("1970-01-01T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
-        .attrs(vec!["speed".parse()?])
+        .selection(temporal_query::after("1970-01-01T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
+        .attrs(vec!["speed"])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

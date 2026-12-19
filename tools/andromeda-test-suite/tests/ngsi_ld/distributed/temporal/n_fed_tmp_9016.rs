@@ -75,7 +75,7 @@ async fn n_fed_tmp_9016_a_retrieve_keeps_only_the_source_instances_inside_the_wi
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("2020-08-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-08-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -97,7 +97,7 @@ async fn n_fed_tmp_9016_a_retrieve_keeps_only_the_source_instances_inside_the_wi
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2020-08-01T12:07:00Z".parse()?))
+        .selection(temporal_query::before("2020-08-01T12:07:00Z".parse()?))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();

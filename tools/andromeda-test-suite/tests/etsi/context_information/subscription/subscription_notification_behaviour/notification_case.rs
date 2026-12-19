@@ -50,7 +50,7 @@ pub(crate) async fn created(client: &BrokerClient, building: &Entity<Input>) -> 
 /// Creates `subscription` with `client`, requiring 201; answers the cleanup that deletes it.
 pub(crate) async fn subscription_created(client: &BrokerClient, subscription: &Subscription<Input>) -> Result<Cleanup> {
     let cleanup = Cleanup::of(client).subscription_of(subscription);
-    let answer = send_to(client, &CreateSubscription { subscription }, "subscriptions/").await;
+    let answer = send_to(client, &CreateSubscription::builder().subscription(subscription).build(), "subscriptions/").await;
     verify_that!(&answer, answered(StatusCode::CREATED))?;
     Ok(cleanup)
 }

@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregatedKind, AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: the aggregated representation of a Property is labelled with type Property
@@ -38,7 +39,7 @@ async fn n_tmp_agg_0040_a_property_aggregate_is_labelled_property() -> Result<()
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("avg".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Avg]))
         .send()
         .await?;
     let aggregated = retrieved.body();

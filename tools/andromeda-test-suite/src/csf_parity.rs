@@ -173,9 +173,7 @@ async fn answer_every_term(
             document = document.set_member(name, value);
         }
         let request = with_properties
-            .unchecked(&RegisterContextSource {
-                registration: registered.registration,
-            })?
+            .unchecked(&RegisterContextSource::builder().registration(registered.registration).build())?
             .document(&document);
         expect_that!(with_properties.send_unchecked(request).await, answered(StatusCode::CREATED));
         // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

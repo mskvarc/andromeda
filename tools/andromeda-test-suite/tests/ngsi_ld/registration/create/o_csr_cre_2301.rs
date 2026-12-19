@@ -41,9 +41,7 @@ async fn o_csr_cre_2301_a_location_with_mixed_arity_positions_is_refused() -> Re
     let location: RawJson = r#"{"type": "LineString", "coordinates": [[13.4, 52.52], [13.5, 52.53, 250.0]]}"#.parse()?;
     let document = UncheckedDocument::try_from(registration_location.render())?.set_member("location", &location);
     let request = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_location,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_location).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(
@@ -60,9 +58,7 @@ async fn o_csr_cre_2301_a_location_with_mixed_arity_positions_is_refused() -> Re
     let observation_space: RawJson = r#"{"type": "LineString", "coordinates": [[13.4, 52.52], [13.5, 52.53, 250.0]]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_observation.render())?.set_member("observationSpace", &observation_space);
     let request_2 = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_observation,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_observation).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(
@@ -79,9 +75,7 @@ async fn o_csr_cre_2301_a_location_with_mixed_arity_positions_is_refused() -> Re
     let operation_space: RawJson = r#"{"type": "LineString", "coordinates": [[13.4, 52.52], [13.5, 52.53, 250.0]]}"#.parse()?;
     let document_3 = UncheckedDocument::try_from(registration_operation.render())?.set_member("operationSpace", &operation_space);
     let request_3 = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_operation,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_operation).build())?
         .document(&document_3);
     let answer_3 = broker.send_unchecked(request_3).await;
     expect_that!(

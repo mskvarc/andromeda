@@ -38,7 +38,9 @@ async fn n_sub_cre_4002_a_bare_word_q_value_is_bad_request_data_and_stores_nothi
     // The model refuses it (invalid query language text at q), so `q` is written as text.
     let q: RawJson = r#""status==active""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("q", &q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let answer_2 = broker
@@ -65,10 +67,7 @@ async fn n_sub_cre_4002_a_bare_word_q_value_is_bad_request_data_and_stores_nothi
     let q_2: RawJson = r#""status!=idle""#.parse()?;
     let document_2 = UncheckedDocument::try_from(fragment.render())?.set_member("q", &q_2);
     let request_2 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_2_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_2_id).fragment(&fragment).build())?
         .document(&document_2);
     let answer_3 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

@@ -78,7 +78,7 @@ async fn n_fed_tmp_7409_last_n_keeps_the_latest_instances_of_the_aggregated_hist
         .temporal()
         .query(temporal_query::before("2030-01-01T00:00:00Z".parse()?).last_n(2))
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));

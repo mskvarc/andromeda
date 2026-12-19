@@ -35,7 +35,7 @@ async fn n_fed_tmp_7417_an_aggregation_over_an_ineligible_attribute_is_invalid_r
         .temporal()
         .query_aggregated(temporal_query::before("2030-01-01T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
         .entity_type(&vehicle_type)
-        .attrs(vec!["brandName".parse()?])
+        .attrs(vec!["brandName"])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

@@ -105,9 +105,7 @@ async fn n_fed_tmp_9030_a_forwarded_temporal_query_and_retrieval_name_only_the_d
                 |_| source_answer::temporal_entity(&source_evolution),
             )
             .await?;
-        let retrieval = temporal
-            .retrieve(&vehicle_id)
-            .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?));
+        let retrieval = temporal.retrieve(&vehicle_id).selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?));
         let retrieved = match dataset_ids.clone() {
             Some(dataset_ids) => retrieval.dataset_ids(dataset_ids).send().await?,
             None => retrieval.send().await?,

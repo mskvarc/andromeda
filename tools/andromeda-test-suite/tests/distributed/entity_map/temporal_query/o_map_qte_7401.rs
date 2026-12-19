@@ -73,7 +73,7 @@ async fn o_map_qte_7401_the_map_a_source_answers_is_linked_and_passed_on_by_a_re
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .entity_map(&entity_map_request_2)
         .send()
         .await?;

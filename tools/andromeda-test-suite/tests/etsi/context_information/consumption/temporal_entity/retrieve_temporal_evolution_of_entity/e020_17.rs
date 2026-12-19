@@ -7,7 +7,10 @@ use crate::{entity_operations::delete_attribute, vehicle_fixtures::create_vehicl
 use andromeda_test_suite::{broker, comparison::matches_document, namespace::Namespace, problem::answered, teardown::AnyAnswer, wire::json_body};
 use googletest::prelude::*;
 use http::StatusCode;
-use ngsi_ld::{http::headers::Accept, query::temporal_query::TemporalProperty};
+use ngsi_ld::{
+    http::headers::Accept,
+    query::temporal_query::{self, TemporalProperty},
+};
 use sonic_rs::{JsonValueTrait, json};
 
 /// Pins: Check that one can retrieve the temporal evolution of an entity following the deletedAt temporal property
@@ -28,7 +31,7 @@ async fn e020_17_01_with_a_property() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -63,7 +66,7 @@ async fn e020_17_02_with_a_relationship() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -98,7 +101,7 @@ async fn e020_17_03_with_a_language_property() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

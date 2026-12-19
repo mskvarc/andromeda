@@ -12,7 +12,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::SystemAttributes},
     model::{NgsiLdMediaType, Property, evolution::TemporalEntity},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: speed holding 10, 20 and 30 observed hourly and 1000 and 2000 with no observedAt, read with timeproperty
@@ -40,7 +40,7 @@ async fn n_tmp_ret_9055_a_read_on_modified_at_answers_the_instances_without_obse
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .system_attributes(SystemAttributes::Include)
         .send()
         .await?;

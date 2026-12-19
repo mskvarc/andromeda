@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: speed holding 10, 20 and 30 observed hourly from 2024-01-01T00:00:00Z and 1000 and 2000 with no
@@ -45,7 +46,7 @@ async fn o_tmp_agg_9027_a_whole_range_aggregation_folds_no_instance_without_obse
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("totalCount,sum".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum]))
         .send()
         .await?;
     let aggregated = retrieved.body();

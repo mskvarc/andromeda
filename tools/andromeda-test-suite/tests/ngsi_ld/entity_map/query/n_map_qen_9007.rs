@@ -52,7 +52,7 @@ async fn n_map_qen_9007_entity_map_creation_carries_the_too_wide_rule() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entity_maps()
         .create()
-        .attrs(vec![format!("speed_{namespace}").parse()?])
+        .attrs(vec![format!("speed_{namespace}")])
         .send()
         .await?
         .expecting(StatusCode::CREATED)?;

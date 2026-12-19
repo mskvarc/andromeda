@@ -142,10 +142,10 @@ async fn n_tmp_agg_9006_every_value_datatype_admits_both_counting_methods() -> R
             .with_accept(Accept::new(NgsiLdMediaType::Json))
             .temporal()
             .retrieve_aggregated(&subject_id)
-            .temporal_q(
+            .selection(
                 temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::DistinctCount, AggregationMethod::TotalCount]),
             )
-            .attrs(vec![attribute.to_string().parse()?])
+            .attrs(vec![attribute.to_string()])
             .send()
             .await?;
         for method in [AggregationMethod::DistinctCount, AggregationMethod::TotalCount] {

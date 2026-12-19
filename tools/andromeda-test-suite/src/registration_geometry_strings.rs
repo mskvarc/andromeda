@@ -86,7 +86,9 @@ pub async fn register_with_geometries(
     written: Written,
 ) -> Result<()> {
     let document = with_geometries(UncheckedDocument::try_from(registration.render())?, geometries, written)?;
-    let request = writer.unchecked(&RegisterContextSource { registration })?.document(&document);
+    let request = writer
+        .unchecked(&RegisterContextSource::builder().registration(registration).build())?
+        .document(&document);
     expect_that!(
         &writer.send_unchecked(request).await,
         answered(StatusCode::CREATED),
@@ -104,7 +106,9 @@ pub async fn register_with_geometries(
 pub async fn update_geometries(writer: &BrokerClient, id: &RegistrationId, geometries: &[Value; 3], written: Written) -> Result<()> {
     let fragment = RegistrationFragment::builder().build()?;
     let document = with_geometries(UncheckedDocument::try_from(fragment.render())?, geometries, written)?;
-    let request = writer.unchecked(&UpdateRegistration { id, fragment: &fragment })?.document(&document);
+    let request = writer
+        .unchecked(&UpdateRegistration::builder().id(id).fragment(&fragment).build())?
+        .document(&document);
     expect_that!(
         &writer.send_unchecked(request).await,
         answered(StatusCode::NO_CONTENT),

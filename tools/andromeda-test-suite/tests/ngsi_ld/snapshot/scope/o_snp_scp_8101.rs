@@ -48,14 +48,11 @@ async fn o_snp_scp_8101_a_registration_subscription_operation_naming_a_snapshot_
     broker.registration_subscriptions().create(&kept).send().await?;
     let on_snapshot = broker.on_snapshot(&snapshot_id);
     let created = broker
-        .send_unchecked(on_snapshot.unchecked(&CreateSubscription { subscription: &refused })?)
+        .send_unchecked(on_snapshot.unchecked(&CreateSubscription::builder().subscription(&refused).build())?)
         .await;
     expect_that!(&created, refused_on_snapshot(&snapshot_id));
     let deleted = broker
-        .send_unchecked(on_snapshot.unchecked(&DeleteSubscription {
-            id: &kept_id,
-            kind: RegistrationSubscription,
-        })?)
+        .send_unchecked(on_snapshot.unchecked(&DeleteSubscription::builder().id(&kept_id).kind(RegistrationSubscription).build())?)
         .await;
     expect_that!(&deleted, refused_on_snapshot(&snapshot_id));
     let absent = broker

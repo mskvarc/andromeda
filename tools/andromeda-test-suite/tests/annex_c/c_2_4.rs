@@ -68,7 +68,7 @@ async fn c_2_4_0001_the_merged_context_renders_what_its_parts_render() -> Result
             .with_responses()
             .entities()
             .retrieve(&vehicle.id)
-            .attrs(vec!["brandName".parse()?, "isParked".parse()?])
+            .attrs(vec!["brandName", "isParked"])
             .send()
             .await,
     )?;

@@ -60,9 +60,7 @@ async fn o_ntf_trg_9017_json_keys_decides_whether_a_subscription_is_notified() -
     let json_keys: RawJson = r#""address""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_keyed.render())?.set_member("jsonKeys", &json_keys);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_keyed,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_keyed).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));

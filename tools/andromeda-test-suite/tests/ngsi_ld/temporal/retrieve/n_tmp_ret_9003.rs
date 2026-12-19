@@ -131,7 +131,7 @@ async fn n_tmp_ret_9003_a_cut_last_n_page_names_the_datetime_unit_and_the_reques
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_range_size_id)
-        .temporal_q(temporal_query::after("2019-12-31T00:00:00Z".parse()?).last_n(25))
+        .selection(temporal_query::after("2019-12-31T00:00:00Z".parse()?).last_n(25))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));

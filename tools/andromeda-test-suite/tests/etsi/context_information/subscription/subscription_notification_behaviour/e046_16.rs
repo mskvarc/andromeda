@@ -41,7 +41,7 @@ async fn subscribed(client: &BrokerClient, namespace: &Namespace, sink: &Notific
         .notification(NotificationParams::builder(Endpoint::builder(sink.endpoint(1)?.as_str()).build()?).build()?)
         .build()?;
     let cleanup = Cleanup::of(client).subscription_of(&subscription);
-    let created = send_to(client, &CreateSubscription { subscription: &subscription }, "subscriptions/").await;
+    let created = send_to(client, &CreateSubscription::builder().subscription(&subscription).build(), "subscriptions/").await;
     verify_that!(&created, answered(StatusCode::CREATED))?;
     Ok((id, cleanup))
 }

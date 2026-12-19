@@ -62,7 +62,9 @@ async fn n_qry_qlg_9069_a_q_or_csf_outside_the_grammar_is_bad_request_data_in_ev
         .build()?;
     // The grammar refuses the text, so `q` is written as text.
     let document_q = UncheckedDocument::try_from(subscription_q.render())?.set_text("q", "speed>1)");
-    let request_q = broker.unchecked(&CreateSubscription { subscription: &subscription_q })?.document(&document_q);
+    let request_q = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_q).build())?
+        .document(&document_q);
     let answer_q = broker.send_unchecked(request_q).await;
     expect_that!(&answer_q, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let subscription_csf = Subscription::builder()
@@ -73,9 +75,7 @@ async fn n_qry_qlg_9069_a_q_or_csf_outside_the_grammar_is_bad_request_data_in_ev
     // The grammar refuses the text, so `csf` is written as text.
     let document_csf = UncheckedDocument::try_from(subscription_csf.render())?.set_text("csf", "tier==");
     let request_csf = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_csf,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_csf).build())?
         .document(&document_csf);
     let answer_csf = broker.send_unchecked(request_csf).await;
     expect_that!(&answer_csf, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

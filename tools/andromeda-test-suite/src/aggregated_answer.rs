@@ -14,7 +14,7 @@ use ngsi_ld::{
         EntityId,
         evolution::{AggregatedTemporalEntity, TemporalAttributeName},
     },
-    query::temporal_query::AggregationMethods,
+    query::temporal_query::{AggregationMethods, DefaultRange},
 };
 use std::str::{self, Utf8Error};
 
@@ -32,15 +32,22 @@ pub enum AggregatedAnswerError {
     Document(#[from] DocumentError),
 }
 
-/// The selection of a retrieve with no time bound that aggregates by `methods`.
+/// The broker's default range aggregated by `methods`: the instances of a retrieve with no time bound.
 #[must_use]
-pub const fn unbounded(methods: &AggregationMethods) -> TemporalSelection<'_> {
-    TemporalSelection::Unbounded {
-        time_property: None,
-        last_n: None,
-        aggregation_methods: Some(methods),
-        aggregation_period: None,
-    }
+pub fn unbounded(methods: AggregationMethods) -> DefaultRange {
+    DefaultRange::default().with_aggregation_methods(methods)
+}
+
+/// Retrieve Temporal Evolution of the entity `id` in aggregated representation with `selection`, keeping the
+/// attributes `attrs` (all when empty).
+#[must_use]
+pub fn retrieval<'a>(id: &'a EntityId, selection: TemporalSelection<'a>, attrs: &'a [TemporalAttributeName]) -> RetrieveTemporalEvolution<'a, Aggregated> {
+    RetrieveTemporalEvolution::builder()
+        .id(id)
+        .selection(selection)
+        .attrs(attrs)
+        .format(Aggregated)
+        .build()
 }
 
 /// Retrieve Temporal Evolution of the entity `id` in aggregated representation with `selection`, keeping the
@@ -56,12 +63,7 @@ pub async fn retrieve_unread(
     selection: TemporalSelection<'_>,
     attrs: &[TemporalAttributeName],
 ) -> Result<Response<Bytes>, AggregatedAnswerError> {
-    let operation = RetrieveTemporalEvolution::builder()
-        .id(id)
-        .selection(selection)
-        .attrs(attrs)
-        .format(Aggregated)
-        .build();
+    let operation = retrieval(id, selection, attrs);
     let request = client.unchecked(&operation).map_err(|error| AggregatedAnswerError::Client(Box::new(error)))?;
     client
         .send_unchecked(request)
@@ -80,11 +82,20 @@ pub fn read(response: &Response<Bytes>) -> Result<AggregatedTemporalEntity, Aggr
 
 #[cfg(test)]
 mod tests {
-    use crate::aggregated_answer::{AggregatedAnswerError, read, unbounded};
+    use crate::aggregated_answer::{AggregatedAnswerError, read, retrieval, unbounded};
     use bytes::Bytes;
     use googletest::prelude::*;
     use http::Response;
-    use ngsi_ld::{model::evolution::AggregationMethod, query::temporal_query::AggregationMethods};
+    use iri_rs::iri;
+    use ngsi_ld::{
+        http::{
+            ApiEndpoint,
+            operation::{Operation, TemporalSelection},
+        },
+        model::{EntityId, evolution::AggregationMethod},
+        query::temporal_query::AggregationMethods,
+    };
+    use url::Url;
 
     #[gtest]
     fn a_body_is_read_as_an_aggregated_temporal_entity() -> Result<()> {
@@ -104,9 +115,20 @@ mod tests {
     }
 
     #[gtest]
-    fn an_unbounded_selection_names_the_methods_alone() -> Result<()> {
-        let methods = AggregationMethods::new([AggregationMethod::Avg]).or_fail()?;
-        let selection = unbounded(&methods);
-        verify_that!(selection.last_n(), none())
+    fn an_unbounded_retrieval_names_the_methods_and_no_bound() -> Result<()> {
+        let endpoint = ApiEndpoint::builder().base_url(Url::parse("http://broker.test/ngsi-ld/v1/")?).build()?;
+        let id = EntityId::from(iri!("urn:ngsi-ld:Agg:1"));
+        let range = unbounded(AggregationMethods::new([AggregationMethod::Avg]).or_fail()?);
+        let request = retrieval(&id, TemporalSelection::Default(&range), &[]).to_request(&endpoint)?;
+        let query = request.uri().query().unwrap_or_default();
+        expect_that!(query, contains_substring("aggrMethods=avg"));
+        verify_that!(
+            query,
+            not(any!(
+                contains_substring("timerel"),
+                contains_substring("lastN"),
+                contains_substring("timeproperty")
+            ))
+        )
     }
 }

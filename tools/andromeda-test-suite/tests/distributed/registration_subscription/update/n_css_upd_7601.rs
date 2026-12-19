@@ -39,10 +39,7 @@ async fn n_css_upd_7601_a_bad_id_or_fragment_is_bad_request_data_and_an_unknown_
     let watched_attributes: RawJson = "[]".parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("watchedAttributes", &watched_attributes);
     let request_2 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

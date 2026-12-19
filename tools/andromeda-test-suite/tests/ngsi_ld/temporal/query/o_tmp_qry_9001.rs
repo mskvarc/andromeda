@@ -39,7 +39,7 @@ async fn o_tmp_qry_9001_the_reified_scope_is_admitted_in_attrs() -> Result<()> {
         .query(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .entity_type(&vehicle_type)
         .ids(vec![vehicle_id.clone()])
-        .attrs(vec!["speed".parse()?, "scope".parse()?])
+        .attrs(vec!["speed", "scope"])
         .send()
         .await?;
     let entity = page.items().first().or_fail()?;

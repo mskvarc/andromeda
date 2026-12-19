@@ -73,7 +73,7 @@ async fn n_tmp_qry_9381_an_attribute_whose_instances_were_all_deleted_selects_it
                 .temporal()
                 .query(window.clone().time_property(property))
                 .entity_type(&sensor_type)
-                .attrs(vec!["speed".parse()?])
+                .attrs(vec!["speed"])
                 .send()
                 .await?;
             expect_that!(page.items(), len(eq(0)), "{property}");

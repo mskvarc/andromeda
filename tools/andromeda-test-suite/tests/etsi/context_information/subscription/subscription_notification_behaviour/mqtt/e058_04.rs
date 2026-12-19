@@ -31,10 +31,10 @@ async fn e058_04_01_basic_subscription() -> Result<()> {
         notification.metadata().iter().map(KeyValuePair::key).collect::<Vec<_>>(),
         contains(eq(&"Content-Type"))
     );
-    expect_that!(notification.link(), some(anything()));
+    expect_that!(notification.context(), some(anything()));
     expect_that!(notification.receiver_info("test-receiver-key"), some(eq("test-receiver-info")));
 
-    let body: Value = sonic_rs::from_str(notification.body())?;
+    let body: Value = sonic_rs::from_str(notification.text())?;
     expect_that!(body.get("type"), some(eq(&json!("Notification"))));
     expect_that!(body.as_object(), some(anything()));
     expect_that!(body.get("data"), some(anything()));

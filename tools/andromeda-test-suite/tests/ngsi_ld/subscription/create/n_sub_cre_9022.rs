@@ -57,7 +57,7 @@ async fn n_sub_cre_9022_a_subscription_without_type_is_bad_request_data_while_a_
         .retrieve(&subscription_id)
         .send()
         .await?;
-    expect_that!(subscription_2.name(), some(eq("renamed")));
+    expect_that!(subscription_2.subscription_name(), some(eq("renamed")));
     broker.subscriptions().delete(&subscription_id).send().await?;
     Ok(())
 }

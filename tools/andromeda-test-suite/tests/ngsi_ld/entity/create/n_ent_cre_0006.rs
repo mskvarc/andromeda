@@ -4,7 +4,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::{Accept, Location},
-    model::{Entity, Input, Lossless, NgsiLdMediaType, Output},
+    model::{Entity, Lossless, NgsiLdMediaType, Output},
 };
 
 /// The entity as the request writes it.
@@ -31,7 +31,7 @@ async fn n_ent_cre_0006_a_language_property_reads_back_with_its_language_map() -
     let broker = broker::front()?;
     let building_id = namespace.urn("Building", 1)?;
     let body = BODY.replace("{{ns}}", namespace.token());
-    let building = Entity::<Input>::parse(&body, Lossless::Normalized)?;
+    let building = Entity::<Output>::parse(&body, Lossless::Normalized)?.into_input()?;
     let received = broker.with_responses().entities().create(&building).send().await?;
     received.outcome.done()?;
     expect_that!(

@@ -50,7 +50,9 @@ async fn n_csr_cre_9009_a_registrations_geometries_are_read_in_the_three_spellin
         .set_member("location", &location)
         .set_member("observationSpace", &observation_space)
         .set_member("operationSpace", &operation_space);
-    let request = aliasing.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = aliasing
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     expect_that!(&aliasing.send_unchecked(request).await, answered(StatusCode::CREATED));
     let received = broker
         .with_responses()

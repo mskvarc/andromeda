@@ -40,7 +40,7 @@ async fn a_lim_dep_9005_a_sub_attribute_chain_at_the_limit_is_recorded_as_observ
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&nesting_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(retrieved.body(), has_evolution("p", nth(0, sub_attribute_chain_matcher(32))));

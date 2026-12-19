@@ -13,6 +13,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::{Accept, ContentRange},
     model::{NgsiLdMediaType, Property, evolution::TemporalEntity},
+    query::temporal_query,
 };
 
 /// Pins: Retrieve Temporal Evolution of speed holding three observed instances and two with no `observedAt` answers
@@ -43,7 +44,7 @@ async fn n_tmp_ret_9051_a_last_n_above_the_maximum_whose_observed_instances_fit_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(5000)
+        .selection(temporal_query::default_range().last_n(5000))
         .send()
         .await?;
     expect_that!(headed.head.typed::<ContentRange>(), absent());

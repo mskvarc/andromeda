@@ -78,7 +78,7 @@ async fn o_fed_qry_6605_an_inline_body_context_is_forwarded_against_the_core_and
         .query()
         .method(QueryMethod::Post)
         .entity_type(&namespace.entity_type("Veh")?)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     expect_that!(

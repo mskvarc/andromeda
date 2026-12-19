@@ -42,9 +42,7 @@ async fn n_css_cre_9007_a_temporal_q_breaking_its_data_type_restriction_is_bad_r
     let temporal_q: RawJson = r#"{"timerel": "after"}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription_no_time_at.render())?.set_member("temporalQ", &temporal_q);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_no_time_at,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_no_time_at).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -65,9 +63,7 @@ async fn n_css_cre_9007_a_temporal_q_breaking_its_data_type_restriction_is_bad_r
     let temporal_q_2: RawJson = r#"{"timeAt": "2020-01-01T00:00:00Z"}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_no_timerel.render())?.set_member("temporalQ", &temporal_q_2);
     let request_2 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_no_timerel,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_no_timerel).build())?
         .document(&document_2);
     let answer_3 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -88,9 +84,7 @@ async fn n_css_cre_9007_a_temporal_q_breaking_its_data_type_restriction_is_bad_r
     let temporal_q_3: RawJson = r#"{"timerel": "during", "timeAt": "2020-01-01T00:00:00Z"}"#.parse()?;
     let document_3 = UncheckedDocument::try_from(subscription_during.render())?.set_member("temporalQ", &temporal_q_3);
     let request_3 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_during,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_during).build())?
         .document(&document_3);
     let answer_5 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_5, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -111,9 +105,7 @@ async fn n_css_cre_9007_a_temporal_q_breaking_its_data_type_restriction_is_bad_r
     let temporal_q_4: RawJson = r#"{"timerel": "after", "timeAt": "yesterday"}"#.parse()?;
     let document_4 = UncheckedDocument::try_from(subscription_time_at_word.render())?.set_member("temporalQ", &temporal_q_4);
     let request_4 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_time_at_word,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_time_at_word).build())?
         .document(&document_4);
     let answer_7 = broker.send_unchecked(request_4).await;
     expect_that!(&answer_7, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -134,9 +126,7 @@ async fn n_css_cre_9007_a_temporal_q_breaking_its_data_type_restriction_is_bad_r
     let temporal_q_5: RawJson = r#"{"timerel": "between", "timeAt": "2020-01-01T00:00:00Z", "endTimeAt": "tomorrow"}"#.parse()?;
     let document_5 = UncheckedDocument::try_from(subscription_end_time_at_word.render())?.set_member("temporalQ", &temporal_q_5);
     let request_5 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_end_time_at_word,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_end_time_at_word).build())?
         .document(&document_5);
     let answer_9 = broker.send_unchecked(request_5).await;
     expect_that!(&answer_9, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -157,9 +147,7 @@ async fn n_css_cre_9007_a_temporal_q_breaking_its_data_type_restriction_is_bad_r
     let temporal_q_6: RawJson = r#"{"timerel": "after", "timeAt": "2020-01-01T00:00:00Z", "timeproperty": "expiresAt"}"#.parse()?;
     let document_6 = UncheckedDocument::try_from(subscription_expires_at.render())?.set_member("temporalQ", &temporal_q_6);
     let request_6 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_expires_at,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_expires_at).build())?
         .document(&document_6);
     let answer_11 = broker.send_unchecked(request_6).await;
     expect_that!(&answer_11, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -180,9 +168,7 @@ async fn n_css_cre_9007_a_temporal_q_breaking_its_data_type_restriction_is_bad_r
     let temporal_q_7: RawJson = r#"{"timerel": "after", "timeAt": "2020-01-01T00:00:00Z", "lastN": 0}"#.parse()?;
     let document_7 = UncheckedDocument::try_from(subscription_zero_last_n.render())?.set_member("temporalQ", &temporal_q_7);
     let request_7 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_zero_last_n,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_zero_last_n).build())?
         .document(&document_7);
     let answer_13 = broker.send_unchecked(request_7).await;
     expect_that!(&answer_13, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

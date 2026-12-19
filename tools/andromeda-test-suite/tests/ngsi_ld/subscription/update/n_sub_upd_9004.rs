@@ -41,10 +41,7 @@ async fn n_sub_upd_9004_an_ngsi_ld_null_expires_at_makes_the_subscription_perpet
     let expires_at: RawJson = r#""urn:ngsi-ld:null""#.parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("expiresAt", &expires_at);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_null_expiry_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_null_expiry_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::NO_CONTENT));
@@ -56,7 +53,7 @@ async fn n_sub_upd_9004_an_ngsi_ld_null_expires_at_makes_the_subscription_perpet
         .await?;
     expect_that!(subscription_2.expires_at(), none());
     expect_that!(subscription_2.output().status, some(eq(SubscriptionStatus::Active)));
-    expect_that!(subscription_2.name(), some(eq("expiring")));
+    expect_that!(subscription_2.subscription_name(), some(eq("expiring")));
     broker.subscriptions().delete(&subscription_null_expiry_id).send().await?;
     Ok(())
 }

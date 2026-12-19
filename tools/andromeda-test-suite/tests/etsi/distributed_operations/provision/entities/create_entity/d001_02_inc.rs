@@ -20,7 +20,7 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::{ContextDelivery, UncheckedDocument, headers::Accept, operation::CreateEntity},
-    model::Representation,
+    model::Lossless,
     query::Locality,
 };
 use sonic_rs::JsonContainerTrait;
@@ -52,7 +52,7 @@ async fn d001_02_inc_request_to_create_an_entity_with_a_malformed_id_on_both_con
     let source = serve(source).await?;
     let writer = broker.with_context(vocabulary.context())?.with_context_delivery(ContextDelivery::LdJsonBody);
     let entity = vehicle_parked(&namespace, 1)?;
-    let document = UncheckedDocument::try_from(entity.render(Representation::Normalized))?.set_text("id", "InvalidUriExample");
+    let document = UncheckedDocument::try_from(entity.render(Lossless::Normalized))?.set_text("id", "InvalidUriExample");
     let request = writer
         .unchecked(&CreateEntity::builder().entity(&entity).build())?
         .uri(api_uri(&writer, "entities/")?)

@@ -63,7 +63,7 @@ async fn o_cmn_err_2009_entity_batch_operations_with_an_unknown_parameter_are_in
     let deletions = [device_5_id];
     // The operation defines no `invalidParam` parameter; the request carries it as written.
     let request_5 = broker
-        .unchecked(&BatchDelete { ids: &deletions })?
+        .unchecked(&BatchDelete::builder().ids(&deletions).build())?
         .uri(api_uri(&broker, "entityOperations/delete?invalidParam=invalidValue")?);
     let answer_5 = broker.send_unchecked(request_5).await;
     expect_that!(&answer_5, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

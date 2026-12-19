@@ -70,10 +70,7 @@ async fn o_sub_cre_9024_a_subscription_read_back_and_written_again_is_accepted()
         .set_member("notification", &notification);
     let fragment = SubscriptionFragment::builder().build()?;
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document);
     let written_again = broker.send_unchecked(request).await;
     expect_that!(&written_again, answered(StatusCode::NO_CONTENT));
@@ -83,7 +80,7 @@ async fn o_sub_cre_9024_a_subscription_read_back_and_written_again_is_accepted()
         .retrieve(&subscription_id)
         .send()
         .await?;
-    expect_that!(stored.name(), some(eq("round trip written again")));
+    expect_that!(stored.subscription_name(), some(eq("round trip written again")));
     broker.subscriptions().delete(&subscription_id).send().await?;
     Ok(())
 }

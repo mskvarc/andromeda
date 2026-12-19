@@ -83,7 +83,7 @@ async fn n_fed_qry_5201_query_entities_queries_a_registration_by_the_expanded_na
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["velocity".parse()?])
+        .attrs(vec!["velocity"])
         .send()
         .await
         .any_answer();
@@ -96,7 +96,7 @@ async fn n_fed_qry_5201_query_entities_queries_a_registration_by_the_expanded_na
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await
         .any_answer();
@@ -110,7 +110,7 @@ async fn n_fed_qry_5201_query_entities_queries_a_registration_by_the_expanded_na
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await
         .any_answer();
@@ -124,7 +124,7 @@ async fn n_fed_qry_5201_query_entities_queries_a_registration_by_the_expanded_na
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await
         .any_answer();

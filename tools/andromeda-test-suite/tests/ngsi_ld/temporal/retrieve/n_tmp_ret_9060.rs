@@ -13,7 +13,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{AttributeName, DateTime, NgsiLdMediaType, Property, evolution::TemporalEntity},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: speed holding 10 and 20 observed at 2024-01-01T00:00:00Z and 01:00 and then deleted through the Core API
@@ -43,12 +43,22 @@ async fn n_tmp_ret_9060_last_n_skips_the_deletion_record_of_a_deleted_attribute(
         .await?
         .done()?;
     let client = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
-    let last = client.temporal().retrieve(&vehicle_id).last_n(1).send().await?;
+    let last = client
+        .temporal()
+        .retrieve(&vehicle_id)
+        .selection(temporal_query::default_range().last_n(1))
+        .send()
+        .await?;
     expect_that!(
         last.body(),
         has_evolution("speed", all!(len(eq(1)), nth(0, any_attribute().value(20).observed_at(second))))
     );
-    let all = client.temporal().retrieve(&vehicle_id).last_n(10).send().await?;
+    let all = client
+        .temporal()
+        .retrieve(&vehicle_id)
+        .selection(temporal_query::default_range().last_n(10))
+        .send()
+        .await?;
     expect_that!(
         all.body(),
         has_evolution("speed", all!(len(eq(2)), nth(0, any_attribute().value(10)), nth(1, any_attribute().value(20))))
@@ -56,8 +66,7 @@ async fn n_tmp_ret_9060_last_n_skips_the_deletion_record_of_a_deleted_attribute(
     let deleted = client
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::DeletedAt)
-        .last_n(1)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt).last_n(1))
         .send()
         .await?;
     expect_that!(deleted.body(), has_evolution("speed", all!(len(eq(1)), nth(0, deleted_instance()))));

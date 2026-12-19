@@ -52,7 +52,7 @@ async fn e020_22_02_retrieve_with_pick_and_attrs() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve_projected(&id)
-        .attrs(vec!["fuelLevel".parse()?])
+        .attrs(vec!["fuelLevel"])
         .pick(projection::attributes(["speed"]).build()?)
         .send()
         .await;
@@ -78,7 +78,7 @@ async fn e020_22_03_retrieve_with_omit_and_attrs() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve_projected(&id)
-        .attrs(vec!["fuelLevel".parse()?])
+        .attrs(vec!["fuelLevel"])
         .omit(projection::attributes(["speed"]).build()?)
         .send()
         .await;

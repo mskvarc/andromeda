@@ -39,7 +39,9 @@ async fn n_sub_cre_9032_a_q_string_holding_a_raw_control_character_is_bad_reques
         // The model refuses a raw control character in a q, so `q` is written as text.
         let q: RawJson = format!(r#""name==\"a{json_escape}b\"""#).parse()?;
         let document = UncheckedDocument::try_from(subscription.render())?.set_member("q", &q);
-        let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+        let request = broker
+            .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+            .document(&document);
         let answer = broker.send_unchecked(request).await;
         expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData), "escape {json_escape}");
         let stored = broker

@@ -44,7 +44,7 @@ async fn n_fed_wrt_9316_purge_is_forwarded_only_to_the_registrations_whose_locat
     let location_a: RawJson = r#"{"type": "Point", "coordinates": [-3.7038, 40.4168]}"#.parse()?;
     let document_a = UncheckedDocument::try_from(registration_a.render())?.set_member("location", &location_a);
     let request_a = broker
-        .unchecked(&RegisterContextSource { registration: &registration_a })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_a).build())?
         .document(&document_a);
     let answer_a = broker.send_unchecked(request_a).await;
     expect_that!(&answer_a, answered(StatusCode::CREATED));
@@ -60,7 +60,7 @@ async fn n_fed_wrt_9316_purge_is_forwarded_only_to_the_registrations_whose_locat
     let location_b: RawJson = r#"{"type": "Point", "coordinates": [13.405, 52.52]}"#.parse()?;
     let document_b = UncheckedDocument::try_from(registration_b.render())?.set_member("location", &location_b);
     let request_b = broker
-        .unchecked(&RegisterContextSource { registration: &registration_b })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_b).build())?
         .document(&document_b);
     let answer_b = broker.send_unchecked(request_b).await;
     expect_that!(&answer_b, answered(StatusCode::CREATED));

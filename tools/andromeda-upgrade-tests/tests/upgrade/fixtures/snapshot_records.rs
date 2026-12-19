@@ -7,7 +7,13 @@ use crate::fixtures::{
     test_error::UpgradeTestError,
 };
 use andromeda_context_space::{snapshot_branch::SnapshotBranch, snapshot_key::SnapshotKey};
-use andromeda_postgresql_seaquery::{cast::cast, pg_type::PostgresType, statement::Statement};
+use andromeda_postgresql_seaquery::{
+    cast::cast,
+    pg_array::nullable_array,
+    pg_type::PostgresType,
+    statement::Statement,
+    unnest::{UnnestAliased, UnnestColumn, unnest_call},
+};
 use andromeda_upgrade_tests::{release_schema::SealedRelease, upgrade_database::UpgradeDatabase};
 use sea_query::{Expr, ExprTrait, Order, Query, SimpleExpr};
 use sonic_rs::{Value, json};
@@ -18,6 +24,9 @@ const CREATED_AT: &str = "2025-01-27T21:00:00Z";
 
 /// When every seeded Snapshot expires: long after any rehearsal ends.
 const EXPIRES_AT: &str = "2125-01-27T21:00:00Z";
+
+/// The control records one statement of [`insert_lifetime_records`] writes.
+const RECORDS_PER_STATEMENT: usize = 50_000;
 
 /// The stored status of a Snapshot whose preparation succeeded.
 const SUCCESS: i16 = 2;
@@ -54,6 +63,43 @@ pub(crate) async fn insert_snapshot(
     let key = SnapshotKey::try_from(raw_key)?;
     database.build_branch_schema(key, branch, release.last_migration()).await?;
     Ok(key)
+}
+
+/// Writes the control record of each Snapshot of `records`, an identifier
+/// and the `snapshotLifetime` text a sealed release stored for it, with no
+/// preparation row and no branch schema: converting a stored lifetime reads
+/// the control record alone.
+pub(crate) async fn insert_lifetime_records(pool: &PgPool, records: &[(String, Option<String>)]) -> Result<(), UpgradeTestError> {
+    for batch in records.chunks(RECORDS_PER_STATEMENT) {
+        let columns = [
+            UnnestColumn::new(name("record_id"), PostgresType::TextArray),
+            UnnestColumn::new(name("record_lifetime"), PostgresType::TextArray),
+        ];
+        let source = name("lifetime_records");
+        let ids = nullable_array(batch.iter().map(|(id, _)| Some(id.clone())));
+        let lifetimes = nullable_array(batch.iter().map(|(_, lifetime)| lifetime.clone()));
+        let rows = Query::select()
+            .expr(Expr::col((source.clone(), name("record_id"))))
+            .expr(instant(CREATED_AT))
+            .expr(instant(EXPIRES_AT))
+            .expr(json_document(&json!({})))
+            .expr(Expr::col((source.clone(), name("record_lifetime"))))
+            .from_function(unnest_call([(&columns[0], ids), (&columns[1], lifetimes)]), source.clone())
+            .to_owned();
+        let statement = Query::insert()
+            .into_table(name("snapshots"))
+            .columns([
+                name("id"),
+                name("created_at"),
+                name("expires_at"),
+                name("query_context"),
+                name("snapshot_lifetime"),
+            ])
+            .select_from(rows)?
+            .to_owned();
+        UnnestAliased::new(statement).with_columns(source, &columns).to_query().execute(pool).await?;
+    }
+    Ok(())
 }
 
 /// The preparation row of the Snapshot keyed `raw_key` as `release` wrote it.

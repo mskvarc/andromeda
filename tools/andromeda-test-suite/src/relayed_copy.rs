@@ -196,10 +196,11 @@ pub async fn placed_copy(source: &ContextSource, prefix: &str, entity_type: &Ent
 ///
 /// # Errors
 ///
-/// Returns the failure when the source does not receive exactly one such copy, or the copy carries no `id`.
+/// Returns the failure when the source does not receive exactly one such copy, or the copy is not a subscription with
+/// an `id`.
 pub async fn placed_copy_id(source: &ContextSource, prefix: &str, entity_type: &EntityTypeName) -> Result<SubscriptionId> {
     let copy = forwarded_body::subscription(&placed_copy(source, prefix, entity_type).await?)?;
-    copy.id().cloned().or_fail()
+    Ok(copy.id().clone())
 }
 
 /// The text of the notification the source sends for the copy `copy_id`: number 1 of the test, notified at a fixed

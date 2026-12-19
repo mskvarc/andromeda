@@ -51,9 +51,7 @@ async fn n_sub_cre_6804_a_resolvable_jsonld_context_is_stored_and_a_non_string_o
     let jsonld_context: RawJson = "42".parse()?;
     let document = UncheckedDocument::try_from(subscription_2_2.render())?.set_member("jsonldContext", &jsonld_context);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_2_2,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_2_2).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

@@ -42,6 +42,8 @@ async fn e033_06_01_payload_context_with_json_content_type() -> Result<()> {
         .with_context(vocabulary.context_list())?
         .with_context_delivery(ContextDelivery::LdJsonBody);
     let _registration = Cleanup::of(&client).registration_of(&registration);
-    let request = client.unchecked(&RegisterContextSource { registration: &registration })?.remove_header(&LINK);
+    let request = client
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .remove_header(&LINK);
     refused(&broker, content_type(request, &APPLICATION_JSON)?, ErrorType::BadRequestData).await
 }

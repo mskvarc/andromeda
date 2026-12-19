@@ -36,7 +36,7 @@ async fn n_ent_ret_7600_attrs_naming_only_attributes_held_by_an_unregistered_pee
         .with_accept(Accept::any())
         .entities()
         .retrieve(&vehicle_id)
-        .attrs(vec!["colour".parse()?])
+        .attrs(vec!["colour"])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));

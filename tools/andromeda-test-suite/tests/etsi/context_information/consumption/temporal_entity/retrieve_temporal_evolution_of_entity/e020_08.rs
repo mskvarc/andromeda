@@ -24,7 +24,7 @@ async fn e020_08_01_retrieve_the_temporal_evolution_of_non_existing_entity_attri
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .attrs(vec!["unknownAttribute".parse()?])
+        .attrs(vec!["unknownAttribute"])
         .send()
         .await;
     verify_that!(&received, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound).with_title())?;

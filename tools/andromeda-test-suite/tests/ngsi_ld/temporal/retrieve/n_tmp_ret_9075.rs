@@ -11,7 +11,7 @@ use ngsi_ld::{
         RawJson,
         geometry::{Geometry, Position, Shape},
     },
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Create Entity whose `GeoProperty` location is the Point 1.5, 2.5 written with the member `id` holding the
@@ -44,7 +44,7 @@ async fn n_tmp_ret_9075_a_temporal_evolution_answers_every_recorded_geometry_wit
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     expect_that!(

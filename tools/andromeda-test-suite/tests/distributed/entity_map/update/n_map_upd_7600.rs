@@ -6,7 +6,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{headers::Accept, operation::EntityMapRequest},
     model::{DateTime, Entity},
-    registration::{CSourceRegistration, DistributedOperation, EntityInfo, EntitySource, RegistrationInfo, RegistrationMode},
+    registration::{CSourceRegistration, DistributedOperation, EntityInfo, EntityMapFragment, EntitySource, RegistrationInfo, RegistrationMode},
 };
 
 /// Pins: Update `EntityMap` on broker A with `expiresAt` 2099-01-01T00:00:00Z of a map it created over a local and a
@@ -56,7 +56,7 @@ async fn n_map_upd_7600_an_expiry_reads_back_with_the_map_intact() -> Result<()>
         .expecting(StatusCode::CREATED)?;
     let map_id = page.entity_map().valid().or_fail()?.id().or_fail()?;
     let expires_at: DateTime = "2099-01-01T00:00:00Z".parse()?;
-    broker.entity_maps().update(&map_id, &expires_at).send().await?;
+    broker.entity_maps().update(&map_id, &EntityMapFragment::new(expires_at)).send().await?;
     let map = broker.with_accept(Accept::any()).entity_maps().retrieve(&map_id).send().await?;
     expect_that!(&map.expires_at, eq(&expires_at));
     expect_that!(map.entity_map.get(&vehicle_id), some(anything()));

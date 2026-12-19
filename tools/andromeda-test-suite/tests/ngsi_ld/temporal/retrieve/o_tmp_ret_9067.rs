@@ -45,7 +45,7 @@ async fn o_tmp_ret_9067_a_before_request_continues_as_a_between_window_closing_w
         .with_accept(Accept::new(NgsiLdMediaType::JsonLd))
         .temporal()
         .retrieve(&paged_series_before_id)
-        .temporal_q(temporal_query::before("2024-01-01T00:30:00Z".parse()?))
+        .selection(temporal_query::before("2024-01-01T00:30:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));

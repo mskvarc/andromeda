@@ -44,14 +44,11 @@ async fn o_snp_scp_8102_a_snapshot_operation_naming_a_snapshot_is_refused_and_ch
         .build()?;
     let on_snapshot = broker.on_snapshot(&snapshot_id);
     for request in [
-        on_snapshot.unchecked(&CreateSnapshot { snapshot: &created })?,
-        on_snapshot.unchecked(&CloneSnapshot {
-            id: &snapshot_id,
-            clone: &clone,
-        })?,
-        on_snapshot.unchecked(&PurgeSnapshots { q: &selecting })?,
-        on_snapshot.unchecked(&RetrieveSnapshot { id: &snapshot_id })?,
-        on_snapshot.unchecked(&DeleteSnapshot { id: &snapshot_id })?,
+        on_snapshot.unchecked(&CreateSnapshot::builder().snapshot(&created).build())?,
+        on_snapshot.unchecked(&CloneSnapshot::builder().id(&snapshot_id).clone(&clone).build())?,
+        on_snapshot.unchecked(&PurgeSnapshots::builder().q(&selecting).build())?,
+        on_snapshot.unchecked(&RetrieveSnapshot::builder().id(&snapshot_id).build())?,
+        on_snapshot.unchecked(&DeleteSnapshot::builder().id(&snapshot_id).build())?,
     ] {
         let answer = broker.send_unchecked(request).await;
         expect_that!(&answer, refused_on_snapshot(&snapshot_id));

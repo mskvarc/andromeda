@@ -44,14 +44,14 @@ mod tests {
     use crate::query_join::with_join;
     use googletest::prelude::*;
     use ngsi_ld::{
-        http::{Endpoint, UncheckedRequest, operation::RetrieveEntityTypes},
+        http::{ApiEndpoint, UncheckedRequest, operation::RetrieveEntityTypes},
         query::Join,
     };
     use url::Url;
 
     /// A request to the types listing of an unreachable broker.
     fn request() -> Result<UncheckedRequest> {
-        let endpoint = Endpoint::builder().base_url(Url::parse("http://broker.test/ngsi-ld/v1/")?).build()?;
+        let endpoint = ApiEndpoint::builder().base_url(Url::parse("http://broker.test/ngsi-ld/v1/")?).build()?;
         Ok(UncheckedRequest::try_from_operation(&RetrieveEntityTypes::builder().build(), &endpoint)?)
     }
 

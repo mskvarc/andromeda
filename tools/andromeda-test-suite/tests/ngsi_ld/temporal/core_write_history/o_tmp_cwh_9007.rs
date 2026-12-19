@@ -15,7 +15,11 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, EntityFragment, NgsiLdMediaType, Property},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Update Attributes with temperature 100 over temperature 25 CEL answers 204; the Entity holds temperature
@@ -55,8 +59,8 @@ async fn o_tmp_cwh_9007_update_attributes_records_the_whole_new_instance_without
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_update_attributes_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["temperature".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let evolution = retrieved_2.body();

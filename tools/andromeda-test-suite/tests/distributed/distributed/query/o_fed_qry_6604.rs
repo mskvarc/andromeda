@@ -104,7 +104,7 @@ async fn o_fed_qry_6604_a_compound_body_context_is_forwarded_against_the_core_an
         .query()
         .method(QueryMethod::Post)
         .entity_type(&veh_type)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     let remote4 = with_id(page.items(), &vehicle_remote4_id).or_fail()?;

@@ -40,7 +40,7 @@ async fn n_tmp_trl_9008_a_json_property_array_stays_a_json_literal() -> Result<(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(
@@ -51,7 +51,7 @@ async fn n_tmp_trl_9008_a_json_property_array_stays_a_json_literal() -> Result<(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&array_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let pairs = json_pairs(retrieved_2.body(), "document").or_fail()?;

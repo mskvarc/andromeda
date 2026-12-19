@@ -11,6 +11,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{NgsiLdMediaType, Property, evolution::TemporalEntity},
+    query::temporal_query,
 };
 
 /// Pins: speed holding 10, 20 and 30 observed hourly from 2024-01-01T00:00:00Z and 1000 and 2000 with no
@@ -38,7 +39,7 @@ async fn n_tmp_trl_9013_a_temporal_values_last_n_pairs_only_observed_instances()
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&vehicle_id)
-        .last_n(2)
+        .selection(temporal_query::default_range().last_n(2))
         .send()
         .await?;
     let values = retrieved.body();

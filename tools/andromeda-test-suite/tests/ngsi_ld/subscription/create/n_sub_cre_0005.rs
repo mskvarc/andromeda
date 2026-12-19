@@ -30,9 +30,7 @@ async fn n_sub_cre_0005_a_geoq_reference_latitude_off_the_wgs84_axes_is_bad_requ
     let geo_q: RawJson = r#"{"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [0, 100]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription_off_axis.render())?.set_member("geoQ", &geo_q);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_off_axis,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_off_axis).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

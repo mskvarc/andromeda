@@ -44,7 +44,7 @@ async fn n_csr_qry_0032_a_registration_matches_only_on_the_item_declaring_both_t
         .registrations()
         .query()
         .entity_type(&a_type)
-        .attrs(vec![format!("p2_{namespace}").parse()?])
+        .attrs(vec![format!("p2_{namespace}")])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(0)));
@@ -53,7 +53,7 @@ async fn n_csr_qry_0032_a_registration_matches_only_on_the_item_declaring_both_t
         .registrations()
         .query()
         .entity_type(&a_type)
-        .attrs(vec![format!("p1_{namespace}").parse()?])
+        .attrs(vec![format!("p1_{namespace}")])
         .send()
         .await?;
     expect_that!(page_2.items(), len(eq(1)));

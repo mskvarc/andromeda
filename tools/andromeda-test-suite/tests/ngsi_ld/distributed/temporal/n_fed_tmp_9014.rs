@@ -17,6 +17,7 @@ use http::Method;
 use ngsi_ld::{
     http::headers::Accept,
     model::{NgsiLdMediaType, Property, evolution::TemporalEntity},
+    query::temporal_query,
     registration::{CSourceRegistration, DistributedOperation, EntityInfo, RegistrationInfo},
 };
 
@@ -72,7 +73,7 @@ async fn n_fed_tmp_9014_a_retrieve_last_n_over_a_source_history_counts_no_instan
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(2)
+        .selection(temporal_query::default_range().last_n(2))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -84,7 +85,7 @@ async fn n_fed_tmp_9014_a_retrieve_last_n_over_a_source_history_counts_no_instan
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(10)
+        .selection(temporal_query::default_range().last_n(10))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();

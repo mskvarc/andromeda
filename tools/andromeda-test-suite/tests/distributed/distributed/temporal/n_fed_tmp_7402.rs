@@ -81,7 +81,7 @@ async fn n_fed_tmp_7402_a_retrieve_reaches_only_retrieve_temporal_sources() -> R
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

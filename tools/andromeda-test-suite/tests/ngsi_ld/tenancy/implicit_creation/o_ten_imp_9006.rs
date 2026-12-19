@@ -35,7 +35,7 @@ async fn o_ten_imp_9006_a_refused_context_source_registration_creates_no_tenant(
     let operations: RawJson = r#"["partialAttrUpdate"]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("operations", &operations);
     let request = refused_tenant
-        .unchecked(&RegisterContextSource { registration: &registration })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
         .document(&document);
     let answer = refused_tenant.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

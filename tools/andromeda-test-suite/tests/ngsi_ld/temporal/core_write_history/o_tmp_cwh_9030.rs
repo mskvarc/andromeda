@@ -46,7 +46,7 @@ async fn o_tmp_cwh_9030_an_attribute_changed_twice_has_three_instances_latest_fi
     let retrieved = json
         .temporal()
         .retrieve(&sensor_thrice_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -68,7 +68,7 @@ async fn o_tmp_cwh_9030_an_attribute_changed_twice_has_three_instances_latest_fi
     let latest = json
         .temporal()
         .retrieve(&sensor_thrice_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?).last_n(1))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?).last_n(1))
         .send()
         .await?;
     expect_that!(

@@ -4,7 +4,7 @@ use andromeda_test_suite::{broker, namespace::Namespace, outcome::Done};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
-    model::{Entity, Input, Lossless, NgsiLdMediaType, Output},
+    model::{Entity, Lossless, NgsiLdMediaType, Output},
 };
 
 /// The entity as the request writes it.
@@ -50,7 +50,7 @@ async fn n_ent_cre_9001_concise_typeless_instances_in_an_array_are_instances() -
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let device_id = namespace.urn("Device", 1)?;
-    let device = Entity::<Input>::parse(&BODY.replace("{{ns}}", namespace.token()), Lossless::Concise)?;
+    let device = Entity::<Output>::parse(&BODY.replace("{{ns}}", namespace.token()), Lossless::Concise)?.into_input()?;
     broker.entities().create(&device).form(Lossless::Concise).send().await?.done()?;
     let retrieved = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))

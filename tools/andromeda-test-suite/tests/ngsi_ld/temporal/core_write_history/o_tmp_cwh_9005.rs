@@ -13,7 +13,11 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Attribute, AttributeName, Entity, NgsiLdMediaType, Property},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Partial Attribute Update of speed with value 3 and `datasetId` odometer, over speed instances gps 1 and
@@ -54,8 +58,8 @@ async fn o_tmp_cwh_9005_a_partial_attribute_update_of_one_dataset_records_only_t
     let retrieved_2 = json
         .temporal()
         .retrieve(&vehicle_partial_dataset_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["speed".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(

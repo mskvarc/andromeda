@@ -28,8 +28,8 @@ async fn aggregated(broker: &BrokerClient, id: &EntityId, attribute: &str, metho
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods(methods))
-        .attrs(vec![attribute.parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods(methods))
+        .attrs(vec![attribute])
         .send()
         .await?;
     Ok(retrieved.body().clone())

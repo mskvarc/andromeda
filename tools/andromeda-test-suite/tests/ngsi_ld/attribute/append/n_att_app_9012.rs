@@ -15,7 +15,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{UncheckedDocument, headers::Accept, operation::AppendAttributes},
     model::{AttributeName, Entity, EntityFragment, ErrorType, InstanceId, Lossless, NgsiLdMediaType, RawJson},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Append Attributes adding speed with an `instanceId` to an existing Entity answers 204; the Temporal
@@ -49,8 +49,8 @@ async fn n_att_app_9012_a_client_instance_id_on_append_is_not_the_history_identi
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_appended_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["speed".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["speed"])
         .send()
         .await?;
     let evolution = retrieved.body();

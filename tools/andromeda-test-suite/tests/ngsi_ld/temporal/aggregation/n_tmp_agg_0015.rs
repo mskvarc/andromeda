@@ -10,6 +10,7 @@ use ngsi_ld::{
         Value,
         evolution::{AggregatedValue, AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: avg over the booleans true, false and true answers two thirds, true counting 1 and false 0
@@ -33,12 +34,12 @@ async fn n_tmp_agg_0015_avg_of_booleans_counts_true_as_one() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("avg".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Avg]))
         .send()
         .await?;
     let near_two_thirds = |period: &AggregatedValue| match &period.value {
         Value::Number(number) => number.as_str().parse::<f64>().is_ok_and(|average| (average - 2.0 / 3.0).abs() < 0.01),
-        Value::Boolean(_) | Value::Text(_) | Value::Array(_) | Value::Object(_) | Value::Typed(_) | Value::JsonNull => false,
+        Value::Boolean(_) | Value::Text(_) | Value::Array(_) | Value::Object(_) | Value::Typed(_) | Value::TaggedString(_) | Value::JsonLiteral(_) => false,
     };
     expect_that!(
         retrieved.body(),

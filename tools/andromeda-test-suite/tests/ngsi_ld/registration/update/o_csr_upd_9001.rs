@@ -61,7 +61,9 @@ async fn o_csr_upd_9001_a_replaced_forwarding_context_is_dereferenced_and_an_unu
     // The forwarding context is a `contextSourceInfo` pair whose value the model need not accept, so it is written as text.
     let first_info: RawJson = format!(r#"[{{"key": "jsonldContext", "value": "{first}"}}]"#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &first_info);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let path = format!("csourceRegistrations/{registration_id}");

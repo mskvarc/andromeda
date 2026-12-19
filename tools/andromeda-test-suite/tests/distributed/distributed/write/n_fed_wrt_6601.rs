@@ -87,7 +87,9 @@ async fn n_fed_wrt_6601_a_configured_jsonld_context_spells_the_forwarded_body() 
     let endpoint = contexts.url("jc/configured.jsonld")?;
     let context_source_info: RawJson = format!(r#"[{{"key": "jsonldContext", "value": "{endpoint}"}}]"#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = linked.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = linked
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = linked.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

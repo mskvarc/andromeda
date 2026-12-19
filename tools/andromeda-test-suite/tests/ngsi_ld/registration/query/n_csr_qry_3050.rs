@@ -39,7 +39,9 @@ async fn n_csr_qry_3050_a_boolean_after_an_ordering_operator_in_csf_is_bad_reque
     // The model refuses it (a registration a registration property), so `enabled` is written as text.
     let enabled: RawJson = r#"{"type": "Property", "value": true}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("enabled", &enabled);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

@@ -5,7 +5,7 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::{headers::Accept, operation::QueryEntities},
-    model::{Date, DateTime, Entity, Lossless, NgsiLdMediaType, Time, Value},
+    model::{Date, DateTime, Entity, Lossless, NgsiLdMediaType, RawJson, Time, Value},
     query::{
         Locality,
         builders::SelectorTypeBuilder,
@@ -76,7 +76,7 @@ async fn n_qry_ord_9021_mixed_datatypes_follow_the_comparison_order() -> Result<
     let building_datatype_null = Entity::builder()
         .id(building_datatype_null_id.clone())
         .entity_type(building_type.clone())
-        .property("name", Value::JsonNull)
+        .property("name", Value::JsonLiteral(RawJson::null()))
         .build()?;
     let building_datatype_absent = Entity::builder()
         .id(building_datatype_absent_id.clone())

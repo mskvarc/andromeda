@@ -50,9 +50,7 @@ async fn n_css_ntf_0003_a_csf_path_reads_a_compound_context_source_property_by_i
     let coverage_south: RawJson = r#"{"type": "Property", "value": {"region": "south"}}"#.parse()?;
     let document_south = UncheckedDocument::try_from(registration_south.render())?.set_member("coverage", &coverage_south);
     let request_south = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_south,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_south).build())?
         .document(&document_south);
     let answer_south = broker.send_unchecked(request_south).await;
     expect_that!(&answer_south, answered(StatusCode::CREATED));
@@ -66,9 +64,7 @@ async fn n_css_ntf_0003_a_csf_path_reads_a_compound_context_source_property_by_i
     let coverage_north: RawJson = r#"{"type": "Property", "value": {"region": "north"}}"#.parse()?;
     let document_north = UncheckedDocument::try_from(registration_north.render())?.set_member("coverage", &coverage_north);
     let request_north = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_north,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_north).build())?
         .document(&document_north);
     let answer_north = broker.send_unchecked(request_north).await;
     expect_that!(&answer_north, answered(StatusCode::CREATED));

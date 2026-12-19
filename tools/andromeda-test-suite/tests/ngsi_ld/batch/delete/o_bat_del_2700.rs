@@ -33,7 +33,7 @@ async fn o_bat_del_2700_a_dataset_id_parameter_is_invalid_request() -> Result<()
     broker.entities().create(&vehicle).send().await?.done()?;
     let ids = [vehicle_id.clone()];
     // The operation defines no `datasetId` parameter; the request carries it as written.
-    let request = broker.unchecked(&BatchDelete { ids: &ids })?.uri(api_uri(
+    let request = broker.unchecked(&BatchDelete::builder().ids(&ids).build())?.uri(api_uri(
         &broker,
         &format!("entityOperations/delete?datasetId=urn:ngsi-ld:Property:{namespace}-gps"),
     )?);

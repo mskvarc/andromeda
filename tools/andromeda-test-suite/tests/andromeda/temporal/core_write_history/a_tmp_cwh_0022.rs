@@ -21,6 +21,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: a Batch Entity Upsert with options=update restating the newest of four readings answers 204, the Temporal
@@ -101,8 +102,11 @@ async fn a_tmp_cwh_0022_a_core_upsert_restating_the_newest_reading_does_not_reco
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&counter_id)
-        .aggregation_methods("totalCount,sum".parse()?)
-        .aggregation_period("P1D".parse()?)
+        .selection(
+            temporal_query::default_range()
+                .aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum])
+                .aggregation_period("P1D".parse()?),
+        )
         .send()
         .await?;
     let aggregated = retrieved_2.body();

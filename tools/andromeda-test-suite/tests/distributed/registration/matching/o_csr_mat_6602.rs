@@ -39,7 +39,9 @@ async fn o_csr_mat_6602_a_registration_query_refuses_a_dataset_id() -> Result<()
     // The model refuses it (a registration datasetId), so `datasetId` is written as text.
     let dataset_id: RawJson = format!(r#"["urn:ngsi-ld:Dataset:{namespace}-shared"]"#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("datasetId", &dataset_id);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

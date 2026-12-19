@@ -91,7 +91,7 @@ async fn expect_written_instance(broker: &BrokerClient, id: &EntityId, observed_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(
@@ -202,7 +202,7 @@ async fn n_ctx_exp_9071_every_write_operation_reads_a_geometrys_type_written_at_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&modified_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .system_attributes(SystemAttributes::Include)
         .send()
         .await?;

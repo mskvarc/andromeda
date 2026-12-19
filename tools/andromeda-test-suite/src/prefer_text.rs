@@ -85,12 +85,12 @@ mod tests {
     use crate::prefer_text::{names_a_version, prefer_as_written, preference_applied};
     use googletest::prelude::*;
     use http::{HeaderMap, HeaderValue};
-    use ngsi_ld::http::{Endpoint, UncheckedRequest, operation::RetrieveEntityTypes};
+    use ngsi_ld::http::{ApiEndpoint, UncheckedRequest, operation::RetrieveEntityTypes};
     use url::Url;
 
     #[gtest]
     fn the_prefer_text_replaces_the_header_as_given() -> Result<()> {
-        let endpoint = Endpoint::builder().base_url(Url::parse("http://broker.test/ngsi-ld/v1/")?).build()?;
+        let endpoint = ApiEndpoint::builder().base_url(Url::parse("http://broker.test/ngsi-ld/v1/")?).build()?;
         let request = UncheckedRequest::try_from_operation(&RetrieveEntityTypes::builder().build(), &endpoint)?;
         let request = prefer_as_written(prefer_as_written(request, "ngsi-ld=1.3"), "body=json, ngsi-ld=1.3");
         let prefer = request.as_request().headers().get_all("prefer").iter().collect::<Vec<_>>();

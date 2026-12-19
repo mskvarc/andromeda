@@ -81,7 +81,7 @@ async fn n_tmp_ret_0004_a_page_keeps_the_instances_sharing_its_edge_instant_toge
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_edge_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -130,7 +130,7 @@ async fn n_tmp_ret_0004_a_page_keeps_the_instances_sharing_its_edge_instant_toge
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_edge_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:18:00Z".parse()?))
+        .selection(temporal_query::after("2024-01-01T00:18:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed_2.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -181,7 +181,7 @@ async fn n_tmp_ret_0004_a_page_keeps_the_instances_sharing_its_edge_instant_toge
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_edge_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:37:00Z".parse()?))
+        .selection(temporal_query::after("2024-01-01T00:37:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed_3.head.typed::<ContentRange>(), absent());
@@ -204,7 +204,7 @@ async fn n_tmp_ret_0004_a_page_keeps_the_instances_sharing_its_edge_instant_toge
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_edge_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).last_n(3))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).last_n(3))
         .send()
         .await?;
     expect_that!(headed_4.head.typed::<ContentRange>(), absent());
@@ -228,7 +228,7 @@ async fn n_tmp_ret_0004_a_page_keeps_the_instances_sharing_its_edge_instant_toge
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_edge_id)
-        .temporal_q(temporal_query::before("2024-01-01T00:20:00Z".parse()?).last_n(5000))
+        .selection(temporal_query::before("2024-01-01T00:20:00Z".parse()?).last_n(5000))
         .send()
         .await?;
     expect_that!(headed_5.status, eq(StatusCode::PARTIAL_CONTENT));

@@ -35,7 +35,9 @@ async fn n_sub_cre_3050_a_boolean_after_an_ordering_operator_in_a_subscription_q
     // The model refuses it (invalid query language text at q), so `q` is written as text.
     let q: RawJson = r#""b>true""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("q", &q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());
     let answer_2 = broker
@@ -54,7 +56,9 @@ async fn n_sub_cre_3050_a_boolean_after_an_ordering_operator_in_a_subscription_q
     // The model refuses it (invalid query language text at q), so `q` is written as text.
     let q_2: RawJson = r#""b<=false""#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_2.render())?.set_member("q", &q_2);
-    let request_2 = broker.unchecked(&CreateSubscription { subscription: &subscription_2 })?.document(&document_2);
+    let request_2 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_2).build())?
+        .document(&document_2);
     let answer_3 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());
     let subscription_3 = Subscription::builder()
@@ -65,7 +69,9 @@ async fn n_sub_cre_3050_a_boolean_after_an_ordering_operator_in_a_subscription_q
     // The model refuses it (invalid query language text at q), so `q` is written as text.
     let q_3: RawJson = r#""b>=true""#.parse()?;
     let document_3 = UncheckedDocument::try_from(subscription_3.render())?.set_member("q", &q_3);
-    let request_3 = broker.unchecked(&CreateSubscription { subscription: &subscription_3 })?.document(&document_3);
+    let request_3 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_3).build())?
+        .document(&document_3);
     let answer_4 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_4, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());
     let subscription_4 = Subscription::builder()
@@ -76,7 +82,9 @@ async fn n_sub_cre_3050_a_boolean_after_an_ordering_operator_in_a_subscription_q
     // The model refuses it (invalid query language text at q), so `q` is written as text.
     let q_4: RawJson = r#""b<false""#.parse()?;
     let document_4 = UncheckedDocument::try_from(subscription_4.render())?.set_member("q", &q_4);
-    let request_4 = broker.unchecked(&CreateSubscription { subscription: &subscription_4 })?.document(&document_4);
+    let request_4 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_4).build())?
+        .document(&document_4);
     let answer_5 = broker.send_unchecked(request_4).await;
     expect_that!(&answer_5, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_title());
     // the Boolean after == and != is stored

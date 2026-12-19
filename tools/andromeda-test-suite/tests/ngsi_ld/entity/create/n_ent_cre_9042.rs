@@ -13,7 +13,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{headers::Accept, operation::CreateEntity},
     model::{AttributeName, Entity, ErrorType, InstanceId, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Create Entity with a Property carrying `instanceId` answers 201; the Temporal Evolution holds one
@@ -40,7 +40,7 @@ async fn n_ent_cre_9042_a_client_instance_id_on_create_is_not_the_history_identi
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_created_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved.body();

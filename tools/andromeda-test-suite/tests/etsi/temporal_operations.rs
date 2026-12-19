@@ -19,7 +19,7 @@ use ngsi_ld::{
         operation::{RepresentationSpelling, SystemAttributes},
     },
     model::{EntityId, Input, InstanceId, evolution::TemporalEntity},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value};
 
@@ -56,7 +56,7 @@ pub(crate) async fn deleted_temporal_values(client: &BrokerClient, id: &EntityId
         .with_responses()
         .temporal()
         .retrieve_values(id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await;

@@ -53,9 +53,7 @@ async fn n_ntf_trg_9003_a_near_subscription_matches_a_polygon_by_its_nearest_wal
     let geo_q: RawJson = r#"{"georel": "near;maxDistance==150", "geometry": "Point", "coordinates": [8.8072, 53.0758]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription_within.render())?.set_member("geoQ", &geo_q);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_within,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_within).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
@@ -68,9 +66,7 @@ async fn n_ntf_trg_9003_a_near_subscription_matches_a_polygon_by_its_nearest_wal
     let geo_q_2: RawJson = r#"{"georel": "near;minDistance==150", "geometry": "Point", "coordinates": [8.8072, 53.0758]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_beyond.render())?.set_member("geoQ", &geo_q_2);
     let request_2 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_beyond,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_beyond).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

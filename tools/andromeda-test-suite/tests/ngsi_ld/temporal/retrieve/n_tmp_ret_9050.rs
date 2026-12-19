@@ -13,6 +13,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::{Accept, ContentRange},
     model::{NgsiLdMediaType, Property, evolution::TemporalEntity},
+    query::temporal_query,
 };
 
 /// Pins: Retrieve Temporal Evolution of speed holding 10, 20 and 30 observed hourly from 2024-01-01T00:00:00Z and
@@ -41,7 +42,7 @@ async fn n_tmp_ret_9050_last_n_takes_the_most_recent_observed_instances_and_none
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(2)
+        .selection(temporal_query::default_range().last_n(2))
         .send()
         .await?;
     expect_that!(headed.head.typed::<ContentRange>(), absent());
@@ -62,7 +63,7 @@ async fn n_tmp_ret_9050_last_n_takes_the_most_recent_observed_instances_and_none
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(1)
+        .selection(temporal_query::default_range().last_n(1))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();
@@ -78,7 +79,7 @@ async fn n_tmp_ret_9050_last_n_takes_the_most_recent_observed_instances_and_none
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .last_n(10)
+        .selection(temporal_query::default_range().last_n(10))
         .send()
         .await?;
     expect_that!(headed_2.head.typed::<ContentRange>(), absent());

@@ -65,7 +65,7 @@ async fn n_csr_mat_6601_the_attribute_part_matches_when_no_names_are_asked_none_
         .registrations()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page_2.items(), contains(has_id(&registration_id)));
@@ -76,7 +76,7 @@ async fn n_csr_mat_6601_the_attribute_part_matches_when_no_names_are_asked_none_
         .registrations()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?, "fuelLevel".parse()?])
+        .attrs(vec!["speed", "fuelLevel"])
         .send()
         .await?;
     expect_that!(page_3.items(), contains(has_id(&registration_id)));
@@ -87,7 +87,7 @@ async fn n_csr_mat_6601_the_attribute_part_matches_when_no_names_are_asked_none_
         .registrations()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["brandName".parse()?, "fuelLevel".parse()?])
+        .attrs(vec!["brandName", "fuelLevel"])
         .send()
         .await?;
     expect_that!(page_4.items(), contains(has_id(&registration_2_id)));
@@ -98,7 +98,7 @@ async fn n_csr_mat_6601_the_attribute_part_matches_when_no_names_are_asked_none_
         .registrations()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["fuelLevel".parse()?])
+        .attrs(vec!["fuelLevel"])
         .send()
         .await?;
     expect_that!(page_5.items(), contains(has_id(&registration_3_id)));
@@ -109,7 +109,7 @@ async fn n_csr_mat_6601_the_attribute_part_matches_when_no_names_are_asked_none_
         .registrations()
         .query()
         .entity_type(namespace.entity_type("Other")?)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page_6.items(), not(contains(has_id(&registration_id))));

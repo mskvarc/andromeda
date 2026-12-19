@@ -34,10 +34,7 @@ async fn n_csr_upd_0003_an_ngsi_ld_null_expires_at_removes_the_expiration() -> R
     // The NGSI-LD Null is no value of a typed `expiresAt`, so the member is written as text.
     let document = UncheckedDocument::try_from(fragment.render())?.remove_member("type").null_member("expiresAt");
     let request = broker
-        .unchecked(&UpdateRegistration {
-            id: &registration_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateRegistration::builder().id(&registration_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::NO_CONTENT));

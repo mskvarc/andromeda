@@ -30,7 +30,7 @@ async fn a_ten_prv_9016_a_create_subscription_on_a_new_tenant_whose_body_is_no_j
     // The body is not JSON, which no typed operation writes, so it replaces the body of the typed create.
     let request = new
         .client
-        .unchecked(&CreateSubscription { subscription: &subscription })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
         .body(Bytes::from_static(b"{"));
     let answer = new.client.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

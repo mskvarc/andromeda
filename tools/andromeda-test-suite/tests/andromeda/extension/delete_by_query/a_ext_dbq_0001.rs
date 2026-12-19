@@ -49,8 +49,8 @@ async fn a_ext_dbq_0001_a_between_window_removes_its_instances_and_leaves_the_ex
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
-        .attrs(vec!["speed".parse()?])
+        .selection(temporal_query::after("1970-01-01T00:00:00Z".parse()?))
+        .attrs(vec!["speed"])
         .send()
         .await?;
     let evolution = retrieved.body();

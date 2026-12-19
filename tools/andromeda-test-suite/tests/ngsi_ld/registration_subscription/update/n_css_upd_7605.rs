@@ -32,10 +32,7 @@ async fn n_css_upd_7605_an_expires_at_with_a_numeric_offset_is_bad_request_data(
     let expires_at: RawJson = r#""2099-03-04T05:06:07+01:00""#.parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("expiresAt", &expires_at);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -44,10 +41,7 @@ async fn n_css_upd_7605_an_expires_at_with_a_numeric_offset_is_bad_request_data(
     let expires_at_2: RawJson = r#""2099-03-04T05:06:07+00:00""#.parse()?;
     let document_2 = UncheckedDocument::try_from(fragment_2.render())?.set_member("expiresAt", &expires_at_2);
     let request_2 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment_2,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

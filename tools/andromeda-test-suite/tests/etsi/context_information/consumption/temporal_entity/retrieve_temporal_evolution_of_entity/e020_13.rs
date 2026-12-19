@@ -153,7 +153,7 @@ async fn e020_13_02_retrieve_the_entity_with_last_n() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .last_n(20)
+        .selection(temporal_query::default_range().last_n(20))
         .send()
         .await;
     expect_partial_evolution(received, InstantForm::ObservedAtMember, Bound::Latest, Bound::Earliest, Some("20"))?;
@@ -179,7 +179,7 @@ async fn e020_13_03_retrieve_the_entity_with_last_n_and_timerel_before() -> Resu
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .temporal_q(temporal_query::before("2021-01-01T01:01:00Z".parse()?).last_n(20))
+        .selection(temporal_query::before("2021-01-01T01:01:00Z".parse()?).last_n(20))
         .send()
         .await;
     expect_partial_evolution(
@@ -211,7 +211,7 @@ async fn e020_13_04_retrieve_the_entity_with_last_n_and_timerel_between() -> Res
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .temporal_q(temporal_query::between("2019-01-01T01:01:00Z".parse()?, "2021-01-01T01:01:00Z".parse()?).last_n(20))
+        .selection(temporal_query::between("2019-01-01T01:01:00Z".parse()?, "2021-01-01T01:01:00Z".parse()?).last_n(20))
         .send()
         .await;
     expect_partial_evolution(
@@ -243,7 +243,7 @@ async fn e020_13_05_retrieve_the_entity_with_last_n_and_timerel_after() -> Resul
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .temporal_q(temporal_query::after("2019-01-01T01:01:00Z".parse()?).last_n(20))
+        .selection(temporal_query::after("2019-01-01T01:01:00Z".parse()?).last_n(20))
         .send()
         .await;
     expect_partial_evolution(received, InstantForm::ObservedAtMember, Bound::Latest, Bound::Earliest, Some("20"))?;
@@ -269,7 +269,7 @@ async fn e020_13_06_retrieve_the_entity_with_timerel_before() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .temporal_q(temporal_query::before("2021-01-01T01:01:00Z".parse()?))
+        .selection(temporal_query::before("2021-01-01T01:01:00Z".parse()?))
         .send()
         .await;
     expect_partial_evolution(received, InstantForm::ObservedAtMember, Bound::Unchecked, Bound::Latest, Some("*"))?;
@@ -295,7 +295,7 @@ async fn e020_13_07_retrieve_the_entity_with_timerel_between() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .temporal_q(temporal_query::between("2019-01-01T01:01:00Z".parse()?, "2021-01-01T01:01:00Z".parse()?))
+        .selection(temporal_query::between("2019-01-01T01:01:00Z".parse()?, "2021-01-01T01:01:00Z".parse()?))
         .send()
         .await;
     expect_partial_evolution(received, InstantForm::ObservedAtMember, Bound::At("2019-01-01T01:01:00Z"), Bound::Latest, None)?;
@@ -321,7 +321,7 @@ async fn e020_13_08_retrieve_the_entity_with_timerel_after() -> Result<()> {
         .with_responses()
         .temporal()
         .retrieve(&id)
-        .temporal_q(temporal_query::after("2019-01-01T01:01:00Z".parse()?))
+        .selection(temporal_query::after("2019-01-01T01:01:00Z".parse()?))
         .send()
         .await;
     expect_partial_evolution(received, InstantForm::ObservedAtMember, Bound::At("2019-01-01T01:01:00Z"), Bound::Latest, None)?;
@@ -347,7 +347,7 @@ async fn e020_13_09_retrieve_the_entity_with_temporal_values_and_timerel_after()
         .with_responses()
         .temporal()
         .retrieve_values(&id)
-        .temporal_q(temporal_query::after("2019-01-01T01:01:00Z".parse()?))
+        .selection(temporal_query::after("2019-01-01T01:01:00Z".parse()?))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await;
@@ -374,7 +374,7 @@ async fn e020_13_10_retrieve_the_entity_with_temporal_values_last_n_and_timerel_
         .with_responses()
         .temporal()
         .retrieve_values(&id)
-        .temporal_q(temporal_query::between("2019-01-01T01:01:00Z".parse()?, "2021-01-01T01:01:00Z".parse()?).last_n(20))
+        .selection(temporal_query::between("2019-01-01T01:01:00Z".parse()?, "2021-01-01T01:01:00Z".parse()?).last_n(20))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await;

@@ -54,7 +54,7 @@ async fn o_fed_qry_6404_a_forwarded_query_names_only_the_id_and_attribute_the_re
         .query()
         .entity_type(&vehicle_type)
         .ids(vec![vehicle_id.clone(), vehicle_2_id])
-        .attrs(vec!["speed".parse()?, "fuel".parse()?])
+        .attrs(vec!["speed", "fuel"])
         .send()
         .await?;
     let forwarded = source.received_on(Method::GET, "/ngsi-ld/v1/entities").await?;

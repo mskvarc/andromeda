@@ -53,7 +53,7 @@ async fn n_tmp_ret_9007_a_deleted_list_relationship_reads_back_as_a_bare_null() 
     let retrieved = client
         .temporal()
         .retrieve(&building_object_list_deleted_id)
-        .temporal_q(window.clone())
+        .selection(window.clone())
         .send()
         .await?;
     expect_that!(

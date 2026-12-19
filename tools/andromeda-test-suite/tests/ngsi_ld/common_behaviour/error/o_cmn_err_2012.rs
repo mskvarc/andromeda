@@ -29,10 +29,7 @@ async fn o_cmn_err_2012_delete_context_source_subscription_with_an_unknown_param
     broker.registration_subscriptions().create(&subscription).send().await?;
     // The operation defines no `invalidParam` parameter; the request carries it as written.
     let request = broker
-        .unchecked(&DeleteSubscription {
-            id: &subscription_id,
-            kind: RegistrationSubscription,
-        })?
+        .unchecked(&DeleteSubscription::builder().id(&subscription_id).kind(RegistrationSubscription).build())?
         .uri(api_uri(&broker, &format!("csourceSubscriptions/{subscription_id}?invalidParam=invalidValue"))?);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

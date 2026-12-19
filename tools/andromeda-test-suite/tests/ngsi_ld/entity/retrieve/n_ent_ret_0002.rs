@@ -54,8 +54,8 @@ async fn n_ent_ret_0002_attrs_answers_only_the_listed_attributes() -> Result<()>
         .entities()
         .retrieve(&building_id)
         .attrs(vec![
-            "https://uri.etsi.org/ngsi-ld/default-context/airQualityLevel".parse()?,
-            "https://uri.etsi.org/ngsi-ld/default-context/subCategory".parse()?,
+            "https://uri.etsi.org/ngsi-ld/default-context/airQualityLevel",
+            "https://uri.etsi.org/ngsi-ld/default-context/subCategory",
         ])
         .send()
         .await?;
@@ -79,7 +79,7 @@ async fn n_ent_ret_0002_attrs_answers_only_the_listed_attributes() -> Result<()>
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&building_id)
-        .attrs(vec!["airQualityLevel".parse()?, "subCategory".parse()?])
+        .attrs(vec!["airQualityLevel", "subCategory"])
         .send()
         .await?;
     let entity_2 = retrieved_2.body();
@@ -94,7 +94,7 @@ async fn n_ent_ret_0002_attrs_answers_only_the_listed_attributes() -> Result<()>
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve_simplified(&vehicle_id)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .spelling(RepresentationSpelling::default().in_options().key_values())
         .send()
         .await?;

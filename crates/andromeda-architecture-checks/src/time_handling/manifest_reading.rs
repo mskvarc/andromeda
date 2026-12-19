@@ -19,6 +19,15 @@ const OTHER_DATE_TIME_LIBRARIES: [&str; 8] = [
 /// The dependency tables a manifest may declare `chrono` in.
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
+/// A date-time library one manifest may name, in one of its dependency tables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AdmittedLibrary {
+    /// The dependency table the library may be declared in.
+    pub(crate) table: &'static str,
+    /// The library's package name.
+    pub(crate) library: &'static str,
+}
+
 /// One finding per dependency table that enables `chrono/serde` and per other
 /// date-time library it names outside `admitted`, or the one finding that the
 /// manifest is not TOML.
@@ -26,7 +35,7 @@ const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build
 /// `chrono`'s `serde` feature gives `DateTime<Utc>` a reader of its own, which
 /// admits numeric offsets and nanoseconds; with it off, a model member holding
 /// an instant compiles only through the lexicon's `instant_serde` adapters.
-pub(crate) fn date_time_library_findings(manifest: &str, admitted: &[&str]) -> Vec<String> {
+pub(crate) fn date_time_library_findings(manifest: &str, admitted: &[AdmittedLibrary]) -> Vec<String> {
     let document = match manifest.parse::<DocumentMut>() {
         Ok(document) => document,
         Err(error) => return vec![format!("does not parse as TOML: {error}")],
@@ -40,7 +49,7 @@ pub(crate) fn date_time_library_findings(manifest: &str, admitted: &[&str]) -> V
             }
             for library in OTHER_DATE_TIME_LIBRARIES
                 .iter()
-                .filter(|library| dependencies.contains_key(library) && !admitted.contains(library))
+                .filter(|library| dependencies.contains_key(library) && !admitted.contains(&AdmittedLibrary { table, library }))
             {
                 findings.push(format!("[{table}] depends on the date-time library `{library}`"));
             }
@@ -60,7 +69,7 @@ fn enables_chrono_serde(dependencies: &dyn TableLike) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::time_handling::manifest_reading::date_time_library_findings;
+    use crate::time_handling::manifest_reading::{AdmittedLibrary, date_time_library_findings};
 
     #[test]
     fn chrono_with_the_serde_feature_is_a_finding() {
@@ -86,10 +95,22 @@ mod tests {
         pretty_assertions::assert_eq!(findings, vec!["[dependencies] depends on the date-time library `iso8601-duration`".to_owned()]);
     }
 
+    /// `jiff` admitted in `[dependencies]`.
+    const JIFF: AdmittedLibrary = AdmittedLibrary {
+        table: "dependencies",
+        library: "jiff",
+    };
+
     #[test]
     fn an_admitted_date_time_library_is_no_finding_and_the_others_still_are() {
-        let findings = date_time_library_findings("[dependencies]\njiff = \"1.0.2\"\ntime = { version = \"0.3.44\" }\n", &["jiff"]);
+        let findings = date_time_library_findings("[dependencies]\njiff = \"1.0.2\"\ntime = { version = \"0.3.44\" }\n", &[JIFF]);
         pretty_assertions::assert_eq!(findings, vec!["[dependencies] depends on the date-time library `time`".to_owned()]);
+    }
+
+    #[test]
+    fn a_library_admitted_in_one_table_is_a_finding_in_another() {
+        let findings = date_time_library_findings("[dev-dependencies]\njiff = \"1.0.2\"\n", &[JIFF]);
+        pretty_assertions::assert_eq!(findings, vec!["[dev-dependencies] depends on the date-time library `jiff`".to_owned()]);
     }
 
     #[test]

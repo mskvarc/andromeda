@@ -46,7 +46,7 @@ async fn n_tmp_ret_9013_lang_answers_every_instance_in_the_requested_language() 
     let retrieved = client
         .temporal()
         .retrieve(&vehicle_lang_retrieve_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(retrieved.body(), has_evolution("label", len(eq(3))));
@@ -68,7 +68,7 @@ async fn n_tmp_ret_9013_lang_answers_every_instance_in_the_requested_language() 
         let retrieved_2 = client
             .temporal()
             .retrieve(&vehicle_lang_retrieve_id)
-            .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+            .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
             .lang(language.parse::<LanguageFilter>()?)
             .send()
             .await?;

@@ -7,7 +7,7 @@ use googletest::{
     description::Description,
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
-use ngsi_ld::model::{Completeness, Entity, Output, Projected, Representation};
+use ngsi_ld::model::{Completeness, Entity, Lossless, Output, Projected};
 use sonic_rs::{JsonValueTrait, ValueRef};
 
 /// Matches an entity whose attribute `name` meets an attribute matcher.
@@ -179,7 +179,7 @@ pub fn projected_member_count(entity: &Entity<Output, Projected>) -> usize {
 /// instance, or the number of its instances when it has several, which the document writes as an array.
 #[must_use]
 pub fn attribute_members(entity: &Entity<Output>, name: &str) -> Option<usize> {
-    let rendered = sonic_rs::from_str::<sonic_rs::Value>(&entity.render(Representation::Normalized).to_string()).ok()?;
+    let rendered = sonic_rs::from_str::<sonic_rs::Value>(&entity.render(Lossless::Normalized).to_string()).ok()?;
     match rendered.get(name)?.as_ref() {
         ValueRef::Object(members) => Some(members.len()),
         ValueRef::Array(instances) => Some(instances.len()),

@@ -44,7 +44,9 @@ async fn e028_01_01_create_subscription() -> Result<()> {
         .with_context(vocabulary.context_list())?
         .with_context_delivery(ContextDelivery::LdJsonBody);
     let _subscription = Cleanup::of(&client).subscription_of(&subscription);
-    let created = client.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let created = client
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     client.send_unchecked(created).await.any_answer();
 
     let client = broker.with_context(vocabulary.context())?.with_accept(NgsiLdMediaType::JsonLd).with_responses();

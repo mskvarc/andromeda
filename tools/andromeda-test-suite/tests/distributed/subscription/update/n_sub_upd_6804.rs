@@ -66,7 +66,7 @@ async fn n_sub_upd_6804_an_update_no_longer_matching_the_registration_deletes_th
     ));
     let forwarded = source.wait_for_matching(&forwarded_request, 1).await?;
     expect_that!(forwarded, len(eq(1)));
-    let copy_s1 = forwarded_body::subscription(forwarded.first().or_fail()?)?.id().or_fail()?.clone();
+    let copy_s1 = forwarded_body::subscription(forwarded.first().or_fail()?)?.id().clone();
     let fragment = SubscriptionFragment::builder().entities([device_type.as_str()]).build()?;
     broker.subscriptions().update(&subscription_id, &fragment).send().await?;
     let forwarded_2 = source

@@ -53,12 +53,11 @@ async fn n_map_qen_7010_a_registration_supporting_map_creation_is_asked_and_its_
             .build()?,
     ];
     broker.entities().batch_create(&entities).send().await?.done()?;
-    let mut source_map = EntityMap::new(
-        format!("urn:ngsi-ld:EntityMap:{namespace}-remote").parse::<EntityMapId>()?,
-        "2099-01-01T00:00:00Z".parse()?,
-    );
-    source_map.entity_map.insert(vehicle_2_id.clone(), vec![EntitySource::Local]);
-    let source_map = source_map;
+    let source_map = EntityMap::builder()
+        .id(format!("urn:ngsi-ld:EntityMap:{namespace}-remote").parse::<EntityMapId>()?)
+        .expires_at("2099-01-01T00:00:00Z".parse()?)
+        .entity_map([(vehicle_2_id.clone(), vec![EntitySource::Local])])
+        .build();
     source
         .answer(
             Method::GET,

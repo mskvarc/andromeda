@@ -57,8 +57,8 @@ async fn o_tmp_agg_9003_stddev_and_sumsq_over_json_arrays_are_refused() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_array_na_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Stddev]))
-        .attrs(vec![format!("tags_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Stddev]))
+        .attrs(vec![format!("tags_{namespace}")])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -67,8 +67,8 @@ async fn o_tmp_agg_9003_stddev_and_sumsq_over_json_arrays_are_refused() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_array_na_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sumsq]))
-        .attrs(vec![format!("tags_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sumsq]))
+        .attrs(vec![format!("tags_{namespace}")])
         .send()
         .await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

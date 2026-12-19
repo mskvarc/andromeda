@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: min over the strings banana, apple and cherry answers apple
@@ -38,7 +39,7 @@ async fn n_tmp_agg_0021_min_of_strings_is_the_first_in_lexicographic_order() -> 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("min".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Min]))
         .send()
         .await?;
     let aggregated = retrieved.body();

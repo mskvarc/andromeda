@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: sum over the booleans true, false and true answers 2
@@ -38,7 +39,7 @@ async fn n_tmp_agg_0016_sum_of_booleans_counts_true_as_one() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("sum".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Sum]))
         .send()
         .await?;
     let aggregated = retrieved.body();

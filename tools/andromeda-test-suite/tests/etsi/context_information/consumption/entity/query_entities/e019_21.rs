@@ -13,7 +13,6 @@ use ngsi_ld::{
     query::{Join, Locality, projection},
 };
 use sonic_rs::json;
-use std::num::NonZeroU32;
 
 /// The pair suffix of the Buildings and Cities of the cases.
 const PAIR: &str = "019-21";
@@ -37,7 +36,7 @@ async fn e019_21_01_query_inline_with_omit_on_linking_entity() -> Result<()> {
         .entity_type("Building")
         .omit(projection::attributes(["name"]).build()?)
         .join(Join::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .locality(Locality::Local)
         .send()
         .await;
@@ -101,7 +100,7 @@ async fn e019_21_02_query_flat_with_omit_on_linking_entity() -> Result<()> {
         .entity_type("Building")
         .omit(projection::attributes(["name"]).build()?)
         .join(Join::Flat)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .locality(Locality::Local)
         .send()
         .await;
@@ -158,7 +157,7 @@ async fn e019_21_03_query_inline_with_omit_on_linked_entity() -> Result<()> {
         .entity_type("Building")
         .omit(projection::attributes(["name"]).linked("locatedAt", projection::attributes(["name"])).build()?)
         .join(Join::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .locality(Locality::Local)
         .send()
         .await;
@@ -221,7 +220,7 @@ async fn e019_21_04_query_flat_with_omit_on_linked_entity() -> Result<()> {
         .entity_type("Building")
         .omit(projection::attributes(["name"]).linked("locatedAt", projection::attributes(["name"])).build()?)
         .join(Join::Flat)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .locality(Locality::Local)
         .send()
         .await;

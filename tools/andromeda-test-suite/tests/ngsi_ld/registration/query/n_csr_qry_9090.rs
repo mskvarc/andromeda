@@ -31,9 +31,7 @@ async fn n_csr_qry_9090_a_near_geoquery_reaches_a_long_edge_of_a_registration_lo
     let location: RawJson = r#"{"type": "LineString", "coordinates": [[-30.0, 60.0], [30.0, 60.0]]}"#.parse()?;
     let document = UncheckedDocument::try_from(registration_route.render())?.set_member("location", &location);
     let request = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_route,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_route).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));

@@ -51,13 +51,13 @@ async fn o_fed_dsc_0006_attribute_information_unites_the_source_types_and_adds_i
             .build()?])
         .build()?;
     broker.registrations().register(&registration).send().await?;
-    let mut source_information = AttributeInfo::new(
-        format!("https://uri.etsi.org/ngsi-ld/default-context/brandName_{namespace}").parse::<Uri>()?,
-        brand_name.clone(),
-    );
-    source_information.attribute_types = Some(vec![AttributeKind::Relationship]);
-    source_information.type_names = Some(vec![drone_type.clone()]);
-    source_information.attribute_count = Some(4);
+    let source_information = AttributeInfo::builder()
+        .id(format!("https://uri.etsi.org/ngsi-ld/default-context/brandName_{namespace}").parse::<Uri>()?)
+        .attribute_name(brand_name.clone())
+        .attribute_types([AttributeKind::Relationship])
+        .type_names([drone_type.clone()])
+        .attribute_count(4)
+        .build();
     source
         .answer_when(
             SourceRequest::matching(Method::GET, &format!("/a/ngsi-ld/v1/attributes/.*brandName_{namespace}")),

@@ -39,7 +39,9 @@ async fn a_lim_pay_9009_a_registration_location_over_the_budget_is_413() -> Resu
     // The model has no place for a registration location, so `location` is written as text.
     let location: RawJson = polygon(budget + 1)?.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let refused = broker.send_unchecked(request).await;
     expect_that!(
         &refused,

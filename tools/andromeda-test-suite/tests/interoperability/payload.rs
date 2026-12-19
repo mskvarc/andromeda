@@ -109,9 +109,18 @@ impl Payload {
 
     /// The operations the file names: the redirection operations, none for an auxiliary registration.
     pub(crate) const fn operations(self) -> Option<OperationGroup> {
-        match self.mode() {
-            RegistrationMode::Auxiliary => None,
-            RegistrationMode::Inclusive | RegistrationMode::Exclusive | RegistrationMode::Redirect => Some(OperationGroup::RedirectionOps),
+        match self {
+            Payload::Auxiliary1 | Payload::Auxiliary2 | Payload::Auxiliary3 => None,
+            Payload::Exclusive1
+            | Payload::Exclusive2
+            | Payload::Exclusive3
+            | Payload::Inclusive1
+            | Payload::Inclusive2
+            | Payload::Inclusive3
+            | Payload::Redirect1
+            | Payload::Redirect2
+            | Payload::Redirect3
+            | Payload::Redirect4 => Some(OperationGroup::RedirectionOps),
         }
     }
 

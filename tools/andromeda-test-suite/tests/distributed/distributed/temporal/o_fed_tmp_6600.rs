@@ -74,7 +74,7 @@ async fn o_fed_tmp_6600_a_temporal_query_is_forwarded_with_the_aliased_type_and_
         .temporal()
         .query(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .entity_type(&veh_type)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     let forwarded_request = SourceRequest::new(Method::GET, "/ngsi-ld/v1/temporal/entities")

@@ -59,12 +59,12 @@ async fn n_tmp_agg_9002_min_max_and_sum_over_json_arrays_measure_array_size() ->
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_array_extrema_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([
             AggregationMethod::Min,
             AggregationMethod::Max,
             AggregationMethod::Sum,
         ]))
-        .attrs(vec![format!("tags_{namespace}").parse()?])
+        .attrs(vec![format!("tags_{namespace}")])
         .send()
         .await?;
     let aggregated = retrieved.body();

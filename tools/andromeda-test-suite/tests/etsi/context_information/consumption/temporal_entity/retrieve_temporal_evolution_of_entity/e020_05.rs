@@ -18,7 +18,7 @@ use andromeda_test_suite::{
 };
 use googletest::prelude::*;
 use http::StatusCode;
-use ngsi_ld::{http::headers::Accept, model::EntityId};
+use ngsi_ld::{http::headers::Accept, model::EntityId, query::temporal_query};
 use sonic_rs::{Value, json};
 
 /// Creates the test's Vehicle, and answers the vocabulary it is stored under.
@@ -35,7 +35,7 @@ async fn last_instances(broker: &BrokerClient, vocabulary: &Vocabulary, id: &Ent
         .with_responses()
         .temporal()
         .retrieve(id)
-        .last_n(count)
+        .selection(temporal_query::default_range().last_n(count))
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

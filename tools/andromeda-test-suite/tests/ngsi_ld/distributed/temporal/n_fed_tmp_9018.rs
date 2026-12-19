@@ -70,7 +70,7 @@ async fn n_fed_tmp_9018_an_aggregated_retrieve_keeps_only_the_source_periods_ins
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&vehicle_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T01:00:00Z".parse()?, "2024-01-01T03:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount])
                 .aggregation_period("PT1H".parse()?),

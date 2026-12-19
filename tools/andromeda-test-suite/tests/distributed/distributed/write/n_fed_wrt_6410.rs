@@ -44,7 +44,9 @@ async fn n_fed_wrt_6410_a_scope_is_removed_for_version_1_3_and_kept_for_version_
     // The model refuses it (a registration contextSourceInfo), so `contextSourceInfo` is written as text.
     let context_source_info: RawJson = r#"[{"key": "ngsildConformance", "value": "1.3"}]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
@@ -62,7 +64,7 @@ async fn n_fed_wrt_6410_a_scope_is_removed_for_version_1_3_and_kept_for_version_
     let context_source_info_2: RawJson = r#"[{"key": "ngsildConformance", "value": "1.4"}]"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("contextSourceInfo", &context_source_info_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

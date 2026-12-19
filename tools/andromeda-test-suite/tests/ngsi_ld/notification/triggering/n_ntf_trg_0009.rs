@@ -77,7 +77,9 @@ async fn n_ntf_trg_0009_a_geo_query_matching_only_an_expired_location_does_not_n
     let geo_q: RawJson =
         r#"{"georel": "within", "geometry": "Polygon", "coordinates": [[[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]]]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription_2.render())?.set_member("geoQ", &geo_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription_2 })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_2).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let fragment = EntityFragment::builder().property("name", "Renamed hall").build()?;

@@ -39,7 +39,7 @@ async fn c_5_13_0001_a_language_filtered_query_answers_the_german_marque() -> Re
             .entities()
             .query_simplified()
             .entity_type(namespace.suffixed("Vehicle").parse::<SelectorType>()?)
-            .attrs(vec!["marque".parse()?])
+            .attrs(vec!["marque"])
             .q(r#"marque[en]=="Vauxhall Viva""#.parse::<Query>()?)
             .lang(language_filter::language("de").build()?)
             .send()

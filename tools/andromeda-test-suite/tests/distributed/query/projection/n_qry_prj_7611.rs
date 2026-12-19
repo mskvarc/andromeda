@@ -104,7 +104,7 @@ async fn n_qry_prj_7611_a_posted_query_applies_pick_omit_and_attrs_to_the_entiti
         .method(QueryMethod::Post)
         .entity_type(&vehicle_type)
         .id_pattern(namespace.id_pattern("Vehicle")?)
-        .attrs(vec!["name".parse()?])
+        .attrs(vec!["name"])
         .send()
         .await?;
     expect_that!(attributes.items(), len(eq(2)));

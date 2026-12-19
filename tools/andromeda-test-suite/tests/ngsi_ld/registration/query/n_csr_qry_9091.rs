@@ -44,7 +44,7 @@ async fn n_csr_qry_9091_a_csf_existence_term_reads_a_sub_property_of_a_context_s
     let nested_a: RawJson = r#"{"type": "Property", "value": 1, "b": {"type": "Property", "value": 2}}"#.parse()?;
     let nested_document = UncheckedDocument::try_from(nested.render())?.set_member("a", &nested_a);
     let nested_request = core_context_list_body
-        .unchecked(&RegisterContextSource { registration: &nested })?
+        .unchecked(&RegisterContextSource::builder().registration(&nested).build())?
         .document(&nested_document);
     let nested_answer = core_context_list_body.send_unchecked(nested_request).await;
     expect_that!(&nested_answer, answered(StatusCode::CREATED));
@@ -62,7 +62,7 @@ async fn n_csr_qry_9091_a_csf_existence_term_reads_a_sub_property_of_a_context_s
     let flat_a: RawJson = r#"{"type": "Property", "value": 1}"#.parse()?;
     let flat_document = UncheckedDocument::try_from(flat.render())?.set_member("a", &flat_a);
     let flat_request = core_context_list_body
-        .unchecked(&RegisterContextSource { registration: &flat })?
+        .unchecked(&RegisterContextSource::builder().registration(&flat).build())?
         .document(&flat_document);
     let flat_answer = core_context_list_body.send_unchecked(flat_request).await;
     expect_that!(&flat_answer, answered(StatusCode::CREATED));

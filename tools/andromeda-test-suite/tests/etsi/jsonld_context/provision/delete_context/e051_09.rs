@@ -23,11 +23,15 @@ async fn e051_09_01_delete_the_core_context_with_reload_set_to_true_and_serve_it
     let namespace = Namespace::fresh();
     let tenant = broker::private_tenant(&broker::front()?, &namespace).await?;
     let core: ContextId = CORE_CONTEXT.as_str().parse()?;
-    let before = tenant.send_unchecked(tenant.unchecked(&ServeContextDetails { id: &core })?).await;
+    let before = tenant
+        .send_unchecked(tenant.unchecked(&ServeContextDetails::builder().id(&core).build())?)
+        .await;
     expect_that!(&before, answered(StatusCode::NOT_FOUND));
     let reloaded = tenant.with_responses().contexts().delete(&core).deletion(ContextDeletion::Reload).send().await;
     expect_that!(&reloaded, answered(StatusCode::NOT_FOUND));
-    let after = tenant.send_unchecked(tenant.unchecked(&ServeContextDetails { id: &core })?).await;
+    let after = tenant
+        .send_unchecked(tenant.unchecked(&ServeContextDetails::builder().id(&core).build())?)
+        .await;
     expect_that!(&after, answered(StatusCode::NOT_FOUND));
     Ok(())
 }

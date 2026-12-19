@@ -64,7 +64,7 @@ async fn n_lnk_prj_9005_attrs_reaches_the_flat_linked_entities() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve_flattened(&building_r14_id)
-        .attrs(vec!["name".parse()?, "owner".parse()?])
+        .attrs(vec!["name", "owner"])
         .send()
         .await?;
     let entities = retrieved.body();

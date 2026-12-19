@@ -67,7 +67,9 @@ async fn n_fed_qry_8008_a_within_query_reaches_the_source_registered_for_an_area
     // The model refuses it (a registration location), so `location` is written as text.
     let location: RawJson = r#"{"type": "Polygon", "coordinates": [[[-9.0, 36.0], [3.0, 36.0], [3.0, 44.0], [-9.0, 44.0], [-9.0, 36.0]]]}"#.parse()?;
     let document = UncheckedDocument::try_from(registration_b.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration_b })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration_b).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
@@ -85,7 +87,7 @@ async fn n_fed_qry_8008_a_within_query_reaches_the_source_registered_for_an_area
     let location_2: RawJson = r#"{"type": "Polygon", "coordinates": [[[12.0, 51.0], [15.0, 51.0], [15.0, 54.0], [12.0, 54.0], [12.0, 51.0]]]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_c.render())?.set_member("location", &location_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_c })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_c).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

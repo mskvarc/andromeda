@@ -41,14 +41,14 @@ async fn n_tmp_agg_9004_avg_over_a_time_property_is_the_average_time_of_day() ->
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&subject_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
-        .attrs(vec![entry_time.to_string().parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
+        .attrs(vec![entry_time.to_string()])
         .send()
         .await?;
     let time_of_day = |period: &AggregatedValue| match &period.value {
         Value::Text(text) => text.starts_with("09:00:00"),
         Value::Typed(typed) => typed.lexical().starts_with("09:00:00"),
-        Value::Boolean(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) | Value::JsonNull => false,
+        Value::Boolean(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) | Value::TaggedString(_) | Value::JsonLiteral(_) => false,
     };
     expect_that!(
         aggregated.body(),

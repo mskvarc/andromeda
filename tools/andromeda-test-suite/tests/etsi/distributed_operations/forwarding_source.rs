@@ -163,7 +163,9 @@ pub(crate) async fn register_in_mode(broker: &BrokerClient, vocabulary: &Vocabul
     let cleanup = Cleanup::of(broker).registration_of(registration);
     let client = ld_json_body_client(broker, vocabulary)?;
     let document = UncheckedDocument::try_from(registration.render())?.set_text("mode", mode);
-    let request = client.unchecked(&RegisterContextSource { registration })?.document(&document);
+    let request = client
+        .unchecked(&RegisterContextSource::builder().registration(registration).build())?
+        .document(&document);
     let answer = client.send_unchecked(request).await;
     verify_that!(&answer, answered(StatusCode::CREATED))?;
     Ok(cleanup)

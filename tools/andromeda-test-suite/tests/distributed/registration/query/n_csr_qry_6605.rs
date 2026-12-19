@@ -35,7 +35,9 @@ async fn n_csr_qry_6605_a_geoquery_matches_the_location_by_default_and_by_name()
     // The model refuses it (a registration location), so `location` is written as text.
     let location: RawJson = r#"{"type": "Point", "coordinates": [13.404, 52.52]}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
@@ -51,7 +53,7 @@ async fn n_csr_qry_6605_a_geoquery_matches_the_location_by_default_and_by_name()
     let location_2: RawJson = r#"{"type": "Point", "coordinates": [2.349, 48.853]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("location", &location_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

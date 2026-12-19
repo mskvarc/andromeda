@@ -66,7 +66,7 @@ async fn n_tmp_ret_9018_a_read_without_last_n_is_the_oldest_default_page() -> Re
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_default_page_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));

@@ -108,7 +108,7 @@ async fn n_tmp_agg_9036_eligibility_is_judged_over_the_selected_entities_and_dat
         .temporal()
         .query_aggregated(average_after_window()?)
         .entity_type(&truck_type)
-        .attrs(vec![load_name.parse()?])
+        .attrs(vec![load_name.as_str()])
         .send()
         .await?;
     expect_that!(selected.items(), len(eq(1)));
@@ -121,8 +121,8 @@ async fn n_tmp_agg_9036_eligibility_is_judged_over_the_selected_entities_and_dat
     let retrieved = json
         .temporal()
         .retrieve_aggregated(&truck_id)
-        .temporal_q(average_after_window()?)
-        .attrs(vec![load_name.parse()?])
+        .selection(average_after_window()?)
+        .attrs(vec![load_name.as_str()])
         .send()
         .await?;
     expect_that!(retrieved.body(), has_aggregate(&load_name, AggregationMethod::Avg, nth(0, period().value(3))));
@@ -130,7 +130,7 @@ async fn n_tmp_agg_9036_eligibility_is_judged_over_the_selected_entities_and_dat
         .temporal()
         .query_aggregated(average_after_window()?)
         .entity_type(&label_type)
-        .attrs(vec![load_name.parse()?])
+        .attrs(vec![load_name.as_str()])
         .send()
         .await;
     expect_that!(&strings, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -138,7 +138,7 @@ async fn n_tmp_agg_9036_eligibility_is_judged_over_the_selected_entities_and_dat
         .temporal()
         .query_aggregated(average_after_window()?)
         .entity_type(type_selection::entity_type(&truck_type).or(&label_type))
-        .attrs(vec![load_name.parse()?])
+        .attrs(vec![load_name.as_str()])
         .limit(1)
         .send()
         .await;
@@ -147,8 +147,8 @@ async fn n_tmp_agg_9036_eligibility_is_judged_over_the_selected_entities_and_dat
         let refused = refusing
             .temporal()
             .retrieve_aggregated(refused_id)
-            .temporal_q(average_after_window()?)
-            .attrs(vec![load_name.parse()?])
+            .selection(average_after_window()?)
+            .attrs(vec![load_name.as_str()])
             .send()
             .await;
         expect_that!(&refused, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -156,8 +156,8 @@ async fn n_tmp_agg_9036_eligibility_is_judged_over_the_selected_entities_and_dat
     let default_instance = json
         .temporal()
         .retrieve_aggregated(&crate_id)
-        .temporal_q(average_after_window()?)
-        .attrs(vec![load_name.parse()?])
+        .selection(average_after_window()?)
+        .attrs(vec![load_name.as_str()])
         .dataset_ids(vec![DatasetId::DefaultInstance])
         .send()
         .await?;

@@ -100,7 +100,7 @@ async fn c_5_16_0001_a_temporal_scope_query_answers_the_scope_and_speed_evolutio
             .temporal()
             .query_values(window()?)
             .entity_type(namespace.suffixed("Vehicle").as_str())
-            .attrs(vec!["speed".parse()?, "scope".parse()?])
+            .attrs(vec!["speed", "scope"])
             .scope_q(scope_query::scope("/Madrid/Centro"))
             .send()
             .await,

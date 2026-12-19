@@ -106,9 +106,7 @@ async fn n_ntf_pay_9036_a_periodic_notification_is_amended_too() -> Result<()> {
     let ngsild_conformance: RawJson = r#""1.0""#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_periodic_amended.render())?.set_member("ngsildConformance", &ngsild_conformance);
     let request_2 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_periodic_amended,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_periodic_amended).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

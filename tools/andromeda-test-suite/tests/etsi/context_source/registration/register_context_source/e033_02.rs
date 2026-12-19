@@ -38,6 +38,8 @@ async fn e033_02_01_create_a_context_source_registration_with_invalid_content() 
         .with_context(vocabulary.context_list())?
         .with_context_delivery(ContextDelivery::LdJsonBody);
     let _registration = Cleanup::of(&client).registration_of(&registration);
-    let request = client.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = client
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     refused(&tenant, request, ErrorType::BadRequestData).await
 }

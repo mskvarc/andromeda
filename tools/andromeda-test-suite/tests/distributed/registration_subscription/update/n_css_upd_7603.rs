@@ -31,10 +31,7 @@ async fn n_css_upd_7603_an_expiry_that_is_not_a_datetime_is_bad_request_data_and
     let expires_at: RawJson = r#""not-a-datetime""#.parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("expiresAt", &expires_at);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

@@ -40,7 +40,10 @@ async fn a_cmn_hdr_9003_location_and_pagination_links_stay_relative_to_the_api_r
                 .entities([EntityInfo::new(vehicle_type.clone()).with_id_pattern(format!("urn:ngsi-ld:.+:{namespace}-.*").parse::<IdPattern>()?)])
                 .build()?])
             .build()?;
-        let request = with_fields(broker.unchecked(&RegisterContextSource { registration: &registration })?, &forwarded)?;
+        let request = with_fields(
+            broker.unchecked(&RegisterContextSource::builder().registration(&registration).build())?,
+            &forwarded,
+        )?;
         let answer = broker.send_unchecked(request).await;
         expect_that!(&answer, answered(StatusCode::CREATED));
         let response = answer?;

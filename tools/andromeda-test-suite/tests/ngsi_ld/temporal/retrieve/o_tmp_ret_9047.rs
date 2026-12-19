@@ -66,7 +66,7 @@ async fn o_tmp_ret_9047_instances_one_write_records_are_one_createdat_group_a_pa
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_one_write_id)
-        .temporal_q(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::CreatedAt))
+        .selection(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::CreatedAt))
         .send()
         .await?;
     expect_that!(headed.head.typed::<ContentRange>(), absent());

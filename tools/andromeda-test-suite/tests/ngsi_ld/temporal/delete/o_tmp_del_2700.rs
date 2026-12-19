@@ -27,7 +27,7 @@ async fn o_tmp_del_2700_a_dataset_id_parameter_is_invalid_request() -> Result<()
         .build()?;
     broker.temporal().create_or_update(&vehicle_evolution).send().await?.created()?;
     // The operation defines no `datasetId` parameter; the request carries it as written.
-    let request = broker.unchecked(&DeleteTemporalEvolution { id: &vehicle_id })?.uri(api_uri(
+    let request = broker.unchecked(&DeleteTemporalEvolution::builder().id(&vehicle_id).build())?.uri(api_uri(
         &broker,
         &format!("temporal/entities/{vehicle_id}?datasetId={}", namespace.dataset_id("Dataset", "fuel")?),
     )?);

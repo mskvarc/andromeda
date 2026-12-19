@@ -29,7 +29,9 @@ async fn n_csr_cre_7607_an_observation_interval_with_nine_fraction_digits_is_bad
     // The model refuses it (invalid timestamp at observationInterval.startAt), so `observationInterval` is written as text.
     let observation_interval: RawJson = r#"{"startAt": "2026-03-04T05:06:07.123456789Z"}"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("observationInterval", &observation_interval);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let answer_2 = broker

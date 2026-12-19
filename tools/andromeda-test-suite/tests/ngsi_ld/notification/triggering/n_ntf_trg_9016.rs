@@ -73,9 +73,7 @@ async fn n_ntf_trg_9016_expand_values_decides_whether_a_subscription_is_notified
     let expand_values: RawJson = r#""status""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_coerced.render())?.set_member("expandValues", &expand_values);
     let request = body_context
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_coerced,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_coerced).build())?
         .document(&document);
     let answer = body_context.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));

@@ -44,7 +44,9 @@ async fn o_csr_cre_9004_a_top_level_jsonld_context_is_a_context_source_property(
             .build()?;
         // `jsonldContext` is no member of the registration, which the model keeps only as a property, so it is written as text.
         let document = UncheckedDocument::try_from(registration.render())?.set_member("jsonldContext", &jsonld_context);
-        let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+        let request = broker
+            .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+            .document(&document);
         let answer = broker.send_unchecked(request).await;
         expect_that!(&answer, answered(StatusCode::CREATED));
         // The additional member is read as received, as the model keeps it only as a property.

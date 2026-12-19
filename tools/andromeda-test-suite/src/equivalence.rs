@@ -113,7 +113,8 @@ impl Equivalent for Value {
             Value::Array(left) => matches!(other, Value::Array(right) if left.equivalent(right)),
             Value::Object(left) => matches!(other, Value::Object(right) if left.equivalent(right)),
             Value::Typed(left) => matches!(other, Value::Typed(right) if left.equivalent(right)),
-            Value::JsonNull => matches!(other, Value::JsonNull),
+            Value::TaggedString(left) => matches!(other, Value::TaggedString(right) if left == right),
+            Value::JsonLiteral(left) => matches!(other, Value::JsonLiteral(right) if left == right),
         }
     }
 }

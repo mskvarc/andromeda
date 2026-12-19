@@ -47,7 +47,7 @@ async fn n_tmp_agg_9044_format_wins_over_options_for_the_aggregation_parameters_
     let aggregated = json
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("sum".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Sum]))
         .spelling(RepresentationSpelling::default().format_over_options(RepresentationToken::TemporalValues))
         .send()
         .await?;
@@ -55,7 +55,7 @@ async fn n_tmp_agg_9044_format_wins_over_options_for_the_aggregation_parameters_
     let values = json
         .temporal()
         .retrieve_values(&agg_id)
-        .aggregation_methods("sum".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Sum]))
         .spelling(RepresentationSpelling::default().format_over_options(RepresentationToken::AggregatedValues))
         .send()
         .await?;
@@ -91,7 +91,7 @@ async fn n_tmp_agg_9044_format_wins_over_options_for_the_aggregation_parameters_
         .with_responses()
         .temporal()
         .retrieve_values(&agg_id)
-        .aggregation_methods("sum".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Sum]))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await;

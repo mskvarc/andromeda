@@ -45,7 +45,9 @@ async fn n_ntf_pay_4001_a_subscription_lang_with_no_matching_entry_notifies_the_
     // The model refuses it (a subscription lang), so `lang` is written as text.
     let lang: RawJson = r#""de""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("lang", &lang);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let building = Entity::builder()

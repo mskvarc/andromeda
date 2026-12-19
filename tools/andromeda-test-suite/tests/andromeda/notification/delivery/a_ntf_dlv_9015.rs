@@ -100,7 +100,7 @@ async fn a_ntf_dlv_9015_a_durable_notification_in_flight_when_the_broker_is_kill
         .temporal()
         .query_values(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
         .entity_type(&room_type)
-        .attrs(vec!["temperature".parse()?])
+        .attrs(vec!["temperature"])
         .limit(100)
         .send()
         .await?;

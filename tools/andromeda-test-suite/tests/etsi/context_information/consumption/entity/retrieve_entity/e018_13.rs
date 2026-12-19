@@ -23,7 +23,6 @@ use ngsi_ld::{
     model::{Entity, Input, NgsiLdMediaType, Relationship, VocabTerm},
 };
 use sonic_rs::{Value, json};
-use std::num::NonZeroU32;
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 4] = ["Building", "locatedAt", "City", "Country"];
@@ -147,7 +146,7 @@ async fn e018_13_01_inline_normalized() -> Result<()> {
         .entities()
         .retrieve(&building.id)
         .join(InlineJoin::Inline)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -174,13 +173,7 @@ async fn e018_13_02_flat_normalized() -> Result<()> {
     let vocabulary = Vocabulary::register(&broker, &namespace, &TERMS).await?;
     let building = create_linked(&broker, &vocabulary, &namespace).await?;
     let client = broker.with_context(vocabulary.context())?;
-    let received = client
-        .with_responses()
-        .entities()
-        .retrieve_flattened(&building.id)
-        .join_level(NonZeroU32::try_from(2)?)
-        .send()
-        .await;
+    let received = client.with_responses().entities().retrieve_flattened(&building.id).join_level(2).send().await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
     expect_that!(&body, matches_document(flat_normalized(&namespace)).hiding("instanceId"));
@@ -210,7 +203,7 @@ async fn e018_13_03_inline_simplified() -> Result<()> {
         .entities()
         .retrieve_simplified(&building.id)
         .join(InlineJoin::Inline)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .spelling(RepresentationSpelling::default().in_options().key_values())
         .send()
         .await;
@@ -242,7 +235,7 @@ async fn e018_13_04_flat_simplified() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve_flattened_simplified(&building.id)
-        .join_level(NonZeroU32::try_from(2)?)
+        .join_level(2)
         .spelling(RepresentationSpelling::default().in_options().key_values())
         .send()
         .await;

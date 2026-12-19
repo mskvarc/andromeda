@@ -40,7 +40,9 @@ async fn a_lim_pay_9022_a_registration_observation_or_operation_space_over_the_b
                 .build()?])
             .build()?;
         let document = UncheckedDocument::try_from(registration.render())?.set_member(member, &space);
-        let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+        let request = broker
+            .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+            .document(&document);
         let refused = broker.send_unchecked(request).await;
         expect_that!(
             &refused,

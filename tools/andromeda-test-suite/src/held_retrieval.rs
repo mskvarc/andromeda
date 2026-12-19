@@ -167,7 +167,7 @@ pub async fn expect_aggregate(broker: &BrokerClient, vehicle_id: &EntityId, coun
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(vehicle_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum]))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum]))
         .send()
         .await?;
     let aggregated = retrieved.body();

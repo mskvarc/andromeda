@@ -15,7 +15,11 @@ use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Attribute, Entity, EntityFragment, NgsiLdMediaType, Property, Value, ValuePatch},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Merge Entity with address {street: Pariser Platz, country: urn:ngsi-ld:null} over address {street, city
@@ -58,8 +62,8 @@ async fn o_tmp_cwh_9009_merge_entity_records_the_deep_merged_value() -> Result<(
     let retrieved_2 = json
         .temporal()
         .retrieve(&building_merge_address_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["address".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["address"])
         .send()
         .await?;
     expect_that!(

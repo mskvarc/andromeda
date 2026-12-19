@@ -100,7 +100,7 @@ async fn o_fed_tmp_9021_a_source_cut_before_the_local_one_leaves_the_later_local
         .with_accept(Accept::new(NgsiLdMediaType::JsonLd))
         .temporal()
         .retrieve(&partial_temporal_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(first.status, eq(StatusCode::PARTIAL_CONTENT));

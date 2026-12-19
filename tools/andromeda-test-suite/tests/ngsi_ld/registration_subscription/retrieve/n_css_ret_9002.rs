@@ -29,9 +29,7 @@ async fn n_css_ret_9002_ngsild_conformance_reads_back_on_a_context_source_regist
     let ngsild_conformance: RawJson = r#""1.4""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_csource.render())?.set_member("ngsildConformance", &ngsild_conformance);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_csource,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_csource).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
@@ -41,7 +39,7 @@ async fn n_css_ret_9002_ngsild_conformance_reads_back_on_a_context_source_regist
         .retrieve(&subscription_csource_id)
         .send()
         .await?;
-    expect_that!(subscription.conformance(), some(eq("1.4".parse::<ConformanceVersion>()?)));
+    expect_that!(subscription.ngsild_conformance(), some(eq("1.4".parse::<ConformanceVersion>()?)));
     broker.registration_subscriptions().delete(&subscription_csource_id).send().await?;
     Ok(())
 }

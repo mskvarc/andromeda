@@ -94,7 +94,7 @@ async fn n_fed_tmp_6601_a_temporal_answer_of_a_configured_context_is_read_in_the
         .temporal()
         .query(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .entity_type(&veh_type)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     let remote61 = with_id(page.items(), &vehicle_remote61_id).or_fail()?;

@@ -95,7 +95,7 @@ async fn o_tmp_ret_9049_a_backward_page_carries_the_write_it_reaches_into_whole(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_backward_id)
-        .temporal_q(
+        .selection(
             temporal_query::after("2026-01-01T00:00:00Z".parse()?)
                 .time_property(TemporalProperty::CreatedAt)
                 .last_n(21),
@@ -152,7 +152,7 @@ async fn o_tmp_ret_9049_a_backward_page_carries_the_write_it_reaches_into_whole(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_backward_id)
-        .temporal_q(
+        .selection(
             temporal_query::after("2026-01-01T00:00:00Z".parse()?)
                 .time_property(TemporalProperty::CreatedAt)
                 .last_n(21),
@@ -176,7 +176,7 @@ async fn o_tmp_ret_9049_a_backward_page_carries_the_write_it_reaches_into_whole(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_backward_id)
-        .temporal_q(temporal_query::before(second_write).time_property(TemporalProperty::CreatedAt).last_n(21))
+        .selection(temporal_query::before(second_write).time_property(TemporalProperty::CreatedAt).last_n(21))
         .send()
         .await?;
     expect_that!(headed_2.head.typed::<ContentRange>(), absent());

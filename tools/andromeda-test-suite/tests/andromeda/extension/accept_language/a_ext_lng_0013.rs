@@ -52,10 +52,7 @@ async fn a_ext_lng_0013_retrieve_context_source_registration_ignores_the_accepte
     let headed = answer?;
     expect_that!(vary(headed.head.headers()), not(contains(eq(&HeaderName::from_static("accept-language")))));
     expect_that!(headed.outcome.id(), eq(&registration_id));
-    expect_that!(
-        headed.outcome.properties().get(&"label".parse::<ContextSourcePropertyName>()?),
-        some(eq(&label))
-    );
+    expect_that!(headed.outcome.property(&"label".parse::<ContextSourcePropertyName>()?), some(eq(&label)));
     broker.registrations().delete(&registration_id).send().await?;
     Ok(())
 }

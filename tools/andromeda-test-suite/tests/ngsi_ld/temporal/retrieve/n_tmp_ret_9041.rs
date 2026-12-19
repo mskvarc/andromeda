@@ -31,7 +31,7 @@ async fn n_tmp_ret_9041_an_observed_at_of_six_fraction_digits_reads_back_exactly
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_six_digit_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

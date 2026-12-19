@@ -31,10 +31,7 @@ async fn o_cmn_err_2011_update_context_source_subscription_with_an_unknown_param
     let fragment = SubscriptionFragment::registration_builder().description("after").build()?;
     // The operation defines no `invalidParam` parameter; the request carries it as written.
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .uri(api_uri(&broker, &format!("csourceSubscriptions/{subscription_id}?invalidParam=invalidValue"))?);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

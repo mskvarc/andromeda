@@ -40,7 +40,9 @@ async fn n_csr_qry_9001_a_hop_through_one_tenant_does_not_exclude_another_tenant
     let alias: RawJson = format!(r#""{alpha_alias}""#).parse()?;
     // The model has no alias on a registration it writes, so `contextSourceAlias` is written as text.
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceAlias", &alias);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let selection = type_selection::entity_type(&vehicle_type).build()?;

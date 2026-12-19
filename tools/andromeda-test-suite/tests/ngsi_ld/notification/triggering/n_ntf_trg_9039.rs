@@ -4,6 +4,7 @@ use andromeda_test_suite::{broker, identity_matcher::has_id, namespace::Namespac
 use googletest::prelude::*;
 use ngsi_ld::{
     model::{AttributeName, Entity, EntityFragment, EntityId, Lossless, NgsiLdMediaType},
+    query::q,
     subscription::{Endpoint, NotificationParams, NotificationTrigger, Subscription},
 };
 
@@ -36,7 +37,7 @@ async fn expect_notified(trigger: NotificationTrigger, write: Write) -> Result<(
     let subscription = Subscription::builder()
         .id(namespace.subscription_id("state")?)
         .entities([meter_type.as_str()])
-        .q("n==10".parse()?)
+        .q(q::attr("n").eq(10))
         .notification_triggers([trigger])
         .notification(NotificationParams::builder(Endpoint::builder(sink.endpoint(0)?).accept(NgsiLdMediaType::Json).build()?).build()?)
         .build()?;

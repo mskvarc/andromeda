@@ -17,17 +17,6 @@ use ngsi_ld::{
 #[error("the request failed")]
 pub struct EvolutionAnswerError(#[source] Box<ClientError<ReqwestError>>);
 
-/// The selection of a retrieve with no time bound, no `lastN` and no aggregation: the broker's default range.
-#[must_use]
-pub const fn whole_history() -> TemporalSelection<'static> {
-    TemporalSelection::Unbounded {
-        time_property: None,
-        last_n: None,
-        aggregation_methods: None,
-        aggregation_period: None,
-    }
-}
-
 /// Retrieve Temporal Evolution of the entity `id` in normalized representation with `selection`, answered as received.
 ///
 /// # Errors
@@ -41,16 +30,4 @@ pub async fn retrieve_unread(client: &BrokerClient, id: &EntityId, selection: Te
         .build();
     let request = client.unchecked(&operation).map_err(|error| EvolutionAnswerError(Box::new(error)))?;
     client.send_unchecked(request).await.map_err(|error| EvolutionAnswerError(Box::new(error)))
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::evolution_answer::whole_history;
-    use googletest::prelude::*;
-
-    #[gtest]
-    fn the_whole_history_asks_for_no_bound() {
-        expect_that!(whole_history().last_n(), none());
-        expect_that!(whole_history().time_property(), none());
-    }
 }

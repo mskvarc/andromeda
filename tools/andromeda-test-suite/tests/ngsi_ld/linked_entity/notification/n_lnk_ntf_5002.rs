@@ -61,9 +61,7 @@ async fn n_lnk_ntf_5002_a_subscription_q_with_a_hop_in_the_grammar_form_notifies
     let q: RawJson = r#""isParkedIn{category==\"commercial\"}""#.parse()?;
     let document = UncheckedDocument::try_from(subscription_bad.render())?.set_member("q", &q);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_bad,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_bad).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

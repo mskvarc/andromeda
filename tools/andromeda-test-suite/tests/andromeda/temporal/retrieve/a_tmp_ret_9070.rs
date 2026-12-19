@@ -38,7 +38,7 @@ async fn a_tmp_ret_9070_a_respond_async_delete_after_the_evolution_was_deleted_r
     broker.temporal().create_or_update(&car).send().await?.created()?;
     broker.temporal().delete(&car_id).send().await?;
     let ids = [car_id.clone()];
-    let request = respond_async(broker.unchecked(&BatchDelete { ids: &ids })?);
+    let request = respond_async(broker.unchecked(&BatchDelete::builder().ids(&ids).build())?);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, async_applied(StatusCode::NO_CONTENT));
     // Asked at once, with no retry.

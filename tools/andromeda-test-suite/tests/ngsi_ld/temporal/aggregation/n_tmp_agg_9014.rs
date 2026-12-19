@@ -48,7 +48,7 @@ async fn n_tmp_agg_9014_a_period_mixing_months_and_days_is_answered() -> Result<
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2026-01-31T00:00:00Z".parse()?, "2026-04-30T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::Sum])
                 .aggregation_period("P1M1D".parse()?),

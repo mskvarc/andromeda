@@ -85,7 +85,7 @@ async fn o_tmp_ret_9048_a_page_ending_on_a_write_carries_the_write_whole_and_res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_two_writes_id)
-        .temporal_q(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::CreatedAt))
+        .selection(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::CreatedAt))
         .system_attributes(SystemAttributes::Include)
         .send()
         .await?;
@@ -134,7 +134,7 @@ async fn o_tmp_ret_9048_a_page_ending_on_a_write_carries_the_write_whole_and_res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_two_writes_id)
-        .temporal_q(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::CreatedAt))
+        .selection(temporal_query::after("2026-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::CreatedAt))
         .send()
         .await?;
     expect_that!(headed_2.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -158,7 +158,7 @@ async fn o_tmp_ret_9048_a_page_ending_on_a_write_carries_the_write_whole_and_res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_two_writes_id)
-        .temporal_q(temporal_query::after(end_0).time_property(TemporalProperty::CreatedAt))
+        .selection(temporal_query::after(end_0).time_property(TemporalProperty::CreatedAt))
         .send()
         .await?;
     expect_that!(headed_3.head.typed::<ContentRange>(), absent());

@@ -5,11 +5,7 @@ use chrono::{TimeDelta, Utc};
 use googletest::prelude::*;
 use http::{HeaderValue, Method, StatusCode, header::ACCEPT};
 use ngsi_ld::{
-    http::{
-        ResponseHead,
-        headers::{Accept, NgsiLdEntityMap},
-        operation::EntityMapRequest,
-    },
+    http::{headers::Accept, operation::EntityMapRequest},
     model::{Entity, NgsiLdMediaType},
 };
 
@@ -34,21 +30,16 @@ async fn n_map_qen_9023_an_entity_map_lifetime_ending_after_year_9999_ends_on_it
     broker.entities().create(&vehicle).send().await?.done()?;
     let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
     for lifetime in ["P10000Y", "P300000Y"] {
-        // The model holds no duration of 300000 years, so the query is sent as written.
-        let query = request_to(
-            &json,
-            Method::GET,
-            &format!("entities?type=Vehicle_{namespace}&entityMap=true&entityMapLifetime={lifetime}"),
-        )?
-        .append_header(ACCEPT, HeaderValue::from_static("application/json"));
-        let answer = json.send_unchecked(query).await?;
-        expect_that!(answer.status(), eq(StatusCode::CREATED), "{lifetime}");
-        let map_id = ResponseHead::new(answer.headers().clone())
-            .typed::<NgsiLdEntityMap>()
-            .into_valid()
-            .or_fail()?
-            .id()
-            .or_fail()?;
+        let page = json
+            .with_heads()
+            .entities()
+            .query()
+            .entity_type(&vehicle_type)
+            .entity_map(&EntityMapRequest::returned_for(lifetime.parse()?))
+            .send()
+            .await?
+            .expecting(StatusCode::CREATED)?;
+        let map_id = page.entity_map().valid().or_fail()?.id().or_fail()?;
         // The model holds no instant after 9999-12-30T22:00:00Z, so the map is read as received.
         let read = request_to(&json, Method::GET, &format!("entityMaps/{map_id}"))?.append_header(ACCEPT, HeaderValue::from_static("application/json"));
         let map = json.send_unchecked(read).await?;

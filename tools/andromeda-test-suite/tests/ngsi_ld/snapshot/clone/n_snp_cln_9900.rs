@@ -62,7 +62,9 @@ async fn n_snp_cln_9900_a_clone_under_the_terms_of_its_context_is_read_as_their_
     let document = UncheckedDocument::try_from(clone.render())?
         .rename_member("snapshotLifetime", "life")
         .set_member("receiverInfo", &pairs_with_values_under("v", &pairs)?);
-    let request = terms.unchecked(&CloneSnapshot { id: &source_id, clone: &clone })?.document(&document);
+    let request = terms
+        .unchecked(&CloneSnapshot::builder().id(&source_id).clone(&clone).build())?
+        .document(&document);
     expect_that!(&terms.send_unchecked(request).await, answered(StatusCode::CREATED));
     let cloned = reading.snapshots().retrieve(&clone_id).send().await?;
     expect_that!(cloned.lifetime(), some(eq(&"PT2H".parse::<Duration>()?)));
@@ -77,10 +79,7 @@ async fn n_snp_cln_9900_a_clone_under_the_terms_of_its_context_is_read_as_their_
     // The clone model writes `snapshotPriority` under its core term only, so the member is renamed to the term.
     let document = UncheckedDocument::try_from(prioritised.render())?.rename_member("snapshotPriority", "prio");
     let request = json_term
-        .unchecked(&CloneSnapshot {
-            id: &source_id,
-            clone: &prioritised,
-        })?
+        .unchecked(&CloneSnapshot::builder().id(&source_id).clone(&prioritised).build())?
         .document(&document);
     expect_that!(
         &json_term.send_unchecked(request).await,

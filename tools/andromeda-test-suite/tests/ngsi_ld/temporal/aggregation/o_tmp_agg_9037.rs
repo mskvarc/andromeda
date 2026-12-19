@@ -66,8 +66,8 @@ async fn o_tmp_agg_9037_a_string_held_only_outside_the_window_refuses_no_aggrega
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&sensor_relabelled_id)
-        .temporal_q(temporal_query::after("2024-01-15T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
-        .attrs(vec![format!("level_{namespace}").parse()?])
+        .selection(temporal_query::after("2024-01-15T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
+        .attrs(vec![format!("level_{namespace}")])
         .send()
         .await?;
     let aggregated = retrieved.body();
@@ -84,7 +84,7 @@ async fn o_tmp_agg_9037_a_string_held_only_outside_the_window_refuses_no_aggrega
         .temporal()
         .query_aggregated(temporal_query::after("2024-01-15T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
         .entity_type(&sensor_type)
-        .attrs(vec![format!("level_{namespace}").parse()?])
+        .attrs(vec![format!("level_{namespace}")])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));
@@ -98,8 +98,8 @@ async fn o_tmp_agg_9037_a_string_held_only_outside_the_window_refuses_no_aggrega
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&sensor_relabelled_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
-        .attrs(vec![format!("level_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
+        .attrs(vec![format!("level_{namespace}")])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -109,7 +109,7 @@ async fn o_tmp_agg_9037_a_string_held_only_outside_the_window_refuses_no_aggrega
         .temporal()
         .query_aggregated(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
         .entity_type(&sensor_type)
-        .attrs(vec![format!("level_{namespace}").parse()?])
+        .attrs(vec![format!("level_{namespace}")])
         .send()
         .await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

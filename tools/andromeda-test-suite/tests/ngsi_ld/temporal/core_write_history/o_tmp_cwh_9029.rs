@@ -13,7 +13,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
-    model::{Datatype, Entity, NgsiLdMediaType, Property, TypedValue, Value},
+    model::{Datatype, Entity, NgsiLdMediaType, Property, TaggedString, TypedValue, Value},
     query::temporal_query,
 };
 
@@ -63,7 +63,8 @@ async fn o_tmp_cwh_9029_a_literal_keeps_its_language_and_datatype_in_the_tempora
         .send()
         .await?;
     let entity = retrieved.body();
-    expect_that!(entity, has_attribute("greeting", any_attribute().value_member(["@language"], "es")));
+    let hola = Value::TaggedString(TaggedString::new("hola", "es".parse()?));
+    expect_that!(entity, has_attribute("greeting", any_attribute().value(hola.clone())));
     expect_that!(
         entity,
         has_attribute(
@@ -82,17 +83,11 @@ async fn o_tmp_cwh_9029_a_literal_keeps_its_language_and_datatype_in_the_tempora
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&label_literals_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved_2.body();
-    expect_that!(
-        evolution,
-        has_evolution(
-            "greeting",
-            nth(0, any_attribute().value_member(["@value"], "hola").value_member(["@language"], "es"))
-        )
-    );
+    expect_that!(evolution, has_evolution("greeting", nth(0, any_attribute().value(hola))));
     expect_that!(
         evolution,
         has_evolution(

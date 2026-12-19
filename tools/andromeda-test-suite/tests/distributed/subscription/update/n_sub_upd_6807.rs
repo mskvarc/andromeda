@@ -4,7 +4,7 @@ use andromeda_test_suite::{
     body_pattern::BodyPattern,
     broker,
     context_source::ContextSource,
-    forwarded_body,
+    forwarded_operation::expect_forwarded,
     namespace::Namespace,
     notification_sink::NotificationSink,
     relayed_copy::{copy_selector, placed_copy_id, register_copy_source_of},
@@ -13,9 +13,11 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::Method;
 use ngsi_ld::{
-    model::{MemberChange, NgsiLdMediaType},
+    http::operation::UpdateSubscription,
+    model::NgsiLdMediaType,
     query::{EntitySelector, builders::SelectorTypeBuilder, type_selection},
     registration::EntityInfo,
+    scripted::Strictness,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionFragment},
 };
 
@@ -52,8 +54,14 @@ async fn n_sub_upd_6807_an_update_reaches_the_copy_narrowed_to_the_registration(
         .body(BodyPattern::Selects("$[?(@.description == 'narrowed')]".parse()?));
     let forwarded = source.wait_for_matching(&patched, 1).await?;
     expect_that!(forwarded, len(eq(1)));
-    let sent = forwarded_body::subscription_fragment(forwarded.first().or_fail()?)?;
-    let expected = [copy_selector(&vehicle_type)?.with_ids(vehicle_id)];
-    expect_that!(sent.entities(), some(eq(MemberChange::Set(expected.as_slice()))));
+    let narrowed = SubscriptionFragment::builder()
+        .description("narrowed")
+        .entities([copy_selector(&vehicle_type)?.with_ids(vehicle_id)])
+        .build()?;
+    let update = UpdateSubscription::builder().id(&copy_id).fragment(&narrowed).build();
+    expect_that!(
+        expect_forwarded(source.api_root("s1")?, &update, Strictness::Partial, &forwarded),
+        ok(anything())
+    );
     Ok(())
 }

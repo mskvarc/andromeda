@@ -17,7 +17,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Entity, ErrorType, Input, NgsiLdMediaType, Property},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
     snapshot::{QueryDocument, SettledStatus, Snapshot, SnapshotClone, SnapshotId, SnapshotStatus},
 };
 
@@ -67,7 +67,7 @@ async fn a_snp_cln_8140_a_core_write_to_a_clone_is_recorded_in_the_clone_history
             .on_snapshot(&clone_id)
             .temporal()
             .retrieve(&written_id)
-            .time_property(TemporalProperty::ModifiedAt)
+            .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
             .send()
             .await?;
         verify_that!(retrieved.body(), has_id(&written_id))?;
@@ -80,7 +80,7 @@ async fn a_snp_cln_8140_a_core_write_to_a_clone_is_recorded_in_the_clone_history
         .on_snapshot(&snapshot_id)
         .temporal()
         .retrieve(&written_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await;
     expect_that!(&original, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));

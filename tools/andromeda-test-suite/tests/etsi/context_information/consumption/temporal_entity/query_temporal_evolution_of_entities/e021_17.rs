@@ -75,7 +75,7 @@ async fn e021_17_02_one_aggregate_method_aggregated_by_one_hour_duration_asking_
                 .aggregation_period("PT1H".parse()?),
         )
         .entity_type("Vehicle")
-        .attrs(vec!["fuelLevel".parse()?])
+        .attrs(vec!["fuelLevel"])
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

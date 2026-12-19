@@ -39,7 +39,9 @@ async fn n_qry_geo_9093_a_geometry_collection_reference_geometry_is_refused_in_a
     // The model refuses it (a GeometryCollection reference at geoQ), so `geoQ` is written as text.
     let geo_q: RawJson = r#"{"georel": "intersects", "geometry": "GeometryCollection", "coordinates": [13.4, 52.5]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("geoQ", &geo_q);
-    let subscription_request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let subscription_request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let subscription_answer = broker.send_unchecked(subscription_request).await;
     expect_that!(&subscription_answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     Ok(())

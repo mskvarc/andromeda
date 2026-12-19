@@ -17,7 +17,7 @@ use crate::{
 use http::{Method, Version};
 use ngsi_ld::{
     client::{Client, ReqwestTransport},
-    http::EndpointError,
+    http::ApiEndpointError,
 };
 use reqwest::{Certificate, Identity, RequestBuilder, redirect::Policy, tls};
 use std::{
@@ -89,7 +89,7 @@ pub enum TlsError {
     ApiPath(Url, #[source] url::ParseError),
     /// The broker URL is not an API root.
     #[error("{0} is not an API root")]
-    Endpoint(Url, #[source] Box<EndpointError>),
+    Endpoint(Url, #[source] Box<ApiEndpointError>),
 }
 
 /// How one client connects.

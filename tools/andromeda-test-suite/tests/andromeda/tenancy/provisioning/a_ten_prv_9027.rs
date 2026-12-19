@@ -31,7 +31,7 @@ async fn a_ten_prv_9027_a_registration_on_a_new_tenant_whose_id_is_no_uri_builds
     let document = UncheckedDocument::try_from(registration.render())?.set_member("id", &id);
     let request = new
         .client
-        .unchecked(&RegisterContextSource { registration: &registration })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
         .document(&document);
     let answer = new.client.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

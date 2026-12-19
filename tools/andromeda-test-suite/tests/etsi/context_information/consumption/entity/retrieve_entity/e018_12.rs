@@ -16,7 +16,6 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{http::operation::SystemAttributes, model::EntityId};
 use sonic_rs::{JsonValueTrait, Value};
-use std::num::NonZeroU32;
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 3] = ["Building", "locatedAt", "City"];
@@ -47,7 +46,7 @@ async fn e018_12_01_retrieve_entity_with_flat_linked_entity_and_sys_attrs() -> R
         .entities()
         .retrieve_flattened(&building)
         .system_attributes(SystemAttributes::Include)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

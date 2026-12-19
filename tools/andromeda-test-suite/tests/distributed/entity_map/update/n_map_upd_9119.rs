@@ -14,6 +14,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
     model::{DateTime, Entity, NgsiLdMediaType},
+    registration::EntityMapFragment,
 };
 
 /// Pins: Update `EntityMap` beside a registration advertising `federationOps`, which holds `updateEntityMap`, answers
@@ -44,7 +45,7 @@ async fn n_map_upd_9119_a_map_is_updated_on_the_broker_alone_beside_a_registrati
     let map_id = &created.body().id;
     let registration_id = register_federation_ops_source(&broker, &source, &namespace).await?;
     let expires_at: DateTime = "2999-01-01T00:00:00Z".parse()?;
-    broker.entity_maps().update(map_id, &expires_at).send().await?;
+    broker.entity_maps().update(map_id, &EntityMapFragment::new(expires_at)).send().await?;
     let map = broker.with_accept(Accept::any()).entity_maps().retrieve(map_id).send().await?;
     expect_that!(&map.expires_at, eq(&expires_at));
     expect_unreached(&source, &SourceRequest::any_matching("/a/.*")).await?;

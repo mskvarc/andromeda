@@ -59,7 +59,7 @@ async fn n_fed_ret_7408_a_projection_is_decided_after_the_merge() -> Result<()> 
         .with_accept(Accept::any())
         .entities()
         .retrieve(&vehicle_id)
-        .attrs(vec!["fuelLevel".parse()?])
+        .attrs(vec!["fuelLevel"])
         .send()
         .await?;
     let entity = retrieved.body();
@@ -70,7 +70,7 @@ async fn n_fed_ret_7408_a_projection_is_decided_after_the_merge() -> Result<()> 
         .with_accept(Accept::any())
         .entities()
         .retrieve(&vehicle_id)
-        .attrs(vec!["color".parse()?])
+        .attrs(vec!["color"])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::NOT_FOUND, ErrorType::ResourceNotFound));

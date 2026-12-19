@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: avg, min, max and sum over one instance of 42 answer 42, and `totalCount` and `distinctCount` answer 1
@@ -36,7 +37,14 @@ async fn n_tmp_agg_0042_a_single_instance_aggregates_to_itself() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("avg,min,max,sum,totalCount,distinctCount".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([
+            AggregationMethod::Avg,
+            AggregationMethod::Min,
+            AggregationMethod::Max,
+            AggregationMethod::Sum,
+            AggregationMethod::TotalCount,
+            AggregationMethod::DistinctCount,
+        ]))
         .send()
         .await?;
     let aggregated = retrieved.body();

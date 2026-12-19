@@ -13,7 +13,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{headers::Accept, operation::DeleteAttribute},
     model::{AttributeName, Entity, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Delete Attribute naming expiresAt removes the member, and the Temporal Evolution of the entity holds no
@@ -57,7 +57,7 @@ async fn n_att_del_4001_deleting_expires_at_records_no_attribute_history() -> Re
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&building_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved_2.body();

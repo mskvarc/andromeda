@@ -37,7 +37,7 @@ async fn n_tmp_qry_0002_q_reads_only_the_instances_inside_a_between_window() -> 
         .query(temporal_query::between(at.t60, at.t120).last_n(1))
         .entity_type(&meter_type)
         .q(q::attr("power").gt(8))
-        .attrs(vec!["status".parse()?])
+        .attrs(vec!["status"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));

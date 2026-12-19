@@ -5,6 +5,7 @@ use andromeda_test_suite::{
     broker,
     cleanup::Cleanup,
     context_source::ContextSource,
+    forwarded_operation::expect_forwarded,
     identity_matcher::has_id,
     namespace::Namespace,
     source_answer,
@@ -13,13 +14,16 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::{
-    http::{headers::Accept, operation::QueryEntitiesParameters},
-    model::{Entity, EntityId, EntityTypeName, ErrorType, OneOrMany, Output, Relationship},
+    http::{
+        headers::Accept,
+        operation::{QueryEntities, QueryMethod},
+    },
+    model::{Entity, EntityId, EntityTypeName, ErrorType, Lossless, OneOrMany, Output, Relationship},
     query::{EntitySplitting, Join, q, q::Query},
     registration::{CSourceRegistration, DistributedOperation, EntityInfo, RegistrationInfo, RegistrationMode},
-    snapshot::QueryDocument,
+    scripted::Strictness,
 };
-use std::{num::NonZeroU32, str};
+use std::num::NonZeroU32;
 
 /// The Vehicle `id` a source answers with, parked in the commercial Building `building`, which the source nests under
 /// the Relationship as `join=inline` asks (clause 4.5.23.2).
@@ -112,7 +116,6 @@ async fn n_fed_qry_9031_a_forwarded_query_over_linked_entity_attributes_is_not_r
         )
         .await?;
     let commercial: Query = q::attr("isParkedIn").linked("category").eq("commercial").build()?;
-    let level = NonZeroU32::MIN;
     let page = broker
         .with_accept(Accept::any())
         .entities()
@@ -120,7 +123,7 @@ async fn n_fed_qry_9031_a_forwarded_query_over_linked_entity_attributes_is_not_r
         .entity_type(&vehicle_type)
         .q(commercial.clone())
         .join(Join::Flat)
-        .join_level(level)
+        .join_level(1)
         .split_entities(EntitySplitting::Whole)
         .send()
         .await?;
@@ -130,18 +133,28 @@ async fn n_fed_qry_9031_a_forwarded_query_over_linked_entity_attributes_is_not_r
     expect_that!(page.items(), contains(has_id(&batch_vehicle_id)));
     expect_that!(page.items(), contains(has_id(&get_building_id)));
     expect_that!(page.items(), contains(has_id(&batch_building_id)));
-    let got = source.received_on(Method::GET, "/g/ngsi-ld/v1/entities").await?;
-    let got = got.first().or_fail()?;
-    let get_uri = QueryEntitiesParameters::parse(got.url.query().unwrap_or_default())?;
-    expect_that!(get_uri.selection.q.as_ref(), some(eq(&commercial)));
-    expect_that!(get_uri.join, some(eq(Join::Inline)));
-    expect_that!(get_uri.join_level, some(eq(level)));
-    expect_that!(get_uri.contained_by, is_empty());
+    // The broker narrows the entities to each registration's, so the expected query names the filters alone.
+    let forwarded = |method| {
+        QueryEntities::builder()
+            .q(&commercial)
+            .join(Join::Inline)
+            .join_level(NonZeroU32::MIN)
+            .method(method)
+            .format(Lossless::Normalized)
+            .build()
+    };
+    // The source is asked for its Linked Entities alone, never for a `containedBy` the client did not name.
+    let got = source
+        .received_matching(&SourceRequest::new(Method::GET, "/g/ngsi-ld/v1/entities").without_query("containedBy"))
+        .await?;
+    expect_that!(
+        expect_forwarded(source.api_root("g")?, &forwarded(QueryMethod::Get), Strictness::Partial, &got),
+        ok(anything())
+    );
     let posted = source.received_on(Method::POST, "/b/ngsi-ld/v1/entityOperations/query").await?;
-    let posted = posted.first().or_fail()?;
-    let batch_query: QueryDocument = QueryDocument::parse(str::from_utf8(&posted.body)?)?;
-    expect_that!(batch_query.q(), some(eq(&commercial)));
-    expect_that!(batch_query.join(), some(eq(Join::Inline)));
-    expect_that!(batch_query.join_level(), some(eq(level)));
+    expect_that!(
+        expect_forwarded(source.api_root("b")?, &forwarded(QueryMethod::Post), Strictness::Partial, &posted),
+        ok(anything())
+    );
     Ok(())
 }

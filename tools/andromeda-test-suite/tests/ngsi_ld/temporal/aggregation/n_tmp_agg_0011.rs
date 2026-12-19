@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: sumsq over the numbers 10 and 20 answers 500
@@ -37,7 +38,7 @@ async fn n_tmp_agg_0011_sumsq_of_numbers() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("sumsq".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Sumsq]))
         .send()
         .await?;
     let aggregated = retrieved.body();

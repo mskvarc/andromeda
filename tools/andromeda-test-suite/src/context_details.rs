@@ -39,7 +39,7 @@ pub enum ContextDetailsError {
 ///
 /// Returns [`ClientError`] when the request cannot be built, the transport fails or the broker answers with an error.
 pub async fn serve_details(client: &BrokerClient, id: &ContextId) -> Result<Response<Bytes>, ClientError<ReqwestError>> {
-    client.send_unchecked(client.unchecked(&ServeContextDetails { id })?).await
+    client.send_unchecked(client.unchecked(&ServeContextDetails::builder().id(id).build())?).await
 }
 
 /// List @contexts with `details=true`, of `kind` only when it is given, answered as received.

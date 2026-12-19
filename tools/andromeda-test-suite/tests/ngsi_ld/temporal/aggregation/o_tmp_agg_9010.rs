@@ -84,8 +84,8 @@ async fn o_tmp_agg_9010_a_list_relationship_and_a_vocab_property_admit_counting_
                 .with_responses()
                 .temporal()
                 .retrieve_aggregated(&subject_id)
-                .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([method]))
-                .attrs(vec![attribute.parse()?])
+                .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([method]))
+                .attrs(vec![attribute.as_str()])
                 .send()
                 .await;
             expect_that!(&refused, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

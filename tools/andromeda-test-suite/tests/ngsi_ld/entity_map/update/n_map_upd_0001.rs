@@ -7,6 +7,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
     model::{DateTime, Entity, NgsiLdMediaType, Property},
+    registration::EntityMapFragment,
 };
 
 /// Pins: Update `EntityMap` with an `expiresAt` two hours ahead answers 204, and the `EntityMap` is then
@@ -36,7 +37,7 @@ async fn n_map_upd_0001_a_future_expires_at_answers_204_and_the_map_stands() -> 
         .await?
         .expecting(StatusCode::CREATED)?;
     let map_id = &created.body().id;
-    broker.entity_maps().update(map_id, &plus_2h).send().await?;
+    broker.entity_maps().update(map_id, &EntityMapFragment::new(plus_2h)).send().await?;
     let map = broker
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entity_maps()

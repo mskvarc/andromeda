@@ -14,7 +14,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::{headers::Accept, operation::BatchCreate},
     model::{AttributeName, Entity, NgsiLdMediaType, Property},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: on the broker defaults, Delete Attribute sent straight after a Batch Entity Create answered 201 with
@@ -49,7 +49,7 @@ async fn a_tmp_cwh_0035_a_deletion_straight_after_a_respond_async_create_is_reco
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     expect_that!(

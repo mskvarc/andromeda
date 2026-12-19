@@ -55,7 +55,7 @@ async fn o_tmp_ups_9028_older_instances_added_to_a_core_written_attribute_leave_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_backfilled_id)
-        .temporal_q(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2023-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved_2.body();

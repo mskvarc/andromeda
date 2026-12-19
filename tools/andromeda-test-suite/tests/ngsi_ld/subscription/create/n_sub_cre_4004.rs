@@ -14,7 +14,14 @@ use ngsi_ld::{
         headers::Accept,
         operation::{CreateSubscription, UpdateSubscription},
     },
-    model::{ErrorType, NgsiLdMediaType, RawJson, Representation},
+    model::{
+        ErrorType,
+        NgsiLdMediaType,
+        RawJson,
+        Representation,
+        geometry::{Position, Shape},
+    },
+    query::geoquery,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionFragment},
 };
 
@@ -43,7 +50,9 @@ async fn n_sub_cre_4004_a_geo_query_near_with_both_min_and_max_distance_is_bad_r
     // The model refuses it (invalid geoquery at geoQ.georel), so `geoQ` is written as text.
     let geo_q: RawJson = r#"{"georel": "near;minDistance==500;maxDistance==10000", "geometry": "Point", "coordinates": [13.38893, 52.534473]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("geoQ", &geo_q);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let answer_2 = broker
@@ -66,7 +75,9 @@ async fn n_sub_cre_4004_a_geo_query_near_with_both_min_and_max_distance_is_bad_r
     // The model refuses it (a subscription geoQ), so `geoQ` is written as text.
     let geo_q_2: RawJson = r#"{"georel": "near;maxDistance==10000", "geometry": "Point", "coordinates": [13.38893, 52.534473]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_2.render())?.set_member("geoQ", &geo_q_2);
-    let request_2 = broker.unchecked(&CreateSubscription { subscription: &subscription_2 })?.document(&document_2);
+    let request_2 = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_2).build())?
+        .document(&document_2);
     let answer_3 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_3, answered(StatusCode::CREATED));
     let fragment = SubscriptionFragment::builder().build()?;
@@ -74,10 +85,7 @@ async fn n_sub_cre_4004_a_geo_query_near_with_both_min_and_max_distance_is_bad_r
     let geo_q_3: RawJson = r#"{"georel": "near;minDistance==500;maxDistance==10000", "geometry": "Point", "coordinates": [13.38893, 52.534473]}"#.parse()?;
     let document_3 = UncheckedDocument::try_from(fragment.render())?.set_member("geoQ", &geo_q_3);
     let request_3 = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_2_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_2_id).fragment(&fragment).build())?
         .document(&document_3);
     let answer_4 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_4, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -87,9 +95,7 @@ async fn n_sub_cre_4004_a_geo_query_near_with_both_min_and_max_distance_is_bad_r
         .retrieve(&subscription_2_id)
         .send()
         .await?;
-    expect_that!(
-        subscription_3.geo_q().map(|query| query.relation().to_string()),
-        some(eq("near;maxDistance==10000"))
-    );
+    let kept = geoquery::near_max(10000, Shape::Point(Position::try_new(13.388_93, 52.534_473)?)).build()?;
+    expect_that!(subscription_3.geo_q(), some(eq(&kept)));
     Ok(())
 }

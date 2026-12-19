@@ -63,7 +63,7 @@ async fn o_tmp_qry_9376_system_time_reads_order_a_modified_instance_and_a_deleti
     let by_modified = json
         .temporal()
         .retrieve(&gauge_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
         .system_attributes(SystemAttributes::Include)
         .send()
         .await?;
@@ -83,7 +83,7 @@ async fn o_tmp_qry_9376_system_time_reads_order_a_modified_instance_and_a_deleti
     let by_created = json
         .temporal()
         .retrieve(&gauge_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::CreatedAt))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::CreatedAt))
         .system_attributes(SystemAttributes::Include)
         .send()
         .await?;
@@ -104,7 +104,7 @@ async fn o_tmp_qry_9376_system_time_reads_order_a_modified_instance_and_a_deleti
         let last = json
             .temporal()
             .retrieve(&gauge_id)
-            .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(time_property).last_n(1))
+            .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(time_property).last_n(1))
             .send()
             .await?;
         expect_that!(last.body(), has_evolution("level", len(eq(1))));

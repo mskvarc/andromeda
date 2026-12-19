@@ -59,7 +59,7 @@ async fn n_fed_qry_6602_an_attribute_expanding_to_an_unregistered_iri_is_not_for
         .entities()
         .query()
         .entity_type(&veh_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     let forwarded = source.received_on(Method::GET, "/ngsi-ld/v1/entities").await?;
@@ -69,7 +69,7 @@ async fn n_fed_qry_6602_an_attribute_expanding_to_an_unregistered_iri_is_not_for
         .entities()
         .query()
         .entity_type(&veh_type)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .send()
         .await?;
     let forwarded_2 = source.received_on(Method::GET, "/ngsi-ld/v1/entities").await?;

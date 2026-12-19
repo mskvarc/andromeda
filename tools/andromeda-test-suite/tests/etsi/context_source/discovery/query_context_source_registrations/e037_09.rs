@@ -6,7 +6,7 @@ use andromeda_test_suite::{broker, comparison::matches_document, namespace::Name
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    query::{temporal_query, temporal_query::TemporalProperty},
+    query::temporal_query::{self, TemporalProperty},
     registration::{CSourceRegistration, RegistrationId, RegistrationInfo, TimeInterval},
 };
 use sonic_rs::json;

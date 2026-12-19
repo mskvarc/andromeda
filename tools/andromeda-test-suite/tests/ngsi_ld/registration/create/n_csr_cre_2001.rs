@@ -45,7 +45,7 @@ async fn n_csr_cre_2001_a_context_nested_in_location_or_context_source_info_is_b
     let location: RawJson = r#"{"type": "Point", "coordinates": [13.4, 52.5], "@context": {}}"#.parse()?;
     let document_1 = UncheckedDocument::try_from(registration_1.render())?.set_member("location", &location);
     let request_1 = core_in_body
-        .unchecked(&RegisterContextSource { registration: &registration_1 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_1).build())?
         .document(&document_1);
     let answer_1 = core_in_body.send_unchecked(request_1).await;
     expect_that!(&answer_1, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -56,7 +56,7 @@ async fn n_csr_cre_2001_a_context_nested_in_location_or_context_source_info_is_b
     let source_info: RawJson = r#"[{"key": "X-Token", "value": "abc", "@context": {}}]"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("contextSourceInfo", &source_info);
     let request_2 = core_in_body
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = core_in_body.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -68,7 +68,7 @@ async fn n_csr_cre_2001_a_context_nested_in_location_or_context_source_info_is_b
     let information: RawJson = format!(r#"[{{"entities": [{{"type": "{device_type}", "id": "{device_id}", "@context": "{core}"}}]}}]"#).parse()?;
     let document_3 = UncheckedDocument::try_from(registration_3.render())?.set_member("information", &information);
     let request_3 = core_in_body
-        .unchecked(&RegisterContextSource { registration: &registration_3 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_3).build())?
         .document(&document_3);
     let answer_3 = core_in_body.send_unchecked(request_3).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

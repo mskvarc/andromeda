@@ -63,16 +63,16 @@ async fn o_fed_dsc_0004_the_attribute_listing_merges_the_source_attributes_once_
     let speed: AttributeName = "speed".parse()?;
     let brand_name: AttributeName = "brandName".parse()?;
     let is_parked: AttributeName = "isParked".parse()?;
-    let source_list = AttributeList::new(
-        format!("urn:ngsi-ld:AttributeList:{namespace}").parse::<Uri>()?,
-        vec![speed.clone(), brand_name.clone()],
-    );
+    let source_list = AttributeList::builder()
+        .id(format!("urn:ngsi-ld:AttributeList:{namespace}").parse::<Uri>()?)
+        .attribute_list([speed.clone(), brand_name.clone()])
+        .build();
     source.answer(Method::GET, "/a/ngsi-ld/v1/attributes", attribute_list(&source_list)).await?;
-    let mut altitude_details = AttributeDetails::new(
-        format!("https://uri.etsi.org/ngsi-ld/default-context/altitude_{namespace}").parse::<Uri>()?,
-        namespace.attribute("altitude")?,
-    );
-    altitude_details.type_names = Some(vec![namespace.entity_type("Drone")?]);
+    let altitude_details = AttributeDetails::builder()
+        .id(format!("https://uri.etsi.org/ngsi-ld/default-context/altitude_{namespace}").parse::<Uri>()?)
+        .attribute_name(namespace.attribute("altitude")?)
+        .type_names([namespace.entity_type("Drone")?])
+        .build();
     source
         .answer_when(
             SourceRequest::new(Method::GET, "/a/ngsi-ld/v1/attributes").query("details", "true").priority(1),

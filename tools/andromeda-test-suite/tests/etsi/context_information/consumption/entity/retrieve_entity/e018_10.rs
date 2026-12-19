@@ -17,7 +17,6 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::http::operation::InlineJoin;
 use sonic_rs::{JsonContainerTrait, Object, json};
-use std::num::NonZeroU32;
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 3] = ["Building", "locatedAt", "City"];
@@ -46,7 +45,7 @@ async fn e018_10_01_inline_normalized() -> Result<()> {
         .entities()
         .retrieve(&building)
         .join(InlineJoin::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -84,7 +83,7 @@ async fn e018_10_02_flat_normalized() -> Result<()> {
         .with_responses()
         .entities()
         .retrieve_flattened(&building)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -119,7 +118,7 @@ async fn e018_10_03_inline_simplified() -> Result<()> {
         .entities()
         .retrieve_simplified(&building)
         .join(InlineJoin::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -151,7 +150,7 @@ async fn e018_10_04_flat_simplified() -> Result<()> {
         .with_responses()
         .entities()
         .retrieve_flattened_simplified(&building)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

@@ -30,7 +30,9 @@ async fn e028_05_01_throttling_and_time_interval_conjunction() -> Result<()> {
     let throttling: RawJson = "30".parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("throttling", &throttling);
     let _subscription = Cleanup::of(&broker).subscription_of(&subscription);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document_as_is(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document_as_is(&document);
     refused(&broker, request, ErrorType::BadRequestData).await
 }
 
@@ -52,6 +54,8 @@ async fn e028_05_02_negative_throttling() -> Result<()> {
     let throttling: RawJson = "-30".parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("throttling", &throttling);
     let _subscription = Cleanup::of(&broker).subscription_of(&subscription);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document_as_is(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document_as_is(&document);
     refused(&broker, request, ErrorType::BadRequestData).await
 }

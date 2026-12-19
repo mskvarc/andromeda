@@ -57,7 +57,7 @@ async fn n_snp_cre_8182_a_temporal_capture_of_a_last_n_above_the_instance_maximu
         .on_snapshot(&snapshot_id)
         .temporal()
         .retrieve_aggregated(&series_id)
-        .temporal_q(temporal_query::after(stamp(0)?).aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Min, AggregationMethod::Max]))
+        .selection(temporal_query::after(stamp(0)?).aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Min, AggregationMethod::Max]))
         .send()
         .await?;
     let evolution = aggregated.body();

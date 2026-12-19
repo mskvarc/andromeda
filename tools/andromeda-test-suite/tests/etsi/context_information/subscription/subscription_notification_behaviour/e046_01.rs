@@ -55,7 +55,7 @@ async fn e046_01_01_check_that_a_notification_is_only_sent_if_status_is_active()
         .notification(NotificationParams::builder(endpoint).format(Representation::Normalized).build()?)
         .build()?;
     let _subscription = Cleanup::of(&as_list).subscription_of(&subscription);
-    let subscribed = send_to(&as_list, &CreateSubscription { subscription: &subscription }, "subscriptions/").await;
+    let subscribed = send_to(&as_list, &CreateSubscription::builder().subscription(&subscription).build(), "subscriptions/").await;
     verify_that!(&subscribed, answered(StatusCode::CREATED))?;
 
     let fragment = EntityFragment::builder()

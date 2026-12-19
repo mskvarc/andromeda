@@ -62,8 +62,8 @@ async fn n_ent_cre_9024_a_property_value_may_be_an_array_of_several_objects() ->
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&array_of_objects_create_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
-        .attrs(vec!["timezones".parse()?])
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?).time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["timezones"])
         .send()
         .await?;
     let evolution = retrieved_2.body();

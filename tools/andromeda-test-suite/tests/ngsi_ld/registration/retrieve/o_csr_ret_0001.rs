@@ -34,7 +34,9 @@ async fn o_csr_ret_0001_a_three_dimensional_registration_location_reads_back_wit
         r#"{"type": "Polygon", "coordinates": [[[13.0, 52.0, 120.0], [14.0, 52.0, 120.0], [14.0, 53.0, 120.0], [13.0, 53.0, 120.0], [13.0, 52.0, 120.0]]]}"#
             .parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("location", &location);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the

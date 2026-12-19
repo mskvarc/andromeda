@@ -29,9 +29,7 @@ async fn n_csr_cre_0017_a_zero_refresh_rate_and_cache_duration_read_back_as_writ
     let refresh_rate: RawJson = r#""PT0S""#.parse()?;
     let document = UncheckedDocument::try_from(registration_zero_refresh_rate.render())?.set_member("refreshRate", &refresh_rate);
     let request = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_zero_refresh_rate,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_zero_refresh_rate).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
@@ -54,9 +52,7 @@ async fn n_csr_cre_0017_a_zero_refresh_rate_and_cache_duration_read_back_as_writ
     let management: RawJson = r#"{"cacheDuration": "PT0S"}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_zero_cache_duration.render())?.set_member("management", &management);
     let request_2 = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_zero_cache_duration,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_zero_cache_duration).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, answered(StatusCode::CREATED));

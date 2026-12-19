@@ -55,6 +55,6 @@ async fn a_csr_upd_9004_of_two_updates_of_one_registration_at_once_naming_and_de
         .retrieve(&registration_id)
         .send()
         .await?;
-    expect_that!(updated.name(), some(eq("first")));
+    expect_that!(updated.registration_name(), some(eq("first")));
     verify_that!(updated.description(), some(eq("second")))
 }

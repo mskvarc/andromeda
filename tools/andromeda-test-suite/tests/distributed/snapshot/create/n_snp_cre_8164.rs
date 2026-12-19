@@ -101,7 +101,7 @@ async fn n_snp_cre_8164_a_temporal_capture_of_thousands_of_local_and_peer_instan
             .on_snapshot(&snapshot_id)
             .temporal()
             .retrieve(id)
-            .temporal_q(temporal_query::after(since).last_n(u64::from(OBSERVATIONS_PER_VEHICLE)))
+            .selection(temporal_query::after(since).last_n(u64::from(OBSERVATIONS_PER_VEHICLE)))
             // Clone: each request owns its attribute list.
             .attrs(vec![speed.clone()])
             .send()

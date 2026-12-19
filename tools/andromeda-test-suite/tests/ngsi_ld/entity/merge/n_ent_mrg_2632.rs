@@ -14,7 +14,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::{ContextDelivery, headers::Accept, operation::SystemAttributes},
     model::{Entity, EntityFragment, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Merge Entity with an application/ld+json Fragment holding only the @context answers 204 and changes
@@ -62,7 +62,7 @@ async fn n_ent_mrg_2632_a_ld_json_fragment_holding_only_the_context_changes_noth
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::ModifiedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
         .send()
         .await?;
     let evolution = retrieved_3.body();

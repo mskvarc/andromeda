@@ -42,7 +42,7 @@ async fn n_tmp_ret_9012_a_dataset_no_instance_carries_keeps_the_entity() -> Resu
     let retrieved = client
         .temporal()
         .retrieve(&tds_filter_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .dataset_ids(vec![absent])
         .send()
         .await?;
@@ -53,7 +53,7 @@ async fn n_tmp_ret_9012_a_dataset_no_instance_carries_keeps_the_entity() -> Resu
     let retrieved_2 = client
         .temporal()
         .retrieve(&tds_filter_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .dataset_ids(vec![named.clone()])
         .send()
         .await?;
@@ -65,7 +65,7 @@ async fn n_tmp_ret_9012_a_dataset_no_instance_carries_keeps_the_entity() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&tds_filter_id)
-        .temporal_q(temporal_query::before("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2000-01-01T00:00:00Z".parse()?))
         .dataset_ids(vec![DatasetId::DefaultInstance])
         .send()
         .await;

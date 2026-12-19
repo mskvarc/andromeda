@@ -15,7 +15,7 @@ use http::{Method, StatusCode};
 use ngsi_ld::{
     http::headers::Accept,
     model::{AttributeName, Entity, ErrorType, InstanceId, NgsiLdMediaType},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Partial Attribute update of speed with an instanceId answers 204; the Temporal Evolution holds two
@@ -49,8 +49,8 @@ async fn n_att_pat_9025_a_client_instance_id_on_a_partial_update_is_not_the_hist
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_patched_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["speed".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["speed"])
         .send()
         .await?;
     let evolution = retrieved.body();

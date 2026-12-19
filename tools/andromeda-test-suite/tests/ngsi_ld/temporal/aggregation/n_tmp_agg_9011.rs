@@ -80,8 +80,8 @@ async fn n_tmp_agg_9011_the_methods_an_attribute_admits_follow_its_own_values_no
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_own_values_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
-        .attrs(vec![format!("share_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Avg]))
+        .attrs(vec![format!("share_{namespace}")])
         .send()
         .await?;
     let aggregated = retrieved.body();
@@ -97,12 +97,12 @@ async fn n_tmp_agg_9011_the_methods_an_attribute_admits_follow_its_own_values_no
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_own_values_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([
             AggregationMethod::Min,
             AggregationMethod::Max,
             AggregationMethod::Sum,
         ]))
-        .attrs(vec![format!("share_{namespace}").parse()?])
+        .attrs(vec![format!("share_{namespace}")])
         .send()
         .await?;
     let aggregated_2 = retrieved_2.body();

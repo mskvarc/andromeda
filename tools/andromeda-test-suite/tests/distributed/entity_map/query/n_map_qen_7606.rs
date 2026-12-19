@@ -77,7 +77,7 @@ async fn n_map_qen_7606_attrs_keeps_the_local_and_peer_holders_of_the_attribute(
         .entity_maps()
         .create()
         .entity_type(&vehicle_type)
-        .attrs(vec!["colour".parse()?])
+        .attrs(vec!["colour"])
         .split_entities(EntitySplitting::Whole)
         .send()
         .await?

@@ -39,7 +39,7 @@ async fn c_5_14_0001_the_aggregated_speed_evolution() -> Result<()> {
             )
             .entity_type(namespace.suffixed("Vehicle").as_str())
             .q(r#"brandName!="Mercedes""#.parse::<Query>()?)
-            .attrs(vec!["speed".parse()?])
+            .attrs(vec!["speed"])
             .send()
             .await,
     )?;

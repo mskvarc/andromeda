@@ -41,7 +41,9 @@ async fn o_cmn_val_9041_a_registration_endpoint_that_is_no_absolute_uri_says_an_
         .build()?;
     // The model refuses it (no URI), so `endpoint` is written as text.
     let document = UncheckedDocument::try_from(refused.render())?.set_text("endpoint", "nope");
-    let request = broker.unchecked(&RegisterContextSource { registration: &refused })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&refused).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_detail(detail));
     let missing = broker
@@ -65,10 +67,7 @@ async fn o_cmn_val_9041_a_registration_endpoint_that_is_no_absolute_uri_says_an_
     // The model refuses it (no URI), so `endpoint` is written as text.
     let document = UncheckedDocument::try_from(fragment.render())?.set_text("endpoint", "nope");
     let request = broker
-        .unchecked(&UpdateRegistration {
-            id: &stored_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateRegistration::builder().id(&stored_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_detail(detail));

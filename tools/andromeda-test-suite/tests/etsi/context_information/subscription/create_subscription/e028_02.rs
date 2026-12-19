@@ -27,7 +27,7 @@ async fn e028_02_01_invalid_json() -> Result<()> {
     let subscription = building_subscription(id, endpoint, Representation::Simplified)?;
     let client = ld_json_body_client(&broker, &vocabulary)?;
     let _subscription = Cleanup::of(&client).subscription_of(&subscription);
-    let request = client.unchecked(&CreateSubscription { subscription: &subscription })?;
+    let request = client.unchecked(&CreateSubscription::builder().subscription(&subscription).build())?;
     refused(&client, with_doubled_separator(request), ErrorType::InvalidRequest).await
 }
 
@@ -44,7 +44,7 @@ async fn e028_02_02_empty_json() -> Result<()> {
     let subscription = building_subscription(id, endpoint, Representation::Simplified)?;
     let _subscription = Cleanup::of(&broker).subscription_of(&subscription);
     let request = broker
-        .unchecked(&CreateSubscription { subscription: &subscription })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
         .document_as_is(&UncheckedDocument::empty());
     refused(&broker, request, ErrorType::BadRequestData).await
 }

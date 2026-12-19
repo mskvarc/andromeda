@@ -15,7 +15,11 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{Attribute, AttributeName, Entity, NgsiLdMediaType, Property},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Replace Attribute of temperature 25 CEL with value 30 answers 204; the Entity holds temperature without
@@ -56,8 +60,8 @@ async fn o_tmp_cwh_9006_replace_attribute_records_the_replacement_without_the_ol
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_replace_attribute_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["temperature".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let evolution = retrieved_2.body();

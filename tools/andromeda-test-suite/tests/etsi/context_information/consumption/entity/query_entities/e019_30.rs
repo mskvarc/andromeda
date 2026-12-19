@@ -21,7 +21,6 @@ use ngsi_ld::{
     query::Join,
 };
 use sonic_rs::json;
-use std::num::NonZeroU32;
 
 /// The terms of the `@context` the cases register.
 const TERMS: [&str; 3] = ["Building", "locatedAt", "City"];
@@ -146,7 +145,7 @@ async fn e019_30_03_query_inline_normalized() -> Result<()> {
         .ids(vec![namespace.urn("Building", "019-30")?])
         .entity_type("Building")
         .join(Join::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -190,7 +189,7 @@ async fn e019_30_04_query_flat_normalized() -> Result<()> {
         .ids(vec![namespace.urn("Building", "019-30")?])
         .entity_type("Building")
         .join(Join::Flat)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -234,7 +233,7 @@ async fn e019_30_05_query_inline_simplified() -> Result<()> {
         .entity_type("Building")
         .spelling(RepresentationSpelling::default().in_options().key_values())
         .join(Join::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

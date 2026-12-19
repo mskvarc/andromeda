@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: stddev over the numbers 100, 200 and 300 answers 100, their sample standard deviation
@@ -40,7 +41,7 @@ async fn o_tmp_agg_0012_stddev_of_numbers_is_the_sample_deviation() -> Result<()
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("stddev".parse()?)
+        .selection(temporal_query::default_range().aggregation_methods([AggregationMethod::Stddev]))
         .send()
         .await?;
     expect_that!(

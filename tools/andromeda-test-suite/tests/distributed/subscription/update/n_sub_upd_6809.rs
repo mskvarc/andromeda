@@ -6,6 +6,7 @@ use andromeda_test_suite::{
     context_source::ContextSource,
     dataset_copy_source::register_dataset_copy_source,
     forwarded_body,
+    forwarded_operation::expect_forwarded,
     namespace::Namespace,
     notification_sink::NotificationSink,
     relayed_copy::placed_copy,
@@ -14,7 +15,9 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::Method;
 use ngsi_ld::{
-    model::{MemberChange, NgsiLdMediaType},
+    http::operation::UpdateSubscription,
+    model::NgsiLdMediaType,
+    scripted::Strictness,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionFragment},
 };
 
@@ -50,7 +53,7 @@ async fn n_sub_upd_6809_a_changed_dataset_id_moves_the_copies_to_the_sources_who
     broker.subscriptions().create(&subscription).send().await?;
     let copy_s1 = forwarded_body::subscription(&placed_copy(&source, "s1", &vehicle_type).await?)?;
     expect_that!(copy_s1.dataset_ids(), some(elements_are![eq(&dataset_a)]));
-    placed_copy(&source, "s3", &vehicle_type).await?;
+    let copy_s3 = forwarded_body::subscription(&placed_copy(&source, "s3", &vehicle_type).await?)?;
     // Copies are placed before Create Subscription answers, so a copy for the source listing b would have arrived by
     // now.
     expect_that!(source.received_on(Method::POST, "/s2/ngsi-ld/v1/subscriptions").await?, is_empty());
@@ -66,10 +69,10 @@ async fn n_sub_upd_6809_a_changed_dataset_id_moves_the_copies_to_the_sources_who
         .wait_for_matching(&SourceRequest::matching(Method::PATCH, "/s3/ngsi-ld/v1/subscriptions/.+"), 1)
         .await?;
     expect_that!(patched, len(ge(1)));
-    let patch = forwarded_body::subscription_fragment(patched.last().or_fail()?)?;
-    let Some(MemberChange::Set(patched_ids)) = patch.dataset_ids() else {
-        return fail!("the copy at the source listing none is not patched with a datasetId");
-    };
-    expect_that!(patched_ids, elements_are![eq(&dataset_b)]);
+    let to_b_at_s3 = UpdateSubscription::builder().id(copy_s3.id()).fragment(&to_b).build();
+    expect_that!(
+        expect_forwarded(source.api_root("s3")?, &to_b_at_s3, Strictness::Partial, &patched),
+        ok(anything())
+    );
     Ok(())
 }

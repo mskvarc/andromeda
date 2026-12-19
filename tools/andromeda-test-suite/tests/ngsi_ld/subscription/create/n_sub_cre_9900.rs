@@ -41,7 +41,9 @@ async fn n_sub_cre_9900_a_member_read_as_a_value_its_core_member_refuses_is_refu
     // text.
     let expiry: RawJson = r#""tomorrow""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("exp", &expiry);
-    let request = plain_term.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = plain_term
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     expect_that!(
         &plain_term.send_unchecked(request).await,
         problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_detail_containing("'expiresAt'")

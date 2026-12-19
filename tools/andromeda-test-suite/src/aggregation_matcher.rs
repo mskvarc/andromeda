@@ -52,7 +52,7 @@ impl Digits {
             (Self::StartingWith(prefix), Value::Number(number)) => number.as_str().starts_with(prefix.as_str()),
             (
                 Self::Exactly(_) | Self::StartingWith(_),
-                Value::Boolean(_) | Value::Text(_) | Value::Array(_) | Value::Object(_) | Value::Typed(_) | Value::JsonNull,
+                Value::Boolean(_) | Value::Text(_) | Value::Array(_) | Value::Object(_) | Value::Typed(_) | Value::TaggedString(_) | Value::JsonLiteral(_),
             ) => false,
         }
     }
@@ -126,7 +126,9 @@ impl PeriodMatcher {
         (!self.text || matches!(actual.value, Value::Text(_)))
             && self.between.is_none_or(|(above, below)| match &actual.value {
                 Value::Number(number) => number.as_f64() > above && number.as_f64() < below,
-                Value::Boolean(_) | Value::Text(_) | Value::Array(_) | Value::Object(_) | Value::Typed(_) | Value::JsonNull => false,
+                Value::Boolean(_) | Value::Text(_) | Value::Array(_) | Value::Object(_) | Value::Typed(_) | Value::TaggedString(_) | Value::JsonLiteral(_) => {
+                    false
+                }
             })
             && self.digits.as_ref().is_none_or(|digits| digits.hold(&actual.value))
             && self.value.as_ref().is_none_or(|value| actual.value.equivalent(value))

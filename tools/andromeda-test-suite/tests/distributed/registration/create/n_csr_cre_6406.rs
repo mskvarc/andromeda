@@ -38,7 +38,9 @@ async fn n_csr_cre_6406_a_context_source_info_ngsild_conformance_must_be_major_d
     // The model refuses it (a registration contextSourceInfo), so `contextSourceInfo` is written as text.
     let context_source_info: RawJson = r#"[{"key": "ngsildConformance", "value": "1.5"}]"#.parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
@@ -55,7 +57,7 @@ async fn n_csr_cre_6406_a_context_source_info_ngsild_conformance_must_be_major_d
     let context_source_info_2: RawJson = r#"[{"key": "ngsildConformance", "value": "1"}]"#.parse()?;
     let document_2 = UncheckedDocument::try_from(registration_2.render())?.set_member("contextSourceInfo", &context_source_info_2);
     let request_2 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_2 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_2).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
@@ -70,7 +72,7 @@ async fn n_csr_cre_6406_a_context_source_info_ngsild_conformance_must_be_major_d
     let context_source_info_3: RawJson = r#"[{"key": "ngsildConformance", "value": "1.5.0"}]"#.parse()?;
     let document_3 = UncheckedDocument::try_from(registration_3.render())?.set_member("contextSourceInfo", &context_source_info_3);
     let request_3 = broker
-        .unchecked(&RegisterContextSource { registration: &registration_3 })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_3).build())?
         .document(&document_3);
     let answer_3 = broker.send_unchecked(request_3).await;
     expect_that!(&answer_3, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

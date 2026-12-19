@@ -47,9 +47,7 @@ async fn n_csr_qry_9011_a_self_intersecting_registration_location_reads_back_as_
     let location: RawJson = r#"{"type": "Polygon", "coordinates": [[[0, 0], [2, 2], [2, 0], [0, 2], [0, 0]]]}"#.parse()?;
     let document = UncheckedDocument::try_from(registration_bow_tie.render())?.set_member("location", &location);
     let request = broker
-        .unchecked(&RegisterContextSource {
-            registration: &registration_bow_tie,
-        })?
+        .unchecked(&RegisterContextSource::builder().registration(&registration_bow_tie).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));

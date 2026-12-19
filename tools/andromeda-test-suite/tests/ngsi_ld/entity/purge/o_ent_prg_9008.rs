@@ -50,7 +50,7 @@ async fn o_ent_prg_9008_a_purge_after_the_history_was_deleted_succeeds() -> Resu
         .purge()
         .ids(vec![building_purge_id.clone()])
         .locality(Locality::Local)
-        .drop(vec!["temperature".parse()?])
+        .drop(vec!["temperature"])
         .send()
         .await?
         .done()?;

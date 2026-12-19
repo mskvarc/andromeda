@@ -45,7 +45,7 @@ async fn o_tmp_agg_9038_aggregation_counts_the_latest_and_the_replaced_instances
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&vehicle_counted_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([
             AggregationMethod::TotalCount,
             AggregationMethod::Sum,
             AggregationMethod::Max,
@@ -71,7 +71,7 @@ async fn o_tmp_agg_9038_aggregation_counts_the_latest_and_the_replaced_instances
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&vehicle_counted_id)
-        .temporal_q(temporal_query::after("2024-01-02T12:00:00Z".parse()?).aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum]))
+        .selection(temporal_query::after("2024-01-02T12:00:00Z".parse()?).aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum]))
         .send()
         .await?;
     let aggregated_3 = retrieved_2.body();

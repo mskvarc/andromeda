@@ -27,7 +27,9 @@ async fn n_sub_cre_2302_an_expires_at_with_a_comma_fraction_is_accepted() -> Res
     // The model refuses it (the model reads it as written otherwise [at $.expiresAt (written "2099-01-01T00:00:00,5Z")]: {"id":"urn:ngsi-ld:Subscription:zqns-1","type":"Subscription","entities":[{"type":"Vehicle_zqns"}],"notification":{"endpoint":{"uri":"http://zqsink.invalid/s1","accept":"application/json"}},"expiresAt":"2099-01-01T00:00:00.5Z"}), so `expiresAt` is written as text.
     let expires_at: RawJson = r#""2099-01-01T00:00:00,5Z""#.parse()?;
     let document = UncheckedDocument::try_from(subscription.render())?.set_member("expiresAt", &expires_at);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     let subscription_2 = broker

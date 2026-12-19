@@ -65,7 +65,7 @@ async fn o_tmp_agg_9040_a_monthly_grid_from_the_30th_keeps_its_day_and_a_mixed_d
         .with_heads()
         .temporal()
         .retrieve_aggregated(&grid_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-30T00:00:00Z".parse()?, "2024-07-30T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::Sum])
                 .aggregation_period("P1M".parse()?),

@@ -30,9 +30,7 @@ async fn n_sub_cre_9005_a_geoq_off_the_axes_is_refused_on_both_kinds_of_subscrip
     let geo_q: RawJson = r#"{"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [-1, 100]}"#.parse()?;
     let document = UncheckedDocument::try_from(subscription_entities.render())?.set_member("geoQ", &geo_q);
     let request = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_entities,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_entities).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(
@@ -48,9 +46,7 @@ async fn n_sub_cre_9005_a_geoq_off_the_axes_is_refused_on_both_kinds_of_subscrip
     let geo_q_2: RawJson = r#"{"georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [-1, 100]}"#.parse()?;
     let document_2 = UncheckedDocument::try_from(subscription_registrations.render())?.set_member("geoQ", &geo_q_2);
     let request_2 = broker
-        .unchecked(&CreateSubscription {
-            subscription: &subscription_registrations,
-        })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription_registrations).build())?
         .document(&document_2);
     let answer_2 = broker.send_unchecked(request_2).await;
     expect_that!(

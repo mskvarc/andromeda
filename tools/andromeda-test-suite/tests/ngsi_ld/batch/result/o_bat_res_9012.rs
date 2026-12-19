@@ -14,7 +14,7 @@ use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
     http::{BatchOperationResult, ContextDelivery, UncheckedDocument, headers::Accept, operation::BatchCreate},
-    model::{Context, Entity, ErrorType, Input, NgsiLdMediaType, Representation},
+    model::{Context, Entity, ErrorType, Input, Lossless, NgsiLdMediaType},
 };
 use std::result::Result as StdResult;
 
@@ -59,7 +59,7 @@ async fn o_bat_res_9012_contexts_written_differently_naming_one_unretrievable_do
         .collect::<Result<Vec<_>>>()?;
     let documents = entities
         .iter()
-        .map(|entity| from_rendered(&entity.render(Representation::Normalized)))
+        .map(|entity| from_rendered(&entity.render(Lossless::Normalized)))
         .collect::<StdResult<Vec<UncheckedDocument>, _>>()?;
     let ld_json_body = broker.with_context(core_context()?)?.with_context_delivery(ContextDelivery::LdJsonBody);
     let create = BatchCreate::builder().entities(&entities).build();

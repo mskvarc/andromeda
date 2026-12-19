@@ -48,7 +48,7 @@ async fn e044_02_01_patch_subscription() -> Result<()> {
         .notification(NotificationParams::builder(endpoint).format(Representation::Simplified).build()?)
         .build()?;
     let _subscription = Cleanup::of(&broker).subscription_of(&subscription);
-    let create = CreateSubscription { subscription: &subscription };
+    let create = CreateSubscription::builder().subscription(&subscription).build();
     let created = send_to(&in_body(&broker, &vocabulary)?, &create, "subscriptions/").await;
     verify_that!(&created, answered(StatusCode::CREATED))?;
 
@@ -59,7 +59,7 @@ async fn e044_02_01_patch_subscription() -> Result<()> {
     let fragment = SubscriptionFragment::builder()
         .notification(NotificationParams::builder(endpoint).format(Representation::Simplified).build()?)
         .build()?;
-    let update = UpdateSubscription { id: &id, fragment: &fragment };
+    let update = UpdateSubscription::builder().id(&id).fragment(&fragment).build();
     let answer = client
         .send_unchecked(content_type(client.unchecked(&update)?, &ContentType::MergePatch.media_type())?)
         .await;

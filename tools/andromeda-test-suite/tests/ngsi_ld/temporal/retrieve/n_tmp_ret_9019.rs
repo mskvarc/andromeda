@@ -69,7 +69,7 @@ async fn n_tmp_ret_9019_last_n_above_the_maximum_is_paged_and_within_it_answered
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_maximum_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?).last_n(5000))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?).last_n(5000))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -116,7 +116,7 @@ async fn n_tmp_ret_9019_last_n_above_the_maximum_is_paged_and_within_it_answered
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_maximum_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?).last_n(10))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?).last_n(10))
         .send()
         .await?;
     expect_that!(headed_2.head.typed::<ContentRange>(), absent());

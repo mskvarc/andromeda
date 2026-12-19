@@ -15,7 +15,11 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::{headers::Accept, operation::Overwrite},
     model::{Entity, EntityFragment, NgsiLdMediaType},
-    query::{Locality, q, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        q,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Append Attributes with `options=noOverwrite` naming the held temperature with 99 and a new name answers
@@ -58,8 +62,8 @@ async fn o_tmp_cwh_9008_an_append_without_overwrite_records_only_the_new_attribu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_append_no_overwrite_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["temperature".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     let evolution = retrieved_2.body();
@@ -89,8 +93,8 @@ async fn o_tmp_cwh_9008_an_append_without_overwrite_records_only_the_new_attribu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&sensor_append_no_overwrite_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["name".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["name"])
         .send()
         .await?;
     let evolution_2 = retrieved_3.body();

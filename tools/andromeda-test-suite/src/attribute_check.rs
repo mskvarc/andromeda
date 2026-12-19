@@ -118,7 +118,7 @@ pub(crate) fn check_mismatch(check: &Check, attribute: &Attribute<Output>) -> Op
             member_at(&actual, path).is_some_and(|member| match member {
                 Value::Array(items) => items.len() == *expected,
                 Value::Object(members) => members.len() == *expected,
-                Value::Boolean(_) | Value::Number(_) | Value::Text(_) | Value::Typed(_) | Value::JsonNull => false,
+                Value::Boolean(_) | Value::Number(_) | Value::Text(_) | Value::Typed(_) | Value::TaggedString(_) | Value::JsonLiteral(_) => false,
             })
         }),
         Check::ListLength(expected) => match attribute {

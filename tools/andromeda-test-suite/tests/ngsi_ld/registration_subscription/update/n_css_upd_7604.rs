@@ -32,10 +32,7 @@ async fn n_css_upd_7604_an_expires_at_with_nine_fraction_digits_is_bad_request_d
     let expires_at: RawJson = r#""2099-03-04T05:06:07.123456789Z""#.parse()?;
     let document = UncheckedDocument::try_from(fragment.render())?.set_member("expiresAt", &expires_at);
     let request = broker
-        .unchecked(&UpdateSubscription {
-            id: &subscription_id,
-            fragment: &fragment,
-        })?
+        .unchecked(&UpdateSubscription::builder().id(&subscription_id).fragment(&fragment).build())?
         .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

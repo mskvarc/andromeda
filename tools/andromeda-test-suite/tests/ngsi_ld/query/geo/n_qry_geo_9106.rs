@@ -128,7 +128,7 @@ async fn n_qry_geo_9106_a_geo_page_whose_box_holds_far_more_entities_than_meet_i
     let deep = query().limit(10).offset(30).send().await?;
     expect_that!(deep.items(), ids_in_order(on_the_band.get(30..).unwrap_or_default()));
 
-    for (count, total) in [(ResultsCount::Omit, None), (ResultsCount::Include, Some(40_u64))] {
+    for (count, total) in [(ResultsCount::Unspecified, None), (ResultsCount::Include, Some(40_u64))] {
         let walk = QueryEntities::builder()
             .entity_type(&selector)
             .geo_q(&within)

@@ -7,6 +7,7 @@ use http::StatusCode;
 use ngsi_ld::{
     http::headers::Accept,
     model::{DateTime, Entity, NgsiLdMediaType, Property},
+    registration::EntityMapFragment,
     snapshot::{QueryDocument, Snapshot, SnapshotId},
 };
 
@@ -37,7 +38,7 @@ async fn n_cmn_hdr_9141_every_entity_map_and_snapshot_write_answering_204_carrie
         .await?
         .expecting(StatusCode::CREATED)?;
     let map_id = &created.body().id;
-    let answer = responses.entity_maps().update(map_id, &plus_2h).send().await;
+    let answer = responses.entity_maps().update(map_id, &EntityMapFragment::new(plus_2h)).send().await;
     expect_that!(&answer, no_content(), "Update EntityMap");
     let answer_2 = responses.entity_maps().delete(map_id).send().await;
     expect_that!(&answer_2, no_content(), "Delete EntityMap");

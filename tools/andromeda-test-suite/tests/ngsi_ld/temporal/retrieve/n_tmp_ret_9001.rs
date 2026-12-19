@@ -31,7 +31,7 @@ async fn n_tmp_ret_9001_scope_in_attrs_is_refused_and_pick_selects_it() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .attrs(vec!["speed".parse()?, "scope".parse()?])
+        .attrs(vec!["speed", "scope"])
         .send()
         .await;
     expect_that!(
@@ -51,7 +51,7 @@ async fn n_tmp_ret_9001_scope_in_attrs_is_refused_and_pick_selects_it() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(narrowed.body(), has_evolution("speed", contains(any_attribute().value(60))));

@@ -66,8 +66,8 @@ async fn o_tmp_agg_9031_deleting_the_last_string_instance_makes_sum_eligible_aga
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_deleted_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
-        .attrs(vec![format!("reading_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .attrs(vec![format!("reading_{namespace}")])
         .send()
         .await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -86,8 +86,8 @@ async fn o_tmp_agg_9031_deleting_the_last_string_instance_makes_sum_eligible_aga
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_deleted_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
-        .attrs(vec![format!("reading_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .attrs(vec![format!("reading_{namespace}")])
         .send()
         .await;
     expect_that!(&answer_2, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));
@@ -105,8 +105,8 @@ async fn o_tmp_agg_9031_deleting_the_last_string_instance_makes_sum_eligible_aga
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&aggregation_subject_deleted_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
-        .attrs(vec![format!("reading_{namespace}").parse()?])
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([AggregationMethod::Sum]))
+        .attrs(vec![format!("reading_{namespace}")])
         .send()
         .await?;
     let aggregated = retrieved.body();

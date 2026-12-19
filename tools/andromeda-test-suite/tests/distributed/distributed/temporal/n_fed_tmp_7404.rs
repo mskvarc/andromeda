@@ -65,7 +65,7 @@ async fn n_fed_tmp_7404_a_dataset_id_filters_the_merged_history_and_removes_empt
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .dataset_ids(vec![dataset_2.clone()])
         .send()
         .await?;
@@ -83,7 +83,7 @@ async fn n_fed_tmp_7404_a_dataset_id_filters_the_merged_history_and_removes_empt
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .dataset_ids(vec![DatasetId::DefaultInstance])
         .send()
         .await?;
@@ -101,7 +101,7 @@ async fn n_fed_tmp_7404_a_dataset_id_filters_the_merged_history_and_removes_empt
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .dataset_ids(vec![dataset_absent])
         .send()
         .await?;

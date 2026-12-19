@@ -26,7 +26,7 @@ use ngsi_ld::{
         Value,
         evolution::TemporalEntity,
     },
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: a Property, a Relationship and a `LanguageProperty` deleted through the Core API each read back under
@@ -64,7 +64,7 @@ async fn n_tmp_ret_0001_deleted_attributes_read_back_as_null_instances_under_del
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -83,7 +83,7 @@ async fn n_tmp_ret_0001_deleted_attributes_read_back_as_null_instances_under_del
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&vehicle_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await?;

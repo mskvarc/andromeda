@@ -294,7 +294,7 @@ async fn expect_keyed_pages(readings: &[Held; METERS]) -> Result<()> {
         for direction in Direction::iter() {
             let order = ordered(&selected, direction);
             for offset in offsets(valued, selected.len()) {
-                for count in [ResultsCount::Include, ResultsCount::Omit] {
+                for count in [ResultsCount::Include, ResultsCount::Unspecified] {
                     let page = json
                         .entities()
                         .query()
@@ -311,7 +311,7 @@ async fn expect_keyed_pages(readings: &[Held; METERS]) -> Result<()> {
                         ResultsCount::Include => {
                             expect_that!(page.total(), some(eq(total)), "{term:?} {direction:?} {count:?} at offset {offset}");
                         }
-                        ResultsCount::Omit | ResultsCount::Exclude => {}
+                        ResultsCount::Unspecified | ResultsCount::Exclude => {}
                     }
                     expect_that!(
                         page.items(),

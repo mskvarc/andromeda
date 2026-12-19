@@ -73,7 +73,7 @@ async fn o_fed_qry_6603_a_single_context_link_of_the_client_is_the_one_context_o
         .entities()
         .query()
         .entity_type(&veh_type)
-        .attrs(vec!["spd".parse()?])
+        .attrs(vec!["spd"])
         .q(q::attr("spd").gt(1))
         .send()
         .await?;

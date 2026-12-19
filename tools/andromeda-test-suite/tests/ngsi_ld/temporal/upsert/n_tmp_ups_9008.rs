@@ -54,7 +54,7 @@ async fn n_tmp_ups_9008_a_temporal_create_still_records_a_deleted_instance() -> 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&literal_probe_temporal_deleted_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

@@ -42,7 +42,7 @@ async fn n_tmp_trl_9009_a_list_property_renders_as_value_lists() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&building_value_lists_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
         .spelling(RepresentationSpelling::default().in_options())
         .send()
         .await?;

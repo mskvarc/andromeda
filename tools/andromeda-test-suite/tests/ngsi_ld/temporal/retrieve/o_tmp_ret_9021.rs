@@ -103,7 +103,7 @@ async fn o_tmp_ret_9021_a_simultaneous_group_above_the_page_is_carried_whole() -
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_oversized_group_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -157,7 +157,7 @@ async fn o_tmp_ret_9021_a_simultaneous_group_above_the_page_is_carried_whole() -
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_oversized_group_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2024-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed_2.status, eq(StatusCode::PARTIAL_CONTENT));
@@ -230,7 +230,7 @@ async fn o_tmp_ret_9021_a_simultaneous_group_above_the_page_is_carried_whole() -
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&paged_series_oversized_group_id)
-        .temporal_q(temporal_query::after("2024-01-01T00:19:00Z".parse()?))
+        .selection(temporal_query::after("2024-01-01T00:19:00Z".parse()?))
         .send()
         .await?;
     expect_that!(headed_3.head.typed::<ContentRange>(), absent());

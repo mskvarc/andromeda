@@ -10,7 +10,11 @@ use ngsi_ld::{
         NgsiLdMediaType,
         geometry::{LinearRing, Polygon, Position, Shape},
     },
-    query::{Locality, geoquery, temporal_query::TemporalProperty},
+    query::{
+        Locality,
+        geoquery,
+        temporal_query::{self, TemporalProperty},
+    },
 };
 
 /// Pins: Update Attributes of speed and Append Attributes of colour on an Entity whose location is a triangle
@@ -53,8 +57,8 @@ async fn o_tmp_cwh_9015_a_write_leaving_the_location_alone_records_no_location_i
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&parcel_hoisted_geometry_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["location".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["location"])
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -70,8 +74,8 @@ async fn o_tmp_cwh_9015_a_write_leaving_the_location_alone_records_no_location_i
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&parcel_hoisted_geometry_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["location".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["location"])
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();
@@ -100,8 +104,8 @@ async fn o_tmp_cwh_9015_a_write_leaving_the_location_alone_records_no_location_i
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&parcel_hoisted_geometry_id)
-        .time_property(TemporalProperty::ModifiedAt)
-        .attrs(vec!["location".parse()?])
+        .selection(temporal_query::default_range().time_property(TemporalProperty::ModifiedAt))
+        .attrs(vec!["location"])
         .send()
         .await?;
     let evolution_3 = retrieved_3.body();

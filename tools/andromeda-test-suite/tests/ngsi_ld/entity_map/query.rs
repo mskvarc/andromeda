@@ -37,6 +37,7 @@ mod n_map_qen_9020;
 mod n_map_qen_9021;
 mod n_map_qen_9022;
 mod n_map_qen_9023;
+mod n_map_qen_9024;
 mod o_map_qen_0002;
 mod o_map_qen_0003;
 mod o_map_qen_0004;

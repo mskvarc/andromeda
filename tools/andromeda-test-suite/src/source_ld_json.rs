@@ -1,14 +1,14 @@
 //! What a test's context source answers under `application/ld+json` (clause 6.3.5): entities that name their own
 //! `@context` in the body rather than in a `Link` header.
 
-use ngsi_ld::model::{Entity, Output, Representation};
+use ngsi_ld::model::{Entity, Lossless, Output};
 use wiremock::ResponseTemplate;
 
 /// 200 OK holding `entities` in normalized representation as a JSON-LD document, each entity writing its own
 /// `@context` when it holds one, as a source answers Query Entities to a broker it let read its context from the body.
 #[must_use]
 pub fn entities(entities: &[Entity<Output>]) -> ResponseTemplate {
-    let items: Vec<String> = entities.iter().map(|entity| entity.render(Representation::Normalized).to_string()).collect();
+    let items: Vec<String> = entities.iter().map(|entity| entity.render(Lossless::Normalized).to_string()).collect();
     ResponseTemplate::new(200).set_body_raw(format!("[{}]", items.join(",")), "application/ld+json")
 }
 

@@ -70,7 +70,9 @@ async fn n_fed_qry_6612_a_forwarded_q_writes_a_compact_iri_unquoted_unless_it_ho
     let endpoint = contexts.url("jc/prefixed.jsonld")?;
     let context_source_info: RawJson = format!(r#"[{{"key": "jsonldContext", "value": "{endpoint}"}}]"#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("contextSourceInfo", &context_source_info);
-    let request = linked.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = linked
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     expect_that!(&linked.send_unchecked(request).await, answered(StatusCode::CREATED));
     // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
     // cooldown that opens there holds back a later test's registration naming the same endpoint.

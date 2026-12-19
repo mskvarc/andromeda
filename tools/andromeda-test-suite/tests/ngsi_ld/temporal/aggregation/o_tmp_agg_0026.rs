@@ -10,7 +10,7 @@ use andromeda_test_suite::{
 use googletest::prelude::*;
 use http::StatusCode;
 use ngsi_ld::{
-    http::headers::Accept,
+    http::{headers::Accept, operation::TemporalSelection},
     model::{
         NgsiLdMediaType,
         Property,
@@ -41,7 +41,13 @@ async fn o_tmp_agg_0026_sum_of_strings_answers_null() -> Result<()> {
     broker.temporal().create_or_update(&agg_evolution).send().await?.created()?;
     // The aggregate is a null, which the typed aggregated reader cannot hold, so the typed request is answered as received.
     let methods = AggregationMethods::new([AggregationMethod::Sum]).or_fail()?;
-    let aggregated = retrieve_unread(&broker.with_accept(Accept::new(NgsiLdMediaType::Json)), &agg_id, unbounded(&methods), &[]).await?;
+    let aggregated = retrieve_unread(
+        &broker.with_accept(Accept::new(NgsiLdMediaType::Json)),
+        &agg_id,
+        TemporalSelection::Default(&unbounded(methods)),
+        &[],
+    )
+    .await?;
     expect_that!(aggregated.status(), eq(StatusCode::OK));
     expect_that!(aggregated.body(), json_count("$.status.sum", 1));
     expect_that!(aggregated.body(), json_equals("$.status.sum[0][0]", Value::default()));

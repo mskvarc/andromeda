@@ -47,7 +47,9 @@ async fn n_csr_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
     // The model writes `expiresAt` under its core term only, so the member under the term is written as text.
     let expiry: RawJson = r#"["2099-01-01T00:00:00Z"]"#.parse()?;
     let document = UncheckedDocument::try_from(expiring.render())?.set_member("exp", &expiry);
-    let request = set_term.unchecked(&RegisterContextSource { registration: &expiring })?.document(&document);
+    let request = set_term
+        .unchecked(&RegisterContextSource::builder().registration(&expiring).build())?
+        .document(&document);
     expect_that!(&set_term.send_unchecked(request).await, answered(StatusCode::CREATED));
     let created = reading.registrations().retrieve(&expiring_id).send().await?;
     expect_that!(created.expires_at(), some(eq(&"2099-01-01T00:00:00Z".parse::<DateTime>()?)));
@@ -60,7 +62,9 @@ async fn n_csr_cre_9500_a_member_under_a_term_redefining_its_core_term_is_read_a
     // text.
     let information: RawJson = format!(r#"[{{"entities": [{{"type": "{probe_type}"}}], "props": ["speed"]}}]"#).parse()?;
     let document = UncheckedDocument::try_from(naming.render())?.set_member("information", &information);
-    let request = plain_term.unchecked(&RegisterContextSource { registration: &naming })?.document(&document);
+    let request = plain_term
+        .unchecked(&RegisterContextSource::builder().registration(&naming).build())?
+        .document(&document);
     expect_that!(
         &plain_term.send_unchecked(request).await,
         problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData).with_detail_containing("'propertyNames'")

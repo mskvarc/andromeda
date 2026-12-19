@@ -84,7 +84,7 @@ async fn o_tmp_agg_9022_last_n_narrows_the_instances_an_aggregation_folds() -> R
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-03T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum])
                 .aggregation_period("PT1H".parse()?)
@@ -111,7 +111,7 @@ async fn o_tmp_agg_9022_last_n_narrows_the_instances_an_aggregation_folds() -> R
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-01-01T00:00:00Z".parse()?, "2024-01-03T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::TotalCount, AggregationMethod::Sum])
                 .last_n(5),

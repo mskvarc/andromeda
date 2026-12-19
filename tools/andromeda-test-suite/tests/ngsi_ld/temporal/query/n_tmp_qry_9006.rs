@@ -39,11 +39,7 @@ async fn n_tmp_qry_9006_the_temporal_query_carries_the_too_wide_rule() -> Result
     let json = broker.with_accept(Accept::new(NgsiLdMediaType::Json));
     let window = || -> Result<_> { Ok(temporal_query::after("2000-01-01T00:00:00Z".parse()?)) };
     json.temporal().query(window()?).entity_type(&vehicle_type).send().await?;
-    json.temporal()
-        .query(window()?)
-        .attrs(vec![format!("speed_{namespace}").parse()?])
-        .send()
-        .await?;
+    json.temporal().query(window()?).attrs(vec![format!("speed_{namespace}")]).send().await?;
     json.temporal().query(window()?).q(q::attr(format!("speed_{namespace}")).gt(10)).send().await?;
     json.temporal()
         .query(window()?)

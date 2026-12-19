@@ -43,7 +43,7 @@ async fn n_tmp_add_9005_a_simplified_attribute_naming_a_dataset_is_refused() -> 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&simplified_probe_add_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

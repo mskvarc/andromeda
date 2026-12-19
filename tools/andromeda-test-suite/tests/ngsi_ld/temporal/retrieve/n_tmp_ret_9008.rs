@@ -17,7 +17,7 @@ use http::{Method, StatusCode};
 use ngsi_ld::{
     http::headers::Accept,
     model::{AttributeKind, Entity, NgsiLdMediaType, Property, Relationship},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: After Partial Attribute Updates removing a unitCode and then deleting the attribute, its Temporal Evolution
@@ -75,7 +75,7 @@ async fn n_tmp_ret_9008_a_deletion_records_a_tombstone_and_no_null_observation()
     let deleted = client
         .temporal()
         .retrieve(&building_temporal_consequence_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     expect_that!(

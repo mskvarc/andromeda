@@ -9,7 +9,7 @@ use ngsi_ld::{
         EntitySelector,
         Join,
         builders::SelectorTypeBuilder,
-        projection::{self, EntityMember, Projection},
+        projection::{self, EntityMember},
     },
     subscription::{Endpoint, NotificationParams, Subscription},
 };
@@ -82,11 +82,6 @@ async fn n_sub_cre_9007_a_nested_pick_reads_back_as_written() -> Result<()> {
         .await?;
     let notification = stored.notification();
     expect_that!(notification.pick(), some(eq(&pick)));
-    expect_that!(notification.pick().map(Projection::terms), some(len(eq(2))));
-    expect_that!(
-        notification.pick().and_then(|picked| picked.terms().get(1)).map(ToString::to_string),
-        some(eq("owner{name,employer{size}}"))
-    );
     broker.subscriptions().delete(&subscription_id).send().await?;
     Ok(())
 }

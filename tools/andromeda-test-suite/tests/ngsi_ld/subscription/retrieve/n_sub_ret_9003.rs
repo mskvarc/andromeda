@@ -41,7 +41,9 @@ async fn n_sub_ret_9003_expand_values_json_keys_and_q_read_back_as_written() -> 
     let document = UncheckedDocument::try_from(subscription.render())?
         .set_member("expandValues", &category)
         .set_member("jsonKeys", &address);
-    let request = broker.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = broker
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let created = broker.send_unchecked(request).await;
     expect_that!(&created, answered(StatusCode::CREATED));
     let stored = broker

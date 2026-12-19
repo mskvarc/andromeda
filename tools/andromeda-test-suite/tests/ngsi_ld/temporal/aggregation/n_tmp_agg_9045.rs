@@ -53,13 +53,13 @@ async fn n_tmp_agg_9045_the_numeric_aggregations_count_declared_numbers_and_skip
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&sensor_id)
-        .temporal_q(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([
+        .selection(temporal_query::after("2023-12-31T00:00:00Z".parse()?).aggregation_methods([
             AggregationMethod::Avg,
             AggregationMethod::Min,
             AggregationMethod::Max,
             AggregationMethod::Sum,
         ]))
-        .attrs(vec![format!("reading_{namespace}").parse()?])
+        .attrs(vec![format!("reading_{namespace}")])
         .send()
         .await?;
     let aggregated = retrieved.body();

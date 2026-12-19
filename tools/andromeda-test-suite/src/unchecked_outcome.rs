@@ -24,7 +24,7 @@ mod tests {
     use googletest::prelude::*;
     use http::{Response, StatusCode};
     use ngsi_ld::{
-        http::{Endpoint, UncheckedRequest, operation::RetrieveEntityMap},
+        http::{ApiEndpoint, UncheckedRequest, operation::RetrieveEntityMap},
         registration::EntityMapId,
     };
     use url::Url;
@@ -34,16 +34,16 @@ mod tests {
         r#""entityMap":{"urn:ngsi-ld:Vehicle:A4567":["@none"]},"linkedMaps":{}}"#
     );
 
-    fn started() -> Result<(EntityMapId, Endpoint)> {
+    fn started() -> Result<(EntityMapId, ApiEndpoint)> {
         let id = "urn:ngsi-ld:EntityMap:1".parse::<EntityMapId>()?;
-        let endpoint = Endpoint::builder().base_url(Url::parse("http://broker.test/ngsi-ld/v1/")?).build()?;
+        let endpoint = ApiEndpoint::builder().base_url(Url::parse("http://broker.test/ngsi-ld/v1/")?).build()?;
         Ok((id, endpoint))
     }
 
     #[gtest]
     fn a_success_answer_reads_through_the_operation_the_request_started_from() -> Result<()> {
         let (id, endpoint) = started()?;
-        let operation = RetrieveEntityMap { id: &id };
+        let operation = RetrieveEntityMap::builder().id(&id).build();
         let request = UncheckedRequest::try_from_operation(&operation, &endpoint)?;
         let response = Response::builder()
             .status(StatusCode::OK)
@@ -56,7 +56,7 @@ mod tests {
     #[gtest]
     fn an_error_answer_is_refused() -> Result<()> {
         let (id, endpoint) = started()?;
-        let operation = RetrieveEntityMap { id: &id };
+        let operation = RetrieveEntityMap::builder().id(&id).build();
         let request = UncheckedRequest::try_from_operation(&operation, &endpoint)?;
         let response = Response::builder()
             .status(StatusCode::NOT_FOUND)

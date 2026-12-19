@@ -49,7 +49,7 @@ async fn n_css_ret_9001_a_csource_subscription_reads_back_every_member_it_was_wr
         .retrieve(&subscription_id)
         .send()
         .await?;
-    expect_that!(retrieved.name(), some(eq("csource typed round trip")));
+    expect_that!(retrieved.subscription_name(), some(eq("csource typed round trip")));
     expect_that!(retrieved.description(), some(eq("every member the client may supply")));
     expect_that!(retrieved.q(), some(eq(&"speed>10".parse::<Query>()?)));
     expect_that!(retrieved.expires_at(), some(eq(&expires_at)));

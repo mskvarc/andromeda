@@ -100,7 +100,7 @@ async fn n_qry_ent_3020_id_takes_precedence_over_id_pattern_in_every_get_paramet
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .query()
-        .attrs(vec![format!("name_{namespace}").parse()?])
+        .attrs(vec![format!("name_{namespace}")])
         .ids(vec![building_b2_id.clone()])
         .id_pattern(format!("^urn:ngsi-ld:Building:{namespace}-a.*").parse::<IdPattern>()?)
         .send()

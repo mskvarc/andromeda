@@ -79,7 +79,7 @@ async fn n_qry_prj_7612_a_split_query_decides_q_on_the_merged_entity_before_attr
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .q(q::attr("brand").eq("Mercedes"))
         .split_entities(EntitySplitting::Split)
         .send()

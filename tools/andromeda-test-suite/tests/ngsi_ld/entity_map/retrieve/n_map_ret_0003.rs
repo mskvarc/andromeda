@@ -19,7 +19,7 @@ async fn n_map_ret_0003_an_identifier_that_is_no_uri_is_bad_request_data() -> Re
     let placeholder_id = format!("urn:ngsi-ld:EntityMap:{namespace}-placeholder").parse::<EntityMapId>()?;
     // The model refuses an identifier that is no URI; the operation is built for a placeholder and sent to the path as written.
     let request = broker
-        .unchecked(&RetrieveEntityMap { id: &placeholder_id })?
+        .unchecked(&RetrieveEntityMap::builder().id(&placeholder_id).build())?
         .uri(api_uri(&broker, "entityMaps/not-a-valid-uri")?);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));

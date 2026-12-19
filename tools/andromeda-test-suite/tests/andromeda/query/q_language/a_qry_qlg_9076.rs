@@ -61,7 +61,9 @@ async fn a_qry_qlg_9076_an_unquoted_prefixed_name_selects_alike_in_a_subscriptio
         .build()?;
     // The q model writes a name only as an unquoted AttrName, so `q` is written as text.
     let document = UncheckedDocument::try_from(subscription.render())?.set_text("q", "ex:speed>50");
-    let request = linked.unchecked(&CreateSubscription { subscription: &subscription })?.document(&document);
+    let request = linked
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
+        .document(&document);
     let created = linked.send_unchecked(request).await;
     expect_that!(&created, answered(StatusCode::CREATED));
     let slow = Entity::builder()

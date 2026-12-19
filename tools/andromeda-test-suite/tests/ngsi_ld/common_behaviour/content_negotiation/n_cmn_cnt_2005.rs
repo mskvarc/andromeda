@@ -32,7 +32,7 @@ async fn n_cmn_cnt_2005_create_subscription_declaring_merge_patch_json_is_415() 
         .build()?;
     // The body goes as application/merge-patch+json, which no typed operation sends, so the media type is replaced.
     let request = content_type(
-        broker.unchecked(&CreateSubscription { subscription: &subscription })?,
+        broker.unchecked(&CreateSubscription::builder().subscription(&subscription).build())?,
         &ContentType::MergePatch.media_type(),
     )?;
     let answer = broker.send_unchecked(request).await;

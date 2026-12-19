@@ -53,7 +53,7 @@ async fn o_fed_qry_6405_a_forwarded_query_names_only_the_relationship_the_regist
         .query()
         .entity_type(&vehicle_type)
         .ids(vec![vehicle_id.clone()])
-        .attrs(vec!["isParked".parse()?, "speed".parse()?])
+        .attrs(vec!["isParked", "speed"])
         .send()
         .await?;
     let forwarded = source.received_on(Method::GET, "/ngsi-ld/v1/entities").await?;

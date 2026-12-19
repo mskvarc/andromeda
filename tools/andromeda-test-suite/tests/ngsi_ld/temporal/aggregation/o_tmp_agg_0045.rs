@@ -15,6 +15,7 @@ use ngsi_ld::{
         Property,
         evolution::{AggregationMethod, TemporalEntity},
     },
+    query::temporal_query,
 };
 
 /// Pins: avg with `aggrPeriodDuration` PT1H over instances at 00:10 and 01:10 answers two triples spanning 00:10 to
@@ -40,8 +41,11 @@ async fn o_tmp_agg_0045_an_hourly_period_spans_exactly_one_hour() -> Result<()> 
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .aggregation_methods("avg".parse()?)
-        .aggregation_period("PT1H".parse()?)
+        .selection(
+            temporal_query::default_range()
+                .aggregation_methods([AggregationMethod::Avg])
+                .aggregation_period("PT1H".parse()?),
+        )
         .send()
         .await?;
     let aggregated = retrieved.body();

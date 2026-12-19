@@ -18,7 +18,6 @@ use ngsi_ld::{
     model::{Entity, EntityId, Input, Relationship},
 };
 use sonic_rs::{Value, json};
-use std::num::NonZeroU32;
 
 /// The terms of the case's `@context`.
 const TERMS: [&str; 2] = ["Building", "locatedAt"];
@@ -58,7 +57,7 @@ async fn e018_14_01_inline() -> Result<()> {
         .entities()
         .retrieve(&building.id)
         .join(InlineJoin::Inline)
-        .join_level(NonZeroU32::MIN)
+        .join_level(1)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;
@@ -80,13 +79,7 @@ async fn e018_14_02_flat() -> Result<()> {
     let building = building_located_at_missing_city(&namespace)?;
     create_entity(&broker, &vocabulary, &building).await?;
     let client = broker.with_context(vocabulary.context())?;
-    let received = client
-        .with_responses()
-        .entities()
-        .retrieve_flattened(&building.id)
-        .join_level(NonZeroU32::MIN)
-        .send()
-        .await;
+    let received = client.with_responses().entities().retrieve_flattened(&building.id).join_level(1).send().await;
     verify_that!(&received, answered(StatusCode::OK))?;
     let body = json_body(&received?)?;
     expect_that!(&body, matches_document(json!([inline_expected(&namespace)])).hiding("instanceId"));

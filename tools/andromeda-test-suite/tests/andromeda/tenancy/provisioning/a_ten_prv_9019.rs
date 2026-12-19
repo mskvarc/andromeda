@@ -29,7 +29,7 @@ async fn a_ten_prv_9019_a_create_subscription_on_a_new_tenant_with_an_undefined_
     // Create Subscription defines no parameter, so the typed create is sent to the target as written.
     let request = new
         .client
-        .unchecked(&CreateSubscription { subscription: &subscription })?
+        .unchecked(&CreateSubscription::builder().subscription(&subscription).build())?
         .uri(api_uri(&new.client, "subscriptions?unknownParameter=1")?);
     let answer = new.client.send_unchecked(request).await;
     expect_that!(&answer, problem(StatusCode::BAD_REQUEST, ErrorType::InvalidRequest));

@@ -43,7 +43,7 @@ async fn n_tmp_agg_9015_a_year_period_runs_from_time_at() -> Result<()> {
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_aggregated(&agg_id)
-        .temporal_q(
+        .selection(
             temporal_query::between("2024-06-15T00:00:00Z".parse()?, "2026-06-15T00:00:00Z".parse()?)
                 .aggregation_methods([AggregationMethod::Sum, AggregationMethod::TotalCount])
                 .aggregation_period("P1Y".parse()?),

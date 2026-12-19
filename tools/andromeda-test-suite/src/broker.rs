@@ -15,7 +15,7 @@ use crate::{
 };
 use ngsi_ld::{
     client::{Client, ClientError, ReqwestError, ReqwestTransport},
-    http::EndpointError,
+    http::ApiEndpointError,
     model::{BuildError, Tenant, UriError},
     registration::{CSourceRegistration, Problem, RegistrationId, RegistrationInfo},
 };
@@ -43,7 +43,7 @@ pub enum BrokerError {
     Http(#[source] reqwest::Error),
     /// The broker URL is not an API root.
     #[error("{0} is not an API root")]
-    Endpoint(Url, #[source] Box<EndpointError>),
+    Endpoint(Url, #[source] Box<ApiEndpointError>),
     /// The broker URL cannot carry the API path.
     #[error("{0} cannot carry the API path")]
     ApiPath(Url, #[source] url::ParseError),

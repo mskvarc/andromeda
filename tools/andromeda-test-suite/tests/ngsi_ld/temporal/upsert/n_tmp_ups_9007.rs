@@ -50,7 +50,7 @@ async fn n_tmp_ups_9007_a_temporal_create_refuses_the_null_under_a_key() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&literal_probe_temporal_structured_value_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await;
     expect_that!(&answer_2, answered(StatusCode::NOT_FOUND));
@@ -77,7 +77,7 @@ async fn n_tmp_ups_9007_a_temporal_create_refuses_the_null_under_a_key() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&literal_probe_temporal_json_coerced_key_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await;
     expect_that!(&answer_4, answered(StatusCode::NOT_FOUND));
@@ -103,7 +103,7 @@ async fn n_tmp_ups_9007_a_temporal_create_refuses_the_null_under_a_key() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&literal_probe_temporal_json_value_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await;
     expect_that!(&answer_6, answered(StatusCode::NOT_FOUND));
@@ -127,7 +127,7 @@ async fn n_tmp_ups_9007_a_temporal_create_refuses_the_null_under_a_key() -> Resu
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&literal_probe_temporal_json_property_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await;
     expect_that!(&answer_8, answered(StatusCode::NOT_FOUND));

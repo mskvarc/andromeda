@@ -31,7 +31,7 @@ async fn retrieved(broker: &BrokerClient, vocabulary: &Vocabulary, id: &EntityId
         .with_responses()
         .temporal()
         .retrieve(id)
-        .temporal_q(query)
+        .selection(query)
         .send()
         .await;
     verify_that!(&received, answered(StatusCode::OK))?;

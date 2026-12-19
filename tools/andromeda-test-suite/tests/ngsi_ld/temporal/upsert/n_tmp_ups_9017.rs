@@ -114,7 +114,7 @@ async fn n_tmp_ups_9017_a_simplified_temporal_evolution_is_recorded_and_reads_ba
     let retrieved = client
         .temporal()
         .retrieve(&simplified_probe_create_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -129,7 +129,7 @@ async fn n_tmp_ups_9017_a_simplified_temporal_evolution_is_recorded_and_reads_ba
     let retrieved_2 = client
         .temporal()
         .retrieve_values(&simplified_probe_create_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(&retrieved_2.body().attributes, eq(&simplified_probe_create.as_entity().attributes));

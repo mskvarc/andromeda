@@ -59,7 +59,7 @@ async fn n_fed_qry_7404_attrs_selects_the_merged_entity_by_exact_name() -> Resul
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .send()
         .await?;
     expect_that!(page.items(), len(eq(1)));
@@ -79,7 +79,7 @@ async fn n_fed_qry_7404_attrs_selects_the_merged_entity_by_exact_name() -> Resul
         .entities()
         .query()
         .entity_type(&vehicle_type)
-        .attrs(vec!["location".parse()?])
+        .attrs(vec!["location"])
         .send()
         .await?;
     expect_that!(page_2.items(), len(eq(1)));

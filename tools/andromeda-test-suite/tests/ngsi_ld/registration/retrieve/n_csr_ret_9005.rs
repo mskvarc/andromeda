@@ -37,7 +37,9 @@ async fn n_csr_ret_9005_each_scope_of_a_registration_reads_back_as_written() -> 
     // A scope without a leading slash is no Scope of the model, so `scope` is written as text.
     let scope: RawJson = format!(r#"["T{namespace}", "/T{namespace}/Gardens"]"#).parse()?;
     let document = UncheckedDocument::try_from(registration.render())?.set_member("scope", &scope);
-    let request = broker.unchecked(&RegisterContextSource { registration: &registration })?.document(&document);
+    let request = broker
+        .unchecked(&RegisterContextSource::builder().registration(&registration).build())?
+        .document(&document);
     let answer = broker.send_unchecked(request).await;
     expect_that!(&answer, answered(StatusCode::CREATED));
     // The scope spellings under test are no Scope of the model, so the answer is read as received.

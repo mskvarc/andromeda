@@ -45,7 +45,7 @@ async fn n_tmp_add_9001_add_temporal_attributes_records_the_empty_array() -> Res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&empty_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -54,7 +54,7 @@ async fn n_tmp_add_9001_add_temporal_attributes_records_the_empty_array() -> Res
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve_values(&empty_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let values = retrieved_2.body();

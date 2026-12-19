@@ -45,7 +45,7 @@ async fn n_tmp_ret_9034_a_later_scope_supersedes_the_one_before_it() -> Result<(
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&vehicle_superseded_id)
-        .temporal_q(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
+        .selection(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -59,7 +59,7 @@ async fn n_tmp_ret_9034_a_later_scope_supersedes_the_one_before_it() -> Result<(
         .temporal()
         .query(temporal_query::between("2018-08-01T12:00:00Z".parse()?, "2018-08-01T13:00:00Z".parse()?))
         .entity_type(&vehicle_type)
-        .attrs(vec!["speed".parse()?])
+        .attrs(vec!["speed"])
         .scope_q("/Madrid/Centro".parse::<ScopeQuery>()?)
         .ids(vec![vehicle_superseded_id.clone()])
         .send()

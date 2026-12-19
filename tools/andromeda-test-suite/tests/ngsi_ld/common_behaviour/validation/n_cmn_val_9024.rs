@@ -17,7 +17,21 @@ use ngsi_ld::{
         headers::Accept,
         operation::{AppendAttributes, CreateEntity, PartialAttributeUpdate, ReplaceAttribute, ReplaceEntity, UpdateAttributes},
     },
-    model::{Attribute, AttributeName, Change, Entity, EntityFragment, EntityId, EntityTypeName, ErrorType, Lossless, NgsiLdMediaType, Property, RawJson},
+    model::{
+        Attribute,
+        AttributeName,
+        Change,
+        Entity,
+        EntityFragment,
+        EntityId,
+        EntityTypeName,
+        ErrorType,
+        Lossless,
+        NgsiLdMediaType,
+        Property,
+        RawJson,
+        Value,
+    },
 };
 
 /// The IRI the `settings` term of the probe context expands to.
@@ -51,13 +65,12 @@ impl Spelling {
     }
 
     /// What a read of the stored Property holds: the literal as the first write left it.
-    fn stored(self) -> AttributeMatcher {
-        match self {
-            Spelling::Keyed => any_attribute()
-                .value_member([SETTINGS.as_str(), "@value", "a"], 1)
-                .value_member([SETTINGS.as_str(), "@value", "b"], 2),
-            Spelling::Typed => any_attribute().value_member(["@value", "a"], 1).value_member(["@value", "b"], 2),
-        }
+    fn stored(self) -> Result<AttributeMatcher> {
+        let literal = Value::JsonLiteral(r#"{"a": 1, "b": 2}"#.parse()?);
+        Ok(match self {
+            Spelling::Keyed => any_attribute().value_member([SETTINGS.as_str()], literal),
+            Spelling::Typed => any_attribute().value(literal),
+        })
     }
 }
 
@@ -76,7 +89,7 @@ async fn create_probe(body_context: &BrokerClient, id: &EntityId, entity_type: &
 /// Expects the entity `id` to read as `create_probe` left it.
 async fn expect_unchanged(broker: &BrokerClient, id: &EntityId, spelling: Spelling) -> Result<()> {
     let retrieved = broker.with_accept(Accept::new(NgsiLdMediaType::Json)).entities().retrieve(id).send().await?;
-    verify_that!(retrieved.body(), has_attribute("config", spelling.stored()))
+    verify_that!(retrieved.body(), has_attribute("config", spelling.stored()?))
 }
 
 /// Pins: Replace Entity, Update Attributes, Append Attributes, Partial Attribute Update and Replace Attribute each

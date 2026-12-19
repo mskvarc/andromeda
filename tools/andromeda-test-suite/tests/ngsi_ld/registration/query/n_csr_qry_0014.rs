@@ -58,7 +58,7 @@ async fn n_csr_qry_0014_an_item_leaving_an_axis_unconstrained_stays_a_candidate_
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .registrations()
         .query()
-        .attrs(vec!["temperature".parse()?])
+        .attrs(vec!["temperature"])
         .send()
         .await?;
     expect_that!(page_3.items(), contains(has_id(&registration_2_id)));

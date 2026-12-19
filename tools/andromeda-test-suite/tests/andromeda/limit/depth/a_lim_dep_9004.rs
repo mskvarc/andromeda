@@ -58,7 +58,7 @@ async fn a_lim_dep_9004_adding_or_modifying_an_instance_past_the_limit_is_refuse
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&nesting_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();
@@ -81,7 +81,7 @@ async fn a_lim_dep_9004_adding_or_modifying_an_instance_past_the_limit_is_refuse
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&nesting_probe_id)
-        .temporal_q(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2000-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution_2 = retrieved_2.body();

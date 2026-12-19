@@ -2,19 +2,19 @@
 //! carries: an entity (Create Entity, Replace Entity), the entities of a batch, a fragment of attributes (Update
 //! Attributes, Append Attributes, Merge Entity), one attribute (Partial Attribute Update), a temporal entity (Create or
 //! Update Temporal Evolution), a fragment of evolutions (Add Attributes to Temporal Evolution), clause 5.6 forwarded
-//! as clause 5.7.1.4 describes, or the copy of a subscription a broker places on a source (clause 5.8.1.4) and the
-//! updates it sends that copy.
+//! as clause 5.7.1.4 describes, or the copy of a subscription a broker places on a source (clause 5.8.1.4).
 //!
 //! The entities are read as a broker would answer them, so the entity and attribute matchers check them. A fragment
 //! names no entity, so it is read as the attributes of an entity whose id and type are placeholders, and one attribute
 //! as the only attribute of such an entity under the name its request path gives: the matchers then check the
-//! attributes, and the placeholders are never compared.
+//! attributes, and the placeholders are never compared. A subscription copy is read as a broker writes a subscription:
+//! it carries the identifier the broker gave it, and the members only a broker writes are optional there.
 
 use indexmap::IndexMap;
 use iri_rs::{Iri, iri};
 use ngsi_ld::{
-    model::{DocumentError, Entity, Input, Lossless, Output, evolution::TemporalEntity},
-    subscription::{Problem, ReadErrorKind, Subscription, SubscriptionFragment},
+    model::{DocumentError, Entity, Lossless, Output, evolution::TemporalEntity},
+    subscription::{Problem, ReadErrorKind, Subscription},
 };
 use sonic_rs::{Object, Value};
 use std::str;
@@ -50,9 +50,6 @@ pub enum ForwardedBodyError {
     /// The model does not read the subscription.
     #[error("the forwarded document is not a subscription the model reads: {0}")]
     Subscription(#[source] DocumentError<ReadErrorKind<Problem>>),
-    /// The model does not read the subscription fragment.
-    #[error("the forwarded document is not a subscription fragment the model reads: {0}")]
-    SubscriptionFragment(#[source] DocumentError<ReadErrorKind<Problem>>),
 }
 
 /// The JSON shape a forwarded body has.
@@ -149,24 +146,14 @@ pub fn evolution_fragment(request: &Request) -> Result<TemporalEntity<Output>, F
     TemporalEntity::<Output>::parse(&wrapped, Lossless::Normalized).map_err(ForwardedBodyError::Evolution)
 }
 
-/// The subscription copy `request` carries: a Create Subscription request (clause 5.8.1.4), read as the input
-/// document it is.
+/// The subscription copy `request` carries: a Create Subscription request (clause 5.8.1.4), with the identifier the
+/// broker gave the copy.
 ///
 /// # Errors
 ///
-/// Returns [`ForwardedBodyError`] when the body is not a subscription the model reads.
-pub fn subscription(request: &Request) -> Result<Subscription<Input>, ForwardedBodyError> {
-    Subscription::<Input>::parse(text(request)?).map_err(ForwardedBodyError::Subscription)
-}
-
-/// The update of a subscription copy `request` carries: an Update Subscription request (clause 5.8.2.4), read as the
-/// fragment it is.
-///
-/// # Errors
-///
-/// Returns [`ForwardedBodyError`] when the body is not a subscription fragment the model reads.
-pub fn subscription_fragment(request: &Request) -> Result<SubscriptionFragment, ForwardedBodyError> {
-    SubscriptionFragment::parse(text(request)?).map_err(ForwardedBodyError::SubscriptionFragment)
+/// Returns [`ForwardedBodyError`] when the body is not a subscription the model reads, one without an `id` included.
+pub fn subscription(request: &Request) -> Result<Subscription<Output>, ForwardedBodyError> {
+    Subscription::<Output>::parse(text(request)?).map_err(ForwardedBodyError::Subscription)
 }
 
 /// The placeholder entity holding `attributes`.
@@ -262,12 +249,12 @@ mod tests {
             r#"{"id":"urn:ngsi-ld:Subscription:copy","type":"Subscription","entities":[{"type":"https://example.org/Vehicle"}],"q":"speed>10","notification":{"endpoint":{"uri":"http://broker.test/notify"}}}"#,
         )?;
         let copy = subscription(&request)?;
-        expect_that!(copy.id().map(ToString::to_string), some(eq("urn:ngsi-ld:Subscription:copy")));
+        expect_that!(copy.id().to_string(), eq("urn:ngsi-ld:Subscription:copy"));
         verify_that!(copy.q(), some(anything()))
     }
 
     #[gtest]
-    fn a_subscription_fragment_without_its_members_is_refused() -> Result<()> {
+    fn a_subscription_copy_without_its_members_is_refused() -> Result<()> {
         let request = forwarded(r#"{"description":"marker"}"#)?;
         verify_that!(subscription(&request), err(anything()))
     }

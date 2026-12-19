@@ -88,7 +88,7 @@ async fn n_fed_tmp_7403_the_local_history_and_the_peer_histories_merge_into_one_
         .with_accept(Accept::any())
         .temporal()
         .retrieve(&vehicle_id)
-        .temporal_q(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::before("2030-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     let evolution = retrieved.body();

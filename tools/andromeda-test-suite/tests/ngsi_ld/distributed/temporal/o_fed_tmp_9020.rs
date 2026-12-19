@@ -91,7 +91,7 @@ async fn o_fed_tmp_9020_a_source_cut_inside_an_instant_is_continued_past_the_las
         .with_accept(Accept::new(NgsiLdMediaType::JsonLd))
         .temporal()
         .retrieve(&partial_temporal_id)
-        .temporal_q(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
+        .selection(temporal_query::after("2020-01-01T00:00:00Z".parse()?))
         .send()
         .await?;
     expect_that!(first.status, eq(StatusCode::PARTIAL_CONTENT));

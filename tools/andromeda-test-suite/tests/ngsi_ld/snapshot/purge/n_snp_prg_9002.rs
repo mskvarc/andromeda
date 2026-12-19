@@ -50,7 +50,9 @@ async fn n_snp_prg_9002_purge_snapshots_honours_parentheses_a_missing_member_a_d
         .or(q::attr("snapshotPriority").eq(10))
         .and(q::attr("endpoint").eq(endpoint.as_str()))
         .build()?;
-    let purged = broker.send_unchecked(broker.unchecked(&PurgeSnapshots { q: &association })?).await;
+    let purged = broker
+        .send_unchecked(broker.unchecked(&PurgeSnapshots::builder().q(&association).build())?)
+        .await;
     expect_that!(&purged, no_content());
     for id in [&snapshot_1_id, &snapshot_3_id] {
         let answer = broker

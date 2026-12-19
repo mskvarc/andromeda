@@ -13,7 +13,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{AttributeName, NgsiLdMediaType, Property, evolution::TemporalEntity},
-    query::temporal_query::TemporalProperty,
+    query::temporal_query::{self, TemporalProperty},
 };
 
 /// Pins: Delete Attribute v of an Entity created through Create Temporal Evolution with three instances records
@@ -49,7 +49,7 @@ async fn o_att_del_9001_a_core_deletion_after_a_temporal_create_records_one_dele
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .temporal()
         .retrieve(&temporal_then_core_id)
-        .time_property(TemporalProperty::DeletedAt)
+        .selection(temporal_query::default_range().time_property(TemporalProperty::DeletedAt))
         .send()
         .await?;
     let evolution = retrieved.body();

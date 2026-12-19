@@ -10,7 +10,7 @@ use crate::{
     hosted_context::{HostedContext, HostedContextError},
 };
 use ngsi_ld::{
-    http::EndpointError,
+    http::ApiEndpointError,
     model::{Context, ContextEntry, Entity, InlineContext, InlineContextError, Output},
 };
 
@@ -40,7 +40,7 @@ pub enum NullMappingError {
     Hosted(#[from] HostedContextError),
     /// The client refused the stored context's reference.
     #[error(transparent)]
-    Endpoint(#[from] EndpointError),
+    Endpoint(#[from] ApiEndpointError),
 }
 
 /// The clients a case writes and reads with under the null-mapping context.
