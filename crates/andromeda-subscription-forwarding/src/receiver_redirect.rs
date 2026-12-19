@@ -71,7 +71,7 @@ impl SubscriptionForwardingService {
     /// expiry, so the update is postponed rather than sent.
     async fn redirect(&self, owed: &OwedRedirect) -> Result<(), SubscriptionForwardingError> {
         let _step = self.lifecycle_steps.async_lock(owed.local.clone()).await;
-        let Some(stored) = self.subscriptions.get(&self.live_target, &owed.local).await? else {
+        let Some(stored) = self.lookup.get(&self.live_target, &owed.local).await? else {
             debug!(subscription = %owed.local, "a redirect names a subscription that no longer exists");
             return Ok(());
         };

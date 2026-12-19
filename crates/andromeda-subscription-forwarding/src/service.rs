@@ -11,7 +11,11 @@ use andromeda_entity::query::EntityQueryService;
 use andromeda_federation::FederationService;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_subscription::{csource::CsrSubscriptionVariant, lifecycle::SubscriptionService, store::SubscriptionStore};
+use andromeda_subscription::{
+    csource::CsrSubscriptionVariant,
+    lifecycle::SubscriptionService,
+    store::{notification_accounting::NotificationAccounting, subscription_lookup::SubscriptionLookup},
+};
 use andromeda_tenancy::tenant_ref::TenantRef;
 use lockable::LockPool;
 use std::{sync::Arc, time::Duration};
@@ -26,8 +30,11 @@ pub struct SubscriptionForwardingService {
     pub(crate) receiver: ReceiverEndpoint,
     /// The tenant the service belongs to.
     pub(crate) tenant: TenantRef,
-    /// The entity subscriptions being mirrored.
-    pub(crate) subscriptions: Arc<dyn SubscriptionStore>,
+    /// The entity subscriptions being mirrored, read back by identifier.
+    pub(crate) lookup: Arc<dyn SubscriptionLookup>,
+    /// Where each re-assembled notification claims its subscription's slot and
+    /// records its outcome.
+    pub(crate) accounting: Arc<dyn NotificationAccounting>,
     /// The context source registration subscriptions the companions live in.
     pub(crate) csource_subscriptions: Arc<SubscriptionService<CsrSubscriptionVariant>>,
     /// The tenant-scoped identifier mappings.

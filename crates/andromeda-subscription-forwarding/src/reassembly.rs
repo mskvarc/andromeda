@@ -281,7 +281,7 @@ impl SubscriptionForwardingService {
             warn!(subscription = %local, sender = %sender, "inbound notification carried a FeatureCollection its forwarded copy did not ask for");
             return Ok(());
         };
-        let Some(stored) = self.subscriptions.get(&self.live_target, &local).await? else {
+        let Some(stored) = self.lookup.get(&self.live_target, &local).await? else {
             debug!(subscription = %local, "notification for a forwarded copy whose local subscription no longer exists");
             return Ok(());
         };
@@ -357,7 +357,7 @@ impl SubscriptionForwardingService {
         // the copy is ready to send, so a copy that failed before it was sent
         // spends no slot and the sender's retry is delivered.
         let gate = NotificationSlotGate::at(generated_at, compiled.cadence(), compiled.endpoint_cooldown.as_ref());
-        let record = match self.subscriptions.claim_notification_slot(&self.live_target, &local, gate).await? {
+        let record = match self.accounting.claim_notification_slot(&self.live_target, &local, gate).await? {
             NotificationSlot::Claimed(record) => record,
             NotificationSlot::Suppressed(_) => {
                 debug!(subscription = %local, "re-assembled notification suppressed by the subscription's throttling or its endpoint's cooldown");
@@ -369,7 +369,7 @@ impl SubscriptionForwardingService {
         } else {
             NotificationOutcome::Failure
         };
-        self.subscriptions
+        self.accounting
             .record_outcomes(&self.live_target, &local, OutcomeTally::new(outcome, record))
             .await?;
         Ok(())

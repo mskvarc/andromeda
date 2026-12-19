@@ -34,7 +34,7 @@ use andromeda_notification::{
     processor::NotificationProcessor,
 };
 use andromeda_retry::schedule::BackoffSchedule;
-use andromeda_subscription::{cache::SubscriptionCache, change::SubscriptionChange, store::SubscriptionStore};
+use andromeda_subscription::{cache::SubscriptionCache, change::SubscriptionChange, store::subscription_lookup::SubscriptionLookup};
 use andromeda_task_runtime::{
     criticality::TaskCriticality,
     detached_work::DetachedWork,
@@ -97,7 +97,7 @@ pub(super) struct CacheReload {
     /// The live branch whose Subscriptions it holds.
     pub(super) target: ContextTarget,
     /// The tenant's entity Subscriptions over the serving stores.
-    pub(super) subscriptions: Arc<dyn SubscriptionStore>,
+    pub(super) lookup: Arc<dyn SubscriptionLookup>,
     /// How the build left the cache, which the first attempt keeps when the
     /// build loaded it.
     pub(super) built: BuiltCache,
@@ -111,7 +111,7 @@ impl CacheReload {
     /// Returns [`NotificationError::Subscription`] when the store cannot list
     /// them; the cache is then left as it was.
     async fn reload(&self) -> Result<(), NotificationError> {
-        self.cache.reload(&self.target, self.subscriptions.as_ref()).await.map_err(Into::into)
+        self.cache.reload(&self.target, self.lookup.as_ref()).await.map_err(Into::into)
     }
 }
 

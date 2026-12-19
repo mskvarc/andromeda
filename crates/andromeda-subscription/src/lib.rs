@@ -3,7 +3,7 @@
 /// The terms the tests of this crate admit a subscription's filters under.
 #[cfg(test)]
 mod admission_fixture;
-/// A subscription store answering only reads, for tests.
+/// A subscription lookup answering as a test configures it, for tests.
 #[cfg(any(test, feature = "test-support"))]
 pub mod answering_store;
 /// The subscriptions whose `q` orders one attribute against a number, routed by

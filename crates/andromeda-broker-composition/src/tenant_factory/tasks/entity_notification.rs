@@ -46,7 +46,11 @@ use andromeda_notification::{
     pending_change::PendingCommits,
     processor::{NotificationProcessor, NotificationProcessorDeps},
 };
-use andromeda_subscription::{change::SubscriptionChange, store::SubscriptionStore};
+use andromeda_postgresql_context_store::subscription::repo::SubscriptionRepository;
+use andromeda_subscription::{
+    change::SubscriptionChange,
+    store::{interval_schedule::IntervalSchedule, notification_accounting::NotificationAccounting, subscription_lookup::SubscriptionLookup},
+};
 use andromeda_task_runtime::{supervisor::TaskSupervisor, wake_trigger::wake_channel};
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -106,12 +110,13 @@ pub(super) fn compose_notification_processor(
     stores: &TenantStores,
     notification_query: Arc<EntityQueryService>,
     transport: &Arc<TransportDispatcher>,
-    subscriptions: &Arc<dyn SubscriptionStore>,
+    subscriptions: &Arc<SubscriptionRepository>,
     pending_commits: Arc<PendingCommits>,
 ) -> Arc<NotificationProcessor> {
     Arc::new(NotificationProcessor::new(NotificationProcessorDeps {
         live_target: storage.live_target.clone(),
-        sub_repo: Arc::clone(subscriptions),
+        lookup: Arc::clone(subscriptions) as Arc<dyn SubscriptionLookup>,
+        accounting: Arc::clone(subscriptions) as Arc<dyn NotificationAccounting>,
         entity_reader: Arc::clone(&stores.entity_ports.reader),
         entity_query: notification_query,
         engine: stores.engine.clone(),
@@ -136,7 +141,7 @@ pub(super) fn change_evaluation(
     if config.notifications.delivery.is_durable() {
         return ChangeEvaluation::Durable;
     }
-    let subscriptions = Arc::new(storage.serving.subscription_repository()) as Arc<dyn SubscriptionStore>;
+    let subscriptions = Arc::new(storage.serving.subscription_repository());
     ChangeEvaluation::Live(compose_notification_processor(
         storage,
         &storage.serving,
@@ -184,7 +189,7 @@ pub(super) fn register_notification_workers(
         CacheReload {
             cache: Arc::clone(&storage.subscription_cache),
             target: storage.live_target.clone(),
-            subscriptions: Arc::new(storage.serving.subscription_repository()) as Arc<dyn SubscriptionStore>,
+            lookup: Arc::new(storage.serving.subscription_repository()),
             built: storage.subscription_cache_built,
         },
         evaluation,
@@ -201,7 +206,7 @@ pub(super) fn register_notification_workers(
 /// storage.
 pub(super) struct IntervalDelivery {
     /// The tenant's entity subscriptions.
-    pub(super) subscriptions: Arc<dyn SubscriptionStore>,
+    pub(super) subscriptions: Arc<SubscriptionRepository>,
     /// The query service the sweep resolves `join` Linked Entities with.
     pub(super) notification_query: Arc<EntityQueryService>,
     /// The dispatcher every worker delivers through.
@@ -223,7 +228,8 @@ pub(super) fn register_interval_notification(
 ) -> Result<(), TenantAssemblyError> {
     let operation = Arc::new(IntervalNotificationOperation::new(IntervalNotificationDeps {
         target: storage.live_target.clone(),
-        sub_repo: delivery.subscriptions,
+        schedule: Arc::clone(&delivery.subscriptions) as Arc<dyn IntervalSchedule>,
+        accounting: delivery.subscriptions,
         entity_reader: Arc::clone(&storage.background.entity_ports.reader),
         entity_query: delivery.notification_query,
         engine: storage.background.engine.clone(),

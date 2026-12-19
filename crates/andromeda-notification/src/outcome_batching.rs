@@ -20,7 +20,7 @@ use andromeda_subscription::{
     error::SubscriptionError,
     notification_slot::{NotificationOutcome, OutcomeRecord},
     outcome_tally::OutcomeTally,
-    store::SubscriptionStore,
+    store::notification_accounting::NotificationAccounting,
 };
 use batch_aint_one::{BatchError, Batcher, BatchingPolicy, Limits, Processor};
 use std::{future::ready, sync::Arc};
@@ -45,7 +45,7 @@ struct OutcomeOwner {
 #[derive(Clone)]
 struct DeliveryStateWrite {
     /// The store holding the delivery-state rows.
-    store: Arc<dyn SubscriptionStore>,
+    accounting: Arc<dyn NotificationAccounting>,
 }
 
 impl Processor for DeliveryStateWrite {
@@ -73,7 +73,7 @@ impl Processor for DeliveryStateWrite {
             tally.include(outcome, record);
             (tally, count.saturating_add(1))
         });
-        self.store.record_outcomes(&key.target, &key.subscription, tally).await.map_err(Arc::new)?;
+        self.accounting.record_outcomes(&key.target, &key.subscription, tally).await.map_err(Arc::new)?;
         Ok(vec![(); count])
     }
 }
@@ -97,9 +97,9 @@ pub(crate) struct OutcomeBatcher {
 }
 
 impl OutcomeBatcher {
-    /// A batcher writing to `store`; it runs a worker task on the current
-    /// Tokio runtime until it is dropped.
-    pub(crate) fn new(store: Arc<dyn SubscriptionStore>) -> OutcomeBatcher {
+    /// A batcher writing to `accounting`; it runs a worker task on the
+    /// current Tokio runtime until it is dropped.
+    pub(crate) fn new(accounting: Arc<dyn NotificationAccounting>) -> OutcomeBatcher {
         let limits = Limits::builder()
             .max_batch_size(MOST_OUTCOMES_PER_WRITE)
             .max_key_concurrency(1)
@@ -108,7 +108,7 @@ impl OutcomeBatcher {
         OutcomeBatcher {
             batcher: Batcher::builder()
                 .name("notification-outcomes")
-                .processor(DeliveryStateWrite { store })
+                .processor(DeliveryStateWrite { accounting })
                 .limits(limits)
                 .batching_policy(BatchingPolicy::Immediate)
                 .build(),

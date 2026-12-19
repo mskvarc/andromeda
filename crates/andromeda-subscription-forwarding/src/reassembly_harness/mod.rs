@@ -196,6 +196,7 @@ impl ReassemblyScene {
         let transport = TransportDispatcher::new(HttpTransportConfig::default(), MqttPoolConfig::default()).expect("the dispatcher builds");
         let csource_subscriptions = SubscriptionService::new(
             subscriptions.clone(),
+            subscriptions.clone(),
             Arc::new(SubscriptionAdmission::new(
                 offline_engine(),
                 CsrSubscriptionVariant::new(offline_engine()),
@@ -241,7 +242,8 @@ impl ReassemblyScene {
             .live_target(ContextTarget::Live)
             .receiver(ReceiverEndpoint::from_advertised(&Url::parse("http://broker.example:1056").expect("a valid origin")).expect("a hierarchical origin"))
             .tenant(TenantRef::UnnamedDefault)
-            .subscriptions(subscriptions.clone())
+            .lookup(subscriptions.clone())
+            .accounting(subscriptions.clone())
             .csource_subscriptions(Arc::new(csource_subscriptions))
             .mappings(maps.clone())
             .redirects(maps.clone())
@@ -359,7 +361,7 @@ impl ReassemblyScene {
     /// The local subscription as the store holds it.
     async fn stored(&self) -> Subscription {
         self.service
-            .subscriptions
+            .lookup
             .get(&ContextTarget::Live, &local_subscription())
             .await
             .expect("the store answers")

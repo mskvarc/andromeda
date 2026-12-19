@@ -35,7 +35,7 @@ use andromeda_subscription::{
     compiled::CompiledCsrSubscription,
     csource_matching::matching_information,
     notification_slot::{NotificationSlot, NotificationSlotGate},
-    store::SubscriptionStore,
+    store::notification_accounting::NotificationAccounting,
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::Utc;
@@ -63,7 +63,7 @@ pub(crate) struct CsourceNotificationDelivery {
     target: ContextTarget,
     /// The store the notification slot is claimed from and the outcome
     /// recorded in.
-    sub_repo: Arc<dyn SubscriptionStore>,
+    accounting: Arc<dyn NotificationAccounting>,
     /// The processor compacting the notified registrations back through the
     /// subscription's @context.
     engine: JsonLdEngine,
@@ -77,14 +77,14 @@ impl CsourceNotificationDelivery {
     /// Construct the delivery half over the ports it addresses.
     pub(crate) const fn new(
         target: ContextTarget,
-        sub_repo: Arc<dyn SubscriptionStore>,
+        accounting: Arc<dyn NotificationAccounting>,
         engine: JsonLdEngine,
         transport: Arc<TransportDispatcher>,
         tenant: TenantRef,
     ) -> CsourceNotificationDelivery {
         CsourceNotificationDelivery {
             target,
-            sub_repo,
+            accounting,
             engine,
             transport,
             tenant,
@@ -167,7 +167,7 @@ impl CsourceNotificationDelivery {
         }
 
         let record = match self
-            .sub_repo
+            .accounting
             .claim_notification_slot(
                 &self.target,
                 sub_id,
@@ -189,7 +189,7 @@ impl CsourceNotificationDelivery {
         let context = claimed_notification_context(
             &self.engine,
             subscription.jsonld_context.as_ref(),
-            self.sub_repo.as_ref(),
+            self.accounting.as_ref(),
             &self.target,
             sub_id,
             record,
@@ -231,7 +231,7 @@ impl CsourceNotificationDelivery {
     /// Record the outcome `delivered` on its subscription: `timesSent`,
     /// `lastNotification` and the success or failure stamp (clause 5.11.7).
     pub(crate) async fn record(&self, delivered: DeliveredNotification) {
-        if let Err(error) = self.sub_repo.record_outcomes(&self.target, &delivered.subscription_id, delivered.tally).await {
+        if let Err(error) = self.accounting.record_outcomes(&self.target, &delivered.subscription_id, delivered.tally).await {
             debug!("Failed to record the CSR notification outcome for {}: {}", delivered.subscription_id, error);
         }
     }

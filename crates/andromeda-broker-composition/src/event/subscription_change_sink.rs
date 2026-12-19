@@ -3,7 +3,7 @@
 use andromeda_subscription::{
     cache::SubscriptionCache,
     change::{SubscriptionChange, SubscriptionChangeSink},
-    store::SubscriptionStore,
+    store::subscription_lookup::SubscriptionLookup,
 };
 use futures::future::BoxFuture;
 use std::sync::Arc;
@@ -47,7 +47,7 @@ pub(crate) struct CoherentSubscriptionChangeSink {
     /// The entity-subscription matcher's cache, updated before each send.
     cache: Arc<SubscriptionCache>,
     /// The store the cache reads a changed subscription from.
-    repository: Arc<dyn SubscriptionStore>,
+    lookup: Arc<dyn SubscriptionLookup>,
 }
 
 impl CoherentSubscriptionChangeSink {
@@ -56,16 +56,16 @@ impl CoherentSubscriptionChangeSink {
     pub(crate) const fn new(
         sender: broadcast::Sender<SubscriptionChange>,
         cache: Arc<SubscriptionCache>,
-        repository: Arc<dyn SubscriptionStore>,
+        lookup: Arc<dyn SubscriptionLookup>,
     ) -> CoherentSubscriptionChangeSink {
-        CoherentSubscriptionChangeSink { sender, cache, repository }
+        CoherentSubscriptionChangeSink { sender, cache, lookup }
     }
 }
 
 impl SubscriptionChangeSink<SubscriptionChange> for CoherentSubscriptionChangeSink {
     fn publish(&self, change: SubscriptionChange) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            match self.cache.handle_change(&change, self.repository.as_ref()).await {
+            match self.cache.handle_change(&change, self.lookup.as_ref()).await {
                 Ok(()) => {}
                 Err(error) if error.is_transient() => warn!(
                     ?change,
@@ -91,7 +91,7 @@ mod tests {
         answering_store::{AnsweringStore, StoredAnswer},
         cache::SubscriptionCache,
         change::{SubscriptionChange, SubscriptionChangeSink},
-        store::SubscriptionStore,
+        store::subscription_lookup::SubscriptionLookup,
     };
     use andromeda_tenancy::tenant_ref::TenantRef;
     use pretty_assertions::assert_eq;
@@ -108,7 +108,7 @@ mod tests {
     fn sink(store: &Arc<AnsweringStore>) -> (CoherentSubscriptionChangeSink, Arc<SubscriptionCache>, broadcast::Receiver<SubscriptionChange>) {
         let (sender, receiver) = broadcast::channel(4);
         let cache = Arc::new(SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality));
-        let sink = CoherentSubscriptionChangeSink::new(sender, Arc::clone(&cache), Arc::clone(store) as Arc<dyn SubscriptionStore>);
+        let sink = CoherentSubscriptionChangeSink::new(sender, Arc::clone(&cache), Arc::clone(store) as Arc<dyn SubscriptionLookup>);
         (sink, cache, receiver)
     }
 

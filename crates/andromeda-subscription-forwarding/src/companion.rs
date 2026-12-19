@@ -270,7 +270,7 @@ impl SubscriptionForwardingService {
     /// made it active again keeps what it placed, and a deletion has torn
     /// everything down already.
     async fn follow_expiry(&self, local: &Identifier) -> Result<(), SubscriptionForwardingError> {
-        let Some(stored) = self.subscriptions.get(&self.live_target, local).await? else {
+        let Some(stored) = self.lookup.get(&self.live_target, local).await? else {
             debug!(subscription = %local, "expired subscription was deleted before its withdrawal");
             return Ok(());
         };

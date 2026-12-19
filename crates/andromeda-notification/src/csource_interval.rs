@@ -21,7 +21,11 @@ use andromeda_delivery::dispatch::TransportDispatcher;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_model::{notification::CsrTriggerReason, registration::ContextSourceRegistration};
 use andromeda_registration::store::RegistrationStore;
-use andromeda_subscription::{compilation::compile_csource_subscription, store::SubscriptionStore, stored_subscription::StoredSubscription};
+use andromeda_subscription::{
+    compilation::compile_csource_subscription,
+    store::{interval_schedule::IntervalSchedule, notification_accounting::NotificationAccounting},
+    stored_subscription::StoredSubscription,
+};
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
@@ -36,7 +40,7 @@ pub struct CsourceIntervalNotificationOperation {
     /// The tenant branch the due subscriptions are read from.
     target: ContextTarget,
     /// The store the due subscriptions are read from.
-    sub_repo: Arc<dyn SubscriptionStore>,
+    schedule: Arc<dyn IntervalSchedule>,
     /// The store the matching registrations are read from.
     csr_repo: Arc<dyn RegistrationStore>,
     /// The delivery half every context source notification goes through.
@@ -44,10 +48,13 @@ pub struct CsourceIntervalNotificationOperation {
 }
 
 impl CsourceIntervalNotificationOperation {
-    /// Construct interval evaluation over focused subscription, registration, and delivery capabilities.
+    /// Construct interval evaluation reading the due subscriptions from
+    /// `schedule`, the registrations they match from `csr_repo`, and claiming
+    /// and recording each notification on `accounting`.
     pub fn new(
         target: ContextTarget,
-        sub_repo: Arc<dyn SubscriptionStore>,
+        schedule: Arc<dyn IntervalSchedule>,
+        accounting: Arc<dyn NotificationAccounting>,
         csr_repo: Arc<dyn RegistrationStore>,
         engine: JsonLdEngine,
         transport: Arc<TransportDispatcher>,
@@ -55,9 +62,9 @@ impl CsourceIntervalNotificationOperation {
     ) -> CsourceIntervalNotificationOperation {
         CsourceIntervalNotificationOperation {
             target: target.clone(),
-            sub_repo: Arc::clone(&sub_repo),
+            schedule,
             csr_repo,
-            delivery: CsourceNotificationDelivery::new(target, sub_repo, engine, transport, tenant),
+            delivery: CsourceNotificationDelivery::new(target, accounting, engine, transport, tenant),
         }
     }
 
@@ -69,7 +76,7 @@ impl CsourceIntervalNotificationOperation {
     /// Returns [`NotificationError::Subscription`] when the subscription store
     /// cannot report the due interval subscriptions.
     pub async fn due(&self, cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, NotificationError> {
-        Ok(self.sub_repo.find_due_interval_subscriptions(&self.target, cutoff).await?)
+        Ok(self.schedule.find_due_interval_subscriptions(&self.target, cutoff).await?)
     }
 
     /// Prepare the notification of one subscription found due, of the
@@ -127,6 +134,6 @@ impl CsourceIntervalNotificationOperation {
     /// Returns [`NotificationError::Subscription`] when the store cannot report
     /// the next due instant.
     pub async fn next_due(&self, cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, NotificationError> {
-        self.sub_repo.next_interval_due(&self.target, cutoff).await.map_err(NotificationError::from)
+        self.schedule.next_interval_due(&self.target, cutoff).await.map_err(NotificationError::from)
     }
 }

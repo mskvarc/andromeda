@@ -12,7 +12,12 @@ use andromeda_subscription::{
     notification_slot::{NotificationSlot, NotificationSlotGate, OutcomeRecord},
     notifying_since::{NotifyingRestart, NotifyingSince},
     outcome_tally::OutcomeTally,
-    store::{SubscriptionFields, SubscriptionStore},
+    store::{
+        SubscriptionFields,
+        notification_accounting::NotificationAccounting,
+        subscription_lookup::SubscriptionLookup,
+        subscription_records::SubscriptionRecords,
+    },
     stored_subscription::StoredSubscription,
 };
 use async_trait::async_trait;
@@ -24,7 +29,7 @@ use std::sync::{
 };
 use tokio::{sync::Notify, task::yield_now};
 
-/// The surrogate key the one stored subscription is stored under.
+/// The surrogate key every stored subscription reads back under.
 const KEY: i64 = 1;
 
 /// The instant every document the store writes was created and modified at.
@@ -97,6 +102,16 @@ impl RecordingSubscriptions {
             .cloned()
     }
 
+    /// Every subscription stored, as the store reads it back.
+    fn subscriptions(&self) -> Result<Vec<Subscription>, SubscriptionError> {
+        self.documents
+            .lock()
+            .expect("the documents are never poisoned")
+            .iter()
+            .map(|document| sonic_rs::from_value(document).map_err(SubscriptionError::from))
+            .collect()
+    }
+
     /// Whether a subscription is stored under `id`.
     pub(crate) fn holds(&self, id: &Identifier) -> bool {
         self.document(id).is_some()
@@ -151,28 +166,45 @@ impl RecordingSubscriptions {
     }
 }
 
-#[async_trait]
-impl SubscriptionStore for RecordingSubscriptions {
-    async fn get(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
-        let Some(document) = self.document(id) else {
-            return Ok(None);
-        };
-        let subscription: Subscription = sonic_rs::from_value(&document)?;
-        let key = SubscriptionKey::try_from(KEY).map_err(|_unrepresentable| SubscriptionError::StoreUnavailable)?;
-        let since = StoreInstant::new(subscription.lifecycle.created_at);
-        let notifying_since = NotifyingSince {
+/// `subscription` as the store reads it back, under [`KEY`] and notified of
+/// every change since its creation.
+fn stored(subscription: Subscription) -> Result<StoredSubscription, SubscriptionError> {
+    let key = SubscriptionKey::try_from(KEY).map_err(|_unrepresentable| SubscriptionError::StoreUnavailable)?;
+    let since = StoreInstant::new(subscription.lifecycle.created_at);
+    Ok(StoredSubscription {
+        key,
+        subscription,
+        notifying_since: NotifyingSince {
             active: since,
             selected: since,
-        };
-        Ok(Some(StoredSubscription {
-            key,
-            subscription,
-            notifying_since,
-        }))
+        },
+    })
+}
+
+#[async_trait]
+impl SubscriptionLookup for RecordingSubscriptions {
+    async fn get(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
+        self.document(id)
+            .map(|document| sonic_rs::from_value(&document).map_err(SubscriptionError::from).and_then(stored))
+            .transpose()
     }
 
-    async fn list(&self, _target: &ContextTarget, _window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
-        Err(SubscriptionError::StoreUnavailable)
+    async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
+        self.subscriptions()?
+            .into_iter()
+            .filter(|subscription| subscription.lifecycle.standing.status == SubscriptionStatus::Active)
+            .map(stored)
+            .collect()
+    }
+}
+
+#[async_trait]
+impl SubscriptionRecords for RecordingSubscriptions {
+    async fn list(&self, _target: &ContextTarget, window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
+        let mut subscriptions = self.subscriptions()?;
+        subscriptions.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+        let total = i64::try_from(subscriptions.len()).expect("a countable store");
+        Ok((window.cut(subscriptions, |subscription| subscription.id.as_str()), total))
     }
 
     async fn delete(&self, _target: &ContextTarget, id: &Identifier) -> Result<u64, SubscriptionError> {
@@ -191,39 +223,18 @@ impl SubscriptionStore for RecordingSubscriptions {
         Ok(self.holds(id))
     }
 
-    async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(SubscriptionError::StoreUnavailable)
-    }
-
-    async fn claim_notification_slot(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _gate: NotificationSlotGate,
-    ) -> Result<NotificationSlot, SubscriptionError> {
-        self.claims.fetch_add(1, Ordering::SeqCst);
-        Ok(NotificationSlot::Claimed(OutcomeRecord::OutcomeOnly))
-    }
-
-    async fn record_outcomes(&self, _target: &ContextTarget, _id: &Identifier, tally: OutcomeTally) -> Result<(), SubscriptionError> {
-        self.successes.fetch_add(tally.successes(), Ordering::SeqCst);
-        Ok(())
-    }
-
-    async fn expire_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-        Err(SubscriptionError::StoreUnavailable)
-    }
-
-    async fn find_due_interval_subscriptions(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(SubscriptionError::StoreUnavailable)
-    }
-
-    async fn next_interval_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, SubscriptionError> {
-        Err(SubscriptionError::StoreUnavailable)
-    }
-
-    async fn record_interval_tick(&self, _target: &ContextTarget, _id: &Identifier, _cutoff: DateTime<Utc>) -> Result<(), SubscriptionError> {
-        Err(SubscriptionError::StoreUnavailable)
+    async fn expire_due(&self, _target: &ContextTarget, cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
+        let mut documents = self.documents.lock().expect("the documents are never poisoned");
+        let mut expired = Vec::new();
+        for document in documents.iter_mut() {
+            let subscription: Subscription = sonic_rs::from_value(document)?;
+            let standing = &subscription.lifecycle.standing;
+            if standing.status != SubscriptionStatus::Expired && standing.expires_at.is_some_and(|expires_at| expires_at <= cutoff) {
+                document["status"] = json!("expired");
+                expired.push(subscription.id);
+            }
+        }
+        Ok(expired)
     }
 
     /// Stores the selection and the context source filter of the
@@ -281,5 +292,23 @@ impl SubscriptionStore for RecordingSubscriptions {
         yield_now().await;
         self.updates_in_flight.fetch_sub(1, Ordering::SeqCst);
         Ok(1)
+    }
+}
+
+#[async_trait]
+impl NotificationAccounting for RecordingSubscriptions {
+    async fn claim_notification_slot(
+        &self,
+        _target: &ContextTarget,
+        _id: &Identifier,
+        _gate: NotificationSlotGate,
+    ) -> Result<NotificationSlot, SubscriptionError> {
+        self.claims.fetch_add(1, Ordering::SeqCst);
+        Ok(NotificationSlot::Claimed(OutcomeRecord::OutcomeOnly))
+    }
+
+    async fn record_outcomes(&self, _target: &ContextTarget, _id: &Identifier, tally: OutcomeTally) -> Result<(), SubscriptionError> {
+        self.successes.fetch_add(tally.successes(), Ordering::SeqCst);
+        Ok(())
     }
 }

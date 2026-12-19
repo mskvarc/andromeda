@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_subscription::{
     notification_slot::{NotificationOutcome, NotificationSlot, NotificationSlotGate, OutcomeRecord, Suppression},
     outcome_tally::OutcomeTally,
-    store::SubscriptionStore,
+    store::notification_accounting::NotificationAccounting,
 };
 use iri_rs::IriBuf;
 use tracing::{debug, warn};
@@ -30,7 +30,7 @@ use tracing::{debug, warn};
 pub(crate) async fn claimed_notification_context(
     engine: &JsonLdEngine,
     jsonld_context: Option<&IriBuf>,
-    sub_repo: &dyn SubscriptionStore,
+    accounting: &dyn NotificationAccounting,
     target: &ContextTarget,
     subscription_id: &Identifier,
     record: OutcomeRecord,
@@ -39,7 +39,7 @@ pub(crate) async fn claimed_notification_context(
         Ok(context) => Some(context),
         Err(error) => {
             warn!(subscription = %subscription_id, %error, "the jsonldContext of the subscription cannot be loaded");
-            record_failure(sub_repo, target, subscription_id, record).await;
+            record_failure(accounting, target, subscription_id, record).await;
             None
         }
     }
@@ -69,7 +69,7 @@ pub(crate) enum UnclaimedContext {
 pub(crate) async fn unclaimed_notification_context(
     engine: &JsonLdEngine,
     jsonld_context: Option<&IriBuf>,
-    sub_repo: &dyn SubscriptionStore,
+    accounting: &dyn NotificationAccounting,
     target: &ContextTarget,
     subscription_id: &Identifier,
     gate: NotificationSlotGate,
@@ -78,9 +78,9 @@ pub(crate) async fn unclaimed_notification_context(
         Ok(context) => UnclaimedContext::Resolved(context),
         Err(error) => {
             warn!(subscription = %subscription_id, %error, "the jsonldContext of the subscription cannot be loaded");
-            match sub_repo.claim_notification_slot(target, subscription_id, gate.unstamped()).await {
+            match accounting.claim_notification_slot(target, subscription_id, gate.unstamped()).await {
                 Ok(NotificationSlot::Claimed(_)) => {
-                    record_failure(sub_repo, target, subscription_id, OutcomeRecord::OutcomeOnly).await;
+                    record_failure(accounting, target, subscription_id, OutcomeRecord::OutcomeOnly).await;
                     UnclaimedContext::Failed
                 }
                 Ok(NotificationSlot::Suppressed(suppression)) => UnclaimedContext::Suppressed(suppression),
@@ -94,8 +94,8 @@ pub(crate) async fn unclaimed_notification_context(
 }
 
 /// Record the notification of `subscription_id` as failed with `record`.
-async fn record_failure(sub_repo: &dyn SubscriptionStore, target: &ContextTarget, subscription_id: &Identifier, record: OutcomeRecord) {
-    if let Err(error) = sub_repo
+async fn record_failure(accounting: &dyn NotificationAccounting, target: &ContextTarget, subscription_id: &Identifier, record: OutcomeRecord) {
+    if let Err(error) = accounting
         .record_outcomes(target, subscription_id, OutcomeTally::new(NotificationOutcome::Failure, record))
         .await
     {
@@ -109,108 +109,56 @@ mod tests {
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_jsonld::engine::processor::JsonLdEngine;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
-    use andromeda_ngsi_ld_query::page_window::PageWindow;
     use andromeda_subscription::{
         error::SubscriptionError,
         notification_slot::{DeliveryStamps, NotificationOutcome, NotificationSlot, NotificationSlotGate, OutcomeRecord, Suppression},
-        notifying_since::NotifyingRestart,
         outcome_tally::OutcomeTally,
-        store::{SubscriptionFields, SubscriptionStore},
-        stored_subscription::StoredSubscription,
+        store::notification_accounting::NotificationAccounting,
     };
     use async_trait::async_trait;
     use chrono::{DateTime, Utc};
     use iri_rs::IriBuf;
     use std::sync::Mutex;
 
-    /// A store whose exercised operations are `record_outcome`, which it
-    /// records, and `claim_notification_slot`, which answers `slot` (a
-    /// saturated store when there is none); every other operation answers a
-    /// saturated store.
-    #[derive(Default)]
+    /// A store recording every outcome written to it, which answers each slot
+    /// claim with `slot`.
     struct FailureRecordingStore {
-        slot: Option<NotificationSlot>,
+        slot: NotificationSlot,
         failures: Mutex<Vec<(Identifier, OutcomeTally)>>,
     }
 
     impl FailureRecordingStore {
+        fn answering(slot: NotificationSlot) -> FailureRecordingStore {
+            FailureRecordingStore {
+                slot,
+                failures: Mutex::new(Vec::new()),
+            }
+        }
+
+        /// A store whose every slot is free.
+        fn with_free_slots() -> FailureRecordingStore {
+            FailureRecordingStore::answering(NotificationSlot::Claimed(OutcomeRecord::OutcomeOnly))
+        }
+
         fn failures(&self) -> Vec<(Identifier, OutcomeTally)> {
             self.failures.lock().expect("the failure record is never poisoned").clone()
         }
     }
 
     #[async_trait]
-    impl SubscriptionStore for FailureRecordingStore {
-        async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
-        async fn list(&self, _target: &ContextTarget, _window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
-        async fn delete(&self, _target: &ContextTarget, _id: &Identifier) -> Result<u64, SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
-        async fn exists(&self, _target: &ContextTarget, _id: &Identifier) -> Result<bool, SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
-        async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
+    impl NotificationAccounting for FailureRecordingStore {
         async fn claim_notification_slot(
             &self,
             _target: &ContextTarget,
             _id: &Identifier,
             _gate: NotificationSlotGate,
         ) -> Result<NotificationSlot, SubscriptionError> {
-            self.slot.ok_or(SubscriptionError::StoreSaturated)
+            Ok(self.slot)
         }
 
         async fn record_outcomes(&self, _target: &ContextTarget, id: &Identifier, tally: OutcomeTally) -> Result<(), SubscriptionError> {
             self.failures.lock().expect("the failure record is never poisoned").push((id.clone(), tally));
             Ok(())
-        }
-
-        async fn expire_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
-        async fn find_due_interval_subscriptions(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
-        async fn next_interval_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
-        async fn record_interval_tick(&self, _target: &ContextTarget, _id: &Identifier, _cutoff: DateTime<Utc>) -> Result<(), SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
-        async fn create_subscription(
-            &self,
-            _target: &ContextTarget,
-            _id: &Identifier,
-            _fields: &SubscriptionFields<'_>,
-            _status: SubscriptionStatus,
-        ) -> Result<(), SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
-        }
-
-        async fn update_subscription(
-            &self,
-            _target: &ContextTarget,
-            _id: &Identifier,
-            _fields: &SubscriptionFields<'_>,
-            _status: SubscriptionStatus,
-            _restart: NotifyingRestart,
-        ) -> Result<u64, SubscriptionError> {
-            Err(SubscriptionError::StoreSaturated)
         }
     }
 
@@ -233,7 +181,7 @@ mod tests {
     /// notification, with what its claim left the outcome to record.
     #[tokio::test]
     async fn an_unloadable_jsonld_context_records_the_notification_as_failed() {
-        let store = FailureRecordingStore::default();
+        let store = FailureRecordingStore::with_free_slots();
         let unreachable = IriBuf::new("https://example.com/unreachable.jsonld".to_owned()).expect("a valid IRI");
 
         let context = claimed_notification_context(
@@ -274,10 +222,7 @@ mod tests {
     /// notification and moves no `lastNotification` a `throttling` window reads.
     #[tokio::test]
     async fn an_unloadable_context_before_the_claim_records_the_outcome_alone_when_the_gate_admits() {
-        let store = FailureRecordingStore {
-            slot: Some(NotificationSlot::Claimed(OutcomeRecord::OutcomeOnly)),
-            ..FailureRecordingStore::default()
-        };
+        let store = FailureRecordingStore::with_free_slots();
 
         let resolved = unclaimed(&store, Some(&unreachable_context())).await;
 
@@ -293,10 +238,7 @@ mod tests {
     #[tokio::test]
     async fn an_unloadable_context_before_the_claim_records_nothing_when_the_gate_refuses() {
         let refusal = Suppression::Windowed(DeliveryStamps::default());
-        let store = FailureRecordingStore {
-            slot: Some(NotificationSlot::Suppressed(refusal)),
-            ..FailureRecordingStore::default()
-        };
+        let store = FailureRecordingStore::answering(NotificationSlot::Suppressed(refusal));
 
         let resolved = unclaimed(&store, Some(&unreachable_context())).await;
 
@@ -307,7 +249,7 @@ mod tests {
     /// A loadable context leaves the slot untouched and records nothing.
     #[tokio::test]
     async fn a_loadable_context_before_the_claim_touches_nothing() {
-        let store = FailureRecordingStore::default();
+        let store = FailureRecordingStore::with_free_slots();
 
         let resolved = unclaimed(&store, None).await;
 
@@ -319,7 +261,7 @@ mod tests {
     /// recorded once the notification is sent.
     #[tokio::test]
     async fn a_readable_jsonld_context_records_nothing() {
-        let store = FailureRecordingStore::default();
+        let store = FailureRecordingStore::with_free_slots();
 
         let context = claimed_notification_context(&offline_engine(), None, &store, &ContextTarget::Live, &subscription(), counting_record()).await;
 

@@ -10,14 +10,14 @@
 
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_snapshot::store::SnapshotStore;
-use andromeda_subscription::{cache::SubscriptionCache, store::SubscriptionStore};
+use andromeda_subscription::{cache::SubscriptionCache, store::subscription_lookup::SubscriptionLookup};
 
 /// Load the active Subscriptions of every Snapshot the tenant holds into
 /// `cache`.
 ///
 /// A branch that cannot be listed is logged and skipped, as the live target's
 /// load is: the runtime still serves, and each other branch is loaded.
-pub(super) async fn load_snapshot_subscriptions(cache: &SubscriptionCache, snapshots: &dyn SnapshotStore, subscriptions: &(impl SubscriptionStore + ?Sized)) {
+pub(super) async fn load_snapshot_subscriptions(cache: &SubscriptionCache, snapshots: &dyn SnapshotStore, lookup: &(impl SubscriptionLookup + ?Sized)) {
     let targets = match snapshots.published_targets().await {
         Ok(targets) => targets,
         Err(error) => {
@@ -26,7 +26,7 @@ pub(super) async fn load_snapshot_subscriptions(cache: &SubscriptionCache, snaps
         }
     };
     for target in targets.into_iter().map(ContextTarget::Snapshot) {
-        if let Err(error) = cache.reload(&target, subscriptions).await {
+        if let Err(error) = cache.reload(&target, lookup).await {
             tracing::error!(%error, ?target, "failed to load a snapshot's subscriptions into the cache");
         }
     }

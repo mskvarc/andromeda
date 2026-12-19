@@ -10,14 +10,14 @@ use andromeda_delivery::dispatch::TransportDispatcher;
 use andromeda_entity::query::EntityQueryService;
 use andromeda_federation::FederationService;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
-use andromeda_postgresql_context_store::subscription_forwarding::repo::SubscriptionForwardingRepository;
+use andromeda_postgresql_context_store::{subscription::repo::SubscriptionRepository, subscription_forwarding::repo::SubscriptionForwardingRepository};
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
     entity::EntitySubscriptionVariant,
     filter_admission::SubscriptionFilterAdmission,
     forwarding_hook::SubscriptionForwardingHook,
     lifecycle::SubscriptionService,
-    store::SubscriptionStore,
+    store::{notification_accounting::NotificationAccounting, subscription_lookup::SubscriptionLookup, subscription_records::SubscriptionRecords},
 };
 use andromeda_subscription_forwarding::{
     mapping::{ForwardedSubscriptionRouter, SubscriptionForwardingStore},
@@ -118,11 +118,20 @@ pub(super) fn compose_subscription_services(
     request_deadline: Duration,
 ) -> SubscriptionServices {
     let csource = csource_subscription_service(&storage.serving, signals, filter_admission);
-    let store = Arc::new(storage.serving.subscription_repository()) as Arc<dyn SubscriptionStore>;
-    let forwarding =
-        edge.map(|edge| compose_subscription_forwarding(edge, storage, dispatcher, entity_query, &csource, &store, placement_lease(request_deadline)));
+    let repository = Arc::new(storage.serving.subscription_repository());
+    let forwarding = edge.map(|edge| {
+        compose_subscription_forwarding(
+            edge,
+            storage,
+            dispatcher,
+            entity_query,
+            &csource,
+            &repository,
+            placement_lease(request_deadline),
+        )
+    });
     SubscriptionServices {
-        entity: entity_subscription_service(storage, store, &storage.serving.engine, signals, filter_admission, forwarding.as_ref()),
+        entity: entity_subscription_service(storage, &repository, &storage.serving.engine, signals, filter_admission, forwarding.as_ref()),
         csource,
         forwarding,
     }
@@ -137,9 +146,9 @@ pub(super) fn compose_expiring_subscriptions(
     filter_admission: SubscriptionFilterAdmission,
     forwarding: Option<&Arc<SubscriptionForwardingService>>,
 ) -> ExpiringSubscriptions {
-    let store = Arc::new(storage.background.subscription_repository()) as Arc<dyn SubscriptionStore>;
+    let repository = Arc::new(storage.background.subscription_repository());
     ExpiringSubscriptions {
-        entity: entity_subscription_service(storage, store, &storage.background.engine, signals, filter_admission, forwarding),
+        entity: entity_subscription_service(storage, &repository, &storage.background.engine, signals, filter_admission, forwarding),
         csource: csource_subscription_service(&storage.background, signals, filter_admission),
     }
 }
@@ -151,31 +160,34 @@ fn csource_subscription_service(
     signals: &TenantSignals,
     filter_admission: SubscriptionFilterAdmission,
 ) -> Arc<SubscriptionService<CsrSubscriptionVariant>> {
+    let repository = Arc::new(stores.csource_subscription_repository());
     Arc::new(SubscriptionService::new(
-        Arc::new(stores.csource_subscription_repository()),
+        Arc::clone(&repository) as Arc<dyn SubscriptionLookup>,
+        repository,
         Arc::new(csource_subscription_admission(stores.engine.clone(), filter_admission)),
         Some(Arc::new(BroadcastSubscriptionChangeSink::new(signals.csource_subscription.clone()))),
     ))
 }
 
-/// The entity subscription service over `store`, processing JSON-LD with
+/// The entity subscription service over `repository`, processing JSON-LD with
 /// `engine`, whose changes keep the tenant's one subscription cache current,
 /// with the distributed side of its lifecycle run by `forwarding`.
 fn entity_subscription_service(
     storage: &TenantStorage,
-    store: Arc<dyn SubscriptionStore>,
+    repository: &Arc<SubscriptionRepository>,
     engine: &JsonLdEngine,
     signals: &TenantSignals,
     filter_admission: SubscriptionFilterAdmission,
     forwarding: Option<&Arc<SubscriptionForwardingService>>,
 ) -> Arc<SubscriptionService<EntitySubscriptionVariant>> {
     let service = SubscriptionService::new(
-        Arc::clone(&store),
+        Arc::clone(repository) as Arc<dyn SubscriptionLookup>,
+        Arc::clone(repository) as Arc<dyn SubscriptionRecords>,
         Arc::new(entity_subscription_admission(engine.clone(), filter_admission)),
         Some(Arc::new(CoherentSubscriptionChangeSink::new(
             signals.subscription.clone(),
             Arc::clone(&storage.subscription_cache),
-            store,
+            Arc::clone(repository) as Arc<dyn SubscriptionLookup>,
         ))),
     );
     Arc::new(match forwarding {
@@ -192,7 +204,7 @@ fn compose_subscription_forwarding(
     dispatcher: &Arc<TransportDispatcher>,
     entity_query: &Arc<EntityQueryService>,
     csource_subscriptions: &Arc<SubscriptionService<CsrSubscriptionVariant>>,
-    subscriptions: &Arc<dyn SubscriptionStore>,
+    subscriptions: &Arc<SubscriptionRepository>,
     placement_lease: Duration,
 ) -> Arc<SubscriptionForwardingService> {
     Arc::new(
@@ -200,7 +212,8 @@ fn compose_subscription_forwarding(
             .live_target(storage.live_target.clone())
             .receiver(edge.receiver)
             .tenant(storage.tenant.clone())
-            .subscriptions(Arc::clone(subscriptions))
+            .lookup(Arc::clone(subscriptions) as Arc<dyn SubscriptionLookup>)
+            .accounting(Arc::clone(subscriptions) as Arc<dyn NotificationAccounting>)
             .csource_subscriptions(Arc::clone(csource_subscriptions))
             .mappings(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn SubscriptionForwardingStore>)
             .redirects(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn RedirectLedger>)

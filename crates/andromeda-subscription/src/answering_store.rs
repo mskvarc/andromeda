@@ -1,19 +1,17 @@
-//! A subscription store answering only `get` and `list_active`, for tests of
-//! code that reads a subscription back.
+//! A subscription lookup answering as a test configures it, for tests of code
+//! that reads a subscription back.
 
 use crate::{
     error::SubscriptionError,
-    notification_slot::{NotificationSlot, NotificationSlotGate},
-    notifying_since::{NotifyingRestart, NotifyingSince},
-    outcome_tally::OutcomeTally,
-    store::{SubscriptionFields, SubscriptionStore},
+    notifying_since::NotifyingSince,
+    store::subscription_lookup::SubscriptionLookup,
     stored_subscription::StoredSubscription,
 };
 use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
-use andromeda_ngsi_ld_query::{geo::geo_constraint::GeoConstraint, name_stage::Expanded, page_window::PageWindow};
+use andromeda_ngsi_ld_model::subscription::Subscription;
+use andromeda_ngsi_ld_query::{geo::geo_constraint::GeoConstraint, name_stage::Expanded};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -42,9 +40,8 @@ pub struct ListedSubscription {
     pub geo_q: Option<GeoConstraint<Expanded>>,
 }
 
-/// A subscription store that answers `get` as `answer` says and counts the
-/// reads, and lists the active subscriptions it was built with; every other
-/// operation is refused as a saturated store.
+/// A subscription lookup that answers `get` as `answer` says and counts the
+/// reads, and lists the active subscriptions it was built with.
 #[derive(Debug)]
 pub struct AnsweringStore {
     /// How every `get` is answered.
@@ -108,7 +105,7 @@ fn stored(id: &Identifier, key: i64, geo_q: Option<&GeoConstraint<Expanded>>) ->
 }
 
 #[async_trait]
-impl SubscriptionStore for AnsweringStore {
+impl SubscriptionLookup for AnsweringStore {
     async fn get(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
         let read = self.reads.fetch_add(1, Ordering::Relaxed);
         match self.answer {
@@ -122,18 +119,6 @@ impl SubscriptionStore for AnsweringStore {
         }
     }
 
-    async fn list(&self, _target: &ContextTarget, _window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn delete(&self, _target: &ContextTarget, _id: &Identifier) -> Result<u64, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn exists(&self, _target: &ContextTarget, _id: &Identifier) -> Result<bool, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
     async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
         let listed = self.listed.as_ref().ok_or(SubscriptionError::StoreSaturated)?;
         listed
@@ -141,55 +126,5 @@ impl SubscriptionStore for AnsweringStore {
             .zip(1..)
             .map(|(subscription, key)| stored(&subscription.id, key, subscription.geo_q.as_ref()))
             .collect()
-    }
-
-    async fn claim_notification_slot(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _gate: NotificationSlotGate,
-    ) -> Result<NotificationSlot, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn record_outcomes(&self, _target: &ContextTarget, _id: &Identifier, _tally: OutcomeTally) -> Result<(), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn expire_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn find_due_interval_subscriptions(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn next_interval_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn record_interval_tick(&self, _target: &ContextTarget, _id: &Identifier, _cutoff: DateTime<Utc>) -> Result<(), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn create_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-    ) -> Result<(), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn update_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-        _restart: NotifyingRestart,
-    ) -> Result<u64, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
     }
 }

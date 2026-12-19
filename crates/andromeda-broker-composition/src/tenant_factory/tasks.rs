@@ -72,10 +72,7 @@ use andromeda_ngsi_ld_model::notification::CsrChangeEvent;
 use andromeda_notification::pending_change::{PendingChange, PendingCommits};
 use andromeda_postgresql_temporal_store::{history_due::HistorySchedule, repo::TemporalRepository};
 use andromeda_snapshot::status_delivery_signal::StatusDeliverySignal;
-use andromeda_subscription::{
-    change::{CsourceSubscriptionChange, SubscriptionChange},
-    store::SubscriptionStore,
-};
+use andromeda_subscription::change::{CsourceSubscriptionChange, SubscriptionChange};
 use andromeda_task_runtime::{
     detached_work::DetachedWork,
     keyed_slots::KeyedSlots,
@@ -252,8 +249,8 @@ pub(super) fn supervise_tasks(
     register_storage_upkeep(&task_supervisor, config, storage, spatial_catch_up_wake, &pacer)?;
     register_entity_side_effects(&task_supervisor, config, storage, writes, &entity, side_effect_wake, Arc::clone(&pacer))?;
     register_mqtt_health_probe(&task_supervisor, &storage.tenant, transport)?;
-    let entity_subscriptions = Arc::new(storage.background.subscription_repository()) as Arc<dyn SubscriptionStore>;
-    let csource_subscriptions = Arc::new(storage.background.csource_subscription_repository()) as Arc<dyn SubscriptionStore>;
+    let entity_subscriptions = Arc::new(storage.background.subscription_repository());
+    let csource_subscriptions = Arc::new(storage.background.csource_subscription_repository());
     let notification_query = compose_notification_query(storage, &storage.background, &services.tenant_services.forwarding, config);
     let notification_processor = compose_notification_processor(
         storage,

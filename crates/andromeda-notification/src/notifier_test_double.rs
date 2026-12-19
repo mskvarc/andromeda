@@ -1,6 +1,7 @@
 //! The ports a notifier is built on, as doubles for tests of what it decides
 //! before it reads anything: a subscription store that records every slot it
-//! is asked for and refuses each, and an entity store that holds nothing.
+//! is asked for and refuses each, a subscription store that holds nothing, and
+//! an entity store that holds nothing.
 
 use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
 use andromeda_context_space::context_target::ContextTarget;
@@ -21,10 +22,7 @@ use andromeda_entity::{
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::{
-    notification::SysAttrsSnapshot,
-    subscription::{Subscription, SubscriptionStatus},
-};
+use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
@@ -36,9 +34,8 @@ use andromeda_ngsi_ld_query::{
 use andromeda_subscription::{
     error::SubscriptionError,
     notification_slot::{DeliveryStamps, NotificationSlot, NotificationSlotGate, Suppression},
-    notifying_since::NotifyingRestart,
     outcome_tally::OutcomeTally,
-    store::{SubscriptionFields, SubscriptionStore},
+    store::{interval_schedule::IntervalSchedule, notification_accounting::NotificationAccounting, subscription_lookup::SubscriptionLookup},
     stored_subscription::StoredSubscription,
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
@@ -52,7 +49,7 @@ use std::{
 
 /// A subscription store that records the gate of every slot it is asked for
 /// and answers each as suppressed, so a notifier that reaches its claim stops
-/// there; every other operation answers a saturated store.
+/// there, and accepts every outcome written to it.
 #[derive(Default)]
 pub(crate) struct ClaimRecordingStore {
     claims: Mutex<Vec<(Identifier, NotificationSlotGate)>>,
@@ -66,27 +63,7 @@ impl ClaimRecordingStore {
 }
 
 #[async_trait]
-impl SubscriptionStore for ClaimRecordingStore {
-    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn list(&self, _target: &ContextTarget, _window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn delete(&self, _target: &ContextTarget, _id: &Identifier) -> Result<u64, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn exists(&self, _target: &ContextTarget, _id: &Identifier) -> Result<bool, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
+impl NotificationAccounting for ClaimRecordingStore {
     async fn claim_notification_slot(
         &self,
         _target: &ContextTarget,
@@ -98,44 +75,37 @@ impl SubscriptionStore for ClaimRecordingStore {
     }
 
     async fn record_outcomes(&self, _target: &ContextTarget, _id: &Identifier, _tally: OutcomeTally) -> Result<(), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
+        Ok(())
+    }
+}
+
+/// A subscription store holding no subscription: none to read back, and none
+/// due.
+pub(crate) struct NoSubscriptions;
+
+#[async_trait]
+impl SubscriptionLookup for NoSubscriptions {
+    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
+        Ok(None)
     }
 
-    async fn expire_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
+    async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
+        Ok(Vec::new())
     }
+}
 
+#[async_trait]
+impl IntervalSchedule for NoSubscriptions {
     async fn find_due_interval_subscriptions(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
+        Ok(Vec::new())
     }
 
     async fn next_interval_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
+        Ok(None)
     }
 
     async fn record_interval_tick(&self, _target: &ContextTarget, _id: &Identifier, _cutoff: DateTime<Utc>) -> Result<(), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn create_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-    ) -> Result<(), SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
-    }
-
-    async fn update_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-        _restart: NotifyingRestart,
-    ) -> Result<u64, SubscriptionError> {
-        Err(SubscriptionError::StoreSaturated)
+        Ok(())
     }
 }
 

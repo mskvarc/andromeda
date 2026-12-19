@@ -8,15 +8,14 @@ use crate::{
     filter_admission::SubscriptionFilterAdmission,
     forwarding_hook::{ForwardedCopy, SubscriptionForwardingHook, SubscriptionTeardown},
     lifecycle::{SubscriptionService, generate_id},
-    notification_slot::{NotificationSlot, NotificationSlotGate},
     notifying_since::{NotifyingRestart, NotifyingSince, SinceRestart},
-    outcome_tally::OutcomeTally,
-    store::{SubscriptionFields, SubscriptionStore},
+    store::{SubscriptionFields, subscription_lookup::SubscriptionLookup, subscription_records::SubscriptionRecords},
     stored_subscription::StoredSubscription,
     subscription_admission::SubscriptionAdmission,
     subscription_context::SubscriptionContext,
     subscription_invariant::SubscriptionInvariant,
     subscription_validation_reason::SubscriptionValidationReason,
+    variant::SubscriptionVariant,
 };
 use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
 use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
@@ -89,9 +88,10 @@ fn generated_subscription_identifiers_are_ngsi_ld_urns() {
     ));
 }
 
-/// One observable step of a subscription deletion or expiry.
+/// One observable step of a lifecycle operation, taken by the store or by the
+/// forwarding hook.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum TeardownStep {
+enum LifecycleStep {
     /// The hook read what the deletion must tear down.
     TeardownCaptured,
     /// The store deleted the subscription row.
@@ -102,106 +102,214 @@ enum TeardownStep {
     RowsExpired,
     /// The hook was told this subscription expired.
     Withdrawn(Identifier),
+    /// The store wrote a subscription.
+    Written(WrittenSubscription),
+}
+
+/// What one create or update asked the store to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WrittenSubscription {
+    /// The `jsonldContext` written.
+    jsonld_context: Option<IriBuf>,
+    /// The status written.
+    status: SubscriptionStatus,
+    /// The instants of the subscription's [`NotifyingSince`] the write
+    /// restarted.
+    restart: NotifyingRestart,
 }
 
 /// The order the steps happened in, shared by the store and the hook.
-type TeardownLog = Arc<Mutex<Vec<TeardownStep>>>;
+type StepLog = Arc<Mutex<Vec<LifecycleStep>>>;
 
-fn record(log: &TeardownLog, step: TeardownStep) {
-    log.lock().expect("the teardown log is never poisoned").push(step);
+fn record(log: &StepLog, step: LifecycleStep) {
+    log.lock().expect("the step log is never poisoned").push(step);
 }
 
-/// A store whose only exercised operations are `delete`, which reports
-/// `rows_deleted`, and `expire_due`, which transitions `expiring`; each logs
-/// its step.
-struct DeletingStore {
-    log: TeardownLog,
-    rows_deleted: u64,
-    expiring: Vec<Identifier>,
+fn steps(log: &StepLog) -> Vec<LifecycleStep> {
+    log.lock().expect("the step log is never poisoned").clone()
 }
 
-fn unused(method: &str) -> SubscriptionError {
-    panic!("{}", format!("DeletingStore::{method} is not exercised by the teardown tests"))
+/// The first write the store was asked for, or `None` when it was asked for
+/// none.
+fn written(log: &StepLog) -> Option<WrittenSubscription> {
+    steps(log).into_iter().find_map(|step| match step {
+        LifecycleStep::Written(written) => Some(written),
+        LifecycleStep::TeardownCaptured | LifecycleStep::RowDeleted | LifecycleStep::TornDown(_) | LifecycleStep::RowsExpired | LifecycleStep::Withdrawn(_) => {
+            None
+        }
+    })
+}
+
+/// A store whose subscriptions are the ones it was built with. It reads and
+/// lists them as the PostgreSQL store does, and logs each write it is asked
+/// for, answering it as that store would without applying it.
+struct HeldSubscriptions {
+    /// The subscriptions held, in identifier order.
+    held: Vec<Subscription>,
+    /// The log each write is recorded in.
+    log: StepLog,
+}
+
+impl HeldSubscriptions {
+    fn new(mut held: Vec<Subscription>, log: &StepLog) -> HeldSubscriptions {
+        held.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+        HeldSubscriptions { held, log: Arc::clone(log) }
+    }
+
+    fn holds(&self, id: &Identifier) -> bool {
+        self.held.iter().any(|subscription| &subscription.id == id)
+    }
+
+    /// The held subscriptions `selects` keeps, each under its place in
+    /// identifier order counted from 1, notified of every change since the
+    /// epoch.
+    fn stored(&self, selects: impl Fn(&Subscription) -> bool) -> Vec<StoredSubscription> {
+        self.held
+            .iter()
+            .zip(1_i64..)
+            .filter(|(subscription, _)| selects(subscription))
+            .map(|(subscription, key)| StoredSubscription {
+                key: SubscriptionKey::try_from(key).expect("a positive key"),
+                subscription: subscription.clone(),
+                notifying_since: since_creation(),
+            })
+            .collect()
+    }
 }
 
 #[async_trait]
-impl SubscriptionStore for DeletingStore {
-    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
-        Err(unused("get"))
-    }
-
-    async fn list(&self, _target: &ContextTarget, _window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
-        Err(unused("list"))
-    }
-
-    async fn delete(&self, _target: &ContextTarget, _id: &Identifier) -> Result<u64, SubscriptionError> {
-        record(&self.log, TeardownStep::RowDeleted);
-        Ok(self.rows_deleted)
-    }
-
-    async fn exists(&self, _target: &ContextTarget, _id: &Identifier) -> Result<bool, SubscriptionError> {
-        Err(unused("exists"))
+impl SubscriptionLookup for HeldSubscriptions {
+    async fn get(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
+        Ok(self.stored(|subscription| &subscription.id == id).pop())
     }
 
     async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(unused("list_active"))
+        Ok(self.stored(|subscription| subscription.lifecycle.standing.status == SubscriptionStatus::Active))
+    }
+}
+
+#[async_trait]
+impl SubscriptionRecords for HeldSubscriptions {
+    async fn list(&self, _target: &ContextTarget, window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
+        let total = i64::try_from(self.held.len()).expect("a countable store");
+        Ok((window.cut(self.held.clone(), |subscription| subscription.id.as_str()), total))
     }
 
-    async fn claim_notification_slot(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _gate: NotificationSlotGate,
-    ) -> Result<NotificationSlot, SubscriptionError> {
-        Err(unused("claim_notification_slot"))
+    async fn delete(&self, _target: &ContextTarget, id: &Identifier) -> Result<u64, SubscriptionError> {
+        record(&self.log, LifecycleStep::RowDeleted);
+        Ok(u64::from(self.holds(id)))
     }
 
-    async fn record_outcomes(&self, _target: &ContextTarget, _id: &Identifier, _tally: OutcomeTally) -> Result<(), SubscriptionError> {
-        Err(unused("record_outcomes"))
+    async fn exists(&self, _target: &ContextTarget, id: &Identifier) -> Result<bool, SubscriptionError> {
+        Ok(self.holds(id))
     }
 
-    async fn expire_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-        record(&self.log, TeardownStep::RowsExpired);
-        Ok(self.expiring.clone())
-    }
-
-    async fn find_due_interval_subscriptions(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(unused("find_due_interval_subscriptions"))
-    }
-
-    async fn next_interval_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, SubscriptionError> {
-        Err(unused("next_interval_due"))
-    }
-
-    async fn record_interval_tick(&self, _target: &ContextTarget, _id: &Identifier, _cutoff: DateTime<Utc>) -> Result<(), SubscriptionError> {
-        Err(unused("record_interval_tick"))
+    async fn expire_due(&self, _target: &ContextTarget, cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
+        record(&self.log, LifecycleStep::RowsExpired);
+        Ok(self
+            .held
+            .iter()
+            .filter(|subscription| {
+                let standing = &subscription.lifecycle.standing;
+                standing.status != SubscriptionStatus::Expired && standing.expires_at.is_some_and(|expires_at| expires_at <= cutoff)
+            })
+            .map(|subscription| subscription.id.clone())
+            .collect())
     }
 
     async fn create_subscription(
         &self,
         _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
+        id: &Identifier,
+        fields: &SubscriptionFields<'_>,
+        status: SubscriptionStatus,
     ) -> Result<(), SubscriptionError> {
-        Err(unused("create_subscription"))
+        if self.holds(id) {
+            return Err(SubscriptionError::already_exists(id));
+        }
+        // A create starts both instants at its own transaction.
+        let restart = NotifyingRestart {
+            active: SinceRestart::Restarted,
+            selected: SinceRestart::Restarted,
+        };
+        record(
+            &self.log,
+            LifecycleStep::Written(WrittenSubscription {
+                jsonld_context: fields.jsonld_context.cloned(),
+                status,
+                restart,
+            }),
+        );
+        Ok(())
     }
 
     async fn update_subscription(
         &self,
         _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-        _restart: NotifyingRestart,
+        id: &Identifier,
+        fields: &SubscriptionFields<'_>,
+        status: SubscriptionStatus,
+        restart: NotifyingRestart,
     ) -> Result<u64, SubscriptionError> {
-        Err(unused("update_subscription"))
+        if !self.holds(id) {
+            return Ok(0);
+        }
+        record(
+            &self.log,
+            LifecycleStep::Written(WrittenSubscription {
+                jsonld_context: fields.jsonld_context.cloned(),
+                status,
+                restart,
+            }),
+        );
+        Ok(1)
     }
+}
+
+fn offline_engine() -> JsonLdEngine {
+    JsonLdEngine::builder().allow_remote(false).build().expect("engine builds")
+}
+
+/// A lifecycle over `store` admitting every endpoint, with `engine` and
+/// `variant`.
+fn lifecycle<V: SubscriptionVariant>(store: HeldSubscriptions, engine: JsonLdEngine, variant: V) -> SubscriptionService<V> {
+    let store = Arc::new(store);
+    SubscriptionService::new(
+        Arc::<HeldSubscriptions>::clone(&store),
+        store,
+        Arc::new(SubscriptionAdmission::new(
+            engine,
+            variant,
+            Arc::new(AcceptingEndpointValidator),
+            filter_admission(),
+        )),
+        None,
+    )
+}
+
+/// An entity subscription lifecycle over `store`, processing JSON-LD with
+/// `engine`.
+fn entity_lifecycle(engine: JsonLdEngine, store: HeldSubscriptions) -> SubscriptionService<EntitySubscriptionVariant> {
+    lifecycle(store, engine.clone(), EntitySubscriptionVariant::new(engine))
+}
+
+/// An active subscription to Vehicles under `id`.
+fn vehicle_subscription(id: &str) -> Subscription {
+    sonic_rs::from_value(&json!({
+        "id": id,
+        "type": "Subscription",
+        "entities": [{ "type": "https://example.com/Vehicle" }],
+        "notification": { "endpoint": { "uri": "http://receiver.example.com/notify" } },
+        "status": "active",
+        "createdAt": "2026-01-01T00:00:00Z",
+        "modifiedAt": "2026-01-01T00:00:00Z"
+    }))
+    .expect("the fixture is a valid subscription")
 }
 
 /// A hook that hands out a fixed teardown and logs every teardown step.
 struct RecordingHook {
-    log: TeardownLog,
+    log: StepLog,
     teardown: SubscriptionTeardown,
 }
 
@@ -216,17 +324,17 @@ impl SubscriptionForwardingHook for RecordingHook {
     }
 
     async fn teardown_of(&self, _id: &Identifier) -> Result<SubscriptionTeardown, SubscriptionError> {
-        record(&self.log, TeardownStep::TeardownCaptured);
+        record(&self.log, LifecycleStep::TeardownCaptured);
         Ok(self.teardown.clone())
     }
 
     async fn deleted(&self, _id: &Identifier, teardown: &SubscriptionTeardown) -> Result<(), SubscriptionError> {
-        record(&self.log, TeardownStep::TornDown(teardown.clone()));
+        record(&self.log, LifecycleStep::TornDown(teardown.clone()));
         Ok(())
     }
 
     async fn expired(&self, id: &Identifier) -> Result<(), SubscriptionError> {
-        record(&self.log, TeardownStep::Withdrawn(id.clone()));
+        record(&self.log, LifecycleStep::Withdrawn(id.clone()));
         Ok(())
     }
 }
@@ -253,32 +361,22 @@ fn captured_teardown() -> SubscriptionTeardown {
     }
 }
 
-fn service(log: &TeardownLog, rows_deleted: u64) -> SubscriptionService<CsrSubscriptionVariant> {
-    expiring_service(log, rows_deleted, Vec::new())
-}
-
-fn expiring_service(log: &TeardownLog, rows_deleted: u64, expiring: Vec<Identifier>) -> SubscriptionService<CsrSubscriptionVariant> {
-    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
-    let store = DeletingStore {
-        log: Arc::clone(log),
-        rows_deleted,
-        expiring,
-    };
+/// A context source subscription lifecycle over a store holding `held`,
+/// whose store and forwarding hook log their steps in `log`.
+fn csource_lifecycle(log: &StepLog, held: Vec<Subscription>) -> SubscriptionService<CsrSubscriptionVariant> {
+    let engine = offline_engine();
     let hook = RecordingHook {
         log: Arc::clone(log),
         teardown: captured_teardown(),
     };
-    SubscriptionService::new(
-        Arc::new(store),
-        Arc::new(SubscriptionAdmission::new(
-            engine.clone(),
-            CsrSubscriptionVariant::new(engine),
-            Arc::new(AcceptingEndpointValidator),
-            filter_admission(),
-        )),
-        None,
-    )
-    .with_forwarding_hook(Arc::new(hook))
+    lifecycle(HeldSubscriptions::new(held, log), engine.clone(), CsrSubscriptionVariant::new(engine)).with_forwarding_hook(Arc::new(hook))
+}
+
+/// A subscription to Vehicles under `id`, expired once `expires_at` passes.
+fn expiring_subscription(id: &str, expires_at: DateTime<Utc>) -> Subscription {
+    let mut subscription = vehicle_subscription(id);
+    subscription.lifecycle.standing.expires_at = Some(expires_at);
+    subscription
 }
 
 /// Clause 5.8.5.4: the forwarding mappings cascade with the subscription row,
@@ -286,16 +384,17 @@ fn expiring_service(log: &TeardownLog, rows_deleted: u64, expiring: Vec<Identifi
 /// handed to the hook unchanged after it has.
 #[tokio::test]
 async fn a_deletion_captures_its_teardown_before_the_row_and_hands_it_over_after() {
-    let log = TeardownLog::default();
-    let deleted = service(&log, 1).delete(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:local")).await;
+    let log = StepLog::default();
+    let deleted = csource_lifecycle(&log, vec![vehicle_subscription("urn:ngsi-ld:Subscription:local")])
+        .delete(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:local"))
+        .await;
     assert!(deleted.is_ok(), "{deleted:?}");
-    let steps = log.lock().expect("the teardown log is never poisoned").clone();
     assert_eq!(
-        steps,
+        steps(&log),
         vec![
-            TeardownStep::TeardownCaptured,
-            TeardownStep::RowDeleted,
-            TeardownStep::TornDown(captured_teardown()),
+            LifecycleStep::TeardownCaptured,
+            LifecycleStep::RowDeleted,
+            LifecycleStep::TornDown(captured_teardown()),
         ]
     );
 }
@@ -304,11 +403,12 @@ async fn a_deletion_captures_its_teardown_before_the_row_and_hands_it_over_after
 /// nothing is torn down for a subscription that did not exist.
 #[tokio::test]
 async fn deleting_an_unknown_subscription_tears_nothing_down() {
-    let log = TeardownLog::default();
-    let deleted = service(&log, 0).delete(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:unknown")).await;
+    let log = StepLog::default();
+    let deleted = csource_lifecycle(&log, Vec::new())
+        .delete(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:unknown"))
+        .await;
     assert!(matches!(deleted, Err(SubscriptionError::NotFound { .. })), "{deleted:?}");
-    let steps = log.lock().expect("the teardown log is never poisoned").clone();
-    assert_eq!(steps, vec![TeardownStep::TeardownCaptured, TeardownStep::RowDeleted]);
+    assert_eq!(steps(&log), vec![LifecycleStep::TeardownCaptured, LifecycleStep::RowDeleted]);
 }
 
 /// Clause 5.8.1.4: an expired subscription sends no notification, so each one
@@ -316,17 +416,23 @@ async fn deleting_an_unknown_subscription_tears_nothing_down() {
 /// is marked expired, as a deletion would be.
 #[tokio::test]
 async fn an_expiry_withdraws_every_expired_subscription_after_the_transition() {
-    let log = TeardownLog::default();
-    let expiring = vec![uri("urn:ngsi-ld:Subscription:first"), uri("urn:ngsi-ld:Subscription:second")];
-    let expired = expiring_service(&log, 0, expiring.clone()).expire_due(&ContextTarget::Live, Utc::now()).await;
-    assert_eq!(expired.ok(), Some(expiring));
-    let steps = log.lock().expect("the teardown log is never poisoned").clone();
+    let log = StepLog::default();
+    let cutoff = Utc::now();
+    let held = vec![
+        expiring_subscription("urn:ngsi-ld:Subscription:first", cutoff - Duration::hours(1)),
+        expiring_subscription("urn:ngsi-ld:Subscription:second", cutoff - Duration::hours(1)),
+    ];
+    let expired = csource_lifecycle(&log, held).expire_due(&ContextTarget::Live, cutoff).await;
     assert_eq!(
-        steps,
+        expired.ok(),
+        Some(vec![uri("urn:ngsi-ld:Subscription:first"), uri("urn:ngsi-ld:Subscription:second")])
+    );
+    assert_eq!(
+        steps(&log),
         vec![
-            TeardownStep::RowsExpired,
-            TeardownStep::Withdrawn(uri("urn:ngsi-ld:Subscription:first")),
-            TeardownStep::Withdrawn(uri("urn:ngsi-ld:Subscription:second")),
+            LifecycleStep::RowsExpired,
+            LifecycleStep::Withdrawn(uri("urn:ngsi-ld:Subscription:first")),
+            LifecycleStep::Withdrawn(uri("urn:ngsi-ld:Subscription:second")),
         ]
     );
 }
@@ -342,116 +448,18 @@ fn snapshot_target() -> ContextTarget {
 /// nothing from the context sources.
 #[tokio::test]
 async fn an_expiry_in_a_snapshot_withdraws_nothing() {
-    let log = TeardownLog::default();
-    let expired = expiring_service(&log, 0, vec![uri("urn:ngsi-ld:Subscription:first")])
-        .expire_due(&snapshot_target(), Utc::now())
+    let log = StepLog::default();
+    let cutoff = Utc::now();
+    let expired = csource_lifecycle(&log, vec![expiring_subscription("urn:ngsi-ld:Subscription:first", cutoff - Duration::hours(1))])
+        .expire_due(&snapshot_target(), cutoff)
         .await;
     assert!(expired.is_ok(), "{expired:?}");
-    let steps = log.lock().expect("the teardown log is never poisoned").clone();
-    assert_eq!(steps, vec![TeardownStep::RowsExpired]);
+    assert_eq!(steps(&log), vec![LifecycleStep::RowsExpired]);
 }
 
 /// The core context release a subscriber chose explicitly for its
 /// notifications.
 const CHOSEN_CONTEXT: &str = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld";
-
-/// The `jsonldContext` an update wrote, recorded by [`UpdatingStore`].
-type WrittenContext = Arc<Mutex<Option<Option<IriBuf>>>>;
-
-/// The status an update wrote, recorded by [`UpdatingStore`].
-type WrittenStatus = Arc<Mutex<Option<SubscriptionStatus>>>;
-
-/// What an update restarted, recorded by [`UpdatingStore`].
-type WrittenRestart = Arc<Mutex<Option<NotifyingRestart>>>;
-
-/// A store holding one subscription, which records the `jsonldContext`, the
-/// status and the restarted instants an update writes back.
-struct UpdatingStore {
-    stored: Subscription,
-    written: WrittenContext,
-    status: WrittenStatus,
-    restart: WrittenRestart,
-}
-
-#[async_trait]
-impl SubscriptionStore for UpdatingStore {
-    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
-        Ok(Some(StoredSubscription {
-            key: SubscriptionKey::try_from(1_i64).expect("a positive key"),
-            subscription: self.stored.clone(),
-            notifying_since: since_creation(),
-        }))
-    }
-
-    async fn list(&self, _target: &ContextTarget, _window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
-        Err(unused("list"))
-    }
-
-    async fn delete(&self, _target: &ContextTarget, _id: &Identifier) -> Result<u64, SubscriptionError> {
-        Err(unused("delete"))
-    }
-
-    async fn exists(&self, _target: &ContextTarget, _id: &Identifier) -> Result<bool, SubscriptionError> {
-        Ok(true)
-    }
-
-    async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(unused("list_active"))
-    }
-
-    async fn claim_notification_slot(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _gate: NotificationSlotGate,
-    ) -> Result<NotificationSlot, SubscriptionError> {
-        Err(unused("claim_notification_slot"))
-    }
-
-    async fn record_outcomes(&self, _target: &ContextTarget, _id: &Identifier, _tally: OutcomeTally) -> Result<(), SubscriptionError> {
-        Err(unused("record_outcomes"))
-    }
-
-    async fn expire_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-        Err(unused("expire_due"))
-    }
-
-    async fn find_due_interval_subscriptions(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(unused("find_due_interval_subscriptions"))
-    }
-
-    async fn next_interval_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, SubscriptionError> {
-        Err(unused("next_interval_due"))
-    }
-
-    async fn record_interval_tick(&self, _target: &ContextTarget, _id: &Identifier, _cutoff: DateTime<Utc>) -> Result<(), SubscriptionError> {
-        Err(unused("record_interval_tick"))
-    }
-
-    async fn create_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-    ) -> Result<(), SubscriptionError> {
-        Err(unused("create_subscription"))
-    }
-
-    async fn update_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        fields: &SubscriptionFields<'_>,
-        status: SubscriptionStatus,
-        restart: NotifyingRestart,
-    ) -> Result<u64, SubscriptionError> {
-        *self.written.lock().expect("the written context is never poisoned") = Some(fields.jsonld_context.cloned());
-        *self.status.lock().expect("the written status is never poisoned") = Some(status);
-        *self.restart.lock().expect("the written restart is never poisoned") = Some(restart);
-        Ok(1)
-    }
-}
 
 /// The instants of a subscription created at the epoch and never restarted.
 fn since_creation() -> NotifyingSince {
@@ -462,41 +470,25 @@ fn since_creation() -> NotifyingSince {
     }
 }
 
+/// Update `stored` with `fragment` under `context`, over a store holding it
+/// alone that logs what it is asked to write in `log`.
+async fn update_stored(stored: Subscription, fragment: Value, context: &AdmittedContext, log: &StepLog) -> Result<(), SubscriptionError> {
+    let service = entity_lifecycle(offline_engine(), HeldSubscriptions::new(vec![stored], log));
+    let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
+    service
+        .update(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:stored"), request, context)
+        .await
+}
+
 /// What an update of `fragment` restarts of a stored subscription standing
 /// at `status` with no `expiresAt`.
 async fn restart_written_after_update(status: SubscriptionStatus, fragment: Value) -> NotifyingRestart {
-    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
     let mut stored = subscription_with_chosen_context();
     stored.lifecycle.standing.status = status;
-    let written = WrittenRestart::default();
-    let store = UpdatingStore {
-        stored,
-        written: WrittenContext::default(),
-        status: WrittenStatus::default(),
-        restart: Arc::clone(&written),
-    };
-    let service = SubscriptionService::new(
-        Arc::new(store),
-        Arc::new(SubscriptionAdmission::new(
-            engine.clone(),
-            EntitySubscriptionVariant::new(engine),
-            Arc::new(AcceptingEndpointValidator),
-            filter_admission(),
-        )),
-        None,
-    );
-    let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
-    let updated = service
-        .update(
-            &ContextTarget::Live,
-            &uri("urn:ngsi-ld:Subscription:stored"),
-            request,
-            &AdmittedContext::core_only(),
-        )
-        .await;
+    let log = StepLog::default();
+    let updated = update_stored(stored, fragment, &AdmittedContext::core_only(), &log).await;
     assert!(updated.is_ok(), "{updated:?}");
-    let recorded = *written.lock().expect("the written restart is never poisoned");
-    recorded.expect("the update wrote the subscription back")
+    written(&log).expect("the update wrote the subscription back").restart
 }
 
 /// Table 5.2.12-1 `isActive`: a paused subscription set active again may be
@@ -568,33 +560,13 @@ async fn written_context_after_update(fragment: Value, context: &ContextSpec) ->
 /// the `jsonldContext` of the write the store was asked for, or nothing when
 /// the update asked for no write.
 async fn written_after_update(fragment: Value, context: &ContextSpec) -> Option<Option<IriBuf>> {
-    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
-    let context = admit_user_context(&engine, SubmittedContext::from(context.clone()))
+    let context = admit_user_context(&offline_engine(), SubmittedContext::from(context.clone()))
         .await
         .expect("the context is admitted");
-    let written = WrittenContext::default();
-    let store = UpdatingStore {
-        stored: subscription_with_chosen_context(),
-        written: Arc::clone(&written),
-        status: WrittenStatus::default(),
-        restart: WrittenRestart::default(),
-    };
-    let service = SubscriptionService::new(
-        Arc::new(store),
-        Arc::new(SubscriptionAdmission::new(
-            engine.clone(),
-            EntitySubscriptionVariant::new(engine),
-            Arc::new(AcceptingEndpointValidator),
-            filter_admission(),
-        )),
-        None,
-    );
-    let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
-    let updated = service
-        .update(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:stored"), request, &context)
-        .await;
+    let log = StepLog::default();
+    let updated = update_stored(subscription_with_chosen_context(), fragment, &context, &log).await;
     assert!(updated.is_ok(), "{updated:?}");
-    written.lock().expect("the written context is never poisoned").clone()
+    written(&log).map(|written| written.jsonld_context)
 }
 
 /// Clause 5.5.8 acts only for each member of the Fragment, so the empty
@@ -606,35 +578,9 @@ async fn the_empty_fragment_writes_nothing() {
 
 /// Update `stored` with `fragment`, answering the outcome and whether the store was asked to write.
 async fn update_outcome(stored: Subscription, fragment: Value) -> (Result<(), SubscriptionError>, bool) {
-    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
-    let written = WrittenContext::default();
-    let store = UpdatingStore {
-        stored,
-        written: Arc::clone(&written),
-        status: WrittenStatus::default(),
-        restart: WrittenRestart::default(),
-    };
-    let service = SubscriptionService::new(
-        Arc::new(store),
-        Arc::new(SubscriptionAdmission::new(
-            engine.clone(),
-            EntitySubscriptionVariant::new(engine),
-            Arc::new(AcceptingEndpointValidator),
-            filter_admission(),
-        )),
-        None,
-    );
-    let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
-    let outcome = service
-        .update(
-            &ContextTarget::Live,
-            &uri("urn:ngsi-ld:Subscription:stored"),
-            request,
-            &AdmittedContext::core_only(),
-        )
-        .await;
-    let asked = written.lock().expect("the written context is never poisoned").is_some();
-    (outcome, asked)
+    let log = StepLog::default();
+    let outcome = update_stored(stored, fragment, &AdmittedContext::core_only(), &log).await;
+    (outcome, written(&log).is_some())
 }
 
 /// An entity subscription whose stored `q` the store could not read, so it holds no `q` and selects nothing.
@@ -681,39 +627,13 @@ async fn an_update_that_deletes_the_unreadable_member_is_accepted() {
 /// reads `status` although its `expiresAt` has passed, as it does between the
 /// due instant and the sweep that persists the expiry.
 async fn status_written_after_update(status: SubscriptionStatus, fragment: Value) -> SubscriptionStatus {
-    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
     let mut stored = subscription_with_chosen_context();
     stored.lifecycle.standing.status = status;
     stored.lifecycle.standing.expires_at = Some(Utc::now() - Duration::hours(1));
-    let written = WrittenStatus::default();
-    let store = UpdatingStore {
-        stored,
-        written: WrittenContext::default(),
-        status: Arc::clone(&written),
-        restart: WrittenRestart::default(),
-    };
-    let service = SubscriptionService::new(
-        Arc::new(store),
-        Arc::new(SubscriptionAdmission::new(
-            engine.clone(),
-            EntitySubscriptionVariant::new(engine),
-            Arc::new(AcceptingEndpointValidator),
-            filter_admission(),
-        )),
-        None,
-    );
-    let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
-    let updated = service
-        .update(
-            &ContextTarget::Live,
-            &uri("urn:ngsi-ld:Subscription:stored"),
-            request,
-            &AdmittedContext::core_only(),
-        )
-        .await;
+    let log = StepLog::default();
+    let updated = update_stored(stored, fragment, &AdmittedContext::core_only(), &log).await;
     assert!(updated.is_ok(), "{updated:?}");
-    let recorded = *written.lock().expect("the written status is never poisoned");
-    recorded.expect("the update wrote the status")
+    written(&log).expect("the update wrote the status").status
 }
 
 /// Clause 5.8.2.4: removing `expiresAt` leaves an expired subscription
@@ -789,8 +709,9 @@ const SCOPED_CONTEXT: &str = "https://example.com/scoped.jsonld";
 static CONTEXT_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// A service over the stored subscription whose engine resolves
-/// [`SCOPED_CONTEXT`] and nothing else, with what its store was asked to write.
-fn service_serving_a_scoped_context() -> (SubscriptionService<EntitySubscriptionVariant>, WrittenContext) {
+/// [`SCOPED_CONTEXT`] and nothing else, with the log of what its store was
+/// asked to write.
+fn service_serving_a_scoped_context() -> (SubscriptionService<EntitySubscriptionVariant>, StepLog) {
     let sequence = CONTEXT_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let path = env::temp_dir().join(format!("andromeda-subscription-scoped-context-{}-{sequence}.jsonld", process::id()));
     fs::write(
@@ -804,24 +725,9 @@ fn service_serving_a_scoped_context() -> (SubscriptionService<EntitySubscription
         .build()
         .expect("engine builds");
     fs::remove_file(&path).expect("the temporary context is removable");
-    let written = WrittenContext::default();
-    let store = UpdatingStore {
-        stored: subscription_with_chosen_context(),
-        written: Arc::clone(&written),
-        status: WrittenStatus::default(),
-        restart: WrittenRestart::default(),
-    };
-    let service = SubscriptionService::new(
-        Arc::new(store),
-        Arc::new(SubscriptionAdmission::new(
-            engine.clone(),
-            EntitySubscriptionVariant::new(engine),
-            Arc::new(AcceptingEndpointValidator),
-            filter_admission(),
-        )),
-        None,
-    );
-    (service, written)
+    let log = StepLog::default();
+    let service = entity_lifecycle(engine, HeldSubscriptions::new(vec![subscription_with_chosen_context()], &log));
+    (service, log)
 }
 
 fn assert_scoped_refusal(error: &SubscriptionError) {
@@ -873,14 +779,14 @@ async fn a_subscription_created_without_its_type_is_refused_on_both_kinds() {
         )
         .expect("a readable subscription")
     };
-    let (entity_service, written) = service_serving_a_scoped_context();
+    let (entity_service, log) = service_serving_a_scoped_context();
     let entity = entity_service.admission().admit(body(), SubscriptionContext::CoreOnly.spec()).await.err();
     assert!(
         matches!(entity, Some(SubscriptionError::Validation(SubscriptionValidationReason::TypeRequired))),
         "{entity:?}"
     );
-    assert_eq!(*written.lock().expect("the written context is never poisoned"), None);
-    let csource = service(&TeardownLog::default(), 0)
+    assert_eq!(written(&log), None);
+    let csource = csource_lifecycle(&StepLog::default(), Vec::new())
         .admission()
         .admit(body(), SubscriptionContext::CoreOnly.spec())
         .await
@@ -896,7 +802,7 @@ async fn a_subscription_created_without_its_type_is_refused_on_both_kinds() {
 /// whether or not the identifier is taken.
 #[tokio::test]
 async fn a_too_complex_q_is_refused_before_the_identifier_is_looked_up() {
-    let (service, written) = service_serving_a_scoped_context();
+    let (service, log) = service_serving_a_scoped_context();
     let values = (0..1001).map(|value| value.to_string()).collect::<Vec<_>>().join(",");
     let request = SubscriptionRequest::from_request_text(
         json!({
@@ -920,7 +826,7 @@ async fn a_too_complex_q_is_refused_before_the_identifier_is_looked_up() {
         matches!(error, SubscriptionError::Query(QueryError::Filter(FilterError::TooManyComparisons { .. }))),
         "{error:?}"
     );
-    assert_eq!(*written.lock().expect("the written context is never poisoned"), None);
+    assert_eq!(written(&log), None);
 }
 
 /// The create validation holds no store: built alone, as the one a request
@@ -987,7 +893,7 @@ async fn a_create_with_a_taken_identifier_is_refused_as_already_existing() {
 
 #[tokio::test]
 async fn an_update_naming_a_scoped_jsonld_context_is_refused_and_writes_nothing() {
-    let (service, written) = service_serving_a_scoped_context();
+    let (service, log) = service_serving_a_scoped_context();
     let request = SubscriptionRequest::from_request_text(
         json!({ "jsonldContext": SCOPED_CONTEXT }).to_string().as_bytes(),
         ContextReading::keyword_spellings(),
@@ -1003,123 +909,19 @@ async fn an_update_naming_a_scoped_jsonld_context_is_refused_and_writes_nothing(
         .await
         .expect_err("clause 5.5.7 refuses it");
     assert_scoped_refusal(&error);
-    assert_eq!(*written.lock().expect("the written context is never poisoned"), None);
+    assert_eq!(written(&log), None);
 }
 
-/// A store holding five entity subscriptions, `urn:ngsi-ld:Subscription:1` to
-/// `:5`, which lists the page a window cuts from them in identifier order, as
-/// the PostgreSQL store does.
-struct ListingStore {
-    stored: Vec<Subscription>,
-}
-
-impl ListingStore {
-    fn of_five() -> ListingStore {
-        let stored = (1..=5)
-            .map(|index| {
-                sonic_rs::from_value(&json!({
-                    "id": format!("urn:ngsi-ld:Subscription:{index}"),
-                    "type": "Subscription",
-                    "entities": [{ "type": "https://example.com/Vehicle" }],
-                    "notification": { "endpoint": { "uri": "http://receiver.example.com/notify" } },
-                    "status": "active",
-                    "createdAt": "2026-01-01T00:00:00Z",
-                    "modifiedAt": "2026-01-01T00:00:00Z"
-                }))
-                .expect("the fixture is a valid subscription")
-            })
-            .collect();
-        ListingStore { stored }
-    }
-}
-
-#[async_trait]
-impl SubscriptionStore for ListingStore {
-    async fn get(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
-        Err(unused("get"))
-    }
-
-    async fn list(&self, _target: &ContextTarget, window: &PageWindow) -> Result<(Vec<Subscription>, i64), SubscriptionError> {
-        let total = i64::try_from(self.stored.len()).expect("five subscriptions");
-        Ok((window.cut(self.stored.clone(), |subscription| subscription.id.as_str()), total))
-    }
-
-    async fn delete(&self, _target: &ContextTarget, _id: &Identifier) -> Result<u64, SubscriptionError> {
-        Err(unused("delete"))
-    }
-
-    async fn exists(&self, _target: &ContextTarget, _id: &Identifier) -> Result<bool, SubscriptionError> {
-        Err(unused("exists"))
-    }
-
-    async fn list_active(&self, _target: &ContextTarget) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(unused("list_active"))
-    }
-
-    async fn claim_notification_slot(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _gate: NotificationSlotGate,
-    ) -> Result<NotificationSlot, SubscriptionError> {
-        Err(unused("claim_notification_slot"))
-    }
-
-    async fn record_outcomes(&self, _target: &ContextTarget, _id: &Identifier, _tally: OutcomeTally) -> Result<(), SubscriptionError> {
-        Err(unused("record_outcomes"))
-    }
-
-    async fn expire_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-        Err(unused("expire_due"))
-    }
-
-    async fn find_due_interval_subscriptions(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Vec<StoredSubscription>, SubscriptionError> {
-        Err(unused("find_due_interval_subscriptions"))
-    }
-
-    async fn next_interval_due(&self, _target: &ContextTarget, _cutoff: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, SubscriptionError> {
-        Err(unused("next_interval_due"))
-    }
-
-    async fn record_interval_tick(&self, _target: &ContextTarget, _id: &Identifier, _cutoff: DateTime<Utc>) -> Result<(), SubscriptionError> {
-        Err(unused("record_interval_tick"))
-    }
-
-    async fn create_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-    ) -> Result<(), SubscriptionError> {
-        Err(unused("create_subscription"))
-    }
-
-    async fn update_subscription(
-        &self,
-        _target: &ContextTarget,
-        _id: &Identifier,
-        _fields: &SubscriptionFields<'_>,
-        _status: SubscriptionStatus,
-        _restart: NotifyingRestart,
-    ) -> Result<u64, SubscriptionError> {
-        Err(unused("update_subscription"))
-    }
+/// Five entity subscriptions, `urn:ngsi-ld:Subscription:1` to `:5`.
+fn five_subscriptions() -> Vec<Subscription> {
+    (1..=5)
+        .map(|index| vehicle_subscription(&format!("urn:ngsi-ld:Subscription:{index}")))
+        .collect()
 }
 
 /// The identifiers, total and boundary one listing page answers with.
 async fn listed(window: &PageWindow) -> (Vec<String>, i64, Option<(Identifier, Identifier)>) {
-    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
-    let service = SubscriptionService::new(
-        Arc::new(ListingStore::of_five()),
-        Arc::new(SubscriptionAdmission::new(
-            engine.clone(),
-            EntitySubscriptionVariant::new(engine),
-            Arc::new(AcceptingEndpointValidator),
-            filter_admission(),
-        )),
-        None,
-    );
+    let service = entity_lifecycle(offline_engine(), HeldSubscriptions::new(five_subscriptions(), &StepLog::default()));
     let listing = service
         .list_for_response(&ContextTarget::Live, window, &ContextSpec::none())
         .await
