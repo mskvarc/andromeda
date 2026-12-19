@@ -7,6 +7,7 @@
 //! levels, so a client sending a thousand-vertex boundary is told which vertex
 //! to fix, not only that one of them is wrong.
 
+use crate::geometry_member::GeometryMember;
 use std::fmt;
 
 /// The index of a position at each nesting level of a geometry's
@@ -44,7 +45,7 @@ impl CoordinatePath {
 // no derive's format string can express.
 impl fmt::Display for CoordinatePath {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("coordinates")?;
+        formatter.write_str(GeometryMember::Coordinates.as_str())?;
         self.0.iter().try_for_each(|index| write!(formatter, "[{index}]"))
     }
 }

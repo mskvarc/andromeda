@@ -14,7 +14,7 @@ use andromeda_json_literal::{JsonLiteral, configured_extras::ConfiguredExtrasErr
 use andromeda_ngsi_ld_lexicon::{
     context_source_alias::{ContextSourceAlias, ContextSourceAliasError},
     identifier::{Identifier, IdentifierParseError},
-    ngsi_ld_urn::NgsiLdUrnError,
+    ngsi_ld_urn::ContextSourceIdParseError,
 };
 use derive_more::Display;
 use thiserror::Error;
@@ -56,7 +56,7 @@ pub(crate) enum SourceIdentityError {
     Identifier(#[from] IdentifierParseError),
     /// No identifier is configured, and the alias in effect derives none.
     #[error("federation.identity.source_id is not set, and the alias in effect derives no identifier: {0}; set federation.identity.source_id")]
-    DerivedIdentifier(#[from] NgsiLdUrnError),
+    DerivedIdentifier(#[from] ContextSourceIdParseError),
     /// `federation.identity.extras` holds a value JSON cannot spell, or is no
     /// admissible JSON.
     #[error(transparent)]
@@ -102,7 +102,7 @@ impl SourceIdentity {
         let alias = alias.map_err(|source| SourceIdentityError::Alias { origin: alias_origin, source })?;
         let id = match &identity.source_id {
             Some(configured) => Identifier::try_from(configured)?,
-            None => alias.derived_identifier()?,
+            None => Identifier::from(alias.derived_identifier()?),
         };
         let extras = identity.extras.as_ref().map(JsonLiteral::try_from).transpose()?;
         Ok(SourceIdentity {

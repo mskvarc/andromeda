@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{clearable::Clearable, clearable_array};
 use andromeda_ngsi_ld_representation::aliased_deserializer::{geometry_bound_capture::GeometryBoundCapture, typed_member_capture::TypedMemberCapture};
-use andromeda_ngsi_ld_vocabulary::keyword;
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use serde::{
     Deserialize,
     Deserializer,
@@ -38,7 +38,15 @@ struct DuplicateProperty(AttributeName);
 
 /// The read-only members of Table 5.2.9-2, which a body may repeat from a
 /// retrieved registration and which no client sets.
-const READ_ONLY_MEMBERS: [&str; 7] = ["status", "timesSent", "timesFailed", "lastSuccess", "lastFailure", "createdAt", "modifiedAt"];
+const READ_ONLY_MEMBERS: [&str; 7] = [
+    compact_properties::STATUS,
+    compact_properties::TIMES_SENT,
+    compact_properties::TIMES_FAILED,
+    compact_properties::LAST_SUCCESS,
+    compact_properties::LAST_FAILURE,
+    compact_properties::CREATED_AT,
+    compact_properties::MODIFIED_AT,
+];
 
 /// What a member name of the body names.
 enum MemberName {
@@ -69,7 +77,7 @@ impl Visitor<'_> for MemberNameVisitor {
     }
 
     fn visit_str<E: DeserializeError>(self, name: &str) -> Result<MemberName, E> {
-        if name == "id" {
+        if name == keyword::ID_ALIAS {
             return Ok(MemberName::Id);
         }
         if name == keyword::CONTEXT || READ_ONLY_MEMBERS.contains(&name) {
@@ -104,7 +112,7 @@ impl<'de> Visitor<'de> for RegistrationBodyVisitor {
             match name {
                 MemberName::Id => {
                     if body.id.is_some() {
-                        return Err(A::Error::duplicate_field("id"));
+                        return Err(A::Error::duplicate_field(keyword::ID_ALIAS));
                     }
                     body.id = Some(members.next_value::<Identifier>()?);
                 }

@@ -2,13 +2,14 @@
 
 use crate::attribute_list::AttributeDetail;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, constant_string, entity_type_name::EntityTypeName, ngsi_ld_urn::EntityTypeListId};
+use andromeda_ngsi_ld_vocabulary::compact::classes as compact_classes;
 use iri_rs::IriBuf;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-constant_string!(pub EntityTypeListType, "EntityTypeList");
-constant_string!(pub EntityTypeType, "EntityType");
-constant_string!(pub EntityTypeInfoType, "EntityTypeInfo");
+constant_string!(pub EntityTypeListType, compact_classes::ENTITY_TYPE_LIST);
+constant_string!(pub EntityTypeType, compact_classes::ENTITY_TYPE);
+constant_string!(pub EntityTypeInfoType, compact_classes::ENTITY_TYPE_INFO);
 
 /// NGSI-LD `EntityTypeList` representation (ETSI GS CIM 009 clause 5.2.24).
 ///

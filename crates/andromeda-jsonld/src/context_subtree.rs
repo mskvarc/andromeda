@@ -13,6 +13,7 @@ use andromeda_json_literal::{
     admission::JsonLiteralError,
     piece::{JsonKind, JsonPiece},
 };
+use andromeda_ngsi_ld_vocabulary::keyword;
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -51,7 +52,7 @@ pub fn context_subtree(document: &JsonLiteral) -> Result<JsonLiteral, UnusableLo
     let subtree = members
         .iter()
         .rev()
-        .find_map(|(key, value)| (key == "@context").then_some(*value))
+        .find_map(|(key, value)| (key == keyword::CONTEXT).then_some(*value))
         .ok_or(UnusableLocalContext::NoContextMember)?;
     let is_context = match subtree.kind() {
         JsonKind::Array => subtree.elements().unwrap_or_default().into_iter().all(is_context_entry),
@@ -76,7 +77,7 @@ pub fn context_subtree(document: &JsonLiteral) -> Result<JsonLiteral, UnusableLo
 /// Returns the [`JsonLiteralError`] the assembled text is refused with, which
 /// the piece of an admitted literal never causes.
 pub fn local_context_document(context: JsonPiece<'_>) -> Result<JsonLiteral, JsonLiteralError> {
-    JsonLiteral::admit(&format!("{{\"@context\":{}}}", context.text().trim()))
+    JsonLiteral::admit(&format!("{{\"{}\":{}}}", keyword::CONTEXT, context.text().trim()))
 }
 
 /// Whether `entry` may stand in a context array (JSON-LD 1.1 clause 9.15): a

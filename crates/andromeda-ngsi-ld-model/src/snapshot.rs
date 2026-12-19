@@ -3,7 +3,7 @@
 use crate::{key_value_pair::KeyValuePair, query::body::Query};
 use andromeda_ngsi_ld_lexicon::{constant_string, duration::Iso8601Duration, identifier::Identifier, ngsi_ld_urn::SnapshotNotificationId, time::instant_serde};
 use andromeda_ngsi_ld_problem_details::problem_detail::ProblemDetail;
-use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
+use andromeda_ngsi_ld_vocabulary::{NGSI_LD_CORE_CONTEXT_URL, compact::classes as compact_classes};
 use chrono::{DateTime, Utc};
 use derive_more::{Display, Into};
 use iri_rs::Iri;
@@ -14,8 +14,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-constant_string!(pub SnapshotNotificationType, "SnapshotNotification");
-constant_string!(pub SnapshotType, "Snapshot");
+constant_string!(pub SnapshotNotificationType, compact_classes::SNAPSHOT_NOTIFICATION);
+constant_string!(pub SnapshotType, compact_classes::SNAPSHOT);
 
 /// Status of a snapshot operation (ETSI GS CIM 009 clause 5.2.41, `snapshotStatus`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, StrumDisplay, EnumString, EnumIter, IntoStaticStr)]

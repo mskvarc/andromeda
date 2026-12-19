@@ -7,12 +7,13 @@ use andromeda_ngsi_ld_lexicon::{
     entity_type_name::EntityTypeName,
     ngsi_ld_urn::AttributeListId,
 };
+use andromeda_ngsi_ld_vocabulary::compact::classes as compact_classes;
 use iri_rs::IriBuf;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-constant_string!(pub AttributeListType, "AttributeList");
-constant_string!(pub AttributeResourceType, "Attribute");
+constant_string!(pub AttributeListType, compact_classes::ATTRIBUTE_LIST);
+constant_string!(pub AttributeResourceType, compact_classes::ATTRIBUTE);
 
 /// NGSI-LD `AttributeList` representation (ETSI GS CIM 009 clause 5.2.27).
 ///

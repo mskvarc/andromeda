@@ -81,18 +81,18 @@ impl Serialize for LiteralOut<'_> {
         let literal = self.0;
         let mut map = serializer.serialize_map(None)?;
         if let Some(datatype) = literal.datatype() {
-            map.serialize_entry("@type", datatype.as_str())?;
+            map.serialize_entry(keyword::TYPE, datatype.as_str())?;
         }
         match literal.value() {
-            LiteralValue::Number(number) => map.serialize_entry("@value", number)?,
-            LiteralValue::String(text) => map.serialize_entry("@value", text.as_str())?,
-            LiteralValue::Boolean(flag) => map.serialize_entry("@value", flag)?,
+            LiteralValue::Number(number) => map.serialize_entry(keyword::VALUE, number)?,
+            LiteralValue::String(text) => map.serialize_entry(keyword::VALUE, text.as_str())?,
+            LiteralValue::Boolean(flag) => map.serialize_entry(keyword::VALUE, flag)?,
         }
         if let Some(language) = literal.language() {
-            map.serialize_entry("@language", language.as_str())?;
+            map.serialize_entry(keyword::LANGUAGE, language.as_str())?;
         }
         if let Some(direction) = literal.direction() {
-            map.serialize_entry("@direction", <&'static str>::from(direction))?;
+            map.serialize_entry(keyword::DIRECTION, <&'static str>::from(direction))?;
         }
         map.end()
     }
@@ -105,7 +105,7 @@ impl Serialize for JsonLiteralOut<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(2))?;
         map.serialize_entry(keyword::TYPE, keyword::JSON)?;
-        map.serialize_entry("@value", self.0)?;
+        map.serialize_entry(keyword::VALUE, self.0)?;
         map.end()
     }
 }
@@ -118,7 +118,7 @@ impl Serialize for NullJsonOut {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(2))?;
         map.serialize_entry(keyword::TYPE, keyword::JSON)?;
-        map.serialize_entry("@value", NULL_URI.as_str())?;
+        map.serialize_entry(keyword::VALUE, NULL_URI.as_str())?;
         map.end()
     }
 }
@@ -131,10 +131,10 @@ impl<M: ModeEncoding> Serialize for NodeOut<'_, M> {
         let node = self.0;
         let mut map = serializer.serialize_map(None)?;
         if let Some(id) = node.id() {
-            map.serialize_entry("@id", id.as_str())?;
+            map.serialize_entry(keyword::ID, id.as_str())?;
         }
         if !node.types().is_empty() {
-            map.serialize_entry("@type", &TypesOut(node.types()))?;
+            map.serialize_entry(keyword::TYPE, &TypesOut(node.types()))?;
         }
         for (name, member) in node.members() {
             map.serialize_entry(name.as_str(), &MemberOut::<M>(member))?;
@@ -167,7 +167,7 @@ pub(crate) struct ListOut<T>(pub(crate) T);
 impl<T: Serialize> Serialize for ListOut<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(1))?;
-        map.serialize_entry("@list", &self.0)?;
+        map.serialize_entry(keyword::LIST, &self.0)?;
         map.end()
     }
 }
@@ -178,7 +178,7 @@ pub(crate) struct NullValueOut;
 impl Serialize for NullValueOut {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(1))?;
-        map.serialize_entry("@value", NULL_URI.as_str())?;
+        map.serialize_entry(keyword::VALUE, NULL_URI.as_str())?;
         map.end()
     }
 }
@@ -189,7 +189,7 @@ pub(crate) struct IdOut<'a>(pub(crate) &'a str);
 impl Serialize for IdOut<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(1))?;
-        map.serialize_entry("@id", self.0)?;
+        map.serialize_entry(keyword::ID, self.0)?;
         map.end()
     }
 }
@@ -200,7 +200,7 @@ pub(crate) struct TextOut<'a>(pub(crate) &'a str);
 impl Serialize for TextOut<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(1))?;
-        map.serialize_entry("@value", self.0)?;
+        map.serialize_entry(keyword::VALUE, self.0)?;
         map.end()
     }
 }
@@ -216,8 +216,8 @@ pub(crate) struct TypedTextOut<'a> {
 impl Serialize for TypedTextOut<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(2))?;
-        map.serialize_entry("@type", self.datatype)?;
-        map.serialize_entry("@value", self.text)?;
+        map.serialize_entry(keyword::TYPE, self.datatype)?;
+        map.serialize_entry(keyword::VALUE, self.text)?;
         map.end()
     }
 }

@@ -121,12 +121,13 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-ngsi-ld-render",
         "andromeda-ngsi-ld-representation",
         "andromeda-ngsi-ld-request",
+        "andromeda-ngsi-ld-vocabulary",
         "andromeda-persistence-failure",
         "andromeda-registration",
         "andromeda-subscription",
         "andromeda-tenancy",
     ],
-    allow_workspace_dev_dependencies: ["andromeda-configuration", "andromeda-context-commit", "andromeda-ngsi-ld-vocabulary"],
+    allow_workspace_dev_dependencies: ["andromeda-configuration", "andromeda-context-commit"],
     allow_production_dependencies: [],
 }
 

@@ -7,14 +7,14 @@ use andromeda_ngsi_ld_lexicon::{
     parsed_text::ParsedText,
     time::instant_serde,
 };
-use andromeda_ngsi_ld_vocabulary::keyword;
+use andromeda_ngsi_ld_vocabulary::{compact::classes as compact_classes, keyword};
 use chrono::{DateTime, Utc};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 use typed_builder::TypedBuilder;
 
-constant_string!(pub EntityMapType, "EntityMap");
+constant_string!(pub EntityMapType, compact_classes::ENTITY_MAP);
 
 /// Where one entity of a map is held: locally, or in a registered context source
 /// (Table 5.2.39-2 `entityMap` values).

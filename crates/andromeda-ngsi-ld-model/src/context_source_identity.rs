@@ -8,10 +8,11 @@ use andromeda_ngsi_ld_lexicon::{
     identifier::Identifier,
     time::instant_serde,
 };
+use andromeda_ngsi_ld_vocabulary::compact::classes as compact_classes;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-constant_string!(pub ContextSourceIdentityType, "ContextSourceIdentity");
+constant_string!(pub ContextSourceIdentityType, compact_classes::CONTEXT_SOURCE_IDENTITY);
 
 /// The response body of the Context Source identity endpoint (Table 5.2.40-1).
 ///

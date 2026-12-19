@@ -16,6 +16,7 @@ use crate::error::{RenderError, RenderedShape};
 use andromeda_json_literal::raw_json::RawJson;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use serde::{
     Serialize,
     Serializer,
@@ -25,7 +26,7 @@ use thiserror::Error;
 
 /// The clause 4.8 system timestamps `sysAttrs` governs.
 fn is_system_timestamp(key: &str) -> bool {
-    key == "createdAt" || key == "modifiedAt"
+    key == compact_properties::CREATED_AT || key == compact_properties::MODIFIED_AT
 }
 
 /// Renders a context source registration for an HTTP response.

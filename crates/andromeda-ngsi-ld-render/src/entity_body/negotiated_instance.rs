@@ -12,7 +12,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, time::rendering::instant_text};
 use andromeda_ngsi_ld_model::attribute::common_fields::CommonAttributeFields;
-use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
+use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 /// The `Property` a negotiated `LanguageProperty` is answered as (clause 4.15):
@@ -35,7 +35,7 @@ impl Serialize for NegotiatedInstance<'_> {
         let keeps = |member| self.walk.keeps_instance_member(AttributeType::Property, member);
         let mut object = serializer.serialize_map(None)?;
         if self.reification == Reification::Normalized {
-            object.serialize_entry("type", &AttributeType::Property)?;
+            object.serialize_entry(keyword::TYPE_ALIAS, &AttributeType::Property)?;
         }
         object.serialize_entry(compact_properties::VALUE, self.entry.value)?;
         object.serialize_entry(compact_properties::LANG, &self.entry.lang)?;

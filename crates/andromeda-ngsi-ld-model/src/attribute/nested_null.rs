@@ -9,7 +9,11 @@
 //! never takes the Null for a string value of a term.
 
 use crate::attribute::{instance::AttributeValue, merge_member::MergeMember};
-use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword, ngsi_ld_null::NULL_URI};
+use andromeda_ngsi_ld_vocabulary::{
+    compact::{classes as compact_classes, properties as compact_properties},
+    keyword,
+    ngsi_ld_null::NULL_URI,
+};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 /// The Property the NGSI-LD Null written where an attribute stands, and not
@@ -21,7 +25,7 @@ pub struct NullProperty;
 impl Serialize for NullProperty {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut object = serializer.serialize_map(Some(2))?;
-        object.serialize_entry(keyword::TYPE_ALIAS, "Property")?;
+        object.serialize_entry(keyword::TYPE_ALIAS, compact_classes::PROPERTY)?;
         object.serialize_entry(compact_properties::VALUE, NULL_URI.as_str())?;
         object.end()
     }

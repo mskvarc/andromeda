@@ -31,6 +31,7 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_query::projection::{expanded_projection_list::ExpandedProjectionList, written_projection_list::WrittenProjectionList};
 use andromeda_ngsi_ld_representation::{join_mode::JoinMode, response_format::ResponseFormat};
+use andromeda_ngsi_ld_vocabulary::compact::classes as compact_classes;
 use chrono::{DateTime, Utc};
 use iri_rs::IriBuf;
 use serde::{Deserialize, Serialize};
@@ -39,7 +40,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use strum::{Display, EnumIter, EnumString, IntoStaticStr};
 use typed_builder::TypedBuilder;
 
-constant_string!(pub SubscriptionType, "Subscription");
+constant_string!(pub SubscriptionType, compact_classes::SUBSCRIPTION);
 
 /// Lifecycle status of a subscription (ETSI GS CIM 009 clause 5.2.12, status member).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString, EnumIter, IntoStaticStr)]

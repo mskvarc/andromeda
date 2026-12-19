@@ -2,6 +2,7 @@
 //! located by the JSON Pointer of where it stands.
 
 use andromeda_ngsi_ld_number::json_value::json_pointer::JsonPointer;
+use andromeda_ngsi_ld_vocabulary::keyword;
 use jsonld_syntax::Keyword;
 use thiserror::Error;
 
@@ -60,7 +61,8 @@ pub enum CompactKeyError {
     /// The `@language` of a value object is `"@none"`, which is no language
     /// tag (clause 4.6.4).
     #[error(
-        "the @language at {path} is \"@none\", which names no language outside a language map and is no language tag; a string without a language is written without @language"
+        "the @language at {path} is \"{none}\", which names no language outside a language map and is no language tag; a string without a language is written without @language",
+        none = keyword::NONE
     )]
     NoneLanguage {
         /// Where the key standing for `@language` stands, the key itself last.
@@ -86,7 +88,10 @@ pub enum CompactKeyError {
     /// A JSON `null` stands inside a written value (clauses 4.5.0, 5.2.1 and
     /// 5.5.4).
     #[error(
-        "the value at {path} is a JSON null, which JSON-LD expansion drops, so it could not be returned as written; a null value is written as the JSON literal {{\"@type\": \"@json\", \"@value\": null}}, and a removal in a merge as the NGSI-LD Null"
+        "the value at {path} is a JSON null, which JSON-LD expansion drops, so it could not be returned as written; a null value is written as the JSON literal {{\"{type_keyword}\": \"{json}\", \"{value}\": null}}, and a removal in a merge as the NGSI-LD Null",
+        type_keyword = keyword::TYPE,
+        json = keyword::JSON,
+        value = keyword::VALUE
     )]
     NullValue {
         /// Where the null stands.

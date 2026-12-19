@@ -28,7 +28,8 @@ A constant is validated at compile time, never parsed when the broker starts.
 - A URN constant uses `urn_rs::urn!`. Declare it `static` when a caller keeps the text it lends, because every use of a `const` is a temporary.
 - A URL constant uses `url_macro::url!`.
 - A string newtype gets an infallible `from_static(&'static str)` constructor in the crate that owns it.
-- A fixed token such as an entity's `type` discriminator is a zero-sized type declared with the lexicon's `constant_string!` macro.
+- A fixed token such as an entity's `type` discriminator is a zero-sized type declared with the lexicon's `constant_string!` macro, which takes the constant the token is fixed to. For a class the core `@context` names, that is the compact term the vocabulary generates.
+- Production code spells no JSON-LD keyword, core `@context` term, NGSI-LD Null or `urn:ngsi-ld:` namespace itself, match arms included. It names them through `andromeda-ngsi-ld-vocabulary`, whose `keyword` module holds the keywords, whose generated `compact` and `expanded` modules hold the terms of the core `@context`, whose `NULL_URI` is the Null and whose `urn_namespace` module holds the namespace. A literal stays only where the compiler requires one, such as the argument of `#[serde(rename = "...")]`.
 
 ## JSON
 

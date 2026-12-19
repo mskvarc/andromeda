@@ -12,20 +12,16 @@
 
 use crate::{
     ceiling_writer::{CeilingRefusal, CeilingWriter},
-    entity_body::feature_collection::FEATURE_COLLECTION,
     error::{RenderError, RenderedShape},
     page_ceiling::{PageBound, PageTooLarge},
 };
 use andromeda_json_literal::JsonLiteral;
-use andromeda_ngsi_ld_vocabulary::keyword;
+use andromeda_ngsi_ld_vocabulary::{
+    compact::{classes as compact_classes, properties as compact_properties},
+    keyword,
+};
 use serde::Serialize;
 use std::io::Write;
-
-/// The member of a `FeatureCollection` its Features are written in.
-const FEATURES: &str = "features";
-
-/// The member a `GeoJSON` object names its type in.
-const TYPE: &str = "type";
 
 /// What a collection's members are written inside.
 #[derive(Debug, Clone, Copy)]
@@ -167,9 +163,9 @@ fn open_envelope(piece: &mut Vec<u8>, envelope: CollectionEnvelope<'_>) -> Resul
             object_member(piece, keyword::CONTEXT, context)?;
             piece.push(b',');
         }
-        object_member(piece, TYPE, FEATURE_COLLECTION)?;
+        object_member(piece, keyword::TYPE_ALIAS, compact_classes::FEATURE_COLLECTION)?;
         piece.push(b',');
-        object_key(piece, FEATURES)?;
+        object_key(piece, compact_properties::FEATURES)?;
     }
     piece.push(b'[');
     Ok(())

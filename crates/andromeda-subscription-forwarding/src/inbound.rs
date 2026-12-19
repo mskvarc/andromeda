@@ -17,19 +17,13 @@ use andromeda_ngsi_ld_model::{
     registration::ContextSourceRegistration,
 };
 use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, json_text::json_text};
+use andromeda_ngsi_ld_vocabulary::{compact::classes as compact_classes, keyword};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use sonic_rs::LazyValue;
 use std::borrow::Cow;
 use strum::Display;
 use thiserror::Error;
-
-/// The `type` of a Notification (Table 5.3.1-1).
-const NOTIFICATION: &str = "Notification";
-/// The `type` of a Context Source Notification (Table 5.3.2-1).
-const CSOURCE_NOTIFICATION: &str = "ContextSourceNotification";
-/// The `type` of a `GeoJSON` `FeatureCollection` (IETF RFC 7946).
-const FEATURE_COLLECTION: &str = "FeatureCollection";
 
 /// A notification a Context Source sent for a forwarded copy of a local
 /// subscription (clause 5.3.1).
@@ -162,7 +156,7 @@ impl Inbound {
         let subscription_id = envelope.subscription_id.ok_or(InboundError::MissingMember(EnvelopeMember::SubscriptionId))?;
         let notified_at = envelope.notified_at.ok_or(InboundError::MissingMember(EnvelopeMember::NotifiedAt))?.get();
         match kind {
-            NOTIFICATION => {
+            compact_classes::NOTIFICATION => {
                 let data = envelope
                     .data
                     .as_ref()
@@ -175,7 +169,7 @@ impl Inbound {
                     data: notification_data(data)?,
                 }))
             }
-            CSOURCE_NOTIFICATION => {
+            compact_classes::CONTEXT_SOURCE_NOTIFICATION => {
                 let data = match envelope.data.as_ref().map(|data| JsonPiece::new(data.as_raw_str())) {
                     None => Vec::new(),
                     Some(data) => decoded_elements(data.elements().ok_or(InboundError::CsourceNotificationData)?),
@@ -206,7 +200,9 @@ impl Inbound {
 fn notification_data(data: JsonPiece<'_>) -> Result<InboundData, InboundError> {
     match data.kind() {
         JsonKind::Array => Ok(InboundData::Entities(ReceivedEntities::from_elements(data.elements().unwrap_or_default()))),
-        JsonKind::Object if data.member("type").and_then(JsonPiece::as_str).as_deref() == Some(FEATURE_COLLECTION) => Ok(InboundData::FeatureCollection),
+        JsonKind::Object if data.member(keyword::TYPE_ALIAS).and_then(JsonPiece::as_str).as_deref() == Some(compact_classes::FEATURE_COLLECTION) => {
+            Ok(InboundData::FeatureCollection)
+        }
         JsonKind::Object | JsonKind::Null | JsonKind::Boolean | JsonKind::Number | JsonKind::String => Err(InboundError::NotificationData),
     }
 }

@@ -26,11 +26,12 @@ mod written_registration;
 use crate::registration::{access::ContextSourceAccess, coverage::RegistrationCoverage, health::RegistrationHealth, lifecycle::RegistrationLifecycle};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, constant_string, identifier::Identifier, non_empty_text::NonEmptyText, tenant::TenantName};
+use andromeda_ngsi_ld_vocabulary::compact::classes as compact_classes;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-constant_string!(pub ContextSourceRegistrationType, "ContextSourceRegistration");
+constant_string!(pub ContextSourceRegistrationType, compact_classes::CONTEXT_SOURCE_REGISTRATION);
 
 /// NGSI-LD Context Source Registration (ETSI GS CIM 009 clause 5.2.9).
 ///

@@ -21,17 +21,17 @@ use crate::{
     typed_walk::{
         member_census,
         merge_instance::merge_expanded,
-        written_field::{FieldNode, WrittenField},
+        written_field::{FieldNode, WrittenField, written_text},
     },
     written_member::{WrittenMember, WrittenMemberRef},
 };
-use andromeda_json_literal::piece::JsonPiece;
 use andromeda_ngsi_ld_geometry::geometry::Geometry;
 use andromeda_ngsi_ld_model::{
     attribute::{
         common_fields::CommonAttributeFields,
         geo_property_value::GeoPropertyValue,
         instance::{Attribute, AttributeValue},
+        nested_null::NullProperty,
         value::NgsiLdValue,
         value_member::ValueMember,
     },
@@ -42,10 +42,6 @@ use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, ke
 use chrono::{DateTime, Utc};
 use jsonld::Term;
 use std::{borrow::Cow, slice::from_ref};
-
-/// The concise Property clause 4.5.2.3 reads the NGSI-LD Null written in place
-/// of a member as, wherever no deletion of the whole member is meant.
-const NULL_PROPERTY: &str = r#"{"type":"Property","value":"urn:ngsi-ld:null"}"#;
 
 /// The expanded name and items of the entity member written under `key` in
 /// `scope`; `None` for a key expansion drops.
@@ -84,7 +80,7 @@ pub(crate) fn null_property(scope: &TermScope<'_>, key: &str) -> Result<Option<(
     let Some(name) = member_name(scope, key)? else {
         return Ok(None);
     };
-    Ok(expand_member(scope, key, JsonPiece::new(NULL_PROPERTY))?.map(|items| (name, items)))
+    Ok(expand_member(scope, key, written_text(&NullProperty)?.piece())?.map(|items| (name, items)))
 }
 
 /// Add the member `key` of `scope` to `node`, as its expansion reads it.

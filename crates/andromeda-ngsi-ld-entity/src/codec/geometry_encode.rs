@@ -23,7 +23,7 @@ use andromeda_ngsi_ld_geometry::{
     position::Position,
 };
 use andromeda_ngsi_ld_number::float_spelling::CanonicalFloat;
-use andromeda_ngsi_ld_vocabulary::expanded::properties;
+use andromeda_ngsi_ld_vocabulary::{expanded::properties, keyword};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 /// One `GeoProperty` geometry as its `GeoJSON` vocabulary node, the element
@@ -36,7 +36,7 @@ impl Serialize for GeometryOut<'_> {
         let members = self.0.members();
         let type_iri = geometry_type_iri(form.geometry_type());
         let mut map = serializer.serialize_map(Some(2 + members.map_or(0, member_entries)))?;
-        map.serialize_entry("@type", &[type_iri])?;
+        map.serialize_entry(keyword::TYPE, &[type_iri])?;
         map.serialize_entry(properties::COORDINATES.as_str(), &[CoordinatesOut(form)])?;
         if let Some(members) = members {
             write_members(&mut map, members)?;
@@ -141,7 +141,7 @@ struct OrdinateOut(f64);
 impl Serialize for OrdinateOut {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(1))?;
-        map.serialize_entry("@value", &CanonicalFloat(self.0))?;
+        map.serialize_entry(keyword::VALUE, &CanonicalFloat(self.0))?;
         map.end()
     }
 }

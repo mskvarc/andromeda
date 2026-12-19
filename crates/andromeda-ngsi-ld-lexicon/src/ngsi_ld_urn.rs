@@ -26,7 +26,11 @@
 //! and context source identifiers, is built by [`ngsi_ld_urn`], and every one
 //! it reads is taken apart by its namespace and namespace-specific string.
 
-use crate::{identifier::Identifier, identifier_length::IdentifierTooLong, parsed_text::ParsedText, uri::NGSI_LD_URN_NID};
+use crate::{identifier::Identifier, identifier_length::IdentifierTooLong, parsed_text::ParsedText};
+use andromeda_ngsi_ld_vocabulary::{
+    compact::classes as compact_classes,
+    urn_namespace::{NGSI_LD_URN_NID, NGSI_LD_URN_PREFIX},
+};
 use derive_more::{AsRef, Deref, Display};
 use iri_rs::{InvalidIri, IriBuf};
 use serde::{Deserialize, Serialize, Serializer};
@@ -76,23 +80,27 @@ pub fn ngsi_ld_identifier(kind: &str, local: &str) -> Result<Identifier, NgsiLdU
 /// longer than [`IDENTIFIER_BYTE_LIMIT`]. The length bound exists so that every such
 /// identifier converts into an [`Identifier`] without a second, fallible check.
 ///
+/// The kind is a constant string. For a kind the core context names it is the
+/// compact class term the vocabulary generates, so the identifier and the type
+/// discriminator of a resource spell their kind once.
+///
 /// [`IDENTIFIER_BYTE_LIMIT`]: crate::identifier_length::IDENTIFIER_BYTE_LIMIT
 macro_rules! ngsi_ld_urn_id {
-    ($name:ident, $error:ident, $constant:literal) => {
-        #[doc = concat!("A `urn:ngsi-ld:", $constant, ":<id>` identifier.")]
+    ($name:ident, $error:ident, $kind:expr) => {
+        #[doc = concat!("A `urn:", andromeda_ngsi_ld_vocabulary::ngsi_ld_urn_nid!(), ":<Kind>:<id>` identifier whose kind is [`", stringify!($name), "::KIND`].")]
         #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Display, AsRef, Deref)]
         #[display("{_0}")]
         #[serde(try_from = "ParsedText<Self>", into = "String")]
         pub struct $name(Urn);
 
-        #[doc = concat!("Why a value could not be read as a `urn:ngsi-ld:", $constant, ":<id>` identifier.")]
+        #[doc = concat!("Why a value could not be read as a [`", stringify!($name), "`].")]
         #[derive(Debug, Error, Clone, PartialEq, Eq)]
         pub enum $error {
             /// The value is not a syntactically valid URN at all.
             #[error("invalid URN: {0}")]
             InvalidUrn(#[source] urn_rs::Error),
             /// The URN names a different kind of resource.
-            #[error("identifier must use the 'urn:ngsi-ld:{0}:' prefix", $constant)]
+            #[error("identifier must use the '{prefix}{kind}:' prefix", prefix = NGSI_LD_URN_PREFIX, kind = $kind)]
             WrongConstant,
             /// The URN carries the right prefix but no identifier after it.
             #[error("identifier suffix must not be empty")]
@@ -107,7 +115,7 @@ macro_rules! ngsi_ld_urn_id {
 
         impl $name {
             /// The resource kind this identifier names.
-            pub const KIND: &'static str = $constant;
+            pub const KIND: &'static str = $kind;
 
             /// Borrow the identifier as the URN it wraps.
             pub const fn as_urn(&self) -> &Urn {
@@ -206,14 +214,18 @@ macro_rules! ngsi_ld_urn_id {
     };
 }
 
-ngsi_ld_urn_id!(SnapshotId, SnapshotIdParseError, "Snapshot");
-ngsi_ld_urn_id!(EntityMapId, EntityMapIdParseError, "EntityMap");
-ngsi_ld_urn_id!(EntityTypeListId, EntityTypeListIdParseError, "EntityTypeList");
-ngsi_ld_urn_id!(AttributeListId, AttributeListIdParseError, "AttributeList");
-ngsi_ld_urn_id!(NotificationId, NotificationIdParseError, "Notification");
-ngsi_ld_urn_id!(ContextSourceId, ContextSourceIdParseError, "ContextSourceIdentity");
-ngsi_ld_urn_id!(SubscriptionId, SubscriptionIdParseError, "Subscription");
-ngsi_ld_urn_id!(ContextSourceRegistrationId, ContextSourceRegistrationIdParseError, "ContextSourceRegistration");
+ngsi_ld_urn_id!(SnapshotId, SnapshotIdParseError, compact_classes::SNAPSHOT);
+ngsi_ld_urn_id!(EntityMapId, EntityMapIdParseError, compact_classes::ENTITY_MAP);
+ngsi_ld_urn_id!(EntityTypeListId, EntityTypeListIdParseError, compact_classes::ENTITY_TYPE_LIST);
+ngsi_ld_urn_id!(AttributeListId, AttributeListIdParseError, compact_classes::ATTRIBUTE_LIST);
+ngsi_ld_urn_id!(NotificationId, NotificationIdParseError, compact_classes::NOTIFICATION);
+ngsi_ld_urn_id!(ContextSourceId, ContextSourceIdParseError, compact_classes::CONTEXT_SOURCE_IDENTITY);
+ngsi_ld_urn_id!(SubscriptionId, SubscriptionIdParseError, compact_classes::SUBSCRIPTION);
+ngsi_ld_urn_id!(
+    ContextSourceRegistrationId,
+    ContextSourceRegistrationIdParseError,
+    compact_classes::CONTEXT_SOURCE_REGISTRATION
+);
 ngsi_ld_urn_id!(HealthCheckId, HealthCheckIdParseError, "HealthCheck");
 ngsi_ld_urn_id!(ComponentReportListId, ComponentReportListIdParseError, "ComponentReportList");
 ngsi_ld_urn_id!(JsonLdContextId, JsonLdContextIdParseError, "JsonLdContext");
@@ -332,7 +344,7 @@ impl JsonLdContextId {
 /// Snapshot notification identifiers are broker-generated values, so retaining
 /// their UUID rather than reparsing a string makes construction infallible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Display)]
-#[display("urn:ngsi-ld:SnapshotNotification:{_0}")]
+#[display("{NGSI_LD_URN_PREFIX}{}:{_0}", compact_classes::SNAPSHOT_NOTIFICATION)]
 pub struct SnapshotNotificationId(#[serde(serialize_with = "serialize_snapshot_notification_uuid")] Uuid);
 
 impl SnapshotNotificationId {

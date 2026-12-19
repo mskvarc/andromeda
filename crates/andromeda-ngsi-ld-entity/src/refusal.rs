@@ -25,6 +25,7 @@ use andromeda_ngsi_ld_lexicon::{
     reference::NgsiLdReferenceError,
     unit_code_resolution::UnitCodeRefusal,
 };
+use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use iri_rs::Iri;
 use thiserror::Error;
 
@@ -145,22 +146,20 @@ pub enum EntityRefusal {
         source: NgsiLdReferenceError,
     },
     /// An attribute set its `datasetId` to the NGSI-LD Null (clauses 5.5.8, 5.5.12).
-    #[error("attribute '{attribute}' sets its datasetId to 'urn:ngsi-ld:null'; a datasetId cannot be deleted by setting it to that value")]
+    #[error("attribute '{attribute}' sets its datasetId to '{NULL_URI}'; a datasetId cannot be deleted by setting it to that value")]
     DatasetIdSentinel {
         /// The offending attribute.
         attribute: AttributeName,
     },
     /// An attribute carried the NGSI-LD Null where this operation forbids it (clause 5.5.4).
-    #[error("attribute '{attribute}' carries the reserved value 'urn:ngsi-ld:null', which this operation does not permit")]
+    #[error("attribute '{attribute}' carries the reserved value '{NULL_URI}', which this operation does not permit")]
     ReservedNullValue {
         /// The offending attribute.
         attribute: AttributeName,
     },
     /// An attribute nested the NGSI-LD Null inside its value object outside a
     /// merge fragment (clause 5.5.4).
-    #[error(
-        "attribute '{attribute}' carries 'urn:ngsi-ld:null' inside the JSON object on the right-hand side of its value, which only a merge fragment may do"
-    )]
+    #[error("attribute '{attribute}' carries '{NULL_URI}' inside the JSON object on the right-hand side of its value, which only a merge fragment may do")]
     NestedNullValue {
         /// The offending attribute.
         attribute: AttributeName,

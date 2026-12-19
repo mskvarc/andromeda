@@ -5,8 +5,7 @@
 use crate::{
     context_source_pseudonym::ContextSourcePseudonym,
     http_token::is_tchar,
-    identifier::Identifier,
-    ngsi_ld_urn::{ContextSourceId, NgsiLdUrnError, ngsi_ld_identifier},
+    ngsi_ld_urn::{ContextSourceId, ContextSourceIdParseError, ngsi_ld_urn},
     tenant::TenantName,
 };
 use andromeda_configuration::schema::source_alias::SourceAlias;
@@ -81,17 +80,22 @@ impl ContextSourceAlias {
     }
 
     /// The identifier of the context source this alias names when none is
-    /// configured: `urn:ngsi-ld:ContextSourceIdentity:` and the alias
+    /// configured, the [`ContextSourceId`] whose local id is the alias
     /// percent-encoded as a namespace-specific string (RFC 8141 section 2),
     /// which keeps letters, digits and `-._~!$&'*+` as written.
     ///
+    /// Every alias forms one, because an HTTP token holds no `:` and encoding
+    /// never writes one.
+    ///
     /// # Errors
     ///
-    /// Returns [`NgsiLdUrnError::TooLong`] when the URN is longer than an
-    /// identifier may be. [`NgsiLdUrnError::Urn`] is unreachable: a token is
-    /// never empty and encodes into a valid namespace-specific string.
-    pub fn derived_identifier(&self) -> Result<Identifier, NgsiLdUrnError> {
-        ngsi_ld_identifier(ContextSourceId::KIND, &encode_nss(&self.0)?)
+    /// Returns [`ContextSourceIdParseError::TooLong`] when the URN is longer
+    /// than an identifier may be. Every other variant is unreachable, because a
+    /// token is never empty and encodes into a colon-free namespace-specific
+    /// string.
+    pub fn derived_identifier(&self) -> Result<ContextSourceId, ContextSourceIdParseError> {
+        let local = encode_nss(&self.0).map_err(ContextSourceIdParseError::InvalidUrn)?;
+        ContextSourceId::try_from(ngsi_ld_urn(ContextSourceId::KIND, &local).map_err(ContextSourceIdParseError::InvalidUrn)?)
     }
 
     /// The alias naming `tenant` within the context source this alias names.
@@ -151,7 +155,7 @@ mod tests {
         context_source_alias::{ContextSourceAlias, ContextSourceAliasError},
         context_source_pseudonym::ContextSourcePseudonym,
         identifier_length::IdentifierTooLong,
-        ngsi_ld_urn::NgsiLdUrnError,
+        ngsi_ld_urn::{ContextSourceId, ContextSourceIdParseError},
         tenant::{TENANT_NAME_BYTE_LIMIT, TenantName},
     };
     use andromeda_configuration::schema::source_alias::SourceAlias;
@@ -280,7 +284,7 @@ mod tests {
         }
         assert_eq!(
             alias(&"a".repeat(1100)).derived_identifier(),
-            Err(NgsiLdUrnError::TooLong(IdentifierTooLong { length: 1134 }))
+            Err(ContextSourceIdParseError::TooLong(IdentifierTooLong { length: 1134 }))
         );
     }
 
@@ -300,6 +304,17 @@ mod tests {
     }
 
     proptest! {
+        /// A token holds no `:` and percent-encoding writes none, so every
+        /// alias within the identifier bound derives a `ContextSourceId`,
+        /// which reads back from its own text.
+        #[test]
+        fn every_alias_derives_a_context_source_identifier(raw in ALIAS) {
+            let derived = alias(&raw).derived_identifier();
+            prop_assert!(derived.is_ok(), "{raw}: {derived:?}");
+            let derived = derived.expect("a context source identifier");
+            prop_assert_eq!(derived.to_string().parse::<ContextSourceId>(), Ok(derived));
+        }
+
         #[test]
         fn an_alias_is_named_by_itself_and_by_every_tenant_of_it(raw in ALIAS, label in TENANT) {
             let broker = alias(&raw);

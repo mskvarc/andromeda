@@ -14,7 +14,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use andromeda_ngsi_ld_vocabulary::expanded::properties;
+use andromeda_ngsi_ld_vocabulary::{expanded::properties, keyword};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 /// One stored entity node.
@@ -29,8 +29,8 @@ impl Serialize for StateNodeOut<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let state = self.state;
         let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("@id", state.id().as_str())?;
-        map.serialize_entry("@type", &TypesOut(state.types().as_slice()))?;
+        map.serialize_entry(keyword::ID, state.id().as_str())?;
+        map.serialize_entry(keyword::TYPE, &TypesOut(state.types().as_slice()))?;
         if let Some(scope) = state.scope() {
             map.serialize_entry(properties::SCOPE.as_str(), &ScopesOut(scope))?;
         }
@@ -50,10 +50,10 @@ impl Serialize for DocumentNodeOut<'_> {
         let document = self.0;
         let mut map = serializer.serialize_map(None)?;
         if let Some(id) = document.id() {
-            map.serialize_entry("@id", id.as_str())?;
+            map.serialize_entry(keyword::ID, id.as_str())?;
         }
         if !document.types().is_empty() {
-            map.serialize_entry("@type", &TypesOut(document.types()))?;
+            map.serialize_entry(keyword::TYPE, &TypesOut(document.types()))?;
         }
         match document.scope() {
             Some(Slot::Set(scope)) => map.serialize_entry(properties::SCOPE.as_str(), &ScopesOut(scope))?,
