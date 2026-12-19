@@ -1,7 +1,7 @@
 //! The `use` declarations of one parsed source that bring a `q` term type, or
 //! one of its variants, into scope under a name of its own.
 
-use crate::source_scan::item_is_test_only;
+use crate::test_only::item_is_test_only;
 use std::collections::{BTreeMap, BTreeSet};
 use syn::{
     File,

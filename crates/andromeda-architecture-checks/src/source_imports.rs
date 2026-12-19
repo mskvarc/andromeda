@@ -2,7 +2,7 @@
 //! written under an imported, renamed or glob-imported name as the full path it
 //! stands for.
 
-use crate::source_scan::item_is_test_only;
+use crate::test_only::item_is_test_only;
 use std::collections::BTreeMap;
 use syn::{
     File,

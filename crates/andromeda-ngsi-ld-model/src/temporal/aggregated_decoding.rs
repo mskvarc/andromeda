@@ -13,8 +13,8 @@ use crate::{
     entity_type::EntityTypeValue,
     node_refusal::{NodeReadError, NodeRefusal, RefusedMember},
     temporal::{
-        GroupKeyValue,
         aggregated_entity::{AggregateValue, AggregatedAttribute, AggregatedTemporalEntity, AggregatedTriple, AggregatedValues, MethodAggregate},
+        aggregation_row::GroupKeyValue,
     },
 };
 use andromeda_ngsi_ld_lexicon::{

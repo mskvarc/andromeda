@@ -21,7 +21,10 @@
 //!   `strip_prefix` or similar call on the `/` separator: that source handles
 //!   Scopes, and splitting one is `split_levels`'s job.
 
-use crate::source_scan::{collect_use_paths, is_build_script, item_is_test_only, workspace_sources};
+use crate::{
+    source_scan::{collect_use_paths, is_build_script, workspace_sources},
+    test_only::item_is_test_only,
+};
 use std::{collections::BTreeSet, path::Path};
 use syn::{
     Expr,

@@ -26,7 +26,7 @@ use andromeda_entity::{
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_linked_retrieval::admission::TemporalJoin;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{TemporalAggregationRow, TemporalHistoryRow};
+use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow};
 use andromeda_ngsi_ld_query::{
     entity_selection::EntitySelection,
     filter::{compilation::FilterAdmission, language_targeting::LanguageTargeting},

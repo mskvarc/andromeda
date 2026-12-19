@@ -45,7 +45,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
     use andromeda_ngsi_ld_model::{
         entity_type::EntityTypeValue,
-        temporal::{StreamExtent, TemporalAggregationRow, aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory},
+        temporal::{StreamExtent, aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, temporal_history::TemporalHistory},
     };
     use andromeda_ngsi_ld_query::temporal::aggregation_period::AggregationPeriod;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;

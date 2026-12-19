@@ -19,7 +19,8 @@
 
 use crate::{
     source_imports::{Imports, TestCode},
-    source_scan::{impl_item_is_test_only, is_broker_production, item_is_test_only, workspace_sources},
+    source_scan::{is_broker_production, workspace_sources},
+    test_only::{impl_item_is_test_only, item_is_test_only},
 };
 use proc_macro2::{TokenStream, TokenTree};
 use std::path::Path;

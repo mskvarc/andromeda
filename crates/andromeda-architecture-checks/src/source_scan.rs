@@ -1,10 +1,11 @@
 //! Shared file discovery and Rust-source parsing for source-based guards.
 
+use crate::test_only::is_test_only;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-use syn::{Attribute, File, ImplItem, Item, UseTree};
+use syn::{File, Item, UseTree};
 use walkdir::{DirEntry, WalkDir};
 
 /// The directories holding one workspace package per subdirectory: the broker
@@ -183,81 +184,6 @@ pub(crate) fn file_paths(root: &Path, wanted: fn(&Path) -> bool) -> Vec<PathBuf>
     );
     paths.sort();
     paths
-}
-
-/// Whether an item is compiled only when the `test` configuration is active.
-pub(crate) fn is_test_only(attributes: &[Attribute]) -> bool {
-    attributes.iter().any(|attribute| {
-        attribute.path().is_ident("cfg")
-            && quote::ToTokens::to_token_stream(&attribute.meta)
-                .to_string()
-                .split(|character: char| !character.is_alphanumeric() && character != '_')
-                .any(|token| token == "test")
-    })
-}
-
-/// Return from the enclosing function with the test-only answer for the first
-/// listed item shape that matches.
-///
-/// Expands to one `if let` per named `syn::Item` variant, each returning
-/// [`is_test_only`] over that variant's attributes. A `match` cannot express
-/// this: `syn::Item` is `#[non_exhaustive]`, so it needs a catch-all arm whose
-/// body would repeat every listed arm.
-macro_rules! return_when_test_only {
-    ($item:expr, $($shape:ident),+ $(,)?) => {
-        $(
-            if let Item::$shape(shape) = $item {
-                return is_test_only(&shape.attrs);
-            }
-        )+
-    };
-}
-
-/// Whether one inline item is compiled only when the `test` configuration is active.
-///
-/// An item shape not listed carries no attributes of its own, so nothing about
-/// it can be test-only.
-pub(crate) fn item_is_test_only(item: &Item) -> bool {
-    return_when_test_only!(
-        item,
-        Const,
-        Enum,
-        ExternCrate,
-        Fn,
-        ForeignMod,
-        Impl,
-        Macro,
-        Mod,
-        Static,
-        Struct,
-        Trait,
-        TraitAlias,
-        Type,
-        Union,
-        Use,
-    );
-    false
-}
-
-/// Whether an impl member is compiled only when the `test` configuration is
-/// active.
-///
-/// `syn::ImplItem` is `#[non_exhaustive]`, so the shapes that carry attributes
-/// are tested one by one; any other shape carries none and is never test-only.
-pub(crate) fn impl_item_is_test_only(item: &ImplItem) -> bool {
-    if let ImplItem::Const(member) = item {
-        return is_test_only(&member.attrs);
-    }
-    if let ImplItem::Fn(member) = item {
-        return is_test_only(&member.attrs);
-    }
-    if let ImplItem::Type(member) = item {
-        return is_test_only(&member.attrs);
-    }
-    if let ImplItem::Macro(member) = item {
-        return is_test_only(&member.attrs);
-    }
-    false
 }
 
 /// Call `found` with the full segment list of every path a `use` tree imports.

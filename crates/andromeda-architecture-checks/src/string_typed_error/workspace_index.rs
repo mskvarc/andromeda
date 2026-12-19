@@ -6,8 +6,8 @@
 //! production source once, so the walk over each file can ask.
 
 use crate::{
-    source_scan::{is_test_only, item_is_test_only},
     string_typed_error::string_shape::type_mentions_string,
+    test_only::{is_test_only, item_is_test_only},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},

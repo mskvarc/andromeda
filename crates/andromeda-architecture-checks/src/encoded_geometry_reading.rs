@@ -22,7 +22,10 @@
 //! Integration tests, benchmarks, the tooling packages and test-only items are
 //! not the broker and are not inspected.
 
-use crate::source_scan::{is_broker_production, item_is_test_only, workspace_sources};
+use crate::{
+    source_scan::{is_broker_production, workspace_sources},
+    test_only::item_is_test_only,
+};
 use std::path::Path;
 use syn::{
     ExprPath,

@@ -8,7 +8,7 @@
 //! `JsonSchema` must give one on itself, on each named field and on each
 //! variant.
 
-use crate::source_scan::{is_test_only, workspace_sources};
+use crate::{source_scan::workspace_sources, test_only::is_test_only};
 use proc_macro2::Group;
 use std::path::Path;
 use syn::{Attribute, Expr, Fields, Item, ItemEnum, ItemStruct, Token, token::Paren};

@@ -7,7 +7,8 @@ use crate::{
         selector_bindings::SelectorBindings,
         token_reading::{is_order_comparison, names_active_status, names_current_instant, order_comparison, reads_expiry_field, reads_owned_expiry},
     },
-    source_scan::{collect_use_paths, item_is_test_only},
+    source_scan::collect_use_paths,
+    test_only::item_is_test_only,
 };
 use proc_macro2::{LineColumn, Span};
 use quote::ToTokens;

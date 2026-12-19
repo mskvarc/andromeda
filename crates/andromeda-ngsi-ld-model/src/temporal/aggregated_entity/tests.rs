@@ -1,12 +1,9 @@
 use crate::{
     entity_type::EntityTypeValue,
     temporal::{
-        AggregationAverage,
-        AggregationMinMax,
-        GroupKeyValue,
         StreamExtent,
-        TemporalAggregationRow,
         aggregated_entity::{AggregateValue, AggregatedTemporalEntity, AggregatedTriple, AggregatedValues},
+        aggregation_row::{AggregationAverage, AggregationMinMax, GroupKeyValue, TemporalAggregationRow},
     },
 };
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType, time::date_time::NgsiLdDateTime};

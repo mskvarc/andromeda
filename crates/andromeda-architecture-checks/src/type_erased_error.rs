@@ -13,7 +13,10 @@
 //! anywhere else fails immediately, and a baseline site that stops erasing its
 //! error fails too, so the list can only shrink.
 
-use crate::source_scan::{is_build_script, item_is_test_only, workspace_sources};
+use crate::{
+    source_scan::{is_build_script, workspace_sources},
+    test_only::item_is_test_only,
+};
 use std::{collections::BTreeSet, path::Path};
 use syn::{
     Item,

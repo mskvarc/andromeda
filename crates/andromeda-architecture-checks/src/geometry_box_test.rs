@@ -13,7 +13,10 @@
 //! defines the constructors. Integration tests, build scripts, `*tests.rs`
 //! files and test-only items are not production paths and are not inspected.
 
-use crate::source_scan::{is_build_script, item_is_test_only, workspace_sources};
+use crate::{
+    source_scan::{is_build_script, workspace_sources},
+    test_only::item_is_test_only,
+};
 use std::path::Path;
 use syn::{
     Expr,

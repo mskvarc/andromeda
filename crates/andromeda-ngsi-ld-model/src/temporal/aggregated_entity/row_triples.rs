@@ -2,11 +2,8 @@
 //! instance make, nested under the grouping terms.
 
 use crate::temporal::{
-    AggregationAverage,
-    AggregationMinMax,
-    GroupKeyValue,
-    TemporalAggregationRow,
     aggregated_entity::{AggregateValue, AggregatedTriple, AggregatedValues},
+    aggregation_row::{AggregationAverage, AggregationMinMax, GroupKeyValue, TemporalAggregationRow},
 };
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, time::value::TimeValue};
 use andromeda_ngsi_ld_number::JsonNumber;

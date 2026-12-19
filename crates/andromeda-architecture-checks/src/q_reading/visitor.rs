@@ -3,7 +3,7 @@
 
 use crate::{
     q_reading::imports::{QUERY_MODULE, TermImports},
-    source_scan::item_is_test_only,
+    test_only::item_is_test_only,
 };
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::mem;

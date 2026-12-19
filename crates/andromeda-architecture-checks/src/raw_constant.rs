@@ -1,6 +1,6 @@
 //! Guard against unvalidated IRI and media-type string constants.
 
-use crate::source_scan::{is_test_only, workspace_sources};
+use crate::{source_scan::workspace_sources, test_only::is_test_only};
 use quote::ToTokens;
 use std::path::Path;
 use syn::{Attribute, Expr, ExprLit, ImplItem, Item, ItemImpl, ItemTrait, Lit, TraitItem, Type};

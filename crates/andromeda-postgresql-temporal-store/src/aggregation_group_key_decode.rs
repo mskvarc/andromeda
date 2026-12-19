@@ -4,7 +4,7 @@
 
 use crate::{aggregation_row_decode::projected_column, error::TemporalStoreError, stored_aggregation_error::StoredAggregationError};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, time::rendering::instant_text};
-use andromeda_ngsi_ld_model::temporal::GroupKeyValue;
+use andromeda_ngsi_ld_model::temporal::aggregation_row::GroupKeyValue;
 use andromeda_ngsi_ld_query::{
     name_stage::Expanded,
     temporal::grouping::{aggregation_grouping::AggregationGrouping, bucket_term::BucketKind, entity_member::EntityMember, group_key::GroupKey},

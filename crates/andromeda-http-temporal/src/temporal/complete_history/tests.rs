@@ -15,7 +15,7 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_model::{
     entity_type::EntityTypeValue,
     registration::forwarding_mode::ForwardingMode,
-    temporal::{StreamExtent, TemporalAggregationRow, aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory},
+    temporal::{StreamExtent, aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, temporal_history::TemporalHistory},
 };
 use andromeda_ngsi_ld_query::temporal::{
     continuation::TemporalContinuation,

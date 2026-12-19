@@ -47,6 +47,7 @@ pub mod string_typed_error;
 pub mod super_import;
 pub mod swallowed_row_decode;
 pub mod task_runtime_boundary;
+mod test_only;
 pub mod time_handling;
 pub mod toolchain_pin;
 pub mod type_erased_error;

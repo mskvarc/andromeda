@@ -20,12 +20,9 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_model::{
     entity_type::EntityTypeValue,
     temporal::{
-        AggregationAverage,
-        AggregationMinMax,
-        GroupKeyValue,
         StreamExtent,
-        TemporalAggregationRow,
         aggregated_entity::AggregatedTemporalEntity,
+        aggregation_row::{AggregationAverage, AggregationMinMax, GroupKeyValue, TemporalAggregationRow},
         temporal_attribute::TemporalAttribute,
         temporal_body::TemporalBody,
         temporal_entity::TemporalEntity,

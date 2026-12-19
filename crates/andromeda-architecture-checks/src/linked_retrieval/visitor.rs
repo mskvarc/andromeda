@@ -1,7 +1,7 @@
 //! The syntax walk that finds, in one parsed source, each mark a second copy
 //! of Linked Entity retrieval leaves.
 
-use crate::{linked_retrieval::rule::Rule, source_scan::item_is_test_only};
+use crate::{linked_retrieval::rule::Rule, test_only::item_is_test_only};
 use syn::{
     Expr,
     ExprMethodCall,

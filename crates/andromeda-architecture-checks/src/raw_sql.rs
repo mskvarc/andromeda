@@ -20,8 +20,9 @@
 
 use crate::{
     raw_sql_shape::RawSqlShape,
-    source_scan::{collect_use_paths, every_workspace_source, is_test_only, item_is_test_only, workspace_sources},
+    source_scan::{collect_use_paths, every_workspace_source, workspace_sources},
     sql::looks_like_sql,
+    test_only::{is_test_only, item_is_test_only},
 };
 use proc_macro2::{Ident, Span};
 use std::path::Path;

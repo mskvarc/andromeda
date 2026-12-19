@@ -16,11 +16,10 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_model::{
     received::{ReceivedElement, ReceivedEntities},
     temporal::{
-        AggregationAverage,
         StreamExtent,
-        TemporalAggregationRow,
         TemporalValue,
         aggregated_entity::{AggregateValue, AggregatedValues},
+        aggregation_row::{AggregationAverage, TemporalAggregationRow},
         temporal_body::TemporalBody,
         temporal_document::TemporalDocument,
         temporal_history::TemporalHistory,
