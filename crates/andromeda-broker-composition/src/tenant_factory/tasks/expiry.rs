@@ -26,7 +26,7 @@ use andromeda_entity::{
     expiry::{EntityExpiryBatchSize, EntityExpiryOutcome, EntityExpirySweep},
     port::expiry::EntityExpirySource,
 };
-use andromeda_entity_map::{error::EntityMapError, expiry::EntityMapExpiry, store::EntityMapStore};
+use andromeda_entity_map::{error::EntityMapError, expiry::EntityMapExpiry, store::expired_entity_maps::ExpiredEntityMaps};
 use andromeda_posted_query::{error::PostedQueryError, expiry::PostedQueryExpiry, store::PostedQueryStore};
 use andromeda_registration::{
     RegistrationChangeSink,
@@ -114,7 +114,7 @@ pub(super) fn register_expiry_workers(
         EntityExpiryBatchSize::from(config.expiry.batch_size),
     )?;
     register_snapshot_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.snapshot_ports.lifetime), interval)?;
-    register_entity_map_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.entity_map_store), interval)?;
+    register_entity_map_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.entity_map_ports.expired), interval)?;
     register_posted_query_expiry(supervisor, shared_pacer(), Arc::clone(&storage.background.posted_query_store), interval)?;
     // Clause 5.13.1: "Implementations shall periodically invalidate the "Cached"
     // @contexts." The obligation is the broker's and not the resolver's, so the
@@ -294,14 +294,14 @@ fn register_registration_expiry(
 
 /// Register the sweep that removes Entity Maps past their `expiresAt`
 /// (clause 5.2.39); the maps are durable, so a stale one would otherwise stay
-/// referenceable across instances forever.
+/// stored forever.
 fn register_entity_map_expiry(
     supervisor: &TaskSupervisor,
     pacer: Arc<BackgroundPacer>,
-    store: Arc<dyn EntityMapStore>,
+    expired: Arc<dyn ExpiredEntityMaps>,
     cadence: Duration,
 ) -> Result<(), TenantAssemblyError> {
-    let expiry = Arc::new(EntityMapExpiry::new(store));
+    let expiry = Arc::new(EntityMapExpiry::new(expired));
     register_expiry_sweep(supervisor, pacer, Obligation::EntityMapExpiry, "entity-map-expiry", cadence, move |cutoff| {
         let expiry = Arc::clone(&expiry);
         async move { expiry.execute(cutoff).await.map_err(classify_entity_map_failure) }

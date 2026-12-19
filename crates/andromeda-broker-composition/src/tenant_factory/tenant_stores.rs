@@ -21,7 +21,7 @@ use andromeda_entity::port::{
     retrieved_entity_reader::RetrievedEntityReader,
     spatial_snapshot::EntitySpatialSnapshotSource,
 };
-use andromeda_entity_map::store::EntityMapStore;
+use andromeda_entity_map::store::{entity_map_records::EntityMapRecords, expired_entity_maps::ExpiredEntityMaps};
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName};
 use andromeda_posted_query::store::PostedQueryStore;
@@ -63,8 +63,8 @@ pub(super) struct TenantStores {
     /// Context Source Registration store, which also answers the types and
     /// attributes the registrations advertise.
     pub(super) registrations: Arc<PostgresRegistrationStore>,
-    /// Entity Map store.
-    pub(super) entity_map_store: Arc<dyn EntityMapStore>,
+    /// Capabilities of the tenant's Entity Map repository.
+    pub(super) entity_map_ports: EntityMapStoragePorts,
     /// The paged queries sent by POST the tenant holds for their page links.
     pub(super) posted_query_store: Arc<dyn PostedQueryStore>,
     /// Capabilities of the tenant's Snapshot repository.
@@ -131,7 +131,7 @@ impl TenantStores {
             entity_type_names,
             temporal_repo,
             entity_ports: EntityStoragePorts::of(&entity_repository),
-            entity_map_store: Arc::new(EntityMapRepository::new(pool)),
+            entity_map_ports: EntityMapStoragePorts::of(&Arc::new(EntityMapRepository::new(pool))),
             posted_query_store: Arc::new(PostedQueryRepository::new(pool)),
             snapshot_ports: SnapshotStoragePorts::of(&Arc::new(SnapshotRepository::new(pool))),
             contexts: contexts.repository,
@@ -192,6 +192,24 @@ impl EntityStoragePorts {
             spatial_snapshots: Arc::clone(repository) as Arc<dyn EntitySpatialSnapshotSource>,
             deletion_outline: Arc::clone(repository) as Arc<dyn DeletionOutlineReader>,
             entity_types: Arc::clone(repository) as Arc<dyn EntityTypeReader>,
+        }
+    }
+}
+
+/// Focused capabilities supplied by the tenant's Entity Map repository.
+pub(super) struct EntityMapStoragePorts {
+    /// Entity Maps stored, and the live ones read, changed and removed.
+    pub(super) records: Arc<dyn EntityMapRecords>,
+    /// The Entity Maps past their `expiresAt`, for the expiry sweep.
+    pub(super) expired: Arc<dyn ExpiredEntityMaps>,
+}
+
+impl EntityMapStoragePorts {
+    /// Every capability of `repository`.
+    fn of(repository: &Arc<EntityMapRepository>) -> EntityMapStoragePorts {
+        EntityMapStoragePorts {
+            records: Arc::clone(repository) as Arc<dyn EntityMapRecords>,
+            expired: Arc::clone(repository) as Arc<dyn ExpiredEntityMaps>,
         }
     }
 }

@@ -187,7 +187,7 @@ pub(super) fn construct_services(
         ),
         csr_subscriptions: subscriptions.csource,
         forwarding,
-        entity_maps: Arc::new(EntityMapService::new(Arc::clone(&storage.serving.entity_map_store))),
+        entity_maps: Arc::new(EntityMapService::new(Arc::clone(&storage.serving.entity_map_ports.records))),
         posted_queries: Arc::new(PostedQueryService::new(
             Arc::clone(&storage.serving.posted_query_store),
             PostedQueryRetention::from(&config.posted_query),

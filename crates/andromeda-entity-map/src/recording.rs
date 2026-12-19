@@ -199,7 +199,7 @@ mod tests {
         recording::{LocalMapEntities, MapListing, PageFiltering, PageMatches, RecordingFailure},
         reuse::EntityMapUse,
         service::EntityMapService,
-        store::{EntityMapMutation, EntityMapStore, EntityMapStoreFuture},
+        store::{EntityMapMutation, EntityMapStoreFuture, entity_map_records::EntityMapRecords},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{
@@ -217,7 +217,7 @@ mod tests {
     #[derive(Default)]
     struct VecStore(Mutex<Vec<EntityMap>>);
 
-    impl EntityMapStore for VecStore {
+    impl EntityMapRecords for VecStore {
         fn insert<'a>(&'a self, map: &'a EntityMap) -> EntityMapStoreFuture<'a, ()> {
             Box::pin(async move {
                 let mut maps = self.0.lock().expect("the test store lock is not poisoned");
@@ -268,10 +268,6 @@ mod tests {
 
         fn delete<'a>(&'a self, _identifier: &'a Identifier) -> EntityMapStoreFuture<'a, EntityMapMutation> {
             Box::pin(async move { Ok(EntityMapMutation::Missing) })
-        }
-
-        fn delete_expired(&self, _cutoff: DateTime<Utc>) -> EntityMapStoreFuture<'_, u64> {
-            Box::pin(async move { Ok(0) })
         }
     }
 

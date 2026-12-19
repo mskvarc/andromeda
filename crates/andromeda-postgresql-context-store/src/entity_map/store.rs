@@ -1,4 +1,4 @@
-//! `EntityMapStore` trait implementation for `EntityMapRepository`.
+//! The Entity Map persistence ports, implemented by `EntityMapRepository`.
 
 use crate::{
     entity_map::{
@@ -11,7 +11,7 @@ use crate::{
 };
 use andromeda_entity_map::{
     error::EntityMapError,
-    store::{EntityMapMutation, EntityMapStore, EntityMapStoreFuture},
+    store::{EntityMapMutation, EntityMapStoreFuture, entity_map_records::EntityMapRecords, expired_entity_maps::ExpiredEntityMaps},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity_map::EntityMap;
@@ -19,7 +19,7 @@ use andromeda_postgresql_pool::idle_checkout::begin_idle;
 use andromeda_postgresql_seaquery::transaction::TransactionStart;
 use chrono::{DateTime, Utc};
 
-impl EntityMapStore for EntityMapRepository {
+impl EntityMapRecords for EntityMapRepository {
     fn insert<'a>(&'a self, map: &'a EntityMap) -> EntityMapStoreFuture<'a, ()> {
         Box::pin(async move {
             // The control record and its children land in one transaction, so
@@ -63,7 +63,9 @@ impl EntityMapStore for EntityMapRepository {
     fn delete<'a>(&'a self, identifier: &'a Identifier) -> EntityMapStoreFuture<'a, EntityMapMutation> {
         Box::pin(async move { delete_live(self.pool(), identifier).await })
     }
+}
 
+impl ExpiredEntityMaps for EntityMapRepository {
     fn delete_expired(&self, cutoff: DateTime<Utc>) -> EntityMapStoreFuture<'_, u64> {
         Box::pin(async move { delete_expired(self.pool(), cutoff).await })
     }

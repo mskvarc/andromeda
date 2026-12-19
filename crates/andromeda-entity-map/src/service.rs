@@ -5,7 +5,7 @@ use crate::{
     error::EntityMapError,
     pruning::PageCheck,
     reuse::{EntityMapFlag, EntityMapUse},
-    store::{EntityMapMutation, EntityMapStore},
+    store::{EntityMapMutation, entity_map_records::EntityMapRecords},
 };
 use andromeda_ngsi_ld_lexicon::{duration::Iso8601Duration, identifier::Identifier, ngsi_ld_urn::EntityMapId};
 use andromeda_ngsi_ld_model::{
@@ -18,8 +18,9 @@ use std::sync::Arc;
 
 /// Manages NGSI-LD Entity Maps independently of their storage backend.
 pub struct EntityMapService {
-    /// The selected Entity Map storage implementation.
-    store: Arc<dyn EntityMapStore>,
+    /// Where Entity Maps are stored, and the live ones read, changed and
+    /// removed.
+    records: Arc<dyn EntityMapRecords>,
 }
 
 /// A map a request referenced through its `NGSILD-EntityMap` header, resolved
@@ -34,9 +35,9 @@ pub enum ReferencedEntityMap {
 }
 
 impl EntityMapService {
-    /// Create an Entity Map service backed by the selected store.
-    pub const fn new(store: Arc<dyn EntityMapStore>) -> EntityMapService {
-        EntityMapService { store }
+    /// Create an Entity Map service over `records`.
+    pub const fn new(records: Arc<dyn EntityMapRecords>) -> EntityMapService {
+        EntityMapService { records }
     }
 
     /// A fresh, unstored map over entities this broker holds for the request
@@ -69,7 +70,7 @@ impl EntityMapService {
     ///
     /// [`EntityMapError::Persistence`] when the store cannot write the map.
     pub async fn store(&self, map: &EntityMap) -> Result<(), EntityMapError> {
-        self.store.insert(map).await
+        self.records.insert(map).await
     }
 
     /// Retrieve a live Entity Map by identifier.
@@ -79,7 +80,7 @@ impl EntityMapService {
     /// [`EntityMapError::NotFound`] when no live map carries that identifier,
     /// and [`EntityMapError::Persistence`] when the store cannot be read.
     pub async fn retrieve(&self, identifier: &Identifier) -> Result<EntityMap, EntityMapError> {
-        self.store.get(identifier).await?.ok_or_else(|| EntityMapError::NotFound {
+        self.records.get(identifier).await?.ok_or_else(|| EntityMapError::NotFound {
             identifier: identifier.clone(), // clone: the error must own the identifier after this call returns.
         })
     }
@@ -92,7 +93,7 @@ impl EntityMapService {
     ///
     /// [`EntityMapError::Persistence`] when the store cannot be read.
     pub async fn referenced(&self, identifier: &Identifier) -> Result<ReferencedEntityMap, EntityMapError> {
-        Ok(match self.store.get(identifier).await? {
+        Ok(match self.records.get(identifier).await? {
             Some(map) => ReferencedEntityMap::Live(Box::new(map)),
             None => ReferencedEntityMap::Unavailable,
         })
@@ -171,7 +172,7 @@ impl EntityMapService {
     /// [`EntityMapError::NotFound`] when no live map carries that identifier,
     /// and [`EntityMapError::Persistence`] when the store cannot move the expiry.
     pub async fn update(&self, identifier: &Identifier, expires_at: DateTime<Utc>) -> Result<(), EntityMapError> {
-        match self.store.update(identifier, expires_at).await? {
+        match self.records.update(identifier, expires_at).await? {
             EntityMapMutation::Applied => Ok(()),
             EntityMapMutation::Missing => Err(EntityMapError::NotFound {
                 identifier: identifier.clone(), // clone: the error must own the identifier after this call returns.
@@ -193,7 +194,7 @@ impl EntityMapService {
         links: impl IntoIterator<Item = (&'a Identifier, &'a Identifier)>,
     ) -> Result<(), EntityMapError> {
         for (registration, linked_map) in links {
-            self.store.link(identifier, registration, linked_map).await?;
+            self.records.link(identifier, registration, linked_map).await?;
         }
         Ok(())
     }
@@ -215,7 +216,7 @@ impl EntityMapService {
     pub async fn prune_unmatched(&self, map: &EntityMap, check: &PageCheck) -> Result<Vec<Identifier>, EntityMapError> {
         let shed = check.shed_from(map);
         if !shed.is_empty() {
-            self.store.prune(&map.id, &shed).await?;
+            self.records.prune(&map.id, &shed).await?;
         }
         Ok(shed)
     }
@@ -227,7 +228,7 @@ impl EntityMapService {
     /// [`EntityMapError::NotFound`] when no live map carries that identifier,
     /// and [`EntityMapError::Persistence`] when the store cannot remove it.
     pub async fn delete(&self, identifier: &Identifier) -> Result<(), EntityMapError> {
-        match self.store.delete(identifier).await? {
+        match self.records.delete(identifier).await? {
             EntityMapMutation::Applied => Ok(()),
             EntityMapMutation::Missing => Err(EntityMapError::NotFound {
                 identifier: identifier.clone(), // clone: the error must own the identifier after this call returns.
@@ -257,7 +258,7 @@ mod tests {
         query_scoping::scope_query_ids,
         reuse::{EntityMapFlag, EntityMapUse},
         service::{EntityMapService, ReferencedEntityMap},
-        store::{EntityMapMutation, EntityMapStore, EntityMapStoreFuture},
+        store::{EntityMapMutation, EntityMapStoreFuture, entity_map_records::EntityMapRecords},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{
@@ -283,7 +284,7 @@ mod tests {
     #[derive(Default)]
     struct VecStore(Mutex<Vec<EntityMap>>);
 
-    impl EntityMapStore for VecStore {
+    impl EntityMapRecords for VecStore {
         fn insert<'a>(&'a self, map: &'a EntityMap) -> EntityMapStoreFuture<'a, ()> {
             Box::pin(async move {
                 let mut maps = self.0.lock().expect("the test store lock is not poisoned");
@@ -351,15 +352,6 @@ mod tests {
                 } else {
                     EntityMapMutation::Missing
                 })
-            })
-        }
-
-        fn delete_expired(&self, cutoff: DateTime<Utc>) -> EntityMapStoreFuture<'_, u64> {
-            Box::pin(async move {
-                let mut maps = self.0.lock().expect("the test store lock is not poisoned");
-                let before = maps.len();
-                maps.retain(|map| map.expires_at > cutoff);
-                Ok((before - maps.len()) as u64)
             })
         }
     }
