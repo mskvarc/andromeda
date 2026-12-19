@@ -1,4 +1,4 @@
-//! NGSI-LD Entity Map lifecycle policy and its replaceable storage port.
+//! NGSI-LD Entity Map lifecycle policy and its replaceable storage ports.
 
 /// What one context source contributed to the Entity Map of a read.
 pub mod contribution;
@@ -20,7 +20,7 @@ pub mod recording;
 pub mod reuse;
 /// Entity Map lifecycle and intersection semantics.
 pub mod service;
-/// The replaceable Entity Map storage capability.
+/// The replaceable Entity Map storage capabilities.
 pub mod store;
 
 #[cfg(test)]

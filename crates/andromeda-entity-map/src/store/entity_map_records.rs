@@ -1,30 +1,14 @@
-//! The replaceable storage capability for Entity Maps.
-//!
-//! An Entity Map is shared state of a distributed query (clause 5.5.14): a
-//! follow-up page may reach any instance serving the same tenant, so the store
-//! is durable and tenant-scoped rather than a per-process cache.
+//! The port Entity Maps are stored through, and the live ones read, changed
+//! and removed through.
 
-use crate::error::EntityMapError;
+use crate::store::{EntityMapMutation, EntityMapStoreFuture};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity_map::EntityMap;
 use chrono::{DateTime, Utc};
-use std::{future::Future, pin::Pin};
-
-/// Owned future returned by an object-safe Entity Map store implementation.
-pub type EntityMapStoreFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, EntityMapError>> + Send + 'a>>;
-
-/// Whether an Entity Map mutation found a live stored map.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntityMapMutation {
-    /// The mutation was applied to a live map.
-    Applied,
-    /// The map was absent or had expired.
-    Missing,
-}
 
 /// Stores Entity Maps, with expiry decided by the store's own clock so every
 /// instance sharing the store agrees on what is live.
-pub trait EntityMapStore: Send + Sync + 'static {
+pub trait EntityMapRecords: Send + Sync + 'static {
     /// Store an Entity Map with its entries, links and creating-request
     /// fingerprint, replacing a map with the same identifier.
     fn insert<'a>(&'a self, map: &'a EntityMap) -> EntityMapStoreFuture<'a, ()>;
@@ -51,18 +35,4 @@ pub trait EntityMapStore: Send + Sync + 'static {
 
     /// Remove a live Entity Map.
     fn delete<'a>(&'a self, identifier: &'a Identifier) -> EntityMapStoreFuture<'a, EntityMapMutation>;
-
-    /// Remove every Entity Map whose expiry is at or before `cutoff`, returning how many.
-    fn delete_expired(&self, cutoff: DateTime<Utc>) -> EntityMapStoreFuture<'_, u64>;
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::store::EntityMapMutation;
-    use pretty_assertions::assert_ne;
-
-    #[test]
-    fn mutation_outcomes_distinguish_applied_from_missing() {
-        assert_ne!(EntityMapMutation::Applied, EntityMapMutation::Missing);
-    }
 }
