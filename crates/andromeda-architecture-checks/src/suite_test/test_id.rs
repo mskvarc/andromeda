@@ -36,6 +36,12 @@ impl SuiteTestId {
         Some(SuiteTestId(id.join("_")))
     }
 
+    /// The id `spelt` is, or `None` when it is no id or a test name that goes
+    /// on past its id.
+    pub(crate) fn parse(spelt: &str) -> Option<SuiteTestId> {
+        SuiteTestId::of_test_name(spelt).filter(|id| id.as_str() == spelt)
+    }
+
     /// The id as it is written.
     pub(crate) fn as_str(&self) -> &str {
         &self.0
@@ -127,6 +133,17 @@ mod tests {
     fn a_name_that_is_its_id_alone_is_known_by_all_of_it() {
         assert_eq!(id("n_ent_cre_0001").as_deref(), Some("n_ent_cre_0001"));
         assert_eq!(id("e010_07_01_02").as_deref(), Some("e010_07_01_02"));
+    }
+
+    #[test]
+    fn a_citation_is_an_id_only_when_it_is_the_whole_id() {
+        let parse = |spelt: &str| SuiteTestId::parse(spelt).map(|id| id.as_str().to_owned());
+        assert_eq!(parse("n_ent_cre_0001").as_deref(), Some("n_ent_cre_0001"));
+        assert_eq!(parse("d011_01_01_inc").as_deref(), Some("d011_01_01_inc"));
+        assert_eq!(parse("iop_001_03_02_01").as_deref(), Some("iop_001_03_02_01"));
+        assert_eq!(parse("n_ent_cre_0001_a_minimal_entity_is_created_and_reads_back"), None);
+        assert_eq!(parse("n_ent_cre_001"), None);
+        assert_eq!(parse("entity::create"), None);
     }
 
     #[test]

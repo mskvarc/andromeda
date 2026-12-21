@@ -152,6 +152,12 @@ macro_rules! workspace_architecture {
                 $crate::shared_test_id::assert_no_shared_test_ids(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// The conformance statement answers every item of the pro forma as published, with tests the suite runs.
+            #[test]
+            fn the_conformance_statement_answers_the_pro_forma_with_tests_the_suite_runs() {
+                $crate::conformance_statement::assert_conformance_statement_holds(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// No production source names a `dyn Error` trait object off the baseline.
             #[test]
             fn errors_are_typed_not_erased() {

@@ -15,6 +15,7 @@ mod comment_lexer;
 pub mod configuration_description;
 pub mod configuration_layering;
 pub mod configuration_ownership;
+pub mod conformance_statement;
 pub mod dependencies;
 pub mod detail_message;
 pub mod detail_message_baseline;

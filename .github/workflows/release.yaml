@@ -65,8 +65,8 @@ jobs:
           fi
           cargo run --package andromeda-sql --locked -- verify --release "$TAG" "${against[@]}"
 
-  # The NGSI-LD conformance statement of the tagged commit. The build refuses a statement with an item unanswered or a
-  # field empty, and no image is pushed before it passes.
+  # The NGSI-LD conformance statement of the tagged commit. Its sources passed the architecture gates under ci-ok, and
+  # no image is pushed before it builds.
   statement:
     name: statement
     needs: checks

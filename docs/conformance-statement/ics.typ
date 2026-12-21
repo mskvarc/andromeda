@@ -62,58 +62,6 @@
 #let marks-of(item, kind) = item.at("marks", default: ()).filter(m => finding(m).kind == kind)
 #let marked-by(id) = all-items.filter(e => id in e.item.at("marks", default: ()))
 
-// TS 104 187 clause 4 keeps the published numbering and order of the items.
-#let item-refs = all-items.map(e => e.ref)
-#let finding-ids = pf.correction.map(c => c.id)
-#for t in pf.table {
-  for (i, item) in t.items.enumerate() {
-    let ref = t.id + "/" + str(item.n)
-    assert(item.n == i + 1, message: ref + ": items are numbered 1, 2, 3 in published order")
-    for m in item.at("marks", default: ()) {
-      assert(m in finding-ids, message: ref + ": unknown correction or remark " + m)
-    }
-    let corrected = marks-of(item, "correction").len() > 0
-    assert(corrected == ("published_clauses" in item), message: ref + ": an item marked with a correction, and only such an item, keeps its published Clauses value in published_clauses")
-    if corrected { assert(item.published_clauses != item.clauses, message: ref + ": published_clauses repeats clauses") }
-    if "subfeature" in item { assert(item.subfeature in methods, message: ref + ": subfeature is an HTTP method") }
-  }
-}
-#for c in pf.correction {
-  let has(key) = key in c
-  if c.kind == "remark" {
-    assert(has("observation") and has("handling") and not has("published"), message: c.id + ": a remark has an observation and a handling")
-  } else {
-    assert(c.kind == "correction", message: c.id + ": kind is correction or remark")
-    let shapes = (
-      (has("published") or has("observation")) and has("handling"),
-      marked-by(c.id).len() > 0,
-    )
-    assert(shapes.filter(s => s).len() == 1, message: c.id + ": a correction records a handling, or corrects the Clauses of the items that mark it")
-    assert(has("reason"), message: c.id + ": a correction gives its reason")
-  }
-}
-#assert(st.global.all_mandatory_implemented in ("Yes", "No"), message: "A.4: all_mandatory_implemented is Yes or No")
-#let test-id-shape = regex("^([noap]_[a-z0-9]{3}_[a-z0-9]{3}_\d{4}|c(_\d+)+|[de]\d{3}(_\d{2})*(_(inc|exc|aux|red))?|iop_\d{3}(_\d{2})*)$")
-// TS 104 187 clause A.1.3 asks for an explicit answer to every item.
-#for ref in item-refs {
-  assert(ref in st.answers, message: ref + ": every item is answered")
-}
-#for (ref, a) in st.answers {
-  assert(ref in item-refs, message: ref + ": answer for an item the pro forma does not have")
-  assert(a.support in ("Y", "N"), message: ref + ": support is Y or N")
-  let ev = evidence-of(a)
-  assert(ev.len() >= 1 and ev.len() <= 3, message: ref + ": evidence names one to three tests")
-  for x in ev {
-    assert(type(x) == str and x.match(test-id-shape) != none, message: ref + ": evidence is a test id such as n_ent_cre_0001, not a test name")
-  }
-  assert(ev.dedup().len() == ev.len(), message: ref + ": evidence names a test twice")
-  if a.support == "N" { assert(note-of(a) != "", message: ref + ": an item answered N says why in a note") }
-}
-#let fields(path, d) = d.pairs().map(((k, v)) => if type(v) == dictionary { fields(path + "." + k, v) } else { ((name: path + "." + k, value: v),) }).flatten()
-#for f in fields("identification", st.identification) {
-  assert(f.value != "", message: f.name + ": every identification field is filled in")
-}
-
 #let disp(body, ..style) = text(..((font: display-font, weight: "semibold", tracking: 0pt, number-width: "tabular") + style.named()), body)
 #let eyebrow(body, fill: muted) = disp(upper(body), size: 7.4pt, fill: fill, tracking: 0.07em)
 #let mono(body, ..style) = text(..((font: mono-font, size: 0.88em * mono-scale, ligatures: false, features: (calt: 0)) + style.named()), body)

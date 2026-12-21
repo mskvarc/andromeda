@@ -8,12 +8,16 @@
 //! its invocations names one of those tests. A test whose name opens with no
 //! id, such as a unit test of the suite's fixtures, is cited by nobody and is
 //! not returned.
+//!
+//! A test is ignored when its function carries an ignore attribute. A test a
+//! macro defines is taken as ignored when the macro's body or the invocation
+//! carries one, so a test is never taken to run that a run skips.
 
-mod test_id;
+pub(crate) mod test_id;
 
 use crate::{source_scan::sources_below, suite_test::test_id::SuiteTestId};
 use proc_macro2::{Delimiter, Ident, TokenStream, TokenTree};
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeMap, path::Path};
 use syn::{
     File,
     ItemFn,
@@ -39,6 +43,18 @@ pub(crate) struct SuiteTest {
     pub(crate) line: usize,
     /// The test's function name.
     pub(crate) name: String,
+    /// Whether a run of the test's tree runs it.
+    pub(crate) running: Running,
+}
+
+/// Whether a run of a tree runs a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Running {
+    /// The test carries no ignore attribute, so every run of its tree runs it.
+    Runs,
+    /// The test carries an ignore attribute, so a run skips it unless asked for
+    /// ignored tests.
+    Ignored,
 }
 
 impl SuiteTest {
@@ -77,7 +93,7 @@ pub(crate) fn tests_of(sources: &[(&str, &File)]) -> Vec<SuiteTest> {
         .flat_map(|(path, syntax)| {
             let mut collector = TestCollector {
                 path,
-                generating: &generating.names,
+                generating: &generating.macros,
                 tests: Vec::new(),
             };
             collector.visit_file(syntax);
@@ -94,16 +110,22 @@ fn is_test_attribute(path: &syn::Path) -> bool {
     path.segments.last().is_some_and(|segment| segment.ident == "test" || segment.ident == "gtest")
 }
 
-/// Whether a token stream holds a test attribute at any depth.
-fn holds_test_attribute(tokens: TokenStream) -> bool {
+/// Whether an attribute path names the ignore attribute, with or without a
+/// reason.
+fn is_ignore_attribute(path: &syn::Path) -> bool {
+    path.is_ident("ignore")
+}
+
+/// Whether a token stream holds, at any depth, an attribute whose path
+/// `names` accepts.
+fn holds_attribute(tokens: TokenStream, names: fn(&syn::Path) -> bool) -> bool {
     let mut after_pound = false;
     tokens.into_iter().any(|token| {
         let found = match &token {
             TokenTree::Group(group) => {
-                let is_test = after_pound
-                    && group.delimiter() == Delimiter::Bracket
-                    && syn::parse2::<Meta>(group.stream()).is_ok_and(|meta| is_test_attribute(meta.path()));
-                is_test || holds_test_attribute(group.stream())
+                let is_named =
+                    after_pound && group.delimiter() == Delimiter::Bracket && syn::parse2::<Meta>(group.stream()).is_ok_and(|meta| names(meta.path()));
+                is_named || holds_attribute(group.stream(), names)
             }
             TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => false,
         };
@@ -112,12 +134,22 @@ fn holds_test_attribute(tokens: TokenStream) -> bool {
     })
 }
 
-/// Collects the names of the `macro_rules!` whose body carries a test
+/// How a run treats the tests defined by tokens that may carry an ignore
 /// attribute.
+fn running_of(tokens: TokenStream) -> Running {
+    if holds_attribute(tokens, is_ignore_attribute) {
+        Running::Ignored
+    } else {
+        Running::Runs
+    }
+}
+
+/// Collects the `macro_rules!` whose body carries a test attribute.
 #[derive(Default)]
 struct TestGeneratingMacros {
-    /// The names found.
-    names: BTreeSet<String>,
+    /// Each macro found by name, with how a run treats the tests its body
+    /// defines.
+    macros: BTreeMap<String, Running>,
 }
 
 impl<'ast> Visit<'ast> for TestGeneratingMacros {
@@ -125,9 +157,10 @@ impl<'ast> Visit<'ast> for TestGeneratingMacros {
         // clone: reading a token stream consumes it, and the syntax tree keeps its own
         if item.mac.path.is_ident("macro_rules")
             && let Some(name) = &item.ident
-            && holds_test_attribute(item.mac.tokens.clone())
+            && holds_attribute(item.mac.tokens.clone(), is_test_attribute)
         {
-            self.names.insert(name.to_string());
+            // clone: reading a token stream consumes it, and the syntax tree keeps its own
+            self.macros.insert(name.to_string(), running_of(item.mac.tokens.clone()));
         }
         visit_item_macro(self, item);
     }
@@ -137,15 +170,16 @@ impl<'ast> Visit<'ast> for TestGeneratingMacros {
 struct TestCollector<'scan> {
     /// Workspace-relative path of the source.
     path: &'scan str,
-    /// The names of the suite's test-generating macros.
-    generating: &'scan BTreeSet<String>,
+    /// The suite's test-generating macros by name, with how a run treats the
+    /// tests their bodies define.
+    generating: &'scan BTreeMap<String, Running>,
     /// The tests found.
     tests: Vec<SuiteTest>,
 }
 
 impl TestCollector<'_> {
     /// Record the test named by `ident` when its name opens with an id.
-    fn record(&mut self, ident: &Ident) {
+    fn record(&mut self, ident: &Ident, running: Running) {
         let name = ident.to_string();
         if let Some(id) = SuiteTestId::of_test_name(&name) {
             self.tests.push(SuiteTest {
@@ -153,17 +187,18 @@ impl TestCollector<'_> {
                 path: self.path.to_owned(),
                 line: ident.span().start().line,
                 name,
+                running,
             });
         }
     }
 
     /// Record every identifier with an id in the tokens of an invocation of a
     /// test-generating macro.
-    fn record_generated(&mut self, tokens: TokenStream) {
+    fn record_generated(&mut self, tokens: TokenStream, running: Running) {
         for token in tokens {
             match token {
-                TokenTree::Group(group) => self.record_generated(group.stream()),
-                TokenTree::Ident(ident) => self.record(&ident),
+                TokenTree::Group(group) => self.record_generated(group.stream(), running),
+                TokenTree::Ident(ident) => self.record(&ident, running),
                 TokenTree::Punct(_) | TokenTree::Literal(_) => {}
             }
         }
@@ -173,20 +208,31 @@ impl TestCollector<'_> {
 impl<'ast> Visit<'ast> for TestCollector<'_> {
     fn visit_item_fn(&mut self, item: &'ast ItemFn) {
         if item.attrs.iter().any(|attribute| is_test_attribute(attribute.path())) {
-            self.record(&item.sig.ident);
+            let running = if item.attrs.iter().any(|attribute| is_ignore_attribute(attribute.path())) {
+                Running::Ignored
+            } else {
+                Running::Runs
+            };
+            self.record(&item.sig.ident, running);
         }
         visit_item_fn(self, item);
     }
 
     fn visit_macro(&mut self, invocation: &'ast Macro) {
-        if invocation
+        if let Some(body) = invocation
             .path
             .segments
             .last()
-            .is_some_and(|segment| self.generating.contains(&segment.ident.to_string()))
+            .and_then(|segment| self.generating.get(&segment.ident.to_string()))
+            .copied()
         {
+            let running = match body {
+                Running::Ignored => Running::Ignored,
+                // clone: reading a token stream consumes it, and the syntax tree keeps its own
+                Running::Runs => running_of(invocation.tokens.clone()),
+            };
             // clone: reading a token stream consumes it, and the syntax tree keeps its own
-            self.record_generated(invocation.tokens.clone());
+            self.record_generated(invocation.tokens.clone(), running);
         }
         visit_macro(self, invocation);
     }
@@ -194,17 +240,25 @@ impl<'ast> Visit<'ast> for TestCollector<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::suite_test::tests_of;
+    use crate::suite_test::{Running, SuiteTest, tests_of};
     use pretty_assertions::assert_eq;
     use syn::File;
 
-    fn names(sources: &[(&str, &str)]) -> Vec<String> {
+    fn tests(sources: &[(&str, &str)]) -> Vec<SuiteTest> {
         let parsed = sources
             .iter()
             .map(|(path, text)| (*path, syn::parse_file(text).unwrap()))
             .collect::<Vec<(&str, File)>>();
         let borrowed = parsed.iter().map(|(path, syntax)| (*path, syntax)).collect::<Vec<_>>();
-        tests_of(&borrowed).into_iter().map(|test| test.name).collect()
+        tests_of(&borrowed)
+    }
+
+    fn names(sources: &[(&str, &str)]) -> Vec<String> {
+        tests(sources).into_iter().map(|test| test.name).collect()
+    }
+
+    fn running(sources: &[(&str, &str)]) -> Vec<(String, Running)> {
+        tests(sources).into_iter().map(|test| (test.name, test.running)).collect()
     }
 
     #[test]
@@ -255,6 +309,61 @@ mod tests {
                 ("tests/interoperability/case.rs", invocation)
             ]),
             ["iop_001_01_01_01_with_default_context", "iop_001_01_01_02_with_user_context"]
+        );
+    }
+
+    #[test]
+    fn a_test_function_carrying_an_ignore_attribute_is_ignored_with_or_without_a_reason() {
+        let source = "
+            #[gtest]
+            #[tokio::test]
+            async fn n_ent_cre_0001_runs() -> Result<()> { Ok(()) }
+            #[gtest]
+            #[tokio::test]
+            #[ignore]
+            async fn n_ent_cre_0002_ignored() -> Result<()> { Ok(()) }
+            #[test]
+            #[ignore = \"the broker cannot do this yet\"]
+            fn n_ent_cre_0003_ignored_with_a_reason() {}
+        ";
+        assert_eq!(
+            running(&[("tests/ngsi_ld/a.rs", source)]),
+            [
+                ("n_ent_cre_0001_runs".to_owned(), Running::Runs),
+                ("n_ent_cre_0002_ignored".to_owned(), Running::Ignored),
+                ("n_ent_cre_0003_ignored_with_a_reason".to_owned(), Running::Ignored),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_test_a_macro_defines_is_ignored_when_the_macro_body_or_the_invocation_carries_an_ignore_attribute() {
+        let source = "
+            macro_rules! ignored_case {
+                ($name:ident) => {
+                    #[test]
+                    #[ignore]
+                    fn $name() {}
+                };
+            }
+            macro_rules! case {
+                ($(#[$meta:meta])* $name:ident) => {
+                    $(#[$meta])*
+                    #[test]
+                    fn $name() {}
+                };
+            }
+            ignored_case!(n_ent_cre_0001_from_the_body);
+            case!(#[ignore] n_ent_cre_0002_from_the_invocation);
+            case!(n_ent_cre_0003_runs);
+        ";
+        assert_eq!(
+            running(&[("tests/ngsi_ld/a.rs", source)]),
+            [
+                ("n_ent_cre_0001_from_the_body".to_owned(), Running::Ignored),
+                ("n_ent_cre_0002_from_the_invocation".to_owned(), Running::Ignored),
+                ("n_ent_cre_0003_runs".to_owned(), Running::Runs),
+            ]
         );
     }
 
