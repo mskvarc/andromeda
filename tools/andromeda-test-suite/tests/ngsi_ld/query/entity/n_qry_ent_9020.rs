@@ -10,7 +10,7 @@ use ngsi_ld::model::ErrorType;
 /// Clause: 5.2.23, 5.2.33, 6.23.3.1
 #[gtest]
 #[tokio::test]
-async fn n_qry_ent_9015_a_post_query_body_with_an_empty_id_array_is_bad_request_data() -> Result<()> {
+async fn n_qry_ent_9020_a_post_query_body_with_an_empty_id_array_is_bad_request_data() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     // The model refuses an empty id array, so the body goes out as written.

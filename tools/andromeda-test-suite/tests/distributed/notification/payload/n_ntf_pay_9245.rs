@@ -28,7 +28,7 @@ use sonic_rs::json;
 /// Clause: 4.7.2, 5.8.1.4, 5.8.6
 #[gtest]
 #[tokio::test]
-async fn n_ntf_pay_9240_a_geometry_a_source_notifies_as_a_json_string_is_relayed_as_its_object() -> Result<()> {
+async fn n_ntf_pay_9245_a_geometry_a_source_notifies_as_a_json_string_is_relayed_as_its_object() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let sink = NotificationSink::start().await?;

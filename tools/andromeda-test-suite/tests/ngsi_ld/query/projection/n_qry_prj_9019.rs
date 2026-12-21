@@ -15,7 +15,7 @@ use ngsi_ld::{
 /// Clause: 4.22, 5.2.23, 4.21, 5.7.2.4
 #[gtest]
 #[tokio::test]
-async fn n_qry_prj_9014_an_expired_attribute_keeps_no_entity_under_attrs_or_pick() -> Result<()> {
+async fn n_qry_prj_9019_an_expired_attribute_keeps_no_entity_under_attrs_or_pick() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let vehicle_id = namespace.urn("Vehicle", 1)?;

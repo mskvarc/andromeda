@@ -146,6 +146,12 @@ macro_rules! workspace_architecture {
                 $crate::orphan_snapshot::assert_every_snapshot_is_referenced(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// No two tests of the black-box suite share an id.
+            #[test]
+            fn every_suite_test_has_an_id_of_its_own() {
+                $crate::shared_test_id::assert_no_shared_test_ids(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// No production source names a `dyn Error` trait object off the baseline.
             #[test]
             fn errors_are_typed_not_erased() {

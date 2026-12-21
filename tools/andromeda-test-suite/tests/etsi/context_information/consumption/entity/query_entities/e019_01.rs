@@ -309,52 +309,9 @@ async fn e019_01_05_query_several_entities_based_on_a_geoquery() -> Result<()> {
 
 /// Pins: Check that one can query several entities based on scopes
 /// Clause: 4.19
-/// Expected: the scope conjunction is parenthesised as the scope query grammar requires (clause 4.19)
 #[gtest]
 #[tokio::test]
-async fn e019_01_06_query_with_and_scope() -> Result<()> {
-    let namespace = Namespace::fresh();
-    let broker = broker::front()?;
-    let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
-    create_scoped_pair(&broker, &vocabulary, &namespace).await?;
-    let body = scoped_answer(&broker, &namespace, "(/Madrid/Gardens/ParqueNorte;/CompanyA/OrganizationB/UnitC)").await?;
-    expect_that!(body.as_array().map(Array::len), some(eq(1)));
-    expect_that!(
-        body.pointer(&sonic_rs::pointer![0, "type"]),
-        some(eq(&json!(namespace.expanded_term("Building")?)))
-    );
-    delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
-    Ok(())
-}
-
-/// Pins: Check that one can query several entities based on scopes
-/// Clause: 4.19
-#[gtest]
-#[tokio::test]
-async fn e019_01_06_query_non_empty_scope() -> Result<()> {
-    let namespace = Namespace::fresh();
-    let broker = broker::front()?;
-    let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
-    create_scoped_pair(&broker, &vocabulary, &namespace).await?;
-    let body = scoped_answer(&broker, &namespace, "/#").await?;
-    expect_that!(body.as_array().map(Array::len), some(eq(2)));
-    expect_that!(
-        body.pointer(&sonic_rs::pointer![0, "type"]),
-        some(eq(&json!(namespace.expanded_term("Building")?)))
-    );
-    expect_that!(
-        body.pointer(&sonic_rs::pointer![1, "type"]),
-        some(eq(&json!(namespace.expanded_term("Building")?)))
-    );
-    delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
-    Ok(())
-}
-
-/// Pins: Check that one can query several entities based on scopes
-/// Clause: 4.19
-#[gtest]
-#[tokio::test]
-async fn e019_01_06_query_with_full_scope() -> Result<()> {
+async fn e019_01_06_01_query_with_full_scope() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
@@ -377,7 +334,30 @@ async fn e019_01_06_query_with_full_scope() -> Result<()> {
 /// Clause: 4.19
 #[gtest]
 #[tokio::test]
-async fn e019_01_06_query_with_hash_matching() -> Result<()> {
+async fn e019_01_06_02_query_with_plus_matching() -> Result<()> {
+    let namespace = Namespace::fresh();
+    let broker = broker::front()?;
+    let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
+    create_scoped_pair(&broker, &vocabulary, &namespace).await?;
+    let body = scoped_answer(&broker, &namespace, "/Madrid/+/ParqueNorte").await?;
+    expect_that!(body.as_array().map(Array::len), some(eq(2)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![1, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
+    delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
+    Ok(())
+}
+
+/// Pins: Check that one can query several entities based on scopes
+/// Clause: 4.19
+#[gtest]
+#[tokio::test]
+async fn e019_01_06_03_query_with_hash_matching() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
@@ -396,12 +376,12 @@ async fn e019_01_06_query_with_hash_matching() -> Result<()> {
 /// Clause: 4.19
 #[gtest]
 #[tokio::test]
-async fn e019_01_06_query_with_or_scope() -> Result<()> {
+async fn e019_01_06_04_query_non_empty_scope() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
     create_scoped_pair(&broker, &vocabulary, &namespace).await?;
-    let body = scoped_answer(&broker, &namespace, "/Madrid/Gardens/ParqueNorte,/CompanyA/OrganizationB/UnitC").await?;
+    let body = scoped_answer(&broker, &namespace, "/#").await?;
     expect_that!(body.as_array().map(Array::len), some(eq(2)));
     expect_that!(
         body.pointer(&sonic_rs::pointer![0, "type"]),
@@ -417,14 +397,34 @@ async fn e019_01_06_query_with_or_scope() -> Result<()> {
 
 /// Pins: Check that one can query several entities based on scopes
 /// Clause: 4.19
+/// Expected: the scope conjunction is parenthesised as the scope query grammar requires (clause 4.19)
 #[gtest]
 #[tokio::test]
-async fn e019_01_06_query_with_plus_matching() -> Result<()> {
+async fn e019_01_06_05_query_with_and_scope() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
     create_scoped_pair(&broker, &vocabulary, &namespace).await?;
-    let body = scoped_answer(&broker, &namespace, "/Madrid/+/ParqueNorte").await?;
+    let body = scoped_answer(&broker, &namespace, "(/Madrid/Gardens/ParqueNorte;/CompanyA/OrganizationB/UnitC)").await?;
+    expect_that!(body.as_array().map(Array::len), some(eq(1)));
+    expect_that!(
+        body.pointer(&sonic_rs::pointer![0, "type"]),
+        some(eq(&json!(namespace.expanded_term("Building")?)))
+    );
+    delete_entities(&broker, &[&namespace.urn("Building", 1)?, &namespace.urn("Building", 2)?]).await;
+    Ok(())
+}
+
+/// Pins: Check that one can query several entities based on scopes
+/// Clause: 4.19
+#[gtest]
+#[tokio::test]
+async fn e019_01_06_06_query_with_or_scope() -> Result<()> {
+    let namespace = Namespace::fresh();
+    let broker = broker::front()?;
+    let vocabulary = Vocabulary::register(&broker, &namespace, &["Building"]).await?;
+    create_scoped_pair(&broker, &vocabulary, &namespace).await?;
+    let body = scoped_answer(&broker, &namespace, "/Madrid/Gardens/ParqueNorte,/CompanyA/OrganizationB/UnitC").await?;
     expect_that!(body.as_array().map(Array::len), some(eq(2)));
     expect_that!(
         body.pointer(&sonic_rs::pointer![0, "type"]),

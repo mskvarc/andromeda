@@ -61,15 +61,7 @@ pub(crate) fn is_production_path(workspace_path: &str) -> bool {
 ///
 /// Panics when a discovered source cannot be read or does not parse as Rust.
 pub(crate) fn workspace_sources(workspace_root: &Path) -> Vec<RustSource> {
-    let paths = source_tree_paths(workspace_root);
-    let mut unreadable = Vec::new();
-    let mut sources = Vec::new();
-    for path in &paths {
-        if let Some(source) = parse_source(workspace_root, path, &mut unreadable) {
-            sources.push(source);
-        }
-    }
-    assert!(unreadable.is_empty(), "workspace sources could not be scanned:\n{}", unreadable.join("\n"));
+    let mut sources = parse_sources(workspace_root, &source_tree_paths(workspace_root));
     let excluded = sources.iter().flat_map(test_only_external_modules).collect::<Vec<_>>();
     sources.retain(|source| {
         !is_test_only(&source.syntax.attrs)
@@ -99,13 +91,23 @@ pub(crate) fn every_workspace_source(workspace_root: &Path) -> Vec<RustSource> {
         })
         .collect::<Vec<_>>();
     paths.sort();
-    let mut unreadable = Vec::new();
-    let sources = paths
+    parse_sources(workspace_root, &paths)
+}
+
+/// Read and parse every Rust source below the given workspace-relative
+/// directories, test code included, ordered by path.
+///
+/// # Panics
+///
+/// Panics when a directory below one of them cannot be listed, or a source
+/// cannot be read or does not parse as Rust.
+pub(crate) fn sources_below(workspace_root: &Path, directories: &[&str]) -> Vec<RustSource> {
+    let mut paths = directories
         .iter()
-        .filter_map(|path| parse_source(workspace_root, path, &mut unreadable))
+        .flat_map(|directory| file_paths(&workspace_root.join(directory), is_rust_source))
         .collect::<Vec<_>>();
-    assert!(unreadable.is_empty(), "workspace sources could not be scanned:\n{}", unreadable.join("\n"));
-    sources
+    paths.sort();
+    parse_sources(workspace_root, &paths)
 }
 
 /// Every Rust source below `src/` and the package directories, ordered by
@@ -211,6 +213,25 @@ pub(crate) fn collect_use_paths(tree: &UseTree, prefix: &mut Vec<String>, found:
             }
         }
     }
+}
+
+/// Read and parse the sources at `paths`.
+///
+/// A file that cannot be read or does not parse leaves every invariant the
+/// guards check unverified for that file, so the scan fails with each failing
+/// path named rather than returning a silently smaller tree.
+///
+/// # Panics
+///
+/// Panics when a source cannot be read or does not parse as Rust.
+fn parse_sources(workspace_root: &Path, paths: &[PathBuf]) -> Vec<RustSource> {
+    let mut unreadable = Vec::new();
+    let sources = paths
+        .iter()
+        .filter_map(|path| parse_source(workspace_root, path, &mut unreadable))
+        .collect::<Vec<_>>();
+    assert!(unreadable.is_empty(), "workspace sources could not be scanned:\n{}", unreadable.join("\n"));
+    sources
 }
 
 /// Read and parse one source, retaining a stable workspace-relative identity.

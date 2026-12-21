@@ -73,7 +73,7 @@ async fn e021_14_01_after() -> Result<()> {
 /// Clause: 5.7.4
 #[gtest]
 #[tokio::test]
-async fn e021_14_02_before() -> Result<()> {
+async fn e021_14_02_01_before() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let vocabulary = create_vehicle_pair_and_bus(&broker, &namespace, "021-14", "021-14-A").await?;
@@ -129,7 +129,7 @@ async fn e021_14_02_before() -> Result<()> {
 /// Clause: 5.7.4
 #[gtest]
 #[tokio::test]
-async fn e021_14_02_between() -> Result<()> {
+async fn e021_14_02_02_between() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let vocabulary = create_vehicle_pair_and_bus(&broker, &namespace, "021-14", "021-14-A").await?;

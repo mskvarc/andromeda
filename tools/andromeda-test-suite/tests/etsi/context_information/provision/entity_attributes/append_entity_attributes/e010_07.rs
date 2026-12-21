@@ -25,36 +25,11 @@ fn building_with_parque_norte_scope(namespace: &Namespace) -> Result<Entity<Inpu
         .build()?)
 }
 
-/// Pins: Check that scope is appended if overwrite is disabled
-/// Clause: 5.6.3, 4.18
-#[gtest]
-#[tokio::test]
-async fn e010_07_01_append_scope_to_an_entity_with_overwrite_disabled() -> Result<()> {
-    let namespace = Namespace::fresh();
-    let broker = broker::front()?;
-    let vocabulary = Vocabulary::register(&broker, &namespace, &TERMS).await?;
-    let original = building_with_parque_norte_scope(&namespace)?;
-    create_entity_with_link(&broker, &vocabulary, &original).await?;
-    append_attributes(&broker, &original.id, &company_unit_scope()?, Overwrite::Keep).await?;
-    let client = broker.with_context(vocabulary.context())?.with_accept(NgsiLdMediaType::Json);
-    let body = retrieve_entity_json(&client, &original.id).await?;
-    expect_that!(
-        &body,
-        matches_document(json!({
-            "id": original.id.to_string(),
-            "type": "Building",
-            "scope": ["/Madrid/Gardens/ParqueNorte", "/CompanyA/OrganizationB/UnitC"],
-        }))
-    );
-    delete_entities(&broker, &[&original.id]).await;
-    Ok(())
-}
-
 /// Pins: Check that scope is replaced if overwrite is enabled
 /// Clause: 5.6.3, 4.18
 #[gtest]
 #[tokio::test]
-async fn e010_07_01_append_scope_to_an_entity_with_overwrite_enabled() -> Result<()> {
+async fn e010_07_01_01_append_scope_to_an_entity_with_overwrite_enabled() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let vocabulary = Vocabulary::register(&broker, &namespace, &TERMS).await?;
@@ -69,6 +44,31 @@ async fn e010_07_01_append_scope_to_an_entity_with_overwrite_enabled() -> Result
             "id": original.id.to_string(),
             "type": "Building",
             "scope": "/CompanyA/OrganizationB/UnitC",
+        }))
+    );
+    delete_entities(&broker, &[&original.id]).await;
+    Ok(())
+}
+
+/// Pins: Check that scope is appended if overwrite is disabled
+/// Clause: 5.6.3, 4.18
+#[gtest]
+#[tokio::test]
+async fn e010_07_01_02_append_scope_to_an_entity_with_overwrite_disabled() -> Result<()> {
+    let namespace = Namespace::fresh();
+    let broker = broker::front()?;
+    let vocabulary = Vocabulary::register(&broker, &namespace, &TERMS).await?;
+    let original = building_with_parque_norte_scope(&namespace)?;
+    create_entity_with_link(&broker, &vocabulary, &original).await?;
+    append_attributes(&broker, &original.id, &company_unit_scope()?, Overwrite::Keep).await?;
+    let client = broker.with_context(vocabulary.context())?.with_accept(NgsiLdMediaType::Json);
+    let body = retrieve_entity_json(&client, &original.id).await?;
+    expect_that!(
+        &body,
+        matches_document(json!({
+            "id": original.id.to_string(),
+            "type": "Building",
+            "scope": ["/Madrid/Gardens/ParqueNorte", "/CompanyA/OrganizationB/UnitC"],
         }))
     );
     delete_entities(&broker, &[&original.id]).await;

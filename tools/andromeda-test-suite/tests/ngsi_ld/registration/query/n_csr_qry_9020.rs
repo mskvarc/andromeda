@@ -15,7 +15,7 @@ use ngsi_ld::{
 /// Clause: 4.9, 5.10.2.4, 5.2.9
 #[gtest]
 #[tokio::test]
-async fn n_csr_qry_9013_a_csf_compares_a_context_source_property_by_its_json_type() -> Result<()> {
+async fn n_csr_qry_9020_a_csf_compares_a_context_source_property_by_its_json_type() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let config = SuiteConfig::get()?;
