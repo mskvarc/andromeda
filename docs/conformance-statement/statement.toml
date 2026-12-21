@@ -1,0 +1,669 @@
+# Answers of the NGSI-LD Implementation Conformance Statement of Andromeda, one for every item of
+# the pro forma. support is "Y" or "N". evidence lists one to three suite test ids, the leading part
+# of a test name, such as n_ent_cre_0001 for n_ent_cre_0001_a_minimal_entity_is_created_and_reads_back.
+# An item answered N cites a test that pins how the broker refuses, and says why in notes.
+
+[statement]
+answered_against = "ETSI GS CIM 009 V1.9.1"
+
+[identification.iut]
+name = "Andromeda"
+
+[identification.sut]
+name = "Andromeda container image with the Andromeda PostgreSQL image"
+hardware = "Any aarch64 or x86_64 machine running Docker"
+operating_system = "Linux (Debian 13 base image)"
+
+[identification.supplier]
+name = "The Andromeda project"
+email = "andromeda@skvarc.com"
+
+[identification.contact]
+name = "Matej Škvarč"
+email = "matej@skvarc.com"
+
+[global]
+all_mandatory_implemented = "Yes"
+
+[answers."A.5.1.1/1"] # Centralized architecture
+support = "Y"
+evidence = ["n_ent_cre_0002", "n_qry_ent_0001", "n_ntf_pay_0004"]
+
+[answers."A.5.1.1/2"] # Distributed architecture
+support = "Y"
+evidence = ["d011_01_01_inc", "n_fed_mod_6401"]
+
+[answers."A.5.1.1/3"] # Federated architecture
+support = "Y"
+evidence = ["n_fed_qry_8002", "n_fed_qry_8004"]
+
+[answers."A.5.1.1/4"] # Inclusive context source registrations
+support = "Y"
+evidence = ["d011_01_05_inc", "d001_01_inc"]
+
+[answers."A.5.1.1/5"] # Auxiliary context source registrations
+support = "Y"
+evidence = ["d011_01_aux", "n_fed_mod_6408", "n_csr_cre_7200"]
+
+[answers."A.5.1.1/6"] # Exclusive context source registrations
+support = "Y"
+evidence = ["d001_01_exc", "d011_01_exc", "n_csr_cre_6400"]
+
+[answers."A.5.1.1/7"] # Redirect context source registrations
+support = "Y"
+evidence = ["d010_01_red", "n_fed_wrt_6203"]
+
+[answers."A.5.1.1/8"] # Limit to local requests
+support = "Y"
+evidence = ["d011_02_inc", "n_fed_qry_0013", "d018_02_05"]
+
+[answers."A.5.1.1/9"] # Extra information to provide when contacting Context Source
+support = "Y"
+evidence = ["n_fed_qry_0001", "n_fed_qry_7207"]
+
+[answers."A.5.1.1/10"] # Additional pre- and post-processing of extra information when contacting Context Source
+support = "Y"
+evidence = ["n_fed_qry_0001", "n_fed_wrt_6400", "n_fed_wrt_6404"]
+
+[answers."A.5.1.1/11"] # Querying with entityMap for consistent entity set
+support = "Y"
+evidence = ["n_map_qen_6400", "n_map_qen_6401", "n_qry_pag_9001"]
+
+[answers."A.5.1.2/1"] # Core and user NGSI-LD @context
+support = "Y"
+evidence = ["n_ctx_exp_0001", "c_9_0002", "n_ent_cre_9045"]
+
+[answers."A.5.1.3/1"] # Support for NGSI-LD Null
+support = "Y"
+evidence = ["o_ent_mrg_0009", "n_att_pat_9013", "n_tmp_ret_0001"]
+
+[answers."A.5.1.3/2"] # Entity - base representation
+support = "Y"
+evidence = ["n_ent_cre_0001", "o_ent_ret_0031", "n_ent_cre_0008"]
+
+[answers."A.5.1.3/3"] # Entity - Properties
+support = "Y"
+evidence = ["n_ent_ret_0001", "c_2_2_0013"]
+
+[answers."A.5.1.3/4"] # Entity - Relationships
+support = "Y"
+evidence = ["n_ent_ret_0001", "n_ent_ret_9019"]
+
+[answers."A.5.1.3/5"] # Entity - location
+support = "Y"
+evidence = ["n_ent_cre_0004", "n_ent_cre_9063"]
+
+[answers."A.5.1.3/6"] # Entity - operationSpace
+support = "Y"
+evidence = ["n_ent_cre_0010", "n_ent_ret_0013", "n_ent_cre_9063"]
+
+[answers."A.5.1.3/7"] # Entity - observationSpace
+support = "Y"
+evidence = ["n_ent_cre_0009", "n_ent_ret_0011", "n_ent_cre_9063"]
+
+[answers."A.5.1.3/8"] # Entity - Simplified representation
+support = "Y"
+evidence = ["n_ent_ret_0006", "c_2_2_0009", "c_2_2_0014"]
+
+[answers."A.5.1.3/9"] # Property - base representation
+support = "Y"
+evidence = ["n_ent_cre_0002", "n_ent_cre_9004", "c_2_2_0005"]
+
+[answers."A.5.1.3/10"] # Property - createdAt / modifiedAt / deletedAt
+support = "Y"
+evidence = ["n_ent_ret_0029", "n_tmp_ret_0001"]
+
+[answers."A.5.1.3/11"] # Property - observedAt
+support = "Y"
+evidence = ["n_ent_cre_0002", "n_ent_cre_0020"]
+
+[answers."A.5.1.3/12"] # Property - unitCode
+support = "Y"
+evidence = ["n_cmn_uni_0001", "n_cmn_uni_0002", "n_cmn_uni_0003"]
+
+[answers."A.5.1.3/13"] # Property - Properties
+support = "Y"
+evidence = ["n_ent_cre_0021", "c_2_2_0013"]
+
+[answers."A.5.1.3/14"] # Property - Relationships
+support = "Y"
+evidence = ["n_ent_cre_0003", "n_ent_cre_0021"]
+
+[answers."A.5.1.3/15"] # Property - datasetId
+support = "Y"
+evidence = ["c_2_2_0013", "n_att_del_0002"]
+
+[answers."A.5.1.3/16"] # Property - instanceId
+support = "Y"
+evidence = ["n_tmp_idl_9002", "n_tmp_mod_0001"]
+
+[answers."A.5.1.3/17"] # Property - Temporal representation
+support = "Y"
+evidence = ["c_5_5_0001", "n_tmp_ret_0001"]
+
+[answers."A.5.1.3/18"] # Property - Simplified temporal representation
+support = "Y"
+evidence = ["c_5_6_0001", "n_tmp_trl_9013"]
+
+[answers."A.5.1.3/19"] # Relationship - base representation
+support = "Y"
+evidence = ["n_ent_ret_0001", "c_2_2_0001", "c_2_2_0005"]
+
+[answers."A.5.1.3/20"] # Relationship - createdAt / modifiedAt / deletedAt
+support = "Y"
+evidence = ["n_ent_ret_0029", "n_tmp_ret_0001"]
+
+[answers."A.5.1.3/21"] # Relationship - observedAt
+support = "Y"
+evidence = ["c_2_1_0001", "n_ent_cre_0020"]
+
+[answers."A.5.1.3/22"] # Relationship - Properties
+support = "Y"
+evidence = ["n_ent_ret_0029", "n_ent_cre_0020"]
+
+[answers."A.5.1.3/23"] # Relationship - Relationships
+support = "Y"
+evidence = ["c_2_1_0001", "c_2_2_0001"]
+
+[answers."A.5.1.3/24"] # Relationship - datasetId
+support = "Y"
+evidence = ["n_ent_ret_9019", "e056_04_02"]
+
+[answers."A.5.1.3/25"] # Relationship - instanceId
+support = "Y"
+evidence = ["n_tmp_idl_9004", "n_tmp_mod_9008"]
+
+[answers."A.5.1.3/26"] # Relationship - Temporal representation
+support = "Y"
+evidence = ["n_tmp_trl_9011", "n_tmp_ret_0001"]
+
+[answers."A.5.1.3/27"] # Relationship - Simplified temporal representation
+support = "Y"
+evidence = ["n_tmp_trl_9011", "n_tmp_ret_0001"]
+
+[answers."A.5.1.3/28"] # GeoJSON representation of entities
+support = "Y"
+evidence = ["c_2_3_0004", "c_2_3_0007", "n_ent_ret_0023"]
+
+[answers."A.5.1.3/29"] # Simplified GeoJSON representation of entities
+support = "Y"
+evidence = ["c_2_3_0006", "c_2_3_0009"]
+
+[answers."A.5.1.3/30"] # LanguageProperty
+support = "Y"
+evidence = ["n_ent_cre_0006", "e001_10_01", "c_2_2_0005"]
+
+[answers."A.5.1.3/31"] # Aggregated Temporal Representation of an Entity
+support = "Y"
+evidence = ["n_tmp_agg_0039", "c_5_14_0001"]
+
+[answers."A.5.1.3/32"] # VocabProperty
+support = "Y"
+evidence = ["n_ent_cre_0013", "n_ent_cre_0014", "c_2_2_0005"]
+
+[answers."A.5.1.3/33"] # ListProperty
+support = "Y"
+evidence = ["n_ent_cre_0016", "c_2_2_0005"]
+
+[answers."A.5.1.3/34"] # ListRelationship
+support = "Y"
+evidence = ["n_ent_cre_0018", "n_ent_ret_9017"]
+
+[answers."A.5.1.3/35"] # LinkedEntityRetrieval representation
+support = "Y"
+evidence = ["n_lnk_ret_0001", "n_lnk_ret_0002", "n_lnk_ret_0008"]
+
+[answers."A.5.1.3/36"] # JsonProperty
+support = "Y"
+evidence = ["n_ent_cre_0011", "n_ent_ret_9015"]
+
+[answers."A.5.1.3/37"] # EntityMap representation
+support = "Y"
+evidence = ["n_map_ret_9001", "n_map_ret_7600", "n_map_qen_7402"]
+notes = "Clause 4.5.25 names the expiry member of an EntityMap expiredBy, while the EntityMap data type of clause 5.2.39 names it expiresAt. Andromeda uses expiresAt."
+
+[answers."A.5.1.4/1"] # Supported text encodings (UTF-8)
+support = "Y"
+evidence = ["n_ent_cre_9037", "n_ent_ret_9018", "n_qry_qlg_9032"]
+
+[answers."A.5.1.4/2"] # Supported names
+support = "Y"
+evidence = ["n_ent_cre_9058", "n_att_rpl_0008", "o_ent_cre_9053"]
+
+[answers."A.5.1.4/3"] # JSON native data type
+support = "Y"
+evidence = ["n_ent_cre_0002", "n_ent_cre_9024"]
+
+[answers."A.5.1.4/4"] # GeoJSON geometry (except Geometry collection)
+support = "Y"
+evidence = ["n_qry_geo_0020", "n_qry_geo_0023", "n_qry_geo_0025"]
+
+[answers."A.5.1.4/5"] # DateTime type
+support = "Y"
+evidence = ["n_ent_ret_9037", "n_qry_qlg_9042", "n_ent_cre_9044"]
+notes = "Andromeda gives a value the semantics of a DateTime only when it is written as a JSON-LD typed value of that type, such as {\"@type\": \"DateTime\", \"@value\": ...}. An untyped string of the same form is a String."
+
+[answers."A.5.1.4/6"] # Date type
+support = "Y"
+evidence = ["n_qry_qlg_9044", "n_tmp_ret_4005", "n_ent_cre_7614"]
+notes = "Andromeda gives a value the semantics of a Date only when it is written as a JSON-LD typed value of that type, such as {\"@type\": \"Date\", \"@value\": ...}. An untyped string of the same form is a String."
+
+[answers."A.5.1.4/7"] # Time type
+support = "Y"
+evidence = ["n_ent_ret_9037", "n_qry_qlg_9043", "n_ent_cre_7614"]
+notes = "Andromeda gives a value the semantics of a Time only when it is written as a JSON-LD typed value of that type, such as {\"@type\": \"Time\", \"@value\": ...}. An untyped string of the same form is a String."
+
+[answers."A.5.1.4/8"] # URI type
+support = "Y"
+evidence = ["n_ent_cre_9031", "n_ent_cre_9061"]
+notes = "Clause 4.6.3 refers to ISO 8601, Appendix A, for the production rule named URI. That rule is defined in IETF RFC 3986, Appendix A, which clause 4.9 cites for the same purpose, and Andromeda follows IETF RFC 3986."
+
+[answers."A.5.1.4/9"] # Supported entity content
+support = "Y"
+evidence = ["n_ent_ret_9044"]
+
+[answers."A.5.1.5/1"] # Supporting Multiple Entity Types
+support = "Y"
+evidence = ["n_att_upd_0012", "n_att_upd_0015", "n_dsc_tyi_0005"]
+
+[answers."A.5.1.5/2"] # NGSI-LD Entity Type Selection Language
+support = "Y"
+evidence = ["n_qry_typ_0001", "n_qry_typ_0003", "o_qry_typ_9006"]
+
+[answers."A.5.1.5/3"] # NGSI-LD Scopes
+support = "Y"
+evidence = ["n_ent_cre_0008", "n_tmp_ret_9030", "n_tmp_ups_9014"]
+
+[answers."A.5.1.5/4"] # NGSI-LD Scope Query Language
+support = "Y"
+evidence = ["n_qry_scp_0002", "n_qry_scp_0003", "n_qry_scp_0005"]
+
+[answers."A.5.1.5/5"] # NGSI-LD Language Filter
+support = "Y"
+evidence = ["n_qry_lng_0001", "n_qry_lng_0003", "e018_07_03"]
+
+[answers."A.5.1.5/6"] # NGSI-LD Attribute Projection Language
+support = "Y"
+evidence = ["n_ent_ret_0026", "n_lnk_prj_0001", "e018_18_05"]
+
+[answers."A.5.1.6/1"] # Ignore createdAt / modifiedAt from context producers
+support = "Y"
+evidence = ["n_ent_cre_9066", "n_cmn_sys_9006"]
+
+[answers."A.5.1.6/2"] # Only return createdAt / modifiedAt if asked by consumers
+support = "Y"
+evidence = ["n_cmn_sys_9002", "n_css_ret_0001"]
+
+[answers."A.5.1.6/3"] # Use of the common error types
+support = "Y"
+evidence = ["e038_07_01", "o_lnk_qry_0012", "o_cmn_err_9002"]
+
+[answers."A.5.1.6/4"] # Error response payload body
+support = "Y"
+evidence = ["e040_02_01", "e040_03_01"]
+
+[answers."A.5.1.6/5"] # General NGSI-LD validation
+support = "Y"
+evidence = ["n_cmn_val_0001", "n_cmn_val_9001", "n_bat_cre_9004"]
+
+[answers."A.5.1.6/6"] # Default @context assignment
+support = "Y"
+evidence = ["e001_05_02", "e001_05_01", "n_sub_cre_0004"]
+
+[answers."A.5.1.6/7"] # Term to URI expansion or compaction
+support = "Y"
+evidence = ["n_ctx_exp_0001", "n_ctx_exp_9032"]
+
+[answers."A.5.1.6/8"] # JSON-LD merge patch behaviour
+support = "Y"
+evidence = ["o_tmp_cwh_9003", "o_tmp_cwh_9007", "o_att_upd_0024"]
+notes = "Answered for the Partial Update Patch Behaviour of clause 5.5.8, which the item cites."
+
+[answers."A.5.1.6/9"] # Pagination behaviour
+support = "Y"
+evidence = ["n_qry_pag_0013", "n_qry_pag_0021", "o_qry_pag_4001"]
+
+[answers."A.5.1.6/10"] # Multi-tenant behaviour
+support = "Y"
+evidence = ["o_ten_iso_0001", "o_ten_imp_0002", "n_ten_hdr_0003"]
+
+[answers."A.5.1.6/11"] # More than one instance of the same Entity in an Entity array
+support = "Y"
+evidence = ["n_bat_cre_9002", "n_bat_ups_0015", "n_bat_upd_9012"]
+
+[answers."A.5.1.6/12"] # Merge Patch Behaviour
+support = "Y"
+evidence = ["n_ent_mrg_0005", "n_ent_mrg_9004", "n_ent_mrg_9020"]
+
+[answers."A.5.1.6/13"] # Allow broader local queries (query, subscription)
+support = "Y"
+evidence = ["e019_25", "o_sub_upd_9006", "n_sub_cre_6401"]
+
+[answers."A.5.1.6/14"] # Storing, managing and serving @contexts
+support = "Y"
+evidence = ["n_ctx_srv_0008", "n_ctx_srv_9002", "o_ctx_add_0008"]
+
+[answers."A.5.1.6/15"] # Context Source Entity Mapping (EntityMap)
+support = "Y"
+evidence = ["n_map_qen_7603", "n_map_qen_6400", "n_map_qen_0001"]
+
+[answers."A.5.1.6/16"] # Context Source Identity Information (for loop detection)
+support = "Y"
+evidence = ["n_inf_ret_0001", "n_inf_ret_7004", "n_fed_qry_6400"]
+
+[answers."A.5.1.6/17"] # Notification behaviour of Subscriptions
+support = "Y"
+evidence = ["e046_01_01", "n_sub_lif_9002", "n_ntf_sta_0003"]
+
+[answers."A.5.1.6/18"] # Notification behaviour of CSRs
+support = "Y"
+evidence = ["e047_02_01", "e047_07_01", "e047_05_01"]
+
+[answers."A.5.1.7/1"] # Global definitions and resources structure
+support = "Y"
+evidence = ["a_cmn_hdr_9010", "a_tls_tls_0010", "n_cmn_hdr_9131"]
+
+[answers."A.5.1.7/2"] # Error types
+support = "Y"
+evidence = ["o_cmn_err_9003", "a_lim_pay_9001", "o_ten_imp_9003"]
+
+[answers."A.5.1.7/3"] # Reporting errors
+support = "Y"
+evidence = ["e040_02_01", "e040_03_01", "n_snp_sta_8101"]
+
+[answers."A.5.1.7/4"] # HTTP request preconditions
+support = "Y"
+evidence = ["n_cmn_cnt_9008", "n_cmn_cnt_0003", "n_cmn_cnt_9013"]
+
+[answers."A.5.1.7/5"] # JSON-LD @context resolution
+support = "Y"
+evidence = ["n_ctx_exp_0003", "n_ctx_exp_0031", "n_ctx_exp_0030"]
+
+[answers."A.5.1.7/6"] # HTTP response common requirements
+support = "Y"
+evidence = ["o_ctx_cmp_0014", "o_cmn_cnt_9004", "n_bat_res_0001"]
+
+[answers."A.5.1.7/7"] # Simplified representation of entities
+support = "Y"
+evidence = ["n_ent_ret_0006", "n_ent_ret_0005", "n_qry_fmt_7600"]
+
+[answers."A.5.1.7/8"] # Counting number of results
+support = "Y"
+evidence = ["n_qry_pag_0002", "n_qry_pag_0018", "n_qry_pag_0017"]
+
+[answers."A.5.1.7/9"] # GeoJSON representation of spatially bound entities
+support = "Y"
+evidence = ["e018_05_01", "e018_05_03", "e019_05_01"]
+
+[answers."A.5.1.7/10"] # Limiting Distributed Operations (local, loops)
+support = "Y"
+evidence = ["d011_02_inc", "d018_01", "n_fed_qry_0013"]
+
+[answers."A.5.1.7/11"] # Extra information to provide when contacting Context Source
+support = "Y"
+evidence = ["n_fed_qry_0001", "n_fed_wrt_6402", "n_fed_qry_7208"]
+
+[answers."A.5.1.7/12"] # Invalid parameters
+support = "Y"
+evidence = ["n_cmn_val_9021", "n_qry_fmt_9001", "e059_01_02"]
+
+[answers."A.5.1.7/13"] # HTTP limit number of results
+support = "Y"
+evidence = ["n_qry_pag_0001", "n_qry_pag_0009", "n_qry_pag_0010"]
+
+[answers."A.5.2.1/1"] # /entities/ POST
+support = "Y"
+evidence = ["n_ent_cre_0001", "e001_03_01"]
+
+[answers."A.5.2.1/2"] # /entities/ GET
+support = "Y"
+evidence = ["n_qry_ent_0001", "n_qry_typ_0002", "n_qry_ent_9004"]
+
+[answers."A.5.2.1/3"] # /entities/ DELETE
+support = "Y"
+evidence = ["n_ent_prg_0001", "n_ent_prg_0008"]
+
+[answers."A.5.2.2/1"] # /entities/{entityId} GET
+support = "Y"
+evidence = ["n_ent_ret_0001", "e018_03_01"]
+
+[answers."A.5.2.2/2"] # /entities/{entityId} DELETE
+support = "Y"
+evidence = ["n_ent_del_0001", "n_ent_del_9004", "e002_02_01"]
+
+[answers."A.5.2.2/3"] # /entities/{entityId} PATCH
+support = "Y"
+evidence = ["n_ent_mrg_0002", "n_ent_mrg_0004", "n_ent_mrg_0008"]
+
+[answers."A.5.2.2/4"] # /entities/{entityId} PUT
+support = "Y"
+evidence = ["n_ent_rpl_0001", "n_ent_rpl_0005"]
+
+[answers."A.5.2.3/1"] # /entities/{entityId}/attrs/ POST
+support = "Y"
+evidence = ["n_att_app_0001", "n_att_app_0006", "n_att_app_0008"]
+
+[answers."A.5.2.3/2"] # /entities/{entityId}/attrs/ PATCH
+support = "Y"
+evidence = ["n_att_upd_9003", "n_att_upd_0001", "n_att_upd_0008"]
+
+[answers."A.5.2.4/1"] # /entities/{entityId}/attrs/{attrId} PATCH
+support = "Y"
+evidence = ["n_att_pat_0001", "n_att_pat_0010", "n_att_pat_0007"]
+
+[answers."A.5.2.4/2"] # /entities/{entityId}/attrs/{attrId} DELETE
+support = "Y"
+evidence = ["n_att_del_0001", "n_att_del_0003", "n_att_del_0008"]
+
+[answers."A.5.2.4/3"] # /entities/{entityId}/attrs/{attrId} PUT
+support = "Y"
+evidence = ["n_att_rpl_0001", "n_att_rpl_0013", "n_att_rpl_0009"]
+
+[answers."A.5.2.5/1"] # /subscriptions/ POST
+support = "Y"
+evidence = ["n_sub_cre_9004", "e028_04_01", "n_cmn_hdr_9133"]
+
+[answers."A.5.2.5/2"] # /subscriptions/ GET
+support = "Y"
+evidence = ["e031_01_01", "e031_02_01"]
+
+[answers."A.5.2.6/1"] # /subscriptions/{subscriptionId} GET
+support = "Y"
+evidence = ["e030_03_01", "e030_02_01"]
+
+[answers."A.5.2.6/2"] # /subscriptions/{subscriptionId} PATCH
+support = "Y"
+evidence = ["e029_06_01", "e029_02_01", "n_sub_lif_0003"]
+
+[answers."A.5.2.6/3"] # /subscriptions/{subscriptionId} DELETE
+support = "Y"
+evidence = ["e032_03_01", "e032_02_01"]
+
+[answers."A.5.2.7/1"] # /types/ GET
+support = "Y"
+evidence = ["n_dsc_typ_0003", "n_dsc_tyd_0001"]
+
+[answers."A.5.2.8/1"] # /types/{type} GET
+support = "Y"
+evidence = ["n_dsc_tyi_0003", "e024_02_01", "e024_01_01"]
+
+[answers."A.5.2.9/1"] # /attributes/ GET
+support = "Y"
+evidence = ["n_dsc_att_0003", "n_dsc_atd_0001"]
+
+[answers."A.5.2.10/1"] # /attributes/{attrId} GET
+support = "Y"
+evidence = ["n_dsc_ati_0001", "e027_01_01"]
+
+[answers."A.5.2.11/1"] # /csourceRegistrations/ POST
+support = "Y"
+evidence = ["e033_01_01", "e033_11", "e033_03_01"]
+
+[answers."A.5.2.11/2"] # /csourceRegistrations/ GET
+support = "Y"
+evidence = ["e037_01_01", "e037_02_01"]
+
+[answers."A.5.2.12/1"] # /csourceRegistrations/{registrationId} GET
+support = "Y"
+evidence = ["e036_04_01", "n_csr_ret_9002"]
+
+[answers."A.5.2.12/2"] # /csourceRegistrations/{registrationId} PATCH
+support = "Y"
+evidence = ["e034_01_01", "e034_03_01"]
+
+[answers."A.5.2.12/3"] # /csourceRegistrations/{registrationId} DELETE
+support = "Y"
+evidence = ["e035_01_01", "e035_03_01"]
+
+[answers."A.5.2.13/1"] # /csourceSubscriptions/ POST
+support = "Y"
+evidence = ["e038_01_01", "e038_07_01"]
+
+[answers."A.5.2.13/2"] # /csourceSubscriptions/ GET
+support = "Y"
+evidence = ["e041_01_01", "e041_02_01"]
+
+[answers."A.5.2.14/1"] # /csourceSubscriptions/{subscriptionId} GET
+support = "Y"
+evidence = ["e040_01_01", "e040_03_01"]
+
+[answers."A.5.2.14/2"] # /csourceSubscriptions/{subscriptionId} PATCH
+support = "Y"
+evidence = ["e039_01_01", "e039_03_01"]
+
+[answers."A.5.2.14/3"] # /csourceSubscriptions/{subscriptionId} DELETE
+support = "Y"
+evidence = ["e042_01_01", "e042_03_01"]
+
+[answers."A.5.2.15/1"] # /entityOperations/create POST
+support = "Y"
+evidence = ["n_bat_cre_0001", "n_bat_res_0001", "e003_03_02"]
+
+[answers."A.5.2.16/1"] # /entityOperations/upsert POST
+support = "Y"
+evidence = ["e004_02_01", "e004_03_01", "e004_05_01"]
+
+[answers."A.5.2.17/1"] # /entityOperations/update POST
+support = "Y"
+evidence = ["e005_01_02", "e005_03_01", "n_bat_upd_9011"]
+
+[answers."A.5.2.18/1"] # /entityOperations/delete POST
+support = "Y"
+evidence = ["e006_01_01", "e006_02_01", "n_bat_del_0004"]
+
+[answers."A.5.2.19/1"] # /entityOperations/query POST
+support = "Y"
+evidence = ["e019_02_02", "e019_02_01", "n_qry_ent_9006"]
+
+[answers."A.5.2.20/1"] # /entityOperations/merge POST
+support = "Y"
+evidence = ["e057_01_02", "e057_02_01", "n_bat_mrg_9006"]
+
+[answers."A.5.2.21/1"] # /temporal/entities/ POST
+support = "Y"
+evidence = ["n_tmp_ups_0001", "n_tmp_ups_0009", "n_tmp_ups_0007"]
+
+[answers."A.5.2.21/2"] # /temporal/entities/ GET
+support = "Y"
+evidence = ["e021_05_01", "e021_12_01"]
+
+[answers."A.5.2.22/1"] # /temporal/entities/{entityId} GET
+support = "Y"
+evidence = ["e020_01_01", "e020_07_01", "e020_06_01"]
+
+[answers."A.5.2.22/2"] # /temporal/entities/{entityId} DELETE
+support = "Y"
+evidence = ["e009_01_01", "e009_03_01"]
+
+[answers."A.5.2.23/1"] # /temporal/entities/{entityId}/attrs/ POST
+support = "Y"
+evidence = ["n_tmp_add_0001", "n_tmp_add_0009"]
+
+[answers."A.5.2.24/1"] # /temporal/entities/{entityId}/attrs/{attrId} DELETE
+support = "Y"
+evidence = ["n_tmp_adl_0001", "n_tmp_adl_0003", "n_tmp_adl_0008"]
+
+[answers."A.5.2.25/1"] # /temporal/entities/{entityId}/attrs/{attrId}/{instanceId} PATCH
+support = "Y"
+evidence = ["n_tmp_mod_0001", "n_tmp_mod_0011"]
+
+[answers."A.5.2.25/2"] # /temporal/entities/{entityId}/attrs/{attrId}/{instanceId} DELETE
+support = "Y"
+evidence = ["n_tmp_idl_0001", "n_tmp_idl_0009"]
+
+[answers."A.5.2.26/1"] # /temporal/entityMaps/ GET
+support = "Y"
+evidence = ["n_map_qte_0001", "n_map_qte_9005"]
+
+[answers."A.5.2.26/2"] # /temporal/entityMaps/ POST
+support = "Y"
+evidence = ["n_map_qte_0002", "n_map_qte_9006"]
+
+[answers."A.5.2.27/1"] # /temporal/entityOperations/query POST
+support = "Y"
+evidence = ["e021_13_01", "e021_13_03", "n_tmp_qry_3010"]
+
+[answers."A.5.2.28/1"] # /jsonldContexts POST
+support = "Y"
+evidence = ["n_ctx_add_0001", "n_ctx_add_0002"]
+
+[answers."A.5.2.28/2"] # /jsonldContexts GET
+support = "Y"
+evidence = ["e052_02_01", "n_ctx_lst_0009", "e052_04_01"]
+
+[answers."A.5.2.29/1"] # /jsonldContexts/{contextId} GET
+support = "Y"
+evidence = ["n_ctx_srv_0008", "n_ctx_srv_0002", "n_ctx_srv_9002"]
+
+[answers."A.5.2.29/2"] # /jsonldContexts/{contextId} DELETE
+support = "Y"
+evidence = ["n_ctx_del_0001", "n_ctx_del_9003", "n_ctx_del_9001"]
+
+[answers."A.5.2.30/1"] # /entityMaps/ GET
+support = "Y"
+evidence = ["n_map_qen_0001", "n_map_qen_0005"]
+
+[answers."A.5.2.30/2"] # /entityMaps/ POST
+support = "Y"
+evidence = ["n_map_qen_0007", "n_map_qen_0008"]
+
+[answers."A.5.2.31/1"] # /entityMaps/{entityMapId} GET
+support = "Y"
+evidence = ["n_map_ret_9001", "n_map_ret_0002"]
+
+[answers."A.5.2.31/2"] # /entityMaps/{entityMapId} PATCH
+support = "Y"
+evidence = ["n_map_upd_0003", "n_map_upd_0002", "n_map_upd_0005"]
+
+[answers."A.5.2.31/3"] # /entityMaps/{entityMapId} DELETE
+support = "Y"
+evidence = ["n_map_del_0001", "n_map_del_0002"]
+
+[answers."A.5.2.32/1"] # /info/sourceIdentity GET
+support = "Y"
+evidence = ["n_inf_ret_0001", "n_inf_ret_9001"]
+
+[answers."A.5.2.33/1"] # /snapshots/ POST
+support = "Y"
+evidence = ["n_snp_cre_8100", "n_snp_cre_8117", "n_snp_sta_8103"]
+notes = "Clauses 5.16.1.4 and 5.16.2.4 set the initial snapshotStatus of a Snapshot to preparation, while the Snapshot data type of clause 5.2.41 requires preparing as the initial status. Andromeda answers preparing."
+
+[answers."A.5.2.33/2"] # /snapshots/ DELETE
+support = "Y"
+evidence = ["n_snp_prg_8103", "n_snp_prg_8101"]
+
+[answers."A.5.2.34/1"] # /snapshots/{snapshotId} GET
+support = "Y"
+evidence = ["n_snp_cre_8116", "n_snp_sta_8101"]
+
+[answers."A.5.2.34/2"] # /snapshots/{snapshotId} PATCH
+support = "Y"
+evidence = ["n_snp_upd_8100", "n_snp_upd_8101"]
+
+[answers."A.5.2.34/3"] # /snapshots/{snapshotId} DELETE
+support = "Y"
+evidence = ["n_snp_del_8100"]
+
+[answers."A.5.2.35/1"] # /snapshots/{snapshotId}/clone POST
+support = "Y"
+evidence = ["n_snp_cln_8100", "n_snp_cln_8104"]

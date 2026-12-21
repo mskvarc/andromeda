@@ -1,6 +1,6 @@
 # Release process
 
-A release is cut by pushing a tag, `vX.Y.Z` for a stable release or `vX.Y.Z-alpha.N`, `-beta.N` or `-rc.N` for a pre-release. The `release` workflow then publishes the signed broker image with its provenance, SBOM and VEX attestations, and a GitHub release with the configuration schema, the descriptor, the VEX document and the SPDX and CycloneDX SBOMs of each platform image attached, each file with its build provenance attested. Before it builds anything, it refuses a tag whose commit has no passing `ci-ok` check, and a tag whose migrations break the seal. The arm64 image it publishes is the one `ci` built for the tagged commit and ran the suite trees against. The amd64 image is the one `ci` built from the same broker inputs, so a release compiles nothing when both exist, and builds the amd64 image only when `ci` has none. The seal check takes the SQL tool as the `sql` job of `ci` last compiled it on `main`. `prune-ci-images` deletes the commit's `broker-<sha>` tag 30 days after `ci` made it unless the commit is still the head of `main`, so any other commit older than that has to go through `ci` again before it can be tagged. When its broker image still exists, `ci` only tags it again.
+A release is cut by pushing a tag, `vX.Y.Z` for a stable release or `vX.Y.Z-alpha.N`, `-beta.N` or `-rc.N` for a pre-release. The `release` workflow then publishes the signed broker image with its provenance, SBOM and VEX attestations, and a GitHub release with the configuration schema, the descriptor, the VEX document, the SPDX and CycloneDX SBOMs of each platform image and the NGSI-LD [conformance statement](conformance-statement.md) attached, each file with its build provenance attested. Before it builds an image, it refuses a tag whose commit has no passing `ci-ok` check, a tag whose migrations break the seal, and a tag whose conformance statement doesn't build. The arm64 image it publishes is the one `ci` built for the tagged commit and ran the suite trees against. The amd64 image is the one `ci` built from the same broker inputs, so a release compiles nothing when both exist, and builds the amd64 image only when `ci` has none. The seal check takes the SQL tool as the `sql` job of `ci` last compiled it on `main`. `prune-ci-images` deletes the commit's `broker-<sha>` tag 30 days after `ci` made it unless the commit is still the head of `main`, so any other commit older than that has to go through `ci` again before it can be tagged. When its broker image still exists, `ci` only tags it again.
 
 ## Stable release
 
@@ -12,13 +12,13 @@ A release is cut by pushing a tag, `vX.Y.Z` for a stable release or `vX.Y.Z-alph
 6. Check that `git cliff --bumped-version` prints `vX.Y.Z`. It reads the commits since the last stable release and calls for a major release when one of them is breaking, a minor release when one adds a feature, and a patch release otherwise.
 7. Write the changelog with `GIT_CLIFF_TAG=vX.Y.Z git cliff --with-tag-message "$(cat ../vX.Y.Z.md)" -o CHANGELOG.md`. It rewrites the whole file. Never pass `--unreleased` or `--prepend`, which stop at the newest pre-release tag and leave out the commits before it.
 8. Commit the version, the compose file, the ledger, the frozen registries and the changelog with `chore(release):` headers, which keep these commits out of the changelog, and merge them to `main` the usual way, so `ci` checks the new section against the base.
-9. Once `ci` has passed on the merged commit, tag it with `git tag -a --cleanup=verbatim -F ../vX.Y.Z.md vX.Y.Z` and push the tag. Without `--cleanup=verbatim`, git deletes every line of the message that starts with `#`, so the headings would be lost.
+9. Once `ci` has passed on the merged commit, start the `suite` workflow on `main` with its default `weekly` choice and let it pass, because the conformance statement cites tests of the `andromeda` and `distributed` trees, which `ci-ok` doesn't require. Then tag the commit with `git tag -a --cleanup=verbatim -F ../vX.Y.Z.md vX.Y.Z` and push the tag. Without `--cleanup=verbatim`, git deletes every line of the message that starts with `#`, so the headings would be lost.
 
 The seal always comes before the tag, so anything that changes between them, an edited migration or a new one, fails the release.
 
 ## Pre-release
 
-Once `ci` has passed on the commit, tag it `vX.Y.Z-rc.N` (or `alpha.N`, `beta.N`) and push the tag. Nothing is sealed for a pre-release, so its migrations can still change until the stable release seals them. Notes are optional, and an annotated tag carries them the same way, as in `git tag -a --cleanup=verbatim -F ../vX.Y.Z-rc.N.md vX.Y.Z-rc.N`.
+Once `ci` and a `weekly` run of the `suite` workflow have passed on the commit, tag it `vX.Y.Z-rc.N` (or `alpha.N`, `beta.N`) and push the tag. Nothing is sealed for a pre-release, so its migrations can still change until the stable release seals them. Notes are optional, and an annotated tag carries them the same way, as in `git tag -a --cleanup=verbatim -F ../vX.Y.Z-rc.N.md vX.Y.Z-rc.N`.
 
 `CHANGELOG.md` stays as it is. It lists stable releases only, and a pre-release's changes appear under the stable release that follows it.
 
@@ -57,6 +57,8 @@ The `vex` workflow attests the document it puts in place of `andromeda-vX.Y.Z.op
 ```
 gh attestation verify andromeda-vX.Y.Z.openvex.json --repo <owner>/andromeda --signer-workflow <owner>/andromeda/.github/workflows/vex.yaml
 ```
+
+The conformance statement, `andromeda-ics-vX.Y.Z.pdf`, can also be checked without an attestation. Its build is reproducible, so a build from the tag gives the attached file byte for byte, as [Conformance statement](conformance-statement.md#building) describes.
 
 On a private repository the release attaches its files without attesting them, as it publishes the image without attestations, because the attestation API refuses a private repository a user owns.
 
