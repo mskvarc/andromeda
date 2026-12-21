@@ -6,7 +6,7 @@
 
 use crate::{
     fixtures::{
-        registrations::{DurationRow, insert_duration_registrations, written_document},
+        registrations::{DurationRow, client_registration, insert_duration_registrations, written_document},
         rehearsal::at,
         snapshot_records::insert_lifetime_records,
         statements::read_intervals,
@@ -16,7 +16,6 @@ use crate::{
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use sonic_rs::json;
 use sqlx::postgres::types::PgInterval;
 
 /// The largest finite `f32`, as its shortest decimal is written.
@@ -46,14 +45,7 @@ fn fields(intervals: &[Option<PgInterval>]) -> Vec<Option<Fields>> {
 
 async fn the_table_carries_across_as_its_fields(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let (mut database, _) = at(release).await?;
-    let properties = written_document(&json!({
-        "id": "urn:ngsi-ld:ContextSourceRegistration:table",
-        "type": "ContextSourceRegistration",
-        "information": [{"entities": [{"type": "https://example.org/Vehicle"}]}],
-        "endpoint": "https://source.example.com/",
-        "createdAt": "2024-01-01T00:00:00Z",
-        "modifiedAt": "2024-01-02T00:00:00Z"
-    }))?;
+    let properties = written_document(&client_registration("urn:ngsi-ld:ContextSourceRegistration:table"))?;
     let mut rows: Vec<DurationRow> = REFRESH_RATES
         .iter()
         .enumerate()

@@ -9,11 +9,12 @@ use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_postgresql_seaquery::{
     pg_array::nullable_array,
     pg_type::PostgresType,
+    postgis::st_geom_from_text_wgs84,
     statement::Statement,
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
 use sea_query::{Expr, ExprTrait, Query};
-use sonic_rs::{JsonValueTrait, Value};
+use sonic_rs::{JsonValueTrait, Value, json};
 use sqlx::PgPool;
 
 /// The rows one statement of [`insert_duration_registrations`] writes, so no
@@ -26,6 +27,20 @@ const TIME_INTERVALS: [(&str, &str); 2] = [
     ("managementInterval", "https://uri.etsi.org/ngsi-ld/managementInterval"),
     ("observationInterval", "https://uri.etsi.org/ngsi-ld/observationInterval"),
 ];
+
+/// A registration `id` in the form a client writes it, of one entity type at
+/// one endpoint, with nothing else declared; a test adds the members it
+/// exercises.
+pub(crate) fn client_registration(id: &str) -> Value {
+    json!({
+        "id": id,
+        "type": "ContextSourceRegistration",
+        "information": [{"entities": [{"type": "https://example.org/Vehicle"}]}],
+        "endpoint": "https://source.example.com/",
+        "createdAt": "2024-01-01T00:00:00Z",
+        "modifiedAt": "2024-01-02T00:00:00Z"
+    })
+}
 
 /// The Context Source Property document this build writes for
 /// `registration`, a registration in the form a client writes it.
@@ -62,6 +77,36 @@ pub(crate) async fn insert_registration(pool: &PgPool, id: &str, properties: &Va
             ("endpoint", Expr::val("https://source.example.com/")),
             ("mode", smallint(1)),
             ("is_management_declared", Expr::val(false)),
+            ("context_source_properties", document(properties)),
+        ],
+    )
+    .await
+}
+
+/// Inserts the row of a registration `id` storing the positions of its
+/// `location` and its `observationSpace`, each given as well-known text and
+/// `None` for a geometry the row stores no positions of, as a sealed release
+/// wrote them, holding `properties` as its Context Source Property document.
+/// The repaired forms and the great-circle reaches are left empty, as no
+/// reader of the geometry members reads them.
+pub(crate) async fn insert_located_registration(
+    pool: &PgPool,
+    id: &str,
+    properties: &Value,
+    location: Option<&str>,
+    observation_space: Option<&str>,
+) -> Result<(), UpgradeTestError> {
+    let positions = |text: Option<&str>| text.map_or_else(|| Expr::val(None::<String>), |text| st_geom_from_text_wgs84(Expr::val(text)));
+    insert(
+        pool,
+        "context_source_registrations",
+        vec![
+            ("id", Expr::val(id)),
+            ("endpoint", Expr::val("https://source.example.com/")),
+            ("mode", smallint(1)),
+            ("is_management_declared", Expr::val(false)),
+            ("location", positions(location)),
+            ("observation_space", positions(observation_space)),
             ("context_source_properties", document(properties)),
         ],
     )

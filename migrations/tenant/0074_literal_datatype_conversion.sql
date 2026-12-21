@@ -7,23 +7,29 @@
 -- broker recognises it, and the `valueType` beside it only when the literal
 -- carries none or one the broker does not recognise. A Property value or
 -- sub-attribute value held under the kind its `valueType` gave it is moved to
--- the kind its own datatype gives it: a string whose own datatype is an XSD
--- number moves to the declared number kind, one whose own datatype is
--- `xsd:boolean` to the declared Boolean kind, and a declared number or
--- Boolean whose own datatype is another recognised datatype returns to the
--- string kind in the spelling it was served in. A typed member of a value
--- held as structured JSON beside a `valueType` is spelled in the canonical
--- lexical form of its own datatype. The queues of the tenant are converted
--- here, the branch set then converts every branch, the live one and each
--- Snapshot's, and the tenant set then drops the functions. No modification
--- time changes, and no history row or notification is added.
+-- the kind its own datatype gives it: a string in the lexical space of its own
+-- XSD numeric datatype moves to the declared number kind, one whose own
+-- datatype is `xsd:boolean` to the declared Boolean kind, and a declared
+-- number or Boolean whose own datatype is another recognised datatype returns
+-- to the string kind in the spelling it was served in. A typed member of a
+-- value held as structured JSON beside a `valueType` is spelled in the
+-- canonical lexical form of its own datatype. The queues of the tenant are
+-- converted here, the branch set then converts every branch, the live one and
+-- each Snapshot's, and the tenant set then drops the functions. No
+-- modification time changes, and no history row or notification is added.
 --
 -- Codes:
 --
 --   sub_attribute.attribute_kind: 1 Property, 7 ListProperty
---   sub_attribute.value_kind: 2 string, 5 object, 10 declared number,
---     11 declared Boolean
---   attribute_instance_record and temporal_entry: as sub_attribute
+--   sub_attribute.value_kind: 2 string, 5 object, 10 declared-number,
+--     11 declared-boolean
+--   attribute_instance_record.attribute_kind: 1 Property, 7 ListProperty
+--   attribute_instance_record.value_kind: 2 string, 5 object,
+--     10 declared-number, 11 declared-boolean
+--   temporal_entry.entry_kind: 1 observation
+--   temporal_entry.attribute_kind: 1 Property, 7 ListProperty
+--   temporal_entry.value_kind: 2 string, 5 object, 10 declared-number,
+--     11 declared-boolean
 --
 -- `data_type` answers 1 for a number, 2 for a Boolean, 3 for a String and 4
 -- for a time value, the data type a recognised datatype gives a literal, and
@@ -54,6 +60,42 @@ create function literal_datatype_conversion.data_type (datatype text)
         4
     end;
 
+-- The values the XSD integer datatype `datatype` admits: every integer for
+-- `xsd:integer`, NULL for a datatype that is no integer datatype.
+create function literal_datatype_conversion.integer_range (datatype text)
+    returns numrange
+    language sql
+    immutable
+    parallel safe
+    return case datatype
+    when 'http://www.w3.org/2001/XMLSchema#integer' then
+        numrange(null, null)
+    when 'http://www.w3.org/2001/XMLSchema#long' then
+        numrange(-9223372036854775808, 9223372036854775807, '[]')
+    when 'http://www.w3.org/2001/XMLSchema#int' then
+        numrange(-2147483648, 2147483647, '[]')
+    when 'http://www.w3.org/2001/XMLSchema#short' then
+        numrange(-32768, 32767, '[]')
+    when 'http://www.w3.org/2001/XMLSchema#byte' then
+        numrange(-128, 127, '[]')
+    when 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger' then
+        numrange(0, null)
+    when 'http://www.w3.org/2001/XMLSchema#positiveInteger' then
+        numrange(1, null)
+    when 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger' then
+        numrange(null, 0, '(]')
+    when 'http://www.w3.org/2001/XMLSchema#negativeInteger' then
+        numrange(null, -1, '(]')
+    when 'http://www.w3.org/2001/XMLSchema#unsignedLong' then
+        numrange(0, 18446744073709551615, '[]')
+    when 'http://www.w3.org/2001/XMLSchema#unsignedInt' then
+        numrange(0, 4294967295, '[]')
+    when 'http://www.w3.org/2001/XMLSchema#unsignedShort' then
+        numrange(0, 65535, '[]')
+    when 'http://www.w3.org/2001/XMLSchema#unsignedByte' then
+        numrange(0, 255, '[]')
+    end;
+
 -- The spelling of the numeric datatype `datatype`, NULL for any other.
 create function literal_datatype_conversion.number_spelling (datatype text)
     returns smallint
@@ -80,22 +122,41 @@ create function literal_datatype_conversion.name_of (key integer)
         where
             entity_type_name_key = key);
 
--- The number the XSD lexical form `written` names, NULL when it names none the
--- `numeric` type holds. `INF`, `-INF` and `NaN` are the `numeric` values
--- `Infinity`, `-Infinity` and `NaN`.
-create function literal_datatype_conversion.number_of (written text)
+-- The number the lexical form `written` of the XSD numeric datatype
+-- `datatype` names, NULL when `written` lies outside the lexical space of
+-- `datatype`, its value outside the datatype's range, or past what `numeric`
+-- holds. `INF`, `-INF` and `NaN` belong to `xsd:float` and `xsd:double` alone
+-- and are the `numeric` values `Infinity`, `-Infinity` and `NaN`. Its plans
+-- are generic, and its `set` clause keeps any query from inlining it: a plan
+-- made with a caller's values folds the cast of a text the validity test
+-- refuses, and the cast then fails the statement.
+create function literal_datatype_conversion.number_of (written text, datatype text)
     returns numeric
     language sql
-    immutable
+    stable
     parallel safe
-    return case when written in ('INF', '+INF') then
-        'Infinity'::numeric
-    when written = '-INF' then
-        '-Infinity'::numeric
-    when written = 'NaN' then
-        'NaN'::numeric
-    when pg_input_is_valid(written, 'numeric') then
-        written::numeric
+    set plan_cache_mode = force_generic_plan
+    return case when datatype in ('http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') then
+        case when written = 'INF' then
+            'Infinity'::numeric
+        when written = '-INF' then
+            '-Infinity'::numeric
+        when written = 'NaN' then
+            'NaN'::numeric
+        when written ~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$'
+            and pg_input_is_valid(written, 'numeric') then
+            written::numeric
+        end
+    when datatype = 'http://www.w3.org/2001/XMLSchema#decimal' then
+        case when written ~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$'
+            and pg_input_is_valid(written, 'numeric') then
+            written::numeric
+        end
+    when written ~ '^[+-]?[0-9]+$'
+        and pg_input_is_valid(written, 'numeric') then
+        case when written::numeric <@ literal_datatype_conversion.integer_range(datatype) then
+            written::numeric
+        end
     end;
 
 -- The Boolean the `xsd:boolean` lexical form `written` names, NULL when it
@@ -186,26 +247,26 @@ create function literal_datatype_conversion.declared_text (number numeric, spell
 create function literal_datatype_conversion.committed_text (written text, datatype text)
     returns text
     language sql
-    immutable
+    stable
     parallel safe
     return case literal_datatype_conversion.data_type(datatype)
     when 1 then
-        coalesce(literal_datatype_conversion.declared_text(literal_datatype_conversion.number_of(case written when 'true' then '1' when 'false' then '0' else written end), literal_datatype_conversion.number_spelling(datatype)), written)
+        coalesce(literal_datatype_conversion.declared_text(literal_datatype_conversion.number_of(case written when 'true' then '1' when 'false' then '0' else written end, datatype), literal_datatype_conversion.number_spelling(datatype)), written)
     when 2 then
         coalesce(literal_datatype_conversion.boolean_of(written)::text, written)
     else
         written
     end;
 
--- `structured`, JSON held beside a `valueType`, with every typed
--- member that is a value of it spelled as its own datatype commits it: the
--- members of an array and of an `@list` object, at every depth. A node
--- object is no value of the `valueType`, and its members are left as they
--- are. PL/pgSQL, as it calls itself.
+-- `structured`, JSON held beside a `valueType`, with every typed member that
+-- is a value of it spelled as its own datatype commits it: the members of an
+-- array and of an `@list` object, at every depth. A node object is no value
+-- of the `valueType`, and its members are left as they are. PL/pgSQL, as it
+-- calls itself.
 create function literal_datatype_conversion.respelled (structured jsonb)
     returns jsonb
     language plpgsql
-    immutable
+    stable
     parallel safe
     as $$
 begin
@@ -229,62 +290,65 @@ $$;
 -- The value kind, number, text and Boolean that hold a value of the kind
 -- `kind`, holding `number`, `written` or `flag`, whose own datatype is
 -- `datatype` beside the `valueType` `value_type`, under the kind its own
--- datatype gives it. A string its own numeric datatype reads no `numeric`
--- from, and a number its own Boolean datatype reads no Boolean from, are
--- left as they are. PL/pgSQL, as it decides by several steps.
+-- datatype gives it. A string outside the lexical space or the range of its
+-- own numeric datatype, and a number its own Boolean datatype reads no
+-- Boolean from, are left as they are.
 create function literal_datatype_conversion.converted_scalar (kind smallint, number numeric, written text, flag boolean, datatype text, value_type text, out converted_kind smallint, out converted_number numeric, out converted_written text, out converted_flag boolean)
-    language plpgsql
-    immutable
+    language sql
+    stable
     parallel safe
-    as $$
-declare
-    read_number numeric;
-    read_flag boolean;
-begin
-    converted_kind := kind;
-    converted_number := number;
-    converted_written := written;
-    converted_flag := flag;
-    case literal_datatype_conversion.data_type(datatype)
-    when 1 then
-        if kind = 2 then
-            read_number := literal_datatype_conversion.number_of(written);
-        elsif kind = 11 then
-            read_number := case when flag then 1 else 0 end;
-        end if;
-        if read_number is not null then
-            converted_kind := 10;
-            converted_number := read_number;
-            converted_written := null;
-            converted_flag := null;
-        end if;
-    when 2 then
-        if kind = 2 then
-            read_flag := literal_datatype_conversion.boolean_of(written);
-        elsif kind = 10 then
-            read_flag := case when number = 1 then true when number = 0 then false end;
-        end if;
-        if read_flag is not null then
-            converted_kind := 11;
-            converted_number := null;
-            converted_written := null;
-            converted_flag := read_flag;
-        end if;
-    when 3 then
-        if kind = 10 then
-            converted_kind := 2;
-            converted_number := null;
-            converted_written := literal_datatype_conversion.declared_text(number, literal_datatype_conversion.number_spelling(value_type));
-        elsif kind = 11 then
-            converted_kind := 2;
-            converted_written := flag::text;
-            converted_flag := null;
-        end if;
-    else
-        null;
-    end case;
-end
-$$;
+    begin atomic
+        select
+            coalesce(moved.moved_kind, kind),
+            case when moved.moved_kind is null then
+                number
+            else
+                moved.read_number
+            end,
+            case when moved.moved_kind is null then
+                written
+            else
+                moved.read_text
+            end,
+            case when moved.moved_kind is null then
+                flag
+            else
+                moved.read_flag
+            end
+        from (
+            select
+                (
+                    case when readings.read_number is not null then
+                        10
+                    when readings.read_flag is not null then
+                        11
+                    when readings.read_text is not null then
+                        2
+                    end)::smallint as moved_kind,
+                readings.read_number,
+                readings.read_text,
+                readings.read_flag
+            from (
+                select
+                    case when family.data_type = 1 and kind = 2 then
+                        literal_datatype_conversion.number_of(written, datatype)
+                    when family.data_type = 1 and kind = 11 then
+                        literal_datatype_conversion.number_of(case when flag then '1' else '0' end, datatype)
+                    end as read_number,
+                    case when family.data_type = 2 and kind = 2 then
+                        literal_datatype_conversion.boolean_of(written)
+                    when family.data_type = 2 and kind = 10 then
+                        case when number = 1 then true when number = 0 then false end
+                    end as read_flag,
+                    case when family.data_type = 3 and kind = 10 then
+                        literal_datatype_conversion.declared_text(number, literal_datatype_conversion.number_spelling(value_type))
+                    when family.data_type = 3 and kind = 11 then
+                        flag::text
+                    end as read_text
+                from (
+                    select
+                        literal_datatype_conversion.data_type(datatype) as data_type) as family) as readings) as moved;
+    end;
 
 -- Whether a value of the family `attribute_kind` under the value kind
 -- `value_kind`, declaring its own datatype as `datatype_key` beside the
@@ -399,6 +463,22 @@ begin
 end
 $$;
 
+-- The top-level instances `instances` of a state, each converted, in their
+-- order. `strict`, as the body would turn an absent list into an empty one.
+create function literal_datatype_conversion.converted_instances (instances attribute_instance_record[])
+    returns attribute_instance_record[]
+    language sql
+    stable
+    strict
+    parallel safe
+    return array (
+        select
+            literal_datatype_conversion.converted_instance(instances[position])
+        from
+            generate_subscripts(instances, 1) as position
+        order by
+            position);
+
 -- `state` with every instance converted. PL/pgSQL, as it replaces a field of
 -- a composite value.
 create function literal_datatype_conversion.converted_state (state entity_state_record)
@@ -408,13 +488,7 @@ create function literal_datatype_conversion.converted_state (state entity_state_
     parallel safe
     as $$
 begin
-    state.instances := array (
-        select
-            literal_datatype_conversion.converted_instance(state.instances[position])
-        from
-            generate_subscripts(state.instances, 1) as position
-        order by
-            position);
+    state.instances := literal_datatype_conversion.converted_instances(state.instances);
     return state;
 end
 $$;
@@ -440,7 +514,7 @@ create function pg_temp.converted_pending_change_event (event pending_change_eve
     returns pending_change_event
     language plpgsql
     stable
-    parallel unsafe
+    parallel safe
     as $$
 begin
     if literal_datatype_conversion.state_holds_candidate(event.entity_snapshot) then
@@ -459,7 +533,7 @@ create function pg_temp.converted_temporal_entry (entry temporal_entry)
     returns temporal_entry
     language plpgsql
     stable
-    parallel unsafe
+    parallel safe
     as $$
 begin
     if entry.entry_kind = 1 and literal_datatype_conversion.is_candidate(entry.attribute_kind, entry.value_kind, entry.value_datatype_key, entry.value_type_key) then

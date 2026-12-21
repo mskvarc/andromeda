@@ -12,21 +12,24 @@ use andromeda_postgresql_seaquery::{
 use sea_query::{Alias, Query, SelectStatement};
 use sqlx::{Executor, Postgres, Row, postgres::PgRow};
 use std::{num::ParseIntError, str::FromStr};
+use strum::IntoEnumIterator;
 
 /// The PostgreSQL version the tenant schema requires.
 ///
-/// The maintenance catalogue keys its targets with
-/// `UNIQUE NULLS NOT DISTINCT (tenant_key, snapshot_key, target)`, where an
-/// absent Snapshot is the live branch, and `NULLS NOT DISTINCT` is a
-/// PostgreSQL 15 feature.
-pub const REQUIRED_POSTGRES_VERSION: PostgresVersion = PostgresVersion::new(150_000);
+/// Statements and migrations test a text with `pg_input_is_valid` before
+/// casting it, a PostgreSQL 16 function. The maintenance catalogue keys its
+/// targets with `UNIQUE NULLS NOT DISTINCT (tenant_key, snapshot_key, target)`,
+/// where an absent Snapshot is the live branch.
+pub const REQUIRED_POSTGRES_VERSION: PostgresVersion = PostgresVersion::new(160_000);
 
 /// The `PostGIS` version the tenant schema requires.
 ///
 /// The schema stores `geometry(PointZ, 4326)` and casts to `geography` for
 /// distance predicates, and the compiled `georel` predicates call
-/// `ST_MakeValid`; all of that is `PostGIS` 3.0 surface.
-pub const REQUIRED_POSTGIS_VERSION: ExtensionVersion = ExtensionVersion::new(3, 0, 0);
+/// `ST_MakeValid`; all of that is `PostGIS` 3.0 surface. The conversion of
+/// stored geometry strings reads a geometry's segments with `ST_DumpSegments`,
+/// which `PostGIS` 3.2 added.
+pub const REQUIRED_POSTGIS_VERSION: ExtensionVersion = ExtensionVersion::new(3, 2, 0);
 
 /// The `TimescaleDB` version the tenant schema requires.
 ///
@@ -45,6 +48,16 @@ pub const REQUIRED_POSTGIS_VERSION: ExtensionVersion = ExtensionVersion::new(3, 
 /// hypertables run uncompressed, so no edition is refused here. The columnstore
 /// is a TSL benefit that rides along where present, not a requirement.
 pub const REQUIRED_TIMESCALEDB_VERSION: ExtensionVersion = ExtensionVersion::new(2, 31, 0);
+
+/// The floor the schema holds `extension` to: [`REQUIRED_POSTGIS_VERSION`] or
+/// [`REQUIRED_TIMESCALEDB_VERSION`].
+#[must_use]
+pub(crate) const fn required_extension_version(extension: VersionedExtension) -> ExtensionVersion {
+    match extension {
+        VersionedExtension::PostGis => REQUIRED_POSTGIS_VERSION,
+        VersionedExtension::TimescaleDb => REQUIRED_TIMESCALEDB_VERSION,
+    }
+}
 
 /// The `server_encoding` the tenant schema requires.
 ///
@@ -218,22 +231,13 @@ where
     let row = server_requirements_statement().to_query().fetch_one(executor).await?;
 
     check_server(&row)?;
-    check_extension(
-        REQUIRED_POSTGIS_VERSION,
-        ExtensionPresence::reported(
-            TrackedExtension::Updated(VersionedExtension::PostGis),
-            row.try_get::<Option<String>, _>(VersionedExtension::PostGis.installed_column())?,
-        )?,
-        |required, found| SchemaContractError::PostGisBelowMinimum { required, found },
-    )?;
-    check_extension(
-        REQUIRED_TIMESCALEDB_VERSION,
-        ExtensionPresence::reported(
-            TrackedExtension::Updated(VersionedExtension::TimescaleDb),
-            row.try_get::<Option<String>, _>(VersionedExtension::TimescaleDb.installed_column())?,
-        )?,
-        |required, found| SchemaContractError::TimescaleDbBelowMinimum { required, found },
-    )
+    VersionedExtension::iter().try_for_each(|extension| {
+        let found = ExtensionPresence::reported(
+            TrackedExtension::Updated(extension),
+            row.try_get::<Option<String>, _>(extension.installed_column())?,
+        )?;
+        check_extension(extension, found)
+    })
 }
 
 /// Read the server's `server_version_num` and `server_encoding`, the columns
@@ -300,16 +304,22 @@ fn check_server_encoding(reported: &str) -> Result<(), SchemaContractError> {
     Err(SchemaContractError::ServerEncodingNotUtf8 { found })
 }
 
-/// Compare one extension against its floor, refusing an absent one the same way
-/// as one that is too old: neither can run the schema.
-fn check_extension<Shortfall>(required: ExtensionVersion, found: ExtensionPresence, shortfall: Shortfall) -> Result<(), SchemaContractError>
-where
-    Shortfall: FnOnce(ExtensionVersion, ExtensionPresence) -> SchemaContractError,
-{
+/// Compare `extension`, found as `found`, against its floor, refusing an
+/// absent one the same way as one that is too old: neither can run the schema.
+pub(crate) fn check_extension(extension: VersionedExtension, found: ExtensionPresence) -> Result<(), SchemaContractError> {
     match found {
-        ExtensionPresence::Absent => Err(shortfall(required, found)),
-        ExtensionPresence::Installed(version) if version < required => Err(shortfall(required, found)),
+        ExtensionPresence::Absent => Err(below_minimum(extension, found)),
+        ExtensionPresence::Installed(version) if version < required_extension_version(extension) => Err(below_minimum(extension, found)),
         ExtensionPresence::Installed(_) => Ok(()),
+    }
+}
+
+/// The refusal of `extension`, found as `found`, short of its floor.
+const fn below_minimum(extension: VersionedExtension, found: ExtensionPresence) -> SchemaContractError {
+    let required = required_extension_version(extension);
+    match extension {
+        VersionedExtension::PostGis => SchemaContractError::PostGisBelowMinimum { required, found },
+        VersionedExtension::TimescaleDb => SchemaContractError::TimescaleDbBelowMinimum { required, found },
     }
 }
 
@@ -358,15 +368,16 @@ mod tests {
     }
 
     #[test]
-    fn a_server_below_the_nulls_not_distinct_floor_is_refused_naming_both_versions() {
-        let found = PostgresVersion::new(140_012);
-        match check_postgres(found) {
-            Err(SchemaContractError::PostgresBelowMinimum { required, found: reported }) => {
-                pretty_assertions::assert_eq!(required, REQUIRED_POSTGRES_VERSION);
-                pretty_assertions::assert_eq!(reported, found);
+    fn a_server_below_the_floor_is_refused_naming_both_versions() {
+        for found in [PostgresVersion::new(140_012), PostgresVersion::new(150_000)] {
+            match check_postgres(found) {
+                Err(SchemaContractError::PostgresBelowMinimum { required, found: reported }) => {
+                    pretty_assertions::assert_eq!(required, REQUIRED_POSTGRES_VERSION);
+                    pretty_assertions::assert_eq!(reported, found);
+                }
+                Err(other) => panic!("unexpected refusal: {other}"),
+                Ok(()) => panic!("PostgreSQL {found} is below the floor"),
             }
-            Err(other) => panic!("unexpected refusal: {other}"),
-            Ok(()) => panic!("PostgreSQL 14.12 is below the floor"),
         }
     }
 
@@ -392,19 +403,19 @@ mod tests {
 
     #[test]
     fn a_server_at_or_above_the_floor_is_accepted() {
-        assert!(check_postgres(PostgresVersion::new(150_000)).is_ok());
+        assert!(check_postgres(PostgresVersion::new(160_000)).is_ok());
         assert!(check_postgres(PostgresVersion::new(180_001)).is_ok());
     }
 
     #[test]
     fn an_absent_postgis_is_refused_the_same_way_as_one_below_the_minimum() {
-        let refusals = [ExtensionPresence::Absent, ExtensionPresence::Installed(ExtensionVersion::new(2, 5, 0))];
+        let refusals = [
+            ExtensionPresence::Absent,
+            ExtensionPresence::Installed(ExtensionVersion::new(2, 5, 0)),
+            ExtensionPresence::Installed(ExtensionVersion::new(3, 1, 0)),
+        ];
         for found in refusals {
-            let outcome = check_extension(REQUIRED_POSTGIS_VERSION, found, |required, found| SchemaContractError::PostGisBelowMinimum {
-                required,
-                found,
-            });
-            match outcome {
+            match check_extension(VersionedExtension::PostGis, found) {
                 Err(SchemaContractError::PostGisBelowMinimum { required, found: reported }) => {
                     pretty_assertions::assert_eq!(required, REQUIRED_POSTGIS_VERSION);
                     pretty_assertions::assert_eq!(reported, found);
@@ -430,10 +441,7 @@ mod tests {
         ];
         for version in refusals {
             let found = ExtensionPresence::Installed(version);
-            let outcome = check_extension(REQUIRED_TIMESCALEDB_VERSION, found, |required, found| {
-                SchemaContractError::TimescaleDbBelowMinimum { required, found }
-            });
-            match outcome {
+            match check_extension(VersionedExtension::TimescaleDb, found) {
                 Err(SchemaContractError::TimescaleDbBelowMinimum { required, found: reported }) => {
                     pretty_assertions::assert_eq!(required, REQUIRED_TIMESCALEDB_VERSION);
                     pretty_assertions::assert_eq!(reported, found);
@@ -453,20 +461,16 @@ mod tests {
             ExtensionVersion::new(3, 0, 0),
         ];
         for version in accepted {
-            let outcome = check_extension(REQUIRED_TIMESCALEDB_VERSION, ExtensionPresence::Installed(version), |required, found| {
-                SchemaContractError::TimescaleDbBelowMinimum { required, found }
-            });
+            let outcome = check_extension(VersionedExtension::TimescaleDb, ExtensionPresence::Installed(version));
             assert!(outcome.is_ok(), "TimescaleDB {version} meets the floor");
         }
     }
 
     #[test]
     fn an_installed_extension_at_or_above_its_floor_is_accepted() {
-        let accepted = [ExtensionVersion::new(3, 0, 0), ExtensionVersion::new(3, 4, 2), ExtensionVersion::new(4, 0, 0)];
+        let accepted = [ExtensionVersion::new(3, 2, 0), ExtensionVersion::new(3, 4, 2), ExtensionVersion::new(4, 0, 0)];
         for version in accepted {
-            let outcome = check_extension(REQUIRED_POSTGIS_VERSION, ExtensionPresence::Installed(version), |required, found| {
-                SchemaContractError::PostGisBelowMinimum { required, found }
-            });
+            let outcome = check_extension(VersionedExtension::PostGis, ExtensionPresence::Installed(version));
             assert!(outcome.is_ok(), "PostGIS {version} meets the minimum");
         }
     }

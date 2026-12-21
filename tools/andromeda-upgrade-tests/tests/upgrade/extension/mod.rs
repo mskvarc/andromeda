@@ -3,6 +3,7 @@
 //! state no update reaches.
 
 mod below_floor;
+mod held_below_floor;
 mod held_update;
 mod owner_only_update;
 mod repack_recreation;

@@ -4,7 +4,7 @@
 //! that refuses one row fails the whole statement and names no row. The two
 //! constraints whose refusal a caller acts on are lifted into typed failures
 //! by their names: the entity types check, which the write path's own check
-//! should have caught first, and the ordinal bound, which a write restating
+//! should have caught first, and the ordinal ceiling, which a write restating
 //! every row at its written position clears.
 
 use crate::{
@@ -39,7 +39,7 @@ mod tests {
     use andromeda_postgresql_pool::fake_database_error::FakeDatabaseError;
 
     #[test]
-    fn a_violated_ordinal_bound_is_reported_as_exhausted_ordinals() {
+    fn a_violated_ordinal_ceiling_is_reported_as_exhausted_ordinals() {
         let refused = FakeDatabaseError::new("new row violates check constraint", "23514")
             .with_constraint("chk_ca_ordinal_ceiling")
             .into_sqlx();

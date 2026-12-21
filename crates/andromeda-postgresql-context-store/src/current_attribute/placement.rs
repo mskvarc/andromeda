@@ -2,7 +2,7 @@
 //!
 //! An Entity's `ordinal`s strictly increase along its written order, the
 //! attributes in order and then each attribute's instances, with gaps
-//! allowed, and each stays below 2^30, the bound `chk_ca_ordinal_ceiling`
+//! allowed, and each stays below 2^30, the ceiling `chk_ca_ordinal_ceiling`
 //! holds. A write that keeps the order of the rows it keeps states their
 //! ordinals relative to the stored ones, so a deletion moves no row and an
 //! insertion moves only the rows after it. A kept row's ordinal is its stored

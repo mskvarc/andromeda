@@ -6,15 +6,14 @@
 use crate::fixtures::{
     columnstore::{convert_history_to_columnstore, history_chunks_in_columnstore},
     current_state::insert_entity,
+    database_catalog::constraint_validations,
     history::{InstanceIdentity, RECORDED_AT, insert_history_row, insert_stream, insert_tombstone},
     rehearsal::at,
-    statements::{instant, name},
+    statements::instant,
     test_error::UpgradeTestError,
 };
-use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use sea_query::{Expr, ExprTrait, Query};
 use sqlx::PgPool;
 
 /// The check a tombstone holding a member fails.
@@ -28,17 +27,6 @@ const BARE_TOMBSTONE: &str = "00000000-0000-4000-8000-0000000000e2";
 
 /// The instance of the tombstone that holds an `expiresAt`.
 const EXPIRING_TOMBSTONE: &str = "00000000-0000-4000-8000-0000000000e3";
-
-/// Whether each relation holding the tombstone check, history and its chunks,
-/// holds it validated.
-async fn tombstone_check_validations(pool: &PgPool) -> Result<Vec<bool>, UpgradeTestError> {
-    let select = Query::select()
-        .column(name("convalidated"))
-        .from(name("pg_constraint"))
-        .and_where(Expr::col(name("conname")).eq(TOMBSTONE_CHECK))
-        .to_owned();
-    Ok(select.to_query_scalar::<bool>().fetch_all(pool).await?)
-}
 
 /// Asserts that history takes a bare tombstone and refuses one holding an
 /// `expiresAt`, by the tombstone check, in the chunk the seeded observation is
@@ -72,7 +60,7 @@ async fn the_upgrade_adds_the_tombstone_check_without_reading_history_and_it_ref
 
     database.migrate_to_current().await?;
 
-    assert_eq!(tombstone_check_validations(database.pool()).await?, [false, false]);
+    assert_eq!(constraint_validations(database.pool(), &[TOMBSTONE_CHECK]).await?, [false, false]);
     assert_tombstone_members_are_refused(database.pool(), stream).await?;
     database.drop_database().await?;
     Ok(())

@@ -2,7 +2,8 @@
 //! about a database: whether it is a template, whether it is valid, which
 //! database it is, how many sessions hold it, when its schema was stamped and
 //! when its migrations were applied, the catalogue row an unfinished `DROP
-//! DATABASE` leaves, and which schemas it holds.
+//! DATABASE` leaves, which schemas it holds and which of its constraints are
+//! validated.
 
 use crate::fixtures::{statements::name, test_error::UpgradeTestError};
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
@@ -121,6 +122,19 @@ pub(crate) async fn index_definition_in(pool: &PgPool, schema: &str, index: &str
         .and_where(Expr::col(name("indexname")).eq(index))
         .to_owned();
     Ok(select.to_query_scalar::<String>().fetch_optional(pool).await?)
+}
+
+/// Whether each constraint named in `names` is validated, in name order, one
+/// entry for every relation that holds it: a hypertable's chunks hold its
+/// checks too.
+pub(crate) async fn constraint_validations(pool: &PgPool, names: &[&str]) -> Result<Vec<bool>, UpgradeTestError> {
+    let select = Query::select()
+        .column(name("convalidated"))
+        .from((name("pg_catalog"), name("pg_constraint")))
+        .and_where(Expr::col(name("conname")).is_in(names.iter().copied()))
+        .order_by(name("conname"), Order::Asc)
+        .to_owned();
+    Ok(select.to_query_scalar::<bool>().fetch_all(pool).await?)
 }
 
 /// The schemas of the database named `schema`, none once it is dropped.

@@ -1,8 +1,15 @@
 -- ============================================================================
--- 0077: Durations as intervals
+-- 0072: Registration and Snapshot periods
 -- ============================================================================
--- Spec: ETSI GS CIM 009 v1.9.1 clause 4.5.19.1, Tables 5.2.9-1, 5.2.34-1
--- and 5.2.41-1
+-- Spec: ETSI GS CIM 009 v1.9.1 clauses 4.5.19.1 and 4.6.4, Tables 5.2.9-1,
+-- 5.2.34-1 and 5.2.41-1
+--
+-- A registration's `management.cooldown` and `management.timeout` are each a
+-- Number greater than 0, a period in milliseconds that may carry a fraction.
+-- `management_cooldown_milliseconds` and `management_timeout_milliseconds`
+-- hold each as the exact decimal written, in place of the two integer
+-- columns, whose whole numbers the rows written so far carry across
+-- unchanged.
 --
 -- A registration's `refreshRate` and `management.cacheDuration` and a
 -- Snapshot's `snapshotLifetime` are ISO 8601 durations, held as whole months,
@@ -21,9 +28,12 @@
 -- months, 2,147,483,647 days or 9,223,372,036,854,775,807 microseconds, or at
 -- all three bounds at once, is removed, as is a text of another shape.
 --
--- The check that a registration declaring no `management` stores none of its
--- members names the new column. It is added `not valid`, so it tests the rows
--- written from now on, and is validated on its own later.
+-- A check holds each millisecond column to a finite number greater than 0:
+-- the upper bound `'Infinity'` lies above every finite number and below
+-- `'NaN'`, so it refuses both. The check that a registration declaring no
+-- `management` stores none of its members names the new columns. The checks
+-- are added `not valid`, so they test the rows written from now on, and are
+-- validated on their own later.
 -- ============================================================================
 -- The interval the stored ISO 8601 duration `stored` is held as, as one row;
 -- NULL past a bound, and no row for a text of another shape. A set-returning
@@ -35,7 +45,7 @@ create function pg_temp.held_interval (stored text)
         held interval)
     language sql
     stable
-    parallel unsafe
+    parallel safe
     begin atomic
         select
             case when held.months > 2147483647
@@ -68,12 +78,16 @@ create function pg_temp.held_interval (stored text)
     end;
 
 alter table context_source_registrations
+    add column management_cooldown_milliseconds numeric compression lz4,
+    add column management_timeout_milliseconds numeric compression lz4,
     add column refresh_rate_interval interval,
     add column management_cache_duration_interval interval;
 
 update
     context_source_registrations
 set
+    management_cooldown_milliseconds = management_cooldown,
+    management_timeout_milliseconds = management_timeout,
     refresh_rate_interval = (
         select
             converted.held
@@ -85,14 +99,18 @@ set
         from
             pg_temp.held_interval(management_cache_duration) as converted)
 where
-    num_nonnulls(refresh_rate, management_cache_duration) > 0;
+    num_nonnulls(management_cooldown, management_timeout, refresh_rate, management_cache_duration) > 0;
 
 alter table context_source_registrations
+    drop column management_cooldown,
+    drop column management_timeout,
     drop column refresh_rate,
     drop column management_cache_duration;
 
 alter table context_source_registrations
-    add constraint chk_csr_management_presence check (is_management_declared or num_nonnulls(management_cache_duration_interval, management_cooldown_milliseconds, management_local_only, management_timeout_milliseconds) = 0) not valid;
+    add constraint chk_csr_management_presence check (is_management_declared or num_nonnulls(management_cache_duration_interval, management_cooldown_milliseconds, management_local_only, management_timeout_milliseconds) = 0) not valid,
+    add constraint chk_csr_management_cooldown_milliseconds_positive check (management_cooldown_milliseconds > 0 and management_cooldown_milliseconds < 'Infinity') not valid,
+    add constraint chk_csr_management_timeout_milliseconds_positive check (management_timeout_milliseconds > 0 and management_timeout_milliseconds < 'Infinity') not valid;
 
 alter table snapshots
     add column snapshot_lifetime_interval interval;

@@ -131,7 +131,7 @@ impl PostgresAtomicCommitter {
     /// under the same record and base. A write whose own content was refused
     /// ends the attempt in [`AttemptFailure::Refused`], having left nothing
     /// behind either, which is what lets `commit` set that write aside and run
-    /// the rest under the same record and base. One the ordinal bound refused
+    /// the rest under the same record and base. One the ordinal ceiling refused
     /// ends in [`AttemptFailure::OrdinalsExhausted`], and
     /// [`rerun_with_absolute_ordinals`] runs it again with `ordinals` absolute.
     ///

@@ -496,12 +496,12 @@ fn the_name_checks_bind_no_variable() -> Result<(), PinError> {
     Ok(())
 }
 
-/// An Entity's ordinals keep their gaps, so they climb; the check holds each
-/// below 2^30, so a stored ordinal plus a shift or a rank stays inside an
-/// `integer`. It is added for the rows written from then on and validated by
-/// a later migration of its own.
+/// An Entity's ordinals keep their gaps, so they climb; the ordinal ceiling
+/// holds each below 2^30, so a stored ordinal plus a shift or a rank stays
+/// inside an `integer`. It is added for the rows written from then on and
+/// validated by a later migration of its own.
 #[test]
-fn the_ordinal_bound_is_checked_and_validated() -> Result<(), PinError> {
+fn the_ordinal_ceiling_is_checked_and_validated() -> Result<(), PinError> {
     let schema = schema()?;
     assert_eq!(
         constraint_definition(&schema, "chk_ca_ordinal_ceiling")?,

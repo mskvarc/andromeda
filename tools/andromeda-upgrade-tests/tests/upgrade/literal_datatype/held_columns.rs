@@ -15,6 +15,12 @@ pub(crate) const DECIMAL: &str = "http://www.w3.org/2001/XMLSchema#decimal";
 /// `xsd:double`.
 pub(crate) const DOUBLE: &str = "http://www.w3.org/2001/XMLSchema#double";
 
+/// `xsd:positiveInteger`, whose values start at 1.
+pub(crate) const POSITIVE_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#positiveInteger";
+
+/// `xsd:unsignedByte`, whose values run from 0 to 255.
+pub(crate) const UNSIGNED_BYTE: &str = "http://www.w3.org/2001/XMLSchema#unsignedByte";
+
 /// `xsd:boolean`.
 pub(crate) const BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
 
@@ -34,6 +40,10 @@ pub(crate) struct DatatypeKeys {
     pub(crate) decimal: i32,
     /// [`DOUBLE`].
     pub(crate) double: i32,
+    /// [`POSITIVE_INTEGER`].
+    pub(crate) positive_integer: i32,
+    /// [`UNSIGNED_BYTE`].
+    pub(crate) unsigned_byte: i32,
     /// [`BOOLEAN`].
     pub(crate) boolean: i32,
     /// [`STRING`].
@@ -48,6 +58,8 @@ pub(crate) async fn intern_datatypes(pool: &PgPool) -> Result<DatatypeKeys, Upgr
         integer: intern_type(pool, INTEGER).await?,
         decimal: intern_type(pool, DECIMAL).await?,
         double: intern_type(pool, DOUBLE).await?,
+        positive_integer: intern_type(pool, POSITIVE_INTEGER).await?,
+        unsigned_byte: intern_type(pool, UNSIGNED_BYTE).await?,
         boolean: intern_type(pool, BOOLEAN).await?,
         string: intern_type(pool, STRING).await?,
         count: intern_type(pool, COUNT).await?,

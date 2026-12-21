@@ -74,10 +74,10 @@ pub enum ContextStoreError {
     /// `entities` table refuses.
     #[error("context store entity types: {0}")]
     EntityTypes(#[from] EntityTypesMissing),
-    /// The ordinal bound refused an attribute instance row: the ordinals an
+    /// The ordinal ceiling refused an attribute instance row: the ordinals an
     /// Entity's relative writes left reached 2^30, and only a write restating
     /// every row at its written position brings them back down.
-    #[error("context store ordinals exhausted: an entity's attribute instance ordinals reached their bound")]
+    #[error("context store ordinals exhausted: an entity's attribute instance ordinals reached their ceiling")]
     OrdinalsExhausted,
     /// A JSON-LD context row contained an invalid domain value.
     #[error("context store JSON-LD context row: {0}")]

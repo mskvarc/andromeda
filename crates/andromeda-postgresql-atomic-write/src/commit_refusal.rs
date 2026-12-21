@@ -86,7 +86,7 @@ pub(crate) fn context_store(error: ContextStoreError) -> CommitError {
 ///
 /// The statements write every entity of the commit at once, but the store names
 /// the entity it refused for carrying no type (clause 4.5.1), so that refusal is
-/// attributed to the one write it came from. Ordinals that reached their bound
+/// attributed to the one write it came from. Ordinals that reached their ceiling
 /// fail the attempt in a way of its own, which the committer clears by running
 /// it again with absolute ordinals.
 #[track_caller]

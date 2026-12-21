@@ -1,5 +1,5 @@
 -- ============================================================================
--- 0066: Current attribute ordinal bound validated
+-- 0066: Current attribute ordinal ceiling validated
 -- ============================================================================
 -- The check that bounds every `current_attributes.ordinal` below 2^30
 -- validates here, in a transaction of its own. The validation reads
