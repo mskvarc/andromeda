@@ -219,18 +219,18 @@ jobs:
           image: ${{ env.IMAGE }}
           digest: ${{ steps.digest.outputs.digest }}
 
-  release:
+  # The files the release attaches, attested in a job of their own, so no action of the job that publishes them can
+  # sign as this workflow.
+  assets:
     needs: image-merge
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
-      contents: write
-    env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/andromeda
+      attestations: write
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       # The checked-in copies equal what the tagged code generates; the architecture checks refuse a commit where they
       # differ.
@@ -267,6 +267,41 @@ jobs:
               cp "${SBOMS}/andromeda-linux-${platform}.${format}.json" "dist/andromeda-${TAG}-linux-${platform}.${format}.json"
             done
           done
+
+      # One provenance attestation names every file. Attestation API rejects user-owned private repos.
+      - name: Attest build provenance
+        if: ${{ github.event.repository.visibility == 'public' }}
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/andromeda-*
+
+      - name: Hand the files to the release
+        uses: actions/upload-artifact@v7
+        with:
+          name: assets
+          path: dist/andromeda-*
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  release:
+    needs: [image-merge, assets]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/andromeda
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Fetch the files to attach
+        uses: actions/download-artifact@v8
+        with:
+          name: assets
+          path: dist
 
       # Every release, a pre-release too, lists the changes since the previous stable release. git-cliff's --current
       # stops at the newest tag of any kind, so the range names the stable tag. Via env: never parsed as shell.

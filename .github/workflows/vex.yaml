@@ -3,8 +3,9 @@ name: vex
 # Attests the VEX document of the commit the run starts from to a released broker image, for an advisory published
 # after the release. The commit must have passed ci, whose unit job holds the document to the one generated from the
 # rulings and deny.toml, and the rulings to the crate versions of its lockfile, so a ruling about a crate the release
-# links is attested from a branch off the release's tag. The release's VEX asset is replaced with the same document, since Trivy reads only the first
-# OpenVEX attestation of a digest and the asset is how a scanner given it with --vex sees the newest one.
+# links is attested from a branch off the release's tag. The release's VEX asset is replaced with the same document,
+# attested to this workflow, since Trivy reads only the first OpenVEX attestation of a digest and the asset is how a
+# scanner given it with --vex sees the newest one.
 on:
   workflow_dispatch:
     inputs:
@@ -64,12 +65,28 @@ jobs:
           digest: ${{ steps.digest.outputs.digest }}
 
       # The asset keeps the name the release gave it. Via env: never parsed as shell.
-      - name: Replace the release's VEX asset
+      - name: Stage the VEX asset
+        id: asset
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           asset="${RUNNER_TEMP}/andromeda-v${VERSION}.openvex.json"
           cp .vex/andromeda.openvex.json "$asset"
-          gh release upload "v${VERSION}" "$asset" --clobber --repo "$GITHUB_REPOSITORY"
+          echo "path=${asset}" >> "$GITHUB_OUTPUT"
+
+      # The release's attestation names the document the release attached, so the one put in its place gets its own.
+      - name: Attest build provenance of the VEX asset
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ steps.asset.outputs.path }}
+
+      # Via env: never parsed as shell.
+      - name: Replace the release's VEX asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          ASSET: ${{ steps.asset.outputs.path }}
+        run: |
+          set -euo pipefail
+          gh release upload "v${VERSION}" "$ASSET" --clobber --repo "$GITHUB_REPOSITORY"

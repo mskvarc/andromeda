@@ -1,6 +1,6 @@
 # Release process
 
-A release is cut by pushing a tag, `vX.Y.Z` for a stable release or `vX.Y.Z-alpha.N`, `-beta.N` or `-rc.N` for a pre-release. The `release` workflow then publishes the signed broker image with its provenance, SBOM and VEX attestations, and a GitHub release with the configuration schema, the descriptor, the VEX document and the SPDX and CycloneDX SBOMs of each platform image attached. Before it builds anything, it refuses a tag whose commit has no passing `ci-ok` check, and a tag whose migrations break the seal. The arm64 image it publishes is the one `ci` built for the tagged commit and ran the suite trees against. The amd64 image is the one `ci` built from the same broker inputs, so a release compiles nothing when both exist, and builds the amd64 image only when `ci` has none. The seal check takes the SQL tool as the `sql` job of `ci` last compiled it on `main`. `prune-ci-images` deletes the commit's `broker-<sha>` tag 30 days after `ci` made it unless the commit is still the head of `main`, so any other commit older than that has to go through `ci` again before it can be tagged. When its broker image still exists, `ci` only tags it again.
+A release is cut by pushing a tag, `vX.Y.Z` for a stable release or `vX.Y.Z-alpha.N`, `-beta.N` or `-rc.N` for a pre-release. The `release` workflow then publishes the signed broker image with its provenance, SBOM and VEX attestations, and a GitHub release with the configuration schema, the descriptor, the VEX document and the SPDX and CycloneDX SBOMs of each platform image attached, each file with its build provenance attested. Before it builds anything, it refuses a tag whose commit has no passing `ci-ok` check, and a tag whose migrations break the seal. The arm64 image it publishes is the one `ci` built for the tagged commit and ran the suite trees against. The amd64 image is the one `ci` built from the same broker inputs, so a release compiles nothing when both exist, and builds the amd64 image only when `ci` has none. The seal check takes the SQL tool as the `sql` job of `ci` last compiled it on `main`. `prune-ci-images` deletes the commit's `broker-<sha>` tag 30 days after `ci` made it unless the commit is still the head of `main`, so any other commit older than that has to go through `ci` again before it can be tagged. When its broker image still exists, `ci` only tags it again.
 
 ## Stable release
 
@@ -44,6 +44,22 @@ GIT_CLIFF_TAG=vX.Y.Z git cliff "$(git describe --tags --abbrev=0 --match 'v[0-9]
 
 To keep a commit out of the changelog, such as a change and its revert in the same release, add its full hash to `.cliffignore` at the root of the repository, one hash per line.
 
+## Release assets
+
+The `release` workflow attests build provenance for every file it attaches to the release, with one attestation that names them all. It attests them in a job of its own, apart from the third-party actions that publish the release, so none of those can sign as the workflow. A downloaded asset verifies only when the `release` workflow attested exactly those bytes for the tag, and a copy with any byte changed fails.
+
+```
+gh attestation verify andromeda-vX.Y.Z.schema.json --repo <owner>/andromeda --signer-workflow <owner>/andromeda/.github/workflows/release.yaml --source-ref refs/tags/vX.Y.Z
+```
+
+The `vex` workflow attests the document it puts in place of `andromeda-vX.Y.Z.openvex.json`, so a replaced VEX asset verifies with the `vex` workflow as signer and the branch it ran on as source ref.
+
+```
+gh attestation verify andromeda-vX.Y.Z.openvex.json --repo <owner>/andromeda --signer-workflow <owner>/andromeda/.github/workflows/vex.yaml
+```
+
+On a private repository the release attaches its files without attesting them, as it publishes the image without attestations, because the attestation API refuses a private repository a user owns.
+
 ## Advisories in the image
 
 The broker binary carries its own dependency tree, which `cargo auditable` embeds when the image is built, so an SBOM generator or a scanner sees every crate the image ships. The gate `auditable_build` fails when the broker image builds the binary any other way. The release attests build provenance and the OpenVEX document `.vex/andromeda.openvex.json` to the image's manifest list. It generates an SPDX and a CycloneDX SBOM of each platform image, both from one Syft scan of that image's own digest, because a manifest list resolves to the platform of whoever pulls it. The CycloneDX SBOM follows version 1.6 of the specification, whatever version Syft writes by default. Each SBOM is attested to its platform image alone, as BuildKit attaches the SBOMs it generates. A lookup by a platform image's digest, or through a tool's platform option, finds that image's two, and a lookup by tag reaches the manifest list and finds none. The VEX document is attested to each platform image as well, because a scanner may look attestations up by the digest of the platform image it pulled.
@@ -60,7 +76,7 @@ An advisory published after a release gets a new VEX attestation on the image th
 
 1. On a branch off the release's tag, add the ignore and the ruling and regenerate the document, so the gate checks the ruling against the lockfile the release shipped. When `main` still links the same crate version, add both to `main` too.
 2. Start `ci` by hand on the branch and let it pass.
-3. Start the `vex` workflow on the branch with the release's version, such as `1.0.0`. It refuses a commit without a passing `ci-ok` check, attests the branch's document to the release's manifest list and to both platform images, and replaces the release's `andromeda-vX.Y.Z.openvex.json` asset with it.
+3. Start the `vex` workflow on the branch with the release's version, such as `1.0.0`. It refuses a commit without a passing `ci-ok` check, attests the branch's document to the release's manifest list and to both platform images, and replaces the release's `andromeda-vX.Y.Z.openvex.json` asset with it, attested as [Release assets](#release-assets) describes.
 
 This works for releases cut after VEX attestations were introduced. `v1.0.0` predates them, so its tag holds neither the `vex` workflow nor the document, and its binary carries no dependency tree, which leaves a scanner no crate of it to report.
 
