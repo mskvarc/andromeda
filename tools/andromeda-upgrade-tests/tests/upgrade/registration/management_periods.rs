@@ -4,7 +4,7 @@
 //! `management` holds neither.
 
 use crate::fixtures::{
-    registrations::{StoredPeriods, insert_managed_registration, insert_registration, written_document},
+    registrations::{StoredPeriods, client_registration, insert_managed_registration, insert_registration, written_document},
     rehearsal::at,
     statements::read_documents,
     test_error::UpgradeTestError,
@@ -28,14 +28,7 @@ const PERIODS: StoredPeriods = StoredPeriods {
 /// The registration `id` as a client writes it, declaring `management` when
 /// one is given.
 fn registration(id: &str, management: Option<Value>) -> Value {
-    let mut registration = json!({
-        "id": id,
-        "type": "ContextSourceRegistration",
-        "information": [{"entities": [{"type": "https://example.org/Vehicle"}]}],
-        "endpoint": "https://source.example.com/",
-        "createdAt": "2024-01-01T00:00:00Z",
-        "modifiedAt": "2024-01-02T00:00:00Z"
-    });
+    let mut registration = client_registration(id);
     if let Some(management) = management {
         registration["management"] = management;
     }

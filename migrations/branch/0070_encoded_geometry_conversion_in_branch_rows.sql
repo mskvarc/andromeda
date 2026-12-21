@@ -99,6 +99,9 @@ begin
             value_language = null,
             value_datatype_key = null,
             sub_attributes = encoded_geometry_conversion.converted_elements(ca.sub_attributes)
+        -- The subquery reads each string once: `offset 0` keeps it from being
+        -- pulled up, where the geometry it parses would be parsed again for
+        -- each of the three columns derived from it.
         from (
             select
                 entity_key,
@@ -128,7 +131,7 @@ begin
             ca.attribute_name_key,
             ca.dataset_key,
             encoded.tree_holds_string
-)
+    )
     insert into sub_attribute_rekeys (
         entity_key,
         attribute_name_key,
@@ -161,7 +164,7 @@ begin
             entity_key,
             attribute_name_key,
             dataset_key
-)
+    )
     insert into sub_attribute_rekeys (
         entity_key,
         attribute_name_key,

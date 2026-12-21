@@ -4,7 +4,7 @@
 
 use crate::{
     fixtures::{
-        registrations::{DurationRow, insert_duration_registrations, written_document},
+        registrations::{DurationRow, client_registration, insert_duration_registrations, written_document},
         rehearsal::at,
         snapshot_records::insert_lifetime_records,
         statements::read_intervals,
@@ -17,7 +17,6 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::duration::Iso8601Duration;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
-use sonic_rs::json;
 use sqlx::postgres::types::PgInterval;
 
 /// One text in this many also goes through `management.cacheDuration` and
@@ -101,14 +100,7 @@ async fn every_text_of_the_corpus_converts_as_its_rules_give() -> Result<(), Upg
     assert_none_differ("the broker's reader", texts.len(), &read_otherwise);
 
     let (mut database, _) = at(SealedRelease::V1_1_1).await?;
-    let properties = written_document(&json!({
-        "id": identifier("ContextSourceRegistration", 0),
-        "type": "ContextSourceRegistration",
-        "information": [{"entities": [{"type": "https://example.org/Vehicle"}]}],
-        "endpoint": "https://source.example.com/",
-        "createdAt": "2024-01-01T00:00:00Z",
-        "modifiedAt": "2024-01-02T00:00:00Z"
-    }))?;
+    let properties = written_document(&client_registration(&identifier("ContextSourceRegistration", 0)))?;
     let rows: Vec<DurationRow> = texts
         .iter()
         .enumerate()

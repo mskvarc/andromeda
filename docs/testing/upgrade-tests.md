@@ -8,7 +8,7 @@ The tests never reach a broker over the network, and they don't need one. They n
 
 ## What is covered
 
-The crate's one test target, `upgrade`, has eighteen groups of tests.
+The crate's one test target, `upgrade`, has twenty groups of tests.
 
 `seal` covers the conversion of data-integrity seals (see [Data-integrity seals](../data-integrity-seals.md)), which migrations 0032, 0033 and 0034 perform.
 
@@ -75,6 +75,7 @@ The crate's one test target, `upgrade`, has eighteen groups of tests.
 - An update the same transaction holds back for longer than the database's `idle_in_transaction_session_timeout` still completes, because the session holding the update lock idles while the update runs on its own connection and never meets that timeout.
 - An update abandoned while it waits for its lock leaves the installed version, and the next update makes it.
 - A TimescaleDB below the floor, at 2.30.2, with a newer version shipped reads as needing migration rather than as refused, and the migration run updates it past the floor and accepts it.
+- A TimescaleDB held at 2.30.2 with no update made, as a role that may not update it leaves it, is refused by the migration run naming 2.30.2 before any migration runs, so the tenant ledger records no migration past the ones v1.0.0 applied.
 - A `pg_repack` recorded below the shipped version, which ships no update scripts, is dropped and created again at the shipped version. While a view outside the extension depends on one of its members, as a repack run's leftovers do, the drop is refused and the recorded version stays, and once the view is gone the next reconciliation recreates it.
 - A PostGIS version recorded as `ANY`, as `postgis_extensions_upgrade` leaves it while it runs, is refused by the probe and by the extension reconciliation, naming PostGIS.
 
@@ -82,10 +83,11 @@ The crate's one test target, `upgrade`, has eighteen groups of tests.
 
 - Migration 0039 removes every stored map, its entries and its links: a map v1.0.0 stored records only a digest of its filters as written, which compares with no follow-up request, so a request naming it is answered as one naming an expired map. The migration creates the three relations again with the operation that created a map and the digests of its request in columns of their own.
 
-`registration` covers the Context Source Property document a `csf` filter reads, which every registration row stores and migration 0037 brings to the shape this build writes, and the `management` periods migration 0072 moves into `numeric` columns.
+`registration` covers the Context Source Property document a `csf` filter reads, which every registration row stores and migration 0037 brings to the shape this build writes, the `bbox` and the foreign members of a registration's geometries, which migration 0067 copies from that document into columns of their own, and the `management` periods migration 0072 moves into `numeric` columns, beside the ISO 8601 durations it moves into `interval` columns, which `stored_durations` covers.
 
 - A document v1.0.0 stored holds the `startAt` and `endAt` of `observationInterval` and `managementInterval` as plain strings. After the upgrade it equals, member for member, the document this build's own builder writes for the same registration, each instant declared as a `DateTime` with its text kept, an open interval still without `endAt`.
 - A member a registrant added that holds an object with a `startAt` of its own keeps it as written, and a document holding no time interval comes through unchanged.
+- A `location` Polygon whose `bbox` and foreign member every sealed release kept only in the document holds them in `location_members` after the upgrade, and an `observationSpace` Point written without either leaves `observation_space_members` empty. A registration declaring no geometry, and one whose document holds a `location` its row stores no positions for, hold no members, and the checks on the three member columns are validated. The test runs from each sealed release.
 - A `management.cooldown` of 500 and a `management.timeout` of 4294967296000 milliseconds, which every sealed release stored as whole numbers, read back as the same numbers from `management_cooldown_milliseconds` and `management_timeout_milliseconds`, and a registration declaring no `management` holds neither. Each test runs from each sealed release.
 
 `scope_query` covers the `scopeQ` a v1.0.0 tenant stored with the bare `/#` beside other Scopes, which migration 0041 rewrites in the queries of its Snapshots and migration 0042 in the Subscriptions of every branch, the live one and each Snapshot's, with the functions of a schema migration 0043 drops.
@@ -182,6 +184,11 @@ The crate's one test target, `upgrade`, has eighteen groups of tests.
 - A sub-attribute string typed `xsd:integer` beside an unrecognised `valueType` becomes a declared number, the typed member of a sub-attribute holding several values is spelled as its own datatype commits it, and the row is listed in `sub_attribute_rekeys`. A row whose tree holds no such value is not listed.
 - A history row converts the same way, and its stream records a Property number and no longer a Property string.
 - A queued instance of a notification event and a queued append intent entry convert the same way.
+
+`stored_durations` covers the ISO 8601 durations every sealed release stored as text, a registration's `refreshRate` and `management.cacheDuration` and a Snapshot's `snapshotLifetime`, which migration 0072 holds as intervals of whole months, days and microseconds. The tests compare each interval with the one an oracle computes for its text exactly in decimal, by the conversion's own rules and without PostgreSQL.
+
+- A table of texts carries across field by field, in the registration columns and in the Snapshot's. A fraction on several elements carries to the finer fields, so `P0.1Y0.9M` holds 2 months and 3 days, and a part finer than a microsecond is rounded to the nearest, a half away from zero, so `PT0.0000005S` holds 1 microsecond and `PT0.00000049S` none. A text past a bound, the largest finite `f32` as days, is removed, and a registration declaring no `management` holds no cache duration. The test runs from each sealed release.
+- A corpus of 1,000,000 texts, drawn from the components a client could have sent, the elapsed times the broker itself wrote and texts a client wrote as they were read back, each spelled as the writer of every sealed release spelled it, converts in `refresh_rate_interval` to the fields the oracle gives, and every hundredth text does in `management_cache_duration_interval` and `snapshot_lifetime_interval` too. Wherever the broker's own reader reads a text, it reads the same fields. The test runs from v1.1.1.
 
 The suite's upgrade tests carry the same upgrade end to end, against a broker upgraded from v1.0.0 on its database, as [Test suite](test-suite.md#the-upgrade-stack) describes.
 

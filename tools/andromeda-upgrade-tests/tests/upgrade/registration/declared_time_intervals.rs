@@ -3,7 +3,7 @@
 //! exactly as this build writes them, and nothing else in any document moves.
 
 use crate::fixtures::{
-    registrations::{insert_registration, stored_by_v1_0_0, written_document},
+    registrations::{client_registration, insert_registration, stored_by_v1_0_0, written_document},
     rehearsal::at,
     statements::read_documents,
     test_error::UpgradeTestError,
@@ -16,31 +16,19 @@ use sonic_rs::{Value, json};
 /// carries a fraction, an open `managementInterval`, `expiresAt`, and an
 /// added property holding an object with a `startAt` member of its own.
 fn interval_registration() -> Value {
-    json!({
-        "id": "urn:ngsi-ld:ContextSourceRegistration:intervals",
-        "type": "ContextSourceRegistration",
-        "information": [{"entities": [{"type": "https://example.org/Vehicle"}]}],
-        "endpoint": "https://source.example.com/",
-        "observationInterval": {"startAt": "2024-01-01T00:00:00Z", "endAt": "2025-01-01T00:00:00.5Z"},
-        "managementInterval": {"startAt": "2024-02-01T00:00:00Z"},
-        "expiresAt": "2030-12-31T23:59:59Z",
-        "createdAt": "2024-01-01T00:00:00Z",
-        "modifiedAt": "2024-01-02T00:00:00Z",
-        "https://example.org/window": {"type": "Property", "value": {"startAt": "2024-01-01T00:00:00Z"}}
-    })
+    let mut registration = client_registration("urn:ngsi-ld:ContextSourceRegistration:intervals");
+    registration["observationInterval"] = json!({"startAt": "2024-01-01T00:00:00Z", "endAt": "2025-01-01T00:00:00.5Z"});
+    registration["managementInterval"] = json!({"startAt": "2024-02-01T00:00:00Z"});
+    registration["expiresAt"] = json!("2030-12-31T23:59:59Z");
+    registration["https://example.org/window"] = json!({"type": "Property", "value": {"startAt": "2024-01-01T00:00:00Z"}});
+    registration
 }
 
 /// A registration declaring no time interval.
 fn plain_registration() -> Value {
-    json!({
-        "id": "urn:ngsi-ld:ContextSourceRegistration:plain",
-        "type": "ContextSourceRegistration",
-        "information": [{"entities": [{"type": "https://example.org/Vehicle"}]}],
-        "endpoint": "https://source.example.com/",
-        "expiresAt": "2030-12-31T23:59:59Z",
-        "createdAt": "2024-01-01T00:00:00Z",
-        "modifiedAt": "2024-01-02T00:00:00Z"
-    })
+    let mut registration = client_registration("urn:ngsi-ld:ContextSourceRegistration:plain");
+    registration["expiresAt"] = json!("2030-12-31T23:59:59Z");
+    registration
 }
 
 #[tokio::test]

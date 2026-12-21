@@ -63,8 +63,21 @@ async fn a_sub_attribute_value_moves_to_its_own_datatype_and_its_row_is_listed(r
         "dataset_id": "urn:ngsi-ld:Dataset:several",
         "attribute_kind": 1,
         "value_kind": 5,
-        "value_object": [{"@value": "1E-7", "@type": DECIMAL}, 2],
+        "value_object": [{"@value": "+0.00000010", "@type": DECIMAL}, 2],
         "value_type_key": keys.double
+    });
+    // A lexical form of `xsd:double` past what `numeric` holds stays a string.
+    // A sub-attribute is converted by a function that reads each element with
+    // its own values, so the cast of this text is never folded into a plan.
+    let overflowing = json!({
+        "parent": 0,
+        "attribute_name_key": reading,
+        "dataset_id": "urn:ngsi-ld:Dataset:overflowing",
+        "attribute_kind": 1,
+        "value_kind": 2,
+        "value_string": "1e200000",
+        "value_datatype_key": keys.double,
+        "value_type_key": keys.string
     });
     let undeclared = json!({
         "parent": 0,
@@ -73,7 +86,7 @@ async fn a_sub_attribute_value_moves_to_its_own_datatype_and_its_row_is_listed(r
         "value_kind": 2,
         "value_string": "04"
     });
-    insert_number_attribute(pool, declared, count, 0, &[scalar, structured]).await?;
+    insert_number_attribute(pool, declared, count, 0, &[scalar, structured, overflowing]).await?;
     insert_number_attribute(pool, plain, count, 0, &[undeclared]).await?;
 
     database.migrate_to_current().await?;
@@ -88,7 +101,7 @@ async fn a_sub_attribute_value_moves_to_its_own_datatype_and_its_row_is_listed(r
     .await?;
     let elements = trees.first().cloned().flatten().expect("the tree is held");
     assert_eq!(
-        [held_fields(&elements[0]), held_fields(&elements[1])],
+        [held_fields(&elements[0]), held_fields(&elements[1]), held_fields(&elements[2])],
         [
             json!({"value_kind": 10, "value_number": 4, "value_string": null, "value_object": null}),
             json!({
@@ -97,6 +110,7 @@ async fn a_sub_attribute_value_moves_to_its_own_datatype_and_its_row_is_listed(r
                 "value_string": null,
                 "value_object": [{"@value": "0.0000001", "@type": DECIMAL}, 2]
             }),
+            json!({"value_kind": 2, "value_number": null, "value_string": "1e200000", "value_object": null}),
         ]
     );
     assert_eq!(listed_entities(database.pool()).await?, [declared]);

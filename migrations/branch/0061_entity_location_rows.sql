@@ -47,7 +47,9 @@
 --
 -- Codes:
 --
---   current_attributes.value_kind: 4 geometry
+--   current_attributes.value_kind: 1 number, 2 string, 3 boolean,
+--     4 geometry, 5 object, 6 date-time, 7 uri, 8 date, 9 time,
+--     10 declared-number, 11 declared-boolean
 --
 -- The checks of `current_attributes` that place the geometry of a row of the
 -- geometry kind admit it in `hoisted_geometry` on the hoisted row alone, and
@@ -57,8 +59,11 @@
 -- The rows are backfilled from the search rows inside the migrator's
 -- transaction, before the broker serves the schema, in one pass over
 -- `entity_search`; each keeps the `written_xid` of its search row, so the
--- spatial index catch-up reads none of them again. The indexes are built after
--- the backfill, each in one pass over the new table. Dropping the moved
+-- spatial index catch-up reads none of them again. The key, the reference to
+-- `entities` and the indexes are added after the backfill: each index is
+-- built in one pass over the new table, and the reference is checked by one
+-- join, where a reference declared with the table would check each inserted
+-- row on its own and lock its `entities` row. Dropping the moved
 -- columns of `entity_search` rewrites no row: PostgreSQL marks them dropped,
 -- and the next write of each row leaves their values out. Adding
 -- `hoisted_geometry` without a default rewrites no row either. The hoisted
@@ -101,8 +106,6 @@ create table entity_location (
     location_reach geometry compression lz4,
     -- `entity_type_names` keys, as the Entity's search row holds them.
     entity_type_name_keys integer[] compression lz4 not null,
-    constraint pk_entity_location primary key (entity_key),
-    constraint fk_entity_location_entity foreign key (entity_key) references entities (entity_key) on delete cascade,
     constraint chk_entity_location_entity_type_name_keys_present check (cardinality(entity_type_name_keys) > 0),
     constraint chk_entity_location_srid check (location is null or st_srid(location) = 4326),
     constraint chk_entity_location_zm check (location is null or st_zmflag(location) in (0, 2)),
@@ -136,6 +139,10 @@ from
     entity_search as s
 where
     s.location is not null;
+
+alter table entity_location
+    add constraint pk_entity_location primary key (entity_key),
+    add constraint fk_entity_location_entity foreign key (entity_key) references entities (entity_key) on delete cascade;
 
 -- Every geo-query on the hoisted `location` tests this box before its exact
 -- relation, the planar ones and the spheroidal `near` alike.

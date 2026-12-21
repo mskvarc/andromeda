@@ -1,15 +1,15 @@
-//! Running a commit once more with absolute ordinals when the ordinal bound
+//! Running a commit once more with absolute ordinals when the ordinal ceiling
 //! refused it.
 //!
 //! An update states the ordinals of the rows it keeps relative to the stored
 //! ones, so a deletion moves no row and an Entity's ordinals keep their gaps.
 //! An Entity that takes an append after each removal climbs by one ordinal per
-//! write, and the bound refuses its row once one reaches 2^30. The refused
+//! write, and the ceiling refuses its row once one reaches 2^30. The refused
 //! transaction leaves nothing behind, like one rolled back under contention,
 //! so the identical commit runs once more with every kept row of every
 //! updated Entity restated at its written position, which brings each
 //! Entity's ordinals back to 0 to n - 1. Every position lies below the
-//! Entity's number of instances, so the bound refusing that run is a broken
+//! Entity's number of instances, so the ceiling refusing that run is a broken
 //! store invariant. Each run keeps its own budget of reruns under contention.
 
 use crate::{attempt_failure::AttemptFailure, commit_refusal::context_store};
@@ -35,7 +35,7 @@ where
     }
 }
 
-/// The failure of a commit the ordinal bound refused with every row restated
+/// The failure of a commit the ordinal ceiling refused with every row restated
 /// at its written position.
 #[track_caller]
 pub(crate) fn exhausted_at_positions() -> CommitError {

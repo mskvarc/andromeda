@@ -1,5 +1,5 @@
 -- ============================================================================
--- 0073: Registration management periods validated
+-- 0073: Registration and Snapshot periods validated
 -- ============================================================================
 -- The checks that hold `management_cooldown_milliseconds` and
 -- `management_timeout_milliseconds` to a finite number greater than 0, and

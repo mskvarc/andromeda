@@ -1,5 +1,5 @@
 -- ============================================================================
--- 0065: Current attribute ordinal bound
+-- 0065: Current attribute ordinal ceiling
 -- ============================================================================
 -- An Entity's `current_attributes.ordinal`s strictly increase along its
 -- written order, the attributes in order and then each attribute's instances,
@@ -16,7 +16,7 @@
 --
 -- The check is added `not valid`, so it tests the rows written from now on,
 -- and is validated on its own later. Every stored ordinal is a written
--- position, far below the bound.
+-- position, far below the ceiling.
 -- ============================================================================
 alter table current_attributes
     add constraint chk_ca_ordinal_ceiling check (ordinal < 1073741824) not valid;

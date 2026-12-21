@@ -20,7 +20,7 @@ pub(crate) enum AttemptFailure {
     /// The content of one write was refused; the other writes are not at fault.
     /// Boxed because a refusal is the rare outcome of an attempt.
     Refused(Box<RefusedWrite>),
-    /// The ordinals an updated Entity's rows reached their bound. The same
+    /// The ordinals an updated Entity's rows reached their ceiling. The same
     /// attempt with every row restated at its written position stays below
     /// it.
     #[from(skip)]

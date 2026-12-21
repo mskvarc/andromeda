@@ -102,8 +102,9 @@ pub async fn open_schema_change_pool(database_url: &Url, acquire_timeout: Durati
 /// # Errors
 ///
 /// Returns [`ContextStoreError::SchemaContract`] when the server's version or
-/// encoding cannot hold the schema or its installation does not ship an
-/// extension the migrations create, checked before any migration runs, and
+/// encoding cannot hold the schema, its installation does not ship an
+/// extension the migrations create at or above its floor, or the database
+/// holds one below its floor, checked before any migration runs, and
 /// every failure the migration itself returns:
 /// [`ContextStoreError::Migration`] when a tenant migration fails,
 /// [`ContextStoreError::SnapshotMigration`] naming the Snapshot branch whose
@@ -148,7 +149,8 @@ async fn finish_migration(pool: &PgPool, session: MigrationSession, walked: Resu
 /// per-transaction backend assignment would break. Migration is single-threaded,
 /// so the pool holds exactly one connection. The extensions are updated before
 /// the pool opens, so the migrations and the floor check run against the
-/// versions the server ships.
+/// versions the server ships, except an extension the connecting role may not
+/// update, which the floor check judges as installed.
 ///
 /// The defaults are installed here, over the direct connection, because a new
 /// tenant database is migrated before any request reaches it: every session a
@@ -273,6 +275,7 @@ fn schema_error_is_migratable(error: &SchemaContractError) -> bool {
         SchemaContractError::MigrationsDigestMismatch { .. }
         | SchemaContractError::PostgresBelowMinimum { .. }
         | SchemaContractError::ExtensionUnavailable { .. }
+        | SchemaContractError::ExtensionShippedBelowMinimum { .. }
         | SchemaContractError::ExtensionAheadOfServer { .. }
         | SchemaContractError::ServerEncodingNotUtf8 { .. }
         | SchemaContractError::ServerEncodingUnreadable(_)

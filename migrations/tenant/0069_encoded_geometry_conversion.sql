@@ -9,11 +9,11 @@
 -- geometry kind, as a write of the same geometry written as an object holds
 -- it. The `bbox` of the string is kept, and its `id` when it is a string
 -- other than the NGSI-LD Null. No other foreign member is kept, as the
--- history of such a value holds none. The
--- queues of the tenant are converted here, the branch set then converts
--- every branch, the live one and each Snapshot's, and the tenant set then
--- drops the functions. Only a row that holds such a string is rewritten. No
--- modification time changes, and no history row or notification is added.
+-- history of such a value holds none. The queues of the tenant are converted
+-- here, the branch set then converts every branch, the live one and each
+-- Snapshot's, and the tenant set then drops the functions. Only a row that
+-- holds such a string is rewritten. No modification time changes, and no
+-- history row or notification is added.
 --
 -- Codes:
 --
@@ -532,12 +532,16 @@ create function encoded_geometry_conversion.geometry_of (written text)
 
 -- The double a write reads the JSON number `number` as: the nearest one, and
 -- the zero of its sign for a number that rounds to zero, which the input of
--- `float8` refuses. A release refused a number past the greatest double.
+-- `float8` refuses. A release refused a number past the greatest double. Its
+-- plans are generic, and its `set` clause keeps any query from inlining it: a
+-- plan made with a caller's values folds the cast of a text the validity test
+-- refuses, and the cast then fails the statement.
 create function encoded_geometry_conversion.nearest_double (number text)
     returns float8
     language sql
     stable
     parallel safe
+    set plan_cache_mode = force_generic_plan
     return case when pg_input_is_valid(number, 'float8') then
         number::float8
     when left(number, 1) = '-' then
@@ -704,7 +708,7 @@ create function pg_temp.converted_pending_change_event (event pending_change_eve
     returns pending_change_event
     language plpgsql
     stable
-    parallel unsafe
+    parallel safe
     as $$
 begin
     if encoded_geometry_conversion.state_holds_string(event.entity_snapshot) then
@@ -724,7 +728,7 @@ create function pg_temp.converted_temporal_entry (entry temporal_entry)
     returns temporal_entry
     language plpgsql
     stable
-    parallel unsafe
+    parallel safe
     as $$
 begin
     entry.sub_attributes := encoded_geometry_conversion.converted_elements(entry.sub_attributes);

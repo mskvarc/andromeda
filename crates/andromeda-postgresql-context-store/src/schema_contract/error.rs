@@ -106,6 +106,19 @@ pub enum SchemaContractError {
         /// The extension `pg_available_extensions` does not list.
         extension: VersionedExtension,
     },
+    /// The server's installation ships an extension below the version the
+    /// schema depends on, so no extension update can bring it to the floor and
+    /// no migration may run against the database.
+    #[error("tenant schema contract: the server ships {extension} {shipped}, below the required minimum {required}")]
+    ExtensionShippedBelowMinimum {
+        /// The extension.
+        extension: VersionedExtension,
+        /// The minimum the schema depends on.
+        required: ExtensionVersion,
+        /// The version `pg_available_extensions` reports as the one the
+        /// installation ships.
+        shipped: ExtensionVersion,
+    },
     /// `TimescaleDB` is absent or below the version the schema depends on.
     #[error("tenant schema contract: TimescaleDB {found} is below the required minimum {required}")]
     TimescaleDbBelowMinimum {
@@ -154,6 +167,7 @@ impl SchemaContractError {
             | SchemaContractError::PostGisBelowMinimum { .. }
             | SchemaContractError::TimescaleDbBelowMinimum { .. }
             | SchemaContractError::ExtensionUnavailable { .. }
+            | SchemaContractError::ExtensionShippedBelowMinimum { .. }
             | SchemaContractError::ExtensionAheadOfServer { .. } => false,
         }
     }
@@ -181,6 +195,7 @@ impl SchemaContractError {
             | SchemaContractError::PostGisBelowMinimum { .. }
             | SchemaContractError::TimescaleDbBelowMinimum { .. }
             | SchemaContractError::ExtensionUnavailable { .. }
+            | SchemaContractError::ExtensionShippedBelowMinimum { .. }
             | SchemaContractError::ExtensionAheadOfServer { .. } => PersistenceFailure::SchemaMismatch,
         }
     }

@@ -39,7 +39,7 @@ pub mod intent_store;
 /// Removing the side-effect job a replayed commit settles.
 mod job_settlement;
 mod name_resolution;
-/// Running a commit once more with absolute ordinals when the ordinal bound
+/// Running a commit once more with absolute ordinals when the ordinal ceiling
 /// refused it.
 mod ordinal_rerun;
 /// Holding a commit to the registrations its distributed write's forwarding

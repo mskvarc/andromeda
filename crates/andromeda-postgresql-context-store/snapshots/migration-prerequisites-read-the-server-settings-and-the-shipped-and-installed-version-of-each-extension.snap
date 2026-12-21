@@ -1,0 +1,42 @@
+---
+source: crates/andromeda-postgresql-context-store/src/schema_contract/migration_prerequisites.rs
+---
+SELECT
+  current_setting($1)::integer AS "server_version_num",
+  current_setting($2) AS "server_encoding",
+  (
+    SELECT
+      "default_version"
+    FROM
+      "pg_available_extensions"
+    WHERE
+      "name" = $3
+  ) AS "postgis_shipped_version",
+  (
+    SELECT
+      "extversion"
+    FROM
+      "pg_extension"
+    WHERE
+      "extname" = $3
+  ) AS "postgis_version",
+  (
+    SELECT
+      "default_version"
+    FROM
+      "pg_available_extensions"
+    WHERE
+      "name" = $4
+  ) AS "timescaledb_shipped_version",
+  (
+    SELECT
+      "extversion"
+    FROM
+      "pg_extension"
+    WHERE
+      "extname" = $4
+  ) AS "timescaledb_version"
+1: String 'server_version_num'
+2: String 'server_encoding'
+3: String 'postgis'
+4: String 'timescaledb'

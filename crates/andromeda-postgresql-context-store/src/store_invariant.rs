@@ -106,10 +106,10 @@ pub enum StoreInvariant {
     /// A row of a page whose every row carries its total carried none.
     #[error("a page whose rows carry its total carried none on a row")]
     UncarriedTotal,
-    /// The ordinal bound refused a write that restated every row at its
+    /// The ordinal ceiling refused a write that restated every row at its
     /// written position, which lies below the Entity's number of instances
-    /// and so far below the bound.
-    #[error("the ordinal bound refused rows written at their positions")]
+    /// and so far below the ceiling.
+    #[error("the ordinal ceiling refused rows written at their positions")]
     OrdinalsExhaustedAtPositions,
 }
 

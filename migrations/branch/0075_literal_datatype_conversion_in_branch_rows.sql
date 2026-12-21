@@ -15,9 +15,17 @@
 -- Codes:
 --
 --   current_attributes.attribute_kind: 1 Property, 7 ListProperty
---   current_attributes.value_kind: 1 number, 2 string, 3 boolean, 5 object,
---     10 declared number, 11 declared Boolean
---   attribute_history: as current_attributes
+--   current_attributes.value_kind: 2 string, 5 object, 10 declared-number,
+--     11 declared-boolean
+--   attribute_history.attribute_kind: 1 Property, 7 ListProperty
+--   attribute_history.value_kind: 0 tombstone, 1 number, 2 string,
+--     3 boolean, 5 object, 10 declared-number, 11 declared-boolean
+--   sub_attribute.attribute_kind: 1 Property, 7 ListProperty
+--   sub_attribute.value_kind: 2 string, 5 object, 10 declared-number,
+--     11 declared-boolean
+--   attribute_instance_record.attribute_kind: 1 Property, 7 ListProperty
+--   attribute_instance_record.value_kind: 2 string, 5 object,
+--     10 declared-number, 11 declared-boolean
 --   temporal_attribute_streams.shape_mask: bit 0 a Property number, bit 1 a
 --     Property string, bit 2 a Property Boolean
 --
@@ -98,13 +106,12 @@ begin
             candidate.attribute_kind = 1
             and candidate.value_kind in (2, 10, 11)
             and candidate.value_datatype_key is not null
-            and candidate.value_type_key is not null
-        offset 0) as converted
-where
-    ca.entity_key = converted.entity_key
-    and ca.attribute_name_key = converted.attribute_name_key
-    and ca.dataset_key = converted.dataset_key
-    and ca.value_kind <> converted.converted_kind;
+            and candidate.value_type_key is not null) as converted
+    where
+        ca.entity_key = converted.entity_key
+        and ca.attribute_name_key = converted.attribute_name_key
+        and ca.dataset_key = converted.dataset_key
+        and ca.value_kind <> converted.converted_kind;
 
     update
         current_attributes
@@ -127,7 +134,7 @@ where
             entity_key,
             attribute_name_key,
             dataset_key
-)
+    )
     insert into sub_attribute_rekeys (
         entity_key,
         attribute_name_key,
@@ -150,6 +157,9 @@ where
             literal_datatype_conversion.is_candidate(attribute_kind, value_kind, value_datatype_key, value_type_key)
             or literal_datatype_conversion.tree_holds_candidate(sub_attributes));
 
+    -- `attribute_history` has no key to join a converted row back by, so a
+    -- candidate row is converted once to test whether its kind moves and once
+    -- to set it.
     with converted as (
         update
             attribute_history
@@ -176,9 +186,9 @@ where
                     held.converted_kind
                 from
                     literal_datatype_conversion.converted_scalar(value_kind, value_number, value_string, value_boolean, literal_datatype_conversion.name_of(value_datatype_key), literal_datatype_conversion.name_of(value_type_key)) as held) <> value_kind
-            returning
-                stream_key
-)
+        returning
+            stream_key
+    )
     select
         array (
             select distinct
@@ -236,8 +246,8 @@ where
                 and value_kind <> 0) as recorded
         group by
             recorded.stream_key) as shapes
-where
-    streams.stream_key = shapes.stream_key;
+    where
+        streams.stream_key = shapes.stream_key;
 
     update
         notification_events

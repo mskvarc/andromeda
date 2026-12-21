@@ -4,14 +4,14 @@
 //! check is added without reading a row, and the rows v1.0.0 stored stay.
 
 use crate::fixtures::{
+    database_catalog::constraint_validations,
     rehearsal::at,
-    statements::{insert, instant, json_document, name, read_column, smallint, texts},
+    statements::{insert, instant, json_document, read_column, smallint, texts},
     test_error::UpgradeTestError,
 };
-use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use pretty_assertions::assert_eq;
-use sea_query::{Expr, ExprTrait, Query, SimpleExpr};
+use sea_query::{Expr, SimpleExpr};
 use sonic_rs::json;
 use sqlx::PgPool;
 
@@ -44,17 +44,6 @@ fn refused_by_the_csource_check(inserted: &Result<(), UpgradeTestError>) -> bool
     matches!(inserted, Err(UpgradeTestError::Query(sqlx::Error::Database(error))) if error.constraint() == Some(CSOURCE_CHECK))
 }
 
-/// Whether each relation holding the check on context-source rows holds it
-/// validated.
-async fn csource_check_validations(pool: &PgPool) -> Result<Vec<bool>, UpgradeTestError> {
-    let select = Query::select()
-        .column(name("convalidated"))
-        .from(name("pg_constraint"))
-        .and_where(Expr::col(name("conname")).eq(CSOURCE_CHECK))
-        .to_owned();
-    Ok(select.to_query_scalar::<bool>().fetch_all(pool).await?)
-}
-
 #[tokio::test]
 async fn a_context_source_subscription_row_holds_its_dataset_ids_and_still_no_local_only() -> Result<(), UpgradeTestError> {
     let (mut database, _) = at(SealedRelease::V1_0_0).await?;
@@ -69,7 +58,7 @@ async fn a_context_source_subscription_row_holds_its_dataset_ids_and_still_no_lo
 
     database.migrate_to_current().await?;
 
-    let validations = csource_check_validations(database.pool()).await?;
+    let validations = constraint_validations(database.pool(), &[CSOURCE_CHECK]).await?;
     assert!(!validations.is_empty() && validations.iter().all(|validated| !validated), "{validations:?}");
     insert_csource_subscription(
         database.pool(),
