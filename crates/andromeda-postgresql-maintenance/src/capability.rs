@@ -13,20 +13,16 @@
 //! action needs on the relation it works on, beyond the heaps it vacuums, is
 //! checked on that relation alone.
 //!
-//! PostgreSQL 17 grants maintenance through `MAINTAIN`, which owners and
-//! superusers hold implicitly. An earlier server has no such privilege: there
-//! only an owner or a superuser may vacuum, analyze and reindex a table, so
-//! ownership is what the check asks for, and every server answers the same
-//! question.
+//! Vacuuming, analysing and reindexing a table needs `MAINTAIN` on it, which
+//! owners and superusers hold implicitly.
 
 use crate::{
     branch::Branch,
     error::MaintenanceError,
     repack::version::{RepackSupport, RepackVersion},
 };
-use andromeda_postgresql_context_store::schema_contract::server_requirements::PostgresVersion;
 use andromeda_postgresql_seaquery::{
-    introspection::{current_role_is_superuser, server_version_num},
+    introspection::current_role_is_superuser,
     maintenance::{
         current_user_has_function_privilege,
         current_user_has_schema_privilege,
@@ -136,7 +132,7 @@ pub(crate) enum MaintainPrivilege {
     /// The role may maintain every allowlisted heap of the branch.
     Held,
     /// The role may not maintain at least one allowlisted heap of the branch:
-    /// it lacks `MAINTAIN` on PostgreSQL 17 and later, ownership before.
+    /// it lacks `MAINTAIN` on it.
     NotGranted,
 }
 
@@ -147,7 +143,7 @@ pub(crate) enum MaintainRight {
     /// Ownership of the relation, direct or inherited.
     #[strum(serialize = "missing-ownership")]
     Ownership,
-    /// The PostgreSQL 17 `MAINTAIN` privilege on the relation.
+    /// The `MAINTAIN` privilege on the relation.
     #[strum(serialize = "missing-maintain")]
     Maintain,
 }
@@ -168,24 +164,13 @@ pub(crate) async fn probe_capability(connection: &mut PgConnection) -> Result<Pr
     Ok(ProbeCapability::Ready)
 }
 
-/// The first PostgreSQL release with the `MAINTAIN` privilege.
-const MAINTAIN_PRIVILEGE_VERSION: PostgresVersion = PostgresVersion::new(170_000);
-
 /// Whether the role may maintain each of `branches`, in order.
 pub(crate) async fn maintain_privileges(connection: &mut PgConnection, branches: &[Branch]) -> Result<Vec<(Branch, MaintainPrivilege)>, MaintenanceError> {
-    let server = server_version(connection).await?;
     let mut privileges = Vec::with_capacity(branches.len());
     for &branch in branches {
-        privileges.push((branch, privilege_of(connection, &maintain_probe(server, branch)).await?));
+        privileges.push((branch, privilege_of(connection, &maintain_privilege_statement(branch)).await?));
     }
     Ok(privileges)
-}
-
-/// The running server's version.
-pub(crate) async fn server_version(connection: &mut PgConnection) -> Result<PostgresVersion, MaintenanceError> {
-    Ok(PostgresVersion::new(
-        server_version_statement().to_query_scalar::<i32>().fetch_one(connection).await?,
-    ))
 }
 
 /// Whether the role owns `relation`, directly or through a role it inherits.
@@ -193,18 +178,9 @@ pub(crate) async fn ownership(connection: &mut PgConnection, relation: &str) -> 
     privilege_of(connection, &relation_ownership_statement(relation)).await
 }
 
-/// Whether the role may maintain `relation` on a server at version `server`.
-pub(crate) async fn relation_maintain(connection: &mut PgConnection, server: PostgresVersion, relation: &str) -> Result<MaintainPrivilege, MaintenanceError> {
-    privilege_of(connection, &relation_maintain_probe(server, relation)).await
-}
-
-/// The right `relation_maintain` asks for on a server at version `server`.
-pub(crate) fn maintain_right(server: PostgresVersion) -> MaintainRight {
-    if server >= MAINTAIN_PRIVILEGE_VERSION {
-        MaintainRight::Maintain
-    } else {
-        MaintainRight::Ownership
-    }
+/// Whether the role holds `MAINTAIN` on `relation`.
+pub(crate) async fn relation_maintain(connection: &mut PgConnection, relation: &str) -> Result<MaintainPrivilege, MaintenanceError> {
+    privilege_of(connection, &relation_maintain_statement(relation)).await
 }
 
 /// Run a privilege query answering one boolean.
@@ -216,47 +192,17 @@ async fn privilege_of(connection: &mut PgConnection, statement: &SelectStatement
     })
 }
 
-/// The running server's `server_version_num`.
-fn server_version_statement() -> SelectStatement {
-    Query::select().expr(server_version_num()).to_owned()
-}
-
-/// The query whether the role may maintain `branch` on a server at version
-/// `server`: `MAINTAIN` from PostgreSQL 17 on, ownership before, where the
-/// privilege name is rejected.
-fn maintain_probe(server: PostgresVersion, branch: Branch) -> SelectStatement {
-    if server >= MAINTAIN_PRIVILEGE_VERSION {
-        maintain_privilege_statement(branch)
-    } else {
-        ownership_statement(branch)
-    }
-}
-
-/// Ownership, direct or inherited, of every allowlisted heap `branch` holds,
-/// which a superuser always passes.
-fn ownership_statement(branch: Branch) -> SelectStatement {
-    let owned = branch
-        .heaps()
-        .map(|heap| current_user_owns_relation(Expr::val(branch.qualified(heap.relation_name()))))
-        .fold(Expr::val(true), ExprTrait::and);
-    Query::select().expr(owned).to_owned()
-}
-
 /// Ownership, direct or inherited, of `relation`, which a superuser always
 /// passes.
 fn relation_ownership_statement(relation: &str) -> SelectStatement {
     Query::select().expr(current_user_owns_relation(Expr::val(relation))).to_owned()
 }
 
-/// The query whether the role may maintain `relation` on a server at version
-/// `server`: `MAINTAIN` from PostgreSQL 17 on, ownership before.
-fn relation_maintain_probe(server: PostgresVersion, relation: &str) -> SelectStatement {
-    match maintain_right(server) {
-        MaintainRight::Maintain => Query::select()
-            .expr(current_user_has_table_privilege(Expr::val(relation), Expr::val("MAINTAIN")))
-            .to_owned(),
-        MaintainRight::Ownership => relation_ownership_statement(relation),
-    }
+/// `MAINTAIN` on `relation`.
+fn relation_maintain_statement(relation: &str) -> SelectStatement {
+    Query::select()
+        .expr(current_user_has_table_privilege(Expr::val(relation), Expr::val("MAINTAIN")))
+        .to_owned()
 }
 
 /// Whether the extension `name` is installed in the database.
@@ -299,8 +245,8 @@ fn repack_right_statement() -> SelectStatement {
     Query::select().expr(current_role_is_superuser().or(granted)).to_owned()
 }
 
-/// Required PostgreSQL 17 `MAINTAIN` privileges on every allowlisted heap
-/// `branch` holds; an index is rebuilt under its heap's privilege.
+/// `MAINTAIN` on every allowlisted heap `branch` holds; an index is rebuilt
+/// under its heap's privilege.
 fn maintain_privilege_statement(branch: Branch) -> SelectStatement {
     let granted = branch
         .heaps()
@@ -319,20 +265,15 @@ mod tests {
             ProbeCapability,
             RepackCapability,
             maintain_privilege_statement,
-            maintain_probe,
-            maintain_right,
-            ownership_statement,
             probe_privilege_statement,
-            relation_maintain_probe,
+            relation_maintain_statement,
             relation_ownership_statement,
             repack_right_statement,
-            server_version_statement,
         },
         inspection::{IndexSize, pgstattuple_statement},
         repack::version::{RepackVersion, RepackVersionError},
     };
     use andromeda_context_space::snapshot_key::SnapshotKey;
-    use andromeda_postgresql_context_store::schema_contract::server_requirements::PostgresVersion;
     use andromeda_postgresql_seaquery::repack_catalog::approximate_free_space;
     use pretty_assertions::assert_eq;
     use sea_query::PostgresQueryBuilder;
@@ -355,48 +296,6 @@ mod tests {
             assert_eq!(sql.contains(&privilege), branch.heaps().any(|held| held == heap), "{heap}: {sql}");
         }
         assert!(!sql.contains("'public."), "{sql}");
-    }
-
-    /// The privilege arrived in PostgreSQL 17; an earlier server rejects its
-    /// name, and only an owner or a superuser may maintain a table there.
-    #[test]
-    fn a_server_before_postgresql_17_asks_for_ownership_instead_of_maintain() {
-        let expected = ownership_statement(Branch::Live).to_string(PostgresQueryBuilder);
-        for version in [150_000, 160_000, 169_999] {
-            let sql = maintain_probe(PostgresVersion::new(version), Branch::Live).to_string(PostgresQueryBuilder);
-            assert_eq!(sql, expected, "{version}");
-            assert!(!sql.contains("MAINTAIN"), "{version}: {sql}");
-        }
-    }
-
-    #[test]
-    fn ownership_is_required_on_every_allowlisted_heap_of_the_branch() {
-        let branch = Branch::Snapshot(SnapshotKey::try_from(7).expect("positive snapshot key"));
-        let sql = ownership_statement(branch).to_string(PostgresQueryBuilder);
-        for heap in HeapTarget::ALL {
-            let owned = format!("'snap_7.{}'::regclass", heap.relation_name());
-            assert_eq!(sql.contains(&owned), branch.heaps().any(|held| held == heap), "{heap}: {sql}");
-        }
-    }
-
-    #[test]
-    fn a_server_from_postgresql_17_on_builds_the_privilege_query() {
-        let expected = maintain_privilege_statement(Branch::Live).to_string(PostgresQueryBuilder);
-        for version in [170_000, 180_001] {
-            assert_eq!(
-                maintain_probe(PostgresVersion::new(version), Branch::Live).to_string(PostgresQueryBuilder),
-                expected,
-                "{version}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_server_version_is_read_as_an_integer() {
-        assert_eq!(
-            server_version_statement().to_string(PostgresQueryBuilder),
-            "SELECT current_setting('server_version_num')::integer"
-        );
     }
 
     fn candidates() -> Vec<IndexSize> {
@@ -448,18 +347,11 @@ mod tests {
     }
 
     #[test]
-    fn a_relation_is_maintained_through_maintain_from_postgresql_17_and_through_ownership_before() {
-        let chunk = "_timescaledb_internal._hyper_1_2_chunk";
+    fn a_relation_is_maintained_through_maintain() {
         assert_eq!(
-            relation_maintain_probe(PostgresVersion::new(170_000), chunk).to_string(PostgresQueryBuilder),
+            relation_maintain_statement("_timescaledb_internal._hyper_1_2_chunk").to_string(PostgresQueryBuilder),
             "SELECT has_table_privilege(current_user, '_timescaledb_internal._hyper_1_2_chunk', 'MAINTAIN')"
         );
-        assert_eq!(
-            relation_maintain_probe(PostgresVersion::new(160_004), chunk).to_string(PostgresQueryBuilder),
-            relation_ownership_statement(chunk).to_string(PostgresQueryBuilder)
-        );
-        assert_eq!(maintain_right(PostgresVersion::new(170_000)), MaintainRight::Maintain);
-        assert_eq!(maintain_right(PostgresVersion::new(160_004)), MaintainRight::Ownership);
     }
 
     #[test]
