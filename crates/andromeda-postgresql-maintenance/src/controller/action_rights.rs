@@ -1,11 +1,10 @@
 //! The rights a visit's actions need beyond `MAINTAIN` on a branch's heaps.
 //!
 //! Recompressing a partial history chunk needs ownership of its hypertable,
-//! rebuilding a closed rowstore chunk's indexes needs `MAINTAIN` on the chunk
-//! (ownership before PostgreSQL 17), and dropping a leftover index needs
-//! ownership of the table it indexes. Each right is checked only where
-//! automatic mode acts and there is work for the action, on the relation the
-//! action would work on. A missing right takes away that one action: it is
+//! rebuilding a closed rowstore chunk's indexes needs `MAINTAIN` on the chunk,
+//! and dropping a leftover index needs ownership of the table it indexes. Each
+//! right is checked only where automatic mode acts and there is work for the
+//! action, on the relation the action would work on. A missing right takes away that one action: it is
 //! decided the way observe mode decides it, an action queued while the right
 //! was held is withdrawn, and the visit goes on to everything else.
 
@@ -84,15 +83,14 @@ pub(crate) async fn history_rights(
     if awaiting.is_empty() {
         return Ok(rights);
     }
-    let server = capability::server_version(connection).await?;
     for sample in awaiting {
         let Some((chunk, _)) = rowstore_rebuild::oldest_awaiting_chunk(connection, sample.table, profile).await? else {
             continue;
         };
         let relation = chunk.chunk.relation;
-        if capability::relation_maintain(connection, server, &relation).await? == MaintainPrivilege::NotGranted {
+        if capability::relation_maintain(connection, &relation).await? == MaintainPrivilege::NotGranted {
             let row = BranchTarget::new(branch, MaintenanceTarget::Rowstore(sample.table))?;
-            deny(platform, tenant, row, capability::maintain_right(server), &relation).await?;
+            deny(platform, tenant, row, MaintainRight::Maintain, &relation).await?;
             rights.missing.push(row);
         }
     }

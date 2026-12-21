@@ -16,11 +16,14 @@ use strum::IntoEnumIterator;
 
 /// The PostgreSQL version the tenant schema requires.
 ///
-/// Statements and migrations test a text with `pg_input_is_valid` before
-/// casting it, a PostgreSQL 16 function. The maintenance catalogue keys its
-/// targets with `UNIQUE NULLS NOT DISTINCT (tenant_key, snapshot_key, target)`,
-/// where an absent Snapshot is the live branch.
-pub const REQUIRED_POSTGRES_VERSION: PostgresVersion = PostgresVersion::new(160_000);
+/// The writes of the current state read a changed row as it stood before the
+/// statement and as the statement left it, through `old` and `new` in their
+/// `RETURNING` lists, which PostgreSQL 18 added. Automatic maintenance asks
+/// for `MAINTAIN`, a PostgreSQL 17 privilege, statements and migrations test a
+/// text with `pg_input_is_valid`, a PostgreSQL 16 function, before casting
+/// it, and the maintenance catalogue keys its targets with
+/// `UNIQUE NULLS NOT DISTINCT`, a PostgreSQL 15 clause.
+pub const REQUIRED_POSTGRES_VERSION: PostgresVersion = PostgresVersion::new(180_000);
 
 /// The `PostGIS` version the tenant schema requires.
 ///
@@ -369,7 +372,7 @@ mod tests {
 
     #[test]
     fn a_server_below_the_floor_is_refused_naming_both_versions() {
-        for found in [PostgresVersion::new(140_012), PostgresVersion::new(150_000)] {
+        for found in [PostgresVersion::new(150_000), PostgresVersion::new(160_015), PostgresVersion::new(170_009)] {
             match check_postgres(found) {
                 Err(SchemaContractError::PostgresBelowMinimum { required, found: reported }) => {
                     pretty_assertions::assert_eq!(required, REQUIRED_POSTGRES_VERSION);
@@ -403,8 +406,9 @@ mod tests {
 
     #[test]
     fn a_server_at_or_above_the_floor_is_accepted() {
-        assert!(check_postgres(PostgresVersion::new(160_000)).is_ok());
-        assert!(check_postgres(PostgresVersion::new(180_001)).is_ok());
+        assert!(check_postgres(PostgresVersion::new(180_000)).is_ok());
+        assert!(check_postgres(PostgresVersion::new(180_007)).is_ok());
+        assert!(check_postgres(PostgresVersion::new(190_001)).is_ok());
     }
 
     #[test]
