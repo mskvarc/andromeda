@@ -59,6 +59,7 @@ pub mod corrected_context;
 pub mod csf_parity;
 pub mod cursor_walk;
 pub mod cut_stream;
+pub mod damaged_history;
 pub mod data_integrity_proof;
 pub mod database_name;
 pub mod database_proxy;

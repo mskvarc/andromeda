@@ -37,6 +37,7 @@ use crate::{
 use andromeda_entity_map::reuse::EntityMapUse;
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
 use andromeda_http_extraction::prefer::PreferHeader;
+use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::{
@@ -169,7 +170,7 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
         }
         opened @ (TemporalQueryPage::Streamed(_) | TemporalQueryPage::Assembled(_)) => opened.collected().await.with_instance(&uri)?,
     };
-    log_query_warnings(&local_result.warnings);
+    let unread = unread_entities(&local_result.warnings);
     let local_total = local_match_count(local_result.total_count).with_instance(&uri)?;
     let answers = forwarded.as_ref().map_or(&[][..], |history| history.sources.as_slice());
     let completeness = HistoryCompleteness::of(&params, local_result.range, answers).with_instance(&uri)?;
@@ -190,6 +191,7 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
     // Clause 6.3.17: a query evaluated by tag equality because a reached
     // source lacks extended filtering says so.
     merged.warnings.extend(admitted.language.warning);
+    let warnings = with_unreadable_entity_warnings(merged.warnings, &unread);
 
     let (entities, total_count, reach) = cut_merged_page(
         merged.entities,
@@ -205,7 +207,7 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
     // entities carry, read before a flat join appends the linked ones.
     let range = completeness.range(&entities, timeproperty);
     let outline = PageOutline {
-        warnings: merged.warnings,
+        warnings,
         total_count,
         range,
         reach,
@@ -345,11 +347,10 @@ fn element_boundary(entities: &[TemporalHistory]) -> Option<(Identifier, Identif
     Some((first.clone(), last.clone()))
 }
 
-/// Record the non-fatal per-entity failures a temporal query collected.
-fn log_query_warnings(warnings: &[TemporalQueryWarning]) {
-    for warning in warnings {
-        tracing::debug!(entity_id = %warning.entity_id, reason = %warning.reason, "Temporal query warning");
-    }
+/// The matching entities whose stored history the local read left out, each of
+/// which the response names in a warning.
+fn unread_entities(warnings: &[TemporalQueryWarning]) -> Vec<Identifier> {
+    warnings.iter().map(|warning| warning.entity_id.clone()).collect() // clone: the list outlives the read it is taken from
 }
 
 /// The number of matches the local read reported, in the width the

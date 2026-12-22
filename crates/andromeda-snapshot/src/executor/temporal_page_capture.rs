@@ -48,7 +48,20 @@ use andromeda_temporal::{
     service::{TemporalQueryResult, TemporalRange},
 };
 use std::collections::HashSet;
+use thiserror::Error;
 use tracing::{error, warn};
+
+/// Why one page of the local instances is not captured.
+#[derive(Debug, Error)]
+enum LocalReadFailure {
+    /// A matching entity's stored history does not read back, so a capture
+    /// without it would not be the result of the query.
+    #[error("the stored history of the entity {0} does not read back")]
+    Unreadable(Identifier),
+    /// The read itself failed.
+    #[error(transparent)]
+    Read(#[from] TemporalError),
+}
 
 impl SnapshotExecutor {
     /// Capture one page of entities of `pass`: the first instances of the
@@ -78,7 +91,10 @@ impl SnapshotExecutor {
             let (mut local, range, projection) = if reads_local {
                 match self.local_instances(&narrowed, &contributed, capture).await {
                     Ok(page) => page,
-                    Err(error) => {
+                    Err(LocalReadFailure::Unreadable(id)) => {
+                        return Ok(Some(failure_detail(ExecutionFailure::UnreadableEntity { id: &id }.problem())));
+                    }
+                    Err(LocalReadFailure::Read(error)) => {
                         warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Snapshot temporal query failed");
                         return temporal_failure(error, TemporalStep::Query).map(Some);
                     }
@@ -125,6 +141,9 @@ impl SnapshotExecutor {
     /// the range a partial page ends at, beside the query's projection; the
     /// filters do not hold `contributed`.
     ///
+    /// An entity left out because its history does not read back fails the read:
+    /// the capture would not be the result of the query.
+    ///
     /// The read is boxed: it is the largest future of the capture loop, which
     /// would otherwise carry it inline across every await.
     async fn local_instances(
@@ -132,7 +151,7 @@ impl SnapshotExecutor {
         narrowed: &AdmittedTemporalRequest,
         contributed: &ContributedEntities,
         capture: &TemporalCapture<'_>,
-    ) -> Result<(Vec<TemporalHistory>, Option<TemporalRange>, ExpandedProjection), TemporalError> {
+    ) -> Result<(Vec<TemporalHistory>, Option<TemporalRange>, ExpandedProjection), LocalReadFailure> {
         let window = PageWindow {
             limit: self.capture_page_size,
             start: PageStart::Cursor(None),
@@ -156,10 +175,10 @@ impl SnapshotExecutor {
             contributed.clone(),
         ))
         .await?;
-        for warning in &warnings {
-            warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, entity_id = %warning.entity_id, warning = %warning.reason, "Snapshot temporal query retained usable results with a warning");
+        match warnings.into_iter().next() {
+            Some(unread) => Err(LocalReadFailure::Unreadable(unread.entity_id)),
+            None => Ok((entities, range, projection)),
         }
-        Ok((entities, range, projection))
     }
 
     /// Write captured temporal evolutions into the Snapshot's branch.

@@ -22,7 +22,7 @@ use crate::{
             forwarding::ForwardedHistory,
             in_effect_gathering::InEffectGathering,
             local_match_count,
-            log_query_warnings,
+            unread_entities,
         },
     },
     temporal_answer::start_temporal_page,
@@ -30,6 +30,7 @@ use crate::{
 use andromeda_entity_map::reuse::EntityMapUse;
 use andromeda_federation::entity_result::temporal_contributions_of;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
+use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
 use andromeda_linked_retrieval::join::RetrievingJoin;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::temporal::contributed_entities::ContributedEntities;
@@ -90,8 +91,6 @@ pub(super) async fn answer_streamed_page(
             Ok(())
         })
         .await;
-    // The Entities left out are logged whether or not the page fits.
-    log_query_warnings(page.warnings());
     written.with_instance(uri)?;
     let rendered = writer.finish().with_instance(uri)?;
     let AnsweringSources { forwarded, language_warning } = sources;
@@ -104,6 +103,7 @@ pub(super) async fn answer_streamed_page(
     // Clause 6.3.17: a query evaluated by tag equality because a reached
     // source lacks extended filtering says so.
     warnings.extend(language_warning);
+    let warnings = with_unreadable_entity_warnings(warnings, &unread_entities(page.warnings()));
     let outline = PageOutline {
         warnings,
         total_count,
