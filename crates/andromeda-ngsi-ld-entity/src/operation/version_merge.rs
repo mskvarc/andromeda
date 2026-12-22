@@ -30,7 +30,11 @@ impl EntityState {
     /// Fold `received`, another version of this entity, into it under
     /// `policy`.
     ///
-    /// `id` and the types are this version's. Under the instance policy the
+    /// `id` is this version's. The types `received` names join under either
+    /// policy, after this version's: clause 4.16 makes what is given for an id
+    /// "part of the same Entity, regardless of the Entity Type(s) specified",
+    /// and a type overrides nothing, so an auxiliary version's supplements
+    /// (clause 4.3.6.2). Under the instance policy the
     /// entity-level `expiresAt` follows clause 4.5.5.3: it is kept only when
     /// both versions carry one, and then as the furthest in the future. Under
     /// the supplementing policy it is left alone, because clause 4.3.6.2 puts
@@ -38,7 +42,8 @@ impl EntityState {
     /// moved the transience of each version onto that version's own
     /// Attributes ([`differentiate_transient_versions`](crate::operation::transient_versions::differentiate_transient_versions)).
     pub fn merge_version(&mut self, received: EntityState, policy: MergePolicy) {
-        let (_, _, scope, expires_at, attributes) = received.into_parts();
+        let (_, types, scope, expires_at, attributes) = received.into_parts();
+        self.types_mut().extend(types.as_slice().iter().cloned());
         for (name, instances) in attributes.iter_shared() {
             match (self.attributes_mut().get_mut(name), policy) {
                 (Some(held), MergePolicy::Instances) => merge_instances(held, instances),
@@ -105,6 +110,7 @@ fn merge_instances(held: &mut AttributeInstances, received: &AttributeInstances)
 #[cfg(test)]
 mod tests {
     use crate::{
+        entity_types::EntityTypes,
         instance::Instance,
         operation::{
             speed_entity::{SPEED, date_time, entity, instance_rows, instances, number, property, row},
@@ -191,6 +197,30 @@ mod tests {
         local.merge_version(remote, MergePolicy::SupplementMissing);
         assert_eq!(instance_rows(local.attributes(), SPEED), vec![row(None, 1)]);
         assert_eq!(instance_rows(local.attributes(), NAME), vec![row(None, 3)]);
+    }
+
+    /// Clause 4.16: the versions of one id are of one Entity, which has the
+    /// types every version names, each once and the held ones first.
+    #[test]
+    fn a_version_adds_the_types_it_alone_names_under_either_policy() {
+        let named = |names: &[&str]| {
+            EntityTypes::try_from_names(names.iter().map(|name| format!("https://example.com/{name}").parse().expect("a type"))).expect("a type")
+        };
+        let typed = |names: &[&str]| {
+            let mut version = entity(Vec::new());
+            *version.types_mut() = named(names);
+            version
+        };
+        for policy in [MergePolicy::Instances, MergePolicy::SupplementMissing] {
+            for (held, received, merged) in [
+                (vec!["Pond"], vec!["Pond"], vec!["Pond"]),
+                (vec!["Pond", "Lake"], vec!["Pond", "Basin"], vec!["Pond", "Lake", "Basin"]),
+            ] {
+                let mut version = typed(&held);
+                version.merge_version(typed(&received), policy);
+                assert_eq!(version.types(), &named(&merged), "{held:?} with {received:?}, {policy:?}");
+            }
+        }
     }
 
     #[test]
