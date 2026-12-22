@@ -162,6 +162,9 @@ pub(crate) struct ForwardedHistory {
     pub(crate) refusing: Vec<Identifier>,
     /// The registrations whose source gave no answer that can be read.
     pub(crate) failing: Vec<Identifier>,
+    /// The entities whose aggregates say too little of a requested Attribute
+    /// to judge it; empty where none was looked for.
+    pub(crate) unjudged: Vec<Identifier>,
 }
 
 impl ForwardedHistory {
@@ -271,6 +274,7 @@ pub(crate) async fn forward_temporal_history(
             budget,
             refusing: outcome.sources.refusing,
             failing: outcome.sources.failing,
+            unjudged: Vec::new(),
         })),
     }
 }

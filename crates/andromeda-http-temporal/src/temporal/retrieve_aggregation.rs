@@ -1,6 +1,6 @@
 //! Aggregating at this broker the entity of a temporal retrieval that is held in more than one part, when the aggregated representation is asked for (clauses 4.5.19 and 5.7.3.4).
 //!
-//! Clause 5.7.3.4 merges each source's answer into S1 "according to the algorithm defined in clause 4.5.5" and builds the representation last, from "the set of Attribute Instances that are in S1": the aggregates are of the merged instances. A holder's aggregate of its own part is the entity's only while no other part exists, so an entity held in more than one part is aggregated here over the instances of every part, this broker's own included. The deployment's [`AggregationGathering`] decides how the instances are asked for: in the one forwarded round, or in a second round once the first showed more than one part or a source refused to aggregate its own.
+//! Clause 5.7.3.4 merges each source's answer into S1 "according to the algorithm defined in clause 4.5.5" and builds the representation last, from "the set of Attribute Instances that are in S1": the aggregates are of the merged instances. A holder's aggregate of its own part is the entity's only while no other part exists, so an entity held in more than one part is aggregated here over the instances of every part, this broker's own included. The deployment's [`AggregationGathering`] decides how the instances are asked for: in the one forwarded round, or in a second round once the first showed more than one part, a source refused to aggregate its own, or its aggregates say too little of a requested Attribute to judge it.
 
 use crate::temporal::{
     ProblemResponse,
@@ -8,6 +8,7 @@ use crate::temporal::{
     TemporalQueryParameters,
     aggregate_gap::AggregateGap,
     collect_temporal_warnings,
+    instance_count::InstanceCount,
     merge_temporal_retrieve_results,
     query::{forwarding::forwarding_outcome, hub_aggregation::render_merged_instances},
     retrieve_local_part::RetrievedLocalPart,
@@ -16,6 +17,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{
     FederationService,
     aggregation_gathering::AggregationGathering,
+    forwarded_query::client_query::{ClientQuery, TemporalTraversal},
     instance_budget::InstanceBudget,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
@@ -73,7 +75,7 @@ pub(crate) struct RetrievalRound<'a> {
 }
 
 impl RetrievalRound<'_> {
-    /// Ask every matching source for its part of the history: the instances of the window when `aggregation` gathers every instance in this round, the representation the client asked for otherwise. Beside the answers comes how their parts are put together.
+    /// Ask every matching source for its part of the history: the instances of the window when `aggregation` gathers every instance in this round, the representation the client asked for otherwise, with the count of instances [`InstanceCount`] adds. Beside the answers comes how their parts are put together.
     ///
     /// A source judges its own part, so it refuses the aggregates over an Attribute the client leaves out, one it never recorded, or one whose units it cannot combine. A refusal has every source asked for its instances instead, whose answers and warnings replace the first ones, and the merged instances are judged here.
     ///
@@ -92,9 +94,18 @@ impl RetrievalRound<'_> {
         let outcome = match aggregation {
             RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) => self.instances().await?,
             RetrievalAggregation::AsAnswered | RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) => {
+                let asked = self.instance_count().asked(self.params);
+                let request = ForwardRetrieveRequest {
+                    client_query: ClientQuery::TemporalRetrieve {
+                        id: self.request.entity_id,
+                        params: &asked,
+                        traversal: TemporalTraversal::WalkedHere,
+                    },
+                    ..self.request
+                };
                 let forwarded = self
                     .forwarding
-                    .forward_temporal_retrieve(self.target, self.request, refused)
+                    .forward_temporal_retrieve(self.target, request, refused)
                     .await
                     .map_err(QueryForwardingError::Federation);
                 let outcome = forwarding_outcome(forwarded, self.instance)?;
@@ -106,6 +117,11 @@ impl RetrievalRound<'_> {
             }
         };
         Ok((outcome, aggregation))
+    }
+
+    /// Whether the sources asked for their aggregates count their instances on this broker's account.
+    fn instance_count(self) -> InstanceCount {
+        InstanceCount::of(self.params, SplitEntities::Complete)
     }
 
     /// Ask every matching source for the instances of the window, each answer read to the end of it.
@@ -123,7 +139,7 @@ impl RetrievalRound<'_> {
     ///
     /// # Errors
     ///
-    /// The failures of a second round, the classified failure of compiling the retrieval or of an aggregation that exceeds its bound, and the refusal of an aggregate over merged instances that disagree in unit, family or value shape.
+    /// The failures of a second round, the classified failure of compiling the retrieval or of an aggregation that exceeds its bound, and the refusal of an aggregate over merged instances that disagree in unit, family or value shape or that hold a requested Attribute a method is not defined for.
     pub(crate) async fn put_together(
         self,
         aggregation: RetrievalAggregation,
@@ -151,24 +167,30 @@ impl RetrievalRound<'_> {
         Ok((history, warnings))
     }
 
-    /// How the parts of the retrieved entity are put together, given what the sources answered the first round with. Under [`AggregationGathering::OverlapsAgain`] the instances are asked in a second round, whose clause 6.3.17 warnings come back beside the parts.
+    /// How the parts of the retrieved entity are put together, given what the sources answered the first round with. Under [`AggregationGathering::OverlapsAgain`] the instances are asked in a second round, whose clause 6.3.17 warnings come back beside the parts, once more than one part holds the entity or the aggregates of the one that does leave a requested Attribute unjudged.
     ///
     /// # Errors
     ///
-    /// The failures of the second round.
+    /// The failures of the second round, and the classified failure of expanding a name the retrieval or an answer carries.
     async fn gather_parts(
         self,
         aggregation: RetrievalAggregation,
         local: LocalPart,
-        answered: Vec<ForwardedTemporalEntities>,
+        mut answered: Vec<ForwardedTemporalEntities>,
     ) -> Result<(RetrievedParts, Vec<NgsiLdWarning>), ProblemResponse> {
         let answering = answered.iter().filter(|source| !source.entities.is_empty()).count();
         let held_parts = answering + usize::from(local == LocalPart::Included);
+        let unjudged = self
+            .service
+            .unjudged_aggregates(answered.iter().flat_map(|source| source.entities.iter()), self.params, self.request.context)
+            .await
+            .with_instance(self.instance)?;
+        self.instance_count().leave_out_of(&mut answered);
         match aggregation {
             RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) if answering > 0 => {
                 Ok((RetrievedParts::AggregatedHere(instance_documents(answered, self.request.entity_id)), Vec::new()))
             }
-            RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) if held_parts > 1 => {
+            RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) if held_parts > 1 || !unjudged.is_empty() => {
                 let regathered = self.instances().await?;
                 let warnings = collect_temporal_warnings(&regathered.results);
                 let parts = instance_documents(regathered.results, self.request.entity_id);
@@ -187,7 +209,7 @@ impl RetrievalRound<'_> {
     ///
     /// # Errors
     ///
-    /// The classified failure of compiling the retrieval, of an aggregation that exceeds its bound, or of one over instances that disagree in unit, family or value shape.
+    /// The classified failure of compiling the retrieval, of an aggregation that exceeds its bound, or of one over instances that disagree in unit, family or value shape or that hold a requested Attribute a method is not defined for.
     async fn aggregate_here(self, local: LocalPart, answered: Vec<TemporalDocument>) -> Result<(Option<TemporalHistory>, Vec<NgsiLdWarning>), ProblemResponse> {
         let reading = QueryReading {
             context: self.request.context,

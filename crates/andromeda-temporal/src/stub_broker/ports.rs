@@ -10,6 +10,7 @@ use crate::{
     port::{
         history_reader::{
             HistoryStream,
+            MergedAggregationOutcome,
             RecordedAttributeShape,
             ShapeHolders,
             TemporalAggregationOutcome,
@@ -42,10 +43,7 @@ use andromeda_ngsi_ld_lexicon::{
     instance_identity::InstanceIdentity,
     time::system_instant::SystemInstant,
 };
-use andromeda_ngsi_ld_model::{
-    notification::SysAttrsSnapshot,
-    temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow},
-};
+use andromeda_ngsi_ld_model::{notification::SysAttrsSnapshot, temporal::TemporalHistoryRow};
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
@@ -215,7 +213,7 @@ impl TemporalHistoryReader for StubBroker {
         entity_types: &[EntityTypeName],
         _compiled: &CompiledTemporalQuery,
         answered: &[TemporalHistoryRow],
-    ) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
+    ) -> Result<MergedAggregationOutcome, TemporalError> {
         if self.mixing.contains(entity_id) {
             return Err(mixed_units());
         }
@@ -227,7 +225,10 @@ impl TemporalHistoryReader for StubBroker {
             .lock()
             .expect("the recording lock is never poisoned")
             .extend_from_slice(answered);
-        Ok(self.aggregated.clone())
+        Ok(MergedAggregationOutcome {
+            periods: self.aggregated.clone(),
+            shapes: self.merged_shapes.clone(),
+        })
     }
 
     async fn recorded_attribute_shapes(

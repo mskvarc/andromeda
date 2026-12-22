@@ -10,7 +10,7 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow};
+use andromeda_ngsi_ld_model::temporal::TemporalHistoryRow;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
@@ -28,7 +28,15 @@ use andromeda_temporal::{
     merged_parts::LocalPart,
     outcome::TemporalEntityIdOutcome,
     port::{
-        history_reader::{HistoryStream, RecordedAttributeShape, RecordedValueKind, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
+        history_reader::{
+            HistoryStream,
+            MergedAggregationOutcome,
+            RecordedAttributeShape,
+            RecordedValueKind,
+            ShapeHolders,
+            TemporalAggregationOutcome,
+            TemporalHistoryReader,
+        },
         paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope},
     },
@@ -102,7 +110,7 @@ pub(crate) const fn stored_attribute_shape(neutral: RecordedAttributeShape) -> S
 /// the same way: the datatype decides for a Property (Tables 4.5.19.1-1 and
 /// 4.5.19.1-2) and the family alone decides for a Relationship (Table
 /// 4.5.19.1-3).
-const fn neutral_attribute_shape(stored: StoredAttributeShape) -> RecordedAttributeShape {
+pub(crate) const fn neutral_attribute_shape(stored: StoredAttributeShape) -> RecordedAttributeShape {
     RecordedAttributeShape {
         family: attribute_type_of(stored.kind),
         value_kind: recorded_value_kind(stored.shape),
@@ -254,7 +262,7 @@ impl TemporalHistoryReader for TemporalRepository {
         entity_types: &[EntityTypeName],
         compiled: &CompiledTemporalQuery,
         answered: &[TemporalHistoryRow],
-    ) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
+    ) -> Result<MergedAggregationOutcome, TemporalError> {
         self.merged_entity_aggregation(scope.target(), entity_id, local, entity_types, compiled, answered)
             .await
     }

@@ -29,7 +29,6 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_telemetry::temporal::{self, TemporalOperation};
-use iri_rs::IriBuf;
 use std::{collections::HashMap, num::NonZeroU32, slice::from_ref};
 
 impl TemporalService {
@@ -66,7 +65,7 @@ impl TemporalService {
                     AttrsAdmission::AttributeNamesOnly,
                 )
                 .await?;
-            if !attributes_judged_ahead(&compiled).is_empty() {
+            if !requested_attributes(&compiled)?.is_empty() {
                 let every = self.reader.read_scope(target, ScopeReach::Every).await?;
                 self.ensure_requested_attributes_aggregable(&every, &compiled, ShapeHolders::Entity(entity_id), source_answers)
                     .await?;
@@ -238,15 +237,10 @@ impl TemporalService {
         holders: ShapeHolders<'_>,
         source_answers: SourceAnswers,
     ) -> Result<(), TemporalError> {
-        let judged = attributes_judged_ahead(compiled);
-        if judged.is_empty() {
+        let attributes = requested_attributes(compiled)?;
+        if attributes.is_empty() {
             return Ok(());
         }
-        let attributes = judged
-            .into_iter()
-            .map(|iri| iri.as_str().parse::<AttributeName>())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| TemporalError::from(TemporalInvariant::ExpandedAttributeName(error)))?;
         let methods = &compiled.representation.aggr_methods;
         let recorded = self.reader.recorded_attribute_shapes(scope, &attributes).await?;
         let disqualifying = disqualifying_shapes(methods, &recorded);
@@ -259,16 +253,25 @@ impl TemporalService {
     }
 }
 
-/// The attributes whose recorded shapes decide the request's eligibility
-/// before its history is read: those an aggregated representation names in
-/// its `attrs` or keeps by its `pick`.
-fn attributes_judged_ahead(compiled: &CompiledTemporalQuery) -> Vec<&IriBuf> {
+/// The attributes whose value shapes decide the request's eligibility (clause
+/// 5.7.4.4): those an aggregated representation names in its `attrs` or keeps
+/// by its `pick`.
+///
+/// # Errors
+///
+/// Returns [`TemporalInvariant::ExpandedAttributeName`] when an expanded name
+/// is no attribute name.
+fn requested_attributes(compiled: &CompiledTemporalQuery) -> Result<Vec<AttributeName>, TemporalError> {
     if !compiled.representation.format.is_aggregated() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     match ReturnedAttributes::of(&compiled.projection, &compiled.instances.attr_filter) {
-        ReturnedAttributes::Named(iris) => iris,
-        ReturnedAttributes::Every | ReturnedAttributes::AllBut(_) => Vec::new(),
+        ReturnedAttributes::Named(iris) => iris
+            .into_iter()
+            .map(|iri| iri.as_str().parse::<AttributeName>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| TemporalInvariant::ExpandedAttributeName(error).into()),
+        ReturnedAttributes::Every | ReturnedAttributes::AllBut(_) => Ok(Vec::new()),
     }
 }
 

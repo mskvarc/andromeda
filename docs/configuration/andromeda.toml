@@ -1616,7 +1616,10 @@ max_instances = 100000
 # instance. `"overlapping-instances"` also asks a source that refuses to
 # aggregate for the instances of its entities, and, when the query names
 # attributes in `attrs`, `pick` or `omit`, every source for those of the
-# entities it leaves out of its aggregates.
+# entities it leaves out of its aggregates. When a source's aggregates hold no
+# value for a period of an attribute `attrs` or `pick` names, it asks for the
+# entity's instances too, because they decide whether the method is defined for
+# the attribute.
 #
 # One of "instances", "overlapping-instances".
 aggregation = "overlapping-instances"

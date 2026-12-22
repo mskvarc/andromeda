@@ -12,7 +12,8 @@
 //! every entity a source answered, its instances asked in the one forwarded
 //! round, or only the entities more than one part answered, their instances
 //! asked in a second round. The second round also asks for the entities a
-//! source holds and did not aggregate.
+//! source holds and did not aggregate, and for those whose aggregates say too
+//! little of a requested Attribute to judge it.
 
 use crate::temporal::{
     ProblemResponse,
@@ -94,7 +95,8 @@ impl HubAggregates {
 ///
 /// The failures of the second round's forwarding, the classified failure of an
 /// aggregation that exceeds its bound, and the refusal of one over instances
-/// that disagree in unit, family or value shape.
+/// that disagree in unit, family or value shape or that hold a requested
+/// Attribute a method is not defined for.
 pub(crate) async fn aggregate_at_hub(
     service: &TemporalService,
     sources: TemporalForwarding<'_>,
@@ -115,7 +117,7 @@ pub(crate) async fn aggregate_at_hub(
             parts_by_entity(instance_documents(&history.sources).cloned()),
             Vec::new(),
         ),
-        AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(&held, &history.sources)).await?,
+        AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(&held, history)).await?,
     };
     // clone: the set outlives the answers it is read from
     let unaggregated: HashSet<Identifier> = match gathering {
@@ -158,7 +160,8 @@ pub(crate) async fn aggregate_at_hub(
 ///
 /// The classified failure of compiling the query, of an aggregation that
 /// exceeds its bound, or of one over instances that disagree in unit, family
-/// or value shape.
+/// or value shape or that hold a requested Attribute a method is not defined
+/// for.
 pub(crate) async fn render_merged_instances(
     service: &TemporalService,
     target: &ContextTarget,
@@ -204,10 +207,12 @@ fn with_local_parts(read: &HashSet<Identifier>, parts: Vec<(Identifier, Vec<Temp
 }
 
 /// The entities whose instances the sources are asked for in a second round:
-/// those more than one part answered, and those a source did not aggregate.
-fn entities_asked_again(local: &HashSet<Identifier>, sources: &[ForwardedTemporalEntities]) -> Vec<Identifier> {
-    let mut asked = overlapping_entities(local, sources);
-    asked.extend(unaggregated_entities(sources).cloned()); // clone: the second round's query owns the identifiers it names
+/// those more than one part answered, those a source did not aggregate, and
+/// those its aggregates leave a requested Attribute of unjudged.
+fn entities_asked_again(local: &HashSet<Identifier>, answered: &ForwardedHistory) -> Vec<Identifier> {
+    let mut asked = overlapping_entities(local, &answered.sources);
+    // clone: the second round's query owns the identifiers it names
+    asked.extend(unaggregated_entities(&answered.sources).chain(&answered.unjudged).cloned());
     asked.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
     asked.dedup();
     asked

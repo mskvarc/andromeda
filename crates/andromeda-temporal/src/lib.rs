@@ -103,6 +103,8 @@ pub mod temporal_validation_reason;
 /// The clause 5.5.4 screening of a created or updated Temporal Evolution.
 pub mod temporal_write_admission;
 mod unit_code_admission;
+/// The aggregates of a Context Source that leave a requested attribute unjudged.
+pub mod unjudged_aggregates;
 /// A mutation refused while its entity's queued history is held elsewhere.
 pub mod unsettled_history;
 mod write;

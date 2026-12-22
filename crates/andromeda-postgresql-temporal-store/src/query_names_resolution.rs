@@ -3,6 +3,7 @@
 //! attribute alone, the types holding each attribute.
 
 use crate::{error::TemporalStoreError, repo::TemporalRepository};
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::{
     filter::compiled_filter::CompiledFilter,
     projection::returned_attributes::ReturnedAttributes,
@@ -28,7 +29,7 @@ use andromeda_postgresql_temporal_query::stage1::evolution_walk::{concerned_attr
 use andromeda_temporal::error::TemporalError;
 use iri_rs::IriBuf;
 use sea_query::Iden;
-use sqlx::{Row, postgres::PgRow};
+use sqlx::{PgConnection, Row, postgres::PgRow};
 
 /// One row of the stream census read: the attribute, a type holding it and
 /// how many streams it holds.
@@ -45,50 +46,81 @@ fn census_holder(row: &PgRow) -> Result<(AttributeNameKey, HolderType), Temporal
     ))
 }
 
+/// The attribute names a compiled query's statement reads by key.
+fn query_attribute_names(compiled: &CompiledTemporalQuery) -> Vec<AttributeName> {
+    // Clause 5.7.4.3 confines a temporal ordering to the `id` member, which is
+    // a column of the temporal catalogue and names no attribute, so there is no
+    // ordering term to resolve. The `attrs` selection, the `pick`/`omit`
+    // projection and the attributes an `aggrGroupBy` keys by resolve with the
+    // filters, so a statement narrows the history it reads by key inside the
+    // source rather than by name above it.
+    let grouped = compiled
+        .representation
+        .grouping
+        .iter()
+        .flat_map(AggregationGrouping::terms)
+        .filter_map(|term| match &term.key {
+            GroupKey::Path(path) => Some(path.attribute.as_str()),
+            GroupKey::Member(_) => None,
+        });
+    projected_attribute_names(
+        compiled
+            .instances
+            .attr_filter
+            .iter()
+            .chain(ReturnedAttributes::of(&compiled.projection, &[]).into_names())
+            .map(IriBuf::as_str)
+            .chain(compiled.entities.projected_members.names())
+            .chain(grouped),
+        compiled.entities.q.as_ref().map(CompiledFilter::reading),
+        compiled.entities.geo.as_ref(),
+        &[],
+    )
+}
+
 impl TemporalRepository {
     /// Resolve the attribute and type names a compiled query's selection reads
     /// through the dictionaries the write path minted their keys in.
+    ///
+    /// The projection is written inside the transaction that writes the
+    /// entity, so a dictionary hit is already backed by committed projection
+    /// rows and there is nothing to wait for.
     ///
     /// # Errors
     ///
     /// Returns [`TemporalError`] when a dictionary lookup fails.
     pub(crate) async fn resolve_query_names(&self, compiled: &CompiledTemporalQuery) -> Result<QueryNames, TemporalError> {
-        // Clause 5.7.4.3 confines a temporal ordering to the `id` member, which
-        // is a column of the temporal catalogue and names no attribute, so the
-        // dictionary lookup below has no ordering term to resolve. The `attrs`
-        // selection, the `pick`/`omit` projection and the attributes an
-        // `aggrGroupBy` keys by resolve with the filters, so a statement
-        // narrows the history it reads by key inside the source rather than by
-        // name above it.
-        let grouped = compiled
-            .representation
-            .grouping
-            .iter()
-            .flat_map(AggregationGrouping::terms)
-            .filter_map(|term| match &term.key {
-                GroupKey::Path(path) => Some(path.attribute.as_str()),
-                GroupKey::Member(_) => None,
-            });
-        let attribute_names = projected_attribute_names(
-            compiled
-                .instances
-                .attr_filter
-                .iter()
-                .chain(ReturnedAttributes::of(&compiled.projection, &[]).into_names())
-                .map(IriBuf::as_str)
-                .chain(compiled.entities.projected_members.names())
-                .chain(grouped),
-            compiled.entities.q.as_ref().map(CompiledFilter::reading),
-            compiled.entities.geo.as_ref(),
-            &[],
-        );
-        // The projection is written inside the transaction that writes the
-        // entity, so a dictionary hit is already backed by committed projection
-        // rows and there is nothing to wait for.
+        self.query_names_over(None, compiled).await
+    }
+
+    /// [`resolve_query_names`](Self::resolve_query_names) in the transaction
+    /// `connection` holds, which sees the names that transaction interned and
+    /// has not committed, and waits for no second connection of the pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TemporalError`] when a dictionary lookup fails.
+    pub(crate) async fn resolve_query_names_on(&self, connection: &mut PgConnection, compiled: &CompiledTemporalQuery) -> Result<QueryNames, TemporalError> {
+        self.query_names_over(Some(connection), compiled).await
+    }
+
+    /// The names a compiled query's selection reads, looked up in the
+    /// transaction `connection` holds, or through the pool of each dictionary
+    /// without one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TemporalError`] when a dictionary lookup fails.
+    async fn query_names_over(&self, mut connection: Option<&mut PgConnection>, compiled: &CompiledTemporalQuery) -> Result<QueryNames, TemporalError> {
+        let attribute_names = query_attribute_names(compiled);
         let attributes = if attribute_names.is_empty() {
             ResolvedNames::default()
         } else {
-            self.attribute_names.lookup(&attribute_names).await.map_err(TemporalStoreError::from)?
+            match connection.as_deref_mut() {
+                Some(connection) => self.attribute_names.lookup_on(connection, &attribute_names).await,
+                None => self.attribute_names.lookup(&attribute_names).await,
+            }
+            .map_err(TemporalStoreError::from)?
         };
         // The catalogue carries type keys, so a type selection resolves through
         // the same dictionary the write path minted them in.
@@ -96,7 +128,11 @@ impl TemporalRepository {
         let types = if type_names.is_empty() {
             ResolvedNames::default()
         } else {
-            self.entity_type_names.lookup(&type_names).await.map_err(TemporalStoreError::from)?
+            match connection {
+                Some(connection) => self.entity_type_names.lookup_on(connection, &type_names).await,
+                None => self.entity_type_names.lookup(&type_names).await,
+            }
+            .map_err(TemporalStoreError::from)?
         };
         Ok(QueryNames {
             attributes,

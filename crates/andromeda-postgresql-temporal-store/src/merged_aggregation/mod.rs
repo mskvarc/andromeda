@@ -16,7 +16,7 @@
 mod staging_statements;
 
 use crate::{
-    aggregation_rows_read::decode_aggregation_rows,
+    aggregation_rows_read::{DecodedAggregation, decode_aggregation_rows},
     error::TemporalStoreError,
     intent_application::{intent_source::IntentSource, record_history_in_tx},
     merged_aggregation::staging_statements::{
@@ -34,7 +34,9 @@ use crate::{
         staging_tables,
         temporary_schema,
     },
+    reader::neutral_attribute_shape,
     repo::TemporalRepository,
+    stored_attribute_shape::StoredAttributeShape,
     stored_catalog_error::StoredCatalogError,
     temporal_entry_record::{TemporalEntryRecord, TemporalIntentRecord},
     temporal_store_invariant::TemporalStoreInvariant,
@@ -42,19 +44,26 @@ use crate::{
 use andromeda_context_commit::write_record::WriteRecord;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow};
+use andromeda_ngsi_ld_model::temporal::TemporalHistoryRow;
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_attribute_instance::{name_keys::MentionedNames, name_resolution::resolve_mentioned};
 use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_query::history_source::HistoryBranch;
 use andromeda_postgresql_seaquery::{command::Command, statement::Statement, transaction::TransactionStart};
 use andromeda_postgresql_stored_values::dataset_key::DatasetKey;
-use andromeda_postgresql_temporal_query::{history::build_temporal_history_query, stream_bound::StreamBound};
-use andromeda_temporal::{error::TemporalError, merged_parts::LocalPart};
+use andromeda_postgresql_temporal_query::{aggregation_group::AggregationGroupSpan, history::build_temporal_history_query, stream_bound::StreamBound};
+use andromeda_temporal::{
+    error::TemporalError,
+    merged_parts::LocalPart,
+    port::history_reader::{MergedAggregationOutcome, RecordedAttributeShape},
+};
 use chrono::Utc;
 use sea_query::DynIden;
 use sqlx::{PgConnection, Row};
-use std::{collections::HashSet, slice};
+use std::{
+    collections::{HashMap, HashSet},
+    slice,
+};
 
 /// The key the staging counts its own catalogue and stream keys down from:
 /// far past every key an identity sequence assigns, so a staged key never
@@ -81,7 +90,7 @@ impl TemporalRepository {
         entity_types: &[EntityTypeName],
         compiled: &CompiledTemporalQuery,
         answered: &[TemporalHistoryRow],
-    ) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
+    ) -> Result<MergedAggregationOutcome, TemporalError> {
         let mut tx = self.reads.begin(&TransactionStart::default()).await.map_err(TemporalStoreError::from)?;
         let branch = branch_schema(schema_iden(target));
         for statement in staging_tables(&branch) {
@@ -92,7 +101,9 @@ impl TemporalRepository {
             LocalPart::Excluded => {}
         }
         self.stage_answered(&mut tx, entity_id, entity_types, answered).await?;
-        let names = self.resolve_query_names(compiled).await?;
+        // An attribute only a source holds may be interned by this very
+        // transaction, where no other connection sees its key yet.
+        let names = self.resolve_query_names_on(&mut tx, compiled).await?;
         let statement = build_temporal_history_query(
             &HistoryBranch::recorded_in(temporary_schema()),
             slice::from_ref(entity_id),
@@ -102,9 +113,12 @@ impl TemporalRepository {
         )
         .map_err(TemporalStoreError::Render)?;
         let pg_rows = statement.to_query().fetch_all(&mut *tx).await.map_err(TemporalStoreError::from)?;
-        let rows = decode_aggregation_rows(&pg_rows, entity_id, compiled)?;
+        let DecodedAggregation { periods, spans } = decode_aggregation_rows(&pg_rows, entity_id, compiled)?;
         tx.commit().await.map_err(TemporalStoreError::from)?;
-        Ok(rows)
+        Ok(MergedAggregationOutcome {
+            periods,
+            shapes: aggregated_shapes(spans),
+        })
     }
 
     /// Copy the entity's catalogue row, its streams and the history the
@@ -234,6 +248,25 @@ impl TemporalRepository {
     }
 }
 
+/// The shapes the groups of `spans` were aggregated over, by attribute.
+///
+/// A group a value-derived method was asked of holds one family and one value
+/// shape, so its two extremes are every shape in it.
+fn aggregated_shapes(spans: Vec<AggregationGroupSpan>) -> HashMap<AttributeName, HashSet<RecordedAttributeShape>> {
+    let mut shapes: HashMap<AttributeName, HashSet<RecordedAttributeShape>> = HashMap::new();
+    for span in spans {
+        let extremes = [
+            (span.families.lowest, span.value_shapes.lowest),
+            (span.families.highest, span.value_shapes.highest),
+        ];
+        shapes
+            .entry(span.attribute_name)
+            .or_default()
+            .extend(extremes.map(|(kind, shape)| neutral_attribute_shape(StoredAttributeShape { kind, shape })));
+    }
+    shapes
+}
+
 /// The staged key `position` places below the ceiling.
 fn staged_key(position: usize) -> i64 {
     STAGED_KEY_CEILING.saturating_sub(i64::try_from(position).unwrap_or(i64::MAX))
@@ -266,4 +299,60 @@ async fn read_staged_streams(tx: &mut PgConnection) -> Result<HashSet<Grain>, Te
             Ok((name, dataset_id))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::merged_aggregation::aggregated_shapes;
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
+    use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, recorded_shape::RecordedShape};
+    use andromeda_postgresql_temporal_query::aggregation_group::{AggregationGroupSpan, CodeSpan, ObservedUnits};
+    use andromeda_temporal::port::history_reader::{RecordedAttributeShape, RecordedValueKind};
+    use pretty_assertions::assert_eq;
+    use std::collections::{HashMap, HashSet};
+
+    fn name(term: &str) -> AttributeName {
+        format!("https://example.com/{term}").parse().expect("a valid attribute name")
+    }
+
+    /// One group of the Property `term` whose values are of `shape`.
+    fn group(term: &str, shape: RecordedShape) -> AggregationGroupSpan {
+        AggregationGroupSpan {
+            attribute_name: name(term),
+            units: ObservedUnits::Uniform(None),
+            families: CodeSpan {
+                lowest: AttributeKind::Property,
+                highest: AttributeKind::Property,
+            },
+            value_shapes: CodeSpan { lowest: shape, highest: shape },
+        }
+    }
+
+    /// Clause 5.7.4.4 judges an attribute over every period, so the shapes its
+    /// periods hold gather under its one name.
+    #[test]
+    fn the_shapes_of_every_period_gather_under_their_attribute() {
+        let shapes = aggregated_shapes(vec![
+            group("level", RecordedShape::Number),
+            group("level", RecordedShape::String),
+            group("level", RecordedShape::Number),
+            group("tags", RecordedShape::Array),
+        ]);
+        let of = |kinds: &[RecordedValueKind]| -> HashSet<RecordedAttributeShape> {
+            kinds
+                .iter()
+                .map(|kind| RecordedAttributeShape {
+                    family: AttributeType::Property,
+                    value_kind: *kind,
+                })
+                .collect()
+        };
+        assert_eq!(
+            shapes,
+            HashMap::from([
+                (name("level"), of(&[RecordedValueKind::Number, RecordedValueKind::String])),
+                (name("tags"), of(&[RecordedValueKind::Array])),
+            ])
+        );
+    }
 }

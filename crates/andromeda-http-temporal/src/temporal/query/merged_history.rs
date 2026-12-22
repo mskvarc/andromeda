@@ -78,6 +78,7 @@ pub(crate) fn merge_forwarded_history(
         budget,
         refusing: _,
         failing: _,
+        unjudged: _,
     } = history;
     let warnings = collect_temporal_warnings(&sources);
     let contributions: Vec<SourceContribution> = temporal_contributions_of(&sources).collect();

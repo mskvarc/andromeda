@@ -24,7 +24,8 @@ pub enum AggregationGathering {
     /// when parts overlap, and only their instances moved. The entities of a
     /// holder that refuses its aggregates are asked for again too, and so is
     /// an entity its holder left out of them when the client names the
-    /// Attributes it wants or leaves out.
+    /// Attributes it wants or leaves out, and one whose aggregates lack a value
+    /// of an Attribute the client requests, which its instances then judge.
     OverlapsAgain,
 }
 

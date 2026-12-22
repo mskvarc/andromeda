@@ -6,7 +6,7 @@ use crate::{
     merged_parts::LocalPart,
     outcome::TemporalEntityIdOutcome,
     port::{
-        history_reader::{HistoryStream, RecordedAttributeShape, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
+        history_reader::{HistoryStream, MergedAggregationOutcome, RecordedAttributeShape, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
         paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope},
     },
@@ -14,7 +14,7 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow};
+use andromeda_ngsi_ld_model::temporal::TemporalHistoryRow;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
@@ -161,7 +161,7 @@ impl TemporalHistoryReader for RecordingReader {
         entity_types: &[EntityTypeName],
         compiled: &CompiledTemporalQuery,
         answered: &[TemporalHistoryRow],
-    ) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
+    ) -> Result<MergedAggregationOutcome, TemporalError> {
         self.broker
             .query_merged_entity_aggregation(scope, entity_id, local, entity_types, compiled, answered)
             .await

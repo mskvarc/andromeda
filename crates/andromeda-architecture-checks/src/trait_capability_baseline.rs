@@ -107,7 +107,6 @@ pub const TRAIT_CAPABILITY_BASELINE: &[&str] = &[
     "crates/andromeda-postgresql-context-store/src/entity/repo.rs: EntityRepository.entity_type_names: NameLookup",
     "crates/andromeda-postgresql-context-store/src/subscription_store/interned_attributes.rs: intern_attribute_lists(attribute_names): NameLookup",
     "crates/andromeda-postgresql-temporal-store/src/repo.rs: TemporalRepository.attribute_names: NameLookup",
-    "crates/andromeda-postgresql-temporal-store/src/repo.rs: TemporalRepository.entity_type_names: NameLookup",
     "crates/andromeda-snapshot/src/executor/attempts.rs: PreparationClaim.jobs: PreparationJobs",
     "crates/andromeda-snapshot/src/executor/attempts.rs: restart_staging(jobs): PreparationJobs",
     "crates/andromeda-snapshot/src/executor/drain.rs: DrainWorker.jobs: PreparationJobs",

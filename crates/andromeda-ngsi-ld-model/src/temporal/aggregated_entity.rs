@@ -17,6 +17,8 @@
 //! its member with no triple in it, and the attribute keeps the periods it was
 //! aggregated over, so it still counts as holding history there.
 
+/// Where a method obtained no value for a period.
+mod missing_values;
 mod row_triples;
 
 use crate::{

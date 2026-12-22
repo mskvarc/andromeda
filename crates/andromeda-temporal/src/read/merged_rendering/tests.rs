@@ -1,6 +1,9 @@
 use crate::{
+    error::TemporalError,
     merged_parts::{EntityParts, LocalPart},
+    port::history_reader::{RecordedAttributeShape, RecordedValueKind},
     query_reading::QueryReading,
+    read::merged_rendering::MergedRendering,
     stub_broker::{StubBroker, admitted, live_target, service_over, uri},
 };
 use andromeda_json_literal::JsonLiteral;
@@ -31,6 +34,7 @@ use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_query::{filter::language_targeting::LanguageTargeting, projection::written_projection_term::WrittenProjectionTerm};
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use andromeda_ngsi_ld_request::{
+    error::ParameterError,
     query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest},
     representation_parameter::WrittenValue,
 };
@@ -362,4 +366,96 @@ async fn an_entity_whose_merged_instances_mix_units_refuses_the_request() {
         panic!("the merged aggregation is refused");
     };
     assert!(refused.is_mixed_aggregation(), "{refused:?}");
+}
+
+/// The shape of a Property whose value is of `kind`.
+const fn property_of(kind: RecordedValueKind) -> RecordedAttributeShape {
+    RecordedAttributeShape {
+        family: AttributeType::Property,
+        value_kind: kind,
+    }
+}
+
+/// Rendering `params` over an entity a source answered `speed` of, whose
+/// merged instances hold `speed` in `shapes`.
+async fn rendered_over(shapes: &[RecordedValueKind], params: &AdmittedTemporalRequest) -> Result<MergedRendering, TemporalError> {
+    let broker = StubBroker::new([])
+        .aggregating(vec![aggregate_of_the_merged_instances(5)])
+        .aggregating_over(SPEED.parse().expect("an attribute name"), shapes.iter().copied().map(property_of));
+    service_over(Arc::new(broker), None)
+        .render_merged_aggregations(
+            &live_target(),
+            params,
+            QueryReading {
+                context: &context(),
+                language_targeting: LanguageTargeting::Specification,
+            },
+            vec![EntityParts {
+                entity_id: uri("urn:ngsi-ld:T:A"),
+                local: LocalPart::Excluded,
+                answered: vec![answered(5).await],
+            }],
+        )
+        .await
+}
+
+/// `avg` of the attribute `attrs`, `pick` or `omit` names.
+fn averaging(attrs: Option<&str>, pick: Option<&str>, omit: Option<&str>) -> AdmittedTemporalRequest {
+    let terms = |name: Option<&str>| {
+        name.map(|name| {
+            vec![WrittenProjectionTerm {
+                name: name.parse().expect("a valid name"),
+                linked: Vec::new(),
+            }]
+        })
+    };
+    let mut params = TemporalQueryParameters::clone(&aggregated_query());
+    params.attrs = attrs.map(|name| vec![name.parse().expect("a valid name")]);
+    params.pick = terms(pick);
+    params.omit = terms(omit);
+    admitted(params)
+}
+
+/// Clause 5.7.4.4 judges the requested Attributes over the merged entity, so
+/// a String a source holds refuses `avg` (Table 4.5.19.1-1) wherever the
+/// Attribute is named, beside a Number of another period too, and one that is
+/// not named refuses nothing.
+#[tokio::test]
+async fn a_requested_attribute_a_method_is_not_defined_for_refuses_the_request() {
+    let string = [RecordedValueKind::String];
+    let both = [RecordedValueKind::Number, RecordedValueKind::String];
+    for (shapes, params) in [
+        (string.as_slice(), averaging(Some("speed"), None, None)),
+        (string.as_slice(), averaging(None, Some("speed"), None)),
+        (both.as_slice(), averaging(Some("speed"), None, None)),
+    ] {
+        let Err(refused) = rendered_over(shapes, &params).await else {
+            panic!("the request is refused: {params:?}");
+        };
+        assert!(
+            matches!(
+                &refused,
+                TemporalError::Request(ParameterError::AggregationIneligible { attribute, method: AggrMethod::Avg }) if attribute.as_str() == SPEED
+            ),
+            "{refused:?}"
+        );
+    }
+    for params in [aggregated_query(), averaging(None, None, Some("brand"))] {
+        let rendering = rendered_over(&string, &params).await.expect("an attribute not named is not judged");
+        assert_eq!(rendering.entities.len(), 1, "{params:?}");
+    }
+}
+
+/// An Attribute one part holds and another does not is judged by the part that
+/// holds it, and one no part holds is left out of the answer.
+#[tokio::test]
+async fn an_eligible_attribute_and_one_no_part_holds_refuse_nothing() {
+    for (shapes, params) in [
+        ([RecordedValueKind::Number].as_slice(), averaging(Some("speed"), None, None)),
+        ([].as_slice(), averaging(Some("speed"), None, None)),
+        ([RecordedValueKind::Number].as_slice(), averaging(Some("brand"), None, None)),
+    ] {
+        let rendering = rendered_over(shapes, &params).await.expect("the request is eligible");
+        assert_eq!(rendering.entities.len(), 1, "{params:?}");
+    }
 }

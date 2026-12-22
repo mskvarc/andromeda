@@ -9,7 +9,12 @@
 use crate::{
     instance_limits::TemporalInstanceLimits,
     merged_parts::LocalPart,
-    port::{history_reader::TemporalHistoryReader, mutation_barrier::TemporalMutationBarrier, mutator::TemporalMutator, service_ports::TemporalServicePorts},
+    port::{
+        history_reader::{RecordedAttributeShape, TemporalHistoryReader},
+        mutation_barrier::TemporalMutationBarrier,
+        mutator::TemporalMutator,
+        service_ports::TemporalServicePorts,
+    },
     remote_linked::RemoteTemporalLinkedSource,
     service::TemporalService,
     service_limits::TemporalServiceLimits,
@@ -25,7 +30,7 @@ use andromeda_entity::{
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_linked_retrieval::admission::TemporalJoin;
-use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow};
 use andromeda_ngsi_ld_query::{
     entity_selection::EntitySelection,
@@ -76,6 +81,8 @@ pub(crate) struct StubBroker {
     current_state: CurrentState,
     /// The aggregate rows every aggregation answers with.
     aggregated: Vec<TemporalAggregationRow>,
+    /// The shapes of the instances every merged aggregation is over.
+    merged_shapes: HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
     /// The entities whose instances, merged or not, mix units within a period.
     mixing: HashSet<Identifier>,
     /// The rows the sources answered with, as each merged aggregation was
@@ -126,6 +133,7 @@ impl StubBroker {
             links: links.into_iter().collect(),
             current_state: CurrentState::Held,
             aggregated: Vec::new(),
+            merged_shapes: HashMap::new(),
             mixing: HashSet::new(),
             merged_answers: Mutex::new(Vec::new()),
             merged_entities: Mutex::new(Vec::new()),
@@ -261,6 +269,12 @@ impl StubBroker {
     /// The same graph answering every aggregation with `rows`.
     pub(crate) fn aggregating(mut self, rows: Vec<TemporalAggregationRow>) -> StubBroker {
         self.aggregated = rows;
+        self
+    }
+
+    /// The same graph whose merged instances hold `attribute` in `shapes`.
+    pub(crate) fn aggregating_over(mut self, attribute: AttributeName, shapes: impl IntoIterator<Item = RecordedAttributeShape>) -> StubBroker {
+        self.merged_shapes.entry(attribute).or_default().extend(shapes);
         self
     }
 

@@ -116,9 +116,9 @@ impl TemporalRepository {
         Ok(by_entity(&rows)?
             .into_iter()
             .map(|(entity_id, run)| {
-                let outcome = decode_aggregation_rows(run, &entity_id, compiled).and_then(|periods| {
+                let outcome = decode_aggregation_rows(run, &entity_id, compiled).and_then(|decoded| {
                     Ok(TemporalAggregationOutcome {
-                        periods,
+                        periods: decoded.periods,
                         origin: decode_period_origin(run)?,
                     })
                 });

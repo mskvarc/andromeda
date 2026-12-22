@@ -66,6 +66,7 @@ fn history(sources: Vec<ForwardedTemporalEntities>, refusing: &[&str]) -> Forwar
             source_rows: NonZeroU32::MIN,
         }),
         failing: Vec::new(),
+        unjudged: Vec::new(),
         refusing: refusing.iter().map(|name| registration(name)).collect(),
     }
 }

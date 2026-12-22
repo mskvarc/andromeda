@@ -5,7 +5,15 @@ use crate::{
     merged_parts::LocalPart,
     outcome::TemporalEntityIdOutcome,
     port::{
-        history_reader::{HistoryStream, RecordedAttributeShape, RecordedValueKind, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
+        history_reader::{
+            HistoryStream,
+            MergedAggregationOutcome,
+            RecordedAttributeShape,
+            RecordedValueKind,
+            ShapeHolders,
+            TemporalAggregationOutcome,
+            TemporalHistoryReader,
+        },
         paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
     },
@@ -23,7 +31,7 @@ use andromeda_ngsi_ld_lexicon::{
     temporal_format::TemporalFormat,
     time_rel::TimeRel,
 };
-use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow};
+use andromeda_ngsi_ld_model::temporal::TemporalHistoryRow;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     filter::language_targeting::LanguageTargeting,
@@ -184,7 +192,7 @@ impl TemporalHistoryReader for ShapedReader {
         _entity_types: &[EntityTypeName],
         _compiled: &CompiledTemporalQuery,
         _answered: &[TemporalHistoryRow],
-    ) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
+    ) -> Result<MergedAggregationOutcome, TemporalError> {
         panic!("no Entity is merged")
     }
 

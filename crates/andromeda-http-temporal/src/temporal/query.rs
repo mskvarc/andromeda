@@ -20,7 +20,8 @@ use crate::{
             admission::{AdmittedQuery, admit_request},
             answered_page::{PageOutline, QueryAnswering},
             assembled_page::answer_assembled_page,
-            forwarding::{ForwardedHistory, QueryScope, TemporalForwarding, forward_temporal_history},
+            first_answers::first_answers,
+            forwarding::{ForwardedHistory, QueryScope, TemporalForwarding},
             hub_aggregation::aggregate_at_hub,
             in_effect_gathering::{GatheringRequest, InEffectGathering, gather_in_effect},
             local_parts::LocalParts,
@@ -30,7 +31,6 @@ use crate::{
             request::TemporalQueryRequest,
             split_contribution::{ContributionMerge, ContributionShape, contributed_entities, merge_with_contributions},
             streamed_page::{AnsweringSources, answer_streamed_page, answers_alone},
-            unaggregated_parts::with_unaggregated_parts,
         },
     },
 };
@@ -60,6 +60,8 @@ mod admission;
 mod answered_page;
 /// A page answered whole, merged with what the context sources contributed.
 mod assembled_page;
+/// What the context sources first answer, and what it leaves open.
+mod first_answers;
 /// A followed pointer of a POST query, resolved to the held query.
 pub(crate) mod followed_query;
 /// Asking the registered context sources for their part of the history.
@@ -131,9 +133,8 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
     // what the sources answered decides which entities the local read exempts
     // from the value, geo and scope filters (clause 5.7.4.4).
     let sources = TemporalForwarding::new(&state.forwarding, &admitted, &headers, split, shape.reach());
-    let forwarded = forward_temporal_history(sources, scope, &target, &params, &context, &uri).await?;
-    let forwarded = with_unaggregated_parts(sources, shape, &target, &params, &context, &uri, forwarded).await?;
     let gathering = GatheringRequest::new(&target, &params, &context, admitted.language.targeting, &uri);
+    let forwarded = first_answers(service, sources, shape, scope, gathering).await?;
     let in_effect = gather_in_effect(sources, service, gathering, filtering, forwarded.as_ref()).await?;
 
     let contributed = contributed_entities(filtering, &params, forwarded.as_ref(), in_effect.as_ref(), shape.rendering());

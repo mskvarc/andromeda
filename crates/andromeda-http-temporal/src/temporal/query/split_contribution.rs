@@ -420,6 +420,7 @@ mod tests {
             }),
             refusing: Vec::new(),
             failing: Vec::new(),
+            unjudged: Vec::new(),
         };
         let gathering = InEffectGathering {
             sources: vec![answered_by_source(vec![history("urn:ngsi-ld:Vehicle:2").await])],

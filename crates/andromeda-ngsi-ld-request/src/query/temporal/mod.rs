@@ -73,6 +73,8 @@ pub mod delete_parameters;
 pub mod delete_validation;
 /// Boundary deserialisers for the temporal-only parameters.
 pub mod deserialization;
+/// The aggregated query that also counts the instances of every period.
+pub mod instance_counts;
 /// The temporal query for the instance each stream held just before an
 /// instant.
 pub mod latest_before;

@@ -1,11 +1,15 @@
 use crate::{
     temporal::query::{
+        forwarding::ForwardedHistory,
         hub_aggregation::{HubAggregates, asked_documents, entities_asked_again, overlapping_entities, parts_by_entity, with_local_parts},
         merged_history::MergedTemporalHistory,
     },
     test_history::{held_aggregates, held_history},
 };
-use andromeda_federation::outcome::ForwardedTemporalEntities;
+use andromeda_federation::{
+    outcome::ForwardedTemporalEntities,
+    result_budget::{ResultBudget, ResultLimits},
+};
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
@@ -14,7 +18,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_temporal::merged_parts::LocalPart;
 use sonic_rs::json;
-use std::collections::HashSet;
+use std::{collections::HashSet, num::NonZeroU32};
 
 fn id(raw: &str) -> Identifier {
     raw.parse().expect("a valid identifier")
@@ -100,19 +104,31 @@ fn aggregated_vehicle(number: u32) -> TemporalHistory {
 
 /// A source's aggregates are the entity's while no other part exists; an
 /// entity its source did not aggregate is asked for its instances like one
-/// several parts hold, and named once when it is both.
+/// several parts hold, one whose requested Attribute its aggregates leave
+/// unjudged too, and named once when it is several of them.
 #[tokio::test]
-async fn an_entity_its_source_did_not_aggregate_is_asked_again_beside_the_overlapping_ones() {
+async fn an_entity_its_source_did_not_aggregate_or_judge_is_asked_again_beside_the_overlapping_ones() {
     let local = HashSet::from([id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:3")]);
     let sources = vec![answered(vec![
         aggregated_vehicle(1),
         aggregated_vehicle(2),
         vehicle(3, &[1]).await,
         vehicle(4, &[1]).await,
+        aggregated_vehicle(5),
     ])];
+    let answered = ForwardedHistory {
+        sources,
+        budget: ResultBudget::new(ResultLimits {
+            distinct_entities: NonZeroU32::MIN,
+            source_rows: NonZeroU32::MIN,
+        }),
+        refusing: Vec::new(),
+        failing: Vec::new(),
+        unjudged: vec![id("urn:ngsi-ld:Vehicle:5"), id("urn:ngsi-ld:Vehicle:1")],
+    };
     pretty_assertions::assert_eq!(
-        entities_asked_again(&local, &sources),
-        vec![id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:3"), id("urn:ngsi-ld:Vehicle:4")]
+        entities_asked_again(&local, &answered),
+        [1, 3, 4, 5].map(|number| id(&format!("urn:ngsi-ld:Vehicle:{number}")))
     );
 }
 

@@ -11,12 +11,21 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::aggregation_row::TemporalAggregationRow;
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_temporal_query::{
-    aggregation_group::{PromotedGroupFacets, ensure_uniform_aggregation_groups},
+    aggregation_group::{AggregationGroupSpan, PromotedGroupFacets, ensure_uniform_aggregation_groups},
     aggregation_grouping::promoted_facets,
 };
 use andromeda_temporal::error::TemporalError;
 use chrono::{DateTime, Utc};
 use sqlx::postgres::PgRow;
+
+/// The aggregates of one entity's aggregation statement, and what each was
+/// computed over.
+pub(crate) struct DecodedAggregation {
+    /// One row per period of one stream.
+    pub(crate) periods: Vec<TemporalAggregationRow>,
+    /// What the group behind each period spans, in the same order.
+    pub(crate) spans: Vec<AggregationGroupSpan>,
+}
 
 /// The aggregates the rows of `entity_id`'s aggregation statement compute,
 /// refused when a group spans inputs of different meaning.
@@ -29,7 +38,7 @@ pub(crate) fn decode_aggregation_rows(
     pg_rows: &[PgRow],
     entity_id: &Identifier,
     compiled: &CompiledTemporalQuery,
-) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
+) -> Result<DecodedAggregation, TemporalError> {
     // A unit-sensitive aggregate over values that do not share a unit, a family
     // or a shape has no meaning and the broker converts nothing, so the group
     // spans are read and checked before any aggregate is decoded.
@@ -48,17 +57,17 @@ pub(crate) fn decode_aggregation_rows(
         .map_err(TemporalStoreError::from)
         .map_err(TemporalError::from)?;
 
-    let mut rows = Vec::with_capacity(pg_rows.len());
+    let mut periods = Vec::with_capacity(pg_rows.len());
     for (pg_row, span) in pg_rows.iter().zip(&spans) {
         let mut row = decode_aggregation_row(pg_row, span).map_err(TemporalError::from)?;
         if let Some(grouping) = &compiled.representation.grouping {
             row.group_keys =
                 decode_group_keys(pg_row, grouping, entity_id, row.dataset_id.as_ref(), row.attribute_type, span.units).map_err(TemporalError::from)?;
         }
-        rows.push(row);
+        periods.push(row);
     }
 
-    Ok(rows)
+    Ok(DecodedAggregation { periods, spans })
 }
 
 /// The instant the periods of an aggregation statement were laid from, which

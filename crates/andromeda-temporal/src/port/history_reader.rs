@@ -57,6 +57,19 @@ pub struct TemporalAggregationOutcome {
     pub origin: Option<DateTime<Utc>>,
 }
 
+/// What aggregating one entity over the instances of every part of it answered.
+#[derive(Debug)]
+pub struct MergedAggregationOutcome {
+    /// The periods read, each stream's in the order the representation lists
+    /// them.
+    pub periods: Vec<TemporalAggregationRow>,
+    /// The family-and-value-shape combinations of the instances aggregated,
+    /// whichever part held them, for each attribute that has any. Where a
+    /// request only counts, the ones between the extremes of a group may be
+    /// left out, as every combination admits counting.
+    pub shapes: HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
+}
+
 /// One stored observation and the idempotent append identity that produced it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TemporalHistoryObservation {
@@ -304,7 +317,7 @@ pub trait TemporalHistoryReader: Send + Sync {
         entity_types: &[EntityTypeName],
         compiled: &CompiledTemporalQuery,
         answered: &[TemporalHistoryRow],
-    ) -> Result<Vec<TemporalAggregationRow>, TemporalError>;
+    ) -> Result<MergedAggregationOutcome, TemporalError>;
 
     /// The family-and-value-shape combinations each named attribute has ever
     /// been recorded with across the whole history view, keyed by expanded

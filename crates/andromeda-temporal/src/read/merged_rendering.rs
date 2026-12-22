@@ -11,14 +11,15 @@
 //! entity.
 
 use crate::{
+    aggregation_eligibility::ensure_aggregation_eligible,
     answered_history::answered_history,
     error::TemporalError,
     grouping_depth::grouping_depth,
     merged_parts::{EntityParts, LocalPart},
-    port::read_scope::ScopeReach,
+    port::{history_reader::MergedAggregationOutcome, read_scope::ScopeReach},
     query_reading::QueryReading,
     query_warning_reason::TemporalQueryWarningReason,
-    read::emptied_entity::EmptiedEntity,
+    read::{emptied_entity::EmptiedEntity, requested_attributes},
     result_bound::ResultBound,
     service::{TemporalQueryWarning, TemporalService},
 };
@@ -27,7 +28,10 @@ use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, entity_
 use andromeda_ngsi_ld_entity::entity_types::distinct_types;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, temporal_document::TemporalDocument, temporal_history::TemporalHistory};
-use andromeda_ngsi_ld_query::{projection::attrs_selection::AttrsAdmission, temporal::window::TemporalWindow};
+use andromeda_ngsi_ld_query::{
+    projection::attrs_selection::AttrsAdmission,
+    temporal::{source_answers::SourceAnswers, window::TemporalWindow},
+};
 use andromeda_ngsi_ld_render::temporal::whole_range::WholeRange;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use chrono::Utc;
@@ -64,11 +68,13 @@ impl TemporalService {
     ///
     /// Returns [`TemporalError`] when the query does not compile, the context
     /// does not resolve, an entity's aggregation exceeds the grouping bound
-    /// (`TooManyResults`), or its merged instances disagree in unit, family or
-    /// value shape within a period a requested method cannot combine: clause
-    /// 5.7.4.4 judges the aggregated entity, so instances of different parts
-    /// refuse the request as instances of one part do. Any other failure of
-    /// one entity or one part is a warning.
+    /// (`TooManyResults`), its merged instances disagree in unit, family or
+    /// value shape within a period a requested method cannot combine, or one
+    /// of them holds a requested attribute in a shape a method is not defined
+    /// for: clause 5.7.4.4 judges the aggregated entity, so instances of
+    /// different parts refuse the request as instances of one part do. An
+    /// attribute no part holds refuses nothing. Any other failure of one
+    /// entity or one part is a warning.
     pub async fn render_merged_aggregations(
         &self,
         target: &ContextTarget,
@@ -81,6 +87,7 @@ impl TemporalService {
         compiled.instances.page = compiled.instances.page.unpaged();
         let compiled = compiled;
         let emptied = EmptiedEntity::of(&compiled);
+        let requested = requested_attributes(&compiled)?;
         let entity_ids: Vec<Identifier> = parts
             .iter()
             .filter(|part| part.local == LocalPart::Included)
@@ -113,7 +120,11 @@ impl TemporalService {
                 .reader
                 .query_merged_entity_aggregation(&scope, &entity_id, local, &entity_types, &compiled, &rows)
                 .await
-            {
+                .and_then(|MergedAggregationOutcome { periods, shapes }| {
+                    let methods = &compiled.representation.aggr_methods;
+                    ensure_aggregation_eligible(&requested, methods, &shapes, &shapes, SourceAnswers::Held)?;
+                    Ok(periods)
+                }) {
                 Ok(aggregated) => aggregated,
                 Err(error) if error.refuses_the_read() => return Err(error),
                 Err(error) => {

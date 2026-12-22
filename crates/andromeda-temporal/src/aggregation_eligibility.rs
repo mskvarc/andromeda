@@ -95,7 +95,8 @@ where
 /// `distinctCount` and `totalCount` count instances rather than reading them,
 /// so they carry no N/A cell anywhere in Tables 4.5.19.1-1, 4.5.19.1-2 and
 /// 4.5.19.1-3.
-const fn counting_only(method: AggrMethod) -> bool {
+#[must_use]
+pub const fn counting_only(method: AggrMethod) -> bool {
     match method {
         AggrMethod::DistinctCount | AggrMethod::TotalCount => true,
         AggrMethod::Avg | AggrMethod::Max | AggrMethod::Min | AggrMethod::StdDev | AggrMethod::Sum | AggrMethod::SumSq => false,

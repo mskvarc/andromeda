@@ -317,12 +317,16 @@ impl TemporalError {
 
     /// Whether this failure of one entity refuses the read that met it, rather
     /// than leaving the entity out of the answer: a count over a configured
-    /// bound, which clause 5.5.6 makes a refusal of the request, and an
-    /// aggregate the entity's instances admit none of, which clause 5.7.4.4
-    /// raises for the whole request.
+    /// bound, which clause 5.5.6 makes a refusal of the request, an aggregate
+    /// the entity's instances admit none of, and a requested attribute one of
+    /// the methods is not defined for, both of which clause 5.7.4.4 raises for
+    /// the whole request.
     #[must_use]
     pub const fn refuses_the_read(&self) -> bool {
-        matches!(self, TemporalError::TooManyResults { .. }) || self.is_mixed_aggregation()
+        matches!(
+            self,
+            TemporalError::TooManyResults { .. } | TemporalError::Request(ParameterError::AggregationIneligible { .. })
+        ) || self.is_mixed_aggregation()
     }
 
     /// Whether this failure refuses an aggregate over instances that disagree
