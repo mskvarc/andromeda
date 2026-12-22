@@ -58,14 +58,14 @@ impl TemporalHistory {
         }
     }
 
-    /// Whether any attribute holds an instance, or of an aggregate a period:
-    /// whether the time series include data at all (clauses 5.7.3.4 and
-    /// 5.7.4.4).
+    /// Whether any attribute holds an instance, or of an aggregate one that was
+    /// aggregated, whatever its methods obtained: whether the time series
+    /// include data at all (clauses 5.7.3.4 and 5.7.4.4).
     #[must_use]
     pub fn holds_data(&self) -> bool {
         match self {
             TemporalHistory::Instances(document) => document.instance_count() > 0,
-            TemporalHistory::Aggregates(entity) => entity.period_span().is_some(),
+            TemporalHistory::Aggregates(entity) => entity.holds_instances(),
         }
     }
 
@@ -95,7 +95,7 @@ impl TemporalHistory {
     pub fn instant_span(&self, timeproperty: TimeProp) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
         match self {
             TemporalHistory::Instances(document) => document.instant_span(timeproperty),
-            TemporalHistory::Aggregates(entity) => entity.period_span(),
+            TemporalHistory::Aggregates(entity) => entity.period_span().map(|span| (span.start, span.end)),
         }
     }
 

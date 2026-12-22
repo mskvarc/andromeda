@@ -6,12 +6,16 @@
 //! extension, those triples nested one map key per grouping term. Clause
 //! 4.5.19 gives one aggregate value per attribute, `datasetId` and period, and
 //! the store returns exactly that: one row per period of one attribute
-//! instance, in period order, so each row becomes exactly one triple. A period
-//! holding no Attribute instance has no row and so no triple: the first member
-//! of a triple is "the value obtained after applying the aggregation method
-//! over the period", a method over no instance obtains no value, and clause
-//! 4.5.0 rules null out as a value. The example of annex C clause C.5.14
-//! answers likewise only the periods holding instances.
+//! instance, in period order, so each row becomes at most one triple per
+//! method. The first member of a triple is "the value obtained after applying
+//! the aggregation method over the period" and clause 4.5.0 rules null out as a
+//! value, so a period a method obtains no value for has no triple of that
+//! method: one holding no Attribute instance, which has no row, one whose data
+//! type the method is N/A for, and one whose single number has no standard
+//! deviation. The example of annex C clause C.5.14 answers likewise only the
+//! periods holding instances. A method obtaining no value for any period keeps
+//! its member with no triple in it, and the attribute keeps the periods it was
+//! aggregated over, so it still counts as holding history there.
 
 mod row_triples;
 
@@ -20,6 +24,7 @@ use crate::{
     temporal::{
         aggregated_entity::row_triples::nested,
         aggregation_row::{GroupKeyValue, TemporalAggregationRow},
+        period_bounds::PeriodBounds,
         temporal_document::MergeMode,
     },
 };
@@ -35,6 +40,7 @@ use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Serialize, Serializer, ser::SerializeSeq};
+use std::collections::BTreeSet;
 
 /// The key one attribute instance is grouped under: its name plus the
 /// `datasetId` that clause 4.5.5 uses to tell the instances of one attribute
@@ -44,8 +50,6 @@ type InstanceKey = (AttributeName, Option<Identifier>);
 /// The value one period of one method aggregates to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AggregateValue {
-    /// The method has no value over the period.
-    Absent,
     /// An exact number, in the shape the stored values have.
     Number(JsonNumber),
     /// A count of observations or of distinct values.
@@ -59,7 +63,8 @@ pub enum AggregateValue {
     Instant(DateTime<Utc>),
 }
 
-/// One `[value, start, end]` triple of an aggregation period.
+/// One `[value, start, end]` triple of an aggregation period, of a method that
+/// obtained a value for it.
 ///
 /// The bounds are derived from the client's `timeAt` and `aggrPeriodDuration`,
 /// so one carrying milliseconds renders them, or the period it names would be
@@ -68,10 +73,8 @@ pub enum AggregateValue {
 pub struct AggregatedTriple {
     /// The aggregate over the period.
     pub value: AggregateValue,
-    /// The start of the period.
-    pub start: Option<DateTime<Utc>>,
-    /// The end of the period.
-    pub end: Option<DateTime<Utc>>,
+    /// The period.
+    pub period: PeriodBounds,
 }
 
 /// What one method aggregates to: the triples, or the triples nested by group
@@ -85,32 +88,20 @@ pub enum AggregatedValues {
 }
 
 impl AggregatedValues {
-    /// Every triple, at whatever depth the grouping nests it.
-    fn triples(&self) -> Box<dyn Iterator<Item = &AggregatedTriple> + '_> {
+    /// Keep only the triples of the periods `admits` admits, at whatever
+    /// depth.
+    fn retain(&mut self, admits: &impl Fn(&PeriodBounds) -> bool) {
         match self {
-            AggregatedValues::Triples(triples) => Box::new(triples.iter()),
-            AggregatedValues::Grouped(groups) => Box::new(groups.values().flat_map(AggregatedValues::triples)),
-        }
-    }
-
-    /// Keep only the triples `admits` admits, at whatever depth.
-    fn retain(&mut self, admits: &impl Fn(&AggregatedTriple) -> bool) {
-        match self {
-            AggregatedValues::Triples(triples) => triples.retain(admits),
+            AggregatedValues::Triples(triples) => triples.retain(|triple| admits(&triple.period)),
             AggregatedValues::Grouped(groups) => groups.values_mut().for_each(|values| values.retain(admits)),
         }
     }
 
-    /// Give every triple the bounds `start` and `end`, at whatever depth.
-    fn close_to(&mut self, start: DateTime<Utc>, end: DateTime<Utc>) {
+    /// Give every triple the bounds of `period`, at whatever depth.
+    fn close_to(&mut self, period: PeriodBounds) {
         match self {
-            AggregatedValues::Triples(triples) => {
-                for triple in triples {
-                    triple.start = Some(start);
-                    triple.end = Some(end);
-                }
-            }
-            AggregatedValues::Grouped(groups) => groups.values_mut().for_each(|values| values.close_to(start, end)),
+            AggregatedValues::Triples(triples) => triples.iter_mut().for_each(|triple| triple.period = period),
+            AggregatedValues::Grouped(groups) => groups.values_mut().for_each(|values| values.close_to(period)),
         }
     }
 }
@@ -124,16 +115,42 @@ pub struct MethodAggregate {
     pub values: AggregatedValues,
 }
 
-/// One aggregated attribute instance: the family, the `datasetId` and the
-/// requested methods.
+/// One aggregated attribute instance: the family, the `datasetId`, the periods
+/// it was aggregated over and the requested methods.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AggregatedAttribute {
     /// The family of the attribute.
     pub family: AttributeType,
     /// The dataset the aggregate is of, absent for the default instance.
     pub dataset_id: Option<Identifier>,
+    /// The periods aggregated, whether a method obtained a value for them or
+    /// not. Empty for the answer of a Context Source whose methods obtained no
+    /// value at all: it names no period, although it holds history.
+    pub periods: BTreeSet<PeriodBounds>,
     /// The requested methods, in the order requested.
     pub aggregates: Vec<MethodAggregate>,
+}
+
+impl AggregatedAttribute {
+    /// Keep only the periods `admits` admits, and the triples of every method
+    /// over them.
+    fn retain_periods(&mut self, admits: &impl Fn(&PeriodBounds) -> bool) {
+        self.periods.retain(admits);
+        for aggregate in &mut self.aggregates {
+            aggregate.values.retain(admits);
+        }
+    }
+
+    /// Report `period` as the bounds of every period aggregated.
+    fn close_to(&mut self, period: PeriodBounds) {
+        if self.periods.is_empty() {
+            return;
+        }
+        self.periods = BTreeSet::from([period]);
+        for aggregate in &mut self.aggregates {
+            aggregate.values.close_to(period);
+        }
+    }
 }
 
 /// An entity in its aggregated representation.
@@ -186,6 +203,7 @@ impl AggregatedTemporalEntity {
             attrs.entry(name(&attribute)).or_default().push(AggregatedAttribute {
                 family,
                 dataset_id,
+                periods: bucket_rows.iter().map(|row| row.period).collect(),
                 aggregates,
             });
         }
@@ -198,27 +216,25 @@ impl AggregatedTemporalEntity {
         self.attrs.is_empty()
     }
 
-    /// The least recent start and the most recent end of any period the
-    /// entity holds an aggregate of.
+    /// Whether an attribute the entity holds has an instance aggregated: one
+    /// whose methods all obtained no value is history of the entity too.
     #[must_use]
-    pub fn period_span(&self) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
-        let mut triples = self.triples();
-        let first = triples.next()?;
-        let (start, end) = triples.fold((first.start, first.end), |(start, end), triple| {
-            ([start, triple.start].into_iter().flatten().min(), [end, triple.end].into_iter().flatten().max())
-        });
-        start.zip(end)
+    pub fn holds_instances(&self) -> bool {
+        self.attrs.values().any(|instances| !instances.is_empty())
     }
 
-    /// Report `start` and `end` as the bounds of every period the entity holds
-    /// an aggregate of, so a whole-range aggregation names the one range of
-    /// its response.
-    pub fn close_periods_to(&mut self, start: DateTime<Utc>, end: DateTime<Utc>) {
-        for attribute in self.attrs.values_mut().flatten() {
-            for aggregate in &mut attribute.aggregates {
-                aggregate.values.close_to(start, end);
-            }
-        }
+    /// The least recent start and the most recent end of any period the
+    /// entity was aggregated over, whether a method obtained a value for it or
+    /// not.
+    #[must_use]
+    pub fn period_span(&self) -> Option<PeriodBounds> {
+        PeriodBounds::widest(self.attrs.values().flatten().flat_map(|attribute| attribute.periods.iter().copied()))
+    }
+
+    /// Report `period` as the bounds of every period the entity was aggregated
+    /// over, so a whole-range aggregation names the one range of its response.
+    pub fn close_periods_to(&mut self, period: PeriodBounds) {
+        self.attrs.values_mut().flatten().for_each(|attribute| attribute.close_to(period));
     }
 
     /// Keep only the attributes `keep` admits, given the name each is written
@@ -230,38 +246,26 @@ impl AggregatedTemporalEntity {
     /// Keep only the periods both of whose bounds `keep` admits: the periods
     /// lying wholly on the admitted side of a bound.
     pub fn retain_periods(&mut self, keep: impl Fn(DateTime<Utc>) -> bool) {
-        self.retain_triples(|triple| triple.start.is_none_or(&keep) && triple.end.is_none_or(&keep));
-    }
-
-    /// Keep only the periods lying wholly in `interval` (clause 4.11). An
-    /// attribute instance left without a period is removed, and an attribute
-    /// left without an instance with it, as an aggregation of the window
-    /// answers no period for either.
-    pub fn retain_periods_within(&mut self, interval: TimeInterval) {
-        self.retain_triples(|triple| interval.holds_period(triple.start, triple.end));
-        self.attrs.retain(|_, instances| {
-            instances.retain(|instance| instance.aggregates.iter().any(|aggregate| aggregate.values.triples().next().is_some()));
-            !instances.is_empty()
-        });
-    }
-
-    /// Keep only the triples `admits` admits, of every method of every
-    /// attribute.
-    fn retain_triples(&mut self, admits: impl Fn(&AggregatedTriple) -> bool) {
         for attribute in self.attrs.values_mut().flatten() {
-            for aggregate in &mut attribute.aggregates {
-                aggregate.values.retain(&admits);
-            }
+            attribute.retain_periods(&|period| keep(period.start) && keep(period.end));
         }
     }
 
-    /// Every triple of every method of every attribute.
-    fn triples(&self) -> impl Iterator<Item = &AggregatedTriple> {
-        self.attrs
-            .values()
-            .flatten()
-            .flat_map(|attribute| attribute.aggregates.iter())
-            .flat_map(|aggregate| aggregate.values.triples())
+    /// Keep only the periods lying wholly in `interval` (clause 4.11). An
+    /// attribute instance whose every period lies outside it is removed, and
+    /// an attribute left without an instance with it, as an aggregation of the
+    /// window answers no period for either. An instance that names no period
+    /// stays: its holder was asked for the window and holds history in it no
+    /// method obtains a value for.
+    pub fn retain_periods_within(&mut self, interval: TimeInterval) {
+        self.attrs.retain(|_, instances| {
+            instances.retain_mut(|instance| {
+                let named_periods = !instance.periods.is_empty();
+                instance.retain_periods(&|period| interval.holds_period(period.start, period.end));
+                !(named_periods && instance.periods.is_empty())
+            });
+            !instances.is_empty()
+        });
     }
 
     /// Put `other`'s aggregates of the same entity beside this one, as `mode`
@@ -311,8 +315,8 @@ impl Serialize for AggregatedTriple {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut triple = serializer.serialize_seq(Some(3))?;
         triple.serialize_element(&self.value)?;
-        triple.serialize_element(&self.start.map(Instant))?;
-        triple.serialize_element(&self.end.map(Instant))?;
+        triple.serialize_element(&Instant(self.period.start))?;
+        triple.serialize_element(&Instant(self.period.end))?;
         triple.end()
     }
 }
@@ -321,7 +325,6 @@ impl Serialize for AggregatedTriple {
 impl Serialize for AggregateValue {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            AggregateValue::Absent => serializer.serialize_none(),
             AggregateValue::Number(number) => number.serialize(serializer),
             AggregateValue::Count(count) => serializer.serialize_i64(*count),
             AggregateValue::Text(text) => serializer.serialize_str(text),

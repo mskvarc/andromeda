@@ -45,7 +45,13 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
     use andromeda_ngsi_ld_model::{
         entity_type::EntityTypeValue,
-        temporal::{StreamExtent, aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, temporal_history::TemporalHistory},
+        temporal::{
+            StreamExtent,
+            aggregated_entity::{AggregatedTemporalEntity, AggregatedValues},
+            aggregation_row::TemporalAggregationRow,
+            period_bounds::PeriodBounds,
+            temporal_history::TemporalHistory,
+        },
     };
     use andromeda_ngsi_ld_query::temporal::aggregation_period::AggregationPeriod;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
@@ -61,8 +67,10 @@ mod tests {
             attribute_name: "https://example.com/speed".parse().expect("valid attribute name"),
             attribute_type: AttributeType::Property,
             dataset_id: None,
-            bucket_start: Some(at(start)),
-            bucket_end: Some(at(end)),
+            period: PeriodBounds {
+                start: at(start),
+                end: at(end),
+            },
             avg: None,
             min: None,
             max: None,
@@ -86,7 +94,7 @@ mod tests {
 
     fn span(history: &TemporalHistory) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
         match history {
-            TemporalHistory::Aggregates(entity) => entity.period_span(),
+            TemporalHistory::Aggregates(entity) => entity.period_span().map(|span| (span.start, span.end)),
             TemporalHistory::Instances(_) => None,
         }
     }
@@ -101,6 +109,24 @@ mod tests {
         let widest = Some((at("2024-01-01T00:00:00Z"), at("2024-01-01T11:00:00Z")));
         pretty_assertions::assert_eq!(span(&local[0]), widest);
         pretty_assertions::assert_eq!(span(&rendered[0]), widest);
+    }
+
+    /// A local entity no method obtained a value for ends the range all the
+    /// same, as it does in a response read in one statement.
+    #[test]
+    fn an_entity_without_a_value_widens_the_range_of_the_others() {
+        let mut rendered = vec![aggregated("urn:ngsi-ld:Vehicle:2", "2024-01-01T00:00:00Z", "2024-01-01T10:00:00Z")];
+        let mut local = vec![aggregated("urn:ngsi-ld:Vehicle:1", "2024-01-01T00:00:00Z", "2024-01-01T11:00:00Z")];
+        for history in &mut local {
+            let TemporalHistory::Aggregates(entity) = history else {
+                panic!("a history of aggregates");
+            };
+            for aggregate in entity.attrs.values_mut().flatten().flat_map(|attribute| attribute.aggregates.iter_mut()) {
+                aggregate.values = AggregatedValues::Triples(Vec::new());
+            }
+        }
+        close_hub_aggregates(&TemporalQueryParameters::default(), &mut local, &mut rendered);
+        pretty_assertions::assert_eq!(span(&rendered[0]), Some((at("2024-01-01T00:00:00Z"), at("2024-01-01T11:00:00Z"))));
     }
 
     /// A query naming a period leaves every period as the store cut it.

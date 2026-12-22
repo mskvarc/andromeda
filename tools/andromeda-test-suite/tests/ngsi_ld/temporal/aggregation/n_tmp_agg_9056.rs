@@ -24,7 +24,7 @@ use ngsi_ld::{
 
 /// Pins: avg over a Room whose name is a String and whose load is recorded in two unit codes within one hour answers
 /// 400 `BadRequestData` without a list, and 200 with the average temperature under pick=id,type,temperature and under
-/// omit=load,name, on Retrieve Temporal Evolution and on Query Temporal Evolution of Entities
+/// omit=load, on Retrieve Temporal Evolution and on Query Temporal Evolution of Entities
 /// Clause: 5.7.3.5, 5.7.4.4, 5.7.4.5, 4.21, 4.5.19
 #[gtest]
 #[tokio::test]
@@ -60,8 +60,7 @@ async fn n_tmp_agg_9056_an_attribute_the_projection_leaves_out_refuses_no_aggreg
     expect_that!(&mixed, problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData));
     let reading = broker.with_accept(json);
     let averaged = || has_aggregate("temperature", AggregationMethod::Avg, all!(len(eq(1)), nth(0, period().value(21))));
-    // Under `omit=load` the String name answers null for avg, which the typed reader cannot hold, so it is left out too.
-    for lists in [Lists::picking("id,type,temperature")?, Lists::omitting("load,name")?] {
+    for lists in [Lists::picking("id,type,temperature")?, Lists::omitting("load")?] {
         let retrieved = reading
             .temporal()
             .retrieve_projected_aggregated(&room_id)

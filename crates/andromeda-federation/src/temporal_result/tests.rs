@@ -35,6 +35,18 @@ async fn history(document: Value) -> TemporalHistory {
     TemporalHistory::Instances(expansion.temporal(entity).await.expect("the answer expands"))
 }
 
+/// The aggregated history the entity `document` names is answered as.
+fn aggregate(document: &Value) -> TemporalHistory {
+    let ReceivedEntities(mut elements) = ReceivedEntities::from_slice(document.to_string().as_bytes()).expect("an answer");
+    let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
+        panic!("the answer is a temporal entity: {document}");
+    };
+    let TemporalBody::Aggregated(entity) = contextual.temporal(ContextReading::keyword_spellings()).expect("the answer reads") else {
+        panic!("the answer is an aggregate: {document}");
+    };
+    TemporalHistory::Aggregates(entity)
+}
+
 fn forwarded(mode: ForwardingMode, entities: Vec<TemporalHistory>) -> ForwardedTemporalEntities {
     ForwardedTemporalEntities {
         registration_id: Some("urn:ngsi-ld:ContextSourceRegistration:test".parse().expect("an identifier")),
@@ -319,6 +331,25 @@ async fn a_source_entity_or_attribute_with_nothing_in_the_window_does_not_join()
     assert_eq!(instances(&merged, SPEED), 1);
     assert!(!document.entity().attributes().keys().any(|name| name.as_str() == FUEL), "{document:?}");
     assert!(document.emptied().is_empty(), "{document:?}");
+}
+
+/// Clauses 5.7.3.4 and 5.7.4.4: a source's entity whose methods obtained no
+/// value holds data in the interval all the same, whether the source answers
+/// an empty array or a null, which clause 4.5.0 rules out as a value. A null
+/// naming a period outside the interval holds none in it.
+#[test]
+fn a_source_aggregate_without_a_value_joins_while_it_holds_data_in_the_window() {
+    let answer = |average: Value| aggregate(&json!({"id": "urn:a", "type": "T", "name": {"type": "Property", "avg": average}}));
+    let inside = json!([[null, "2024-01-10T00:00:00Z", "2024-01-11T00:00:00Z"]]);
+    let outside = json!([[null, "2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z"]]);
+    let after_the_fifth = observed_within(TimeInterval::After(january(5)));
+    for (average, joins) in [(json!([]), true), (inside, true), (outside, false)] {
+        let answers = || vec![forwarded(ForwardingMode::Inclusive, vec![answer(average.clone())])];
+        let queried = merge_temporal_query_results(Vec::new(), answers(), after_the_fifth);
+        assert_eq!(queried.len(), usize::from(joins), "{average}");
+        let retrieved = merge_temporal_retrieve_results(None, answers(), after_the_fifth);
+        assert_eq!(retrieved.is_some(), joins, "{average}");
+    }
 }
 
 /// Clause 4.5.9: a read asked for `temporalValues` is gathered as

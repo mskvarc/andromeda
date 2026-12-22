@@ -195,7 +195,7 @@ struct PeriodStream<'a> {
 
 /// The most periods any one attribute stream of any entity holds in `pages`.
 fn periods_per_stream(pages: &[EntityAggregationPage]) -> u64 {
-    let mut periods: HashMap<PeriodStream<'_>, HashSet<Option<DateTime<Utc>>>> = HashMap::new();
+    let mut periods: HashMap<PeriodStream<'_>, HashSet<DateTime<Utc>>> = HashMap::new();
     for page in pages {
         for row in &page.rows {
             let stream = PeriodStream {
@@ -203,7 +203,7 @@ fn periods_per_stream(pages: &[EntityAggregationPage]) -> u64 {
                 attribute: &row.attribute_name,
                 dataset: row.dataset_id.as_ref(),
             };
-            periods.entry(stream).or_default().insert(row.bucket_start);
+            periods.entry(stream).or_default().insert(row.period.start);
         }
     }
     periods
@@ -297,7 +297,7 @@ mod tests {
         result_bound::ResultBound,
     };
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_type::AttributeType, temporal_format::TemporalFormat, time_prop::TimeProp};
-    use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow};
+    use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow, period_bounds::PeriodBounds};
     use andromeda_ngsi_ld_query::{
         entity_selection::EntitySelection,
         temporal::{
@@ -353,8 +353,7 @@ mod tests {
             attribute_name: "https://example.com/speed".parse().expect("valid attribute name"),
             attribute_type: AttributeType::Property,
             dataset_id: None,
-            bucket_start: Some(start),
-            bucket_end: Some(end),
+            period: PeriodBounds { start, end },
             avg: None,
             min: None,
             max: None,
@@ -502,7 +501,7 @@ mod tests {
         pretty_assertions::assert_eq!(cut.boundary, at("2024-01-01T19:00:00Z"));
         pretty_assertions::assert_eq!(pages[0].rows.len(), 19);
         pretty_assertions::assert_eq!(pages[1].rows.len(), 14);
-        assert!(pages.iter().flat_map(|page| &page.rows).all(|row| row.bucket_end <= Some(cut.boundary)));
+        assert!(pages.iter().flat_map(|page| &page.rows).all(|row| row.period.end <= cut.boundary));
     }
 
     /// A response no stream of which was cut keeps every period.
@@ -526,8 +525,8 @@ mod tests {
         ];
         assert!(settle_aggregation_pages(&compiled, &mut pages).expect("settles").is_none());
         for row in pages.iter().flat_map(|page| &page.rows) {
-            pretty_assertions::assert_eq!(row.bucket_start, Some(start));
-            pretty_assertions::assert_eq!(row.bucket_end, Some(at("2024-01-02T15:00:00Z")));
+            pretty_assertions::assert_eq!(row.period.start, start);
+            pretty_assertions::assert_eq!(row.period.end, at("2024-01-02T15:00:00Z"));
         }
     }
 }

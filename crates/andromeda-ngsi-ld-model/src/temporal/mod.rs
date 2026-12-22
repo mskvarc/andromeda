@@ -32,6 +32,8 @@ pub mod evolution_instance;
 pub mod observation_metadata;
 /// The instance a simplified temporal pair stands for, read as a compact node.
 mod pair_node;
+/// The bounds of one aggregation period.
+pub mod period_bounds;
 /// Why a simplified temporal attribute is refused.
 pub mod plural_member_refusal;
 /// Unfolding the simplified temporal representation while a body is read.

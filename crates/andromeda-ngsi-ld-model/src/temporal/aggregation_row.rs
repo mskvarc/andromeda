@@ -1,7 +1,7 @@
 //! One period of a temporal aggregation of one attribute instance, as a
 //! backend reads it, and the typed values the period reports.
 
-use crate::temporal::StreamExtent;
+use crate::temporal::{StreamExtent, period_bounds::PeriodBounds};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier::Identifier, time::time_of_day::NgsiLdTime};
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::NULL_URI};
@@ -90,15 +90,14 @@ pub struct TemporalAggregationRow {
     pub attribute_type: AttributeType,
     /// Multi-attribute discriminator, absent for the default instance.
     pub dataset_id: Option<Identifier>,
-    /// Start of the aggregation bucket. The whole-range period of a query
-    /// that sets no opening instant starts at the least recent instant its
-    /// stream holds, and is `None` only when no instance of it carries one.
-    pub bucket_start: Option<DateTime<Utc>>,
-    /// End of the aggregation bucket. The whole-range period of a query that
-    /// sets no closing instant ends at the most recent instant its stream
-    /// holds, and is `None` only when no instance of it carries one.
-    pub bucket_end: Option<DateTime<Utc>>,
+    /// The period aggregated. The whole-range period of a query that sets no
+    /// opening instant starts at the least recent instant its stream holds,
+    /// and that of one that sets no closing instant ends at the most recent.
+    pub period: PeriodBounds,
     /// Arithmetic mean, or the mean time of day for a `Time`-valued Property.
+    /// This and every aggregate below is `None` when it was not asked for, or
+    /// when the method obtains no value over the period: one its data type is
+    /// N/A for, or the deviation of a single number.
     pub avg: Option<AggregationAverage>,
     /// Typed minimum.
     pub min: Option<AggregationMinMax>,

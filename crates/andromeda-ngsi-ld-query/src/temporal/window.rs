@@ -112,18 +112,10 @@ impl TimeInterval {
     /// Whether the period from `start` to `end` lies wholly in the interval.
     /// A period's `end` closes it the way the interval's closing instant
     /// closes the interval (clause 4.5.19), so a period ending on that
-    /// instant still lies in it; a side the period leaves open lies in it.
+    /// instant still lies in it.
     #[must_use]
-    pub fn holds_period(&self, start: Option<DateTime<Utc>>, end: Option<DateTime<Utc>>) -> bool {
-        let opens_inside = match (self.opening(), start) {
-            (Some(opening), Some(start)) => start >= *opening,
-            (None, _) | (_, None) => true,
-        };
-        let closes_inside = match (self.closing(), end) {
-            (Some(closing), Some(end)) => end <= *closing,
-            (None, _) | (_, None) => true,
-        };
-        opens_inside && closes_inside
+    pub fn holds_period(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> bool {
+        self.opening().is_none_or(|opening| start >= *opening) && self.closing().is_none_or(|closing| end <= *closing)
     }
 
     /// What remains of the interval from `instant` on, which is where the
@@ -422,16 +414,14 @@ mod tests {
     fn an_interval_holds_the_periods_lying_wholly_in_it() {
         let from = instant("2024-01-01T00:00:00Z");
         let to = instant("2024-01-02T00:00:00Z");
-        let hour = |raw: &str| Some(instant(raw));
         let between = TimeInterval::Between { from, to };
-        assert!(between.holds_period(hour("2024-01-01T00:00:00Z"), hour("2024-01-01T01:00:00Z")));
-        assert!(between.holds_period(hour("2024-01-01T23:00:00Z"), hour("2024-01-02T00:00:00Z")));
-        assert!(!between.holds_period(hour("2023-12-31T23:00:00Z"), hour("2024-01-01T00:00:00Z")));
-        assert!(!between.holds_period(hour("2024-01-01T23:00:00Z"), hour("2024-01-02T01:00:00Z")));
-        assert!(TimeInterval::After(from).holds_period(hour("2024-01-01T00:00:00Z"), hour("2030-01-01T00:00:00Z")));
-        assert!(!TimeInterval::Before(to).holds_period(hour("2024-01-01T23:00:00Z"), hour("2024-01-02T01:00:00Z")));
-        assert!(between.holds_period(None, hour("2024-01-01T01:00:00Z")));
-        assert!(TimeInterval::Unbounded.holds_period(hour("1990-01-01T00:00:00Z"), hour("2090-01-01T00:00:00Z")));
+        assert!(between.holds_period(instant("2024-01-01T00:00:00Z"), instant("2024-01-01T01:00:00Z")));
+        assert!(between.holds_period(instant("2024-01-01T23:00:00Z"), instant("2024-01-02T00:00:00Z")));
+        assert!(!between.holds_period(instant("2023-12-31T23:00:00Z"), instant("2024-01-01T00:00:00Z")));
+        assert!(!between.holds_period(instant("2024-01-01T23:00:00Z"), instant("2024-01-02T01:00:00Z")));
+        assert!(TimeInterval::After(from).holds_period(instant("2024-01-01T00:00:00Z"), instant("2030-01-01T00:00:00Z")));
+        assert!(!TimeInterval::Before(to).holds_period(instant("2024-01-01T23:00:00Z"), instant("2024-01-02T01:00:00Z")));
+        assert!(TimeInterval::Unbounded.holds_period(instant("1990-01-01T00:00:00Z"), instant("2090-01-01T00:00:00Z")));
     }
 
     #[test]

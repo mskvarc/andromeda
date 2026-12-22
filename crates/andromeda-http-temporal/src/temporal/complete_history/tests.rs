@@ -15,7 +15,13 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_model::{
     entity_type::EntityTypeValue,
     registration::forwarding_mode::ForwardingMode,
-    temporal::{StreamExtent, aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, temporal_history::TemporalHistory},
+    temporal::{
+        StreamExtent,
+        aggregated_entity::AggregatedTemporalEntity,
+        aggregation_row::TemporalAggregationRow,
+        period_bounds::PeriodBounds,
+        temporal_history::TemporalHistory,
+    },
 };
 use andromeda_ngsi_ld_query::temporal::{
     continuation::TemporalContinuation,
@@ -315,8 +321,10 @@ fn hourly(hour: i64) -> TemporalAggregationRow {
         attribute_name: "https://example.com/speed".parse().expect("valid attribute name"),
         attribute_type: AttributeType::Property,
         dataset_id: None,
-        bucket_start: Some(start),
-        bucket_end: Some(start + Duration::hours(1)),
+        period: PeriodBounds {
+            start,
+            end: start + Duration::hours(1),
+        },
         avg: None,
         min: None,
         max: None,
@@ -357,6 +365,30 @@ async fn an_aggregated_merge_keeps_the_whole_periods_up_to_the_bound() {
     let reported = completeness.range(&page, TimeProp::Observed).expect("a partial response");
     assert_eq!(reported.observed, Some((at("2020-01-01T00:00:00Z"), at("2020-01-01T03:00:00Z"))));
     assert_eq!(reported.next.map(|next| next.interval), Some(TimeInterval::After(at("2020-01-01T03:00:00Z"))));
+}
+
+/// Clause 6.3.10: a source stopping at 03:00 whose methods obtained no value
+/// names no period of its page, which is still complete up to the stop, so the
+/// range ends there and the continuation opens there.
+#[tokio::test]
+async fn an_aggregated_merge_naming_no_period_ends_on_the_stop() {
+    let sources = [source(&[range("2020-01-01T00:00:00Z", "2020-01-01T03:00:00Z")]).await];
+    let mut completeness = HistoryCompleteness::of(&params(None), None, &sources).expect("a readable window");
+    let mut page = aggregated_page();
+    for history in &mut page {
+        let TemporalHistory::Aggregates(entity) = history else {
+            panic!("a history of aggregates");
+        };
+        for attribute in entity.attrs.values_mut().flatten() {
+            attribute.periods.clear();
+            attribute.aggregates.clear();
+        }
+    }
+    completeness.trim(&mut page, TimeProp::Observed);
+    let reported = completeness.range(&page, TimeProp::Observed).expect("a partial response");
+    let stop = at("2020-01-01T03:00:00Z");
+    assert_eq!(reported.observed, Some((stop, stop)));
+    assert_eq!(reported.next.map(|next| next.interval), Some(TimeInterval::After(stop)));
 }
 
 /// Backwards the periods from 03:00 on stay, the one starting on the bound

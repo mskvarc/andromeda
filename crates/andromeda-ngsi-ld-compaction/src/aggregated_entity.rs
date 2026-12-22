@@ -47,7 +47,7 @@ mod tests {
     use crate::{aggregated_entity::aggregated_entity, name_compaction::NameCompaction};
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
-    use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow};
+    use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow, period_bounds::PeriodBounds};
 
     /// A row of one attribute, every aggregate absent.
     fn row(attribute: &str) -> TemporalAggregationRow {
@@ -55,8 +55,10 @@ mod tests {
             attribute_name: attribute.parse().expect("an attribute name"),
             attribute_type: AttributeType::Property,
             dataset_id: None,
-            bucket_start: None,
-            bucket_end: None,
+            period: PeriodBounds {
+                start: "2024-01-01T00:00:00Z".parse().expect("a valid instant"),
+                end: "2024-01-02T00:00:00Z".parse().expect("a valid instant"),
+            },
             avg: None,
             min: None,
             max: None,

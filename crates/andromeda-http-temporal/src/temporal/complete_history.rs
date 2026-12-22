@@ -21,7 +21,9 @@
 //! leave the page no instance at all, the page could not advance, so the stop
 //! is taken inclusively and the source is reported (clause 6.3.17): what it
 //! held at that instant beyond its page is not reached. An aggregated period
-//! is whole, so every stop of an aggregated merge is inclusive.
+//! is whole, so every stop of an aggregated merge is inclusive. A source whose
+//! methods obtained no value on its page names no period of it, so a page
+//! holding no other period ends on the stop itself.
 
 use crate::temporal::TemporalQueryParameters;
 use andromeda_federation::{incomplete_answer::history_cut_short, outcome::ForwardedTemporalEntities, partial_page::PartialPage};
@@ -34,7 +36,7 @@ use andromeda_ngsi_ld_query::temporal::{
     instance_page::{InstancePage, PageDirection},
     window::{TemporalWindow, TimeInterval},
 };
-use andromeda_ngsi_ld_render::temporal::page_cut::PageCut;
+use andromeda_ngsi_ld_render::temporal::{history_row::TimeRange, page_cut::PageCut};
 use andromeda_temporal::{error::TemporalError, service::TemporalRange};
 use chrono::{DateTime, Utc};
 
@@ -103,6 +105,18 @@ impl MergedForm {
             MergedForm::Periods
         } else {
             MergedForm::Instances
+        }
+    }
+
+    /// The range of a page of this form that holds no instant of its own and
+    /// is complete up to `stop`.
+    ///
+    /// Aggregates of which no method obtained a value hold no period to read
+    /// one from, although the page serves the history before the stop.
+    const fn range_up_to(self, stop: DateTime<Utc>) -> Option<TimeRange> {
+        match self {
+            MergedForm::Instances => None,
+            MergedForm::Periods => Some((stop, stop)),
         }
     }
 
@@ -285,13 +299,13 @@ impl HistoryCompleteness {
             HistoryCompleteness::Local(range) => range,
             HistoryCompleteness::Complete => None,
             HistoryCompleteness::UpTo(bound) => {
-                let observed = instant_span(page, timeproperty);
+                let form = MergedForm::of(page);
+                let observed = instant_span(page, timeproperty).or_else(|| form.range_up_to(bound.stop.at));
                 let edge = observed.map(|(least, most)| match bound.direction {
                     PageDirection::Forward => most,
                     PageDirection::Backward { .. } => least,
                 });
-                let next = edge
-                    .and_then(|edge| TemporalContinuation::following(bound.interval, bound.direction, MergedForm::of(page).edge(edge), bound.fewest_served));
+                let next = edge.and_then(|edge| TemporalContinuation::following(bound.interval, bound.direction, form.edge(edge), bound.fewest_served));
                 Some(TemporalRange {
                     interval: bound.interval,
                     observed,

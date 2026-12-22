@@ -1,7 +1,7 @@
 //! Retrieve Temporal Evolution in aggregated representation (clause 4.5.19) answered to a test that reads the answer
-//! itself: an aggregate the broker answers as `null` (a method that yields nothing over the period) cannot be held by
-//! the typed aggregated reader, and a page reached through a `Link` is a body, not an answer of the typed client. The
-//! request is the typed operation, sent unchecked; the answer comes back as received.
+//! itself: the typed aggregated reader holds neither an attribute aggregated under a type other than `Property` and
+//! `Relationship` nor one aggregated once per dataset, and a page reached through a `Link` is a body, not an answer of
+//! the typed client. The request is the typed operation, sent unchecked; the answer comes back as received.
 
 use crate::broker::BrokerClient;
 use bytes::Bytes;

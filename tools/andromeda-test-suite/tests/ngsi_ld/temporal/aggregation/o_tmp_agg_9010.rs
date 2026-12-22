@@ -26,11 +26,12 @@ use ngsi_ld::{
 use sonic_rs::Value;
 
 /// Pins: avg, min, max, stddev, sum or sumsq over a `ListRelationship` or a multi-member `VocabProperty` named in
-/// attrs answers 400 `InvalidRequest` and `totalCount` answers 2; without attrs every arithmetic method answers a
-/// null value for both
-/// Clause: Table 4.5.19.1-2, Table 4.5.19.1-3, 4.5.20.2, 4.5.22.1, 5.7.3.4
+/// attrs answers 400 `InvalidRequest` and `totalCount` answers 2; without attrs every arithmetic method answers an
+/// empty array for both
+/// Clause: 4.5.0, Table 4.5.19.1-2, Table 4.5.19.1-3, 4.5.20.2, 4.5.22.1, 5.7.3.4
 /// Recorded: Tables 4.5.19.1-1 to 4.5.19.1-3 mark a method N/A for a value datatype and do not say how N/A is
-/// answered; Andromeda refuses a request whose attrs names an attribute of that datatype with 400 `InvalidRequest`
+/// answered; Andromeda refuses a request whose attrs names an attribute of that datatype with 400 `InvalidRequest`, and
+/// answers no period for one the request does not name, since 4.5.0 rules out null
 /// Recorded: the two lists hold 2 and 4 members, so an aggregation by list size would answer avg 3.
 #[gtest]
 #[tokio::test]
@@ -100,8 +101,6 @@ async fn o_tmp_agg_9010_a_list_relationship_and_a_vocab_property_admit_counting_
         expect_that!(counted.body(), json_count(&format!("$.{attribute}.totalCount"), 1));
         expect_that!(counted.body(), json_number_equals(&format!("$.{attribute}.totalCount[0][0]"), 2.0));
     }
-    // The null aggregates the arithmetic methods answer without attrs are held by no typed reader, so the typed
-    // request is answered as received.
     let methods = "avg,min,max,stddev,sum,sumsq".parse::<AggregationMethods>()?;
     let window = temporal_query::after("2023-12-31T00:00:00Z".parse()?)
         .aggregation_methods(methods.as_slice().iter().copied())
@@ -110,8 +109,7 @@ async fn o_tmp_agg_9010_a_list_relationship_and_a_vocab_property_admit_counting_
     expect_that!(unrestricted.status(), eq(StatusCode::OK));
     for attribute in [&route, &categories] {
         for method in methods.as_slice() {
-            expect_that!(unrestricted.body(), json_count(&format!("$.{attribute}.{method}"), 1));
-            expect_that!(unrestricted.body(), json_equals(&format!("$.{attribute}.{method}[0][0]"), Value::default()));
+            expect_that!(unrestricted.body(), json_equals(&format!("$.{attribute}.{method}"), Value::new_array()));
         }
     }
     Ok(())

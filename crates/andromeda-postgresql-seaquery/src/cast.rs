@@ -60,8 +60,7 @@ pub fn cast_compound(expr: SimpleExpr, ty: PostgresType) -> SimpleExpr {
 /// A typed SQL `NULL`, rendered `NULL::ty` inline.
 ///
 /// A column a statement must always project but that carries no value on a given
-/// row - the aggregation `bucket_start`/`bucket_end` over a whole-range group -
-/// is a typed null so the result column keeps its declared type rather than
+/// row is a typed null so the result column keeps its declared type rather than
 /// arriving as an untyped `NULL` the driver cannot decode.
 #[must_use]
 pub fn typed_null(ty: PostgresType) -> SimpleExpr {

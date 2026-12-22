@@ -6,6 +6,11 @@
 //! one map key per grouping term under the grouped extension. The aggregates
 //! are read as the peer computed them: two aggregates of one period are no
 //! aggregate of their union, so nothing here combines them.
+//!
+//! Clause 4.5.0 rules null out as a value, so a triple holding one says that the
+//! peer obtained no value for the period, as a peer leaving the triple out does:
+//! the triple is dropped and the rest of the answer read. The period it names
+//! is still one the attribute was aggregated over.
 
 use crate::{
     attribute::member_value_reading::present_member,
@@ -15,6 +20,7 @@ use crate::{
     temporal::{
         aggregated_entity::{AggregateValue, AggregatedAttribute, AggregatedTemporalEntity, AggregatedTriple, AggregatedValues, MethodAggregate},
         aggregation_row::GroupKeyValue,
+        period_bounds::PeriodBounds,
     },
 };
 use andromeda_ngsi_ld_lexicon::{
@@ -30,7 +36,7 @@ use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, ke
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
-use std::str::FromStr;
+use std::{collections::BTreeSet, str::FromStr};
 use strum::ParseError;
 use thiserror::Error;
 
@@ -126,6 +132,7 @@ fn aggregated_attribute<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedAtt
     };
     let mut family: Option<AttributeType> = None;
     let mut dataset_id: Option<Identifier> = None;
+    let mut periods = BTreeSet::new();
     let mut aggregates = Vec::new();
     for (name, member) in members {
         let at = |error: NodeReadError| error.within_member(&name);
@@ -138,7 +145,7 @@ fn aggregated_attribute<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedAtt
                 let method = AggrMethod::from_str(method).map_err(|source| at(NodeRefusal::Aggregate(AggregateRefusal::UnknownMethod(source)).into()))?;
                 aggregates.push(MethodAggregate {
                     method,
-                    values: aggregated_values(member).map_err(at)?,
+                    values: aggregated_values(member, &mut periods).map_err(at)?,
                 });
             }
         }
@@ -149,24 +156,26 @@ fn aggregated_attribute<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedAtt
     Ok(AggregatedAttribute {
         family: family.ok_or(NodeRefusal::Aggregate(AggregateRefusal::MissingFamily))?,
         dataset_id,
+        periods,
         aggregates,
     })
 }
 
 /// What one method aggregates to: the triples, or the triples nested by group
-/// key.
-fn aggregated_values<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedValues, NodeReadError> {
+/// key. Every period a triple names, one without a value included, joins
+/// `periods`.
+fn aggregated_values<'n, N: CompactNode<'n>>(node: N, periods: &mut BTreeSet<PeriodBounds>) -> Result<AggregatedValues, NodeReadError> {
     match node.shape() {
         NodeShape::Array(triples) => triples
             .into_iter()
             .enumerate()
-            .map(|(index, triple)| aggregated_triple(triple).map_err(|error| error.within_element(index)))
+            .filter_map(|(index, triple)| aggregated_triple(triple, periods).map_err(|error| error.within_element(index)).transpose())
             .collect::<Result<Vec<_>, _>>()
             .map(AggregatedValues::Triples),
         NodeShape::Object(groups) => {
             let mut grouped = IndexMap::with_capacity(groups.len());
             for (key, group) in groups {
-                let nested = aggregated_values(group).map_err(|error| error.within_member(&key))?;
+                let nested = aggregated_values(group, periods).map_err(|error| error.within_member(&key))?;
                 grouped.insert(group_key(&key), nested);
             }
             Ok(AggregatedValues::Grouped(grouped))
@@ -189,28 +198,28 @@ fn group_key(key: &str) -> GroupKeyValue {
     }
 }
 
-/// One `[value, start, end]` triple.
-fn aggregated_triple<'n, N: CompactNode<'n>>(node: N) -> Result<AggregatedTriple, NodeReadError> {
+/// One `[value, start, end]` triple, whose period joins `periods`; `None` for
+/// one without a value, or without one of the instants that bound its period.
+fn aggregated_triple<'n, N: CompactNode<'n>>(node: N, periods: &mut BTreeSet<PeriodBounds>) -> Result<Option<AggregatedTriple>, NodeReadError> {
     let NodeShape::Array(elements) = node.shape() else {
         return Err(NodeRefusal::Aggregate(AggregateRefusal::NotATriple).into());
     };
     let [value, start, end] = <[N; 3]>::try_from(elements).map_err(|_| NodeRefusal::Aggregate(AggregateRefusal::NotATriple))?;
-    Ok(AggregatedTriple {
-        value: aggregate_value(value)?,
-        start: instant(start)?,
-        end: instant(end)?,
-    })
+    let value = aggregate_value(value)?;
+    let period = instant(start)?.zip(instant(end)?).map(|(start, end)| PeriodBounds { start, end });
+    periods.extend(period);
+    Ok(value.zip(period).map(|(value, period)| AggregatedTriple { value, period }))
 }
 
-/// The value of one period.
-fn aggregate_value<'n, N: CompactNode<'n>>(node: N) -> Result<AggregateValue, NodeReadError> {
+/// The value of one period, or `None` for null.
+fn aggregate_value<'n, N: CompactNode<'n>>(node: N) -> Result<Option<AggregateValue>, NodeReadError> {
     match node.shape() {
-        NodeShape::Null => Ok(AggregateValue::Absent),
-        NodeShape::Boolean(flag) => Ok(AggregateValue::Boolean(flag)),
+        NodeShape::Null => Ok(None),
+        NodeShape::Boolean(flag) => Ok(Some(AggregateValue::Boolean(flag))),
         NodeShape::Number(text) => JsonNumber::from_str(&text)
-            .map(AggregateValue::Number)
+            .map(|number| Some(AggregateValue::Number(number)))
             .map_err(|_| NodeRefusal::Aggregate(AggregateRefusal::ValueShape).into()),
-        NodeShape::String(text) => Ok(AggregateValue::Text(text.into_owned())),
+        NodeShape::String(text) => Ok(Some(AggregateValue::Text(text.into_owned()))),
         NodeShape::Array(_) | NodeShape::Object(_) | NodeShape::Geometry(_) => Err(NodeRefusal::Aggregate(AggregateRefusal::ValueShape).into()),
     }
 }
@@ -231,8 +240,15 @@ fn instant<'n, N: CompactNode<'n>>(node: N) -> Result<Option<DateTime<Utc>>, Nod
 
 #[cfg(test)]
 mod tests {
-    use crate::temporal::aggregated_entity::{AggregateValue, AggregatedTemporalEntity, AggregatedValues};
+    use crate::temporal::{
+        aggregated_entity::{AggregateValue, AggregatedTemporalEntity, AggregatedTriple, AggregatedValues},
+        aggregation_row::GroupKeyValue,
+        period_bounds::PeriodBounds,
+    };
     use andromeda_json_literal::raw_json::RawJson;
+    use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, time::date_time::NgsiLdDateTime};
+    use andromeda_ngsi_ld_number::JsonNumber;
+    use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use sonic_rs::{Value, json};
 
@@ -241,23 +257,82 @@ mod tests {
         AggregatedTemporalEntity::from_node(raw.piece()).expect("an aggregated entity")
     }
 
-    /// The aggregated entity a peer wrote is written back as it was read.
+    fn period(start: &str, end: &str) -> PeriodBounds {
+        let instant = |raw: &str| raw.parse::<NgsiLdDateTime>().expect("a valid instant").get();
+        PeriodBounds {
+            start: instant(start),
+            end: instant(end),
+        }
+    }
+
+    /// The aggregate a peer wrote is read as the triples it holds.
     #[test]
     fn an_aggregated_answer_is_read_triple_by_triple() {
         let entity = read(&json!({
             "id": "urn:ngsi-ld:Vehicle:1",
             "type": "Vehicle",
-            "weight": {"type": "Property", "datasetId": "urn:ngsi-ld:Dataset:a", "avg": [[2.5, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"], [null, null, null]]}
+            "weight": {"type": "Property", "datasetId": "urn:ngsi-ld:Dataset:a", "avg": [[2.5, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"]]}
         }));
         let attribute = &entity.attrs["weight"][0];
         assert_eq!(attribute.dataset_id.as_ref().map(ToString::to_string), Some("urn:ngsi-ld:Dataset:a".to_owned()));
         let AggregatedValues::Triples(triples) = &attribute.aggregates[0].values else {
             panic!("the answer is not grouped");
         };
-        assert_eq!(triples.len(), 2);
+        assert_eq!(triples.len(), 1);
         assert!(matches!(triples[0].value, AggregateValue::Number(_)));
-        assert!(matches!(triples[1].value, AggregateValue::Absent));
-        assert!(triples[0].start.is_some() && triples[1].start.is_none());
+        assert_eq!(triples[0].period, period("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"));
+    }
+
+    /// Clause 4.5.0 rules null out as a value, so an element holding one is no
+    /// aggregate and the rest of the answer is read without it. The period such
+    /// an element names is still one the peer aggregated; an element bounded by
+    /// null names none.
+    #[test]
+    fn an_element_holding_null_is_dropped_and_its_period_kept() {
+        let entity = read(&json!({
+            "id": "urn:ngsi-ld:Vehicle:1",
+            "type": "Vehicle",
+            "weight": {
+                "type": "Property",
+                "stddev": [
+                    [null, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"],
+                    [2, "2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"],
+                    [3, "2026-01-01T02:00:00Z", null],
+                    [null, null, null]
+                ],
+                "avg": [],
+                "totalCount": {"KGM": [[null, "2026-01-01T02:00:00Z", "2026-01-01T03:00:00Z"]]}
+            }
+        }));
+        let attribute = &entity.attrs["weight"][0];
+        let of = |method: AggrMethod| {
+            let aggregate = attribute.aggregates.iter().find(|aggregate| aggregate.method == method);
+            &aggregate.expect("a method the answer holds").values
+        };
+        let second = period("2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z");
+        assert_eq!(
+            *of(AggrMethod::StdDev),
+            AggregatedValues::Triples(vec![AggregatedTriple {
+                value: AggregateValue::Number(JsonNumber::from(2)),
+                period: second,
+            }])
+        );
+        assert_eq!(*of(AggrMethod::Avg), AggregatedValues::Triples(Vec::new()));
+        assert_eq!(
+            *of(AggrMethod::TotalCount),
+            AggregatedValues::Grouped(IndexMap::from([(
+                GroupKeyValue::Value("KGM".to_owned()),
+                AggregatedValues::Triples(Vec::new())
+            )]))
+        );
+        assert_eq!(
+            attribute.periods.iter().copied().collect::<Vec<_>>(),
+            vec![
+                period("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"),
+                second,
+                period("2026-01-01T02:00:00Z", "2026-01-01T03:00:00Z"),
+            ]
+        );
     }
 
     /// The grouped extension nests the triples under one map key per term.
@@ -266,7 +341,10 @@ mod tests {
         let entity = read(&json!({
             "id": "urn:ngsi-ld:Vehicle:1",
             "type": "Vehicle",
-            "weight": {"type": "Property", "totalCount": {"KGM": [[2, null, null]], "@none": [[1, null, null]]}}
+            "weight": {"type": "Property", "totalCount": {
+                "KGM": [[2, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"]],
+                "@none": [[1, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"]]
+            }}
         }));
         let AggregatedValues::Grouped(groups) = &entity.attrs["weight"][0].aggregates[0].values else {
             panic!("the answer is grouped");

@@ -4,6 +4,7 @@ use crate::{
         StreamExtent,
         aggregated_entity::{AggregateValue, AggregatedTemporalEntity, AggregatedTriple, AggregatedValues},
         aggregation_row::{AggregationAverage, AggregationMinMax, GroupKeyValue, TemporalAggregationRow},
+        period_bounds::PeriodBounds,
         temporal_document::MergeMode,
     },
 };
@@ -22,14 +23,21 @@ fn weight() -> AttributeName {
     WEIGHT.parse().expect("a valid attribute name")
 }
 
-/// One period of the weight attribute, every aggregate absent.
+/// The period from `start` to `end`.
+fn period(start: &str, end: &str) -> PeriodBounds {
+    PeriodBounds {
+        start: instant(start),
+        end: instant(end),
+    }
+}
+
+/// One period of the weight attribute, no method having obtained a value.
 fn bucket(start: &str, end: &str) -> TemporalAggregationRow {
     TemporalAggregationRow {
         attribute_name: weight(),
         attribute_type: AttributeType::Property,
         dataset_id: Some("urn:ngsi-ld:Dataset:a".parse().expect("a dataset identifier")),
-        bucket_start: Some(instant(start)),
-        bucket_end: Some(instant(end)),
+        period: period(start, end),
         avg: None,
         min: None,
         max: None,
@@ -80,13 +88,11 @@ fn a_period_holding_no_instance_has_no_triple() {
         &vec![
             AggregatedTriple {
                 value: AggregateValue::Number(JsonNumber::from(10)),
-                start: Some(instant("2026-01-01T00:00:00Z")),
-                end: Some(instant("2026-01-01T01:00:00Z")),
+                period: period("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"),
             },
             AggregatedTriple {
                 value: AggregateValue::Number(JsonNumber::from(20)),
-                start: Some(instant("2026-01-01T02:00:00Z")),
-                end: Some(instant("2026-01-01T03:00:00Z")),
+                period: period("2026-01-01T02:00:00Z", "2026-01-01T03:00:00Z"),
             },
         ]
     );
@@ -110,7 +116,7 @@ fn aggregated_rows_become_typed_triples() {
     };
     pretty_assertions::assert_eq!(avg.len(), 2);
     pretty_assertions::assert_eq!(avg[1].value, AggregateValue::Number(JsonNumber::from(3)));
-    pretty_assertions::assert_eq!(avg[0].start, Some(instant("2026-01-01T00:00:00Z")));
+    pretty_assertions::assert_eq!(avg[0].period.start, instant("2026-01-01T00:00:00Z"));
 }
 
 /// The grouped extension nests the triples by group key, in the order of the
@@ -161,10 +167,7 @@ fn hours(from: u32, to: u32) -> Vec<TemporalAggregationRow> {
 #[test]
 fn the_period_span_runs_from_the_first_start_to_the_last_end() {
     let aggregated = entity(&hours(2, 7), &[AggrMethod::TotalCount], 0);
-    pretty_assertions::assert_eq!(
-        aggregated.period_span(),
-        Some((instant("2026-01-01T02:00:00Z"), instant("2026-01-01T07:00:00Z")))
-    );
+    pretty_assertions::assert_eq!(aggregated.period_span(), Some(period("2026-01-01T02:00:00Z", "2026-01-01T07:00:00Z")));
     pretty_assertions::assert_eq!(entity(&[], &[AggrMethod::TotalCount], 0).period_span(), None);
 }
 
@@ -172,16 +175,16 @@ fn the_period_span_runs_from_the_first_start_to_the_last_end() {
 /// entity sets every triple's bounds, at whatever depth a grouping nests them.
 #[test]
 fn closing_the_periods_sets_every_bound_at_any_depth() {
-    let start = instant("2026-01-01T00:00:00Z");
-    let end = instant("2026-01-02T00:00:00Z");
+    let range = period("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
     for depth in [0, 1] {
         let mut rows = hours(2, 4);
         for (index, row) in rows.iter_mut().enumerate() {
+            row.max = Some(AggregationMinMax::Boolean(true));
             row.group_keys = vec![GroupKeyValue::Value(format!("group-{index}"))];
         }
-        let mut aggregated = entity(&rows, &[AggrMethod::TotalCount, AggrMethod::Avg], depth);
-        aggregated.close_periods_to(start, end);
-        pretty_assertions::assert_eq!(aggregated.period_span(), Some((start, end)), "depth {depth}");
+        let mut aggregated = entity(&rows, &[AggrMethod::TotalCount, AggrMethod::Max], depth);
+        aggregated.close_periods_to(range);
+        pretty_assertions::assert_eq!(aggregated.period_span(), Some(range), "depth {depth}");
         for aggregate in &aggregated.attrs[&weight()][0].aggregates {
             let triples: Vec<&AggregatedTriple> = match &aggregate.values {
                 AggregatedValues::Triples(triples) => triples.iter().collect(),
@@ -194,7 +197,7 @@ fn closing_the_periods_sets_every_bound_at_any_depth() {
                     .collect(),
             };
             pretty_assertions::assert_eq!(triples.len(), 2);
-            assert!(triples.iter().all(|triple| triple.start == Some(start) && triple.end == Some(end)));
+            assert!(triples.iter().all(|triple| triple.period == range));
         }
     }
 }
@@ -211,7 +214,11 @@ fn only_the_periods_wholly_on_the_admitted_side_are_retained() {
         }
         let mut aggregated = entity(&rows, &[AggrMethod::TotalCount], depth);
         aggregated.retain_periods(|at| at <= bound);
-        pretty_assertions::assert_eq!(aggregated.period_span(), Some((instant("2026-01-01T02:00:00Z"), bound)), "depth {depth}");
+        pretty_assertions::assert_eq!(
+            aggregated.period_span(),
+            Some(period("2026-01-01T02:00:00Z", "2026-01-01T05:00:00Z")),
+            "depth {depth}"
+        );
     }
 }
 
@@ -233,7 +240,7 @@ fn only_the_periods_lying_wholly_in_the_window_are_retained() {
         aggregated.retain_periods_within(window);
         pretty_assertions::assert_eq!(
             aggregated.period_span(),
-            Some((instant("2026-01-01T03:00:00Z"), instant("2026-01-01T05:00:00Z"))),
+            Some(period("2026-01-01T03:00:00Z", "2026-01-01T05:00:00Z")),
             "depth {depth}"
         );
     }
@@ -243,10 +250,98 @@ fn only_the_periods_lying_wholly_in_the_window_are_retained() {
     pretty_assertions::assert_eq!(outside.period_span(), None);
     let mut unbounded = entity(&hours(2, 7), &[AggrMethod::TotalCount], 0);
     unbounded.retain_periods_within(TimeInterval::Unbounded);
+    pretty_assertions::assert_eq!(unbounded.period_span(), Some(period("2026-01-01T02:00:00Z", "2026-01-01T07:00:00Z")));
+}
+
+/// The triples of the method requested in position `method`, ungrouped.
+fn triples(aggregated: &AggregatedTemporalEntity, method: usize) -> &[AggregatedTriple] {
+    let AggregatedValues::Triples(triples) = &aggregated.attrs[&weight()][0].aggregates[method].values else {
+        panic!("the values are not grouped");
+    };
+    triples
+}
+
+/// Clause 4.5.0 rules null out as a value, so a period a method obtains no
+/// value for has no triple of that method, while the methods that obtain one
+/// keep theirs.
+#[test]
+fn a_method_has_a_triple_only_for_the_periods_it_obtains_a_value_for() {
+    let mut rows = hours(2, 4);
+    rows[1].stddev = Some(JsonNumber::from(3));
+    let aggregated = entity(&rows, &[AggrMethod::StdDev, AggrMethod::Avg, AggrMethod::TotalCount], 0);
     pretty_assertions::assert_eq!(
-        unbounded.period_span(),
-        Some((instant("2026-01-01T02:00:00Z"), instant("2026-01-01T07:00:00Z")))
+        triples(&aggregated, 0),
+        [AggregatedTriple {
+            value: AggregateValue::Number(JsonNumber::from(3)),
+            period: period("2026-01-01T03:00:00Z", "2026-01-01T04:00:00Z"),
+        }]
     );
+    pretty_assertions::assert_eq!(triples(&aggregated, 1), []);
+    pretty_assertions::assert_eq!(triples(&aggregated, 2).len(), 2);
+}
+
+/// A method obtaining no value in a group names the group all the same, so the
+/// methods of one attribute hold the same keys.
+#[test]
+fn every_method_names_the_same_groups() {
+    let mut rows = hours(2, 4);
+    for (row, unit) in rows.iter_mut().zip(["KGM", "GRM"]) {
+        row.group_keys = vec![GroupKeyValue::Value(unit.to_owned())];
+    }
+    rows[1].stddev = Some(JsonNumber::from(3));
+    let aggregated = entity(&rows, &[AggrMethod::StdDev, AggrMethod::TotalCount], 1);
+    let held = |method: usize| {
+        let AggregatedValues::Grouped(groups) = &aggregated.attrs[&weight()][0].aggregates[method].values else {
+            panic!("the values are grouped");
+        };
+        groups
+            .iter()
+            .map(|(key, values)| match values {
+                AggregatedValues::Triples(triples) => (key.as_map_key(), triples.len()),
+                AggregatedValues::Grouped(_) => panic!("one grouping term nests one level"),
+            })
+            .collect::<Vec<_>>()
+    };
+    pretty_assertions::assert_eq!(held(0), [("KGM", 0), ("GRM", 1)]);
+    pretty_assertions::assert_eq!(held(1), [("KGM", 1), ("GRM", 1)]);
+}
+
+/// Clauses 4.5.19.1 and 6.3.10: an attribute no method obtains a value for was
+/// aggregated over its periods all the same, so they report the page, close to
+/// the response's whole range and are cut as any others.
+#[test]
+fn the_periods_no_method_obtains_a_value_for_are_reported_closed_and_cut() {
+    let valueless = || entity(&hours(2, 7), &[AggrMethod::Avg], 0);
+    assert!(valueless().holds_instances());
+    pretty_assertions::assert_eq!(valueless().period_span(), Some(period("2026-01-01T02:00:00Z", "2026-01-01T07:00:00Z")));
+    let mut closed = valueless();
+    let range = period("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
+    closed.close_periods_to(range);
+    pretty_assertions::assert_eq!(closed.period_span(), Some(range));
+    let mut cut = valueless();
+    cut.retain_periods(|at| at <= instant("2026-01-01T05:00:00Z"));
+    pretty_assertions::assert_eq!(cut.period_span(), Some(period("2026-01-01T02:00:00Z", "2026-01-01T05:00:00Z")));
+}
+
+/// Clause 4.11: an attribute no method obtains a value for is held to the
+/// window by the periods it was aggregated over, and stays when its holder
+/// names none, having been asked for the window itself.
+#[test]
+fn a_window_removes_a_valueless_attribute_only_when_its_periods_lie_outside() {
+    let outside = TimeInterval::After(instant("2026-01-02T00:00:00Z"));
+    let inside = TimeInterval::After(instant("2026-01-01T00:00:00Z"));
+    for (interval, held) in [(outside, false), (inside, true)] {
+        let mut valueless = entity(&hours(2, 7), &[AggrMethod::Avg], 0);
+        valueless.retain_periods_within(interval);
+        pretty_assertions::assert_eq!(valueless.holds_instances(), held, "{interval:?}");
+    }
+    let mut unnamed = entity(&hours(2, 7), &[AggrMethod::Avg], 0);
+    for attribute in unnamed.attrs.values_mut().flatten() {
+        attribute.periods.clear();
+    }
+    unnamed.retain_periods_within(outside);
+    assert!(unnamed.holds_instances());
+    pretty_assertions::assert_eq!(unnamed.period_span(), None);
 }
 
 /// Clause 4.16: two holders' aggregates of one id are of one Entity, whose

@@ -23,6 +23,7 @@ use andromeda_ngsi_ld_model::{
         StreamExtent,
         aggregated_entity::AggregatedTemporalEntity,
         aggregation_row::{AggregationAverage, AggregationMinMax, GroupKeyValue, TemporalAggregationRow},
+        period_bounds::PeriodBounds,
         temporal_attribute::TemporalAttribute,
         temporal_body::TemporalBody,
         temporal_entity::TemporalEntity,
@@ -315,14 +316,16 @@ fn instant(raw: &str) -> DateTime<Utc> {
     raw.parse::<NgsiLdDateTime>().expect("valid instant").get()
 }
 
-/// One period of one attribute instance, with every aggregate absent.
-fn bucket(bucket_start: Option<&str>, bucket_end: Option<&str>) -> TemporalAggregationRow {
+/// One period of one attribute instance, no method having obtained a value.
+fn bucket(start: &str, end: &str) -> TemporalAggregationRow {
     TemporalAggregationRow {
         attribute_name: WEIGHT.parse().expect("valid attribute name"),
         attribute_type: AttributeType::Property,
         dataset_id: None,
-        bucket_start: bucket_start.map(instant),
-        bucket_end: bucket_end.map(instant),
+        period: PeriodBounds {
+            start: instant(start),
+            end: instant(end),
+        },
         avg: None,
         min: None,
         max: None,
@@ -334,6 +337,17 @@ fn bucket(bucket_start: Option<&str>, bucket_end: Option<&str>) -> TemporalAggre
         group_keys: Vec::new(),
         stream_extent: StreamExtent::Whole,
     }
+}
+
+/// The hour from midnight of one attribute instance, no method having obtained
+/// a value.
+fn first_hour() -> TemporalAggregationRow {
+    bucket("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z")
+}
+
+/// The one triple of a method obtaining `value` over the hour from midnight.
+fn over_first_hour(value: &Value) -> Value {
+    json!([[value, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"]])
 }
 
 /// The body the aggregated evolution of `rows` is written as.
@@ -365,7 +379,7 @@ fn aggregated(rows: &[TemporalAggregationRow], methods: &[AggrMethod], depth: us
 /// period.
 #[test]
 fn aggregated_values_write_method_triples() {
-    let mut row = bucket(Some("2026-01-01T00:00:00Z"), Some("2026-01-01T01:00:00Z"));
+    let mut row = first_hour();
     row.avg = Some(AggregationAverage::Number(JsonNumber::from_str("2.5").expect("a number")));
     assert_eq!(
         aggregated(&[row], &[AggrMethod::Avg], 0),
@@ -376,17 +390,17 @@ fn aggregated_values_write_method_triples() {
 /// An exact integer beyond 2^53 is written as itself.
 #[test]
 fn an_exact_sum_is_written_as_the_integer_it_is() {
-    let mut row = bucket(None, None);
+    let mut row = first_hour();
     row.sum = Some(JsonNumber::from(9_007_199_254_740_993_i64));
     let instance = aggregated(&[row], &[AggrMethod::Sum], 0);
-    assert_eq!(instance["sum"], json!([[9_007_199_254_740_993_i64, null, null]]));
+    assert_eq!(instance["sum"], over_first_hour(&json!(9_007_199_254_740_993_i64)));
     assert!(sonic_rs::to_string(&instance).expect("serialises").contains("9007199254740993"), "{instance}");
 }
 
 #[test]
 fn every_decimal_aggregate_is_written_without_binary64_conversion() {
     let exact = |value: &str| JsonNumber::from_str(value).expect("supported exact aggregate");
-    let mut row = bucket(None, None);
+    let mut row = first_hour();
     row.avg = Some(AggregationAverage::Number(exact("0.150000000000000005")));
     row.min = Some(AggregationMinMax::Number(exact("0.100000000000000005")));
     row.max = Some(AggregationMinMax::Number(exact("0.200000000000000005")));
@@ -432,39 +446,70 @@ fn each_extremum_family_is_written_in_its_own_json_shape() {
         ),
     ];
     for (extremum, expected) in cases {
-        let mut row = bucket(None, None);
+        let mut row = first_hour();
         row.min = Some(extremum.clone());
         let instance = aggregated(&[row], &[AggrMethod::Min], 0);
-        assert_eq!(instance["min"], json!([[expected, null, null]]), "{extremum:?}");
+        assert_eq!(instance["min"], over_first_hour(&expected), "{extremum:?}");
     }
 }
 
-/// A method the row carries no value for is a null member of its triple.
+/// Clause 4.5.0 rules null out as a value, so a period a method obtains no
+/// value for has no element: a method with no value at all is written as an
+/// empty array beside the others.
 #[test]
-fn an_absent_aggregate_is_written_as_a_null_member_of_its_triple() {
-    let instance = aggregated(&[bucket(Some("2026-01-01T00:00:00Z"), Some("2026-01-01T01:00:00Z"))], &[AggrMethod::Avg], 0);
-    assert_eq!(instance["avg"], json!([[null, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"]]));
+fn a_method_without_a_value_is_written_as_an_empty_array() {
+    let mut second = bucket("2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z");
+    second.total_count = Some(1);
+    second.max = Some(AggregationMinMax::String("open".to_owned()));
+    let mut first = first_hour();
+    first.total_count = Some(2);
+    let instance = aggregated(&[first, second], &[AggrMethod::Avg, AggrMethod::Max, AggrMethod::TotalCount], 0);
+    assert_eq!(
+        instance,
+        json!({
+            "type": "Property",
+            "avg": [],
+            "max": [["open", "2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"]],
+            "totalCount": [
+                [2, "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"],
+                [1, "2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"],
+            ],
+        })
+    );
+}
+
+/// Every method of a grouped aggregation names the same groups, a group the
+/// method obtains no value in holding an empty array.
+#[test]
+fn a_group_without_a_value_is_written_as_an_empty_array() {
+    let mut deviating = grouped_bucket(2, vec![GroupKeyValue::Value("GRM".to_owned())]);
+    deviating.stddev = Some(JsonNumber::from(3));
+    let single = grouped_bucket(1, vec![GroupKeyValue::Value("KGM".to_owned())]);
+    let instance = aggregated(&[deviating, single], &[AggrMethod::StdDev, AggrMethod::TotalCount], 1);
+    assert_eq!(instance["stddev"], json!({"GRM": over_first_hour(&json!(3)), "KGM": []}));
+    assert_eq!(
+        instance["totalCount"],
+        json!({"GRM": over_first_hour(&json!(2)), "KGM": over_first_hour(&json!(1))})
+    );
 }
 
 /// Bucket bounds derived from a `timeAt` carrying milliseconds are written
 /// with them.
 #[test]
 fn bucket_bounds_keep_the_sub_second_precision_of_the_window() {
-    let instance = aggregated(
-        &[bucket(Some("2026-01-01T00:00:00.050Z"), Some("2026-01-01T00:00:00.200Z"))],
-        &[AggrMethod::TotalCount],
-        0,
-    );
-    assert_eq!(instance["totalCount"], json!([[null, "2026-01-01T00:00:00.050Z", "2026-01-01T00:00:00.200Z"]]));
+    let mut row = bucket("2026-01-01T00:00:00.050Z", "2026-01-01T00:00:00.200Z");
+    row.total_count = Some(1);
+    let instance = aggregated(&[row], &[AggrMethod::TotalCount], 0);
+    assert_eq!(instance["totalCount"], json!([[1, "2026-01-01T00:00:00.050Z", "2026-01-01T00:00:00.200Z"]]));
 }
 
 /// Clause 4.5.4: two instances told apart by `datasetId` are an array of two
 /// objects.
 #[test]
 fn two_dataset_instances_are_written_as_an_array_of_instances() {
-    let mut default_instance = bucket(None, None);
+    let mut default_instance = first_hour();
     default_instance.total_count = Some(1);
-    let mut named_instance = bucket(None, None);
+    let mut named_instance = first_hour();
     named_instance.dataset_id = Some("urn:ngsi-ld:Dataset:one".parse().expect("valid dataset id"));
     named_instance.total_count = Some(4);
     let instance = aggregated(&[default_instance, named_instance], &[AggrMethod::TotalCount], 0);
@@ -474,7 +519,7 @@ fn two_dataset_instances_are_written_as_an_array_of_instances() {
 }
 
 fn grouped_bucket(count: i64, keys: Vec<GroupKeyValue>) -> TemporalAggregationRow {
-    let mut row = bucket(None, None);
+    let mut row = first_hour();
     row.total_count = Some(count);
     row.group_keys = keys;
     row
@@ -493,8 +538,8 @@ fn grouping_terms_nest_maps_keyed_by_the_group_value() {
         &[AggrMethod::TotalCount],
         1,
     );
-    assert_eq!(by_unit["totalCount"]["KGM"], json!([[2, null, null]]));
-    assert_eq!(by_unit["totalCount"]["LBR"], json!([[3, null, null]]));
+    assert_eq!(by_unit["totalCount"]["KGM"], over_first_hour(&json!(2)));
+    assert_eq!(by_unit["totalCount"]["LBR"], over_first_hour(&json!(3)));
 
     let by_day = aggregated(
         &[grouped_bucket(
@@ -504,24 +549,24 @@ fn grouping_terms_nest_maps_keyed_by_the_group_value() {
         &[AggrMethod::TotalCount],
         2,
     );
-    assert_eq!(by_day["totalCount"]["KGM"]["2026-01-01T00:00:00Z"], json!([[5, null, null]]));
+    assert_eq!(by_day["totalCount"]["KGM"]["2026-01-01T00:00:00Z"], over_first_hour(&json!(5)));
 
     let reserved = aggregated(
         &[grouped_bucket(1, vec![GroupKeyValue::Absent]), grouped_bucket(2, vec![GroupKeyValue::Null])],
         &[AggrMethod::TotalCount],
         1,
     );
-    assert_eq!(reserved["totalCount"]["@none"], json!([[1, null, null]]));
-    assert_eq!(reserved["totalCount"]["urn:ngsi-ld:null"], json!([[2, null, null]]));
+    assert_eq!(reserved["totalCount"]["@none"], over_first_hour(&json!(1)));
+    assert_eq!(reserved["totalCount"]["urn:ngsi-ld:null"], over_first_hour(&json!(2)));
 }
 
 /// Clause 4.3.6.8 over an aggregated entity: below 1.3 the `datasetId` set
 /// collapses to its default instance.
 #[test]
 fn an_aggregated_entity_collapses_its_dataset_set_below_1_3() {
-    let mut default_instance = bucket(None, None);
+    let mut default_instance = first_hour();
     default_instance.total_count = Some(1);
-    let mut named_instance = bucket(None, None);
+    let mut named_instance = first_hour();
     named_instance.dataset_id = Some("urn:ngsi-ld:Dataset:one".parse().expect("valid dataset id"));
     named_instance.total_count = Some(4);
     let entity = AggregatedTemporalEntity::from_rows(
@@ -548,7 +593,7 @@ fn an_aggregated_entity_collapses_its_dataset_set_below_1_3() {
 /// an aggregated one too; `@context` is no Entity member and stays.
 #[test]
 fn an_aggregated_entity_writes_the_id_and_type_its_projection_keeps() {
-    let mut row = bucket(None, None);
+    let mut row = first_hour();
     row.total_count = Some(1);
     let body = TemporalBody::Aggregated(AggregatedTemporalEntity::from_rows(
         "urn:ngsi-ld:Vehicle:1".parse().expect("an identifier"),
@@ -599,7 +644,7 @@ fn a_response_context_member_comes_first_in_every_temporal_body() {
         let text = embedded_text(&evolution, representation);
         assert!(text.starts_with(r#"{"@context":"https://example.org/ctx.jsonld","#), "{text}");
     }
-    let mut row = bucket(None, None);
+    let mut row = first_hour();
     row.total_count = Some(1);
     let aggregate = TemporalBody::Aggregated(AggregatedTemporalEntity::from_rows(
         "urn:ngsi-ld:Vehicle:1".parse().expect("an identifier"),

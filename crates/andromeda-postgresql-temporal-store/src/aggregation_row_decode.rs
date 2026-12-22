@@ -10,8 +10,8 @@
 //! Nothing here converts a failure into an absent value. An aggregate column the
 //! statement did not project is genuinely absent, and that is the only case that
 //! yields nothing; a column that is present but unreadable is a typed error,
-//! because reporting it as JSON `null` would claim the database computed no
-//! aggregate when in truth the broker could not read the one it computed.
+//! because reporting no value would claim the database computed no aggregate
+//! when in truth the broker could not read the one it computed.
 
 use crate::{
     error::TemporalStoreError,
@@ -20,7 +20,10 @@ use crate::{
     stored_history_error::{StoredHistoryError, UnitCodeColumn},
 };
 use andromeda_ngsi_ld_lexicon::time::time_of_day::NgsiLdTime;
-use andromeda_ngsi_ld_model::temporal::aggregation_row::{AggregationAverage, AggregationMinMax, TemporalAggregationRow};
+use andromeda_ngsi_ld_model::temporal::{
+    aggregation_row::{AggregationAverage, AggregationMinMax, TemporalAggregationRow},
+    period_bounds::PeriodBounds,
+};
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_postgresql_attribute_instance::stored_number::StoredNumber;
 use andromeda_postgresql_stored_values::{
@@ -57,8 +60,10 @@ pub(crate) fn decode_aggregation_row(row: &PgRow, span: &AggregationGroupSpan) -
         attribute_name: span.attribute_name.clone(),
         attribute_type: attribute_type_of(span.families.lowest),
         dataset_id: decode_dataset_id(row)?,
-        bucket_start: projected_column(row, AggregationColumn::BucketStart.into())?,
-        bucket_end: projected_column(row, AggregationColumn::BucketEnd.into())?,
+        period: PeriodBounds {
+            start: decode_period_bound(row, AggregationColumn::BucketStart)?,
+            end: decode_period_bound(row, AggregationColumn::BucketEnd)?,
+        },
         avg: decode_average(row, value_shape)?,
         min: decode_extremum(row, value_shape, ExtremumColumns::MIN)?,
         max: decode_extremum(row, value_shape, ExtremumColumns::MAX)?,
@@ -72,6 +77,14 @@ pub(crate) fn decode_aggregation_row(row: &PgRow, span: &AggregationGroupSpan) -
         group_keys: Vec::new(),
         stream_extent: decode_stream_extent(row)?,
     })
+}
+
+/// Read one bound of the period a row aggregates.
+///
+/// A row aggregates only instances carrying an instant on the axis, so an open
+/// side of a whole range is the extreme of at least one instant.
+fn decode_period_bound(row: &PgRow, column: AggregationColumn) -> Result<DateTime<Utc>, TemporalStoreError> {
+    Ok(projected_column(row, column.into())?.ok_or(StoredAggregationError::Absent { column })?)
 }
 
 /// The three columns one extremum is projected into, one per stored value

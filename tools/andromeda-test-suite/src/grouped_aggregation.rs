@@ -13,7 +13,7 @@ use ngsi_ld::{
     http::UncheckedRequest,
     model::{EntityId, EntityTypeName, NameError, Uri, UriError},
 };
-use sonic_rs::{JsonContainerTrait, JsonValueTrait, Object, Value, ValueRef};
+use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Object, Value, ValueRef};
 use std::collections::BTreeMap;
 
 /// Why an answer is not a grouped aggregated temporal entity.
@@ -43,7 +43,7 @@ pub enum GroupedError {
     /// A `datasetId` is not a URI.
     #[error("datasetId {0} is not a URI")]
     DatasetId(Value),
-    /// The periods of a group hold no first period whose first item is a number.
+    /// The first period of a group has no first item that is a number.
     #[error("the group periods {0} hold no period with a number")]
     GroupWithoutNumber(Value),
     /// An item of an attribute written as an array is not an object.
@@ -70,15 +70,23 @@ pub fn grouped_request(client: &BrokerClient, id: &EntityId, query: &str) -> Res
 pub struct GroupedSeries {
     /// The dataset the series aggregates, when the answer names one.
     pub dataset_id: Option<Uri>,
-    /// For each method, the first aggregate value of the first period of each group.
-    aggregates: BTreeMap<String, BTreeMap<String, f64>>,
+    /// For each method, the first aggregate value of the first period of each group, `None` for a group without a
+    /// period.
+    aggregates: BTreeMap<String, BTreeMap<String, Option<f64>>>,
 }
 
 impl GroupedSeries {
-    /// The first aggregate value of `method` for the group `group`.
+    /// The first aggregate value of `method` for the group `group`, `None` when the method holds no such group or no
+    /// period in it.
     #[must_use]
     pub fn group_value(&self, method: &str, group: &str) -> Option<f64> {
-        self.aggregates.get(method).and_then(|groups| groups.get(group)).copied()
+        self.aggregates.get(method).and_then(|groups| groups.get(group)).copied().flatten()
+    }
+
+    /// The keys of the groups `method` holds, in order, a group without a period included.
+    #[must_use]
+    pub fn group_keys(&self, method: &str) -> Vec<&str> {
+        self.aggregates.get(method).into_iter().flat_map(BTreeMap::keys).map(String::as_str).collect()
     }
 
     /// The number of groups `method` holds, 0 when the series has no such method.
@@ -107,18 +115,21 @@ impl GroupedSeries {
         Ok(GroupedSeries { dataset_id, aggregates })
     }
 
-    /// The first aggregate value of each group of one method.
-    fn groups(groups: &Object) -> Result<BTreeMap<String, f64>, GroupedError> {
+    /// The first aggregate value of each group of one method, `None` for a group without a period.
+    fn groups(groups: &Object) -> Result<BTreeMap<String, Option<f64>>, GroupedError> {
         groups
             .iter()
             .map(|(group, periods)| {
+                if periods.as_array().is_some_and(Array::is_empty) {
+                    return Ok((group.to_owned(), None));
+                }
                 periods
                     .as_array()
                     .and_then(|periods| periods.first())
                     .and_then(Value::as_array)
                     .and_then(|period| period.first())
                     .and_then(Value::as_f64)
-                    .map(|value| (group.to_owned(), value))
+                    .map(|value| (group.to_owned(), Some(value)))
                     // The error owns the periods it names; the answer keeps its own.
                     .ok_or_else(|| GroupedError::GroupWithoutNumber(periods.clone()))
             })
@@ -253,6 +264,19 @@ mod tests {
         expect_that!(series.group_value("avg", "HM"), some(eq(35.0)));
         expect_that!(series.group_count("avg"), eq(2));
         verify_that!(series.group_count("sum"), eq(0))
+    }
+
+    #[gtest]
+    fn a_group_without_a_period_is_held_without_a_value() -> Result<()> {
+        let entity = GroupedEntity::read(&answer(
+            r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","speed":{"type":"Property","stddev":{"KMH":[],"HM":[[35,"a","b"]]}}}"#,
+        ))?;
+        let series = entity.attribute("speed").and_then(GroupedAttribute::single).or_fail()?;
+        expect_that!(series.group_value("stddev", "KMH"), none());
+        expect_that!(series.group_value("stddev", "HM"), some(eq(35.0)));
+        expect_that!(series.group_keys("stddev"), elements_are![eq(&"HM"), eq(&"KMH")]);
+        let null = answer(r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","speed":{"type":"Property","stddev":{"KMH":[[null,"a","b"]]}}}"#);
+        verify_that!(GroupedEntity::read(&null).is_err(), eq(true))
     }
 
     #[gtest]

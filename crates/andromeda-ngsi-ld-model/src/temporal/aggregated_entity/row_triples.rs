@@ -12,13 +12,17 @@ use indexmap::IndexMap;
 /// The values of one method over a set of rows, nested under one map key per
 /// grouping term.
 ///
+/// A row the method obtained no value for makes no triple. Its group keys nest
+/// the method all the same, so every method of one attribute names the same
+/// groups, one of them holding no triple where the method has no value.
+///
 /// At each level the rows are partitioned by their group-key value at that
 /// level, preserving the order the store returned them in (clause 4.23.2 plus
 /// the query's collation, applied by the SQL `ORDER BY`). The leaf, once every
 /// term has been consumed, is the triple array the standard format emits.
 pub(crate) fn nested(rows: &[&TemporalAggregationRow], method: AggrMethod, level: usize, depth: usize) -> AggregatedValues {
     if level == depth {
-        return AggregatedValues::Triples(rows.iter().map(|row| triple(row, method)).collect());
+        return AggregatedValues::Triples(rows.iter().filter_map(|row| triple(row, method)).collect());
     }
     let mut buckets: IndexMap<GroupKeyValue, Vec<&TemporalAggregationRow>> = IndexMap::new();
     for row in rows {
@@ -33,28 +37,25 @@ pub(crate) fn nested(rows: &[&TemporalAggregationRow], method: AggrMethod, level
     )
 }
 
-/// The `[value, start, end]` triple one method contributes over one row.
-fn triple(row: &TemporalAggregationRow, method: AggrMethod) -> AggregatedTriple {
+/// The `[value, start, end]` triple one method contributes over one row, or
+/// `None` when it obtained no value over its period.
+fn triple(row: &TemporalAggregationRow, method: AggrMethod) -> Option<AggregatedTriple> {
     let value = match method {
-        AggrMethod::TotalCount => row.total_count.map_or(AggregateValue::Absent, AggregateValue::Count),
-        AggrMethod::DistinctCount => row.distinct_count.map_or(AggregateValue::Absent, AggregateValue::Count),
-        AggrMethod::Min => row.min.as_ref().map_or(AggregateValue::Absent, extremum),
-        AggrMethod::Max => row.max.as_ref().map_or(AggregateValue::Absent, extremum),
-        AggrMethod::Avg => row.avg.as_ref().map_or(AggregateValue::Absent, average),
+        AggrMethod::TotalCount => row.total_count.map(AggregateValue::Count),
+        AggrMethod::DistinctCount => row.distinct_count.map(AggregateValue::Count),
+        AggrMethod::Min => row.min.as_ref().map(extremum),
+        AggrMethod::Max => row.max.as_ref().map(extremum),
+        AggrMethod::Avg => row.avg.as_ref().map(average),
         AggrMethod::Sum => number(row.sum.as_ref()),
         AggrMethod::SumSq => number(row.sumsq.as_ref()),
         AggrMethod::StdDev => number(row.stddev.as_ref()),
     };
-    AggregatedTriple {
-        value,
-        start: row.bucket_start,
-        end: row.bucket_end,
-    }
+    value.map(|value| AggregatedTriple { value, period: row.period })
 }
 
 /// An exact number, or nothing.
-fn number(value: Option<&JsonNumber>) -> AggregateValue {
-    value.map_or(AggregateValue::Absent, |number| AggregateValue::Number(number.clone()))
+fn number(value: Option<&JsonNumber>) -> Option<AggregateValue> {
+    value.map(|number| AggregateValue::Number(number.clone()))
 }
 
 /// A typed minimum or maximum, in the family it was observed in.

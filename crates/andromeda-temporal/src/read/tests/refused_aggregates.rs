@@ -21,6 +21,7 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_model::temporal::{
     StreamExtent,
     aggregation_row::{AggregationAverage, TemporalAggregationRow},
+    period_bounds::PeriodBounds,
     temporal_history::TemporalHistory,
 };
 use andromeda_ngsi_ld_number::JsonNumber;
@@ -46,8 +47,10 @@ fn average() -> TemporalAggregationRow {
         attribute_name: "https://example.com/temperature".parse().expect("a valid attribute name"),
         attribute_type: AttributeType::Property,
         dataset_id: None,
-        bucket_start: None,
-        bucket_end: None,
+        period: PeriodBounds {
+            start: "2024-01-01T00:00:00Z".parse().expect("a valid instant"),
+            end: "2024-01-02T00:00:00Z".parse().expect("a valid instant"),
+        },
         avg: Some(AggregationAverage::Number(JsonNumber::from(21))),
         min: None,
         max: None,

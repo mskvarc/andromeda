@@ -8,7 +8,13 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
 use andromeda_ngsi_ld_model::{
     entity_type::EntityTypeValue,
-    temporal::{StreamExtent, aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, temporal_history::TemporalHistory},
+    temporal::{
+        StreamExtent,
+        aggregated_entity::AggregatedTemporalEntity,
+        aggregation_row::TemporalAggregationRow,
+        period_bounds::PeriodBounds,
+        temporal_history::TemporalHistory,
+    },
 };
 use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm};
 use iri_rs::IriBuf;
@@ -65,8 +71,10 @@ fn aggregates(names: &[&str]) -> TemporalHistory {
             attribute_name: name.parse().expect("an attribute name"),
             attribute_type: AttributeType::Property,
             dataset_id: None,
-            bucket_start: None,
-            bucket_end: None,
+            period: PeriodBounds {
+                start: "2024-01-01T00:00:00Z".parse().expect("a valid instant"),
+                end: "2024-01-02T00:00:00Z".parse().expect("a valid instant"),
+            },
             avg: None,
             min: None,
             max: None,

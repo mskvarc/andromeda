@@ -19,7 +19,7 @@
 
 use crate::temporal::{history_row::TimeRange, page_cut::PageCut};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow};
+use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow, period_bounds::PeriodBounds};
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, period_grid::lays_the_grid};
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
@@ -39,11 +39,8 @@ impl PageCut {
         let mut streams: HashMap<StreamKey<'_>, DateTime<Utc>> = HashMap::new();
         for row in rows.iter().filter(|row| row.stream_extent == StreamExtent::Cut) {
             let edge = match direction {
-                PageDirection::Forward => row.bucket_end,
-                PageDirection::Backward { .. } => row.bucket_start,
-            };
-            let Some(edge) = edge else {
-                continue;
+                PageDirection::Forward => row.period.end,
+                PageDirection::Backward { .. } => row.period.start,
             };
             streams
                 .entry((&row.attribute_name, row.dataset_id.as_ref()))
@@ -81,12 +78,12 @@ impl PageCut {
         let boundary = match self.direction {
             PageDirection::Forward => rows
                 .iter()
-                .filter_map(|row| row.bucket_end)
+                .map(|row| row.period.end)
                 .filter(|end| *end < self.boundary && lays_the_grid(anchor, *end))
                 .max(),
             PageDirection::Backward { .. } => rows
                 .iter()
-                .filter_map(|row| row.bucket_start)
+                .map(|row| row.period.start)
                 .filter(|start| *start > self.boundary && lays_the_grid(anchor, *start))
                 .min(),
         }?;
@@ -99,8 +96,8 @@ impl PageCut {
     #[must_use]
     pub fn keeps_period(&self, row: &TemporalAggregationRow) -> bool {
         match self.direction {
-            PageDirection::Forward => row.bucket_end.is_some_and(|end| end <= self.boundary),
-            PageDirection::Backward { .. } => row.bucket_start.is_some_and(|start| start >= self.boundary),
+            PageDirection::Forward => row.period.end <= self.boundary,
+            PageDirection::Backward { .. } => row.period.start >= self.boundary,
         }
     }
 
@@ -130,9 +127,7 @@ impl PageCut {
 /// is the end of the last period served, backwards the start of the oldest.
 #[must_use]
 pub fn period_time_range<'a>(rows: impl IntoIterator<Item = &'a TemporalAggregationRow>) -> Option<TimeRange> {
-    rows.into_iter()
-        .filter_map(|row| row.bucket_start.zip(row.bucket_end))
-        .reduce(|(start, end), (row_start, row_end)| (start.min(row_start), end.max(row_end)))
+    PeriodBounds::widest(rows.into_iter().map(|row| row.period)).map(|span| (span.start, span.end))
 }
 
 #[cfg(test)]
@@ -142,6 +137,7 @@ mod tests {
     use andromeda_ngsi_ld_model::temporal::{
         StreamExtent,
         aggregation_row::{GroupKeyValue, TemporalAggregationRow},
+        period_bounds::PeriodBounds,
     };
     use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
     use chrono::{DateTime, Duration, TimeZone, Utc};
@@ -158,8 +154,10 @@ mod tests {
             attribute_name: format!("https://example.com/{attribute}").parse().expect("valid attribute name"),
             attribute_type: AttributeType::Property,
             dataset_id: None,
-            bucket_start: Some(hour(offset)),
-            bucket_end: Some(hour(offset + 1)),
+            period: PeriodBounds {
+                start: hour(offset),
+                end: hour(offset + 1),
+            },
             avg: None,
             min: None,
             max: None,
@@ -190,7 +188,7 @@ mod tests {
         let cut = PageCut::of_periods(&rows, PageDirection::Forward).expect("two streams were cut");
         pretty_assertions::assert_eq!(cut.boundary, hour(19));
         let kept: Vec<&TemporalAggregationRow> = rows.iter().filter(|row| cut.keeps_period(row)).collect();
-        assert!(kept.iter().all(|row| row.bucket_end <= Some(hour(19))));
+        assert!(kept.iter().all(|row| row.period.end <= hour(19)));
         pretty_assertions::assert_eq!(kept.len(), 19 + 16 + 19);
     }
 
@@ -205,7 +203,7 @@ mod tests {
         };
         let cut = PageCut::of_periods(&rows, direction).expect("both streams were cut");
         pretty_assertions::assert_eq!(cut.boundary, hour(25));
-        assert!(rows.iter().filter(|row| cut.keeps_period(row)).all(|row| row.bucket_start >= Some(hour(25))));
+        assert!(rows.iter().filter(|row| cut.keeps_period(row)).all(|row| row.period.start >= hour(25)));
     }
 
     fn day(year: i32, month: u32, day: u32) -> DateTime<Utc> {
@@ -230,8 +228,10 @@ mod tests {
             .windows(2)
             .take(count)
             .map(|bounds| TemporalAggregationRow {
-                bucket_start: Some(bounds[0]),
-                bucket_end: Some(bounds[1]),
+                period: PeriodBounds {
+                    start: bounds[0],
+                    end: bounds[1],
+                },
                 ..period("speed", 0, StreamExtent::Cut)
             })
             .collect()
@@ -242,8 +242,10 @@ mod tests {
         boundaries
             .windows(2)
             .map(|bounds| TemporalAggregationRow {
-                bucket_start: Some(bounds[0]),
-                bucket_end: Some(bounds[1]),
+                period: PeriodBounds {
+                    start: bounds[0],
+                    end: bounds[1],
+                },
                 ..period("speed", 0, StreamExtent::Cut)
             })
             .collect()

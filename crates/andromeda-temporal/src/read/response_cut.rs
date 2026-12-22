@@ -96,6 +96,7 @@ mod tests {
         TemporalValue,
         aggregation_row::TemporalAggregationRow,
         evolution_instance::EvolutionInstance,
+        period_bounds::PeriodBounds,
     };
     use andromeda_ngsi_ld_number::JsonNumber;
     use andromeda_ngsi_ld_query::temporal::{continuation::TemporalContinuation, instance_page::PageDirection, window::TimeInterval};
@@ -173,8 +174,10 @@ mod tests {
             attribute_name: format!("https://example.com/{attribute}").parse().expect("a valid attribute name"),
             attribute_type: AttributeType::Property,
             dataset_id: None,
-            bucket_start: Some(start),
-            bucket_end: Some(start + Duration::hours(1)),
+            period: PeriodBounds {
+                start,
+                end: start + Duration::hours(1),
+            },
             avg: None,
             min: None,
             max: None,

@@ -1,6 +1,6 @@
 //! Temporal evolution calls whose body or query is written down to the byte, for a test whose subject is a
 //! temporal representation the typed temporal model cannot write or read (a `JsonProperty` instance, `jsons` pairs, a
-//! single instance object, an aggregated answer with a null period).
+//! single instance object).
 
 use crate::{
     broker::BrokerClient,

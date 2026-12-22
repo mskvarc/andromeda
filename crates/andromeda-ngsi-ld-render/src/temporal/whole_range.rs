@@ -18,16 +18,14 @@
 //! entities across the reads that make up one response (the entities read
 //! locally and the ones rendered over merged instances).
 
-use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow};
-use chrono::{DateTime, Utc};
+use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, period_bounds::PeriodBounds};
 
 /// The start and end every whole-range period of one response reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WholeRange {
-    /// The least recent start any stream reported.
-    start: Option<DateTime<Utc>>,
-    /// The most recent end any stream reported.
-    end: Option<DateTime<Utc>>,
+    /// The least recent start and the most recent end any stream reported,
+    /// `None` when none reported a period.
+    range: Option<PeriodBounds>,
 }
 
 impl WholeRange {
@@ -38,36 +36,33 @@ impl WholeRange {
     /// extreme is the response's.
     #[must_use]
     pub fn of_response<'a>(rows: impl IntoIterator<Item = &'a TemporalAggregationRow>) -> WholeRange {
-        rows.into_iter().fold(WholeRange { start: None, end: None }, |range, row| WholeRange {
-            start: [range.start, row.bucket_start].into_iter().flatten().min(),
-            end: [range.end, row.bucket_end].into_iter().flatten().max(),
-        })
+        WholeRange {
+            range: PeriodBounds::widest(rows.into_iter().map(|row| row.period)),
+        }
     }
 
     /// The whole range of a response whose whole-range periods are those the
-    /// `entities` hold; an entity holding no period adds nothing.
+    /// `entities` were aggregated over, a period no method obtained a value for
+    /// among them; an entity holding no period adds nothing.
     #[must_use]
     pub fn of_entities<'a>(entities: impl IntoIterator<Item = &'a AggregatedTemporalEntity>) -> WholeRange {
-        entities
-            .into_iter()
-            .filter_map(AggregatedTemporalEntity::period_span)
-            .fold(WholeRange { start: None, end: None }, |range, (start, end)| WholeRange {
-                start: [range.start, Some(start)].into_iter().flatten().min(),
-                end: [range.end, Some(end)].into_iter().flatten().max(),
-            })
+        WholeRange {
+            range: PeriodBounds::widest(entities.into_iter().filter_map(AggregatedTemporalEntity::period_span)),
+        }
     }
 
     /// Report the response's whole range on `row`.
     pub const fn close(&self, row: &mut TemporalAggregationRow) {
-        row.bucket_start = self.start;
-        row.bucket_end = self.end;
+        if let Some(range) = self.range {
+            row.period = range;
+        }
     }
 
     /// Report the response's whole range on every period of `entity`. An
     /// entity holding no period stays as it is.
     pub fn close_entity(&self, entity: &mut AggregatedTemporalEntity) {
-        if let Some((start, end)) = self.start.zip(self.end) {
-            entity.close_periods_to(start, end);
+        if let Some(range) = self.range {
+            entity.close_periods_to(range);
         }
     }
 }
@@ -78,7 +73,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
     use andromeda_ngsi_ld_model::{
         entity_type::EntityTypeValue,
-        temporal::{StreamExtent, aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow},
+        temporal::{StreamExtent, aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, period_bounds::PeriodBounds},
     };
     use chrono::{DateTime, Utc};
 
@@ -92,8 +87,10 @@ mod tests {
             attribute_name: format!("https://example.com/{attribute}").parse().expect("valid attribute name"),
             attribute_type: AttributeType::Property,
             dataset_id: None,
-            bucket_start: Some(at(start)),
-            bucket_end: Some(at(end)),
+            period: PeriodBounds {
+                start: at(start),
+                end: at(end),
+            },
             avg: None,
             min: None,
             max: None,
@@ -121,8 +118,8 @@ mod tests {
             range.close(row);
         }
         for row in &rows {
-            pretty_assertions::assert_eq!(row.bucket_start, Some(at("2024-01-01T00:00:00Z")));
-            pretty_assertions::assert_eq!(row.bucket_end, Some(at("2024-01-02T15:00:00Z")));
+            pretty_assertions::assert_eq!(row.period.start, at("2024-01-01T00:00:00Z"));
+            pretty_assertions::assert_eq!(row.period.end, at("2024-01-02T15:00:00Z"));
         }
     }
 
@@ -139,8 +136,8 @@ mod tests {
             range.close(row);
         }
         for row in &rows {
-            pretty_assertions::assert_eq!(row.bucket_start, Some(at("2024-01-01T02:00:00Z")));
-            pretty_assertions::assert_eq!(row.bucket_end, Some(at("2024-01-03T00:00:00Z")));
+            pretty_assertions::assert_eq!(row.period.start, at("2024-01-01T02:00:00Z"));
+            pretty_assertions::assert_eq!(row.period.end, at("2024-01-03T00:00:00Z"));
         }
     }
 
@@ -166,7 +163,10 @@ mod tests {
         let range = WholeRange::of_entities([&early, &late, &empty]);
         range.close_entity(&mut early);
         range.close_entity(&mut late);
-        let span = Some((at("2024-01-01T00:00:00Z"), at("2024-01-01T11:00:00Z")));
+        let span = Some(PeriodBounds {
+            start: at("2024-01-01T00:00:00Z"),
+            end: at("2024-01-01T11:00:00Z"),
+        });
         pretty_assertions::assert_eq!(early.period_span(), span);
         pretty_assertions::assert_eq!(late.period_span(), span);
     }
