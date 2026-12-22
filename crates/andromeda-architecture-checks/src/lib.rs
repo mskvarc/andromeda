@@ -12,6 +12,7 @@ pub mod auditable_build;
 pub mod background_spawn;
 pub mod comment_hygiene;
 mod comment_lexer;
+pub mod compose_version;
 pub mod configuration_description;
 pub mod configuration_layering;
 pub mod configuration_ownership;

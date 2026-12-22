@@ -128,6 +128,12 @@ macro_rules! workspace_architecture {
                 $crate::auditable_build::assert_the_broker_image_builds_an_auditable_binary(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// The Compose file a release attaches runs the broker of the workspace version.
+            #[test]
+            fn the_compose_file_runs_the_workspace_version() {
+                $crate::compose_version::assert_the_compose_file_runs_the_workspace_version(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// cargo-about accepts the licences cargo-deny allows, and no others.
             #[test]
             fn cargo_about_accepts_the_licences_cargo_deny_allows() {

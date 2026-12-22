@@ -329,6 +329,12 @@ jobs:
       - name: Stage the VEX document
         run: cp .vex/andromeda.openvex.json "dist/andromeda-${{ github.ref_name }}.openvex.json"
 
+      # Named without the tag, so Compose finds it by its default name and releases/latest/download/ serves it under one
+      # URL. A pre-release gets none, because the file names the last stable image until the next stable release.
+      - name: Stage the Compose file
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: cp docker/compose/docker-compose.yaml dist/docker-compose.yaml
+
       # The SPDX and the CycloneDX SBOM of each platform image, for consumers that fetch nothing from a registry. The
       # image-merge job generates them only where it attests, on a public repository.
       - name: Fetch the SBOMs
@@ -362,13 +368,13 @@ jobs:
         if: ${{ github.event.repository.visibility == 'public' }}
         uses: actions/attest@v4
         with:
-          subject-path: dist/andromeda-*
+          subject-path: dist/*
 
       - name: Hand the files to the release
         uses: actions/upload-artifact@v7
         with:
           name: assets
-          path: dist/andromeda-*
+          path: dist/*
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -441,5 +447,5 @@ jobs:
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           makeLatest: ${{ !contains(github.ref_name, '-') }}
-          artifacts: "dist/andromeda-*"
+          artifacts: "dist/*"
           bodyFile: body.md

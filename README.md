@@ -51,7 +51,7 @@ Andromeda leaves some jobs to the systems around it. Devices that don't speak NG
 All you need is Docker with Compose, or Podman. The Compose file starts the broker and its database together. Download it, generate a database password, and start it:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/mskvarc/andromeda/main/docker/compose/docker-compose.yaml
+curl -fsSLO https://github.com/mskvarc/andromeda/releases/latest/download/docker-compose.yaml
 echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
 docker compose up -d --wait
 ```
@@ -242,6 +242,7 @@ Ready to run it for real? The [deployment planner](https://andromeda.skvarc.com/
 Each release is a signed broker image and a GitHub release with the files that describe it. The [latest release](../../releases/latest) holds the current ones.
 
 - **Upgrades.** Andromeda follows [Semantic Versioning](https://semver.org). Within a major version, an upgrade keeps every conformant answer, still reads the configuration you wrote for an earlier release and upgrades your databases in place, because a released migration is sealed and never changes. [Versioning](https://andromeda.skvarc.com/docs/project-status/#versioning) lists every promise.
+- **Compose file.** Each stable release attaches the `docker-compose.yaml` of [Try it](#try-it), which runs that release's broker and the PostgreSQL image that goes with it.
 - **Conformance statement.** Each release attaches its NGSI-LD conformance statement, the ETSI TS 104 187 pro forma with each of its 159 items answered and backed by the suite tests that show it.
 - **Signatures and SBOMs.** The broker image carries build provenance, SBOM and VEX attestations, and every file attached to the release is attested, the SPDX and CycloneDX SBOMs of each platform image among them. [Signatures, SBOMs and advisories](https://andromeda.skvarc.com/docs/deployment/setup/broker-image/#signatures-sboms-and-advisories) shows how to check them.
 - **Changelog.** The [Changelog](CHANGELOG.md) lists every change, and each release's notes list what changed since the previous stable release.
