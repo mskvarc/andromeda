@@ -222,8 +222,8 @@ impl TemporalService {
     /// not eligible for one of the requested methods is an `InvalidRequest`,
     /// decided before any history is read for the response from the families
     /// and value shapes of the instances it would aggregate: those of the
-    /// Entities `holders` names, inside the window and of the datasets the
-    /// request names. The shapes the attribute holds anywhere in the branch
+    /// Entities `holders` names, inside the window, of the datasets the request
+    /// names and up to its `lastN`. The shapes the attribute holds anywhere in the branch
     /// are read first, and only those some method refuses are looked for among
     /// the instances. Only the attributes the request named, in `attrs` or in
     /// `pick`, can be checked ahead of the read; a request over every
@@ -244,12 +244,26 @@ impl TemporalService {
         let methods = &compiled.representation.aggr_methods;
         let recorded = self.reader.recorded_attribute_shapes(scope, &attributes).await?;
         let disqualifying = disqualifying_shapes(methods, &recorded);
-        let held = if disqualifying.is_empty() {
+        let held = if disqualifying.is_empty() || decided_by_the_merge(compiled, holders, source_answers) {
             HashMap::new()
         } else {
             self.reader.held_attribute_shapes(scope, holders, compiled, &disqualifying).await?
         };
         ensure_aggregation_eligible(&attributes, methods, &recorded, &held, source_answers).map_err(TemporalError::from)
+    }
+}
+
+/// Whether the instances an aggregated retrieval aggregates are known only once
+/// the parts of its Entity are merged: under a `lastN`, which counts the
+/// instances of every part together (clause 5.7.3.4), when a Context Source
+/// holds one. The aggregation over the parts then judges them.
+///
+/// Of a query, the store leaves out the Entities a source answered and judges
+/// the others.
+const fn decided_by_the_merge(compiled: &CompiledTemporalQuery, holders: ShapeHolders<'_>, source_answers: SourceAnswers) -> bool {
+    match (holders, source_answers) {
+        (ShapeHolders::Entity(_), SourceAnswers::Held) => compiled.instances.page.requested_last_n().is_some(),
+        (ShapeHolders::Entity(_), SourceAnswers::Absent) | (ShapeHolders::Selected, SourceAnswers::Held | SourceAnswers::Absent) => false,
     }
 }
 

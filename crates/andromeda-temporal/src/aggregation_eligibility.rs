@@ -4,8 +4,8 @@
 //!
 //! Clause 5.7.4.4 judges the requested Attributes of the Entities the request
 //! selects, over the instances the representation aggregates: those inside the
-//! temporal window and of the datasets `datasetId` names. The judgement runs in
-//! two reads. The shapes an attribute holds anywhere in the branch come first:
+//! temporal window, of the datasets `datasetId` names and up to `lastN`. The
+//! judgement runs in two reads. The shapes an attribute holds anywhere in the branch come first:
 //! when every one admits every requested method, so does every subset of
 //! them, and the request is eligible without reading any instance. Otherwise
 //! only the shapes some method refuses are looked for among the instances the
@@ -124,10 +124,14 @@ const fn admits(shape: RecordedAttributeShape, method: AggrMethod) -> bool {
         // strings which can be type coerced into an IRI or array of IRIs", so
         // its values are URIs however many there are, and the "URI" column of
         // Table 4.5.19.1-2 marks every method but the counting ones N/A too.
-        AttributeType::Relationship | AttributeType::ListRelationship | AttributeType::VocabProperty => counting_only(method),
+        // So does a `LanguageProperty`, out of the "JSON Object" column of
+        // Table 4.5.19.1-1: clause 4.5.18.2 makes its `languageMap` a JSON
+        // object keyed by language, and the array of strings JSON-LD expansion
+        // makes of it is how it is held, never the value.
+        AttributeType::Relationship | AttributeType::ListRelationship | AttributeType::VocabProperty | AttributeType::LanguageProperty => counting_only(method),
         // The remaining families carry ordinary Property values, which Tables
         // 4.5.19.1-1 and 4.5.19.1-2 index by datatype.
-        AttributeType::Property | AttributeType::GeoProperty | AttributeType::LanguageProperty | AttributeType::JsonProperty | AttributeType::ListProperty => {
+        AttributeType::Property | AttributeType::GeoProperty | AttributeType::JsonProperty | AttributeType::ListProperty => {
             admits_value_shape(shape.value_kind, method)
         }
     }
@@ -349,6 +353,31 @@ mod tests {
         for kind in [RecordedValueKind::String, RecordedValueKind::Array] {
             assert_column(shape(AttributeType::VocabProperty, kind), &COUNTING);
         }
+    }
+
+    /// Table 4.5.19.1-1, "JSON Object" column: the value of a
+    /// `LanguageProperty` is its `languageMap`, an object keyed by language
+    /// (clause 4.5.18.2), however many languages the array it is held as lists.
+    #[test]
+    fn table_4_5_19_1_1_gives_a_language_property_counting_alone() {
+        assert_column(shape(AttributeType::LanguageProperty, RecordedValueKind::Array), &COUNTING);
+    }
+
+    /// Table 4.5.19.1-1, "JSON Array" column: a `valueList` and a `json` array
+    /// are JSON Arrays, and a `json` object is a JSON Object.
+    #[test]
+    fn a_list_property_and_a_json_property_are_read_by_the_json_they_hold() {
+        let sized = [
+            AggrMethod::Avg,
+            AggrMethod::DistinctCount,
+            AggrMethod::Max,
+            AggrMethod::Min,
+            AggrMethod::Sum,
+            AggrMethod::TotalCount,
+        ];
+        assert_column(shape(AttributeType::ListProperty, RecordedValueKind::Array), &sized);
+        assert_column(shape(AttributeType::JsonProperty, RecordedValueKind::Array), &sized);
+        assert_column(shape(AttributeType::JsonProperty, RecordedValueKind::Object), &COUNTING);
     }
 
     /// An attribute recorded with several shapes is eligible only for the

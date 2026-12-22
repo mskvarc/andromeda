@@ -5,13 +5,17 @@
 //! Attribute of the selected Entities is not eligible for a requested method,
 //! and the representation aggregates only the instances inside the temporal
 //! window on its axis, of an Attribute that `q` or the geo-query names those
-//! meeting them, and of the datasets `datasetId` names (step S8). The
-//! statement looks for each combination among exactly those instances, through
-//! the predicate the aggregation statement reads them with, and stops at the
-//! first instance carrying it.
+//! meeting them, of the datasets `datasetId` names (step S8), and under a
+//! `lastN` the last n of each stream. The statement looks for each combination
+//! among exactly those instances, through the predicate and the `lastN` read
+//! the aggregation statement reads them with, and stops at the first instance
+//! carrying it.
 //!
 //! A query looks among the Entities stage 1 selects, unpaginated, so a page
-//! never answers what another page of the same request refuses. The selection
+//! never answers what another page of the same request refuses. Under a `lastN`
+//! it looks past the Entities a Context Source answered a part of: the last n
+//! instances of such an Entity are those of its parts together, and only the
+//! aggregation over them reads which they are. The selection
 //! is narrowed to the candidates first: the Evolutions holding a recorded
 //! stream of one of the combinations in a requested dataset, reached through
 //! the distinct shape masks holding it, and, where the branch reads its
@@ -20,6 +24,7 @@
 //! shape, not the size of the selection.
 
 use crate::{
+    aggregated_page::every_column,
     alias::{Ah, Rs},
     history::represented_instances,
     recorded_shape::recorded_shape,
@@ -31,6 +36,8 @@ use crate::{
         queued_candidates::{queued_candidates, stream_holder},
         window_match::window_match,
     },
+    stream_page::latest_instances,
+    stream_parts::St,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{dataset_selector::DatasetFilter, temporal::compiled::CompiledTemporalQuery};
@@ -38,7 +45,14 @@ use andromeda_postgresql_query::{
     dataset_predicate::dataset_condition,
     error::RenderError,
     geo_reference::ReferenceReading,
-    history_source::{BesideComparison, EvolutionColumns, HistoryBranch, HistoryOf, PendingEntries, attribute_rows::attribute_rows},
+    history_source::{
+        BesideComparison,
+        EvolutionColumns,
+        HistoryBranch,
+        HistoryOf,
+        PendingEntries,
+        attribute_rows::{attribute_rows, stream_rows},
+    },
     one_time_gate::candidates::Candidates,
     query_names::QueryNames,
 };
@@ -46,10 +60,11 @@ use andromeda_postgresql_schema::{
     current::{E, Entities},
     temporal::{AttributeHistory, TemporalAttributeStreams},
 };
-use andromeda_postgresql_seaquery::{branch::qualified, literal::int_literal, statement_planning::StatementPlanning};
+use andromeda_postgresql_seaquery::{branch::qualified, literal::int_literal, pg_array::is_none_of, statement_planning::StatementPlanning};
 use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, tombstone::carries_a_value};
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_name_key::AttributeNameKey, recorded_shape::RecordedShape};
-use sea_query::{Condition, Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, UnionType, WithClause};
+use sea_query::{Condition, Expr, ExprTrait, Iden, JoinType, Query, SelectStatement, SimpleExpr, UnionType, WithClause};
+use std::num::NonZeroU32;
 
 /// The name the statement projects the position of a carried combination
 /// under.
@@ -157,8 +172,17 @@ fn selected_holder(
         .from(narrowed.counted)
         .cond_where(conditions)
         .and_where_option(window_match(branch, compiled, names, BesideComparison::Key))
+        .and_where_option(judged_here(compiled))
         .and_where(Expr::exists(carrying_instance(branch, &evolution, compiled, names, combination, reading)?));
     Ok(holder.take())
+}
+
+/// Whether the instances of the selected Evolution held here decide which of
+/// them the representation aggregates; `None` when those of every one do.
+fn judged_here(compiled: &CompiledTemporalQuery) -> Option<SimpleExpr> {
+    let answered = compiled.contributed.answered();
+    let among_parts = compiled.instances.page.requested_last_n().is_some() && !answered.is_empty();
+    among_parts.then(|| is_none_of(Expr::col((E, Entities::Id)), answered.iter().map(ToString::to_string)))
 }
 
 /// `SELECT 1` from an instance of the Evolution `of` names that the
@@ -173,16 +197,65 @@ fn carrying_instance(
     combination: ShapeCombination,
     reading: ReferenceReading,
 ) -> Result<SelectStatement, RenderError> {
-    let mut instance = Query::select();
-    instance.expr(int_literal(1));
+    let aggregated = represented_instances(branch, of, compiled, names, reading)?.add(carries_a_value(Ah));
+    let mut instance = match compiled.instances.page.requested_last_n() {
+        Some(n) => among_latest(branch, of, compiled, &aggregated, combination.attribute, n),
+        None => among_every(branch, of, aggregated, combination.attribute),
+    };
     instance
-        .from(attribute_rows(branch, of, Ah))
-        .cond_where(represented_instances(branch, of, compiled, names, reading)?)
-        .and_where(Expr::col((Ah, HistoryGrain::AttributeNameKey)).eq(combination.attribute.get()))
+        .expr(int_literal(1))
         .and_where(Expr::col((Ah, AttributeHistory::AttributeKind)).eq(combination.kind.code()))
-        .and_where(carries_a_value(Ah))
         .and_where(recorded_shape().eq(combination.shape.code()));
     Ok(instance.take())
+}
+
+/// Every instance `aggregated` admits of the `attribute` the Evolution `of`
+/// names holds, projecting nothing yet.
+fn among_every(branch: &HistoryBranch, of: &HistoryOf, aggregated: Condition, attribute: AttributeNameKey) -> SelectStatement {
+    let mut every = Query::select();
+    every
+        .from(attribute_rows(branch, of, Ah))
+        .cond_where(aggregated)
+        .and_where(Expr::col((Ah, HistoryGrain::AttributeNameKey)).eq(attribute.get()));
+    every
+}
+
+/// The last `n` of the instances `aggregated` admits of every stream of
+/// `attribute` the Evolution `of` names holds, projecting nothing yet: under a
+/// `lastN` the representation aggregates those alone (clauses 5.7.3.4 and
+/// 5.7.4.4), every page of it together.
+///
+/// The read ends in `OFFSET 0`, so PostgreSQL keeps an `EXISTS` over it a
+/// subplan run for one Evolution at a time. Turned into a semi-join, it could
+/// read the last instances of every stream of the branch before it drops those
+/// of the Evolutions not selected.
+fn among_latest(
+    branch: &HistoryBranch,
+    of: &HistoryOf,
+    compiled: &CompiledTemporalQuery,
+    aggregated: &Condition,
+    attribute: AttributeNameKey,
+    n: NonZeroU32,
+) -> SelectStatement {
+    // A stream read on its own takes its Evolution's identifier from the
+    // stream row, which a row named by surrogate key does not carry.
+    let of = match of {
+        // clone: the identifier stays with the caller's read
+        HistoryOf::Evolution(EvolutionColumns { id, .. }) => &HistoryOf::Entity(id.clone()),
+        HistoryOf::Entity(_) | HistoryOf::EveryEntity => of,
+    };
+    let mut latest = Query::select();
+    latest
+        .from(stream_rows(branch, of, St))
+        .join_lateral(
+            JoinType::Join,
+            latest_instances(branch, compiled, aggregated, n, every_column),
+            Ah,
+            SimpleExpr::from(true),
+        )
+        .and_where(Expr::col((St, HistoryGrain::AttributeNameKey)).eq(attribute.get()))
+        .offset(0);
+    latest
 }
 
 /// The Evolutions holding a recorded stream of one of `combinations` in a
@@ -252,6 +325,8 @@ mod tests {
         temporal::{
             compiled::CompiledTemporalQuery,
             contributed_entities::{ContributedEntities, ContributedRendering},
+            instance_page::InstancePage,
+            period_budget::PeriodBudget,
             window::TimeInterval,
         },
     };
@@ -263,7 +338,12 @@ mod tests {
         recorded_shape::RecordedShape,
         resolved_names::ResolvedNames,
     };
+    use pretty_assertions::assert_eq;
     use sea_query::{Alias, IntoIden, PostgresQueryBuilder, SelectStatement};
+    use std::num::{NonZeroU32, NonZeroU64};
+
+    /// A `lastN` of two.
+    const LAST_TWO: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
 
     /// A `String` recorded as a `Property` under the attribute keyed 7.
     fn string_load() -> ShapeCombination {
@@ -429,6 +509,92 @@ mod tests {
         let text = statement.to_string(PostgresQueryBuilder);
         assert!(!text.contains("\"ah\".\"entity_id\""), "{text}");
         assert_statement_snapshot!("held-shapes-a-query-with-a-q-looks-among-the-instances-meeting-it", statement);
+    }
+
+    /// Clauses 5.7.3.4 and 5.7.4.4 aggregate "only the Attribute instances (up
+    /// to lastN)", so an instance older than the last n of its stream refuses
+    /// nothing: a retrieval looks among the last n of each stream of its Entity.
+    #[test]
+    fn a_retrieval_with_a_last_n_looks_among_the_last_instances_of_each_stream() {
+        let mut compiled = after_2024(TimeProp::Observed);
+        compiled.instances.page = InstancePage::LastN { n: LAST_TWO };
+        let statement = rendered(
+            &HistoryBranch::live_recorded(),
+            ShapeHolders::Entity(&truck()),
+            &QueryNames::default(),
+            &compiled,
+            &[string_load()],
+        );
+        assert_statement_snapshot!("held-shapes-a-retrieval-with-a-last-n-looks-among-the-last-instances-of-each-stream", statement);
+    }
+
+    /// A `lastN` above the broker's maximum is paged backwards, and a page
+    /// refuses what any page of it would: the instances looked among are the
+    /// last n asked for, never those of one page.
+    #[test]
+    fn a_paged_last_n_is_judged_over_every_page_of_it() {
+        let judged = |page: InstancePage| {
+            let mut compiled = after_2024(TimeProp::Observed);
+            compiled.instances.page = page;
+            rendered(
+                &HistoryBranch::live(),
+                ShapeHolders::Selected,
+                &QueryNames::default(),
+                &compiled,
+                &[string_load()],
+            )
+            .to_string(PostgresQueryBuilder)
+        };
+        let paged = InstancePage::PeriodsBackward {
+            budget: PeriodBudget {
+                periods: 1,
+                instances: NonZeroU64::MIN,
+            },
+            requested: LAST_TWO,
+        };
+        assert_eq!(judged(paged), judged(InstancePage::LastN { n: LAST_TWO }));
+    }
+
+    #[test]
+    fn a_query_with_a_last_n_looks_among_the_last_instances_of_the_selected_holders() {
+        let mut compiled = after_2024(TimeProp::Observed);
+        compiled.instances.page = InstancePage::LastN { n: LAST_TWO };
+        let statement = rendered(
+            &HistoryBranch::live_recorded(),
+            ShapeHolders::Selected,
+            &QueryNames::default(),
+            &compiled,
+            &[string_load()],
+        );
+        assert_statement_snapshot!(
+            "held-shapes-a-query-with-a-last-n-looks-among-the-last-instances-of-the-selected-holders",
+            statement
+        );
+    }
+
+    /// Clause 5.7.4.4 takes the last n instances of the merged Entity, so an
+    /// Entity a source answered a part of is left to the aggregation of its
+    /// parts; without a `lastN` every instance held here is one of them.
+    #[test]
+    fn a_query_with_a_last_n_leaves_an_entity_a_source_answered_to_the_merge() {
+        let judged = |page: InstancePage| {
+            let mut compiled = after_2024(TimeProp::Observed);
+            compiled.instances.page = page;
+            compiled.contributed = ContributedEntities::none_beside([truck()]);
+            rendered(
+                &HistoryBranch::live_recorded(),
+                ShapeHolders::Selected,
+                &QueryNames::default(),
+                &compiled,
+                &[string_load()],
+            )
+            .to_string(PostgresQueryBuilder)
+        };
+        let leaves_out = r#""e"."id" <> 'urn:ngsi-ld:Truck:1'"#;
+        let last = judged(InstancePage::LastN { n: LAST_TWO });
+        assert!(last.contains(leaves_out), "{last}");
+        let whole = judged(InstancePage::Whole);
+        assert!(!whole.contains(leaves_out), "{whole}");
     }
 
     #[test]

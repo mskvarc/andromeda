@@ -20,7 +20,9 @@
 //!   through a `JOIN LATERAL` selecting the instance whose axis value is the
 //!   greatest not after the aggregated row's (the "in effect at t" rule). It
 //!   keys on two columns: the value as text, and a `DateTime` value as the
-//!   instant, which the reader spells as every emitted instant is spelled.
+//!   instant, which the reader spells as every emitted instant is spelled. A
+//!   JSON `null` literal has no text and keys as the NGSI-LD Null, so an
+//!   instant it is in effect at stands apart from one no value is in effect at.
 
 use crate::{aggregation_group::PromotedGroupFacets, alias::Ah, value_text::value_text};
 use andromeda_ngsi_ld_query::{
@@ -32,6 +34,7 @@ use andromeda_ngsi_ld_query::{
         group_key::GroupKey,
     },
 };
+use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use andromeda_postgresql_query::{
     history_source::{HistoryBranch, HistoryOf, attribute_rows::attribute_rows},
     query_names::QueryNames,
@@ -39,11 +42,11 @@ use andromeda_postgresql_query::{
 use andromeda_postgresql_schema::temporal::AttributeHistory;
 use andromeda_postgresql_seaquery::{
     date_field::{date_part, date_trunc},
-    literal::false_literal,
+    literal::{false_literal, text_literal},
 };
 use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, tombstone::carries_a_value};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, SimpleExpr};
 
 /// Which facets an `aggrGroupBy` promotes to group keys, for the mixed-group
 /// guard, computed from the grouping alone so the SQL builder and the reader
@@ -161,6 +164,13 @@ pub fn apply_grouping(
 /// aggregated row's axis value (clause 4.8; the "in effect at t" rule). A
 /// tombstone carries no value, so it is excluded. The key attribute is the
 /// dictionary key its name resolved to.
+///
+/// The one value with no text is a JSON literal holding `null`, the form clause
+/// 4.5.0 leaves a null value. It is in effect, unlike the value of an instant
+/// that finds no instance, whose key is SQL `NULL`, so it keys as the URI that
+/// clause puts "in all places where URI strings are valid JSON values" for a
+/// null. No value holds that URI as its text: clause 4.5.0 reserves it for a
+/// deletion.
 fn project_value_in_effect(
     select: &mut SelectStatement,
     index: usize,
@@ -175,7 +185,10 @@ fn project_value_in_effect(
     let of_attribute = attribute.map_or_else(false_literal, |key| Expr::col((history.clone(), HistoryGrain::AttributeNameKey)).eq(key.get()));
     let mut lateral = Query::select();
     lateral
-        .expr_as(value_text(history.clone()), group_key_alias(index))
+        .expr_as(
+            Func::coalesce([value_text(history.clone()), text_literal(NULL_URI.as_str())]),
+            group_key_alias(index),
+        )
         .expr_as(Expr::col((history.clone(), AttributeHistory::ValueDateTime)), group_key_instant_alias(index))
         .from(attribute_rows(branch, of, history.clone()))
         .and_where(of_attribute)

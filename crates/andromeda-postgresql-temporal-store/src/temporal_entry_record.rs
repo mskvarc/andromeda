@@ -278,21 +278,6 @@ fn entry_record(entry: &TemporalAppendEntry, recorded_at: DateTime<Utc>, keys: &
     }
 }
 
-impl TemporalEntryRecord {
-    /// The entry an observation a Context Source answered is staged as for
-    /// an aggregation, which reads the value and its unit alone (clause
-    /// 4.5.19): the rest of its metadata, and the datatype or language of its
-    /// value, names what this tenant may never have keyed.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TemporalStoreError`] when the attribute name has no key in
-    /// `keys`, or the value cannot be stored.
-    pub(crate) fn answered(row: &TemporalHistoryRow, keys: &NameKeys) -> Result<TemporalEntryRecord, TemporalStoreError> {
-        observation_record(row, &row.value.unannotated(), HistoryMembers::unit_alone(row.metadata.as_ref()), keys)
-    }
-}
-
 /// The entry `row` is recorded as, holding `value`, beside the `members` its
 /// metadata stores as.
 ///
@@ -334,6 +319,9 @@ fn observation_record(
     ))
 }
 
+/// The entries the instances a Context Source answered are staged as for an
+/// aggregation.
+pub(crate) mod answered_entry;
 /// The field groups an entry is assembled from.
 mod entry_fields;
 /// Which application statements an intent's entries reach.

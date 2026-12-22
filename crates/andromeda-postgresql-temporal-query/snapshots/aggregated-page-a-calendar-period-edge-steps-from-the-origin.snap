@@ -1830,7 +1830,7 @@ FROM
           SUM(
             (
               CASE
-                WHEN ("ah"."attribute_kind" NOT IN (2, 8, 4)) THEN COALESCE(
+                WHEN ("ah"."attribute_kind" NOT IN (2, 8, 4, 5)) THEN COALESCE(
                   COALESCE(
                     (
                       CASE

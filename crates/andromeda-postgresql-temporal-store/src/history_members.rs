@@ -75,6 +75,23 @@ impl HistoryMembers {
         }
     }
 
+    /// The members a row stores of what `metadata` says of the value alone: its
+    /// unit, and its `valueType` held as its key in `keys`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HistoryMembersError::UnresolvedType`] when the `valueType` has
+    /// no key in `keys`.
+    pub fn of_the_value(metadata: Option<&ObservationMetadata>, keys: &NameKeys) -> Result<HistoryMembers, HistoryMembersError> {
+        Ok(HistoryMembers {
+            value_type_key: metadata
+                .and_then(|metadata| metadata.members().value_type.as_ref())
+                .map(|reference| type_key(reference, keys))
+                .transpose()?,
+            ..HistoryMembers::unit_alone(metadata)
+        })
+    }
+
     /// The members a row stores of `metadata`, every name held as its key in
     /// `keys`.
     ///
@@ -84,7 +101,7 @@ impl HistoryMembers {
     /// sub-attribute is not in its committed spelling.
     pub fn keyed(metadata: &ObservationMetadata, keys: &NameKeys) -> Result<HistoryMembers, HistoryMembersError> {
         let members = metadata.members();
-        let type_key = |reference: &NgsiLdReference| keys.type_name(reference).ok_or_else(|| HistoryMembersError::UnresolvedType(reference.clone())); // clone: the error outlives the borrowed type reference it names.
+        let type_key = |reference: &NgsiLdReference| type_key(reference, keys);
         let mut sub_attributes = Vec::new();
         push_elements(&members.sub_attributes, 0, keys, &mut sub_attributes, &mut |_| Ok(()))?;
         Ok(HistoryMembers {
@@ -133,6 +150,12 @@ impl HistoryMembers {
             sub_attributes: sub_attributes(elements, names).map_err(stored_members)?,
         }))
     }
+}
+
+/// The key `keys` holds for the type `reference`.
+fn type_key(reference: &NgsiLdReference, keys: &NameKeys) -> Result<EntityTypeNameKey, HistoryMembersError> {
+    // clone: the error outlives the borrowed type reference it names.
+    keys.type_name(reference).ok_or_else(|| HistoryMembersError::UnresolvedType(reference.clone()))
 }
 
 /// The store fault of members that do not assemble.

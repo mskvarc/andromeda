@@ -379,9 +379,18 @@ const fn property_of(kind: RecordedValueKind) -> RecordedAttributeShape {
 /// Rendering `params` over an entity a source answered `speed` of, whose
 /// merged instances hold `speed` in `shapes`.
 async fn rendered_over(shapes: &[RecordedValueKind], params: &AdmittedTemporalRequest) -> Result<MergedRendering, TemporalError> {
-    let broker = StubBroker::new([])
+    rendered_by(holding(shapes), params).await
+}
+
+/// A broker aggregating merged instances that hold `speed` in `shapes`.
+fn holding(shapes: &[RecordedValueKind]) -> StubBroker {
+    StubBroker::new([])
         .aggregating(vec![aggregate_of_the_merged_instances(5)])
-        .aggregating_over(SPEED.parse().expect("an attribute name"), shapes.iter().copied().map(property_of));
+        .aggregating_over(SPEED.parse().expect("an attribute name"), shapes.iter().copied().map(property_of))
+}
+
+/// Rendering `params` at `broker` over an entity a source answered `speed` of.
+async fn rendered_by(broker: StubBroker, params: &AdmittedTemporalRequest) -> Result<MergedRendering, TemporalError> {
     service_over(Arc::new(broker), None)
         .render_merged_aggregations(
             &live_target(),
@@ -444,6 +453,26 @@ async fn a_requested_attribute_a_method_is_not_defined_for_refuses_the_request()
         let rendering = rendered_over(&string, &params).await.expect("an attribute not named is not judged");
         assert_eq!(rendering.entities.len(), 1, "{params:?}");
     }
+}
+
+/// Clause 5.7.4.4 raises `InvalidRequest` for a requested Attribute a method is
+/// not defined for, so a String beside a Number of one period refuses the
+/// request as one of another period does, and as one Entity held whole. Where
+/// the Attribute is not named the period itself is what refuses it.
+#[tokio::test]
+async fn a_requested_attribute_is_judged_before_the_values_of_a_period_are() {
+    let mixing = || holding(&[RecordedValueKind::Number, RecordedValueKind::String]).mixing(uri("urn:ngsi-ld:T:A"));
+    let Err(ineligible) = rendered_by(mixing(), &averaging(Some("speed"), None, None)).await else {
+        panic!("the request is refused");
+    };
+    assert!(
+        matches!(&ineligible, TemporalError::Request(ParameterError::AggregationIneligible { .. })),
+        "{ineligible:?}"
+    );
+    let Err(mixed) = rendered_by(mixing(), &aggregated_query()).await else {
+        panic!("the request is refused");
+    };
+    assert!(mixed.is_mixed_aggregation(), "{mixed:?}");
 }
 
 /// An Attribute one part holds and another does not is judged by the part that

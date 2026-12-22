@@ -171,7 +171,7 @@ fn paged_read(probes: &StreamProbes<'_>, aggregated: &Condition, grid: &Aggregat
 }
 
 /// Project every column a part of a stream carries.
-fn every_column(select: &mut SelectStatement) {
+pub(crate) fn every_column(select: &mut SelectStatement) {
     select.expr(Expr::col((Ah, Asterisk)));
 }
 

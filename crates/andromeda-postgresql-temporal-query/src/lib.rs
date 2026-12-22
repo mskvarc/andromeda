@@ -18,6 +18,7 @@ pub mod aggregation_group;
 pub mod aggregation_grouping;
 pub mod alias;
 pub mod capped_count;
+mod declared_datatype;
 pub mod entity_reads;
 pub mod history;
 pub mod kept_counts;

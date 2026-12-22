@@ -40,10 +40,7 @@ use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
     projection::expanded_projection::ExpandedProjection,
-    temporal::{
-        contributed_entities::{ContributedEntities, ContributedRendering},
-        source_answers::SourceAnswers,
-    },
+    temporal::contributed_entities::{ContributedEntities, ContributedRendering},
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
@@ -206,7 +203,7 @@ impl SettledRequest<'_> {
 ///
 /// Empty unless the query is split, carries one of those filters, and a
 /// source answered: every other query selects exactly as one that was never
-/// split, and is told only whether a source answered it.
+/// split, and is told only which entities a source answered it with.
 pub(crate) fn contributed_entities(
     filtering: SplitEntities,
     params: &TemporalQueryParameters,
@@ -225,8 +222,7 @@ pub(crate) fn contributed_entities(
                 .flat_map(|source| source.entities.iter());
             ContributedEntities::new(answered_parts(history).chain(probed).filter_map(|answer| answer.id().cloned()), rendering)
         }
-        SplitEntities::Split | SplitEntities::Complete if history.holds_remote_entities() => ContributedEntities::none_beside(SourceAnswers::Held),
-        SplitEntities::Split | SplitEntities::Complete => ContributedEntities::default(),
+        SplitEntities::Split | SplitEntities::Complete => ContributedEntities::none_beside(answered_parts(history).filter_map(|answer| answer.id().cloned())),
     }
 }
 

@@ -146,7 +146,7 @@ async fn a_page_beside_a_source_hands_the_refused_entity_to_the_merge() {
             &PageWindow::offset(20, 0),
             CountPolicy::Omit,
             reading(&ContextSpec::core_only()),
-            ContributedEntities::none_beside(SourceAnswers::Held),
+            ContributedEntities::none_beside([silo(2)]),
         )
         .await
         .expect("the page is read");
@@ -167,7 +167,7 @@ async fn a_page_beside_a_source_hands_the_refused_entity_to_the_merge() {
 /// source answered.
 #[tokio::test]
 async fn a_query_whose_caller_merges_nothing_is_refused_beside_a_source_too() {
-    let Err(refused) = queried(silos(), ContributedEntities::none_beside(SourceAnswers::Held)).await else {
+    let Err(refused) = queried(silos(), ContributedEntities::none_beside([silo(2)])).await else {
         panic!("the query is refused");
     };
     assert!(names_the_mixed_units(&refused), "{refused:?}");

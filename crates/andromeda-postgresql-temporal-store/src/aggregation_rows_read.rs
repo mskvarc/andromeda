@@ -18,17 +18,22 @@ use andromeda_temporal::error::TemporalError;
 use chrono::{DateTime, Utc};
 use sqlx::postgres::PgRow;
 
-/// The aggregates of one entity's aggregation statement, and what each was
-/// computed over.
-pub(crate) struct DecodedAggregation {
-    /// One row per period of one stream.
-    pub(crate) periods: Vec<TemporalAggregationRow>,
-    /// What the group behind each period spans, in the same order.
-    pub(crate) spans: Vec<AggregationGroupSpan>,
+/// What the group behind each row of one entity's aggregation statement spans,
+/// in the order of the rows.
+///
+/// # Errors
+///
+/// Returns [`TemporalError`] when a row does not read back.
+pub(crate) fn decode_group_spans(pg_rows: &[PgRow]) -> Result<Vec<AggregationGroupSpan>, TemporalError> {
+    pg_rows
+        .iter()
+        .map(|pg_row| decode_aggregation_group_span(pg_row).map_err(TemporalError::from))
+        .collect()
 }
 
-/// The aggregates the rows of `entity_id`'s aggregation statement compute,
-/// refused when a group spans inputs of different meaning.
+/// The aggregates the rows of `entity_id`'s aggregation statement compute, one
+/// per period of one stream, refused when a group spans inputs of different
+/// meaning; `spans` says what the group behind each row does.
 ///
 /// # Errors
 ///
@@ -36,16 +41,13 @@ pub(crate) struct DecodedAggregation {
 /// shapes a requested method cannot span, or a row does not read back.
 pub(crate) fn decode_aggregation_rows(
     pg_rows: &[PgRow],
+    spans: &[AggregationGroupSpan],
     entity_id: &Identifier,
     compiled: &CompiledTemporalQuery,
-) -> Result<DecodedAggregation, TemporalError> {
+) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
     // A unit-sensitive aggregate over values that do not share a unit, a family
     // or a shape has no meaning and the broker converts nothing, so the group
-    // spans are read and checked before any aggregate is decoded.
-    let mut spans = Vec::with_capacity(pg_rows.len());
-    for pg_row in pg_rows {
-        spans.push(decode_aggregation_group_span(pg_row).map_err(TemporalError::from)?);
-    }
+    // spans are checked before any aggregate is decoded.
     // A facet promoted to an `aggrGroupBy` key splits the groups rather than
     // contradicting them, so the guard skips its uniformity check.
     let promoted = compiled
@@ -53,12 +55,12 @@ pub(crate) fn decode_aggregation_rows(
         .grouping
         .as_ref()
         .map_or(PromotedGroupFacets::default(), promoted_facets);
-    ensure_uniform_aggregation_groups(&spans, &compiled.representation.aggr_methods, promoted)
+    ensure_uniform_aggregation_groups(spans, &compiled.representation.aggr_methods, promoted)
         .map_err(TemporalStoreError::from)
         .map_err(TemporalError::from)?;
 
     let mut periods = Vec::with_capacity(pg_rows.len());
-    for (pg_row, span) in pg_rows.iter().zip(&spans) {
+    for (pg_row, span) in pg_rows.iter().zip(spans) {
         let mut row = decode_aggregation_row(pg_row, span).map_err(TemporalError::from)?;
         if let Some(grouping) = &compiled.representation.grouping {
             row.group_keys =
@@ -67,7 +69,7 @@ pub(crate) fn decode_aggregation_rows(
         periods.push(row);
     }
 
-    Ok(DecodedAggregation { periods, spans })
+    Ok(periods)
 }
 
 /// The instant the periods of an aggregation statement were laid from, which

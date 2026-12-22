@@ -24,49 +24,54 @@ pub enum ContributedRendering {
     Merged,
 }
 
-/// The identifiers of every entity a Context Source answered a split temporal
-/// query with.
+/// Where the value, geo and scope filters of an answered entity are decided.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum FilterDecision {
+    /// By every holder over its own part, this broker included.
+    #[default]
+    ByEachHolder,
+    /// Over the gathered parts, so the local read exempts the entity.
+    AfterTheMerge,
+}
+
+/// The identifiers of every entity a Context Source answered a temporal query
+/// with, and those among them the local read exempts from the filters.
 ///
-/// Clause 5.7.4.4 applies the value, geo and scope filters to an entity only
-/// after its parts from the sources and from this broker have been
-/// aggregated. An entity no source answered with has no part outside this
+/// Clause 5.7.4.4 applies the value, geo and scope filters of a split query to
+/// an entity only after its parts from the sources and from this broker have
+/// been aggregated. An entity no source answered with has no part outside this
 /// broker in the queried interval, so its local part decides those filters
-/// exactly; only the entities named here are exempt from them locally. A query
-/// whose filters every holder decides for itself names none, though a source
-/// may have answered it, which [`ContributedEntities::source_answers`] says.
+/// exactly; only the contributed entities are exempt from them locally. A query
+/// whose filters every holder decides for itself contributes none, though a
+/// source may have answered it, which [`ContributedEntities::answered`] says.
 ///
 /// The identifiers are held sorted and without repetition, so membership is a
 /// binary search and the order they are bound in is stable.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContributedEntities {
-    /// The contributed identifiers, sorted by their text, each once.
-    ids: Vec<Identifier>,
-    /// How the local read renders them.
+    /// The answered identifiers, sorted by their text, each once.
+    answered: Vec<Identifier>,
+    /// Whether they are exempt from the filters.
+    filters: FilterDecision,
+    /// How the local read renders the exempt ones.
     rendering: ContributedRendering,
-    /// Whether any source answered the query, with one of them or another.
-    source_answers: SourceAnswers,
 }
 
 impl ContributedEntities {
     /// The contributed entities `ids`, rendered as `rendering` says.
     pub fn new(ids: impl IntoIterator<Item = Identifier>, rendering: ContributedRendering) -> ContributedEntities {
-        let mut ids: Vec<Identifier> = ids.into_iter().collect();
-        ids.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
-        ids.dedup();
-        let source_answers = if ids.is_empty() { SourceAnswers::Absent } else { SourceAnswers::Held };
         ContributedEntities {
-            ids,
+            answered: in_text_order(ids),
+            filters: FilterDecision::AfterTheMerge,
             rendering,
-            source_answers,
         }
     }
 
-    /// No contributed entity, of a query the sources answered as
-    /// `source_answers` says.
-    #[must_use]
-    pub fn none_beside(source_answers: SourceAnswers) -> ContributedEntities {
+    /// No contributed entity, of a query the sources answered with the entities
+    /// `answered`.
+    pub fn none_beside(answered: impl IntoIterator<Item = Identifier>) -> ContributedEntities {
         ContributedEntities {
-            source_answers,
+            answered: in_text_order(answered),
             ..ContributedEntities::default()
         }
     }
@@ -74,25 +79,39 @@ impl ContributedEntities {
     /// Whether any source answered the query.
     #[must_use]
     pub const fn source_answers(&self) -> SourceAnswers {
-        self.source_answers
+        if self.answered.is_empty() {
+            SourceAnswers::Absent
+        } else {
+            SourceAnswers::Held
+        }
+    }
+
+    /// Every entity a source answered the query with, contributed or not,
+    /// sorted by its text.
+    #[must_use]
+    pub fn answered(&self) -> &[Identifier] {
+        &self.answered
     }
 
     /// Whether no source contributed any entity.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.ids.is_empty()
+        self.as_slice().is_empty()
     }
 
     /// Whether a source contributed a part of the entity `id`.
     #[must_use]
     pub fn contains(&self, id: &Identifier) -> bool {
-        self.ids.binary_search_by(|held| held.as_str().cmp(id.as_str())).is_ok()
+        self.as_slice().binary_search_by(|held| held.as_str().cmp(id.as_str())).is_ok()
     }
 
     /// The contributed identifiers, sorted by their text.
     #[must_use]
-    pub fn as_slice(&self) -> &[Identifier] {
-        &self.ids
+    pub const fn as_slice(&self) -> &[Identifier] {
+        match self.filters {
+            FilterDecision::ByEachHolder => &[],
+            FilterDecision::AfterTheMerge => self.answered.as_slice(),
+        }
     }
 
     /// Whether the local read renders the entity `id`: every entity, except a
@@ -115,6 +134,14 @@ impl ContributedEntities {
             ContributedRendering::Local | ContributedRendering::Merged => false,
         }
     }
+}
+
+/// `ids` sorted by their text, each once.
+fn in_text_order(ids: impl IntoIterator<Item = Identifier>) -> Vec<Identifier> {
+    let mut ids: Vec<Identifier> = ids.into_iter().collect();
+    ids.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
+    ids.dedup();
+    ids
 }
 
 #[cfg(test)]
@@ -140,11 +167,14 @@ mod tests {
     #[test]
     fn a_query_naming_no_contribution_still_says_whether_a_source_answered() {
         pretty_assertions::assert_eq!(ContributedEntities::default().source_answers(), SourceAnswers::Absent);
-        let answered = ContributedEntities::none_beside(SourceAnswers::Held);
+        let answered = ContributedEntities::none_beside([id("urn:ngsi-ld:Vehicle:2"), id("urn:ngsi-ld:Vehicle:1")]);
         assert!(answered.is_empty());
+        assert!(!answered.contains(&id("urn:ngsi-ld:Vehicle:1")));
         pretty_assertions::assert_eq!(answered.source_answers(), SourceAnswers::Held);
+        pretty_assertions::assert_eq!(answered.answered(), &[id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:2")]);
         let contributed = ContributedEntities::new([id("urn:ngsi-ld:Vehicle:1")], ContributedRendering::Local);
         pretty_assertions::assert_eq!(contributed.source_answers(), SourceAnswers::Held);
+        pretty_assertions::assert_eq!(contributed.answered(), contributed.as_slice());
     }
 
     #[test]

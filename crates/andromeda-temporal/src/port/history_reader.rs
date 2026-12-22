@@ -61,12 +61,15 @@ pub struct TemporalAggregationOutcome {
 #[derive(Debug)]
 pub struct MergedAggregationOutcome {
     /// The periods read, each stream's in the order the representation lists
-    /// them.
-    pub periods: Vec<TemporalAggregationRow>,
+    /// them, or the refusal of a period whose instances disagree in unit,
+    /// family or value shape. A requested attribute is judged by its shapes
+    /// first, as one Entity held whole is.
+    pub periods: Result<Vec<TemporalAggregationRow>, TemporalError>,
     /// The family-and-value-shape combinations of the instances aggregated,
-    /// whichever part held them, for each attribute that has any. Where a
-    /// request only counts, the ones between the extremes of a group may be
-    /// left out, as every combination admits counting.
+    /// whichever part held them, for each attribute that has any. The ones
+    /// between the extremes of a period may be left out where the request only
+    /// counts, as every combination admits counting, or where the period is
+    /// refused.
     pub shapes: HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
 }
 
@@ -338,14 +341,14 @@ pub trait TemporalHistoryReader: Send + Sync {
 
     /// The combinations among `shapes` that an instance `compiled` would
     /// aggregate carries, keyed like `shapes`: an instance of an Entity
-    /// `holders` names, inside the temporal window on its axis and of a
-    /// dataset `datasetId` names; an attribute none of whose combinations is
-    /// carried is absent from the result.
+    /// `holders` names, inside the temporal window on its axis, of a dataset
+    /// `datasetId` names and among the last `lastN` of its stream; an attribute
+    /// none of whose combinations is carried is absent from the result.
     ///
     /// Clause 5.7.4.4 judges the eligibility of the requested Attributes of
     /// the selected Entities over those instances, so a shape the attribute
-    /// holds only for another Entity, or only outside the window, refuses
-    /// nothing.
+    /// holds only for another Entity, only outside the window or only before
+    /// the last `lastN` refuses nothing.
     #[must_use = "held attribute shape reads must be awaited"]
     async fn held_attribute_shapes(
         &self,

@@ -7,7 +7,7 @@
 //! page still reads.
 
 use crate::{
-    aggregation_rows_read::{decode_aggregation_rows, decode_period_origin},
+    aggregation_rows_read::{decode_aggregation_rows, decode_group_spans, decode_period_origin},
     entity_history_runs::by_entity,
     error::TemporalStoreError,
     repo::TemporalRepository,
@@ -116,9 +116,9 @@ impl TemporalRepository {
         Ok(by_entity(&rows)?
             .into_iter()
             .map(|(entity_id, run)| {
-                let outcome = decode_aggregation_rows(run, &entity_id, compiled).and_then(|decoded| {
+                let outcome = decode_group_spans(run).and_then(|spans| {
                     Ok(TemporalAggregationOutcome {
-                        periods: decoded.periods,
+                        periods: decode_aggregation_rows(run, &spans, &entity_id, compiled)?,
                         origin: decode_period_origin(run)?,
                     })
                 });

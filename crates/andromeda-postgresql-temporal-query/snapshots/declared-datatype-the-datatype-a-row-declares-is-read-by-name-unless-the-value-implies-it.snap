@@ -1,0 +1,127 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/declared_datatype.rs
+---
+SELECT
+  (
+    CASE
+      WHEN (
+        "ah"."attribute_kind" IN (1, 7)
+        AND (
+          "ah"."value_datatype_key" IS NOT NULL
+          OR "ah"."value_type_key" IS NOT NULL
+        )
+      ) THEN (
+        SELECT
+          "declared"."datatype"
+        FROM
+          (
+            SELECT
+              COALESCE(
+                (
+                  CASE
+                    WHEN (
+                      "named"."own" IN (
+                        'https://uri.etsi.org/ngsi-ld/DateTime',
+                        'https://uri.etsi.org/ngsi-ld/Date',
+                        'https://uri.etsi.org/ngsi-ld/Time',
+                        'http://www.w3.org/2001/XMLSchema#string',
+                        'http://www.w3.org/2001/XMLSchema#boolean',
+                        'http://www.w3.org/2001/XMLSchema#decimal',
+                        'http://www.w3.org/2001/XMLSchema#integer',
+                        'http://www.w3.org/2001/XMLSchema#double',
+                        'http://www.w3.org/2001/XMLSchema#float',
+                        'http://www.w3.org/2001/XMLSchema#date',
+                        'http://www.w3.org/2001/XMLSchema#time',
+                        'http://www.w3.org/2001/XMLSchema#dateTime',
+                        'http://www.w3.org/2001/XMLSchema#dateTimeStamp',
+                        'http://www.w3.org/2001/XMLSchema#gYear',
+                        'http://www.w3.org/2001/XMLSchema#gMonth',
+                        'http://www.w3.org/2001/XMLSchema#gDay',
+                        'http://www.w3.org/2001/XMLSchema#gYearMonth',
+                        'http://www.w3.org/2001/XMLSchema#gMonthDay',
+                        'http://www.w3.org/2001/XMLSchema#duration',
+                        'http://www.w3.org/2001/XMLSchema#yearMonthDuration',
+                        'http://www.w3.org/2001/XMLSchema#dayTimeDuration',
+                        'http://www.w3.org/2001/XMLSchema#byte',
+                        'http://www.w3.org/2001/XMLSchema#short',
+                        'http://www.w3.org/2001/XMLSchema#int',
+                        'http://www.w3.org/2001/XMLSchema#long',
+                        'http://www.w3.org/2001/XMLSchema#unsignedByte',
+                        'http://www.w3.org/2001/XMLSchema#unsignedShort',
+                        'http://www.w3.org/2001/XMLSchema#unsignedInt',
+                        'http://www.w3.org/2001/XMLSchema#unsignedLong',
+                        'http://www.w3.org/2001/XMLSchema#positiveInteger',
+                        'http://www.w3.org/2001/XMLSchema#nonNegativeInteger',
+                        'http://www.w3.org/2001/XMLSchema#negativeInteger',
+                        'http://www.w3.org/2001/XMLSchema#nonPositiveInteger',
+                        'http://www.w3.org/2001/XMLSchema#hexBinary',
+                        'http://www.w3.org/2001/XMLSchema#base64Binary',
+                        'http://www.w3.org/2001/XMLSchema#anyURI',
+                        'http://www.w3.org/2001/XMLSchema#language',
+                        'http://www.w3.org/2001/XMLSchema#normalizedString',
+                        'http://www.w3.org/2001/XMLSchema#token',
+                        'http://www.w3.org/2001/XMLSchema#NMTOKEN',
+                        'http://www.w3.org/2001/XMLSchema#Name',
+                        'http://www.w3.org/2001/XMLSchema#NCName',
+                        'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString',
+                        'http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON'
+                      )
+                    ) THEN "named"."own"
+                  END
+                ),
+                "named"."value_type",
+                "named"."own"
+              ) AS "datatype"
+            FROM
+              (
+                SELECT
+                  (
+                    SELECT
+                      "entity_type_names"."name"
+                    FROM
+                      "entity_type_names"
+                    WHERE
+                      "entity_type_names"."entity_type_name_key" = "ah"."value_datatype_key"
+                  ) AS "own",
+                  (
+                    SELECT
+                      "entity_type_names"."name"
+                    FROM
+                      "entity_type_names"
+                    WHERE
+                      "entity_type_names"."entity_type_name_key" = "ah"."value_type_key"
+                  ) AS "value_type"
+              ) AS "named"
+          ) AS "declared"
+        WHERE
+          "declared"."datatype" NOT IN (
+            'http://www.w3.org/2001/XMLSchema#string',
+            'http://www.w3.org/2001/XMLSchema#normalizedString',
+            'http://www.w3.org/2001/XMLSchema#token',
+            'http://www.w3.org/2001/XMLSchema#language',
+            'http://www.w3.org/2001/XMLSchema#NMTOKEN',
+            'http://www.w3.org/2001/XMLSchema#Name',
+            'http://www.w3.org/2001/XMLSchema#NCName',
+            'http://www.w3.org/2001/XMLSchema#decimal',
+            'http://www.w3.org/2001/XMLSchema#integer',
+            'http://www.w3.org/2001/XMLSchema#long',
+            'http://www.w3.org/2001/XMLSchema#int',
+            'http://www.w3.org/2001/XMLSchema#short',
+            'http://www.w3.org/2001/XMLSchema#byte',
+            'http://www.w3.org/2001/XMLSchema#nonNegativeInteger',
+            'http://www.w3.org/2001/XMLSchema#positiveInteger',
+            'http://www.w3.org/2001/XMLSchema#nonPositiveInteger',
+            'http://www.w3.org/2001/XMLSchema#negativeInteger',
+            'http://www.w3.org/2001/XMLSchema#unsignedLong',
+            'http://www.w3.org/2001/XMLSchema#unsignedInt',
+            'http://www.w3.org/2001/XMLSchema#unsignedShort',
+            'http://www.w3.org/2001/XMLSchema#unsignedByte',
+            'http://www.w3.org/2001/XMLSchema#float',
+            'http://www.w3.org/2001/XMLSchema#double',
+            'http://www.w3.org/2001/XMLSchema#boolean',
+            'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString',
+            'http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON'
+          )
+      )
+    END
+  )

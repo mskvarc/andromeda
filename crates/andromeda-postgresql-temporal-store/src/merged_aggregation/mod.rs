@@ -8,15 +8,15 @@
 //! the temporal catalogue, the stream catalogue and the history take the
 //! entity's local rows and the answered ones, and the unchanged aggregation
 //! statement runs against them. The copies drop when the transaction commits;
-//! what lasts is only the dictionary names the answered attributes and types
-//! were interned under, which the transaction commits so no cache holds a key
-//! the database rolled back.
+//! what lasts is only the dictionary names the answered attributes, types and
+//! datatypes were interned under, which the transaction commits so no cache
+//! holds a key the database rolled back.
 
 /// The statements that stage the history.
 mod staging_statements;
 
 use crate::{
-    aggregation_rows_read::{DecodedAggregation, decode_aggregation_rows},
+    aggregation_rows_read::{decode_aggregation_rows, decode_group_spans},
     error::TemporalStoreError,
     intent_application::{intent_source::IntentSource, record_history_in_tx},
     merged_aggregation::staging_statements::{
@@ -38,7 +38,7 @@ use crate::{
     repo::TemporalRepository,
     stored_attribute_shape::StoredAttributeShape,
     stored_catalog_error::StoredCatalogError,
-    temporal_entry_record::{TemporalEntryRecord, TemporalIntentRecord},
+    temporal_entry_record::{TemporalEntryRecord, TemporalIntentRecord, answered_entry::AnsweredReading},
     temporal_store_invariant::TemporalStoreInvariant,
 };
 use andromeda_context_commit::write_record::WriteRecord;
@@ -100,7 +100,8 @@ impl TemporalRepository {
             LocalPart::Included => self.copy_local_part(&mut tx, target, &branch, entity_id, entity_types, compiled).await?,
             LocalPart::Excluded => {}
         }
-        self.stage_answered(&mut tx, entity_id, entity_types, answered).await?;
+        let reading = AnsweredReading::of(&compiled.representation.aggr_methods);
+        self.stage_answered(&mut tx, entity_id, entity_types, answered, reading).await?;
         // An attribute only a source holds may be interned by this very
         // transaction, where no other connection sees its key yet.
         let names = self.resolve_query_names_on(&mut tx, compiled).await?;
@@ -113,7 +114,8 @@ impl TemporalRepository {
         )
         .map_err(TemporalStoreError::Render)?;
         let pg_rows = statement.to_query().fetch_all(&mut *tx).await.map_err(TemporalStoreError::from)?;
-        let DecodedAggregation { periods, spans } = decode_aggregation_rows(&pg_rows, entity_id, compiled)?;
+        let spans = decode_group_spans(&pg_rows)?;
+        let periods = decode_aggregation_rows(&pg_rows, &spans, entity_id, compiled);
         tx.commit().await.map_err(TemporalStoreError::from)?;
         Ok(MergedAggregationOutcome {
             periods,
@@ -156,20 +158,24 @@ impl TemporalRepository {
     /// answered instances a local row already carries.
     ///
     /// The rows are recorded by the statement that records every history row,
-    /// as the entries of one intent of the entity under a write of their own.
+    /// as the entries of one intent of the entity under a write of their own,
+    /// each holding what `reading` reads of it.
     async fn stage_answered(
         &self,
         tx: &mut PgConnection,
         entity_id: &Identifier,
         entity_types: &[EntityTypeName],
         answered: &[TemporalHistoryRow],
+        reading: AnsweredReading,
     ) -> Result<(), TemporalStoreError> {
         let answered = distinct_instances(answered);
         if answered.is_empty() {
             return Ok(());
         }
         let mut mentioned = MentionedNames::default();
-        mentioned.attributes.extend(answered.iter().map(|row| row.attribute_name.clone()));
+        for row in &answered {
+            reading.mention(row, &mut mentioned);
+        }
         let keys = resolve_mentioned(&mut *tx, mentioned, self.entity_type_names.as_ref(), self.attribute_names.as_ref()).await?;
         let entity_key = self.staged_entity(tx, entity_id, entity_types).await?;
         let streams = read_staged_streams(tx).await?;
@@ -194,7 +200,7 @@ impl TemporalRepository {
         }
         let entries = answered
             .iter()
-            .map(|row| TemporalEntryRecord::answered(row, &keys))
+            .map(|row| TemporalEntryRecord::answered(row, reading, &keys))
             .collect::<Result<Vec<_>, TemporalStoreError>>()?;
         let staged = WriteRecord::mint(Utc::now());
         let intents = [TemporalIntentRecord::reaching(String::from(entity_id.as_str()), Vec::new(), 0, entries)];
@@ -250,8 +256,9 @@ impl TemporalRepository {
 
 /// The shapes the groups of `spans` were aggregated over, by attribute.
 ///
-/// A group a value-derived method was asked of holds one family and one value
-/// shape, so its two extremes are every shape in it.
+/// A group whose aggregates stand holds one family and one value shape, so its
+/// two extremes are every shape in it. One of several is refused whatever lies
+/// between them.
 fn aggregated_shapes(spans: Vec<AggregationGroupSpan>) -> HashMap<AttributeName, HashSet<RecordedAttributeShape>> {
     let mut shapes: HashMap<AttributeName, HashSet<RecordedAttributeShape>> = HashMap::new();
     for span in spans {

@@ -7,7 +7,7 @@ SELECT
       CASE
         WHEN (
           "ah"."value_kind" = (9)
-          AND "ah"."attribute_kind" NOT IN (2, 8, 4)
+          AND "ah"."attribute_kind" NOT IN (2, 8, 4, 5)
         ) THEN "ah"."value_string"::time:: interval
       END
     )

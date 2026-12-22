@@ -215,7 +215,10 @@ impl TemporalHistoryReader for StubBroker {
         answered: &[TemporalHistoryRow],
     ) -> Result<MergedAggregationOutcome, TemporalError> {
         if self.mixing.contains(entity_id) {
-            return Err(mixed_units());
+            return Ok(MergedAggregationOutcome {
+                periods: Err(mixed_units()),
+                shapes: self.merged_shapes.clone(),
+            });
         }
         self.merged_entities
             .lock()
@@ -226,7 +229,7 @@ impl TemporalHistoryReader for StubBroker {
             .expect("the recording lock is never poisoned")
             .extend_from_slice(answered);
         Ok(MergedAggregationOutcome {
-            periods: self.aggregated.clone(),
+            periods: Ok(self.aggregated.clone()),
             shapes: self.merged_shapes.clone(),
         })
     }

@@ -181,9 +181,9 @@ WHERE
           "ah"."observed_at" IS NOT NULL
           AND "ah"."observed_at" >= $4
           AND "ah"."dataset_key" = $3
+          AND "ah"."value_kind" <> (0)
           AND "ah"."attribute_name_key" = $1
           AND "ah"."attribute_kind" = $5
-          AND "ah"."value_kind" <> (0)
           AND (
             CASE
               WHEN ("ah"."value_kind" = (5)) THEN (

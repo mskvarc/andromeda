@@ -132,9 +132,10 @@ fn project_group_span(select: &mut SelectStatement) {
 /// size, which is what Table 4.5.19.1-1 defines them over; `sumsq` and
 /// `stddev`, which that table marks N/A for a JSON Array, fold the narrower
 /// operand that never reaches the JSONB column. Every one of those operands is
-/// gated on the attribute family, so a Relationship, `ListRelationship` or
-/// `VocabProperty` (Table 4.5.19.1-3 and the "URI" column of Table 4.5.19.1-2
-/// mark all six N/A for them) contributes to none of them. Only the two
+/// gated on the attribute family, so a Relationship, `ListRelationship`,
+/// `VocabProperty` or `LanguageProperty` (Table 4.5.19.1-3, the "URI" column of
+/// Table 4.5.19.1-2 and the "JSON Object" column of Table 4.5.19.1-1 mark all
+/// six N/A for them) contributes to none of them. Only the two
 /// counting methods read such a row.
 ///
 /// Every statement counts the instances of each period, requested or not: a

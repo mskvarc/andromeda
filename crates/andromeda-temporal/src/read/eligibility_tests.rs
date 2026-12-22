@@ -48,6 +48,7 @@ use andromeda_ngsi_ld_request::{
 use async_trait::async_trait;
 use std::{
     collections::{HashMap, HashSet},
+    num::NonZeroU32,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -310,8 +311,17 @@ async fn retrieve(reader: Arc<ShapedReader>, entity_id: &Identifier) -> Result<(
 }
 
 async fn retrieve_of(reader: Arc<ShapedReader>, entity_id: &Identifier, params: &AdmittedTemporalRequest) -> Result<(), TemporalError> {
+    retrieve_beside(reader, entity_id, params, SourceAnswers::Absent).await
+}
+
+async fn retrieve_beside(
+    reader: Arc<ShapedReader>,
+    entity_id: &Identifier,
+    params: &AdmittedTemporalRequest,
+    source_answers: SourceAnswers,
+) -> Result<(), TemporalError> {
     service_reading(reader)
-        .get(&live_target(), entity_id, params, &ContextSpec::core_only(), SourceAnswers::Absent)
+        .get(&live_target(), entity_id, params, &ContextSpec::core_only(), source_answers)
         .await
         .map(drop)
 }
@@ -388,9 +398,32 @@ async fn an_attribute_never_recorded_here_is_refused_only_without_a_source() {
     let unrecorded = || ShapedReader::new([], &[]);
     let error = query(unrecorded()).await.expect_err("nothing recorded the attribute");
     assert!(refuses_average_load(&error), "{error:?}");
-    query_of(unrecorded(), &average_load(), ContributedEntities::none_beside(SourceAnswers::Held))
+    query_of(unrecorded(), &average_load(), ContributedEntities::none_beside([array_holder()]))
         .await
         .expect("a source may hold the attribute");
+}
+
+/// Clause 5.7.3.4 counts the last n instances of the merged Entity, so a String
+/// among the last n held here refuses nothing once a source holds a part of the
+/// Entity: the aggregation over the parts judges it. Without a `lastN` every
+/// instance held here is one of the merged Entity's.
+#[tokio::test]
+async fn a_retrieval_with_a_last_n_leaves_an_entity_a_source_answered_to_the_merge() {
+    let last = |last_n: Option<NonZeroU32>| {
+        let mut params = TemporalQueryParameters::clone(&average_load());
+        params.last_n = last_n;
+        admitted(params)
+    };
+    for (params, source_answers, refused) in [
+        (last(Some(NonZeroU32::MIN)), SourceAnswers::Held, false),
+        (last(Some(NonZeroU32::MIN)), SourceAnswers::Absent, true),
+        (last(None), SourceAnswers::Held, true),
+    ] {
+        let error = retrieve_beside(two_holders(&[]), &string_holder(), &params, source_answers)
+            .await
+            .expect_err("the double holds no Evolution");
+        assert_eq!(refuses_average_load(&error), refused, "{source_answers:?} {:?}: {error:?}", params.last_n);
+    }
 }
 
 /// When every shape the attribute holds anywhere admits the methods, no

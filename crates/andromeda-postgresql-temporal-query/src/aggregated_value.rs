@@ -27,6 +27,7 @@
 
 use crate::{
     alias::Ah,
+    declared_datatype::distinguishing_datatype,
     recorded_shape::recorded_shape,
     structured_json::{structured_json, structured_reading, structured_string},
     value_text::value_text,
@@ -51,8 +52,17 @@ use sea_query::{CaseStatement, Expr, ExprTrait, Func, SimpleExpr};
 /// and `sumsq` N/A; clause 4.5.22.1 extends that row to `ListRelationship` by
 /// making it "a specialized type of Relationship". A `VocabProperty` names
 /// vocabulary members by IRI (clause 4.5.20.2), so it falls in the "URI" column
-/// of Table 4.5.19.1-2, whose six value-derived cells are N/A as well.
-const UNAGGREGATED_FAMILIES: [AttributeKind; 3] = [AttributeKind::Relationship, AttributeKind::ListRelationship, AttributeKind::VocabProperty];
+/// of Table 4.5.19.1-2, whose six value-derived cells are N/A as well. A
+/// `LanguageProperty` holds a `languageMap`, a JSON object keyed by language
+/// (clause 4.5.18.2) the structured column keeps in its expanded form, an array
+/// of strings, so it falls in the "JSON Object" column of Table 4.5.19.1-1 and
+/// the length of that array is no size the table measures.
+const UNAGGREGATED_FAMILIES: [AttributeKind; 4] = [
+    AttributeKind::Relationship,
+    AttributeKind::ListRelationship,
+    AttributeKind::VocabProperty,
+    AttributeKind::LanguageProperty,
+];
 
 /// Whether the row's family has any value-derived aggregate at all.
 fn family_has_value_aggregates() -> SimpleExpr {
@@ -121,8 +131,9 @@ fn array_size() -> SimpleExpr {
 /// JSON Array columns, and defines the array cases over "the sizes of the
 /// arrays inside the period" rather than over the arrays themselves. Table
 /// 4.5.19.1-3 defines none of them for a Relationship, whose targets are held
-/// in that same JSONB column once there is more than one of them, so the family
-/// gate is what keeps the array-size branch to actual JSON Array values.
+/// in that same JSONB column once there is more than one of them, and a
+/// `languageMap` is an object held there as an array, so the family gate is
+/// what keeps the array-size branch to actual JSON Array values.
 #[must_use]
 pub fn sized_numeric_expr() -> SimpleExpr {
     only_when_aggregable(Func::coalesce([finite_number(), boolean_as_numeric(), array_size()]).into())
@@ -203,17 +214,21 @@ pub fn average_time_expr() -> SimpleExpr {
 /// a null reads as no text, and its shape alone tells it from every other
 /// value.
 ///
-/// The language of a string and the members a geometry carries beside its
-/// coordinates are part of the value and sit in columns of their own. They
-/// stand before the text, each closed by a space: a language tag holds none,
-/// and no text of a geometry does, so no two values run into one text. A
-/// string declaring a datatype the tables have no column for is the JSON
-/// String its text is.
+/// A datatype the tables have no column for leaves the value the shape of its
+/// JSON and is still part of the value, so `"x"` of a datatype of its own is
+/// not the String `"x"`, while an `xsd:string` is ([`distinguishing_datatype`]).
+///
+/// The datatype, the language of a string and the members a geometry carries
+/// beside its coordinates sit in columns of their own. They stand before the
+/// text, each closed by a space: an IRI and a language tag hold none, and no
+/// text of a geometry does, so no two values run into one text.
 #[must_use]
 pub fn distinct_value_expr() -> SimpleExpr {
     let space = || text_literal(" ");
     concatenated([
         recorded_shape(),
+        space(),
+        distinguishing_datatype(Ah),
         space(),
         Expr::col((Ah, AttributeHistory::ValueLanguage)),
         space(),
@@ -314,9 +329,10 @@ mod tests {
     /// Table 4.5.19.1-3 marks every value-derived method N/A for a
     /// Relationship, clause 4.5.22.1 extends that to `ListRelationship`, and
     /// Table 4.5.19.1-2's "URI" column does the same for a `VocabProperty`'s
-    /// IRIs. Every operand those methods fold therefore refuses the three
-    /// families outright rather than measuring whatever column their targets
-    /// happened to land in.
+    /// IRIs, as the "JSON Object" column of Table 4.5.19.1-1 does for a
+    /// `languageMap`. Every operand those methods fold therefore refuses the
+    /// four families outright rather than measuring whatever column their
+    /// values happened to land in.
     #[test]
     fn no_value_operand_folds_a_family_the_tables_mark_not_applicable() {
         let sized = rendered(sized_numeric_expr());
@@ -332,14 +348,14 @@ mod tests {
     }
 
     /// The families the tables do give value-derived aggregates to are not
-    /// named by the gate, so a Property, `GeoProperty`, `LanguageProperty`,
-    /// `JsonProperty` or `ListProperty` still folds its value. Asserted as the
+    /// named by the gate, so a Property, `GeoProperty`, `JsonProperty` or
+    /// `ListProperty` still folds its value. Asserted as the
     /// exact set the gate names, so a family added to it later cannot pass
     /// unnoticed.
     #[test]
-    fn the_family_gate_names_only_the_three_families_the_tables_refuse() {
+    fn the_family_gate_names_only_the_four_families_the_tables_refuse() {
         let statement = rendered(sized_numeric_expr());
-        assert_statement_snapshot!("aggregated-value-the-family-gate-names-only-the-three-families-the-tables-refuse", statement);
+        assert_statement_snapshot!("aggregated-value-the-family-gate-names-only-the-four-families-the-tables-refuse", statement);
     }
 
     /// `distinctCount` is defined in every column of every table, including

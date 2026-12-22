@@ -123,7 +123,7 @@ impl TemporalService {
                 .and_then(|MergedAggregationOutcome { periods, shapes }| {
                     let methods = &compiled.representation.aggr_methods;
                     ensure_aggregation_eligible(&requested, methods, &shapes, &shapes, SourceAnswers::Held)?;
-                    Ok(periods)
+                    periods
                 }) {
                 Ok(aggregated) => aggregated,
                 Err(error) if error.refuses_the_read() => return Err(error),

@@ -170,6 +170,17 @@ impl InstancePage {
             InstancePage::Backward { requested, .. } | InstancePage::PeriodsBackward { requested, .. } => InstancePage::LastN { n: requested },
         }
     }
+
+    /// The `lastN` the client asked for, whether one page answers it or its
+    /// pages do together; `None` when the request named none.
+    #[must_use]
+    pub const fn requested_last_n(self) -> Option<NonZeroU32> {
+        match self {
+            InstancePage::Whole | InstancePage::Forward { .. } | InstancePage::Periods { .. } => None,
+            InstancePage::LastN { n } => Some(n),
+            InstancePage::Backward { requested, .. } | InstancePage::PeriodsBackward { requested, .. } => Some(requested),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -313,5 +324,29 @@ mod tests {
             .unpaged(),
             InstancePage::LastN { n: count(5000) }
         );
+    }
+
+    #[test]
+    fn a_page_names_the_last_n_the_client_asked_for() {
+        for page in [
+            InstancePage::Whole,
+            InstancePage::Forward { size: 100 },
+            InstancePage::Periods { budget: budget() },
+        ] {
+            pretty_assertions::assert_eq!(page.requested_last_n(), None);
+        }
+        pretty_assertions::assert_eq!(InstancePage::LastN { n: count(5) }.requested_last_n(), Some(count(5)));
+        for page in [
+            InstancePage::Backward {
+                size: 1000,
+                requested: count(5000),
+            },
+            InstancePage::PeriodsBackward {
+                budget: budget(),
+                requested: count(5000),
+            },
+        ] {
+            pretty_assertions::assert_eq!(page.requested_last_n(), Some(count(5000)));
+        }
     }
 }
