@@ -4,6 +4,7 @@ use crate::{
         StreamExtent,
         aggregated_entity::{AggregateValue, AggregatedTemporalEntity, AggregatedTriple, AggregatedValues},
         aggregation_row::{AggregationAverage, AggregationMinMax, GroupKeyValue, TemporalAggregationRow},
+        temporal_document::MergeMode,
     },
 };
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType, time::date_time::NgsiLdDateTime};
@@ -246,4 +247,27 @@ fn only_the_periods_lying_wholly_in_the_window_are_retained() {
         unbounded.period_span(),
         Some((instant("2026-01-01T02:00:00Z"), instant("2026-01-01T07:00:00Z")))
     );
+}
+
+/// Clause 4.16: two holders' aggregates of one id are of one Entity, whose
+/// types are those both name, each once and the held ones first, whatever the
+/// mode of the holder joining.
+#[test]
+fn a_merge_names_the_types_of_both_holders_once() {
+    let typed = |names: &[&str]| {
+        let mut aggregated = entity(&[], &[AggrMethod::TotalCount], 0);
+        aggregated.type_ = EntityTypeValue::naming(names.iter().map(|name| name.parse().expect("a type")));
+        aggregated
+    };
+    for mode in [MergeMode::Inclusive, MergeMode::Auxiliary] {
+        for (held, received, merged) in [
+            (vec!["Pond"], vec!["Pond"], vec!["Pond"]),
+            (vec!["Pond"], vec!["Basin"], vec!["Pond", "Basin"]),
+            (vec!["Pond", "Lake"], vec!["Pond", "Basin"], vec!["Pond", "Lake", "Basin"]),
+        ] {
+            let mut aggregated = typed(&held);
+            aggregated.merge(typed(&received), mode);
+            pretty_assertions::assert_eq!(aggregated.type_, typed(&merged).type_, "{held:?} with {received:?}, {mode:?}");
+        }
+    }
 }

@@ -9,7 +9,7 @@
 
 use crate::entity_system_times::EntitySystemTimes;
 use andromeda_ngsi_ld_entity::{
-    document::{EntityDocument, attribute_member::AttributeMember, instance_document::InstanceDocument},
+    document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember, instance_document::InstanceDocument},
     history::instance_recency::InstanceRecency,
 };
 use andromeda_ngsi_ld_lexicon::{
@@ -288,8 +288,10 @@ impl TemporalDocument {
     /// `other` holds joins whole, and the instances of an attribute that
     /// gained one are listed oldest first on `timeproperty`.
     ///
-    /// The entity's identifier, types and system times stay the first
-    /// holder's.
+    /// The types `other` names join in either mode, after the ones held
+    /// (clause 4.16): a type overrides nothing, so an auxiliary holder's
+    /// supplements (clause 4.3.6.2). The identifier and the system times stay
+    /// the first holder's.
     pub fn merge(&mut self, other: TemporalDocument, mode: MergeMode, timeproperty: TimeProp) {
         let (entity, system_times, emptied) = other.into_parts();
         self.system_times = self.system_times.or(system_times);
@@ -298,7 +300,9 @@ impl TemporalDocument {
                 self.emptied.entry(name).or_insert(family);
             }
         }
-        for (name, member) in entity.into_parts().attributes {
+        let EntityDocumentParts { types, attributes, .. } = entity.into_parts();
+        self.entity.add_types(types);
+        for (name, member) in attributes {
             let AttributeMember::Instances(received) = member else {
                 continue;
             };

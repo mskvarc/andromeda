@@ -1,9 +1,13 @@
 //! The `type` member of an entity, which carries one type name or several (ETSI GS CIM 009 clause 5.2.4).
 
 use crate::attribute::one_or_many::OneOrMany;
+use andromeda_ngsi_ld_entity::entity_types::distinct_types;
 use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
 use serde::{Deserialize, Serialize};
-use std::slice::{Iter, from_ref};
+use std::{
+    mem,
+    slice::{Iter, from_ref},
+};
 
 /// Single or multiple entity type values (clause 5.2.4).
 ///
@@ -19,6 +23,32 @@ pub enum EntityTypeValue {
 }
 
 impl EntityTypeValue {
+    /// The value naming `names` in order, each once: clause 4.5.1 writes the
+    /// type of an Entity that has one as its name, and an array only for "an
+    /// Entity that has multiple Entity Types".
+    #[must_use]
+    pub fn naming(names: impl IntoIterator<Item = EntityTypeName>) -> EntityTypeValue {
+        match <[EntityTypeName; 1]>::try_from(distinct_types(names)) {
+            Ok([name]) => EntityTypeValue::Single(name),
+            Err(names) => EntityTypeValue::Multiple(names),
+        }
+    }
+
+    /// Add the names of `received` this value lacks, after its own.
+    pub fn add(&mut self, received: EntityTypeValue) {
+        let held = mem::replace(self, EntityTypeValue::Multiple(Vec::new()));
+        *self = EntityTypeValue::naming(held.into_names().into_iter().chain(received.into_names()));
+    }
+
+    /// Give the contained type names up, in order.
+    #[must_use]
+    pub fn into_names(self) -> Vec<EntityTypeName> {
+        match self {
+            EntityTypeValue::Single(name) => vec![name],
+            EntityTypeValue::Multiple(names) => names,
+        }
+    }
+
     /// Iterate the contained type names uniformly regardless of variant.
     pub fn iter(&self) -> Iter<'_, EntityTypeName> {
         match self {
@@ -73,6 +103,19 @@ mod tests {
             sonic_rs::json!(["Building", "Venue"])
         );
         pretty_assertions::assert_eq!(multiple.iter().count(), 2);
+    }
+
+    /// Clause 4.5.1: one type is written as its name, several as an array.
+    #[test]
+    fn one_distinct_name_is_written_alone_and_several_as_an_array() {
+        let name = |raw: &str| raw.parse().expect("a type name");
+        for (names, written) in [
+            (vec!["Pond"], EntityTypeValue::Single(name("Pond"))),
+            (vec!["Pond", "Pond"], EntityTypeValue::Single(name("Pond"))),
+            (vec!["Pond", "Basin", "Pond"], EntityTypeValue::Multiple(vec![name("Pond"), name("Basin")])),
+        ] {
+            pretty_assertions::assert_eq!(EntityTypeValue::naming(names.iter().copied().map(name)), written, "{names:?}");
+        }
     }
 
     #[test]

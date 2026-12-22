@@ -9,7 +9,7 @@ use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
-use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, temporal::temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::{entity_type::EntityTypeValue, registration::ContextSourceRegistration, temporal::temporal_history::TemporalHistory};
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 use std::sync::Arc;
@@ -128,6 +128,22 @@ async fn an_aggregate_is_respelled_in_the_clients_terms() {
         panic!("a history of aggregates");
     };
     assert_eq!(entity.attrs.keys().map(AttributeName::as_str).collect::<Vec<_>>(), vec!["speed"]);
+}
+
+/// Clause 4.5.1: an aggregate whose source repeats its one type is of an Entity
+/// of one type, which is written as its name.
+#[tokio::test]
+async fn a_type_a_source_repeats_in_its_aggregate_is_named_once() {
+    let answer = answered(
+        r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":["Vehicle","Vehicle"],"speed":{"type":"Property","avg":[[2.5,"2020-01-01T00:00:00Z","2020-01-01T01:00:00Z"]]}}]"#,
+        ContextSpec::core_only(),
+        &ContextSpec::core_only(),
+    )
+    .await;
+    let TemporalHistory::Aggregates(entity) = &answer.entities[0] else {
+        panic!("a history of aggregates");
+    };
+    assert_eq!(entity.type_, EntityTypeValue::Single("Vehicle".parse().expect("a type name")));
 }
 
 /// Decision F2: an entity the model cannot hold is refused with a clause 6.3.17

@@ -8,6 +8,23 @@ use crate::non_empty::{EmptyCollection, NonEmpty};
 use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
 use derive_more::{AsRef, Deref};
 
+/// `names` in order, the first occurrence of a repeated name kept.
+///
+/// Given the types several holders name one entity by, one holder after the
+/// other, this is the entity's types: clause 4.16 makes information given for
+/// an id "part of the same Entity, regardless of the Entity Type(s)
+/// specified".
+#[must_use]
+pub fn distinct_types(names: impl IntoIterator<Item = EntityTypeName>) -> Vec<EntityTypeName> {
+    let mut distinct: Vec<EntityTypeName> = Vec::new();
+    for name in names {
+        if !distinct.contains(&name) {
+            distinct.push(name);
+        }
+    }
+    distinct
+}
+
 /// One or more entity type names, in order, each at most once.
 #[derive(AsRef, Clone, Debug, Deref, Eq, PartialEq)]
 #[as_ref(forward)]
@@ -26,13 +43,7 @@ impl EntityTypes {
     ///
     /// Returns [`EmptyCollection`] when `names` is empty.
     pub fn try_from_names(names: impl IntoIterator<Item = EntityTypeName>) -> Result<EntityTypes, EmptyCollection> {
-        let mut distinct: Vec<EntityTypeName> = Vec::new();
-        for name in names {
-            if !distinct.contains(&name) {
-                distinct.push(name);
-            }
-        }
-        NonEmpty::try_from_vec(distinct).map(EntityTypes)
+        NonEmpty::try_from_vec(distinct_types(names)).map(EntityTypes)
     }
 
     /// Add the names this set lacks, in the order given (the clause 5.6.17

@@ -270,9 +270,13 @@ impl AggregatedTemporalEntity {
     /// Two aggregates of one period are no aggregate of their union, so an
     /// aggregate already held is never combined with another: an attribute
     /// only `other` holds joins whole, and an inclusive holder's instance of
-    /// a `datasetId` this entity holds none of joins its attribute. The
-    /// entity's identifier and types stay the first holder's.
+    /// a `datasetId` this entity holds none of joins its attribute.
+    ///
+    /// The types `other` names join in either mode, after the ones held
+    /// (clause 4.16): a type overrides nothing, so an auxiliary holder's
+    /// supplements (clause 4.3.6.2).
     pub fn merge(&mut self, other: AggregatedTemporalEntity, mode: MergeMode) {
+        self.type_.add(other.type_);
         for (name, received) in other.attrs {
             match (self.attrs.get_mut(&name), mode) {
                 (Some(held), MergeMode::Inclusive) => {

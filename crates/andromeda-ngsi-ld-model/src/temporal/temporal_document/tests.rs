@@ -6,6 +6,7 @@ use andromeda_ngsi_ld_entity::document::{EntityDocument, attribute_member::Attri
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::AttributeType,
+    entity_type_name::EntityTypeName,
     identifier::Identifier,
     time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
     time_prop::TimeProp,
@@ -404,4 +405,56 @@ fn keeping_the_latest_keeps_the_scope_whole() {
     history.keep_latest(TimeProp::Observed, |_, _| 0);
     pretty_assertions::assert_eq!(history.instances().filter(|(name, _)| **name == scope).count(), 2);
     pretty_assertions::assert_eq!(history.instance_count(), 2);
+}
+
+/// The document of `instances` naming its entity by `types`.
+fn typed(types: &[&str], instances: Vec<InstanceDocument>) -> TemporalDocument {
+    let mut parts = document(instances).into_parts().0.into_parts();
+    parts.types = named(types);
+    TemporalDocument::new(
+        EntityDocument::new(parts.id, parts.types, parts.scope, parts.expires_at, parts.attributes),
+        EntitySystemTimes::default(),
+        IndexMap::new(),
+    )
+}
+
+fn named(types: &[&str]) -> Vec<EntityTypeName> {
+    types
+        .iter()
+        .map(|name| format!("https://example.com/{name}").parse().expect("a type"))
+        .collect()
+}
+
+/// Clause 4.16: what two holders give for one id is of one Entity, which has
+/// the types both name, each once and the held ones first.
+#[test]
+fn a_merge_names_the_types_of_both_holders_once() {
+    for (held, received, merged) in [
+        (vec!["Pond"], vec!["Pond"], vec!["Pond"]),
+        (vec!["Pond", "Lake"], vec!["Pond", "Basin"], vec!["Pond", "Lake", "Basin"]),
+        (vec![], vec!["Pond"], vec!["Pond"]),
+    ] {
+        let mut local = typed(&held, vec![instance("2020-01-01T00:00:00Z", None)]);
+        local.merge(
+            typed(&received, vec![instance("2020-01-02T00:00:00Z", None)]),
+            MergeMode::Inclusive,
+            TimeProp::Observed,
+        );
+        pretty_assertions::assert_eq!(local.types(), named(&merged), "{held:?} with {received:?}");
+    }
+}
+
+/// Clause 4.3.6.2: an auxiliary holder's data is included when it is
+/// supplementary. A type not yet named is, though the instance beside it stands
+/// at an instant already held and stays out (clause 5.7.3.4).
+#[test]
+fn an_auxiliary_holder_adds_its_type_without_its_held_instant() {
+    let mut local = typed(&["Pond"], vec![instance("2020-01-01T00:00:00Z", Some("urn:ngsi-ld:i:1"))]);
+    local.merge(
+        typed(&["Basin"], vec![instance("2020-01-01T00:00:00Z", Some("urn:ngsi-ld:i:9"))]),
+        MergeMode::Auxiliary,
+        TimeProp::Observed,
+    );
+    pretty_assertions::assert_eq!(local.types(), named(&["Pond", "Basin"]));
+    pretty_assertions::assert_eq!(local.instance_count(), 1);
 }

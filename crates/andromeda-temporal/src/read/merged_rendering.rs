@@ -24,8 +24,9 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, entity_compactor::EntityCompactor};
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_entity::entity_types::distinct_types;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::{projection::attrs_selection::AttrsAdmission, temporal::window::TemporalWindow};
 use andromeda_ngsi_ld_render::temporal::whole_range::WholeRange;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
@@ -51,6 +52,10 @@ impl TemporalService {
     /// part together, so each entity is aggregated over its whole window, or
     /// the `lastN` it asks for, and the response's common bound is applied to
     /// the merge.
+    ///
+    /// Each entity is named by the types of every part in it, each once, its
+    /// local ones first: clause 4.16 makes what is given for an id "part of
+    /// the same Entity, regardless of the Entity Type(s) specified".
     ///
     /// The request's terms and `q` target languages are read as `reading`
     /// says.
@@ -79,7 +84,7 @@ impl TemporalService {
             .map(|part| part.entity_id.clone())
             .collect();
         let scope = self.reader.read_scope(target, ScopeReach::Every).await?;
-        let local_types = self.reader.entity_types(&scope, &entity_ids).await?;
+        let mut local_types = self.reader.entity_types(&scope, &entity_ids).await?;
         let compactor = self.engine().compactor(context);
         let compactor = EntityCompactor::new(&compactor);
         let recorded_at = Utc::now();
@@ -87,17 +92,20 @@ impl TemporalService {
         let mut aggregated_entities = Vec::with_capacity(parts.len());
         for EntityParts { entity_id, local, answered } in parts {
             let mut rows = Vec::new();
-            let mut answered_types = Vec::new();
+            let mut named: Vec<EntityTypeName> = local_types.remove(&entity_id).unwrap_or_default();
             for answer in answered {
+                let joins = holds_data_in(&answer, compiled.window);
                 match answered_history(answer, recorded_at) {
                     Ok(history) => {
                         rows.extend(history.rows);
-                        answered_types.extend(history.entity_types);
+                        if joins {
+                            named.extend(history.entity_types);
+                        }
                     }
                     Err(error) => rendering.warnings.push(unreadable(&entity_id, error)),
                 }
             }
-            let entity_types = local_types.get(&entity_id).cloned().unwrap_or(answered_types);
+            let entity_types = distinct_types(named);
             let aggregated = match self
                 .reader
                 .query_merged_entity_aggregation(&scope, &entity_id, local, &entity_types, &compiled, &rows)
@@ -121,9 +129,10 @@ impl TemporalService {
                 }
             }
             // An entity `datasetId` or the projection left no instance to
-            // aggregate still answers when the window selects history of it.
-            let selected =
-                !aggregated.is_empty() || (emptied == EmptiedEntity::Answered && (local == LocalPart::Included || lies_in_window(&rows, compiled.window)));
+            // aggregate still answers when the window selects history of it. One
+            // no part names a type of is held by no part in the window.
+            let held = (local == LocalPart::Included && !entity_types.is_empty()) || lies_in_window(&rows, compiled.window);
+            let selected = !aggregated.is_empty() || (emptied == EmptiedEntity::Answered && held);
             if selected {
                 aggregated_entities.push((entity_id, entity_types, aggregated));
             }
@@ -151,6 +160,14 @@ impl TemporalService {
         }
         Ok(rendering)
     }
+}
+
+/// Whether the part `answer` is in the entity a read of `window` merges:
+/// clauses 5.7.3.4 and 5.7.4.4 remove an Entity whose time series "does not
+/// include data corresponding to the temporal query interval", and without an
+/// interval every part is in it.
+fn holds_data_in(answer: &TemporalDocument, window: TemporalWindow) -> bool {
+    !window.interval.is_bounded() || answer.instances().any(|(_, instance)| instance.lies_within(window))
 }
 
 /// Whether any of the answered `rows` lies in `window` on its time property.

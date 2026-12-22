@@ -272,9 +272,10 @@ mod tests {
     use crate::{
         answered_evolution::AnsweredEvolution,
         answered_fixture::answered,
-        hop_targets::{HopReading, HopTargets, objects_of},
+        hop_targets::{HopReading, HopTargets, objects_of, union_of},
     };
     use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, identifier::Identifier, time::date_time::NgsiLdDateTime, time_prop::TimeProp};
+    use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
     use andromeda_ngsi_ld_query::{
         entity_selection::EntitySelection,
         filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
@@ -360,6 +361,27 @@ mod tests {
         assert!(!holds_over(&parked(), &[parking(0, "2020-08-01T12:20:00Z")]).await);
         assert!(!holds_over(&parked(), &[parking(3, "2020-08-01T11:00:00Z")]).await);
         assert!(!holds_over(&parked(), &[]).await);
+    }
+
+    /// Clause 4.16: the parts of a target are of one Entity, so it carries the
+    /// types of all of them, which the entity types of a hop are judged on.
+    #[tokio::test]
+    async fn a_target_held_in_two_parts_carries_the_types_of_both() {
+        let mut garage = parking(3, "2020-08-01T12:20:00Z");
+        garage["type"] = json!("Garage");
+        let parts = vec![
+            TemporalHistory::Instances(answered(&parking(1, "2020-08-01T12:10:00Z")).await),
+            TemporalHistory::Instances(answered(&garage).await),
+        ];
+        let targets: Vec<_> = union_of(parts, TimeProp::Observed).collect();
+        let types: Vec<Vec<String>> = targets.iter().map(|target| target.types().iter().map(ToString::to_string).collect()).collect();
+        pretty_assertions::assert_eq!(
+            types,
+            vec![vec![
+                "https://uri.etsi.org/ngsi-ld/default-context/Parking".to_owned(),
+                "https://uri.etsi.org/ngsi-ld/default-context/Garage".to_owned()
+            ]]
+        );
     }
 
     /// The walk starts from the objects every part's Relationship instances

@@ -30,18 +30,11 @@ pub fn aggregated_entity(
     grouping_depth: usize,
     names: &NameCompaction,
 ) -> AggregatedTemporalEntity {
-    let mut compacted: Vec<EntityTypeName> = expanded_types
-        .iter()
-        .map(|expanded| {
-            let term = names.compact_type_iri(expanded.as_str());
-            // A term that is no type name leaves the type expanded.
-            EntityTypeName::from_str(&term).unwrap_or_else(|_| expanded.clone())
-        })
-        .collect();
-    let type_ = match compacted.len() {
-        1 => compacted.pop().map_or(EntityTypeValue::Multiple(Vec::new()), EntityTypeValue::Single),
-        _ => EntityTypeValue::Multiple(compacted),
-    };
+    let type_ = EntityTypeValue::naming(expanded_types.iter().map(|expanded| {
+        let term = names.compact_type_iri(expanded.as_str());
+        // A term that is no type name leaves the type expanded.
+        EntityTypeName::from_str(&term).unwrap_or_else(|_| expanded.clone())
+    }));
     AggregatedTemporalEntity::from_rows(id, type_, rows, methods, grouping_depth, |expanded| {
         let term = names.compact_attr_iri(expanded.as_str());
         // A term that is no attribute name leaves the attribute expanded.

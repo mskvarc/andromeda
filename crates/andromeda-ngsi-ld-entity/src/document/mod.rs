@@ -17,10 +17,12 @@ pub mod written_value;
 
 use crate::{
     document::{attribute_member::AttributeMember, slot::Slot},
+    entity_types::distinct_types,
     scopes::Scopes,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier, time::date_time::NgsiLdDateTime};
 use indexmap::IndexMap;
+use std::mem;
 
 /// The typed expanded document of one write.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -66,6 +68,11 @@ impl EntityDocument {
     #[must_use]
     pub fn types(&self) -> &[EntityTypeName] {
         &self.types
+    }
+
+    /// Name the entity by `names` too, each type once, the ones it has first.
+    pub fn add_types(&mut self, names: impl IntoIterator<Item = EntityTypeName>) {
+        self.types = distinct_types(mem::take(&mut self.types).into_iter().chain(names));
     }
 
     /// `scope`.

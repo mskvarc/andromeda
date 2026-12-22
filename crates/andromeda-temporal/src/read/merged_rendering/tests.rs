@@ -14,6 +14,7 @@ use andromeda_ngsi_ld_lexicon::{
     time_rel::TimeRel,
 };
 use andromeda_ngsi_ld_model::{
+    entity_type::EntityTypeValue,
     received::{ReceivedElement, ReceivedEntities},
     temporal::{
         StreamExtent,
@@ -45,11 +46,17 @@ fn context() -> ContextSpec {
 /// The history one source answered the entity with: one `speed` observation of
 /// `value`.
 async fn answered(value: i64) -> TemporalDocument {
+    answered_as("Thing", value, "2024-01-01T00:30:00Z").await
+}
+
+/// The history a source typing the entity `entity_type` answered it with: one
+/// `speed` of `value` observed at `at`.
+async fn answered_as(entity_type: &str, value: i64, at: &str) -> TemporalDocument {
     let engine = JsonLdEngine::builder().allow_remote(false).build().expect("build engine");
     let answer = json!({
         "id": "urn:ngsi-ld:T:A",
-        "type": "Thing",
-        "speed": [{"type": "Property", "value": value, "observedAt": "2024-01-01T00:30:00Z"}]
+        "type": entity_type,
+        "speed": [{"type": "Property", "value": value, "observedAt": at}]
     });
     let ReceivedEntities(mut elements) = ReceivedEntities::from_slice(answer.to_string().as_bytes()).expect("an answer");
     let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
@@ -177,14 +184,16 @@ async fn an_excluded_local_part_is_left_to_the_store_and_the_answered_types_name
     );
 }
 
-/// An included local part keeps the types the local catalogue holds for the
-/// entity, whatever its answered parts call it.
-#[tokio::test]
-async fn an_included_local_part_is_named_by_the_local_catalogue() {
-    let broker = Arc::new(StubBroker::new([(uri("urn:ngsi-ld:T:A"), Vec::new())]).aggregating(vec![aggregate_of_the_merged_instances(5)]));
-    let service = service_over(Arc::clone(&broker), None);
+/// The type a source's `name` expands to under the core context.
+fn default_type(name: &str) -> EntityTypeName {
+    format!("https://uri.etsi.org/ngsi-ld/default-context/{name}").parse().expect("a type IRI")
+}
 
-    service
+/// The types the store aggregates the entity of `local` and `answered` under,
+/// and the `type` it is rendered with.
+async fn types_over(local: LocalPart, answered: Vec<TemporalDocument>) -> (Vec<EntityTypeName>, EntityTypeValue) {
+    let broker = Arc::new(StubBroker::new([(uri("urn:ngsi-ld:T:A"), Vec::new())]).aggregating(vec![aggregate_of_the_merged_instances(5)]));
+    let rendering = service_over(Arc::clone(&broker), None)
         .render_merged_aggregations(
             &live_target(),
             &aggregated_query(),
@@ -194,18 +203,85 @@ async fn an_included_local_part_is_named_by_the_local_catalogue() {
             },
             vec![EntityParts {
                 entity_id: uri("urn:ngsi-ld:T:A"),
-                local: LocalPart::Included,
-                answered: vec![answered(5).await],
+                local,
+                answered,
             }],
         )
         .await
         .expect("the merged aggregation renders");
+    let (_, _, staged) = broker.merged_entities().pop().expect("one entity");
+    let [TemporalHistory::Aggregates(entity)] = rendering.entities.as_slice() else {
+        panic!("one aggregated entity: {rendering:?}");
+    };
+    (staged, entity.type_.clone())
+}
 
-    let catalogued_type: EntityTypeName = "https://example.com/Thing".parse().expect("a type IRI");
+/// Clause 4.5.1: an Entity of one type answers its name, however many parts
+/// gave it.
+#[tokio::test]
+async fn a_type_two_parts_give_is_named_once() {
+    let (staged, rendered) = types_over(LocalPart::Excluded, vec![answered(5).await, answered(7).await]).await;
+    assert_eq!(staged, vec![default_type("Thing")]);
+    assert_eq!(rendered, EntityTypeValue::Single("Thing".parse().expect("a type name")));
+}
+
+/// Clause 4.16: parts of different types are parts of one Entity, which has
+/// the types of both.
+#[tokio::test]
+async fn the_types_of_two_parts_are_named_once_each() {
+    let basin = answered_as("Basin", 7, "2024-01-01T00:40:00Z").await;
+    let (staged, rendered) = types_over(LocalPart::Excluded, vec![answered(5).await, basin, answered(9).await]).await;
+    assert_eq!(staged, vec![default_type("Thing"), default_type("Basin")]);
     assert_eq!(
-        broker.merged_entities(),
-        vec![(uri("urn:ngsi-ld:T:A"), LocalPart::Included, vec![catalogued_type])]
+        rendered,
+        EntityTypeValue::Multiple(vec!["Thing".parse().expect("a type name"), "Basin".parse().expect("a type name")])
     );
+}
+
+/// Clause 4.16: an included local part keeps the types the local catalogue
+/// holds for the entity, and gains those its answered parts give.
+#[tokio::test]
+async fn an_included_local_part_gains_the_answered_types_after_its_own() {
+    let (staged, _) = types_over(LocalPart::Included, vec![answered(5).await]).await;
+    assert_eq!(staged, vec!["https://example.com/Thing".parse().expect("a type IRI"), default_type("Thing")]);
+}
+
+/// Clause 5.7.4.4: an Entity with no data in the temporal query interval is
+/// removed before the parts are merged, so its type is no type of the merge.
+#[tokio::test]
+async fn a_part_with_nothing_in_the_window_gives_no_type() {
+    let earlier = answered_as("Basin", 7, "2023-01-01T00:00:00Z").await;
+    let (staged, _) = types_over(LocalPart::Excluded, vec![earlier, answered(5).await]).await;
+    assert_eq!(staged, vec![default_type("Thing")]);
+}
+
+/// Clause 5.7.4.4: an entity this broker does not hold and a source answered
+/// outside the window is in no part of the result set, even where the
+/// projection keeps no attribute.
+#[tokio::test]
+async fn an_entity_no_part_holds_in_the_window_is_not_rendered() {
+    let mut params = TemporalQueryParameters::clone(&aggregated_query());
+    params.pick = Some(vec![WrittenProjectionTerm {
+        name: "id".parse().expect("a valid name"),
+        linked: Vec::new(),
+    }]);
+    let rendering = service_over(Arc::new(StubBroker::new([])), None)
+        .render_merged_aggregations(
+            &live_target(),
+            &admitted(params),
+            QueryReading {
+                context: &context(),
+                language_targeting: LanguageTargeting::Specification,
+            },
+            vec![EntityParts {
+                entity_id: uri("urn:ngsi-ld:T:A"),
+                local: LocalPart::Included,
+                answered: vec![answered_as("Basin", 7, "2023-01-01T00:00:00Z").await],
+            }],
+        )
+        .await
+        .expect("the merged aggregation renders");
+    assert!(rendering.entities.is_empty(), "{rendering:?}");
 }
 
 /// Clause 5.7.4.5 reduces an entity after clause 5.7.4.4 selected it: one whose

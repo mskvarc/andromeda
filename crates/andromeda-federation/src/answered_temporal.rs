@@ -106,19 +106,13 @@ impl FederationService {
         }
     }
 
-    /// A name that does not expand stays as the source spelled it.
+    /// A name that does not expand stays as the source spelled it, and a type the source repeats is named once.
     async fn respelled_aggregates(&self, entity: AggregatedTemporalEntity, naming: &ContextSpec, names: &NameCompaction) -> AggregatedTemporalEntity {
         let AggregatedTemporalEntity { id, type_, attrs } = entity;
-        let type_ = match type_ {
-            EntityTypeValue::Single(name) => EntityTypeValue::Single(self.respelled_type(&name, naming, names).await.unwrap_or(name)),
-            EntityTypeValue::Multiple(types) => {
-                let mut respelled = Vec::with_capacity(types.len());
-                for name in types {
-                    respelled.push(self.respelled_type(&name, naming, names).await.unwrap_or(name));
-                }
-                EntityTypeValue::Multiple(respelled)
-            }
-        };
+        let mut respelled_types = Vec::new();
+        for name in type_.into_names() {
+            respelled_types.push(self.respelled_type(&name, naming, names).await.unwrap_or(name));
+        }
         let mut respelled_attrs = IndexMap::with_capacity(attrs.len());
         for (name, instances) in attrs {
             let name = self.respelled_attribute(&name, naming, names).await.unwrap_or(name);
@@ -126,7 +120,7 @@ impl FederationService {
         }
         AggregatedTemporalEntity {
             id,
-            type_,
+            type_: EntityTypeValue::naming(respelled_types),
             attrs: respelled_attrs,
         }
     }

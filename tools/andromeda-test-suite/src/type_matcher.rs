@@ -7,7 +7,15 @@ use googletest::{
     description::Description,
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
-use ngsi_ld::model::{Entity, EntityTypeName, OneOrMany, Output, Projected, SimplifiedEntity, evolution::TemporalEntity};
+use ngsi_ld::model::{
+    Entity,
+    EntityTypeName,
+    OneOrMany,
+    Output,
+    Projected,
+    SimplifiedEntity,
+    evolution::{AggregatedTemporalEntity, TemporalEntity},
+};
 use std::fmt::Debug;
 
 /// A resource that names its entity types.
@@ -36,6 +44,12 @@ impl Typed for SimplifiedEntity {
 }
 
 impl Typed for TemporalEntity<Output> {
+    fn entity_types(&self) -> Option<&OneOrMany<EntityTypeName>> {
+        Some(&self.entity_type)
+    }
+}
+
+impl Typed for AggregatedTemporalEntity {
     fn entity_types(&self) -> Option<&OneOrMany<EntityTypeName>> {
         Some(&self.entity_type)
     }

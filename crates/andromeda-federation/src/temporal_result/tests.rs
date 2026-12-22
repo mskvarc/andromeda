@@ -343,3 +343,27 @@ async fn merged_temporal_values_merge_pairs() {
         .collect();
     assert_eq!(datasets, vec![Some("urn:ngsi-ld:Dataset:a".to_owned()); 2]);
 }
+
+/// Clause 4.16: a source's part of an Entity gives it the source's types, in a
+/// query and in a retrieval alike. A part with nothing in the window is removed
+/// before the merge (clauses 5.7.3.4 and 5.7.4.4), and gives none.
+#[tokio::test]
+async fn a_joining_source_gives_the_entity_its_types() {
+    let local = || async { history(json!({"id": "urn:a", "type": "Pond", "speed": [observed(10, 10, None)]})).await };
+    let remote = || async { history(json!({"id": "urn:a", "type": "Basin", "speed": [observed(1, 1, None)]})).await };
+    let types = |history: &TemporalHistory| {
+        let TemporalHistory::Instances(document) = history else {
+            panic!("a history of instances");
+        };
+        document.types().iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let pond = "https://uri.etsi.org/ngsi-ld/default-context/Pond";
+    let basin = "https://uri.etsi.org/ngsi-ld/default-context/Basin";
+    for (interval, expected) in [(TimeInterval::Unbounded, vec![pond, basin]), (TimeInterval::After(january(5)), vec![pond])] {
+        let answers = || async { vec![forwarded(ForwardingMode::Inclusive, vec![remote().await])] };
+        let queried = merge_temporal_query_results(vec![local().await], answers().await, observed_within(interval));
+        assert_eq!(types(&queried[0]), expected, "{interval:?}");
+        let retrieved = merge_temporal_retrieve_results(Some(local().await), answers().await, observed_within(interval)).expect("the held entity");
+        assert_eq!(types(&retrieved), expected, "{interval:?}");
+    }
+}
