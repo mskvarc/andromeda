@@ -27,6 +27,7 @@
 
 use crate::{
     alias::Ah,
+    recorded_shape::recorded_shape,
     structured_json::{structured_json, structured_reading, structured_string},
     value_text::value_text,
 };
@@ -35,8 +36,9 @@ use andromeda_postgresql_seaquery::{
     cast::cast,
     json_type::{JsonType, jsonb_type_is},
     jsonb::jsonb_array_length,
-    literal::int_literal,
+    literal::{int_literal, text_literal},
     numeric_special::finite_numeric,
+    operator::concatenated,
     pg_type::PostgresType,
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, value_kind::ValueKind};
@@ -186,16 +188,39 @@ pub fn average_time_expr() -> SimpleExpr {
     cast(Func::avg(time_of_day).into(), PostgresType::Time)
 }
 
-/// The single text projection `distinctCount` counts unique values of, folding
-/// every typed value column into one comparable text.
+/// The one text `distinctCount` counts the distinct values of: one for every
+/// row holding the same value, and never SQL NULL, which the count would skip.
 ///
 /// Every table's `distinctCount` row reads "Calculate the count of distinct
 /// values inside the period" with no column excepted (Table 4.5.19.1-3's row
 /// reads "the count of distinct relationships targets inside the period"), so
-/// the fold covers every value column and is never gated on the family.
+/// it covers every value column and is never gated on the family.
+///
+/// Two values of different data types are different values however alike they
+/// read, so the shape comes first: the number 5 is not the string "5". A JSON
+/// literal has the shape of the JSON it holds, so it is one value with the
+/// same plain value. The `null` literal clause 4.5.0 leaves as the way to hold
+/// a null reads as no text, and its shape alone tells it from every other
+/// value.
+///
+/// The language of a string and the members a geometry carries beside its
+/// coordinates are part of the value and sit in columns of their own. They
+/// stand before the text, each closed by a space: a language tag holds none,
+/// and no text of a geometry does, so no two values run into one text. A
+/// string declaring a datatype the tables have no column for is the JSON
+/// String its text is.
 #[must_use]
 pub fn distinct_value_expr() -> SimpleExpr {
-    value_text(Ah)
+    let space = || text_literal(" ");
+    concatenated([
+        recorded_shape(),
+        space(),
+        Expr::col((Ah, AttributeHistory::ValueLanguage)),
+        space(),
+        Expr::col((Ah, AttributeHistory::ValueGeometryMembers)),
+        space(),
+        value_text(Ah),
+    ])
 }
 
 #[cfg(test)]
@@ -320,6 +345,10 @@ mod tests {
     /// `distinctCount` is defined in every column of every table, including
     /// Table 4.5.19.1-3's "count of distinct relationships targets", so its
     /// fold reaches every typed value column and is never gated on the family.
+    /// `COUNT(DISTINCT)` skips SQL NULL, which is what the text of a JSON
+    /// `null` literal reads as (clause 4.5.0), and equal texts of different
+    /// data types are different values, so the shape of the row leads a
+    /// concatenation, which no NULL part empties.
     #[test]
     fn the_distinct_operand_folds_every_typed_value_column_for_every_family() {
         let statement = rendered(distinct_value_expr());

@@ -102,9 +102,12 @@ pub fn regex_match(col: SimpleExpr, pattern: SimpleExpr) -> SimpleExpr {
     col.posix_matches(pattern)
 }
 
-/// The function a POSIX regex extraction is spelled with.
+/// The functions that read or build text.
 #[derive(Iden, Clone, Copy)]
 enum TextFunction {
+    /// `concat(part, …)`.
+    #[iden = "concat"]
+    Concat,
     /// `substring(text, pattern)`.
     #[iden = "substring"]
     Substring,
@@ -116,6 +119,13 @@ enum TextFunction {
 #[must_use]
 pub fn regex_substring(text: SimpleExpr, pattern: SimpleExpr) -> SimpleExpr {
     Func::cust(TextFunction::Substring).args([text, pattern]).into()
+}
+
+/// `concat(part, …)`: the text of every part in order, a NULL part as no text
+/// at all. Unlike `||`, one NULL part leaves the others standing.
+#[must_use]
+pub fn concatenated(parts: impl IntoIterator<Item = SimpleExpr>) -> SimpleExpr {
+    Func::cust(TextFunction::Concat).args(parts).into()
 }
 
 /// The function a sentinel value is mapped to NULL with.
@@ -156,6 +166,7 @@ mod tests {
             array_contained_by_keys,
             array_contains,
             array_contains_key,
+            concatenated,
             hash_key_array,
             negate_total,
             null_if,
@@ -180,6 +191,13 @@ mod tests {
         let expr = regex_substring(Expr::col("nspname"), Expr::val("^snap_([1-9][0-9]*)$"));
         let sql = Query::select().expr(expr).to_owned().to_string(PostgresQueryBuilder);
         assert_eq!(sql, r#"SELECT substring("nspname", '^snap_([1-9][0-9]*)$')"#);
+    }
+
+    #[test]
+    fn a_concatenation_takes_its_parts_in_order() {
+        let expr = concatenated([Expr::col("kind"), Expr::val(" "), Expr::col("text")]);
+        let sql = Query::select().expr(expr).to_owned().to_string(PostgresQueryBuilder);
+        assert_eq!(sql, r#"SELECT concat("kind", ' ', "text")"#);
     }
 
     /// GIN `array_ops` has an operator class for containment and none for

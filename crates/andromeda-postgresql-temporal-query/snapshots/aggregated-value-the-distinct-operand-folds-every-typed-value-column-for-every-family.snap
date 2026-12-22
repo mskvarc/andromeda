@@ -2,19 +2,102 @@
 source: crates/andromeda-postgresql-temporal-query/src/aggregated_value.rs
 ---
 SELECT
-  COALESCE(
-    "ah"."value_number"::text,
-    "ah"."value_string"::text,
-    "ah"."value_boolean"::text,
-    "ah"."value_geometry"::text,
+  concat(
+    (
+      CASE
+        WHEN ("ah"."value_kind" = (5)) THEN (
+          CASE
+            WHEN (
+              jsonb_typeof(
+                COALESCE(
+                  (
+                    CASE
+                      WHEN (
+                        "ah"."attribute_kind" = (1)
+                        AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                      ) THEN "ah"."value_object" -> ('@value')
+                    END
+                  ),
+                  "ah"."value_object"
+                )
+              ) = ('array')
+            ) THEN 6::smallint
+            WHEN (
+              jsonb_typeof(
+                COALESCE(
+                  (
+                    CASE
+                      WHEN (
+                        "ah"."attribute_kind" = (1)
+                        AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                      ) THEN "ah"."value_object" -> ('@value')
+                    END
+                  ),
+                  "ah"."value_object"
+                )
+              ) = ('number')
+            ) THEN 1::smallint
+            WHEN (
+              jsonb_typeof(
+                COALESCE(
+                  (
+                    CASE
+                      WHEN (
+                        "ah"."attribute_kind" = (1)
+                        AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                      ) THEN "ah"."value_object" -> ('@value')
+                    END
+                  ),
+                  "ah"."value_object"
+                )
+              ) = ('string')
+            ) THEN 2::smallint
+            WHEN (
+              jsonb_typeof(
+                COALESCE(
+                  (
+                    CASE
+                      WHEN (
+                        "ah"."attribute_kind" = (1)
+                        AND ("ah"."value_object" ->> ('@type')) = ('@json')
+                      ) THEN "ah"."value_object" -> ('@value')
+                    END
+                  ),
+                  "ah"."value_object"
+                )
+              ) = ('boolean')
+            ) THEN 3::smallint
+            ELSE 5::smallint
+          END
+        )
+        WHEN ("ah"."value_kind" = (9)) THEN 9::smallint
+        WHEN ("ah"."value_kind" = (8)) THEN 8::smallint
+        WHEN ("ah"."value_kind" = (2)) THEN 2::smallint
+        WHEN ("ah"."value_kind" IN (1, 10)) THEN 1::smallint
+        WHEN ("ah"."value_kind" IN (3, 11)) THEN 3::smallint
+        WHEN ("ah"."value_kind" = (4)) THEN 4::smallint
+        WHEN ("ah"."value_kind" = (6)) THEN 7::smallint
+        WHEN ("ah"."value_kind" = (7)) THEN 10::smallint
+      END
+    ),
+    ' ',
+    "ah"."value_language",
+    ' ',
+    "ah"."value_geometry_members",
+    ' ',
     COALESCE(
-      (
-        CASE
-          WHEN (
-            "ah"."attribute_kind" = (1)
-            AND ("ah"."value_object" ->> ('@type')) = ('@json')
-          ) THEN "ah"."value_object" -> ('@value')
-        END
-      ),
-      "ah"."value_object"
-    ) #>> ('{}'), "ah"."value_date_time"::text, "ah"."value_uri"::text)
+      "ah"."value_number"::text,
+      "ah"."value_string"::text,
+      "ah"."value_boolean"::text,
+      "ah"."value_geometry"::text,
+      COALESCE(
+        (
+          CASE
+            WHEN (
+              "ah"."attribute_kind" = (1)
+              AND ("ah"."value_object" ->> ('@type')) = ('@json')
+            ) THEN "ah"."value_object" -> ('@value')
+          END
+        ),
+        "ah"."value_object"
+      ) #>> ('{}'), "ah"."value_date_time"::text, "ah"."value_uri"::text))

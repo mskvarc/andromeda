@@ -2,9 +2,9 @@
 //!
 //! A row holds its value in the one field its value kind is placed in, so the
 //! value as text is the coalesce of every value field, each cast to text.
-//! `distinctCount` counts distinct values of it and an `aggrGroupBy` value key
-//! groups on it, so both fold the same fields, which are read off
-//! [`ValueField`] rather than listed again.
+//! `distinctCount` tells values apart by it, beside their data type, and an
+//! `aggrGroupBy` value key groups on it, so both fold the same fields, which
+//! are read off [`ValueField`] rather than listed again.
 //!
 //! The structured field is read as the JSON it stands for, so a JSON literal
 //! reads as the text of the JSON it holds, the text the same value held in a
@@ -17,7 +17,7 @@ use sea_query::{DynIden, Expr, Func, IntoIden, SimpleExpr};
 use strum::IntoEnumIterator;
 
 /// The value of the attribute history row under `row`, as text; SQL `NULL` for
-/// a tombstone.
+/// a tombstone and for a JSON literal holding `null`, which has no text.
 #[must_use]
 pub(crate) fn value_text(row: impl IntoIden) -> SimpleExpr {
     let row: DynIden = row.into_iden();

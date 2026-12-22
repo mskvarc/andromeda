@@ -56,6 +56,7 @@ pub mod core_context;
 pub mod core_string_reads;
 pub mod core_term_alias;
 pub mod corrected_context;
+pub mod counted_values;
 pub mod csf_parity;
 pub mod cursor_walk;
 pub mod cut_stream;
