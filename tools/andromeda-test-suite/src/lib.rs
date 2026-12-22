@@ -251,6 +251,7 @@ pub mod source_ld_json;
 pub mod source_request;
 pub mod spelling_matcher;
 pub mod split_answer;
+pub mod split_attribute_lists;
 pub mod stack_controls;
 pub mod statement_statistics;
 pub mod static_sensors;

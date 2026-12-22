@@ -8,9 +8,10 @@
 //! page's contributed entities from a split query's filters, which their
 //! gathered parts decided (clause 5.7.4.4).
 //!
-//! A source is not asked to reduce its part, so the merged entities are reduced
-//! to the members the query's `pick` or `omit` keeps before they are stored
-//! (clause 5.7.4.5), and one left no member is not captured.
+//! A source is not asked to reduce its part, nor, of a split query, to select by
+//! `attrs`, so the merged entities are selected by it (clause 5.7.4.4) and
+//! reduced to the members the query's lists keep before they are stored (clause
+//! 5.7.4.5), and one left no member is not captured.
 //!
 //! Under `lastN` the broker's instances and each source's are held to it
 //! apart, so the Snapshot holds every instance the merged answer keeps: Query
@@ -108,6 +109,13 @@ impl SnapshotExecutor {
             // The walk counts the broker's own instances alone: each source's
             // answer was held to the query's `lastN` by the source walk.
             walk.trim(&mut local);
+            // clone: the local histories move into the merge `attrs` is applied after
+            let selected_here: HashSet<Identifier> = local
+                .iter()
+                .filter_map(TemporalHistory::id)
+                .filter(|entity_id| !contributed.contains(entity_id))
+                .cloned()
+                .collect();
             let mut histories = match forwarded.take() {
                 Some(forwarded) => merge_temporal_query_results(
                     local,
@@ -116,6 +124,14 @@ impl SnapshotExecutor {
                 ),
                 None => local,
             };
+            let selected = self
+                .sources
+                .temporal
+                .select_by_attributes(&mut histories, pass.params, capture.context, &selected_here)
+                .await;
+            if let Err(error) = selected {
+                return temporal_failure(error, TemporalStep::Query).map(Some);
+            }
             if let Err(error) = self.sources.temporal.project_histories(&mut histories, &projection, capture.context).await {
                 return temporal_failure(error, TemporalStep::Query).map(Some);
             }

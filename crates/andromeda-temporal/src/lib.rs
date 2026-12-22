@@ -18,6 +18,8 @@ pub mod configured_policy;
 /// Typed, durable consequences for queued temporal append.
 pub mod append_intent;
 mod attribute_instance_mutation;
+/// The `attrs` list of a query, applied to the merged Temporal Evolutions.
+mod attribute_selection;
 /// What a listing of the identifiers a temporal query matches holds them to.
 pub mod candidate_listing;
 mod compilation;
@@ -32,6 +34,9 @@ pub mod error;
 mod evolution_write;
 /// What a distributed temporal write hands to registrations and keeps locally.
 pub mod forwarded_evolution;
+/// The histories a read gathered, for the tests of what reduces them.
+#[cfg(test)]
+mod gathered_fixture;
 /// How many grouping terms nest the aggregates of a read.
 mod grouping_depth;
 /// The clause 4.21 projection of the Temporal Evolutions a read gathered.

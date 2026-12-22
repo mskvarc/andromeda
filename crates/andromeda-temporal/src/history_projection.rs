@@ -20,19 +20,53 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::projection::{attribute_iri_index::AttributeIriIndex, expanded_projection::ExpandedProjection};
 use andromeda_ngsi_ld_render::temporal::entity::is_scope_attribute;
+use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
+use iri_rs::IriBuf;
 
-/// The projection of one read, applied to the histories it gathered.
+/// The members one read keeps, applied to the histories it gathered.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HistoryProjection<'p> {
-    /// The list the projection states for the entities the read answers with.
+    /// The list the read states for the entities it answers with.
     list: ListInForce<'p>,
+    /// Whether the list keeps the reified Scope.
+    scope: ScopeStanding,
+}
+
+/// Whether a list keeps the reified Scope of a Temporal Evolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScopeStanding {
+    /// The Scope stays.
+    Kept,
+    /// The Scope goes.
+    LeftOut,
+}
+
+impl ScopeStanding {
+    /// The standing of a Scope the list keeps when `kept`.
+    const fn of(kept: bool) -> ScopeStanding {
+        if kept { ScopeStanding::Kept } else { ScopeStanding::LeftOut }
+    }
 }
 
 impl<'p> HistoryProjection<'p> {
     /// The projection `projection` states.
     pub(crate) fn of(projection: &'p ExpandedProjection) -> HistoryProjection<'p> {
+        let list = ListInForce::of(Some(projection), &[]);
         HistoryProjection {
-            list: ListInForce::of(Some(projection), &[]),
+            list,
+            scope: ScopeStanding::of(list.keeps_keyword(Keyword::Scope)),
+        }
+    }
+
+    /// The projection the expanded names of an `attrs` list make, which
+    /// clauses 5.7.3.3 and 5.7.4.3 use "as query projection attributes".
+    ///
+    /// Clause 4.18 makes the Scope a Property in the temporal representation,
+    /// so the list keeps it by naming it (annex C, clause C.5.16).
+    pub(crate) fn naming(attrs: &'p [IriBuf]) -> HistoryProjection<'p> {
+        HistoryProjection {
+            list: ListInForce::of(None, attrs),
+            scope: ScopeStanding::of(attrs.is_empty() || attrs.iter().any(|iri| iri.as_str() == expanded_properties::SCOPE.as_str())),
         }
     }
 
@@ -42,13 +76,13 @@ impl<'p> HistoryProjection<'p> {
     /// aggregates by the name the request context gives it, which `index`
     /// expands. The reified Scope of a Temporal Evolution goes by the `scope`
     /// keyword (clause 4.18), never by an Attribute name.
-    fn reduce(&self, history: &mut TemporalHistory, index: &AttributeIriIndex) {
+    pub(crate) fn reduce(&self, history: &mut TemporalHistory, index: &AttributeIriIndex) {
         match history {
             TemporalHistory::Instances(document) => {
                 let expanded = AttributeIriIndex::default();
                 document.retain_attributes(|name| {
                     if is_scope_attribute(name) {
-                        self.list.keeps_keyword(Keyword::Scope)
+                        self.scope == ScopeStanding::Kept
                     } else {
                         self.list.returns_attribute(name.as_str(), &expanded)
                     }
@@ -72,7 +106,7 @@ impl<'p> HistoryProjection<'p> {
 }
 
 /// The names the aggregated histories of `histories` carry.
-fn aggregated_names(histories: &[TemporalHistory]) -> impl Iterator<Item = &str> {
+pub(crate) fn aggregated_names(histories: &[TemporalHistory]) -> impl Iterator<Item = &str> {
     histories
         .iter()
         .filter_map(|history| match history {

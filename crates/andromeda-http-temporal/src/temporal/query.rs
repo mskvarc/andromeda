@@ -53,6 +53,7 @@ use andromeda_temporal::{
     temporal_invariant::TemporalInvariant,
 };
 use axum::http::Uri;
+use std::collections::HashSet;
 
 /// Admitting a decoded query before it runs.
 mod admission;
@@ -225,15 +226,17 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
 /// The history the page is cut from: `local` beside what the context
 /// sources answered for the window and for the Scope in force when it opens,
 /// every part of an entity merged as `merge` says, the filters decided over
-/// them, and what they kept reduced to the request's projection.
+/// them, and what they kept selected by the request's `attrs` and reduced to
+/// its projection.
 ///
-/// Clause 5.7.4.5 reduces the entities the filters of clause 5.7.4.4 kept, so
-/// `lastN`, the page and the count read them reduced.
+/// Clause 5.7.4.4 applies the Attribute list with the other filters, and
+/// clause 5.7.4.5 reduces the entities they kept, so `lastN`, the page and the
+/// count read them reduced.
 ///
 /// # Errors
 ///
 /// The failures of aggregating an entity here, of merging what the sources
-/// answered, and of expanding the name of an aggregated Attribute.
+/// answered, and of expanding a name of `attrs` or of an aggregated Attribute.
 async fn reduced_merge(
     service: &TemporalService,
     sources: TemporalForwarding<'_>,
@@ -243,14 +246,29 @@ async fn reduced_merge(
     (forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
 ) -> Result<MergedTemporalHistory, ProblemResponse> {
     let instance = gathering.query.instance;
+    let selected_here = selected_here(&local, &merge);
     let hub_aggregates = aggregate_at_hub(service, sources, gathering, merge.shape, &mut local, forwarded.as_ref()).await?;
     let mut merged = merge_with_contributions(service, merge, local.entities, forwarded, in_effect, instance).await?;
     hub_aggregates.replace_in(&mut merged);
+    service
+        .select_by_attributes(&mut merged.entities, merge.params, merge.context, &selected_here)
+        .await
+        .with_instance(instance)?;
     service
         .project_histories(&mut merged.entities, merge.projection, merge.context)
         .await
         .with_instance(instance)?;
     Ok(merged)
+}
+
+/// The entities the store selected by the request's `attrs` with nothing left to
+/// decide of them once the parts are merged; none when the request has no list.
+fn selected_here(local: &LocalParts, merge: &ContributionMerge<'_>) -> HashSet<Identifier> {
+    if merge.params.attrs.is_none() {
+        return HashSet::new();
+    }
+    // clone: the local parts move into the merge the list is applied after
+    local.held().filter(|entity_id| !merge.contributed.contains(entity_id)).cloned().collect()
 }
 
 /// Leave out of the merged history the instances past the bound it is
