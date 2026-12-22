@@ -31,9 +31,11 @@ If you know the kind, you're welcome to use its own form instead. There's one fo
 
 ## Rules
 
+[Code map](docs/contributing/code-map.md) shows how the code is laid out and how a request moves through it. Read it first if the code is new to you.
+
 | Topic | Covers |
 |---|---|
-| [Architecture](docs/contributing/architecture.md) | Layering, crate and module ownership, file size, configuration ownership, no shims |
+| [Architecture rules](docs/contributing/architecture.md) | Layering, crate and module ownership, file size, configuration ownership, no shims |
 | [Rust style](docs/contributing/rust-style.md) | Formatting, imports, matching, error handling, idioms |
 | [Type design](docs/contributing/type-design.md) | Domain value types, constants, JSON, derives, serialization casing, HTTP headers |
 | [Comments and documentation](docs/contributing/comments-and-documentation.md) | What a comment may say, rustdoc, where design rationale goes, Markdown rules |
