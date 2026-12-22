@@ -12,7 +12,7 @@
   </picture>
 </p>
 
-**Andromeda** is an [NGSI-LD](#what-is-ngsi-ld) context broker written in Rust. It does what version 1.9.1 of the specification says and tells you why when it refuses a request. Each change is written together with its history, in one transaction, and PostgreSQL is the only service Andromeda depends on.
+**Andromeda** is an [NGSI-LD](#what-is-ngsi-ld) context broker written in Rust. It does what version 1.9.1 of the specification says and tells you why when it refuses a request. The [conformance statement](../../releases/latest) attached to each release goes through every feature and API operation of the standard and names the tests behind each answer. Each change is written together with its history, in one transaction, and PostgreSQL is the only service Andromeda depends on.
 
 It covers the whole API, from batch writes and geo-queries to subscriptions over HTTP and MQTT and queries that span several brokers. It is also fast. Requests are decoded straight into typed values, and the database schema and its indexes are designed around the way NGSI-LD reads and writes data.
 
