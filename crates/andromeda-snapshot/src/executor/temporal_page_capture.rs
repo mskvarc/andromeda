@@ -8,6 +8,10 @@
 //! page's contributed entities from a split query's filters, which their
 //! gathered parts decided (clause 5.7.4.4).
 //!
+//! A source is not asked to reduce its part, so the merged entities are reduced
+//! to the members the query's `pick` or `omit` keeps before they are stored
+//! (clause 5.7.4.5), and one left no member is not captured.
+//!
 //! Under `lastN` the broker's instances and each source's are held to it
 //! apart, so the Snapshot holds every instance the merged answer keeps: Query
 //! Temporal Evolution of Entities keeps, of the merged history, the most
@@ -34,6 +38,7 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::{PageStart, PageWindow},
+    projection::expanded_projection::ExpandedProjection,
     temporal::{contributed_entities::ContributedEntities, window::TemporalWindow},
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
@@ -70,7 +75,7 @@ impl SnapshotExecutor {
         let mut forwarded = Some(forwarded);
         loop {
             narrowed.set_interval(walk.interval());
-            let (mut local, range) = if reads_local {
+            let (mut local, range, projection) = if reads_local {
                 match self.local_instances(&narrowed, &contributed, capture).await {
                     Ok(page) => page,
                     Err(error) => {
@@ -79,12 +84,15 @@ impl SnapshotExecutor {
                     }
                 }
             } else {
-                (Vec::new(), None)
+                match self.sources.temporal.request_projection(pass.params, capture.context).await {
+                    Ok(projection) => (Vec::new(), None, projection),
+                    Err(error) => return temporal_failure(error, TemporalStep::Query).map(Some),
+                }
             };
             // The walk counts the broker's own instances alone: each source's
             // answer was held to the query's `lastN` by the source walk.
             walk.trim(&mut local);
-            let histories = match forwarded.take() {
+            let mut histories = match forwarded.take() {
                 Some(forwarded) => merge_temporal_query_results(
                     local,
                     forwarded,
@@ -92,6 +100,9 @@ impl SnapshotExecutor {
                 ),
                 None => local,
             };
+            if let Err(error) = self.sources.temporal.project_histories(&mut histories, &projection, capture.context).await {
+                return temporal_failure(error, TemporalStep::Query).map(Some);
+            }
             let documents = match instance_documents(histories, capture) {
                 Ok(documents) => documents,
                 Err(failure) => return Ok(Some(failure)),
@@ -111,8 +122,8 @@ impl SnapshotExecutor {
     }
 
     /// One page of the instances of the local entities `narrowed` lists, and
-    /// the range a partial page ends at; the filters do not hold
-    /// `contributed`.
+    /// the range a partial page ends at, beside the query's projection; the
+    /// filters do not hold `contributed`.
     ///
     /// The read is boxed: it is the largest future of the capture loop, which
     /// would otherwise carry it inline across every await.
@@ -121,12 +132,18 @@ impl SnapshotExecutor {
         narrowed: &AdmittedTemporalRequest,
         contributed: &ContributedEntities,
         capture: &TemporalCapture<'_>,
-    ) -> Result<(Vec<TemporalHistory>, Option<TemporalRange>), TemporalError> {
+    ) -> Result<(Vec<TemporalHistory>, Option<TemporalRange>, ExpandedProjection), TemporalError> {
         let window = PageWindow {
             limit: self.capture_page_size,
             start: PageStart::Cursor(None),
         };
-        let TemporalQueryResult { entities, range, warnings, .. } = Box::pin(self.sources.temporal.query(
+        let TemporalQueryResult {
+            entities,
+            range,
+            warnings,
+            projection,
+            ..
+        } = Box::pin(self.sources.temporal.query(
             &self.sources.live_target,
             narrowed,
             &window,
@@ -142,7 +159,7 @@ impl SnapshotExecutor {
         for warning in &warnings {
             warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, entity_id = %warning.entity_id, warning = %warning.reason, "Snapshot temporal query retained usable results with a warning");
         }
-        Ok((entities, range))
+        Ok((entities, range, projection))
     }
 
     /// Write captured temporal evolutions into the Snapshot's branch.

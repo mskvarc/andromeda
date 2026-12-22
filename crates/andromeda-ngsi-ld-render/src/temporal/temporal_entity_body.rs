@@ -85,19 +85,6 @@ impl<'a> TemporalEntityBody<'a> {
         keeps(self.narrowing, self.projection, keyword)
     }
 
-    /// Whether the evolution still carries an Entity member once the rule is
-    /// applied: clause 5.7.3.5 reduces the evolution "down to only contain
-    /// the defined Entity members", and one reduced to none is no evolution at
-    /// all (clause 5.7.3.4). `@context` is a transport concern, not a member.
-    pub(crate) fn carries_members(&self) -> bool {
-        let entity = self.entity;
-        self.keeps(Keyword::Id)
-            || self.keeps(Keyword::Type)
-            || (self.keeps(Keyword::Scope) && entity.scope.is_some())
-            || !entity.attrs.is_empty()
-            || !entity.system_times.is_empty()
-    }
-
     /// One attribute of the evolution in the shape the body writes.
     fn member(&self, attribute: &'a TemporalAttribute, walk: MemberWalk<'a>) -> AttributeBody<'a> {
         match self.shape {

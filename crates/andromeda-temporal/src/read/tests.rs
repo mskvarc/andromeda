@@ -9,7 +9,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, instance_identity::InstanceIdentity, time::date_time::NgsiLdDateTime, time_rel::TimeRel};
 use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
 use andromeda_ngsi_ld_number::JsonNumber;
-use andromeda_ngsi_ld_query::temporal::{continuation::TemporalContinuation, window::TimeInterval};
+use andromeda_ngsi_ld_query::temporal::{continuation::TemporalContinuation, source_answers::SourceAnswers, window::TimeInterval};
 use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest};
 use chrono::{DateTime, Duration, Utc};
 use std::{num::NonZeroU32, sync::Arc};
@@ -23,6 +23,8 @@ mod cut_pages;
 mod page_reads;
 /// A history reader recording the identifiers of each page history read.
 mod recording_reader;
+/// The history a read reads again to tell an Entity a step reduced from one the window never selected.
+mod reduced_reads;
 
 fn minute(offset: i64) -> DateTime<Utc> {
     "2020-01-01T01:00:00Z".parse::<NgsiLdDateTime>().expect("a valid instant").get() + Duration::minutes(offset)
@@ -81,7 +83,13 @@ fn after_2020(last_n: Option<u32>) -> AdmittedTemporalRequest {
 async fn a_forward_cut_retrieve_continues_one_microsecond_past_its_edge() {
     let service = paging_service(observed("speed", 1..=19, StreamExtent::Cut));
     let result = service
-        .get(&live_target(), &uri("urn:ngsi-ld:Vehicle:1"), &after_2020(None), &ContextSpec::core_only())
+        .get(
+            &live_target(),
+            &uri("urn:ngsi-ld:Vehicle:1"),
+            &after_2020(None),
+            &ContextSpec::core_only(),
+            SourceAnswers::Absent,
+        )
         .await
         .expect("a readable history");
     let range = result.range.expect("a partial response");
@@ -103,7 +111,13 @@ async fn a_backward_cut_retrieve_continues_with_the_last_n_its_sparsest_stream_i
     rows.extend(observed("fuelLevel", 15..=20, StreamExtent::Whole));
     let service = paging_service(rows);
     let result = service
-        .get(&live_target(), &uri("urn:ngsi-ld:Vehicle:1"), &after_2020(Some(50)), &ContextSpec::core_only())
+        .get(
+            &live_target(),
+            &uri("urn:ngsi-ld:Vehicle:1"),
+            &after_2020(Some(50)),
+            &ContextSpec::core_only(),
+            SourceAnswers::Absent,
+        )
         .await
         .expect("a readable history");
     let range = result.range.expect("a partial response");

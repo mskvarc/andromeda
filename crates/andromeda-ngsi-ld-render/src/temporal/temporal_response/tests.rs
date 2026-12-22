@@ -31,6 +31,7 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_query::projection::expanded_projection_term::ExpandedProjectionTerm;
 use chrono::{DateTime, Utc};
+use iri_rs::IriBuf;
 use pretty_assertions::assert_eq;
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
 use std::str::FromStr;
@@ -308,19 +309,6 @@ fn pick_without_type_omits_the_type() {
     assert!(result.get("type").is_none(), "{result}");
 }
 
-/// Clause 5.7.3.5: a projection that leaves no Entity member is no evolution.
-#[test]
-fn projection_leaving_nothing_is_not_found() {
-    let body = TemporalBody::Evolution(match evolution(json!({})) {
-        TemporalBody::Evolution(entity) => entity,
-        TemporalBody::Aggregated(_) => panic!("an evolution is built"),
-    });
-    let pick = [ExpandedProjectionTerm::Scope];
-    let projection = StructuralProjection::new(&pick, &[]);
-    assert!(!TemporalRoot::new(&body, Some(projection)).carries_members(NORMALIZED));
-    assert!(TemporalRoot::new(&body, None).carries_members(NORMALIZED));
-}
-
 const WEIGHT: &str = "https://uri.etsi.org/ngsi-ld/default-context/weight";
 
 fn instant(raw: &str) -> DateTime<Utc> {
@@ -555,12 +543,48 @@ fn an_aggregated_entity_collapses_its_dataset_set_below_1_3() {
     assert!(result[WEIGHT].get("datasetId").is_none(), "{result}");
 }
 
+/// Clause 5.7.3.5 reduces "every Entity within the payload body" whatever its
+/// representation, so `id` and `type` follow the keyword rule of clause 4.21 in
+/// an aggregated one too; `@context` is no Entity member and stays.
+#[test]
+fn an_aggregated_entity_writes_the_id_and_type_its_projection_keeps() {
+    let mut row = bucket(None, None);
+    row.total_count = Some(1);
+    let body = TemporalBody::Aggregated(AggregatedTemporalEntity::from_rows(
+        "urn:ngsi-ld:Vehicle:1".parse().expect("an identifier"),
+        EntityTypeValue::Single("Vehicle".parse().expect("a type")),
+        &[row],
+        &[AggrMethod::TotalCount],
+        0,
+        AttributeName::clone,
+    ));
+    let weight = [ExpandedProjectionTerm::Attribute {
+        iri: IriBuf::new(WEIGHT.to_owned()).expect("valid IRI"),
+        linked: Vec::new(),
+    }];
+    let members = |pick: &[ExpandedProjectionTerm], omit: &[ExpandedProjectionTerm]| {
+        let root = TemporalRoot::new(&body, Some(StructuralProjection::new(pick, omit)));
+        let text = embedded_root_text(&root, representation(TemporalFormat::AggregatedValues, TimeProp::Observed));
+        let written: Value = sonic_rs::from_str(&text).expect("the body is JSON");
+        ["@context", "id", "type", WEIGHT].map(|member| written.get(member).is_some())
+    };
+    assert_eq!(members(&weight, &[]), [true, false, false, true]);
+    assert_eq!(members(&[ExpandedProjectionTerm::Id], &[]), [true, true, false, true]);
+    assert_eq!(members(&[], &[ExpandedProjectionTerm::Id]), [true, false, true, true]);
+    assert_eq!(members(&[], &[]), [true, true, true, true]);
+}
+
 /// The raw text `body` is written as with an embedded `@context`.
 fn embedded_text(body: &TemporalBody, representation: TemporalRepresentation) -> String {
+    embedded_root_text(&TemporalRoot::new(body, None), representation)
+}
+
+/// The raw text `root` is written as with an embedded `@context`.
+fn embedded_root_text(root: &TemporalRoot<'_>, representation: TemporalRepresentation) -> String {
     let context = JsonLiteral::admit(r#""https://example.org/ctx.jsonld""#).expect("an admissible literal");
     let mut bytes = Vec::new();
     ResponseRenderer::new(ResponseMediaType::JsonLd, ResponseContext::Body(context))
-        .with_temporal(TemporalPayload::Single(TemporalRoot::new(body, None)), representation, None)
+        .with_temporal(TemporalPayload::Single(*root), representation, None)
         .render_into(&mut bytes)
         .expect("the evolution is written");
     String::from_utf8(bytes).expect("a JSON body is UTF-8")

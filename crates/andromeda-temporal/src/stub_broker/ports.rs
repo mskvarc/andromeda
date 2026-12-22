@@ -176,8 +176,9 @@ impl TemporalHistoryReader for StubBroker {
         _entity_ids: &[Identifier],
         _compiled: &CompiledTemporalQuery,
     ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError> {
-        Err(unsupported("query_entities_aggregation"))
+        Ok(HashMap::new())
     }
+
     async fn query_merged_entity_aggregation(
         &self,
         _scope: &TemporalReadScope<'_>,

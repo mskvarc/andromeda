@@ -10,7 +10,7 @@ use crate::{
     query_reading::QueryReading,
     query_warning_reason::TemporalQueryWarningReason,
     read::{
-        dataset_step::DatasetStep,
+        emptied_entity::EmptiedEntity,
         rendered_entity::{HistoryPresence, RenderedTemporalEntity},
     },
     service::{TemporalQueryResult, TemporalQueryWarning, TemporalService},
@@ -116,7 +116,8 @@ impl TemporalService {
         let compiled = compiled;
 
         let scope = self.reader.read_scope(target, ScopeReach::Every).await?;
-        self.ensure_requested_attributes_aggregable(&scope, &compiled, ShapeHolders::Selected).await?;
+        self.ensure_requested_attributes_aggregable(&scope, &compiled, ShapeHolders::Selected, compiled.contributed.source_answers())
+            .await?;
         // Clause 5.5.9.1: the identifier page is read one entity past the
         // window, so whether the collection continues is known before any
         // history is read, and only the page's own entities are read.
@@ -197,17 +198,15 @@ fn page_reading(compiled: &CompiledTemporalQuery, entity_ids: &[Identifier]) -> 
 ///
 /// An entity the window selects no history for is simply not part of the
 /// result set. One the page's common cut emptied is: its history continues on
-/// the next page. So is one only the `datasetId` parameter emptied: clause
-/// 5.7.4.4 applies it at step S8, after stage one selected the entity, and S8
-/// removes "all Attributes without remaining Attribute instances", never the
-/// Entity.
+/// the next page. So is one a step after the selection emptied, as `emptied`
+/// says: stage one selected it before `datasetId` and the projection reduced
+/// it.
 ///
-/// Clause 5.7.4.5 reduces "every Entity within the payload body" to the
-/// members the projection defines. An Entity it would reduce to none of them
-/// was never selected (`EntitySelection::projected_members`), so none is left
-/// out here, after the page was cut.
-pub(crate) fn answers(rendered: &RenderedTemporalEntity, dataset_step: DatasetStep) -> bool {
-    rendered.presence == HistoryPresence::Present || dataset_step == DatasetStep::Present
+/// An Entity the projection would reduce to no member at all was never
+/// selected (`EntitySelection::projected_members`), so none is left out here
+/// for it, after the page was cut.
+pub(crate) fn answers(rendered: &RenderedTemporalEntity, emptied: EmptiedEntity) -> bool {
+    rendered.presence == HistoryPresence::Present || emptied == EmptiedEntity::Answered
 }
 
 /// Settle one entity of a temporal query: its representation, nothing, or a

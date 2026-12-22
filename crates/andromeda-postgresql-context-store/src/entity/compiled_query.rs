@@ -215,10 +215,7 @@ struct WantedNames {
 /// against the interned `entity_type_name_keys` column, so they resolve through the type
 /// dictionary.
 fn wanted_names(compiled: &CompiledEntityQuery) -> WantedNames {
-    let returned = match ReturnedAttributes::of(&compiled.projection, &compiled.selection.attrs) {
-        ReturnedAttributes::Every => Vec::new(),
-        ReturnedAttributes::Named(iris) | ReturnedAttributes::AllBut(iris) => iris,
-    };
+    let returned = ReturnedAttributes::of(&compiled.projection, &compiled.selection.attrs).into_names();
     let members = compiled
         .selection
         .attrs

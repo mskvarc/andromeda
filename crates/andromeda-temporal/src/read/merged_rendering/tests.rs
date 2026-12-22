@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_model::{
     },
 };
 use andromeda_ngsi_ld_number::JsonNumber;
-use andromeda_ngsi_ld_query::filter::language_targeting::LanguageTargeting;
+use andromeda_ngsi_ld_query::{filter::language_targeting::LanguageTargeting, projection::written_projection_term::WrittenProjectionTerm};
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use andromeda_ngsi_ld_request::{
     query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest},
@@ -206,4 +206,52 @@ async fn an_included_local_part_is_named_by_the_local_catalogue() {
         broker.merged_entities(),
         vec![(uri("urn:ngsi-ld:T:A"), LocalPart::Included, vec![catalogued_type])]
     );
+}
+
+/// Clause 5.7.4.5 reduces an entity after clause 5.7.4.4 selected it: one whose
+/// projection keeps none of its Attributes answers with the `id` and `type` it
+/// keeps, as long as the window selects an instance some part holds.
+#[tokio::test]
+async fn an_entity_the_projection_leaves_no_attribute_keeps_its_id_and_type() {
+    let picking = |names: &[&str]| {
+        let mut params = TemporalQueryParameters::clone(&aggregated_query());
+        params.pick = Some(
+            names
+                .iter()
+                .map(|name| WrittenProjectionTerm {
+                    name: name.parse().expect("a valid name"),
+                    linked: Vec::new(),
+                })
+                .collect(),
+        );
+        admitted(params)
+    };
+    let mut later = TemporalQueryParameters::clone(&picking(&["id", "type"]));
+    later.time_at = Some("2025-01-01T00:00:00Z".parse().expect("a valid instant"));
+    for (query, rendered) in [
+        (picking(&["id", "type"]), 1),
+        (picking(&["brand"]), 0),
+        (aggregated_query(), 0),
+        (admitted(later), 0),
+    ] {
+        let service = service_over(Arc::new(StubBroker::new([])), None);
+        let rendering = service
+            .render_merged_aggregations(
+                &live_target(),
+                &query,
+                QueryReading {
+                    context: &context(),
+                    language_targeting: LanguageTargeting::Specification,
+                },
+                vec![EntityParts {
+                    entity_id: uri("urn:ngsi-ld:T:A"),
+                    local: LocalPart::Excluded,
+                    answered: vec![answered(5).await],
+                }],
+            )
+            .await
+            .expect("the merged aggregation renders");
+        assert_eq!(rendering.entities.len(), rendered, "{query:?}");
+        assert!(rendering.warnings.is_empty(), "{:?}", rendering.warnings);
+    }
 }

@@ -34,6 +34,8 @@ mod evolution_write;
 pub mod forwarded_evolution;
 /// How many grouping terms nest the aggregates of a read.
 mod grouping_depth;
+/// The clause 4.21 projection of the Temporal Evolutions a read gathered.
+mod history_projection;
 /// The entities a split query's hops reach, read over its window.
 mod hop_targets;
 /// The Scope a split query's scope filter reads in force when its window

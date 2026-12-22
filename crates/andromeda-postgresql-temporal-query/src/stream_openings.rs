@@ -12,8 +12,8 @@
 
 use crate::{
     alias::{Ah, An},
-    entity_reads::{each_entity, in_page_order, read_entity_of},
-    history::{HISTORY_REFERENCE_READING, represented_instances},
+    entity_reads::{each_entity, in_page_order},
+    returned_instances::returned_instances,
     stream_page::{StreamEdge, Walk, first_instances, in_rendering_order, own_edge, stream_edge},
     stream_parts::{St, entity_streams},
 };
@@ -61,7 +61,7 @@ pub fn build_stream_openings_query(
     names: &QueryNames,
     page: DirectedPage,
 ) -> Result<UnnestAliased<SelectStatement>, RenderError> {
-    let condition = represented_instances(branch, &read_entity_of(), compiled, names, HISTORY_REFERENCE_READING)?;
+    let condition = returned_instances(branch, compiled, names)?;
     let mut select = each_entity(entity_ids, StreamOpenings, |of| stream_openings(branch, of, compiled, &condition, page));
     in_rendering_order(&mut select, StreamOpenings, axis_column(compiled.window.timeproperty));
     select.expr(Expr::col((StreamOpenings, Asterisk)));

@@ -27,6 +27,7 @@ mod period_edge;
 pub mod projected_members;
 pub mod recorded_shape;
 mod represented_filters;
+mod returned_instances;
 pub mod scope_history;
 pub mod shape_mask;
 pub mod shape_mask_walk;

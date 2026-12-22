@@ -206,6 +206,14 @@ impl TemporalDocument {
         });
     }
 
+    /// Keep only the attributes `keep` admits, each with every instance it
+    /// holds, and an attribute left without an instance only when `keep`
+    /// admits it too. The Scope history is the attribute of its expanded name.
+    pub fn retain_attributes(&mut self, keep: impl Fn(&AttributeName) -> bool) {
+        self.entity.attributes_mut().retain(|name, _| keep(name));
+        self.emptied.retain(|name, _| keep(name));
+    }
+
     /// Drop the clause 4.8 times of the entity and the `createdAt` and
     /// `modifiedAt` of every instance of its attributes, which a representation
     /// that did not ask for `sysAttrs` leaves out (clause 6.3.11).

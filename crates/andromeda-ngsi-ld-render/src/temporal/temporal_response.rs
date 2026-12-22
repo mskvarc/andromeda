@@ -108,16 +108,6 @@ impl<'a> TemporalRoot<'a> {
         TemporalRoot { join: Some(join), ..self }
     }
 
-    /// Whether the rules in force leave the evolution an Entity member to
-    /// write: one reduced to none is no evolution at all (clause 5.7.3.4).
-    #[must_use]
-    pub fn carries_members(&self, representation: TemporalRepresentation) -> bool {
-        match self.body {
-            TemporalBody::Evolution(entity) => self.evolution(entity, representation, MemberWalk::new(None, None), None).carries_members(),
-            TemporalBody::Aggregated(_) => true,
-        }
-    }
-
     /// The evolution written under `walk` in `representation`.
     const fn evolution(
         &self,
@@ -181,6 +171,8 @@ impl<'a> Presentation<'a> {
             TemporalBody::Aggregated(entity) => NodeBody::Aggregated(AggregatedBody {
                 entity,
                 walk: self.walk,
+                projection: root.projection,
+                narrowing: root.narrowing,
                 context: self.context,
             }),
         }

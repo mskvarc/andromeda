@@ -46,7 +46,7 @@ use andromeda_http_response::{
     temporal_continuation::append_continuation_link,
 };
 use andromeda_jsonld::user_context_admission::SubmittedContext;
-use andromeda_ngsi_ld_query::temporal::continuation::TemporalContinuation;
+use andromeda_ngsi_ld_query::temporal::{continuation::TemporalContinuation, source_answers::SourceAnswers};
 use andromeda_ngsi_ld_render::structural_projection::StructuralProjection;
 use andromeda_ngsi_ld_request::query::temporal::{operation::TemporalQueryOperation, retrieve_parameters::TemporalRetrieveParameters};
 use andromeda_temporal::{error::TemporalError, service::TemporalRange, temporal_invariant::TemporalInvariant};
@@ -84,9 +84,9 @@ pub(crate) async fn get(
     };
     let map_created = map_use.mints();
 
-    let local_result = service.get(&target, &id, &params, &context).await;
     let retrieved = if is_local {
-        RetrievedHistory::local(local_result.with_instance(&uri)?)
+        let read = service.get(&target, &id, &params, &context, SourceAnswers::Absent).await;
+        RetrievedHistory::local(read.with_instance(&uri)?)
     } else {
         let triggering = TriggeringRequest {
             via: incoming_via.as_ref(),
@@ -104,7 +104,6 @@ pub(crate) async fn get(
             &id,
             &params,
             &context,
-            local_result,
             &uri,
         )
         .await?

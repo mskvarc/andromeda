@@ -42,8 +42,8 @@ type EntityAnswers<T> = HashMap<Identifier, Result<T, TemporalError>>;
 pub(crate) type ScopeEvents = HashMap<Identifier, Result<Vec<TemporalHistoryObservation>, TemporalStoreError>>;
 
 /// The statement reading the Scope events of each of `entity_ids` the
-/// compiled window selects, `None` when the request's `attrs` leaves the
-/// Scope out and nothing is read.
+/// compiled window selects, `None` when the representation carries no Scope and
+/// nothing is read.
 pub(crate) fn scope_history_statement(
     branch: &HistoryBranch,
     entity_ids: &[Identifier],

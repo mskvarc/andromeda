@@ -36,7 +36,7 @@ The full documentation is at [andromeda.skvarc.com](https://andromeda.skvarc.com
 
 ## Why Andromeda
 
-I'd worked with context brokers for years and had a list of things I wanted to do differently. I wanted one that does what the specification says and explains every refusal, keeps its history in step with the current state, and needs nothing beside one PostgreSQL server. I also wanted it to be fast, so I measured allocators, index types and query plans against each other until it was. Andromeda is the result.
+I'd worked with context brokers for years and had a list of things I wanted to do differently. I wanted mine to be fast, so I measured allocators, index types and query plans against each other until it was. Andromeda is the result.
 
 ## Where it fits
 
@@ -109,7 +109,7 @@ curl -G http://localhost:1056/ngsi-ld/v1/entities \
   --data-urlencode 'georel=near;maxDistance==400' \
   --data-urlencode 'geometry=Point' \
   --data-urlencode 'coordinates=[14.50602,46.05137]' \
-  --data-urlencode 'options=keyValues' \
+  --data-urlencode 'format=simplified' \
   --data-urlencode 'pick=name,availableBikeNumber'
 ```
 
@@ -139,8 +139,8 @@ Every change is kept, so the station's morning is there to read back:
 ```bash
 curl -G http://localhost:1056/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:BikeHireDockingStation:presernov-trg \
   -H "Link: $CONTEXT" \
-  --data-urlencode 'attrs=availableBikeNumber' \
-  --data-urlencode 'options=temporalValues'
+  --data-urlencode 'pick=id,type,availableBikeNumber' \
+  --data-urlencode 'format=temporalValues'
 ```
 
 ```json
@@ -183,7 +183,7 @@ Read more in [Strictness](https://andromeda.skvarc.com/docs/behaviour/strictness
 
 Andromeda stores an entity as typed rows in PostgreSQL, with PostGIS for geometry and TimescaleDB for history. Each attribute value sits in a column of its own type, so filters and sorts can use an index on the value itself.
 
-- History never lags behind the current state, except after a batch whose client asks for a faster answer with `Prefer: respond-async`. That history is recorded in the background.
+- History never lags behind the current state. A batch sent with `Prefer: respond-async` has its history recorded in the background, and temporal queries already include it.
 - A write that changes nothing stores nothing and notifies nobody.
 - Each tenant gets a PostgreSQL database of its own, created on its first write.
 
@@ -224,7 +224,7 @@ Andromeda is fast, and speed was one of the reasons I built it. I'm not publishi
 
 ### Testing
 
-More than 24,000 tests cover Andromeda. Many of them drive a running broker through its API, among them the ETSI NGSI-LD conformance tests, the examples from annex C of the specification, and scenarios with several brokers. Each release attaches a [conformance statement](#releases) that names the tests behind every answer. Rust does part of the work before any test runs, because each value the specification defines has a type that only valid input can build.
+More than 22,000 tests cover Andromeda. Many of them drive a running broker through its API, among them the ETSI NGSI-LD conformance tests, the examples from annex C of the specification, and scenarios with several brokers. Rust does part of the work before any test runs, because each value the specification defines has a type that only valid input can build.
 
 Read more in [Project status](https://andromeda.skvarc.com/docs/project-status/).
 

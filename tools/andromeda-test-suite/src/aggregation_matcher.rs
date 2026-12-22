@@ -12,6 +12,7 @@ use googletest::{
     matcher::{Matcher, MatcherBase, MatcherResult},
 };
 use ngsi_ld::model::{
+    Completeness,
     DateTime,
     TemporalError,
     Value,
@@ -196,7 +197,7 @@ impl Matcher<&[AggregatedValue]> for SuccessivePeriods {
 }
 
 /// The periods `method` yields for the attribute `name` of `entity`.
-fn periods<'e>(entity: &'e AggregatedTemporalEntity, name: &str, method: AggregationMethod) -> Option<&'e [AggregatedValue]> {
+fn periods<'e, C: Completeness>(entity: &'e AggregatedTemporalEntity<C>, name: &str, method: AggregationMethod) -> Option<&'e [AggregatedValue]> {
     entity
         .attributes
         .iter()
@@ -217,7 +218,7 @@ pub struct HasAggregate<M> {
     matcher: M,
 }
 
-/// An aggregated temporal entity whose `method` aggregation of the attribute `name` yields periods meeting `matcher`,
+/// An aggregated temporal entity, projected or not, whose `method` aggregation of the attribute `name` yields periods meeting `matcher`,
 /// a matcher on the slice of its periods.
 #[must_use]
 pub fn has_aggregate<M>(name: &str, method: AggregationMethod, matcher: M) -> HasAggregate<M> {
@@ -228,8 +229,8 @@ pub fn has_aggregate<M>(name: &str, method: AggregationMethod, matcher: M) -> Ha
     }
 }
 
-impl<'e, M: for<'a> Matcher<&'a [AggregatedValue]>> Matcher<&'e AggregatedTemporalEntity> for HasAggregate<M> {
-    fn matches(&self, actual: &'e AggregatedTemporalEntity) -> MatcherResult {
+impl<'e, C: Completeness, M: for<'a> Matcher<&'a [AggregatedValue]>> Matcher<&'e AggregatedTemporalEntity<C>> for HasAggregate<M> {
+    fn matches(&self, actual: &'e AggregatedTemporalEntity<C>) -> MatcherResult {
         periods(actual, &self.name, self.method).map_or(MatcherResult::NoMatch, |found| self.matcher.matches(found))
     }
 
@@ -237,7 +238,7 @@ impl<'e, M: for<'a> Matcher<&'a [AggregatedValue]>> Matcher<&'e AggregatedTempor
         format!("has a {} aggregate of {} which {}", self.method, self.name, self.matcher.describe(result)).into()
     }
 
-    fn explain_match(&self, actual: &'e AggregatedTemporalEntity) -> Description {
+    fn explain_match(&self, actual: &'e AggregatedTemporalEntity<C>) -> Description {
         periods(actual, &self.name, self.method).map_or_else(
             || format!("which has no {} aggregate of {}", self.method, self.name).into(),
             |found| self.matcher.explain_match(found),

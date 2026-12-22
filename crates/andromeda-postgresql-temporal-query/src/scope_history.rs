@@ -19,7 +19,7 @@
 
 use crate::entity_reads::{each_entity, in_page_order};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
+use andromeda_ngsi_ld_query::{projection::expanded_projection_term::ExpandedProjectionTerm, temporal::compiled::CompiledTemporalQuery};
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use andromeda_postgresql_query::{
     history_source::{HistoryBranch, scope_rows::scope_rows},
@@ -38,7 +38,9 @@ use sea_query::{Alias, Asterisk, Expr, Order, Query, SelectStatement};
 /// Properties clause 5.2.21 the request selected.
 pub const SCOPE_EVENT_AT: &str = "scope_event_at";
 
-/// Whether the request's `attrs` selection reaches the reified scope at all.
+/// Whether the representation the request asks for carries the reified scope at
+/// all: neither its `attrs` selection nor its projection leaves it out, and
+/// clause 4.5.19.0 gives an aggregated representation no Scope.
 ///
 /// Table 6.18.3.2-1 makes `attrs` "a synonym for a combination of the pick and
 /// q parameters", and `pick` names Entity members ("id", "type", "scope" or an
@@ -48,12 +50,13 @@ pub const SCOPE_EVENT_AT: &str = "scope_event_at";
 /// selects everything the temporal representation carries.
 #[must_use]
 pub fn scope_is_selected(compiled: &CompiledTemporalQuery) -> bool {
-    compiled.instances.attr_filter.is_empty()
+    let named = compiled.instances.attr_filter.is_empty()
         || compiled
             .instances
             .attr_filter
             .iter()
-            .any(|attribute| attribute.as_str() == expanded_properties::SCOPE.as_str())
+            .any(|attribute| attribute.as_str() == expanded_properties::SCOPE.as_str());
+    named && compiled.projection.keeps(&ExpandedProjectionTerm::Scope) && !compiled.representation.format.is_aggregated()
 }
 
 /// Build the scope half of stage 2: the scope events of each of `entity_ids`
@@ -135,6 +138,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::TemporalFormat, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
         entity_selection::EntitySelection,
+        projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm},
         temporal::{
             compiled::CompiledTemporalQuery,
             instance_selection::InstanceSelection,
@@ -278,6 +282,34 @@ mod tests {
             iri(expanded_properties::SCOPE.as_str()),
         ];
         assert!(scope_is_selected(&unfiltered));
+    }
+
+    /// Clause 4.21 names `scope` as a keyword of the projection, so a `pick`
+    /// not listing it and an `omit` listing it leave it unread.
+    #[test]
+    fn the_projection_decides_whether_the_scope_is_read() {
+        let projected = |projection: ExpandedProjection| {
+            let mut compiled = minimal_compiled();
+            compiled.projection = projection;
+            scope_is_selected(&compiled)
+        };
+        let pick = |term| ExpandedProjection::builder().pick(vec![term]).build();
+        let omit = |term| ExpandedProjection::builder().omit(vec![term]).build();
+        assert!(projected(pick(ExpandedProjectionTerm::Scope)));
+        assert!(!projected(pick(ExpandedProjectionTerm::Id)));
+        assert!(!projected(omit(ExpandedProjectionTerm::Scope)));
+        assert!(projected(omit(ExpandedProjectionTerm::Id)));
+    }
+
+    /// Clause 4.5.19.0 lists `id`, `type`, `@context` and the Attributes as
+    /// the members of an aggregated representation, and no Scope.
+    #[test]
+    fn an_aggregated_representation_reads_no_scope() {
+        for format in [TemporalFormat::AggregatedValues, TemporalFormat::GroupedValues] {
+            let mut compiled = minimal_compiled();
+            compiled.representation.format = format;
+            assert!(!scope_is_selected(&compiled), "{format:?}");
+        }
     }
 
     /// Clause 4.18: the reified Scope of the live branch includes the Scope

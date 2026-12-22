@@ -43,7 +43,10 @@ use andromeda_http_extraction::follow_up_context::under_follow_up_context;
 use andromeda_http_headers::{ngsild_entity_map::NgsiLdEntityMap, ngsild_warning::NgsiLdWarning};
 use andromeda_http_response::declined_representation::single_source_declined;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::projection::{attrs_selection::AttrsAdmission, expanded_projection::ExpandedProjection};
+use andromeda_ngsi_ld_query::{
+    projection::{attrs_selection::AttrsAdmission, expanded_projection::ExpandedProjection},
+    temporal::source_answers::SourceAnswers,
+};
 use andromeda_ngsi_ld_request::{follow_up_inputs::FollowUpInputs, query::temporal::admitted::AdmittedTemporalRequest};
 use andromeda_temporal::{
     error::TemporalError,
@@ -157,14 +160,14 @@ pub(crate) struct RetrievalSources<'a> {
 /// one request gathers, the classified failure of the local read, of an
 /// aggregation here or of the map store, the 503 of a registration store that
 /// is saturated or unreachable, and `ResourceNotFound` when the entity
-/// is held neither locally nor by any matching registration (clause 5.7.3.4).
+/// is held neither locally nor by any matching registration, or the request's
+/// projection leaves the merged entity no member (clause 5.7.3.4).
 pub(crate) async fn distributed_retrieval(
     sources: RetrievalSources<'_>,
     target: &ContextTarget,
     id: &Identifier,
     params: &AdmittedTemporalRequest,
     context: &ContextSpec,
-    local_result: Result<TemporalReadResult, TemporalError>,
     instance: &RequestUri,
 ) -> Result<RetrievedHistory, ProblemResponse> {
     let RetrievalSources {
@@ -204,6 +207,9 @@ pub(crate) async fn distributed_retrieval(
     // before the merge (clauses 5.2.39 and 5.5.14).
     let contributions: Vec<SourceContribution> = temporal_contributions_of(&forwarded.results).collect();
 
+    let had_remote_history = forwarded.results.iter().any(|result| !result.entities.is_empty());
+    let source_answers = if had_remote_history { SourceAnswers::Held } else { SourceAnswers::Absent };
+    let local_result = service.get(target, id, params, context, source_answers).await;
     // Clauses 5.6.12.4 and 5.7.3.4: a local not-found beside a matching
     // registration is nothing held here, not an error.
     let (local_entity, range, local_projection) = match local_result {
@@ -212,7 +218,6 @@ pub(crate) async fn distributed_retrieval(
         Err(error) => return Err(temporal_problem(&error, instance)),
     };
 
-    let had_remote_history = forwarded.results.iter().any(|result| !result.entities.is_empty());
     let local_id = local_entity.is_some().then(|| id.clone()); // clone: `id` is used again afterwards, so this Option takes its own copy
     let window = params.window().map_err(|error| temporal_problem(&TemporalError::from(error), instance))?;
     // Clause 6.3.10: a source that cut its history short bounds the merged
@@ -222,8 +227,37 @@ pub(crate) async fn distributed_retrieval(
     warnings.extend(assembly_warnings);
     let entity_map_uri = record_retrieve_map(entity_maps, map_use, contributions, local_id, instance).await?;
 
+    // The local read compiled the request's projection already; a history only
+    // a source holds still answers under it.
+    let projection = match local_projection {
+        Some(projection) => projection,
+        None => service
+            .request_projection(params, context)
+            .await
+            .map_err(|error| temporal_problem(&error, instance))?,
+    };
+    let merged = match merged {
+        Some(history) => {
+            let mut reduced = vec![history];
+            service
+                .project_histories(&mut reduced, &projection, context)
+                .await
+                .map_err(|error| temporal_problem(&error, instance))?;
+            // Clause 5.7.3.5: an entity reduced to no member is no evolution.
+            reduced
+                .pop()
+                .ok_or_else(|| TemporalNotFoundReason::ProjectionLeftNothing { entity: id.clone() })
+        }
+        // Clause 5.7.3.4: ResourceNotFound when the target Entity's history is
+        // held neither locally nor by any source a matching registration
+        // forwarded to. A registration that matched but whose sources returned
+        // no history leaves nothing to answer with. The broker does not
+        // invent a temporal representation from the registration's id and type,
+        // and clause 6.3.17 does not treat a source's empty answer as abnormal.
+        None => Err(TemporalNotFoundReason::Entity { id: id.clone() }),
+    };
     let (history, range) = match merged {
-        Some(mut history) => {
+        Ok(mut history) => {
             // Clause 5.7.3.4: `lastN` bounds the instances of the merged
             // history, so it is applied once more over the aggregation.
             if let (true, Some(last_n)) = (had_remote_history, params.last_n) {
@@ -235,24 +269,7 @@ pub(crate) async fn distributed_retrieval(
             let [history] = page;
             (history, range)
         }
-        // Clause 5.7.3.4: ResourceNotFound when the target Entity's history is
-        // held neither locally nor by any source a matching registration
-        // forwarded to. A registration that matched but whose sources returned
-        // no history leaves nothing to answer with. The broker does not
-        // invent a temporal representation from the registration's id and type,
-        // and clause 6.3.17 does not treat a source's empty answer as abnormal.
-        None => {
-            return Err(temporal_problem(&TemporalError::NotFound(TemporalNotFoundReason::Entity { id: id.clone() }), instance).with_warnings(warnings));
-        }
-    };
-    // The local read compiled the request's projection already; a history only
-    // a source holds still answers under it.
-    let projection = match local_projection {
-        Some(projection) => projection,
-        None => service
-            .request_projection(params, context)
-            .await
-            .map_err(|error| temporal_problem(&error, instance))?,
+        Err(reason) => return Err(temporal_problem(&TemporalError::NotFound(reason), instance).with_warnings(warnings)),
     };
     Ok(RetrievedHistory {
         history,

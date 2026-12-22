@@ -10,8 +10,8 @@
 use crate::{
     alias::{Ah, An},
     capped_count::{InstanceCount, counted_instances},
-    entity_reads::{each_entity, in_page_order, read_entity_of},
-    history::{HISTORY_REFERENCE_READING, represented_instances},
+    entity_reads::{each_entity, in_page_order},
+    returned_instances::returned_instances,
     stream_page::Walk,
     stream_parts::{St, entity_streams},
 };
@@ -52,7 +52,7 @@ pub fn build_kept_counts_query(
     direction: PageDirection,
     (cut, cap): (DateTime<Utc>, u64),
 ) -> Result<UnnestAliased<SelectStatement>, RenderError> {
-    let condition = represented_instances(branch, &read_entity_of(), compiled, names, HISTORY_REFERENCE_READING)?;
+    let condition = returned_instances(branch, compiled, names)?;
     let kept_side = axis_bound(Ah, compiled.window.timeproperty, |instant| {
         Walk::of(direction).held_side(instant, Expr::val(cut))
     });

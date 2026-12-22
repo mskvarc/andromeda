@@ -183,6 +183,7 @@ pub mod presented_certificate;
 pub mod problem;
 pub mod projected_evolution;
 pub mod projected_notification;
+pub mod projected_rooms;
 pub mod q_corpus;
 pub mod q_counts;
 pub mod q_generation;

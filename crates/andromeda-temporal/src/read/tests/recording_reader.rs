@@ -35,6 +35,8 @@ pub(super) struct RecordingReader {
     /// The identifiers each page history read, paged or not, was asked for,
     /// in order.
     reads: Mutex<Vec<Vec<Identifier>>>,
+    /// The query each unpaged history read ran, in order.
+    queries: Mutex<Vec<CompiledTemporalQuery>>,
 }
 
 impl RecordingReader {
@@ -42,7 +44,13 @@ impl RecordingReader {
         RecordingReader {
             broker: Arc::new(broker),
             reads: Mutex::new(Vec::new()),
+            queries: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The query each unpaged history read ran, in the order the reads ran.
+    pub(super) fn history_queries(&self) -> Vec<CompiledTemporalQuery> {
+        self.queries.lock().expect("the recording lock is never poisoned").clone()
     }
 
     /// The identifiers each page history read was asked for, in the order the
@@ -120,6 +128,7 @@ impl TemporalHistoryReader for RecordingReader {
         compiled: &CompiledTemporalQuery,
     ) -> Result<HistoryStream, TemporalError> {
         self.reads.lock().expect("the recording lock is never poisoned").push(entity_ids.to_vec());
+        self.queries.lock().expect("the recording lock is never poisoned").push(compiled.clone());
         self.broker.read_page_history(scope, entity_ids, compiled).await
     }
 

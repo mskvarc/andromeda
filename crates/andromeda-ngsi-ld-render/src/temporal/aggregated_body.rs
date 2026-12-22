@@ -11,10 +11,12 @@
 
 use crate::{
     contextual_body::open_object,
-    entity_body::{instance_fallback::kept_instance, member_walk::MemberWalk},
+    entity_body::{instance_fallback::kept_instance, member_walk::MemberWalk, structural_rule::keeps},
+    structural_projection::StructuralProjection,
     version::fallback::InstanceMember,
 };
 use andromeda_json_literal::JsonLiteral;
+use andromeda_linked_retrieval::{keyword::Keyword, narrowing::member::MemberRule};
 use andromeda_ngsi_ld_model::temporal::aggregated_entity::{AggregatedAttribute, AggregatedTemporalEntity, MethodAggregate};
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, keyword};
 use serde::{Serialize, Serializer, ser::SerializeMap};
@@ -26,6 +28,12 @@ pub(crate) struct AggregatedBody<'a> {
     pub(crate) entity: &'a AggregatedTemporalEntity,
     /// What the walk applies on the way.
     pub(crate) walk: MemberWalk<'a>,
+    /// The clause 4.21 rule over `id` and `type`, if any; the entity holds the
+    /// attributes it keeps and no other.
+    pub(crate) projection: Option<StructuralProjection<'a>>,
+    /// The rule a Linked Entity's members are written by, when its list in
+    /// force narrows anything (clauses 4.21 and 5.7.1.5).
+    pub(crate) narrowing: Option<MemberRule<'a>>,
     /// The `@context` member written beside the entity's own, if the body
     /// carries one.
     pub(crate) context: Option<&'a JsonLiteral>,
@@ -35,12 +43,19 @@ impl Serialize for AggregatedBody<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let entity = self.entity;
         let mut object = open_object(serializer, self.context, None)?;
-        object.serialize_entry(keyword::ID_ALIAS, &entity.id)?;
-        match entity.type_.iter().next() {
-            Some(first) if self.walk.writes_single_type() => object.serialize_entry(keyword::TYPE_ALIAS, first)?,
-            Some(_) | None => object.serialize_entry(keyword::TYPE_ALIAS, &entity.type_)?,
+        if keeps(self.narrowing, self.projection, Keyword::Id) {
+            object.serialize_entry(keyword::ID_ALIAS, &entity.id)?;
+        }
+        if keeps(self.narrowing, self.projection, Keyword::Type) {
+            match entity.type_.iter().next() {
+                Some(first) if self.walk.writes_single_type() => object.serialize_entry(keyword::TYPE_ALIAS, first)?,
+                Some(_) | None => object.serialize_entry(keyword::TYPE_ALIAS, &entity.type_)?,
+            }
         }
         for (name, attributes) in &entity.attrs {
+            if self.narrowing.is_some_and(|rule| rule.member(name.as_str()).is_skip()) {
+                continue;
+            }
             object.serialize_entry(name.as_str(), &AggregatedMember { attributes, walk: self.walk })?;
         }
         object.end()

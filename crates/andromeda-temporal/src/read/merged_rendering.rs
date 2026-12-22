@@ -18,14 +18,15 @@ use crate::{
     port::read_scope::ScopeReach,
     query_reading::QueryReading,
     query_warning_reason::TemporalQueryWarningReason,
+    read::emptied_entity::EmptiedEntity,
     result_bound::ResultBound,
     service::{TemporalQueryWarning, TemporalService},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, entity_compactor::EntityCompactor};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::projection::attrs_selection::AttrsAdmission;
+use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_query::{projection::attrs_selection::AttrsAdmission, temporal::window::TemporalWindow};
 use andromeda_ngsi_ld_render::temporal::whole_range::WholeRange;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use chrono::Utc;
@@ -34,7 +35,7 @@ use chrono::Utc;
 /// warnings of the parts or entities that could not be rendered.
 #[derive(Debug, Default)]
 pub struct MergedRendering {
-    /// One aggregated representation per entity holding an aggregate.
+    /// One aggregated representation per entity the window selects history of.
     pub entities: Vec<TemporalHistory>,
     /// One warning per answered part, or entity, that could not be read or
     /// rendered (clause 6.3.17).
@@ -71,6 +72,7 @@ impl TemporalService {
         let mut compiled = self.compile_temporal_query(params, reading, AttrsAdmission::ReifiedScopeAdmitted).await?;
         compiled.instances.page = compiled.instances.page.unpaged();
         let compiled = compiled;
+        let emptied = EmptiedEntity::of(&compiled);
         let entity_ids: Vec<Identifier> = parts
             .iter()
             .filter(|part| part.local == LocalPart::Included)
@@ -118,7 +120,11 @@ impl TemporalService {
                     ));
                 }
             }
-            if !aggregated.is_empty() {
+            // An entity `datasetId` or the projection left no instance to
+            // aggregate still answers when the window selects history of it.
+            let selected =
+                !aggregated.is_empty() || (emptied == EmptiedEntity::Answered && (local == LocalPart::Included || lies_in_window(&rows, compiled.window)));
+            if selected {
                 aggregated_entities.push((entity_id, entity_types, aggregated));
             }
         }
@@ -145,6 +151,13 @@ impl TemporalService {
         }
         Ok(rendering)
     }
+}
+
+/// Whether any of the answered `rows` lies in `window` on its time property.
+fn lies_in_window(rows: &[TemporalHistoryRow], window: TemporalWindow) -> bool {
+    rows.iter()
+        .filter_map(|row| row.time_axis(window.timeproperty))
+        .any(|instant| window.interval.holds(instant))
 }
 
 /// The warning of an entity, or a part of it, that could not be rendered.

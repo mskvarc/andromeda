@@ -13,6 +13,7 @@
 
 use crate::port::history_reader::{RecordedAttributeShape, RecordedValueKind};
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
+use andromeda_ngsi_ld_query::temporal::source_answers::SourceAnswers;
 use andromeda_ngsi_ld_request::error::ParameterError;
 use std::{
     collections::{HashMap, HashSet},
@@ -50,7 +51,9 @@ where
 /// somewhere is eligible for a method when every shape `held` names for it
 /// admits the method, so one holding none of them inside the request is. An
 /// attribute never recorded has no values to aggregate and is eligible only for
-/// the counting methods, which need neither a family nor a value shape at all.
+/// the counting methods, which need neither a family nor a value shape at all,
+/// unless a Context Source answered the read: `source_answers` then leaves an
+/// attribute this broker never recorded to the source that may hold it.
 ///
 /// # Errors
 ///
@@ -61,6 +64,7 @@ pub fn ensure_aggregation_eligible<RecordedMap, RecordedSet, HeldMap, HeldSet>(
     methods: &[AggrMethod],
     recorded: &HashMap<AttributeName, HashSet<RecordedAttributeShape, RecordedSet>, RecordedMap>,
     held: &HashMap<AttributeName, HashSet<RecordedAttributeShape, HeldSet>, HeldMap>,
+    source_answers: SourceAnswers,
 ) -> Result<(), ParameterError>
 where
     RecordedMap: BuildHasher,
@@ -72,7 +76,7 @@ where
         for method in methods {
             let eligible = match recorded.get(attribute) {
                 Some(shapes) if !shapes.is_empty() => held.get(attribute).is_none_or(|shapes| shapes.iter().all(|shape| admits(*shape, *method))),
-                Some(_) | None => counting_only(*method),
+                Some(_) | None => source_answers == SourceAnswers::Held || counting_only(*method),
             };
             if !eligible {
                 return Err(ParameterError::AggregationIneligible {
@@ -194,6 +198,7 @@ mod tests {
         port::history_reader::{RecordedAttributeShape, RecordedValueKind},
     };
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
+    use andromeda_ngsi_ld_query::temporal::source_answers::SourceAnswers;
     use andromeda_ngsi_ld_request::error::ParameterError;
     use pretty_assertions::assert_eq;
     use std::collections::{HashMap, HashSet};
@@ -235,7 +240,7 @@ mod tests {
         let shapes = recorded(&[("attr", &[shape])]);
         for method in EVERY_METHOD {
             let expected_ok = defined.contains(&method);
-            let actual = ensure_aggregation_eligible(&[attribute("attr")], &[method], &shapes, &shapes);
+            let actual = ensure_aggregation_eligible(&[attribute("attr")], &[method], &shapes, &shapes, SourceAnswers::Absent);
             assert_eq!(actual.is_ok(), expected_ok, "{shape:?} with {method}: {actual:?}");
         }
     }
@@ -356,10 +361,10 @@ mod tests {
                 shape(AttributeType::Property, RecordedValueKind::String),
             ],
         )]);
-        assert!(ensure_aggregation_eligible(&[attribute("mixed")], &[AggrMethod::Max], &shapes, &shapes).is_ok());
-        assert!(ensure_aggregation_eligible(&[attribute("mixed")], &[AggrMethod::Sum], &shapes, &shapes).is_err());
-        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &[AggrMethod::TotalCount], &shapes, &shapes).is_ok());
-        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &[AggrMethod::Avg], &shapes, &shapes).is_err());
+        assert!(ensure_aggregation_eligible(&[attribute("mixed")], &[AggrMethod::Max], &shapes, &shapes, SourceAnswers::Absent).is_ok());
+        assert!(ensure_aggregation_eligible(&[attribute("mixed")], &[AggrMethod::Sum], &shapes, &shapes, SourceAnswers::Absent).is_err());
+        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &[AggrMethod::TotalCount], &shapes, &shapes, SourceAnswers::Absent).is_ok());
+        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &[AggrMethod::Avg], &shapes, &shapes, SourceAnswers::Absent).is_err());
     }
 
     /// An attribute written once as a Property carrying an array and once as a
@@ -374,8 +379,8 @@ mod tests {
                 shape(AttributeType::ListRelationship, RecordedValueKind::Array),
             ],
         )]);
-        assert!(ensure_aggregation_eligible(&[attribute("targets")], &[AggrMethod::Avg], &shapes, &shapes).is_err());
-        assert!(ensure_aggregation_eligible(&[attribute("targets")], &[AggrMethod::TotalCount], &shapes, &shapes).is_ok());
+        assert!(ensure_aggregation_eligible(&[attribute("targets")], &[AggrMethod::Avg], &shapes, &shapes, SourceAnswers::Absent).is_err());
+        assert!(ensure_aggregation_eligible(&[attribute("targets")], &[AggrMethod::TotalCount], &shapes, &shapes, SourceAnswers::Absent).is_ok());
     }
 
     /// The refusal names the attribute and the method the tables do not admit,
@@ -383,7 +388,8 @@ mod tests {
     #[test]
     fn the_refusal_names_the_attribute_and_the_method() {
         let shapes = recorded(&[("brandName", &[shape(AttributeType::Property, RecordedValueKind::String)])]);
-        let error = ensure_aggregation_eligible(&[attribute("brandName")], &[AggrMethod::Sum], &shapes, &shapes).expect_err("strings cannot be summed");
+        let error = ensure_aggregation_eligible(&[attribute("brandName")], &[AggrMethod::Sum], &shapes, &shapes, SourceAnswers::Absent)
+            .expect_err("strings cannot be summed");
         let reported = matches!(
             &error,
             ParameterError::AggregationIneligible {
@@ -424,7 +430,7 @@ mod tests {
                 shape(AttributeType::Property, RecordedValueKind::String),
             ],
         )]);
-        assert!(ensure_aggregation_eligible(&[attribute("load")], &[AggrMethod::Avg], &shapes, &recorded(&[])).is_ok());
+        assert!(ensure_aggregation_eligible(&[attribute("load")], &[AggrMethod::Avg], &shapes, &recorded(&[]), SourceAnswers::Absent).is_ok());
     }
 
     /// The same String carried by an instance the request aggregates refuses
@@ -434,8 +440,8 @@ mod tests {
         let text = shape(AttributeType::Property, RecordedValueKind::String);
         let shapes = recorded(&[("load", &[shape(AttributeType::Property, RecordedValueKind::Array), text])]);
         let held = recorded(&[("load", &[text])]);
-        assert!(ensure_aggregation_eligible(&[attribute("load")], &[AggrMethod::Avg], &shapes, &held).is_err());
-        assert!(ensure_aggregation_eligible(&[attribute("load")], &[AggrMethod::Max], &shapes, &held).is_ok());
+        assert!(ensure_aggregation_eligible(&[attribute("load")], &[AggrMethod::Avg], &shapes, &held, SourceAnswers::Absent).is_err());
+        assert!(ensure_aggregation_eligible(&[attribute("load")], &[AggrMethod::Max], &shapes, &held, SourceAnswers::Absent).is_ok());
     }
 
     /// An attribute the branch never recorded stays eligible for the counting
@@ -443,7 +449,18 @@ mod tests {
     #[test]
     fn an_attribute_never_recorded_is_eligible_for_counting_alone() {
         let none = recorded(&[]);
-        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &[AggrMethod::Avg], &none, &none).is_err());
-        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &COUNTING, &none, &none).is_ok());
+        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &[AggrMethod::Avg], &none, &none, SourceAnswers::Absent).is_err());
+        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &COUNTING, &none, &none, SourceAnswers::Absent).is_ok());
+    }
+
+    /// Clause 5.7.4.4: a source that answered the read may hold an attribute
+    /// this broker never recorded, so what this broker holds refuses none; a
+    /// shape it does hold still refuses.
+    #[test]
+    fn an_attribute_a_source_may_hold_is_not_refused_for_being_unrecorded_here() {
+        let none = recorded(&[]);
+        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &[AggrMethod::Avg], &none, &none, SourceAnswers::Held).is_ok());
+        let text = recorded(&[("load", &[shape(AttributeType::Property, RecordedValueKind::String)])]);
+        assert!(ensure_aggregation_eligible(&[attribute("load")], &[AggrMethod::Avg], &text, &text, SourceAnswers::Held).is_err());
     }
 }

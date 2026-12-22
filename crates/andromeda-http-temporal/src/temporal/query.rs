@@ -20,9 +20,9 @@ use crate::{
             admission::{AdmittedQuery, admit_request},
             answered_page::{PageOutline, QueryAnswering},
             assembled_page::answer_assembled_page,
-            forwarding::{QueryScope, TemporalForwarding, forward_temporal_history},
+            forwarding::{ForwardedHistory, QueryScope, TemporalForwarding, forward_temporal_history},
             hub_aggregation::aggregate_at_hub,
-            in_effect_gathering::{GatheringRequest, gather_in_effect},
+            in_effect_gathering::{GatheringRequest, InEffectGathering, gather_in_effect},
             merged_history::MergedTemporalHistory,
             merged_page::{MergedPageCut, cut_merged_page},
             page::LocalRead,
@@ -45,7 +45,7 @@ use andromeda_ngsi_ld_render::response::ResponseRenderer;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
     error::TemporalError,
-    service::{TemporalQueryWarning, TemporalRange},
+    service::{TemporalQueryWarning, TemporalRange, TemporalService},
     streamed_page::TemporalQueryPage,
     temporal_invariant::TemporalInvariant,
 };
@@ -174,12 +174,9 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
         filtering,
         shape,
         contributed: &contributed,
+        projection: &local_result.projection,
     };
-    let projection = local_result.projection;
-    let mut local_entities = local_result.entities;
-    let hub_aggregates = aggregate_at_hub(service, sources, gathering, shape, &mut local_entities, forwarded.as_ref()).await?;
-    let mut merged = merge_with_contributions(service, contribution, local_entities, forwarded, in_effect, &uri).await?;
-    hub_aggregates.replace_in(&mut merged);
+    let mut merged = reduced_merge(service, sources, gathering, contribution, local_result.entities, (forwarded, in_effect)).await?;
     let completeness = bound_merged_history(&mut merged, completeness, &contributed, local_result.page, &params).with_instance(&uri)?;
     let timeproperty = params.timeproperty_or_default();
     // Clause 6.3.17: a query evaluated by tag equality because a reached
@@ -211,7 +208,38 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
         boundary: element_boundary(&entities),
         contributions: merged.contributions,
     };
-    answer_assembled_page(answering, renderer, entities, &projection, outline, admitted.map_use).await
+    answer_assembled_page(answering, renderer, entities, &local_result.projection, outline, admitted.map_use).await
+}
+
+/// The history the page is cut from: `local_entities` beside what the context
+/// sources answered for the window and for the Scope in force when it opens,
+/// every part of an entity merged as `merge` says, the filters decided over
+/// them, and what they kept reduced to the request's projection.
+///
+/// Clause 5.7.4.5 reduces the entities the filters of clause 5.7.4.4 kept, so
+/// `lastN`, the page and the count read them reduced.
+///
+/// # Errors
+///
+/// The failures of aggregating an entity here, of merging what the sources
+/// answered, and of expanding the name of an aggregated Attribute.
+async fn reduced_merge(
+    service: &TemporalService,
+    sources: TemporalForwarding<'_>,
+    gathering: GatheringRequest<'_>,
+    merge: ContributionMerge<'_>,
+    mut local_entities: Vec<TemporalHistory>,
+    (forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
+) -> Result<MergedTemporalHistory, ProblemResponse> {
+    let instance = gathering.query.instance;
+    let hub_aggregates = aggregate_at_hub(service, sources, gathering, merge.shape, &mut local_entities, forwarded.as_ref()).await?;
+    let mut merged = merge_with_contributions(service, merge, local_entities, forwarded, in_effect, instance).await?;
+    hub_aggregates.replace_in(&mut merged);
+    service
+        .project_histories(&mut merged.entities, merge.projection, merge.context)
+        .await
+        .with_instance(instance)?;
+    Ok(merged)
 }
 
 /// Leave out of the merged history the instances past the bound it is

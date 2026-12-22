@@ -8,7 +8,7 @@ use crate::{
     port::read_scope::TemporalReadScope,
     read::{
         aggregated_page::{AggregationRendering, render_aggregation_page, settle_aggregation_pages},
-        dataset_step::DatasetStep,
+        emptied_entity::EmptiedEntity,
         query::{answers, settle_entity},
         rendered_entity::{RenderedTemporalEntity, render_history_page},
         unread_entity::UnreadEntity,
@@ -18,7 +18,10 @@ use crate::{
 };
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage};
+use andromeda_ngsi_ld_query::{
+    projection::expanded_projection::ExpandedProjection,
+    temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage},
+};
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 
@@ -42,7 +45,7 @@ impl TemporalService {
             total_count,
             reach,
         } = selected;
-        let dataset_step = DatasetStep::of(&compiled);
+        let emptied = EmptiedEntity::of(&compiled);
         let mut warnings = Vec::new();
         let (rendered, whole_windows) = if compiled.representation.format.is_aggregated() {
             let aggregated = self
@@ -62,7 +65,7 @@ impl TemporalService {
         let mut overall_min: Option<DateTime<Utc>> = None;
         let mut overall_max: Option<DateTime<Utc>> = None;
         for rendered in rendered {
-            if !answers(&rendered, dataset_step) {
+            if !answers(&rendered, emptied) {
                 continue;
             }
             cut = cut.or(rendered.cut);
@@ -77,7 +80,7 @@ impl TemporalService {
         entities.extend(
             whole_windows
                 .into_iter()
-                .filter(|rendered| answers(rendered, dataset_step))
+                .filter(|rendered| answers(rendered, emptied))
                 .map(|rendered| rendered.history),
         );
 
@@ -97,9 +100,10 @@ impl TemporalService {
     }
 
     /// Read every instance of the window of each of `entity_ids`, past the
-    /// page `compiled` asks for. They are the local parts of the contributed
-    /// entities whose merged instances are narrowed, bounded and paged once
-    /// every part is merged (clause 5.7.4.4).
+    /// page `compiled` asks for, and of every Attribute. They are the local
+    /// parts of the contributed entities whose merged instances are narrowed,
+    /// projected, bounded and paged once every part is merged (clauses 5.7.4.4
+    /// and 5.7.4.5).
     ///
     /// # Errors
     ///
@@ -115,9 +119,10 @@ impl TemporalService {
         if entity_ids.is_empty() {
             return Ok(Vec::new());
         }
-        // clone: the page's own read keeps the query's page, and the whole windows are read under a copy paging nothing
+        // clone: the page's own read keeps the query's page, and the whole windows are read under a copy paging and projecting nothing
         let mut whole = compiled.clone();
         whole.instances.page = InstancePage::Whole;
+        whole.projection = ExpandedProjection::default();
         let whole = whole;
         self.render_instance_pages(scope, entity_ids, &whole, entity_types_map, warnings).await
     }

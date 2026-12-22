@@ -17,7 +17,7 @@ use crate::{
     port::history_reader::{HistoryStream, TemporalHistoryOutcome},
     read::{
         compacted_history::compact_history,
-        dataset_step::DatasetStep,
+        emptied_entity::EmptiedEntity,
         query::{answers, settle_entity},
         rendered_entity::{history_page, render_history_page},
         response_cut::ResponseCut,
@@ -107,8 +107,8 @@ pub struct StreamedTemporalPage {
     entity_types: HashMap<Identifier, Vec<EntityTypeName>>,
     /// The query the page answers.
     compiled: CompiledTemporalQuery,
-    /// Whether the query narrows its instances by `datasetId`.
-    dataset_step: DatasetStep,
+    /// What an Entity of the page no history was read of stands for.
+    emptied: EmptiedEntity,
     /// The Entities that could not be read or rendered, each left out.
     warnings: Vec<TemporalQueryWarning>,
     /// The number of matches, when the request asked for it.
@@ -151,7 +151,7 @@ impl StreamedTemporalPage {
             pending: entity_ids.into(),
             read_ahead: None,
             entity_types,
-            dataset_step: DatasetStep::of(&compiled),
+            emptied: EmptiedEntity::of(&compiled),
             compiled,
             warnings: Vec::new(),
             total_count,
@@ -205,8 +205,9 @@ impl StreamedTemporalPage {
     /// The history of the next Entity the page answers with, or `None` once
     /// the page has ended.
     ///
-    /// An Entity the window selects no history of is left out, unless the
-    /// query narrows by `datasetId` (clause 5.7.4.4); one whose history does
+    /// An Entity the window selects no history of is left out, unless
+    /// `datasetId` or the projection reduced it after its selection (clauses
+    /// 5.7.4.4 and 5.7.4.5); one whose history does
     /// not read back or render is left out with a warning.
     ///
     /// # Errors
@@ -245,7 +246,7 @@ impl StreamedTemporalPage {
                 }
                 Err(UnreadEntity { entity_id, error }) => settle_entity(entity_id, Err(*error), &mut self.warnings)?,
             };
-            if let Some(rendered) = settled.filter(|rendered| answers(rendered, self.dataset_step)) {
+            if let Some(rendered) = settled.filter(|rendered| answers(rendered, self.emptied)) {
                 return Ok(Some(rendered.history));
             }
         }

@@ -58,6 +58,16 @@ impl<'q> ReturnedAttributes<'q> {
         }
         ReturnedAttributes::Every
     }
+
+    /// The names a read narrowed to these Attributes compares: those kept, or
+    /// those taken away; none when every Attribute is returned.
+    #[must_use]
+    pub fn into_names(self) -> Vec<&'q IriBuf> {
+        match self {
+            ReturnedAttributes::Every => Vec::new(),
+            ReturnedAttributes::Named(iris) | ReturnedAttributes::AllBut(iris) => iris,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -130,6 +140,15 @@ mod tests {
             .omit(vec![ExpandedProjectionTerm::Type, attribute("a"), linked("owner", "name")])
             .build();
         assert_eq!(ReturnedAttributes::of(&projection, &[]), ReturnedAttributes::AllBut(vec![&iri("a")]));
+    }
+
+    #[test]
+    fn the_names_are_those_a_narrowed_read_compares() {
+        let picking = ExpandedProjection::builder().pick(vec![attribute("a")]).build();
+        assert_eq!(ReturnedAttributes::of(&picking, &[]).into_names(), vec![&iri("a")]);
+        let omitting = ExpandedProjection::builder().omit(vec![attribute("b")]).build();
+        assert_eq!(ReturnedAttributes::of(&omitting, &[]).into_names(), vec![&iri("b")]);
+        assert_eq!(ReturnedAttributes::Every.into_names(), Vec::<&IriBuf>::new());
     }
 
     #[test]

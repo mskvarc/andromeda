@@ -28,8 +28,9 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     filter::language_targeting::LanguageTargeting,
     page_window::PageWindow,
+    projection::written_projection_term::WrittenProjectionTerm,
     split_filter::LeafTruths,
-    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities, instance_page::DirectedPage},
+    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities, instance_page::DirectedPage, source_answers::SourceAnswers},
 };
 use andromeda_ngsi_ld_request::{
     error::ParameterError,
@@ -264,26 +265,45 @@ fn refuses_average_load(error: &TemporalError) -> bool {
     )
 }
 
+/// `avg` over every instance after 2024, the attributes named by `pick` and
+/// `omit` instead of `attrs`.
+fn average_projected(pick: Option<AttributeName>, omit: Option<AttributeName>) -> AdmittedTemporalRequest {
+    let terms = |name: Option<AttributeName>| name.map(|name| vec![WrittenProjectionTerm { name, linked: Vec::new() }]);
+    let mut params = TemporalQueryParameters::clone(&average_load());
+    params.attrs = None;
+    params.pick = terms(pick);
+    params.omit = terms(omit);
+    admitted(params)
+}
+
 async fn query(reader: Arc<ShapedReader>) -> Result<(), TemporalError> {
+    query_of(reader, &average_load(), ContributedEntities::default()).await
+}
+
+async fn query_of(reader: Arc<ShapedReader>, params: &AdmittedTemporalRequest, contributed: ContributedEntities) -> Result<(), TemporalError> {
     service_reading(reader)
         .query(
             &live_target(),
-            &average_load(),
+            params,
             &PageWindow::offset(20, 0),
             CountPolicy::Omit,
             QueryReading {
                 context: &ContextSpec::core_only(),
                 language_targeting: LanguageTargeting::Specification,
             },
-            ContributedEntities::default(),
+            contributed,
         )
         .await
         .map(drop)
 }
 
 async fn retrieve(reader: Arc<ShapedReader>, entity_id: &Identifier) -> Result<(), TemporalError> {
+    retrieve_of(reader, entity_id, &average_load()).await
+}
+
+async fn retrieve_of(reader: Arc<ShapedReader>, entity_id: &Identifier, params: &AdmittedTemporalRequest) -> Result<(), TemporalError> {
     service_reading(reader)
-        .get(&live_target(), entity_id, &average_load(), &ContextSpec::core_only())
+        .get(&live_target(), entity_id, params, &ContextSpec::core_only(), SourceAnswers::Absent)
         .await
         .map(drop)
 }
@@ -321,6 +341,48 @@ async fn a_retrieval_of_the_string_holder_is_refused() {
         .await
         .expect_err("avg over strings is not eligible");
     assert!(refuses_average_load(&error), "{error:?}");
+}
+
+/// Table 6.18.3.2-1 makes `attrs` a synonym for `pick`, so an attribute either
+/// names is judged alike, on both operations.
+#[tokio::test]
+async fn an_attribute_a_pick_names_is_judged_as_one_attrs_names() {
+    let picking = average_projected(Some(load()), None);
+    let reader = || two_holders(&[string_holder()]);
+    let error = query_of(reader(), &picking, ContributedEntities::default())
+        .await
+        .expect_err("avg over strings is not eligible");
+    assert!(refuses_average_load(&error), "{error:?}");
+    let error = retrieve_of(reader(), &string_holder(), &picking)
+        .await
+        .expect_err("avg over strings is not eligible");
+    assert!(refuses_average_load(&error), "{error:?}");
+}
+
+/// Clause 5.7.4.4 judges "the requested Attributes": one an `omit` names, and
+/// one a `pick` leaves out, is not requested.
+#[tokio::test]
+async fn an_attribute_the_projection_leaves_out_refuses_nothing() {
+    let omitting = average_projected(None, Some(load()));
+    query_of(two_holders(&[string_holder()]), &omitting, ContributedEntities::default())
+        .await
+        .expect("the omitted attribute is not judged");
+    let picking = average_projected(Some("id".parse().expect("a valid name")), None);
+    query_of(two_holders(&[string_holder()]), &picking, ContributedEntities::default())
+        .await
+        .expect("the attribute left out is not judged");
+}
+
+/// An attribute recorded nowhere here is refused when this broker holds the
+/// whole answer, and left to the sources when one of them answered.
+#[tokio::test]
+async fn an_attribute_never_recorded_here_is_refused_only_without_a_source() {
+    let unrecorded = || ShapedReader::new([], &[]);
+    let error = query(unrecorded()).await.expect_err("nothing recorded the attribute");
+    assert!(refuses_average_load(&error), "{error:?}");
+    query_of(unrecorded(), &average_load(), ContributedEntities::none_beside(SourceAnswers::Held))
+        .await
+        .expect("a source may hold the attribute");
 }
 
 /// When every shape the attribute holds anywhere admits the methods, no

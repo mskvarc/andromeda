@@ -1,6 +1,7 @@
 //! The entities a Context Source contributed a part of to a temporal query
 //! under `splitEntities` (clause 5.7.4.4).
 
+use crate::temporal::source_answers::SourceAnswers;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 
 /// How the local read renders a contributed entity.
@@ -30,7 +31,9 @@ pub enum ContributedRendering {
 /// after its parts from the sources and from this broker have been
 /// aggregated. An entity no source answered with has no part outside this
 /// broker in the queried interval, so its local part decides those filters
-/// exactly; only the entities named here are exempt from them locally.
+/// exactly; only the entities named here are exempt from them locally. A query
+/// whose filters every holder decides for itself names none, though a source
+/// may have answered it, which [`ContributedEntities::source_answers`] says.
 ///
 /// The identifiers are held sorted and without repetition, so membership is a
 /// binary search and the order they are bound in is stable.
@@ -40,6 +43,8 @@ pub struct ContributedEntities {
     ids: Vec<Identifier>,
     /// How the local read renders them.
     rendering: ContributedRendering,
+    /// Whether any source answered the query, with one of them or another.
+    source_answers: SourceAnswers,
 }
 
 impl ContributedEntities {
@@ -48,7 +53,28 @@ impl ContributedEntities {
         let mut ids: Vec<Identifier> = ids.into_iter().collect();
         ids.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
         ids.dedup();
-        ContributedEntities { ids, rendering }
+        let source_answers = if ids.is_empty() { SourceAnswers::Absent } else { SourceAnswers::Held };
+        ContributedEntities {
+            ids,
+            rendering,
+            source_answers,
+        }
+    }
+
+    /// No contributed entity, of a query the sources answered as
+    /// `source_answers` says.
+    #[must_use]
+    pub fn none_beside(source_answers: SourceAnswers) -> ContributedEntities {
+        ContributedEntities {
+            source_answers,
+            ..ContributedEntities::default()
+        }
+    }
+
+    /// Whether any source answered the query.
+    #[must_use]
+    pub const fn source_answers(&self) -> SourceAnswers {
+        self.source_answers
     }
 
     /// Whether no source contributed any entity.
@@ -93,7 +119,10 @@ impl ContributedEntities {
 
 #[cfg(test)]
 mod tests {
-    use crate::temporal::contributed_entities::{ContributedEntities, ContributedRendering};
+    use crate::temporal::{
+        contributed_entities::{ContributedEntities, ContributedRendering},
+        source_answers::SourceAnswers,
+    };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 
     fn id(raw: &str) -> Identifier {
@@ -106,6 +135,16 @@ mod tests {
         assert!(contributed.is_empty());
         assert!(!contributed.contains(&id("urn:ngsi-ld:Vehicle:1")));
         assert!(contributed.renders_locally(&id("urn:ngsi-ld:Vehicle:1")));
+    }
+
+    #[test]
+    fn a_query_naming_no_contribution_still_says_whether_a_source_answered() {
+        pretty_assertions::assert_eq!(ContributedEntities::default().source_answers(), SourceAnswers::Absent);
+        let answered = ContributedEntities::none_beside(SourceAnswers::Held);
+        assert!(answered.is_empty());
+        pretty_assertions::assert_eq!(answered.source_answers(), SourceAnswers::Held);
+        let contributed = ContributedEntities::new([id("urn:ngsi-ld:Vehicle:1")], ContributedRendering::Local);
+        pretty_assertions::assert_eq!(contributed.source_answers(), SourceAnswers::Held);
     }
 
     #[test]

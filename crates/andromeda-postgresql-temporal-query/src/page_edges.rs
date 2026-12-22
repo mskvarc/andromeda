@@ -14,8 +14,8 @@
 use crate::{
     alias::{Ah, An},
     capped_count::{InstanceCount, counted_instances},
-    entity_reads::{each_entity, in_page_order, read_entity_of},
-    history::{HISTORY_REFERENCE_READING, represented_instances},
+    entity_reads::{each_entity, in_page_order},
+    returned_instances::returned_instances,
     stream_page::{Edge, StreamContinues, StreamEdge, Walk, stream_edge},
     stream_parts::{St, entity_streams},
     stream_probes::{Instant, StreamProbes},
@@ -72,7 +72,7 @@ pub fn build_page_edges_query(
     page: DirectedPage,
     counting: InstanceCount,
 ) -> Result<UnnestAliased<SelectStatement>, RenderError> {
-    let condition = represented_instances(branch, &read_entity_of(), compiled, names, HISTORY_REFERENCE_READING)?;
+    let condition = returned_instances(branch, compiled, names)?;
     let mut select = each_entity(entity_ids, StreamEdges, |of| stream_edges(branch, of, compiled, &condition, (page, counting)));
     select
         .expr(Expr::col((StreamEdges, Asterisk)))

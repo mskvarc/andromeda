@@ -12,7 +12,7 @@ use crate::{
         read_scope::{ScopeReach, TemporalReadScope},
     },
     read::{
-        dataset_step::DatasetStep,
+        emptied_entity::EmptiedEntity,
         query::answers,
         rendered_entity::{EntityHistoryPage, render_history_page},
         tests::minute,
@@ -182,12 +182,12 @@ fn read_whole(service: &TemporalService, compiled: &CompiledTemporalQuery, pages
         Ok(cut) => cut,
         Err(error) => return Answer::Refused(refused_group(&error)),
     };
-    let dataset_step = DatasetStep::of(compiled);
+    let emptied = EmptiedEntity::of(compiled);
     let mut entities = Vec::new();
     let mut span: Option<(DateTime<Utc>, DateTime<Utc>)> = None;
     for page in pages {
         let rendered = render_history_page(page, &[], compiled, cut).expect("a generated page renders");
-        if !answers(&rendered, dataset_step) {
+        if !answers(&rendered, emptied) {
             continue;
         }
         if let Some((least, most)) = rendered.time_range {

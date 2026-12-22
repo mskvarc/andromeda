@@ -14,8 +14,9 @@
 use crate::{
     aggregation::{build_aggregation_query, in_listing_order},
     alias::{Ah, An},
-    entity_reads::{each_entity, in_page_order, read_entity_of},
+    entity_reads::{each_entity, in_page_order},
     represented_filters::met_restrictions,
+    returned_instances::returned_instances,
     stream_bound::StreamBound,
     stream_page::{StreamPaging, in_rendering_order, last_n_history, project_whole_streams, walked_history},
 };
@@ -45,14 +46,6 @@ use sea_query::{Alias, Asterisk, Condition, Expr, ExprTrait, Iden, JoinType, Que
 #[iden = "entity_rows"]
 struct EntityRows;
 
-/// How a history read reads a geo-query's reference: once per execution,
-/// whatever its planning. The reference test filters the history rows the read
-/// finds by key and is never an index condition, so reading the reference once
-/// costs one `InitPlan` under a custom plan and saves a repair of the reference
-/// per row under a generic one, which lets the plan cache settle on the generic
-/// plan of a geo-query's page as it does for any other page.
-pub(crate) const HISTORY_REFERENCE_READING: ReferenceReading = ReferenceReading::Once;
-
 /// Build Stage 2: the temporal history of each of `entity_ids`, every row
 /// beside the identifier of its Entity, ordered by it and then in the order
 /// the representation reads the rows of one Entity, a page with a direction
@@ -76,7 +69,7 @@ pub fn build_temporal_history_query(
     // The ranked, unranked and aggregated shapes read the same entity's rows
     // among the same represented instances, so none can reach a row the others
     // cannot.
-    let condition = represented_instances(branch, &read_entity_of(), compiled, names, HISTORY_REFERENCE_READING)?;
+    let condition = returned_instances(branch, compiled, names)?;
     let mut select = match compiled.representation.format {
         // The grouped extension format runs the same aggregation pipeline; the
         // builder adds the group-key columns when `representation.grouping` is set.
@@ -96,8 +89,9 @@ pub fn build_temporal_history_query(
 }
 
 /// The Attribute instances the temporal representation of an entity carries,
-/// over the rows of [`base_history_source`]: stage 2 reads them, and stage 1
-/// asks whether a projection leaves an entity any of them.
+/// over the rows of [`base_history_source`], before its projection reduces it:
+/// stage 2 reads those of the Attributes the projection keeps, and stage 1 asks
+/// whether it leaves an entity any of them.
 ///
 /// Clause 5.2.21: an instance is placed on the requested axis by the column that
 /// holds it, and an instance that holds no instant there is represented by no

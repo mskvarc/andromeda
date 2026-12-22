@@ -39,7 +39,11 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
-    temporal::contributed_entities::{ContributedEntities, ContributedRendering},
+    projection::expanded_projection::ExpandedProjection,
+    temporal::{
+        contributed_entities::{ContributedEntities, ContributedRendering},
+        source_answers::SourceAnswers,
+    },
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
@@ -200,8 +204,8 @@ impl SettledRequest<'_> {
 /// value, geo and scope filters.
 ///
 /// Empty unless the query is split, carries one of those filters, and a
-/// source answered: every other query reads exactly as one that was never
-/// split.
+/// source answered: every other query selects exactly as one that was never
+/// split, and is told only whether a source answered it.
 pub(crate) fn contributed_entities(
     filtering: SplitEntities,
     params: &TemporalQueryParameters,
@@ -220,6 +224,7 @@ pub(crate) fn contributed_entities(
                 .flat_map(|source| source.entities.iter());
             ContributedEntities::new(answered_parts(history).chain(probed).filter_map(|answer| answer.id().cloned()), rendering)
         }
+        SplitEntities::Split | SplitEntities::Complete if history.holds_remote_entities() => ContributedEntities::none_beside(SourceAnswers::Held),
         SplitEntities::Split | SplitEntities::Complete => ContributedEntities::default(),
     }
 }
@@ -247,6 +252,9 @@ pub(crate) struct ContributionMerge<'r> {
     pub(crate) shape: ContributionShape,
     /// The entities a source contributed to.
     pub(crate) contributed: &'r ContributedEntities,
+    /// The request's clause 4.21 projection, which reduces every merged entity
+    /// once the filters kept it.
+    pub(crate) projection: &'r ExpandedProjection,
 }
 
 /// Fold what the sources answered into the local entities, the filters

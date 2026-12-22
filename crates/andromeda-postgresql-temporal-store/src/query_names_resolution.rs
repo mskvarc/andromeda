@@ -5,6 +5,7 @@
 use crate::{error::TemporalStoreError, repo::TemporalRepository};
 use andromeda_ngsi_ld_query::{
     filter::compiled_filter::CompiledFilter,
+    projection::returned_attributes::ReturnedAttributes,
     temporal::{
         compiled::CompiledTemporalQuery,
         grouping::{aggregation_grouping::AggregationGrouping, group_key::GroupKey},
@@ -73,6 +74,7 @@ impl TemporalRepository {
                 .instances
                 .attr_filter
                 .iter()
+                .chain(ReturnedAttributes::of(&compiled.projection, &[]).into_names())
                 .map(IriBuf::as_str)
                 .chain(compiled.entities.projected_members.names())
                 .chain(grouped),

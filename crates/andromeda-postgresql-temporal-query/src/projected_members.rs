@@ -189,6 +189,19 @@ mod tests {
         assert_statement_snapshot!("projected-members-a-pick-probes-the-represented-instances-of-the-picked-attributes", statement);
     }
 
+    /// Clause 4.5.19.0 gives an aggregated representation no Scope, so a `pick`
+    /// of `scope` keeps an entity a member through it in the instances alone.
+    #[test]
+    fn a_pick_of_the_scope_keeps_an_entity_in_no_aggregated_representation() {
+        let picking = ExpandedProjection::builder().pick(vec![ExpandedProjectionTerm::Scope]).build();
+        let mut aggregated = compiled(&picking);
+        aggregated.representation.format = TemporalFormat::AggregatedValues;
+        let statement = rendered(&aggregated).expect("a condition");
+        assert_statement_snapshot!("projected-members-a-pick-of-the-scope-keeps-an-entity-aggregated", statement);
+        let statement = rendered(&compiled(&picking)).expect("a condition");
+        assert_statement_snapshot!("projected-members-a-pick-of-the-scope-keeps-an-entity-normalized", statement);
+    }
+
     /// Clause 5.7.4.4 step S8 precedes the projection, so the instances the
     /// `datasetId` parameter removes keep no entity alive.
     #[test]

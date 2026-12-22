@@ -221,6 +221,12 @@ impl AggregatedTemporalEntity {
         }
     }
 
+    /// Keep only the attributes `keep` admits, given the name each is written
+    /// under.
+    pub fn retain_attributes(&mut self, keep: impl Fn(&AttributeName) -> bool) {
+        self.attrs.retain(|name, _| keep(name));
+    }
+
     /// Keep only the periods both of whose bounds `keep` admits: the periods
     /// lying wholly on the admitted side of a bound.
     pub fn retain_periods(&mut self, keep: impl Fn(DateTime<Utc>) -> bool) {

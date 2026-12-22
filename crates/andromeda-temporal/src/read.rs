@@ -4,12 +4,13 @@ use crate::{
     aggregation_eligibility::{disqualifying_shapes, ensure_aggregation_eligible},
     candidate_listing::CandidateListing,
     error::TemporalError,
+    history_projection::HistoryProjection,
     port::{
         history_reader::ShapeHolders,
         read_scope::{ScopeReach, TemporalReadScope},
     },
     query_reading::QueryReading,
-    read::{dataset_step::DatasetStep, entity_members::carries_members, rendered_entity::HistoryPresence},
+    read::{emptied_entity::EmptiedEntity, rendered_entity::HistoryPresence},
     requested_identifiers::RequestedIdentifiers,
     service::{TemporalReadResult, TemporalService},
     temporal_invariant::TemporalInvariant,
@@ -18,21 +19,23 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, temporal_format::TemporalFormat};
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     count_policy::CountPolicy,
     page_window::PageWindow,
-    projection::attrs_selection::AttrsAdmission,
-    temporal::compiled::CompiledTemporalQuery,
+    projection::{attrs_selection::AttrsAdmission, expanded_projection::ExpandedProjection, returned_attributes::ReturnedAttributes},
+    temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, source_answers::SourceAnswers},
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_telemetry::temporal::{self, TemporalOperation};
-use std::{collections::HashMap, slice::from_ref};
+use iri_rs::IriBuf;
+use std::{collections::HashMap, num::NonZeroU32, slice::from_ref};
 
 impl TemporalService {
     /// Retrieve and render one temporal entity under the supplied admitted
-    /// query parameters.
+    /// query parameters, beside what the Context Sources answered it with as
+    /// `source_answers` says.
     ///
     /// # Errors
     ///
@@ -49,6 +52,7 @@ impl TemporalService {
         entity_id: &Identifier,
         params: &AdmittedTemporalRequest,
         context: &ContextSpec,
+        source_answers: SourceAnswers,
     ) -> Result<TemporalReadResult, TemporalError> {
         let timer = temporal::start(TemporalOperation::Retrieve);
         let result = async {
@@ -62,9 +66,9 @@ impl TemporalService {
                     AttrsAdmission::AttributeNamesOnly,
                 )
                 .await?;
-            if shapes_decide_eligibility(&compiled) {
+            if !attributes_judged_ahead(&compiled).is_empty() {
                 let every = self.reader.read_scope(target, ScopeReach::Every).await?;
-                self.ensure_requested_attributes_aggregable(&every, &compiled, ShapeHolders::Entity(entity_id))
+                self.ensure_requested_attributes_aggregable(&every, &compiled, ShapeHolders::Entity(entity_id), source_answers)
                     .await?;
             }
             let scope = self.reader.read_scope(target, ScopeReach::Entity(entity_id)).await?;
@@ -105,8 +109,7 @@ impl TemporalService {
             // `attrs` "a synonym for pick": a projection that leaves no member at
             // all is the same `ResourceNotFound` the `attrs` rule above raises,
             // which clause 5.7.1.4 states in full for the non-temporal twin.
-            let projected = !compiled.projection.pick.is_empty() || !compiled.projection.omit.is_empty();
-            if projected && !carries_members(&rendered.history, &compiled.projection) {
+            if !HistoryProjection::of(&compiled.projection).leaves_members(&rendered.history) {
                 return Err(TemporalError::NotFound(TemporalNotFoundReason::ProjectionLeftNothing {
                     entity: entity_id.clone(),
                 }));
@@ -132,9 +135,11 @@ impl TemporalService {
     /// the rendered answer reports.
     ///
     /// The `datasetId` step runs after S1 and removes "the complete Attribute
-    /// from S1", never the Entity, so an answer the dataset filter emptied is
-    /// judged again without it: the entity then stands, reduced to no
-    /// Attribute, rather than being not found.
+    /// from S1", never the Entity, and clause 5.7.3.5 reduces the Entity to
+    /// the members its projection defines, so an answer either emptied is
+    /// judged again without them: the entity then stands, reduced to no
+    /// Attribute, rather than being not found. One instance of any stream
+    /// settles it, read as an instance whatever representation is asked for.
     ///
     /// # Errors
     ///
@@ -146,11 +151,14 @@ impl TemporalService {
         compiled: &CompiledTemporalQuery,
         presence: HistoryPresence,
     ) -> Result<HistoryPresence, TemporalError> {
-        if presence == HistoryPresence::Present || DatasetStep::of(compiled) == DatasetStep::Absent {
+        if presence == HistoryPresence::Present || EmptiedEntity::of(compiled) == EmptiedEntity::LeftOut {
             return Ok(presence);
         }
         let mut window_only = compiled.clone();
         window_only.instances.dataset_id_filter.clear();
+        window_only.instances.page = InstancePage::LastN { n: NonZeroU32::MIN };
+        window_only.projection = ExpandedProjection::default();
+        window_only.representation.format = TemporalFormat::Normalized;
         let window_only = window_only;
         Ok(self.read_history_page(scope, entity_id, &window_only).await?.presence())
     }
@@ -218,23 +226,24 @@ impl TemporalService {
     /// Entities `holders` names, inside the window and of the datasets the
     /// request names. The shapes the attribute holds anywhere in the branch
     /// are read first, and only those some method refuses are looked for among
-    /// the instances. Only the attributes the request named can be checked
-    /// ahead of the read; a request over every attribute is not, which is why
-    /// the statement itself must also refuse to fold a value-derived aggregate
-    /// for a family Table 4.5.19.1-3 marks N/A.
+    /// the instances. Only the attributes the request named, in `attrs` or in
+    /// `pick`, can be checked ahead of the read; a request over every
+    /// attribute, or every one an `omit` spares, is not, which is why the
+    /// statement itself must also refuse to fold a value-derived aggregate for
+    /// a family Table 4.5.19.1-3 marks N/A.
     async fn ensure_requested_attributes_aggregable(
         &self,
         scope: &TemporalReadScope<'_>,
         compiled: &CompiledTemporalQuery,
         holders: ShapeHolders<'_>,
+        source_answers: SourceAnswers,
     ) -> Result<(), TemporalError> {
-        if !shapes_decide_eligibility(compiled) {
+        let judged = attributes_judged_ahead(compiled);
+        if judged.is_empty() {
             return Ok(());
         }
-        let attributes = compiled
-            .instances
-            .attr_filter
-            .iter()
+        let attributes = judged
+            .into_iter()
             .map(|iri| iri.as_str().parse::<AttributeName>())
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| TemporalError::from(TemporalInvariant::ExpandedAttributeName(error)))?;
@@ -246,15 +255,21 @@ impl TemporalService {
         } else {
             self.reader.held_attribute_shapes(scope, holders, compiled, &disqualifying).await?
         };
-        ensure_aggregation_eligible(&attributes, methods, &recorded, &held).map_err(TemporalError::from)
+        ensure_aggregation_eligible(&attributes, methods, &recorded, &held, source_answers).map_err(TemporalError::from)
     }
 }
 
-/// Whether the shapes the requested attributes were recorded with decide the
-/// request's eligibility before its history is read: an aggregated
-/// representation naming its attributes.
-const fn shapes_decide_eligibility(compiled: &CompiledTemporalQuery) -> bool {
-    compiled.representation.format.is_aggregated() && !compiled.instances.attr_filter.is_empty()
+/// The attributes whose recorded shapes decide the request's eligibility
+/// before its history is read: those an aggregated representation names in
+/// its `attrs` or keeps by its `pick`.
+fn attributes_judged_ahead(compiled: &CompiledTemporalQuery) -> Vec<&IriBuf> {
+    if !compiled.representation.format.is_aggregated() {
+        return Vec::new();
+    }
+    match ReturnedAttributes::of(&compiled.projection, &compiled.instances.attr_filter) {
+        ReturnedAttributes::Named(iris) => iris,
+        ReturnedAttributes::Every | ReturnedAttributes::AllBut(_) => Vec::new(),
+    }
 }
 
 /// Reading the aggregated periods of a response and cutting them together.
@@ -269,8 +284,8 @@ mod cut_page;
 pub(crate) mod dataset_step;
 /// What the edges of a page's streams settle before any value is read.
 mod edge_settlement;
-/// Whether a projection leaves a history an Entity member.
-mod entity_members;
+/// What an Entity a temporal read finds no history of stands for.
+pub(crate) mod emptied_entity;
 /// Rendering the contributed entities of a split query over their merged instances.
 pub(crate) mod merged_rendering;
 /// Query Temporal Evolution of Entities (clause 5.7.4).

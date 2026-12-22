@@ -22,6 +22,7 @@ mod n_snp_qry_8120;
 mod n_snp_qry_8121;
 mod n_snp_qry_8122;
 mod n_snp_qry_8124;
+mod n_snp_qry_8144;
 mod o_snp_qry_8112;
 mod o_snp_qry_8113;
 mod o_snp_qry_8123;
