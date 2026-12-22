@@ -53,7 +53,8 @@ async fn o_tmp_agg_0001_avg_over_two_unit_codes_is_bad_request_data() -> Result<
         &refused,
         problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData)
             .with_detail_containing("weight")
-            .with_detail_containing("unit codes")
+            .with_detail_containing("KGM")
+            .with_detail_containing("GRM")
     );
     Ok(())
 }

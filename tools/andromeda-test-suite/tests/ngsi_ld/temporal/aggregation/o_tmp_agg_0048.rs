@@ -16,7 +16,7 @@ use ngsi_ld::{
 };
 
 /// Pins: an avg aggregation over Property instances recorded under KGM and under the deleted common code KTM is
-/// refused with `BadRequestData` naming the attribute, as for any two unit codes, and carries no aggregate
+/// refused with `BadRequestData` naming the attribute and both codes, as for any two, and carries no aggregate
 /// Clause: 4.5.19, 5.7.3.4, 5.2.5, 5.5.4
 /// Recorded: clause 4.5.19 defines avg over the instance values and says nothing about instances whose `unitCode`
 /// differs (clause 5.2.5 attaches the unit to each instance); Andromeda converts no units, so it refuses a
@@ -53,7 +53,8 @@ async fn o_tmp_agg_0048_avg_over_a_current_and_a_deleted_unit_code_is_bad_reques
         &refused,
         problem(StatusCode::BAD_REQUEST, ErrorType::BadRequestData)
             .with_detail_containing("weight")
-            .with_detail_containing("unit codes")
+            .with_detail_containing("KGM")
+            .with_detail_containing("KTM")
     );
     Ok(())
 }

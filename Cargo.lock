@@ -2631,6 +2631,7 @@ dependencies = [
  "andromeda-telemetry",
  "async-lock",
  "async-trait",
+ "cefact-units",
  "chrono",
  "derive_more",
  "endonym",

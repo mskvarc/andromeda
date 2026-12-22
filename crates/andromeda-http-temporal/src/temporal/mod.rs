@@ -90,6 +90,8 @@ pub(crate) mod retrieve;
 mod retrieve_aggregation;
 /// The distributed half of a temporal retrieval.
 mod retrieve_forwarding;
+/// What this broker holds of the entity a distributed retrieval names.
+mod retrieve_local_part;
 /// Temporal update attribute instance handling.
 pub(crate) mod update_attribute_instance;
 

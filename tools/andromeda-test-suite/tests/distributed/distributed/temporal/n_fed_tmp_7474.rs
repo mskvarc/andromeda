@@ -1,4 +1,4 @@
-//! An entity its only source leaves out of its aggregates over an Attribute the client leaves out is still answered.
+//! An entity its only source refuses to aggregate over an Attribute the client leaves out is still answered.
 
 use andromeda_test_suite::{
     broker,
@@ -22,7 +22,7 @@ use ngsi_ld::{
 /// Clause: 5.7.3.4, 5.7.4.4, 5.7.4.5, 4.21, 4.5.19, 6.3.13
 #[gtest]
 #[tokio::test]
-async fn n_fed_tmp_7474_an_entity_its_only_source_leaves_out_of_its_aggregates_is_still_answered() -> Result<()> {
+async fn n_fed_tmp_7474_an_entity_its_only_source_refuses_to_aggregate_is_still_answered() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let broker_b = broker::client(BrokerRole::B)?;

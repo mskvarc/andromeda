@@ -6,6 +6,7 @@ use crate::{
     history_members::HistoryMembersError,
     hypertable_policy::HypertableName,
     instance_claim_race::InstanceClaimRace,
+    reader::recorded_value_kind,
     retention_sweep::TemporalRetentionHorizonInvalid,
     stored_aggregation_error::StoredAggregationError,
     stored_catalog_error::StoredCatalogError,
@@ -21,6 +22,7 @@ use andromeda_postgresql_encoding::ewkb::EwkbError;
 use andromeda_postgresql_name_dictionary::name_lookup::NameLookupError;
 use andromeda_postgresql_pool::{persistence_classification::classify, sql_state::SqlState};
 use andromeda_postgresql_query::error::RenderError;
+use andromeda_postgresql_stored_values::attribute_kind_code::attribute_type_of;
 use andromeda_postgresql_temporal_query::aggregation_group::MixedAggregationGroup;
 use andromeda_temporal::{
     aggregation_conflict::AggregationConflict,
@@ -243,10 +245,22 @@ impl From<TemporalStoreError> for TemporalError {
 /// is refused with.
 fn mixed_aggregation(mixed: MixedAggregationGroup) -> TemporalValidationReason {
     let (attribute, conflict) = match mixed {
-        MixedAggregationGroup::ConflictingUnits { attribute_name, .. } => (attribute_name, AggregationConflict::Units),
-        MixedAggregationGroup::UnitAndUnitless { attribute_name, .. } => (attribute_name, AggregationConflict::UnitAndUnitless),
-        MixedAggregationGroup::ConflictingFamilies { attribute_name, .. } => (attribute_name, AggregationConflict::Families),
-        MixedAggregationGroup::ConflictingValueShapes { attribute_name, .. } => (attribute_name, AggregationConflict::ValueShapes),
+        MixedAggregationGroup::ConflictingUnits { attribute_name, first, second } => (attribute_name, AggregationConflict::Units { first, second }),
+        MixedAggregationGroup::UnitAndUnitless { attribute_name, present } => (attribute_name, AggregationConflict::UnitAndUnitless { present }),
+        MixedAggregationGroup::ConflictingFamilies { attribute_name, first, second } => (
+            attribute_name,
+            AggregationConflict::Families {
+                first: attribute_type_of(first),
+                second: attribute_type_of(second),
+            },
+        ),
+        MixedAggregationGroup::ConflictingValueShapes { attribute_name, first, second } => (
+            attribute_name,
+            AggregationConflict::ValueShapes {
+                first: recorded_value_kind(first),
+                second: recorded_value_kind(second),
+            },
+        ),
     };
     TemporalValidationReason::MixedAggregation { attribute, conflict }
 }
@@ -255,10 +269,19 @@ fn mixed_aggregation(mixed: MixedAggregationGroup) -> TemporalValidationReason {
 mod tests {
     use crate::error::TemporalStoreError;
     use andromeda_context_commit::submission_refusal::SubmissionRefusal;
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
     use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
     use andromeda_postgresql_name_dictionary::name_lookup::NameLookupError;
     use andromeda_postgresql_pool::fake_database_error::FakeDatabaseError;
-    use andromeda_temporal::{error::TemporalError, temporal_validation_reason::TemporalValidationReason};
+    use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, recorded_shape::RecordedShape};
+    use andromeda_postgresql_temporal_query::aggregation_group::MixedAggregationGroup;
+    use andromeda_temporal::{
+        aggregation_conflict::AggregationConflict,
+        error::TemporalError,
+        port::history_reader::RecordedValueKind,
+        temporal_validation_reason::TemporalValidationReason,
+    };
+    use cefact_units::UnitCode;
 
     #[test]
     fn a_pool_timeout_becomes_store_saturated() {
@@ -336,5 +359,60 @@ mod tests {
     fn a_store_fault_is_classified_rather_than_relayed() {
         let decode = TemporalError::from(TemporalStoreError::ScopeHasNoAttributeRow);
         assert!(matches!(decode, TemporalError::Persistence(PersistenceFailure::ContractBroken)));
+    }
+
+    /// A refused aggregation names the attribute and the two values that
+    /// disagree, in the words of the domain rather than of the store.
+    #[test]
+    fn a_mixed_aggregation_keeps_the_two_values_that_disagree() {
+        let attribute = || "https://example.com/load".parse::<AttributeName>().expect("a valid attribute name");
+        for (mixed, expected) in [
+            (
+                MixedAggregationGroup::ConflictingUnits {
+                    attribute_name: attribute(),
+                    first: UnitCode::Kgm,
+                    second: UnitCode::Grm,
+                },
+                AggregationConflict::Units {
+                    first: UnitCode::Kgm,
+                    second: UnitCode::Grm,
+                },
+            ),
+            (
+                MixedAggregationGroup::UnitAndUnitless {
+                    attribute_name: attribute(),
+                    present: UnitCode::Kgm,
+                },
+                AggregationConflict::UnitAndUnitless { present: UnitCode::Kgm },
+            ),
+            (
+                MixedAggregationGroup::ConflictingFamilies {
+                    attribute_name: attribute(),
+                    first: AttributeKind::Property,
+                    second: AttributeKind::Relationship,
+                },
+                AggregationConflict::Families {
+                    first: AttributeType::Property,
+                    second: AttributeType::Relationship,
+                },
+            ),
+            (
+                MixedAggregationGroup::ConflictingValueShapes {
+                    attribute_name: attribute(),
+                    first: RecordedShape::Number,
+                    second: RecordedShape::String,
+                },
+                AggregationConflict::ValueShapes {
+                    first: RecordedValueKind::Number,
+                    second: RecordedValueKind::String,
+                },
+            ),
+        ] {
+            let error = TemporalError::from(TemporalStoreError::from(mixed));
+            let TemporalError::Validation(TemporalValidationReason::MixedAggregation { attribute: named, conflict }) = error else {
+                panic!("a refusal of the request: {error:?}");
+            };
+            pretty_assertions::assert_eq!((named, conflict), (attribute(), expected));
+        }
     }
 }

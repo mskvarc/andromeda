@@ -1,4 +1,4 @@
-//! An entity a source aggregates for one of its registered blocks and leaves out for another keeps both.
+//! An entity a source aggregates for one of its registered blocks and refuses for another keeps both.
 
 use andromeda_test_suite::{
     broker,
@@ -22,7 +22,7 @@ use ngsi_ld::{
 /// Clause: 4.3.6.3, 5.7.3.4, 5.7.4.4, 4.5.19
 #[gtest]
 #[tokio::test]
-async fn n_fed_tmp_7482_an_entity_left_out_for_one_registered_block_keeps_the_attributes_of_every_block() -> Result<()> {
+async fn n_fed_tmp_7482_an_entity_refused_for_one_registered_block_keeps_the_attributes_of_every_block() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let broker_b = broker::client(BrokerRole::B)?;

@@ -3,9 +3,10 @@
 //!
 //! A source judges the aggregates it is asked for on its own part. It refuses
 //! a method over an Attribute it never recorded or recorded in units it cannot
-//! combine, which says nothing about the merged entity, and nothing about an
-//! Attribute the client leaves out. `pick` and `omit` are applied here, once
-//! the parts are merged, so a source judges the Attributes they leave out too.
+//! combine. That says nothing about the merged entity, whose refusal is this
+//! broker's to raise, and nothing about an Attribute the client leaves out.
+//! `pick` and `omit` are applied here, once the parts are merged, so a source
+//! judges the Attributes they leave out too.
 
 use andromeda_federation::split_entities::SplitEntities;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
@@ -13,11 +14,10 @@ use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 /// What a source asked for its aggregates may fail to say of its part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AggregateGap {
-    /// Nothing: the client leaves no Attribute out, so what a source refuses
-    /// is what the client asked for.
+    /// Nothing: no aggregate is asked for.
     Closed,
-    /// The source is told which Attributes the client names, and refuses them
-    /// all when it cannot aggregate one of them.
+    /// The source is asked for every Attribute the client asks for and for no
+    /// other, and refuses them all when it cannot aggregate one of them.
     Refusal,
     /// The source is not told which Attributes the client leaves out. It
     /// refuses the request over one of them, or answers a query without the
@@ -35,8 +35,7 @@ impl AggregateGap {
         match (projected, params.attrs.is_some(), split) {
             // Clause 5.7.4.4: `attrs` is removed from a split query before it is forwarded.
             (true, true | false, SplitEntities::Split | SplitEntities::Complete) | (false, true, SplitEntities::Split) => AggregateGap::Omission,
-            (false, true, SplitEntities::Complete) => AggregateGap::Refusal,
-            (false, false, SplitEntities::Split | SplitEntities::Complete) => AggregateGap::Closed,
+            (false, true, SplitEntities::Complete) | (false, false, SplitEntities::Split | SplitEntities::Complete) => AggregateGap::Refusal,
         }
     }
 }
@@ -50,7 +49,7 @@ mod tests {
     #[test]
     fn the_gap_follows_what_the_sources_are_told_of_the_attributes() {
         for (query, complete, split) in [
-            ("format=aggregatedValues", AggregateGap::Closed, AggregateGap::Closed),
+            ("format=aggregatedValues", AggregateGap::Refusal, AggregateGap::Refusal),
             ("format=aggregatedValues&attrs=speed", AggregateGap::Refusal, AggregateGap::Omission),
             ("format=aggregatedValues&pick=id,speed", AggregateGap::Omission, AggregateGap::Omission),
             ("options=aggregatedValues&omit=speed", AggregateGap::Omission, AggregateGap::Omission),

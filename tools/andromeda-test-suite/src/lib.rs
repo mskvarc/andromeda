@@ -205,6 +205,7 @@ pub mod received_subscription;
 pub mod received_text;
 pub mod recording_relay;
 pub mod rectangle_polygon;
+pub mod refused_aggregate;
 pub mod refused_body;
 pub mod registration_geometry_strings;
 pub mod registration_ids;

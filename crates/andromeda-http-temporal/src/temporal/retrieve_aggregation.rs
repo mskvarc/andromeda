@@ -4,11 +4,13 @@
 
 use crate::temporal::{
     ProblemResponse,
+    ResultInstanceExt,
     TemporalQueryParameters,
     aggregate_gap::AggregateGap,
     collect_temporal_warnings,
     merge_temporal_retrieve_results,
     query::{forwarding::forwarding_outcome, hub_aggregation::render_merged_instances},
+    retrieve_local_part::RetrievedLocalPart,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{
@@ -73,7 +75,7 @@ pub(crate) struct RetrievalRound<'a> {
 impl RetrievalRound<'_> {
     /// Ask every matching source for its part of the history: the instances of the window when `aggregation` gathers every instance in this round, the representation the client asked for otherwise. Beside the answers comes how their parts are put together.
     ///
-    /// A source refuses the aggregates of its part over an Attribute the client leaves out, or one it never recorded. When the client names Attributes, a refusal has every source asked for its instances instead, whose answers and warnings replace the first ones.
+    /// A source judges its own part, so it refuses the aggregates over an Attribute the client leaves out, one it never recorded, or one whose units it cannot combine. A refusal has every source asked for its instances instead, whose answers and warnings replace the first ones, and the merged instances are judged here.
     ///
     /// # Errors
     ///
@@ -121,23 +123,29 @@ impl RetrievalRound<'_> {
     ///
     /// # Errors
     ///
-    /// The failures of a second round, and the classified failure of compiling the retrieval or of an aggregation that exceeds its bound.
+    /// The failures of a second round, the classified failure of compiling the retrieval or of an aggregation that exceeds its bound, and the refusal of an aggregate over merged instances that disagree in unit, family or value shape.
     pub(crate) async fn put_together(
         self,
         aggregation: RetrievalAggregation,
-        local: Option<TemporalHistory>,
+        local: RetrievedLocalPart,
         answered: Vec<ForwardedTemporalEntities>,
         window: TemporalWindow,
     ) -> Result<(Option<TemporalHistory>, Vec<NgsiLdWarning>), ProblemResponse> {
-        let local_part = if local.is_some() { LocalPart::Included } else { LocalPart::Excluded };
+        let local_part = local.membership();
         let (parts, mut warnings) = self.gather_parts(aggregation, local_part, answered).await?;
         let history = match parts {
-            RetrievedParts::Merged(answered) => merge_temporal_retrieve_results(local, answered, window),
+            RetrievedParts::Merged(answered) => {
+                let local = local.decided_alone().with_instance(self.instance)?;
+                merge_temporal_retrieve_results(local, answered, window)
+            }
             RetrievedParts::AggregatedHere(answered) => {
                 let (aggregated, aggregation_warnings) = self.aggregate_here(local_part, answered).await?;
                 warnings.extend(aggregation_warnings);
-                // A local part holding nothing in the window still answers, as the merge would have it.
-                aggregated.or(local)
+                match aggregated {
+                    Some(history) => Some(history),
+                    // A local part holding nothing in the window still answers, as the merge would have it.
+                    None => local.decided_alone().with_instance(self.instance)?,
+                }
             }
         };
         Ok((history, warnings))
@@ -179,7 +187,7 @@ impl RetrievalRound<'_> {
     ///
     /// # Errors
     ///
-    /// The classified failure of compiling the retrieval or of an aggregation that exceeds its bound.
+    /// The classified failure of compiling the retrieval, of an aggregation that exceeds its bound, or of one over instances that disagree in unit, family or value shape.
     async fn aggregate_here(self, local: LocalPart, answered: Vec<TemporalDocument>) -> Result<(Option<TemporalHistory>, Vec<NgsiLdWarning>), ProblemResponse> {
         let reading = QueryReading {
             context: self.request.context,

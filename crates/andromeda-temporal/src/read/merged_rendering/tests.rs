@@ -331,3 +331,32 @@ async fn an_entity_the_projection_leaves_no_attribute_keeps_its_id_and_type() {
         assert!(rendering.warnings.is_empty(), "{:?}", rendering.warnings);
     }
 }
+
+/// Clause 5.7.4.4 judges the entity its parts are aggregated into, so units
+/// two parts disagree in refuse the request, and no warning stands for the
+/// entity.
+#[tokio::test]
+async fn an_entity_whose_merged_instances_mix_units_refuses_the_request() {
+    let broker = StubBroker::new([])
+        .mixing(uri("urn:ngsi-ld:T:A"))
+        .aggregating(vec![aggregate_of_the_merged_instances(5)]);
+    let Err(refused) = service_over(Arc::new(broker), None)
+        .render_merged_aggregations(
+            &live_target(),
+            &aggregated_query(),
+            QueryReading {
+                context: &context(),
+                language_targeting: LanguageTargeting::Specification,
+            },
+            vec![EntityParts {
+                entity_id: uri("urn:ngsi-ld:T:A"),
+                local: LocalPart::Included,
+                answered: vec![answered(5).await],
+            }],
+        )
+        .await
+    else {
+        panic!("the merged aggregation is refused");
+    };
+    assert!(refused.is_mixed_aggregation(), "{refused:?}");
+}

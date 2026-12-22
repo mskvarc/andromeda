@@ -23,6 +23,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::stream::BoxStream;
 use std::collections::{HashMap, HashSet};
+use strum::Display;
 
 /// What a history read answered for one entity.
 #[derive(Debug)]
@@ -77,7 +78,10 @@ pub struct TemporalHistoryObservation {
 /// `avg`/`min`/`max`/`sum` over array sizes and nothing at all over objects),
 /// and a `Time` is neither a `Date` nor a `DateTime` (Table 4.5.19.1-2 defines
 /// `avg` over `Time` alone).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// It renders as the kebab-case word a refused aggregation names the shape by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display)]
+#[strum(serialize_all = "kebab-case")]
 pub enum RecordedValueKind {
     /// A JSON number.
     Number,

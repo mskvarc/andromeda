@@ -7,12 +7,13 @@ use crate::{
     error::TemporalError,
     port::read_scope::TemporalReadScope,
     read::{
-        aggregated_page::{AggregationRendering, render_aggregation_page, settle_aggregation_pages},
+        aggregated_page::{AggregationRendering, EntityAggregationPage, render_aggregation_page, settle_aggregation_pages},
         emptied_entity::EmptiedEntity,
         query::{answers, settle_entity},
         rendered_entity::{RenderedTemporalEntity, render_history_page},
         unread_entity::UnreadEntity,
     },
+    refused_part::RefusedPart,
     service::{TemporalQueryResult, TemporalQueryWarning, TemporalService},
     streamed_page::SelectedPage,
 };
@@ -20,7 +21,7 @@ use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::{
     projection::expanded_projection::ExpandedProjection,
-    temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage},
+    temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, source_answers::SourceAnswers},
 };
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
@@ -47,10 +48,11 @@ impl TemporalService {
         } = selected;
         let emptied = EmptiedEntity::of(&compiled);
         let mut warnings = Vec::new();
+        let mut refused = Vec::new();
         let (rendered, whole_windows) = if compiled.representation.format.is_aggregated() {
-            let aggregated = self
-                .render_aggregated_pages(scope, entity_ids, &compiled, &entity_types, compactor, &mut warnings)
-                .await?;
+            let pages = self.read_aggregation_pages(scope, entity_ids, &compiled).await?;
+            let pages = settle_unread_aggregates(pages, compiled.contributed.source_answers(), &mut warnings, &mut refused)?;
+            let aggregated = self.render_aggregated_pages(pages, &compiled, &entity_types, compactor, &mut warnings).await?;
             (aggregated, Vec::new())
         } else {
             let (whole_ids, paged_ids): (Vec<Identifier>, Vec<Identifier>) =
@@ -94,6 +96,7 @@ impl TemporalService {
             any_truncated,
             range,
             warnings,
+            refused,
             page: compiled.instances.page,
             projection: compiled.projection,
         })
@@ -127,8 +130,8 @@ impl TemporalService {
         self.render_instance_pages(scope, entity_ids, &whole, entity_types_map, warnings).await
     }
 
-    /// Read the aggregated page of every entity of the response in one read,
-    /// then render each at the response's common cut.
+    /// Render the aggregated page read of every entity of the response at the
+    /// response's common cut.
     ///
     /// Clause 6.3.10: one response carries one `Content-Range`, so every
     /// entity of the page is cut at the same period boundary, and an absent
@@ -138,27 +141,16 @@ impl TemporalService {
     ///
     /// # Errors
     ///
-    /// Returns the [`TemporalError::TooManyResults`] an entity raised, the
-    /// failure of the read itself, or the failure to resolve the names the
-    /// request context gives.
+    /// Returns the [`TemporalError::TooManyResults`] an entity raised, or the
+    /// failure to resolve the names the request context gives.
     async fn render_aggregated_pages(
         &self,
-        scope: &TemporalReadScope<'_>,
-        entity_ids: Vec<Identifier>,
+        mut pages: Vec<EntityAggregationPage>,
         compiled: &CompiledTemporalQuery,
         entity_types_map: &HashMap<Identifier, Vec<EntityTypeName>>,
         compactor: &EntityCompactor<'_>,
         warnings: &mut Vec<TemporalQueryWarning>,
     ) -> Result<Vec<RenderedTemporalEntity>, TemporalError> {
-        let mut pages = Vec::with_capacity(entity_ids.len());
-        for read in self.read_aggregation_pages(scope, entity_ids, compiled).await? {
-            match read {
-                Ok(page) => pages.push(page),
-                Err(UnreadEntity { entity_id, error }) => {
-                    settle_entity(entity_id, Err(*error), warnings)?;
-                }
-            }
-        }
         let cut = settle_aggregation_pages(compiled, &mut pages)?;
         let rendering = AggregationRendering {
             compiled,
@@ -216,4 +208,35 @@ impl TemporalService {
         }
         Ok(rendered)
     }
+}
+
+/// The aggregated pages of `read` that read back.
+///
+/// An entity whose instances disagree within a period goes to `refused` when
+/// `source_answers` says a Context Source answered the query, since a source
+/// may hold another part of it (clause 5.7.4.4); any other failure settles as
+/// [`settle_entity`] says.
+///
+/// # Errors
+///
+/// Returns the failure of an entity that refuses the read.
+fn settle_unread_aggregates(
+    read: Vec<Result<EntityAggregationPage, UnreadEntity>>,
+    source_answers: SourceAnswers,
+    warnings: &mut Vec<TemporalQueryWarning>,
+    refused: &mut Vec<RefusedPart>,
+) -> Result<Vec<EntityAggregationPage>, TemporalError> {
+    let mut pages = Vec::with_capacity(read.len());
+    for page in read {
+        match page {
+            Ok(page) => pages.push(page),
+            Err(UnreadEntity { entity_id, error }) if source_answers == SourceAnswers::Held && error.is_mixed_aggregation() => {
+                refused.push(RefusedPart { entity_id, error: *error });
+            }
+            Err(UnreadEntity { entity_id, error }) => {
+                settle_entity(entity_id, Err(*error), warnings)?;
+            }
+        }
+    }
+    Ok(pages)
 }

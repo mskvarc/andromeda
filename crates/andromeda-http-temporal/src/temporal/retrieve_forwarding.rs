@@ -22,6 +22,7 @@ use crate::{
         complete_history::HistoryCompleteness,
         local_map_entities::LocalHistoryEntities,
         retrieve_aggregation::{RetrievalAggregation, RetrievalRound},
+        retrieve_local_part::RetrievedLocalPart,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -50,6 +51,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_ngsi_ld_request::{follow_up_inputs::FollowUpInputs, query::temporal::admitted::AdmittedTemporalRequest};
 use andromeda_temporal::{
     error::TemporalError,
+    merged_parts::LocalPart,
     service::{TemporalRange, TemporalReadResult, TemporalService},
     temporal_not_found_reason::TemporalNotFoundReason,
 };
@@ -158,7 +160,8 @@ pub(crate) struct RetrievalSources<'a> {
 /// the data declined the requested representation, the clause 4.12
 /// `TooManyResults` refusal when the sources answer with more instances than
 /// one request gathers, the classified failure of the local read, of an
-/// aggregation here or of the map store, the 503 of a registration store that
+/// aggregation here (merged instances that disagree in unit, family or value
+/// shape among them) or of the map store, the 503 of a registration store that
 /// is saturated or unreachable, and `ResourceNotFound` when the entity
 /// is held neither locally nor by any matching registration, or the request's
 /// projection leaves the merged entity no member (clause 5.7.3.4).
@@ -211,14 +214,16 @@ pub(crate) async fn distributed_retrieval(
     let source_answers = if had_remote_history { SourceAnswers::Held } else { SourceAnswers::Absent };
     let local_result = service.get(target, id, params, context, source_answers).await;
     // Clauses 5.6.12.4 and 5.7.3.4: a local not-found beside a matching
-    // registration is nothing held here, not an error.
+    // registration is nothing held here, not an error, and an aggregate this
+    // broker's part alone refuses is judged over every part.
     let (local_entity, range, local_projection) = match local_result {
-        Ok(result) => (Some(result.history), result.range, Some(result.projection)),
-        Err(ref error) if error.is_not_found() => (None, None, None),
+        Ok(result) => (RetrievedLocalPart::Held(Box::new(result.history)), result.range, Some(result.projection)),
+        Err(ref error) if error.is_not_found() => (RetrievedLocalPart::Absent, None, None),
+        Err(error) if had_remote_history && error.is_mixed_aggregation() => (RetrievedLocalPart::Refused(error), None, None),
         Err(error) => return Err(temporal_problem(&error, instance)),
     };
 
-    let local_id = local_entity.is_some().then(|| id.clone()); // clone: `id` is used again afterwards, so this Option takes its own copy
+    let local_id = (local_entity.membership() == LocalPart::Included).then(|| id.clone()); // clone: `id` is used again afterwards, so this Option takes its own copy
     let window = params.window().map_err(|error| temporal_problem(&TemporalError::from(error), instance))?;
     // Clause 6.3.10: a source that cut its history short bounds the merged
     // page as the local cut does, so the response's range is the merge's.

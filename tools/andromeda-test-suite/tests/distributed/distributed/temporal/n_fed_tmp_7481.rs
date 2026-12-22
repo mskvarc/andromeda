@@ -24,7 +24,7 @@ use ngsi_ld::{
 /// Pins: with a registration whose `cooldown` is an hour, Query Temporal Evolution of Entities as `aggregatedValues` avg
 /// with pick=id,type,temperature that asks for an Entity Map, and the same query sent twice more with the
 /// `NGSILD-EntityMap` it answered, each answer the temperature average 24 of a Room brokers A and B hold and 21 of one
-/// broker B alone holds and leaves out of its aggregates over two unit codes, without a warning
+/// broker B alone holds and refuses to aggregate over two unit codes, without a warning
 /// Clause: 5.5.14, 5.7.4.4, 4.5.19, 6.3.17
 #[gtest]
 #[tokio::test]

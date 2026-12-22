@@ -63,9 +63,12 @@ impl TemporalService {
     /// # Errors
     ///
     /// Returns [`TemporalError`] when the query does not compile, the context
-    /// does not resolve, or an entity's aggregation exceeds the grouping bound
-    /// (`TooManyResults`); any other failure of one entity or one part is a
-    /// warning.
+    /// does not resolve, an entity's aggregation exceeds the grouping bound
+    /// (`TooManyResults`), or its merged instances disagree in unit, family or
+    /// value shape within a period a requested method cannot combine: clause
+    /// 5.7.4.4 judges the aggregated entity, so instances of different parts
+    /// refuse the request as instances of one part do. Any other failure of
+    /// one entity or one part is a warning.
     pub async fn render_merged_aggregations(
         &self,
         target: &ContextTarget,
@@ -112,7 +115,7 @@ impl TemporalService {
                 .await
             {
                 Ok(aggregated) => aggregated,
-                Err(error @ TemporalError::TooManyResults { .. }) => return Err(error),
+                Err(error) if error.refuses_the_read() => return Err(error),
                 Err(error) => {
                     rendering.warnings.push(unreadable(&entity_id, error));
                     continue;

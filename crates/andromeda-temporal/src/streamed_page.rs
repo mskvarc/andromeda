@@ -271,6 +271,7 @@ impl StreamedTemporalPage {
             any_truncated: range.is_some(),
             range,
             warnings: self.warnings,
+            refused: Vec::new(),
             page: self.compiled.instances.page,
             projection: self.compiled.projection,
         })

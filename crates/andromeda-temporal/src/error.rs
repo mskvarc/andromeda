@@ -315,6 +315,23 @@ impl TemporalError {
         }
     }
 
+    /// Whether this failure of one entity refuses the read that met it, rather
+    /// than leaving the entity out of the answer: a count over a configured
+    /// bound, which clause 5.5.6 makes a refusal of the request, and an
+    /// aggregate the entity's instances admit none of, which clause 5.7.4.4
+    /// raises for the whole request.
+    #[must_use]
+    pub const fn refuses_the_read(&self) -> bool {
+        matches!(self, TemporalError::TooManyResults { .. }) || self.is_mixed_aggregation()
+    }
+
+    /// Whether this failure refuses an aggregate over instances that disagree
+    /// in unit, family or value shape within one period.
+    #[must_use]
+    pub const fn is_mixed_aggregation(&self) -> bool {
+        matches!(self, TemporalError::Validation(TemporalValidationReason::MixedAggregation { .. }))
+    }
+
     /// Whether this failure deliberately reports a missing temporal resource.
     #[must_use]
     pub const fn is_not_found(&self) -> bool {

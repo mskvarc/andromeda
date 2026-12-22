@@ -74,8 +74,10 @@ pub(crate) struct StubBroker {
     /// Whether the entities have current state beside their history, which a
     /// clause 5.6.6 deletion removes while the Temporal Evolution stands.
     current_state: CurrentState,
-    /// The aggregate rows every merged aggregation answers with.
+    /// The aggregate rows every aggregation answers with.
     aggregated: Vec<TemporalAggregationRow>,
+    /// The entities whose instances, merged or not, mix units within a period.
+    mixing: HashSet<Identifier>,
     /// The rows the sources answered with, as each merged aggregation was
     /// handed them.
     merged_answers: Mutex<Vec<TemporalHistoryRow>>,
@@ -124,6 +126,7 @@ impl StubBroker {
             links: links.into_iter().collect(),
             current_state: CurrentState::Held,
             aggregated: Vec::new(),
+            mixing: HashSet::new(),
             merged_answers: Mutex::new(Vec::new()),
             merged_entities: Mutex::new(Vec::new()),
             listings: Mutex::new(Vec::new()),
@@ -247,7 +250,15 @@ impl StubBroker {
         self.listings.lock().expect("the recording lock is never poisoned").clone()
     }
 
-    /// The same graph answering every merged aggregation with `rows`.
+    /// The same graph with the instances of `entity_id` mixing units within a
+    /// period, so that no aggregation of it is answered.
+    pub(crate) fn mixing(mut self, entity_id: Identifier) -> StubBroker {
+        self.links.entry(entity_id.clone()).or_default();
+        self.mixing.insert(entity_id);
+        self
+    }
+
+    /// The same graph answering every aggregation with `rows`.
     pub(crate) fn aggregating(mut self, rows: Vec<TemporalAggregationRow>) -> StubBroker {
         self.aggregated = rows;
         self

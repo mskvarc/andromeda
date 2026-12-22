@@ -1,8 +1,10 @@
 //! Temporal lifecycle and query policy service.
 
 use crate::{
+    error::TemporalError,
     port::{history_reader::TemporalHistoryReader, mutation_barrier::TemporalMutationBarrier, mutator::TemporalMutator, service_ports::TemporalServicePorts},
     query_warning_reason::TemporalQueryWarningReason,
+    refused_part::RefusedPart,
     remote_linked::RemoteTemporalLinkedSource,
     service_limits::TemporalServiceLimits,
     temporal_write_admission::TemporalWriteAdmission,
@@ -133,6 +135,10 @@ pub struct TemporalQueryResult {
     pub range: Option<TemporalRange>,
     /// Non-fatal warnings encountered during per-entity processing.
     pub warnings: Vec<TemporalQueryWarning>,
+    /// The entities whose aggregates this broker's part alone refuses, left
+    /// for the merge with the parts of the Context Sources to decide; empty
+    /// when no source answered the query, whose refusal is then final.
+    pub refused: Vec<RefusedPart>,
     /// The instances of every attribute stream the read keeps (clause
     /// 6.3.10), which also cut a contributed entity read over its whole
     /// window once its parts are merged and narrowed.
@@ -140,6 +146,22 @@ pub struct TemporalQueryResult {
     /// The request's clause 4.21 projection, expanded, which narrows the
     /// members the response writes of every entity.
     pub projection: ExpandedProjection,
+}
+
+impl TemporalQueryResult {
+    /// The result of a query whose entities are merged with no other part, so
+    /// that a refused one refuses the query.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of the first refused entity.
+    pub(crate) fn decided_alone(mut self) -> Result<TemporalQueryResult, TemporalError> {
+        let refused = self.refused.drain(..).next();
+        match refused {
+            Some(refused) => Err(refused.error),
+            None => Ok(self),
+        }
+    }
 }
 
 impl TemporalService {

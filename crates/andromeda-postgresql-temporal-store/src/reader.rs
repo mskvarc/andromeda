@@ -55,7 +55,7 @@ fn stage1_total(rows: &[PgRow]) -> Result<i64, TemporalStoreError> {
 /// 4.5.19.1-3, so the mapping is total: no shape the statement projects is
 /// dropped on its way to the eligibility check, which is what would silently
 /// widen or narrow a table column.
-const fn recorded_value_kind(shape: RecordedShape) -> RecordedValueKind {
+pub(crate) const fn recorded_value_kind(shape: RecordedShape) -> RecordedValueKind {
     match shape {
         RecordedShape::Number => RecordedValueKind::Number,
         RecordedShape::String => RecordedValueKind::String,

@@ -66,6 +66,8 @@ pub mod query_warning_reason;
 mod read;
 /// One instance of an Attribute of a merged entity, read on its own by the leaves of a split query's filters.
 mod reduced_instance;
+/// The part of an entity this broker refuses to aggregate on its own.
+pub mod refused_part;
 /// What one reified Scope instance of a Temporal Evolution states.
 mod reified_scope;
 /// The reified Scopes a Temporal Evolution is written with, refused and admitted.

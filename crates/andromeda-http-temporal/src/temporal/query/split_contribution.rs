@@ -136,8 +136,9 @@ impl ContributionShape {
 ///
 /// # Errors
 ///
-/// The classified failure of compiling the query or of an aggregation that
-/// exceeds its bound.
+/// The classified failure of compiling the query, of an aggregation that
+/// exceeds its bound, or of one over merged instances that disagree in unit,
+/// family or value shape.
 async fn render_contributions(
     service: &TemporalService,
     request: SettledRequest<'_>,

@@ -38,6 +38,7 @@ andromeda-retry.workspace = true
 andromeda-telemetry.workspace = true
 async-lock = "3.5.0"
 async-trait = "0.1.92"
+cefact-units = "1.0.0"
 chrono = "0.4.45"
 derive_more = { version = "2.1.1", features = ["display", "from", "is_variant"] }
 futures = "0.3.34"

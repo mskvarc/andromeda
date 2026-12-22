@@ -23,6 +23,7 @@ use crate::{
             forwarding::{ForwardedHistory, QueryScope, TemporalForwarding, forward_temporal_history},
             hub_aggregation::aggregate_at_hub,
             in_effect_gathering::{GatheringRequest, InEffectGathering, gather_in_effect},
+            local_parts::LocalParts,
             merged_history::MergedTemporalHistory,
             merged_page::{MergedPageCut, cut_merged_page},
             page::LocalRead,
@@ -66,6 +67,8 @@ pub(crate) mod forwarding;
 pub(crate) mod hub_aggregation;
 /// Gathering the Scope every part holds in force when a split query's window opens.
 mod in_effect_gathering;
+/// The parts this broker holds of the entities of an aggregated query.
+mod local_parts;
 /// Folding what those sources returned into the locally read history.
 mod merged_history;
 /// The page the query answers with, cut from the merged history.
@@ -180,7 +183,8 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
         contributed: &contributed,
         projection: &local_result.projection,
     };
-    let mut merged = reduced_merge(service, sources, gathering, contribution, local_result.entities, (forwarded, in_effect)).await?;
+    let local_parts = LocalParts::new(local_result.entities, local_result.refused);
+    let mut merged = reduced_merge(service, sources, gathering, contribution, local_parts, (forwarded, in_effect)).await?;
     let completeness = bound_merged_history(&mut merged, completeness, &contributed, local_result.page, &params).with_instance(&uri)?;
     let timeproperty = params.timeproperty_or_default();
     // Clause 6.3.17: a query evaluated by tag equality because a reached
@@ -215,7 +219,7 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
     answer_assembled_page(answering, renderer, entities, &local_result.projection, outline, admitted.map_use).await
 }
 
-/// The history the page is cut from: `local_entities` beside what the context
+/// The history the page is cut from: `local` beside what the context
 /// sources answered for the window and for the Scope in force when it opens,
 /// every part of an entity merged as `merge` says, the filters decided over
 /// them, and what they kept reduced to the request's projection.
@@ -232,12 +236,12 @@ async fn reduced_merge(
     sources: TemporalForwarding<'_>,
     gathering: GatheringRequest<'_>,
     merge: ContributionMerge<'_>,
-    mut local_entities: Vec<TemporalHistory>,
+    mut local: LocalParts,
     (forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
 ) -> Result<MergedTemporalHistory, ProblemResponse> {
     let instance = gathering.query.instance;
-    let hub_aggregates = aggregate_at_hub(service, sources, gathering, merge.shape, &mut local_entities, forwarded.as_ref()).await?;
-    let mut merged = merge_with_contributions(service, merge, local_entities, forwarded, in_effect, instance).await?;
+    let hub_aggregates = aggregate_at_hub(service, sources, gathering, merge.shape, &mut local, forwarded.as_ref()).await?;
+    let mut merged = merge_with_contributions(service, merge, local.entities, forwarded, in_effect, instance).await?;
     hub_aggregates.replace_in(&mut merged);
     service
         .project_histories(&mut merged.entities, merge.projection, merge.context)

@@ -17,7 +17,7 @@ use ngsi_ld::model::ErrorType;
 
 /// Pins: over a Room broker A holds with temperature 27 and a source with temperature 21, the source answering every
 /// aggregated request with 400 and every other one with its instances, Retrieve and Query as `aggregatedValues` avg
-/// answer a temperature average of 24 without a warning under pick, omit and attrs
+/// answer a temperature average of 24 without a warning without a list and under pick, omit and attrs
 /// Clause: 5.7.3.4, 5.7.4.4, 5.7.4.5, 4.3.6.1, 4.5.19
 #[gtest]
 #[tokio::test]
@@ -60,6 +60,7 @@ async fn n_fed_tmp_7477_a_source_that_refuses_every_aggregate_still_contributes_
     // cooldown that opens there holds back a later test's registration naming the same endpoint.
     let _registration_cleanup = Cleanup::of(&broker).registration(&namespace.registration_id(1)?);
     for asked in [
+        AskedAverage::default(),
         AskedAverage::under(Lists::picking("id,type,temperature")?),
         AskedAverage::under(Lists::omitting("load")?),
         AskedAverage::naming(vec!["temperature".parse()?]),

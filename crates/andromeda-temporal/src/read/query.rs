@@ -44,9 +44,12 @@ impl TemporalService {
     ///
     /// Returns [`TemporalError::Request`] when the parameters name an attribute
     /// that is ineligible for a requested aggregation method (clause 5.7.4.4),
-    /// and [`TemporalError::Persistence`]
-    /// when the history cannot be read. A single entity that fails to render is reported as a warning
-    /// on the result rather than failing the query.
+    /// [`TemporalError::Validation`] when the instances of an entity disagree
+    /// in unit, family or value shape within a period a requested method
+    /// cannot combine, whether or not the parameters name the attribute, and
+    /// [`TemporalError::Persistence`] when the history cannot be read. A
+    /// single entity that fails to render is reported as a warning on the
+    /// result rather than failing the query.
     ///
     /// `contributed` names the entities a Context Source contributed a part of
     /// to a split query (clause 5.7.4.4): they are exempt from the value, geo
@@ -62,12 +65,21 @@ impl TemporalService {
         reading: QueryReading<'_>,
         contributed: ContributedEntities,
     ) -> Result<TemporalQueryResult, TemporalError> {
-        self.query_page(target, params, window, count, reading, contributed).await?.collected().await
+        self.query_page(target, params, window, count, reading, contributed)
+            .await?
+            .collected()
+            .await?
+            .decided_alone()
     }
 
     /// Query the page `window` selects, as [`TemporalService::query`] does,
     /// answering it one Entity at a time when nothing about it needs the page
     /// whole first.
+    ///
+    /// When a Context Source answered the query, as `contributed` says, an
+    /// entity whose aggregates this broker's part alone refuses is handed to
+    /// the merge in [`TemporalQueryResult::refused`] instead of refusing the
+    /// query here.
     ///
     /// # Errors
     ///
@@ -213,13 +225,13 @@ pub(crate) fn answers(rendered: &RenderedTemporalEntity, emptied: EmptiedEntity)
 /// warning.
 ///
 /// One entity that cannot be read or rendered degrades the result set rather
-/// than the query (the rest of the matches still answer), except for a
-/// `TooManyResults` (403), which refuses the whole operation rather than
-/// dropping one entity from it.
+/// than the query (the rest of the matches still answer), except for a failure
+/// that refuses the read ([`TemporalError::refuses_the_read`]), which ends the
+/// whole operation rather than dropping one entity from it.
 ///
 /// # Errors
 ///
-/// Returns the [`TemporalError::TooManyResults`] the entity raised.
+/// Returns the failure of the entity that refuses the read.
 pub(crate) fn settle_entity(
     entity_id: Identifier,
     outcome: Result<RenderedTemporalEntity, TemporalError>,
@@ -227,7 +239,7 @@ pub(crate) fn settle_entity(
 ) -> Result<Option<RenderedTemporalEntity>, TemporalError> {
     match outcome {
         Ok(rendered) => Ok(Some(rendered)),
-        Err(error @ TemporalError::TooManyResults { .. }) => Err(error),
+        Err(error) if error.refuses_the_read() => Err(error),
         Err(error) => {
             tracing::warn!(error = %error, entity_id = %entity_id, "Failed to render the temporal evolution of an entity");
             warnings.push(TemporalQueryWarning {

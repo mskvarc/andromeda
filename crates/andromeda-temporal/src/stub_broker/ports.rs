@@ -2,6 +2,7 @@
 //! it refuses because no test reaches it.
 
 use crate::{
+    aggregation_conflict::AggregationConflict,
     error::TemporalError,
     merged_parts::LocalPart,
     observed_instance::ObservedInstance,
@@ -22,6 +23,7 @@ use crate::{
         read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
     },
     stub_broker::{CurrentState, StubBroker},
+    temporal_validation_reason::TemporalValidationReason,
 };
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
@@ -52,6 +54,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use async_trait::async_trait;
+use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 use futures::{StreamExt, stream};
 use std::{
@@ -61,6 +64,17 @@ use std::{
 
 fn unsupported(method: &str) -> TemporalError {
     panic!("StubBroker::{method} is not exercised by the traversal harness")
+}
+
+/// The refusal of an aggregate over a `load` recorded in `KGM` and in `GRM`.
+fn mixed_units() -> TemporalError {
+    TemporalError::Validation(TemporalValidationReason::MixedAggregation {
+        attribute: "https://example.com/load".parse().expect("a valid attribute name"),
+        conflict: AggregationConflict::Units {
+            first: UnitCode::Kgm,
+            second: UnitCode::Grm,
+        },
+    })
 }
 
 #[async_trait]
@@ -173,10 +187,24 @@ impl TemporalHistoryReader for StubBroker {
     async fn query_entities_aggregation(
         &self,
         _scope: &TemporalReadScope<'_>,
-        _entity_ids: &[Identifier],
+        entity_ids: &[Identifier],
         _compiled: &CompiledTemporalQuery,
     ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError> {
-        Ok(HashMap::new())
+        Ok(entity_ids
+            .iter()
+            .filter(|entity_id| self.mixing.contains(*entity_id) || !self.aggregated.is_empty())
+            .map(|entity_id| {
+                let outcome = if self.mixing.contains(entity_id) {
+                    Err(mixed_units())
+                } else {
+                    Ok(TemporalAggregationOutcome {
+                        periods: self.aggregated.clone(),
+                        origin: None,
+                    })
+                };
+                (entity_id.clone(), outcome)
+            })
+            .collect())
     }
 
     async fn query_merged_entity_aggregation(
@@ -188,6 +216,9 @@ impl TemporalHistoryReader for StubBroker {
         _compiled: &CompiledTemporalQuery,
         answered: &[TemporalHistoryRow],
     ) -> Result<Vec<TemporalAggregationRow>, TemporalError> {
+        if self.mixing.contains(entity_id) {
+            return Err(mixed_units());
+        }
         self.merged_entities
             .lock()
             .expect("the recording lock is never poisoned")

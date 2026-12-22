@@ -22,6 +22,7 @@ use crate::temporal::{
     query::{
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::{GatheringRequest, instance_documents},
+        local_parts::LocalParts,
         merged_history::MergedTemporalHistory,
         split_contribution::ContributionShape,
         unaggregated_parts::unaggregated_entities,
@@ -85,36 +86,45 @@ impl HubAggregates {
 /// to one whole-range period (clause 4.5.19.1).
 ///
 /// Nothing is aggregated here when the shape renders as answered or over the
-/// split filters, or when no source answered.
+/// split filters, or when no source answered. A local part `local` refuses is
+/// aggregated here once a source holds another part of its entity, and refuses
+/// the query otherwise.
 ///
 /// # Errors
 ///
-/// The failures of the second round's forwarding, and the classified failure
-/// of an aggregation that exceeds its bound.
+/// The failures of the second round's forwarding, the classified failure of an
+/// aggregation that exceeds its bound, and the refusal of one over instances
+/// that disagree in unit, family or value shape.
 pub(crate) async fn aggregate_at_hub(
     service: &TemporalService,
     sources: TemporalForwarding<'_>,
     request: GatheringRequest<'_>,
     shape: ContributionShape,
-    local: &mut Vec<TemporalHistory>,
+    local: &mut LocalParts,
     forwarded: Option<&ForwardedHistory>,
 ) -> Result<HubAggregates, ProblemResponse> {
     let (ContributionShape::HubAggregated(gathering), Some(history)) = (shape, forwarded.filter(|history| history.holds_remote_entities())) else {
+        local.settle_refused(|_| false).with_instance(request.query.instance)?;
         return Ok(HubAggregates::default());
     };
+    // clone: the set outlives the refused parts it is read from
+    let held: HashSet<Identifier> = local.held().cloned().collect();
     let (parts, mut warnings) = match gathering {
         AggregationGathering::EveryInstance => (
             // clone: the sources' answers stay with the history their warnings and contributions are read from
             parts_by_entity(instance_documents(&history.sources).cloned()),
             Vec::new(),
         ),
-        AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(local, &history.sources)).await?,
+        AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(&held, &history.sources)).await?,
     };
     // clone: the set outlives the answers it is read from
     let unaggregated: HashSet<Identifier> = match gathering {
         AggregationGathering::EveryInstance => HashSet::new(),
         AggregationGathering::OverlapsAgain => unaggregated_entities(&history.sources).cloned().collect(),
     };
+    local
+        .settle_refused(|entity_id| parts.iter().any(|(merged, _)| merged == entity_id))
+        .with_instance(request.query.instance)?;
     if parts.is_empty() {
         return Ok(HubAggregates {
             unaggregated,
@@ -122,7 +132,7 @@ pub(crate) async fn aggregate_at_hub(
             ..HubAggregates::default()
         });
     }
-    let parts = with_local_parts(local, parts);
+    let parts = with_local_parts(&held, parts);
     let ids: HashSet<Identifier> = parts.iter().map(|part| part.entity_id.clone()).collect(); // clone: the set outlives the parts the rendering consumes
     let GatheringRequest { target, query } = request;
     let reading = QueryReading {
@@ -131,8 +141,8 @@ pub(crate) async fn aggregate_at_hub(
     };
     let (mut entities, rendering_warnings) = render_merged_instances(service, target, query.params, reading, parts, query.instance).await?;
     warnings.extend(rendering_warnings);
-    local.retain(|entity| entity.id().is_none_or(|id| !ids.contains(id)));
-    close_hub_aggregates(query.params, local, &mut entities);
+    local.entities.retain(|entity| entity.id().is_none_or(|id| !ids.contains(id)));
+    close_hub_aggregates(query.params, &mut local.entities, &mut entities);
     Ok(HubAggregates {
         ids,
         unaggregated,
@@ -146,8 +156,9 @@ pub(crate) async fn aggregate_at_hub(
 ///
 /// # Errors
 ///
-/// The classified failure of compiling the query or of an aggregation that
-/// exceeds its bound.
+/// The classified failure of compiling the query, of an aggregation that
+/// exceeds its bound, or of one over instances that disagree in unit, family
+/// or value shape.
 pub(crate) async fn render_merged_instances(
     service: &TemporalService,
     target: &ContextTarget,
@@ -169,7 +180,7 @@ pub(crate) async fn render_merged_instances(
 }
 
 /// Each entity of `parts` with the documents the sources answered for it, its local part included only when the
-/// local read returned the entity.
+/// local read held the entity, as `read` says.
 ///
 /// The local read holds exactly the local parts that belong to the merged entities. Without split entities it applied
 /// the value, geo and scope filters before the merge, the sets S2 to S4 of clause 5.7.4.4, so an entity it left out
@@ -177,8 +188,7 @@ pub(crate) async fn render_merged_instances(
 /// broker aggregates only a query carrying none of those filters, so the read left out no local part holding an
 /// instance of the window. The read is never cut to a page: a distributed query reads past its result budget only to
 /// be refused.
-fn with_local_parts(local: &[TemporalHistory], parts: Vec<(Identifier, Vec<TemporalDocument>)>) -> Vec<EntityParts> {
-    let read: HashSet<&Identifier> = local.iter().filter_map(TemporalHistory::id).collect();
+fn with_local_parts(read: &HashSet<Identifier>, parts: Vec<(Identifier, Vec<TemporalDocument>)>) -> Vec<EntityParts> {
     parts
         .into_iter()
         .map(|(entity_id, answered)| EntityParts {
@@ -195,7 +205,7 @@ fn with_local_parts(local: &[TemporalHistory], parts: Vec<(Identifier, Vec<Tempo
 
 /// The entities whose instances the sources are asked for in a second round:
 /// those more than one part answered, and those a source did not aggregate.
-fn entities_asked_again(local: &[TemporalHistory], sources: &[ForwardedTemporalEntities]) -> Vec<Identifier> {
+fn entities_asked_again(local: &HashSet<Identifier>, sources: &[ForwardedTemporalEntities]) -> Vec<Identifier> {
     let mut asked = overlapping_entities(local, sources);
     asked.extend(unaggregated_entities(sources).cloned()); // clone: the second round's query owns the identifiers it names
     asked.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
@@ -205,8 +215,8 @@ fn entities_asked_again(local: &[TemporalHistory], sources: &[ForwardedTemporalE
 
 /// The entities more than one part answered: this broker's local read and
 /// each source's answer count as one part each, however many pages they took.
-fn overlapping_entities<'a>(local: &'a [TemporalHistory], sources: &'a [ForwardedTemporalEntities]) -> Vec<Identifier> {
-    let local_parts = local.iter().filter_map(TemporalHistory::id).map(|entity_id| (entity_id, 0));
+fn overlapping_entities(local: &HashSet<Identifier>, sources: &[ForwardedTemporalEntities]) -> Vec<Identifier> {
+    let local_parts = local.iter().map(|entity_id| (entity_id, 0));
     let source_parts = sources.iter().enumerate().flat_map(|(position, source)| {
         source
             .entities

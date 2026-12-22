@@ -59,7 +59,7 @@ fn ids_of(entities: &[TemporalHistory]) -> Vec<String> {
 /// than one part, and one only the local read or only one source holds is not.
 #[tokio::test]
 async fn an_entity_two_parts_hold_overlaps_and_one_a_single_part_holds_does_not() {
-    let local = vec![vehicle(1, &[1]).await, vehicle(2, &[2]).await];
+    let local = HashSet::from([id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:2")]);
     let sources = vec![
         answered(vec![vehicle(2, &[3]).await, vehicle(3, &[4]).await]),
         answered(vec![vehicle(3, &[5]).await, vehicle(4, &[6]).await]),
@@ -75,7 +75,7 @@ async fn an_entity_two_parts_hold_overlaps_and_one_a_single_part_holds_does_not(
 #[tokio::test]
 async fn one_source_naming_an_entity_twice_holds_one_part_of_it() {
     let sources = vec![answered(vec![vehicle(5, &[1]).await, vehicle(5, &[2]).await])];
-    pretty_assertions::assert_eq!(overlapping_entities(&[], &sources), Vec::<Identifier>::new());
+    pretty_assertions::assert_eq!(overlapping_entities(&HashSet::new(), &sources), Vec::<Identifier>::new());
 }
 
 /// Three sources holding the same entity make it one overlap, named once.
@@ -86,7 +86,7 @@ async fn an_entity_three_sources_hold_is_named_once() {
         answered(vec![vehicle(6, &[2]).await]),
         answered(vec![vehicle(6, &[3]).await]),
     ];
-    pretty_assertions::assert_eq!(overlapping_entities(&[], &sources), vec![id("urn:ngsi-ld:Vehicle:6")]);
+    pretty_assertions::assert_eq!(overlapping_entities(&HashSet::new(), &sources), vec![id("urn:ngsi-ld:Vehicle:6")]);
 }
 
 /// The aggregates of the vehicle `number`, as a source answers them.
@@ -103,7 +103,7 @@ fn aggregated_vehicle(number: u32) -> TemporalHistory {
 /// several parts hold, and named once when it is both.
 #[tokio::test]
 async fn an_entity_its_source_did_not_aggregate_is_asked_again_beside_the_overlapping_ones() {
-    let local = vec![aggregated_vehicle(1), aggregated_vehicle(3)];
+    let local = HashSet::from([id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:3")]);
     let sources = vec![answered(vec![
         aggregated_vehicle(1),
         aggregated_vehicle(2),
@@ -187,7 +187,7 @@ async fn an_entity_aggregated_here_replaces_its_merged_holders() {
 /// returned joins its local instances to them.
 #[tokio::test]
 async fn only_an_entity_the_local_read_returned_joins_its_local_part() {
-    let local = vec![vehicle(1, &[60]).await];
+    let local = HashSet::from([id("urn:ngsi-ld:Vehicle:1")]);
     let parts = vec![
         (id("urn:ngsi-ld:Vehicle:1"), vec![document(vehicle(1, &[70, 80]).await)]),
         (id("urn:ngsi-ld:Vehicle:2"), vec![document(vehicle(2, &[90]).await)]),
