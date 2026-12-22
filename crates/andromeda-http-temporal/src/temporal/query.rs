@@ -29,6 +29,7 @@ use crate::{
             request::TemporalQueryRequest,
             split_contribution::{ContributionMerge, ContributionShape, contributed_entities, merge_with_contributions},
             streamed_page::{AnsweringSources, answer_streamed_page, answers_alone},
+            unaggregated_parts::with_unaggregated_parts,
         },
     },
 };
@@ -81,6 +82,8 @@ mod response;
 mod split_contribution;
 /// A page this broker answers alone, written one Entity at a time.
 mod streamed_page;
+/// Finding the entities a source holds without having aggregated them.
+mod unaggregated_parts;
 /// Closing the hub-computed aggregates of one response to the same whole-range period.
 mod whole_range_join;
 /// The query as the client wrote it, compiled once when a cursor or an Entity Map reads it.
@@ -125,6 +128,7 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
     // from the value, geo and scope filters (clause 5.7.4.4).
     let sources = TemporalForwarding::new(&state.forwarding, &admitted, &headers, split, shape.reach());
     let forwarded = forward_temporal_history(sources, scope, &target, &params, &context, &uri).await?;
+    let forwarded = with_unaggregated_parts(sources, shape, &target, &params, &context, &uri, forwarded).await?;
     let gathering = GatheringRequest::new(&target, &params, &context, admitted.language.targeting, &uri);
     let in_effect = gather_in_effect(sources, service, gathering, filtering, forwarded.as_ref()).await?;
 

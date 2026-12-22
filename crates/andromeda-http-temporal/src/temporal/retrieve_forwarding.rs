@@ -198,7 +198,7 @@ pub(crate) async fn distributed_retrieval(
         params,
         instance,
     };
-    let forwarded = round.first(aggregation).await?;
+    let (forwarded, aggregation) = round.first(aggregation).await?;
     if let Some(status) = forwarded.sources.single_source_status {
         return Err(single_source_declined(status, instance));
     }

@@ -12,6 +12,7 @@ use crate::{
     local_source::LocalSource,
     mock_source::{answer_in_turn, endpoint, received},
     operation::ForwardingOperation,
+    refused_aggregate::RefusedAggregate,
     request::{CsrModeFilter, EntityMapInUse, ForwardQueryRequest, ForwardTemporalQueryRequest, QueryDelivery, SourcePaging, TriggeringRequest},
     result_budget::{ResultBudget, ResultLimits},
     source_reach::SourceReach,
@@ -189,6 +190,7 @@ async fn temporal_query(split: SplitEntities) -> Vec<Vec<String>> {
                 reach: SourceReach::Every,
                 entity_map: EntityMapInUse::None,
                 paging: SourcePaging::Walk(&budget),
+                refused: RefusedAggregate::Reported,
             },
         )
         .await

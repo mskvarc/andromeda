@@ -1,10 +1,11 @@
 //! Which of the registrations matching a forwarded read it contacts.
 //!
 //! A read is forwarded to every registration that matches it (clause 5.12),
-//! but two kinds of read narrow that set by registration: the re-assembly of a
+//! but three kinds of read narrow that set by registration: the re-assembly of a
 //! notified entity skips the source that sent the notification, which already
-//! supplied its part (clause 5.8.6), and a request repeated to follow up one
-//! source's answer goes to that source alone.
+//! supplied its part (clause 5.8.6), a request repeated to follow up one
+//! source's answer goes to that source alone, and one that follows up every
+//! source's answer leaves out the sources that gave none.
 
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 
@@ -18,6 +19,9 @@ pub enum SourceReach<'a> {
     AllBut(&'a Identifier),
     /// This registration alone, when it matches.
     Only(&'a Identifier),
+    /// Every matching registration except these: a read that follows up the
+    /// answers of another one leaves out the sources that failed it.
+    Excluding(&'a [Identifier]),
 }
 
 impl SourceReach<'_> {
@@ -28,6 +32,7 @@ impl SourceReach<'_> {
             SourceReach::Every => true,
             SourceReach::AllBut(excluded) => excluded != id,
             SourceReach::Only(only) => only == id,
+            SourceReach::Excluding(excluded) => !excluded.contains(id),
         }
     }
 }
@@ -36,6 +41,7 @@ impl SourceReach<'_> {
 mod tests {
     use crate::source_reach::SourceReach;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use std::slice;
 
     fn registration(raw: &str) -> Identifier {
         raw.parse().expect("a valid identifier")
@@ -50,5 +56,7 @@ mod tests {
         assert!(SourceReach::AllBut(&first).admits(&second));
         assert!(SourceReach::Only(&first).admits(&first));
         assert!(!SourceReach::Only(&first).admits(&second));
+        assert!(!SourceReach::Excluding(slice::from_ref(&first)).admits(&first));
+        assert!(SourceReach::Excluding(slice::from_ref(&first)).admits(&second));
     }
 }

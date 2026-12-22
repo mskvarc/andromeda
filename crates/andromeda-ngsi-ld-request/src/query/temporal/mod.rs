@@ -76,6 +76,8 @@ pub mod deserialization;
 /// The temporal query for the instance each stream held just before an
 /// instant.
 pub mod latest_before;
+/// The query for the latest instance each stream holds in the window of another.
+pub mod latest_in_window;
 /// The operations a temporal query parameter set is read for.
 pub mod operation;
 /// The URL parameters the POST binding carries beside its clause 5.2.23 body.

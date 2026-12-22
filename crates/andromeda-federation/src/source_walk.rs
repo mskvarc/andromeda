@@ -248,7 +248,7 @@ impl FederationService {
                 (outcome, next)
             }
         };
-        let error_status = outcome.error_status();
+        let mut standing = outcome.standing();
         let mut position = AnswerPosition::default();
         let ReadPage { answer, sent: first_sent } = A::read(registration, outcome);
         position.advance(first_sent);
@@ -256,7 +256,7 @@ impl FederationService {
             return Ok(SourceAnswer {
                 registration: registration.id.clone(), // clone: the answer names the registration it came from after the walk returns
                 mode,
-                error_status,
+                standing,
                 entry: None,
             });
         };
@@ -301,7 +301,11 @@ impl FederationService {
                 }
                 failure @ (ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected) => {
                     // Clause 6.3.17: the entities already gathered stand, and
-                    // the failure says the answer is incomplete.
+                    // the failure says the answer is incomplete. A refusal of a
+                    // later page is a refusal of the read all the same.
+                    if failure.standing().is_refusal() {
+                        standing = failure.standing();
+                    }
                     gathered.warnings().extend(failure.warning(&registration.id));
                     break;
                 }
@@ -331,7 +335,7 @@ impl FederationService {
         Ok(SourceAnswer {
             registration: registration.id.clone(), // clone: the answer names the registration it came from after the walk returns
             mode,
-            error_status,
+            standing,
             entry: Some(gathered),
         })
     }
@@ -344,6 +348,7 @@ impl FederationService {
             .inbound(conditions.context)
             .triggering(conditions.triggering)
             .linked_map(conditions.entity_map.location_for(&registration.id))
+            .acted_on(conditions.acted_on)
             .build();
         match fetch {
             Fetch::Get(url) => self.forward_get(read, url, conditions.cacheability).await,
@@ -380,6 +385,7 @@ mod tests {
         outcome::{ForwardReadOutcome, ForwardedEntities, ForwardedTemporalEntities},
         partial_page::PartialPage,
         query_forwarding_error::QueryForwardingError,
+        refused_aggregate::RefusedAggregate,
         request::{
             CsrModeFilter,
             EntityMapInUse,
@@ -607,6 +613,7 @@ mod tests {
                     reach: SourceReach::Every,
                     entity_map: EntityMapInUse::None,
                     paging: SourcePaging::Walk(&budget),
+                    refused: RefusedAggregate::Reported,
                 },
             )
             .await
@@ -1231,6 +1238,30 @@ mod tests {
         pretty_assertions::assert_eq!(temporal_gathered(&outcome).len(), 9);
     }
 
+    /// A source that judges each page as it reads it refuses the read when it
+    /// refuses a later page: what it answered so far stands, and the read is
+    /// followed up as one refused at once.
+    #[tokio::test]
+    async fn a_source_refusing_a_later_page_is_refusing_and_one_failing_it_is_not() {
+        for (status, refusing) in [(StatusCode::BAD_REQUEST, 1), (StatusCode::SERVICE_UNAVAILABLE, 0)] {
+            let source = source().await;
+            let next = "/ngsi-ld/v1/temporal/entities?type=Vehicle&offset=2";
+            answer_in_turn(
+                &source,
+                "GET",
+                TEMPORAL_PATH,
+                [temporal_page(0, 2, StatusCode::OK, Some(next), None), ResponseTemplate::new(status)],
+            )
+            .await;
+            let service = service(registration(&source, &["queryTemporal"]));
+
+            let outcome = temporal_walk_under(&service, limits(10, 10)).await.expect("the walk fits its limits");
+
+            pretty_assertions::assert_eq!(temporal_gathered(&outcome), numbered(0..2), "{status}");
+            pretty_assertions::assert_eq!(outcome.sources.refusing.len(), refusing, "{status}");
+        }
+    }
+
     /// Forward a temporal `type=Vehicle` query asking every source for its
     /// page of three entities starting at `offset`, charged to `budget`.
     async fn temporal_page_at(
@@ -1259,6 +1290,7 @@ mod tests {
                         page: SourcePage { limit: 3, offset },
                         budget,
                     },
+                    refused: RefusedAggregate::Reported,
                 },
             )
             .await
@@ -1376,6 +1408,7 @@ mod tests {
                         entities: &entities,
                         instances: &instances,
                     }),
+                    refused: RefusedAggregate::Reported,
                 },
             )
             .await

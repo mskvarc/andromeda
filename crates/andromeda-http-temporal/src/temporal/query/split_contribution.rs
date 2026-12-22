@@ -417,6 +417,8 @@ mod tests {
                 distinct_entities: NonZeroU32::MIN,
                 source_rows: NonZeroU32::MIN,
             }),
+            refusing: Vec::new(),
+            failing: Vec::new(),
         };
         let gathering = InEffectGathering {
             sources: vec![answered_by_source(vec![history("urn:ngsi-ld:Vehicle:2").await])],

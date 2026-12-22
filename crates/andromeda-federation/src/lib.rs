@@ -8,6 +8,8 @@ pub mod aggregation_gathering;
 pub mod answer_body;
 /// Reading a context source's answer of entities into the model.
 mod answer_reading;
+/// How a context source stands after a forwarded read.
+mod answer_standing;
 /// Whether a context source's error answer is its verdict on the request as sent.
 pub mod answer_verdict;
 /// Reading every source's answer of Temporal Evolutions into the model.
@@ -161,6 +163,8 @@ pub mod read_fan_out;
 mod received_fixture;
 /// A context source's answer of Temporal Evolutions, decoded.
 mod received_temporal_answer;
+/// What becomes of a source's refusal to aggregate its part of a history.
+pub mod refused_aggregate;
 /// A tenant holding no registration reads none for a single-entity read or write.
 #[cfg(test)]
 mod registration_census_forwarding_tests;

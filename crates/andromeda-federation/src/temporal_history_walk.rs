@@ -124,13 +124,15 @@ impl FederationService {
 }
 
 /// `first` with its window resumed at `stopped_at` (clause 6.3.10), or `None`
-/// when the first request carried no window to resume.
+/// when its window does not read. A retrieval may name no window (Table
+/// 6.19.3.1-1), and what remains of the whole history is the `after` window
+/// from there.
 fn resumed_window(first: &Url, stopped_at: DateTime<Utc>) -> Option<Url> {
     let pairs: Vec<(String, String)> = first.query_pairs().map(|(name, value)| (name.into_owned(), value.into_owned())).collect();
     let value_of = |name: &str| pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
     let instant_of = |name: &str| value_of(name).map(|raw| raw.parse::<NgsiLdDateTime>().map(NgsiLdDateTime::get)).transpose();
-    let timerel = value_of("timerel")?.parse::<TimeRel>().ok()?;
-    let interval = TimeInterval::from_parts(Some(timerel), instant_of("timeAt").ok()?, instant_of("endTimeAt").ok()?).ok()?;
+    let timerel = value_of("timerel").map(str::parse::<TimeRel>).transpose().ok()?;
+    let interval = TimeInterval::from_parts(timerel, instant_of("timeAt").ok()?, instant_of("endTimeAt").ok()?).ok()?;
     let (timerel, time_at, end_time_at) = interval.resumed_at(stopped_at).parts();
     let resumed = [
         ("timerel", timerel.map(|relation| relation.to_string())),
@@ -184,10 +186,18 @@ mod tests {
         pretty_assertions::assert_eq!(resumed.query(), Some("timerel=after&timeAt=2020-01-02T00%3A00%3A00Z"));
     }
 
-    /// A request carrying no window has nothing to resume.
+    /// Table 6.19.3.1-1 leaves the window of a retrieval optional: the rest of
+    /// the whole history opens where the answer stopped.
     #[test]
-    fn a_request_without_a_window_is_not_resumed() {
-        let first = Url::parse("http://source/t?type=Vehicle").expect("a valid URL");
+    fn a_retrieval_without_a_window_resumes_as_an_after_window() {
+        let first = Url::parse("http://source/t/urn:ngsi-ld:Vehicle:1?attrs=speed").expect("a valid URL");
+        let resumed = resumed_window(&first, at("2020-01-02T00:00:00Z")).expect("a window to resume");
+        pretty_assertions::assert_eq!(resumed.query(), Some("attrs=speed&timerel=after&timeAt=2020-01-02T00%3A00%3A00Z"));
+    }
+
+    #[test]
+    fn a_window_that_does_not_read_is_not_resumed() {
+        let first = Url::parse("http://source/t?timerel=around&timeAt=2020-01-01T00:00:00Z").expect("a valid URL");
         assert!(resumed_window(&first, at("2020-01-02T00:00:00Z")).is_none());
     }
 }

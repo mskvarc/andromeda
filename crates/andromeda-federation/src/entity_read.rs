@@ -2,6 +2,7 @@
 
 use crate::{
     FederationService,
+    acted_on_answer::ActedOnAnswer,
     answer_reading::{ReceivedAnswer, received_answer},
     cache::Cacheability,
     error::FederationError,
@@ -178,6 +179,7 @@ impl FederationService {
                         triggering,
                         cacheability: Cacheability::Cacheable,
                         entity_map,
+                        acted_on: ActedOnAnswer::NoErrorAnswer,
                     },
                     budget,
                 )
@@ -295,6 +297,7 @@ impl FederationService {
                         triggering,
                         cacheability: Cacheability::Cacheable,
                         entity_map,
+                        acted_on: ActedOnAnswer::NoErrorAnswer,
                     },
                 )
                 .await;

@@ -11,7 +11,8 @@
 //! deployment's [`AggregationGathering`] decides how those entities are found:
 //! every entity a source answered, its instances asked in the one forwarded
 //! round, or only the entities more than one part answered, their instances
-//! asked in a second round.
+//! asked in a second round. The second round also asks for the entities a
+//! source holds and did not aggregate.
 
 use crate::temporal::{
     ProblemResponse,
@@ -19,10 +20,11 @@ use crate::temporal::{
     TemporalQueryParameters,
     collect_temporal_warnings,
     query::{
-        forwarding::{ForwardedHistory, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
+        forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::{GatheringRequest, instance_documents},
         merged_history::MergedTemporalHistory,
         split_contribution::ContributionShape,
+        unaggregated_parts::unaggregated_entities,
         whole_range_join::close_hub_aggregates,
     },
 };
@@ -46,6 +48,8 @@ use std::collections::HashSet;
 pub(crate) struct HubAggregates {
     /// The identifiers of the entities aggregated here.
     ids: HashSet<Identifier>,
+    /// The identifiers of the entities a source holds and did not aggregate.
+    unaggregated: HashSet<Identifier>,
     /// Their aggregated representations.
     entities: Vec<TemporalHistory>,
     /// The clause 6.3.17 warnings of the second round, and the entities that
@@ -55,10 +59,21 @@ pub(crate) struct HubAggregates {
 
 impl HubAggregates {
     /// Put the entities aggregated here in place of what the merge made of
-    /// them.
+    /// them. The instances that only told of an unaggregated entity are no
+    /// aggregate, so one that could not be aggregated here either leaves.
     pub(crate) fn replace_in(self, merged: &mut MergedTemporalHistory) {
-        let HubAggregates { ids, entities, warnings } = self;
-        merged.entities.retain(|entity| entity.id().is_none_or(|id| !ids.contains(id)));
+        let HubAggregates {
+            ids,
+            unaggregated,
+            entities,
+            warnings,
+        } = self;
+        merged.entities.retain(|entity| {
+            entity.id().is_none_or(|id| {
+                let stands_for_history = matches!(entity, TemporalHistory::Instances(_)) && unaggregated.contains(id);
+                !ids.contains(id) && !stands_for_history
+            })
+        });
         merged.entities.extend(entities);
         merged.warnings.extend(warnings);
     }
@@ -93,10 +108,16 @@ pub(crate) async fn aggregate_at_hub(
             parts_by_entity(instance_documents(&history.sources).cloned()),
             Vec::new(),
         ),
-        AggregationGathering::OverlapsAgain => regather(sources, request, overlapping_entities(local, &history.sources)).await?,
+        AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(local, &history.sources)).await?,
+    };
+    // clone: the set outlives the answers it is read from
+    let unaggregated: HashSet<Identifier> = match gathering {
+        AggregationGathering::EveryInstance => HashSet::new(),
+        AggregationGathering::OverlapsAgain => unaggregated_entities(&history.sources).cloned().collect(),
     };
     if parts.is_empty() {
         return Ok(HubAggregates {
+            unaggregated,
             warnings,
             ..HubAggregates::default()
         });
@@ -112,7 +133,12 @@ pub(crate) async fn aggregate_at_hub(
     warnings.extend(rendering_warnings);
     local.retain(|entity| entity.id().is_none_or(|id| !ids.contains(id)));
     close_hub_aggregates(query.params, local, &mut entities);
-    Ok(HubAggregates { ids, entities, warnings })
+    Ok(HubAggregates {
+        ids,
+        unaggregated,
+        entities,
+        warnings,
+    })
 }
 
 /// Render each entity of `parts`, against `target` under `params`, with the aggregates of the instances the sources
@@ -167,6 +193,16 @@ fn with_local_parts(local: &[TemporalHistory], parts: Vec<(Identifier, Vec<Tempo
         .collect()
 }
 
+/// The entities whose instances the sources are asked for in a second round:
+/// those more than one part answered, and those a source did not aggregate.
+fn entities_asked_again(local: &[TemporalHistory], sources: &[ForwardedTemporalEntities]) -> Vec<Identifier> {
+    let mut asked = overlapping_entities(local, sources);
+    asked.extend(unaggregated_entities(sources).cloned()); // clone: the second round's query owns the identifiers it names
+    asked.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
+    asked.dedup();
+    asked
+}
+
 /// The entities more than one part answered: this broker's local read and
 /// each source's answer count as one part each, however many pages they took.
 fn overlapping_entities<'a>(local: &'a [TemporalHistory], sources: &'a [ForwardedTemporalEntities]) -> Vec<Identifier> {
@@ -189,27 +225,30 @@ fn overlapping_entities<'a>(local: &'a [TemporalHistory], sources: &'a [Forwarde
         .collect()
 }
 
-/// Ask the sources again for every instance of the window of `overlapping`,
-/// and the clause 6.3.17 warnings of that round.
+/// Ask the sources again for every instance of the window of `asked_again`,
+/// and the clause 6.3.17 warnings of that round. The registrations of `failed`,
+/// whose source already gave no answer, are not asked.
 ///
 /// # Errors
 ///
 /// The failures of [`forward_temporal_history`].
 async fn regather(
     sources: TemporalForwarding<'_>,
+    failed: &[Identifier],
     request: GatheringRequest<'_>,
-    overlapping: Vec<Identifier>,
+    asked_again: Vec<Identifier>,
 ) -> Result<(Vec<(Identifier, Vec<TemporalDocument>)>, Vec<NgsiLdWarning>), ProblemResponse> {
-    if overlapping.is_empty() {
+    if asked_again.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
     let GatheringRequest { target, query } = request;
     // clone: the second round asks the client's query of the overlapping entities alone
     let mut params = TemporalQueryParameters::clone(query.params);
-    params.id = Some(overlapping);
+    params.select_only(asked_again);
     let params = params;
     let sources = TemporalForwarding {
         reach: HistoryReach::Complete,
+        round: ForwardingRound::FollowUp { failed },
         ..sources
     };
     let answered = forward_temporal_history(sources, QueryScope::Distributed, target, &params, query.context, query.instance).await?;
@@ -222,7 +261,7 @@ async fn regather(
 }
 
 /// The instance documents `sources` answered of the entities of `asked_for`. A source may answer entities it was not
-/// asked for; only the overlapping entities asked again are aggregated here, so nothing joins the response the
+/// asked for; only the entities asked again are aggregated here, so nothing joins the response the
 /// client's own query did not select.
 fn asked_documents(sources: Vec<ForwardedTemporalEntities>, asked_for: &[Identifier]) -> impl Iterator<Item = TemporalDocument> {
     sources

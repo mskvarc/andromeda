@@ -13,6 +13,7 @@
 
 use crate::{
     FederationService,
+    acted_on_answer::ActedOnAnswer,
     cache::Cacheability,
     entity_read::mode_admitted,
     error::FederationError,
@@ -228,6 +229,7 @@ impl FederationService {
                     // Clause 6.3.17 allows caching for `/entities` only.
                     cacheability: Cacheability::Uncacheable,
                     entity_map: EntityMapInUse::None,
+                    acted_on: ActedOnAnswer::NoErrorAnswer,
                 },
             )
             .await;
@@ -238,12 +240,12 @@ impl FederationService {
                 |SourceAnswer {
                      registration,
                      mode,
-                     error_status,
+                     standing,
                      entry,
                  }| SourceAnswer {
                     registration,
                     mode,
-                    error_status,
+                    standing,
                     entry: entry.map(|CreationAnswer { contribution, failure }| {
                         failures.extend(failure);
                         contribution

@@ -73,7 +73,12 @@ pub(crate) fn merge_forwarded_history(
         });
     };
     let contributed = history.holds_remote_entities();
-    let ForwardedHistory { sources, budget } = history;
+    let ForwardedHistory {
+        sources,
+        budget,
+        refusing: _,
+        failing: _,
+    } = history;
     let warnings = collect_temporal_warnings(&sources);
     let contributions: Vec<SourceContribution> = temporal_contributions_of(&sources).collect();
     let sources: Vec<ForwardedTemporalEntities> = match filtering {

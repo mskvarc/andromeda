@@ -8,6 +8,7 @@ use crate::temporal::{
     ForwardingOperation,
     ProblemResponse,
     TemporalQueryParameters,
+    aggregate_gap::AggregateGap,
     query::admission::AdmittedQuery,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -23,12 +24,14 @@ use andromeda_federation::{
     instance_budget::InstanceBudget,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
+    refused_aggregate::RefusedAggregate,
     request::{EntityMapInUse, HistoryBudget, SourcePaging, TriggeringRequest},
     result_budget::{ResultBudget, ResultBudgetExceeded},
     source_reach::SourceReach,
     split_entities::SplitEntities,
 };
 use andromeda_http_response::declined_representation::single_source_declined;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::filter::language_targeting::LanguageTargeting;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use axum::http::{HeaderMap, Uri};
@@ -103,6 +106,23 @@ pub(crate) struct TemporalForwarding<'a> {
     pub(crate) filters: &'a ExpandedRegistrationFilters,
     /// How much of each source's history is read.
     pub(crate) reach: HistoryReach,
+    /// Which request of the read is forwarded.
+    pub(crate) round: ForwardingRound<'a>,
+}
+
+/// Which of the requests one temporal query sends its sources is forwarded.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ForwardingRound<'a> {
+    /// The client's own query, which every matching source is asked and the
+    /// Entity Map of the read pins.
+    First,
+    /// A query of this broker's following up the first answers. It leaves out
+    /// `failed`, the registrations whose source gave none, and names no Entity
+    /// Map, which pins the client's query alone (clause 5.5.14).
+    FollowUp {
+        /// The registrations left out.
+        failed: &'a [Identifier],
+    },
 }
 
 impl<'a> TemporalForwarding<'a> {
@@ -125,6 +145,7 @@ impl<'a> TemporalForwarding<'a> {
             map_use: &admitted.map_use,
             filters: &admitted.registration_filters,
             reach,
+            round: ForwardingRound::First,
         }
     }
 }
@@ -137,6 +158,10 @@ pub(crate) struct ForwardedHistory {
     /// The budget the sources were walked under, which bounds the merged
     /// collection and the local rows read for it too (clause 4.12).
     pub(crate) budget: ResultBudget,
+    /// The registrations whose source refused what it was asked for.
+    pub(crate) refusing: Vec<Identifier>,
+    /// The registrations whose source gave no answer that can be read.
+    pub(crate) failing: Vec<Identifier>,
 }
 
 impl ForwardedHistory {
@@ -193,10 +218,23 @@ pub(crate) async fn forward_temporal_history(
         map_use,
         filters,
         reach,
+        round,
     } = sources;
     if scope == QueryScope::Local {
         return Ok(None);
     }
+    // Only a refused aggregate is asked for again; a source refusing its instances fails.
+    let refused = match (reach, AggregateGap::of(params, split)) {
+        (HistoryReach::AsAnswered, AggregateGap::Refusal | AggregateGap::Omission) => RefusedAggregate::AskedAgain,
+        (HistoryReach::AsAnswered, AggregateGap::Closed) | (HistoryReach::Complete, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => {
+            RefusedAggregate::Reported
+        }
+    };
+    let entity_map = EntityMapInUse::from(map_use);
+    let (asked, entity_map) = match round {
+        ForwardingRound::First => (SourceReach::Every, entity_map),
+        ForwardingRound::FollowUp { failed } => (SourceReach::Excluding(failed), entity_map.unnamed()),
+    };
     let budget = ResultBudget::new(forwarding.result_limits());
     let instances = InstanceBudget::new(forwarding.max_query_instances());
     let paging = match reach {
@@ -218,9 +256,10 @@ pub(crate) async fn forward_temporal_history(
                 csf: filters.csf(),
                 geo: filters.geo(),
                 mode_filter: CsrModeFilter::All,
-                reach: SourceReach::Every,
-                entity_map: EntityMapInUse::from(map_use),
+                reach: asked,
+                entity_map,
                 paging,
+                refused,
             },
         )
         .await;
@@ -230,6 +269,8 @@ pub(crate) async fn forward_temporal_history(
         None => Ok(Some(ForwardedHistory {
             sources: outcome.results,
             budget,
+            refusing: outcome.sources.refusing,
+            failing: outcome.sources.failing,
         })),
     }
 }
@@ -296,6 +337,7 @@ pub(crate) async fn forward_in_effect_probes(
         map_use,
         filters,
         reach: _,
+        round: _,
     } = sources;
     // The probes forward the client's `q` as written, which each source reads
     // as its own configuration does; the negotiated level decides this
@@ -324,6 +366,7 @@ pub(crate) async fn forward_in_effect_probes(
                     reach: SourceReach::Every,
                     entity_map: EntityMapInUse::from(map_use),
                     paging: SourcePaging::Walk(&budget),
+                    refused: RefusedAggregate::Reported,
                 },
                 *reading,
             )

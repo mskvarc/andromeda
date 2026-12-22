@@ -49,7 +49,7 @@ impl FederationService {
         let SourceAnswer {
             registration,
             mode,
-            error_status,
+            standing,
             entry,
         } = answer;
         let entry = match entry {
@@ -59,7 +59,7 @@ impl FederationService {
         SourceAnswer {
             registration,
             mode,
-            error_status,
+            standing,
             entry,
         }
     }

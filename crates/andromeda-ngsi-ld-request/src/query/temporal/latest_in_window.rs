@@ -1,0 +1,63 @@
+//! The temporal query for the latest instance each stream holds in the window
+//! of another (clause 5.7.4).
+//!
+//! What a holder has in the window is asked of it with standard parameters
+//! alone: `lastN=1`, which Table 6.18.3.2-1 applies "per Attribute, per
+//! Entity", keeps every Entity the query selects and one instance of each of
+//! its Attributes.
+
+use crate::query::temporal::TemporalQueryParameters;
+use std::num::NonZeroU32;
+
+impl TemporalQueryParameters {
+    /// This query asking for the latest instance of every Attribute in its
+    /// window, in the normalized representation. It selects the entities this
+    /// one selects.
+    #[must_use]
+    pub fn latest_in_window(&self) -> TemporalQueryParameters {
+        // clone: the client's query is still answered in the representation it asks for
+        let mut latest = self.clone();
+        latest.format = None;
+        latest.options = None;
+        latest.aggr_methods = None;
+        latest.aggr_period_duration = None;
+        latest.aggr_group_by = None;
+        latest.last_n = Some(NonZeroU32::MIN);
+        latest
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::query::temporal::TemporalQueryParameters;
+    use andromeda_ngsi_ld_lexicon::temporal_format::TemporalFormat;
+    use std::num::NonZeroU32;
+
+    fn query(raw: &str) -> TemporalQueryParameters {
+        serde_urlencoded::from_str(raw).expect("a valid temporal query")
+    }
+
+    #[test]
+    fn the_latest_instances_are_asked_for_normalized_and_one_a_stream() {
+        for representation in ["format=aggregatedValues", "options=aggregatedValues"] {
+            let client = query(&format!(
+                "type=Room&timerel=after&timeAt=2026-11-06T00:00:00Z&{representation}&aggrMethods=avg&aggrPeriodDuration=PT1H&lastN=5"
+            ));
+            let latest = client.latest_in_window();
+            pretty_assertions::assert_eq!(latest.selected_format(), TemporalFormat::Normalized, "{representation}");
+            pretty_assertions::assert_eq!(latest.last_n, NonZeroU32::new(1), "{representation}");
+            assert!(latest.aggr_methods.is_none() && latest.aggr_period_duration.is_none(), "{representation}");
+        }
+    }
+
+    #[test]
+    fn the_latest_instances_are_of_the_entities_and_window_the_query_selects() {
+        let client = query("type=Room&idPattern=Room&q=level%3E2&attrs=level&timerel=after&timeAt=2026-11-06T00:00:00Z&format=aggregatedValues");
+        let latest = client.latest_in_window();
+        pretty_assertions::assert_eq!(latest.entity_type, client.entity_type);
+        pretty_assertions::assert_eq!(latest.attrs, client.attrs);
+        pretty_assertions::assert_eq!(latest.q, client.q);
+        assert!(latest.id_pattern.is_some());
+        pretty_assertions::assert_eq!((latest.timerel, latest.time_at), (client.timerel, client.time_at));
+    }
+}

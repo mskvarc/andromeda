@@ -232,6 +232,7 @@ pub mod segment_identifier;
 pub mod served_context;
 pub mod server_backends;
 pub mod server_settings;
+pub mod shared_averages;
 pub mod simplified_matcher;
 pub mod simplified_pairs;
 pub mod slow_clone_source;

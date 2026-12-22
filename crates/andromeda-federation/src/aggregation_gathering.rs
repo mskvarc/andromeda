@@ -21,7 +21,9 @@ pub enum AggregationGathering {
     /// The sources are asked for their aggregates; an entity only one part
     /// holds keeps its holder's aggregate, and the entities more than one part
     /// holds are asked again for their instances: a second round trip only
-    /// when parts overlap, and only their instances moved.
+    /// when parts overlap, and only their instances moved. An entity its
+    /// holder did not aggregate is asked for again too, when the client names
+    /// the Attributes it wants or leaves out.
     OverlapsAgain,
 }
 

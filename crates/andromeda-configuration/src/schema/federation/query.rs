@@ -101,7 +101,7 @@ pub struct FederatedQueryConfig {
     /// representation reads its Context Sources: `instances` or
     /// `overlapping-instances`.
     #[schemars(
-        description = "How a distributed temporal query asking for `aggregatedValues` reads its context sources. An entity held by more than one part is aggregated by this broker over the instances of every part. `\"overlapping-instances\"` asks the sources for their aggregates and asks again only for the instances of the entities more than one part holds: cheapest when parts rarely overlap. `\"instances\"` asks for every instance in one round trip: faster when most entities are held by several sources, at the cost of moving and holding every instance."
+        description = "How a distributed temporal query asking for `aggregatedValues` reads its context sources. An entity held by more than one part is aggregated by this broker over the instances of every part. `\"overlapping-instances\"` asks the sources for their aggregates and asks again only for the instances of the entities more than one part holds: cheapest when parts rarely overlap. `\"instances\"` asks for every instance in one round trip: faster when most entities are held by several sources, at the cost of moving and holding every instance. When the query names attributes in `attrs`, `pick` or `omit`, `\"overlapping-instances\"` also asks for the instances of the entities a source holds but refuses or fails to aggregate."
     )]
     pub aggregation: FederatedAggregation,
 }

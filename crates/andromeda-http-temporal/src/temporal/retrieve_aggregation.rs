@@ -1,10 +1,11 @@
 //! Aggregating at this broker the entity of a temporal retrieval that is held in more than one part, when the aggregated representation is asked for (clauses 4.5.19 and 5.7.3.4).
 //!
-//! Clause 5.7.3.4 merges each source's answer into S1 "according to the algorithm defined in clause 4.5.5" and builds the representation last, from "the set of Attribute Instances that are in S1": the aggregates are of the merged instances. A holder's aggregate of its own part is the entity's only while no other part exists, so an entity held in more than one part is aggregated here over the instances of every part, this broker's own included. The deployment's [`AggregationGathering`] decides how the instances are asked for: in the one forwarded round, or in a second round once the first showed more than one part.
+//! Clause 5.7.3.4 merges each source's answer into S1 "according to the algorithm defined in clause 4.5.5" and builds the representation last, from "the set of Attribute Instances that are in S1": the aggregates are of the merged instances. A holder's aggregate of its own part is the entity's only while no other part exists, so an entity held in more than one part is aggregated here over the instances of every part, this broker's own included. The deployment's [`AggregationGathering`] decides how the instances are asked for: in the one forwarded round, or in a second round once the first showed more than one part or a source refused to aggregate its own.
 
 use crate::temporal::{
     ProblemResponse,
     TemporalQueryParameters,
+    aggregate_gap::AggregateGap,
     collect_temporal_warnings,
     merge_temporal_retrieve_results,
     query::{forwarding::forwarding_outcome, hub_aggregation::render_merged_instances},
@@ -16,7 +17,9 @@ use andromeda_federation::{
     instance_budget::InstanceBudget,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
+    refused_aggregate::RefusedAggregate,
     request::ForwardRetrieveRequest,
+    split_entities::SplitEntities,
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -68,23 +71,39 @@ pub(crate) struct RetrievalRound<'a> {
 }
 
 impl RetrievalRound<'_> {
-    /// Ask every matching source for its part of the history: the instances of the window when `aggregation` gathers every instance in this round, the representation the client asked for otherwise.
+    /// Ask every matching source for its part of the history: the instances of the window when `aggregation` gathers every instance in this round, the representation the client asked for otherwise. Beside the answers comes how their parts are put together.
+    ///
+    /// A source refuses the aggregates of its part over an Attribute the client leaves out, or one it never recorded. When the client names Attributes, a refusal has every source asked for its instances instead, whose answers and warnings replace the first ones.
     ///
     /// # Errors
     ///
     /// The clause 4.12 `TooManyResults` refusal when the sources answer with more instances than one request gathers, and the classified failure of a forwarding this broker's own store failed.
-    pub(crate) async fn first(self, aggregation: RetrievalAggregation) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, ProblemResponse> {
-        match aggregation {
-            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) => self.instances().await,
+    pub(crate) async fn first(
+        self,
+        aggregation: RetrievalAggregation,
+    ) -> Result<(ForwardReadOutcome<ForwardedTemporalEntities>, RetrievalAggregation), ProblemResponse> {
+        // Clause 5.7.3.4 knows no split entities, so `attrs` always travels.
+        let refused = match AggregateGap::of(self.params, SplitEntities::Complete) {
+            AggregateGap::Closed => RefusedAggregate::Reported,
+            AggregateGap::Refusal | AggregateGap::Omission => RefusedAggregate::AskedAgain,
+        };
+        let outcome = match aggregation {
+            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) => self.instances().await?,
             RetrievalAggregation::AsAnswered | RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) => {
                 let forwarded = self
                     .forwarding
-                    .forward_temporal_retrieve(self.target, self.request)
+                    .forward_temporal_retrieve(self.target, self.request, refused)
                     .await
                     .map_err(QueryForwardingError::Federation);
-                forwarding_outcome(forwarded, self.instance)
+                let outcome = forwarding_outcome(forwarded, self.instance)?;
+                if refused == RefusedAggregate::AskedAgain && !outcome.sources.refusing.is_empty() {
+                    let instances = self.instances().await?;
+                    return Ok((instances, RetrievalAggregation::AtHub(AggregationGathering::EveryInstance)));
+                }
+                outcome
             }
-        }
+        };
+        Ok((outcome, aggregation))
     }
 
     /// Ask every matching source for the instances of the window, each answer read to the end of it.

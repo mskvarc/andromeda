@@ -4,6 +4,7 @@ use crate::{
     forwarded_query::client_query::ClientQuery,
     instance_budget::InstanceBudget,
     operation::{ForwardingOperation, ProvisionResource},
+    refused_aggregate::RefusedAggregate,
     result_budget::ResultBudget,
     source_reach::SourceReach,
     split_entities::SplitEntities,
@@ -131,6 +132,10 @@ pub enum EntityMapInUse<'a> {
     /// by clause 5.12 and every source is told the map's location, so it can
     /// join the unitary sequence from its first request.
     Minting(&'a EntityMap),
+    /// A live referenced map that fixes the sources contacted and is named to
+    /// none of them: a map pins the inputs of the request it was created for
+    /// (clause 5.5.14), and a source refuses it on a request with others.
+    Unnamed(&'a EntityMap),
 }
 
 impl<'a> From<&'a EntityMapUse> for EntityMapInUse<'a> {
@@ -148,7 +153,7 @@ impl EntityMapInUse<'_> {
     #[must_use]
     pub const fn referenced(&self) -> Option<&EntityMap> {
         match self {
-            EntityMapInUse::Referenced(map) => Some(map),
+            EntityMapInUse::Referenced(map) | EntityMapInUse::Unnamed(map) => Some(map),
             EntityMapInUse::Minting(_) | EntityMapInUse::None => None,
         }
     }
@@ -159,7 +164,17 @@ impl EntityMapInUse<'_> {
         match self {
             EntityMapInUse::Referenced(map) => Some(map.linked_map_for(registration).unwrap_or(&map.id)),
             EntityMapInUse::Minting(map) => Some(&map.id),
-            EntityMapInUse::None => None,
+            EntityMapInUse::Unnamed(_) | EntityMapInUse::None => None,
+        }
+    }
+
+    /// The map as a further request of the same read runs under it: it fixes
+    /// the sources as before, and no source is told of it.
+    #[must_use]
+    pub const fn unnamed(self) -> Self {
+        match self {
+            EntityMapInUse::Referenced(map) | EntityMapInUse::Unnamed(map) => EntityMapInUse::Unnamed(map),
+            EntityMapInUse::Minting(_) | EntityMapInUse::None => EntityMapInUse::None,
         }
     }
 }
@@ -228,6 +243,8 @@ pub struct ForwardTemporalQueryRequest<'a> {
     pub entity_map: EntityMapInUse<'a>,
     /// How much of each source's answer is read.
     pub paging: SourcePaging<'a>,
+    /// What becomes of a source refusing the representation it is asked for.
+    pub refused: RefusedAggregate,
 }
 
 /// Which HTTP binding a Query Entities request arrived on, which the forwarded

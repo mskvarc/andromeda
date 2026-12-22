@@ -62,6 +62,8 @@ fn local_temporal_outcome<T>(result: Result<T, TemporalError>, forwarded: &[Forw
 
 /// Temporal add attributes handling.
 pub(crate) mod add_attributes;
+/// What a source's own aggregates leave open about its part of a history.
+mod aggregate_gap;
 /// How far the merged history of a federated temporal read is complete
 /// (clause 6.3.10).
 mod complete_history;

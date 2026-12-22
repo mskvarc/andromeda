@@ -26,3 +26,15 @@ pub(crate) async fn held_history(document: Value) -> TemporalHistory {
         .expect("the context resolves");
     TemporalHistory::Instances(expansion.temporal(entity).await.expect("the answer expands"))
 }
+
+/// The aggregates of the entity `document` names, as a source answers them.
+pub(crate) fn held_aggregates(document: &Value) -> TemporalHistory {
+    let ReceivedEntities(mut elements) = ReceivedEntities::from_slice(document.to_string().as_bytes()).expect("an answer");
+    let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
+        panic!("the answer is a temporal entity: {document}");
+    };
+    let TemporalBody::Aggregated(entity) = contextual.temporal(ContextReading::keyword_spellings()).expect("the answer reads") else {
+        panic!("the answer is an aggregated representation");
+    };
+    TemporalHistory::Aggregates(entity)
+}

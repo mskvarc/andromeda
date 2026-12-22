@@ -46,6 +46,10 @@ pub(crate) struct SourceRead<'a> {
     /// outside an Entity Map.
     #[builder(default = None)]
     pub(crate) linked_map: Option<&'a Identifier>,
+    /// The error answer the read is followed up after, which counts as no
+    /// failure of the source.
+    #[builder(default = ActedOnAnswer::NoErrorAnswer)]
+    pub(crate) acted_on: ActedOnAnswer,
 }
 
 impl FederationService {
@@ -71,6 +75,7 @@ impl FederationService {
             inbound,
             triggering,
             linked_map,
+            acted_on,
         } = read;
         if self.registration_loops(registration, triggering.via) {
             return ForwardGetOutcome::LoopDetected;
@@ -118,7 +123,7 @@ impl FederationService {
             Err(error) => return ForwardGetOutcome::Transport(TransportFailure::unprepared(error)),
         };
 
-        let sent = match self.send_request(registration, request, ActedOnAnswer::NoErrorAnswer).await {
+        let sent = match self.send_request(registration, request, acted_on).await {
             Ok(sent) => sent,
             Err(failure) => return ForwardGetOutcome::Transport(failure),
         };
@@ -146,6 +151,7 @@ impl FederationService {
             inbound,
             triggering,
             linked_map,
+            acted_on,
         } = read;
         if self.registration_loops(registration, triggering.via) {
             return ForwardGetOutcome::LoopDetected;
@@ -180,7 +186,7 @@ impl FederationService {
             Err(error) => return ForwardGetOutcome::Transport(TransportFailure::unprepared(error)),
         };
 
-        let sent = match self.send_request(registration, request, ActedOnAnswer::NoErrorAnswer).await {
+        let sent = match self.send_request(registration, request, acted_on).await {
             Ok(sent) => sent,
             Err(failure) => return ForwardGetOutcome::Transport(failure),
         };

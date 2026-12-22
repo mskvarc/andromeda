@@ -37,6 +37,7 @@ use andromeda_federation::{
     operation::ForwardingOperation,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
+    refused_aggregate::RefusedAggregate,
     request::{CsrModeFilter, EntityMapInUse, ForwardTemporalQueryRequest, SourcePage, SourcePaging, TriggeringRequest},
     result_budget::{ResultBudget, ResultBudgetExceeded},
     source_reach::SourceReach,
@@ -221,6 +222,7 @@ impl SnapshotExecutor {
             reach: SourceReach::Every,
             entity_map: EntityMapInUse::None,
             paging,
+            refused: RefusedAggregate::Reported,
         }
     }
 }

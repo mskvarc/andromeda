@@ -2,6 +2,7 @@
 
 use crate::{
     answer_body::AnswerBody,
+    answer_standing::AnswerStanding,
     error::FederationError,
     partial_page::{PartialPage, nearest_range_end},
     remote_effect::RemoteEffect,
@@ -134,17 +135,17 @@ pub(crate) enum ForwardGetOutcome {
 }
 
 impl ForwardGetOutcome {
-    /// The HTTP error status the source answered with, when it answered with
-    /// one at all.
+    /// How the source stands after the read.
     ///
     /// Table 6.4.3.2-3 and Table 6.34.3.1-1 let a registered source's own
     /// status stand for the operation in the one case where that source holds
     /// all of the data, which is decided from the whole fan-out rather than
     /// from any single answer.
-    pub(crate) const fn error_status(&self) -> Option<u16> {
+    pub(crate) const fn standing(&self) -> AnswerStanding {
         match self {
-            ForwardGetOutcome::ErrorStatus(status) => Some(*status),
-            ForwardGetOutcome::Success(_) | ForwardGetOutcome::NotFound(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected => None,
+            ForwardGetOutcome::ErrorStatus(status) => AnswerStanding::ErrorStatus(*status),
+            ForwardGetOutcome::Success(_) | ForwardGetOutcome::NotFound(_) => AnswerStanding::Answered,
+            ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected => AnswerStanding::NoAnswer,
         }
     }
 
@@ -258,6 +259,11 @@ pub struct MatchedSources {
     /// holds all the data, when it declined the request in a way Table
     /// 6.4.3.2-3 lets the broker relay: a 501 for an unsupported representation.
     pub single_source_status: Option<u16>,
+    /// The registrations whose source refused a read it was sent with 400.
+    pub refusing: Vec<Identifier>,
+    /// The registrations whose source failed a read it was sent: it answered
+    /// another error status, or not at all.
+    pub failing: Vec<Identifier>,
 }
 
 /// The result of forwarding a read: what each registration answered, and what
@@ -280,6 +286,8 @@ impl<T> ForwardReadOutcome<T> {
             sources: MatchedSources {
                 registrations: 0,
                 single_source_status: None,
+                refusing: Vec::new(),
+                failing: Vec::new(),
             },
         }
     }
@@ -385,6 +393,7 @@ pub struct ForwardedDiscoveryResult {
 #[cfg(test)]
 mod tests {
     use crate::{
+        answer_standing::AnswerStanding,
         outcome::{ForwardGetOutcome, ForwardedResponse, ForwardedWriteOutcome, ForwardedWriteResult, TransportFailure},
         source_continuation::SourceContinuation,
     };
@@ -400,7 +409,7 @@ mod tests {
     #[test]
     fn only_an_error_status_answer_names_a_status() {
         let declined = ForwardGetOutcome::ErrorStatus(501);
-        pretty_assertions::assert_eq!(declined.error_status(), Some(501));
+        pretty_assertions::assert_eq!(declined.standing(), AnswerStanding::ErrorStatus(501));
 
         let success = ForwardGetOutcome::Success(ForwardedResponse {
             body: Arc::from(b"[]".as_slice()),
@@ -410,16 +419,16 @@ mod tests {
             continuation: SourceContinuation::Complete,
             partial_page: None,
         });
-        pretty_assertions::assert_eq!(success.error_status(), None);
-        pretty_assertions::assert_eq!(ForwardGetOutcome::NotFound(Vec::new()).error_status(), None);
+        pretty_assertions::assert_eq!(success.standing(), AnswerStanding::Answered);
+        pretty_assertions::assert_eq!(ForwardGetOutcome::NotFound(Vec::new()).standing(), AnswerStanding::Answered);
         pretty_assertions::assert_eq!(
             ForwardGetOutcome::Transport(TransportFailure::TimedOut {
                 after: Duration::from_millis(100)
             })
-            .error_status(),
-            None
+            .standing(),
+            AnswerStanding::NoAnswer
         );
-        pretty_assertions::assert_eq!(ForwardGetOutcome::LoopDetected.error_status(), None);
+        pretty_assertions::assert_eq!(ForwardGetOutcome::LoopDetected.standing(), AnswerStanding::NoAnswer);
     }
 
     /// Clause 4.3.6.3: only an exclusive or redirect registration takes the

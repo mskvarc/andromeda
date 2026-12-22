@@ -1,9 +1,9 @@
 use crate::{
     temporal::query::{
-        hub_aggregation::{HubAggregates, asked_documents, overlapping_entities, parts_by_entity, with_local_parts},
+        hub_aggregation::{HubAggregates, asked_documents, entities_asked_again, overlapping_entities, parts_by_entity, with_local_parts},
         merged_history::MergedTemporalHistory,
     },
-    test_history::held_history,
+    test_history::{held_aggregates, held_history},
 };
 use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
@@ -14,6 +14,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_temporal::merged_parts::LocalPart;
 use sonic_rs::json;
+use std::collections::HashSet;
 
 fn id(raw: &str) -> Identifier {
     raw.parse().expect("a valid identifier")
@@ -88,6 +89,51 @@ async fn an_entity_three_sources_hold_is_named_once() {
     pretty_assertions::assert_eq!(overlapping_entities(&[], &sources), vec![id("urn:ngsi-ld:Vehicle:6")]);
 }
 
+/// The aggregates of the vehicle `number`, as a source answers them.
+fn aggregated_vehicle(number: u32) -> TemporalHistory {
+    held_aggregates(&json!({
+        "id": format!("urn:ngsi-ld:Vehicle:{number}"),
+        "type": "Vehicle",
+        "speed": {"type": "Property", "avg": [[1, "2024-01-01T00:00:00Z", "2024-01-01T01:00:00Z"]]},
+    }))
+}
+
+/// A source's aggregates are the entity's while no other part exists; an
+/// entity its source did not aggregate is asked for its instances like one
+/// several parts hold, and named once when it is both.
+#[tokio::test]
+async fn an_entity_its_source_did_not_aggregate_is_asked_again_beside_the_overlapping_ones() {
+    let local = vec![aggregated_vehicle(1), aggregated_vehicle(3)];
+    let sources = vec![answered(vec![
+        aggregated_vehicle(1),
+        aggregated_vehicle(2),
+        vehicle(3, &[1]).await,
+        vehicle(4, &[1]).await,
+    ])];
+    pretty_assertions::assert_eq!(
+        entities_asked_again(&local, &sources),
+        vec![id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:3"), id("urn:ngsi-ld:Vehicle:4")]
+    );
+}
+
+/// The instances that told of an unaggregated entity are no aggregate: the
+/// entity leaves when its history could not be gathered, unless aggregates of
+/// another part stand for it.
+#[tokio::test]
+async fn an_unaggregated_entity_that_could_not_be_aggregated_here_leaves_the_merge() {
+    let mut merged = MergedTemporalHistory {
+        entities: vec![vehicle(1, &[1]).await, aggregated_vehicle(2), aggregated_vehicle(3)],
+        warnings: Vec::new(),
+        contributions: Vec::new(),
+    };
+    let nothing_aggregated = HubAggregates {
+        unaggregated: [id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:2")].into_iter().collect(),
+        ..HubAggregates::default()
+    };
+    nothing_aggregated.replace_in(&mut merged);
+    pretty_assertions::assert_eq!(ids_of(&merged.entities), vec!["urn:ngsi-ld:Vehicle:2", "urn:ngsi-ld:Vehicle:3"]);
+}
+
 /// Every source's document of an entity joins that entity's part list, in the
 /// order the sources answered, whatever order the entities came in.
 #[tokio::test]
@@ -122,6 +168,7 @@ async fn an_entity_aggregated_here_replaces_its_merged_holders() {
     };
     let aggregated = HubAggregates {
         ids: [id("urn:ngsi-ld:Vehicle:2")].into_iter().collect(),
+        unaggregated: HashSet::new(),
         entities: vec![vehicle(2, &[2, 4, 6]).await],
         warnings: vec![NgsiLdWarning::new(WarnCode::RevalidationFailed, String::from("unreadable part"))],
     };

@@ -14,6 +14,7 @@ use crate::{
     query_forwarding_error::QueryForwardingError,
     read_fan_out::{ForwardedGetConditions, ForwardedRead, SourceAnswer, expand_registration_targets, read_outcome},
     received_temporal_answer::ReceivedTemporalAnswer,
+    refused_aggregate::RefusedAggregate,
     registration_narrowing::{Narrowing, get_reads},
     registration_selection::{RegistrationSelection, RegistrationServing},
     request::{ForwardRetrieveRequest, ForwardTemporalQueryRequest, HistoryBudget, SourcePaging, TemporalAnswer},
@@ -47,7 +48,7 @@ fn charged_pages(
             |SourceAnswer {
                  registration,
                  mode,
-                 error_status,
+                 standing,
                  entry,
              }| {
                 let entry = match entry {
@@ -60,7 +61,7 @@ fn charged_pages(
                 Ok(SourceAnswer {
                     registration,
                     mode,
-                    error_status,
+                    standing,
                     entry,
                 })
             },
@@ -122,6 +123,7 @@ impl FederationService {
             reach,
             entity_map,
             paging,
+            refused,
         } = request;
         if self.is_loop_detected(triggering.via) {
             return Ok(own_loop_outcome());
@@ -173,6 +175,7 @@ impl FederationService {
             triggering,
             cacheability: Cacheability::Uncacheable,
             entity_map,
+            acted_on: refused.acted_on(),
         };
         let answers = match paging {
             SourcePaging::Walk(budget) => {
@@ -203,7 +206,8 @@ impl FederationService {
 
     /// Forward a temporal entity retrieval to the matching context sources
     /// (clause 5.7.3.4), each sent the part of the client's parameters it is
-    /// registered for.
+    /// registered for. A source refusing the representation it is asked for is
+    /// dealt with as `refused` says.
     ///
     /// # Errors
     ///
@@ -215,6 +219,7 @@ impl FederationService {
         &self,
         target: &ContextTarget,
         request: ForwardRetrieveRequest<'_>,
+        refused: RefusedAggregate,
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, FederationError> {
         let targets = match self.retrieve_reads(target, request, TemporalAnswer::AsRequested).await? {
             RetrieveReads::Settled(outcome) => return Ok(outcome),
@@ -225,7 +230,7 @@ impl FederationService {
             .fan_out_read(
                 targets,
                 |registration, outcome| FederationService::received_temporal_answer(registration, outcome).answer,
-                retrieve_conditions(request),
+                retrieve_conditions(request, refused),
             )
             .await;
         let answers = self.read_temporal_answers(received).await;
@@ -266,7 +271,7 @@ impl FederationService {
         let answers = self
             .fan_out_history_walk(
                 targets,
-                retrieve_conditions(request),
+                retrieve_conditions(request, RefusedAggregate::Reported),
                 HistoryBudget {
                     entities: &entities,
                     instances,
@@ -368,11 +373,12 @@ enum RetrieveReads {
 
 /// The conditions every forwarded copy of a temporal retrieval is sent under.
 /// Clause 6.3.17 allows caching for `/entities` only.
-const fn retrieve_conditions(request: ForwardRetrieveRequest<'_>) -> ForwardedGetConditions<'_> {
+const fn retrieve_conditions(request: ForwardRetrieveRequest<'_>, refused: RefusedAggregate) -> ForwardedGetConditions<'_> {
     ForwardedGetConditions {
         context: request.context,
         triggering: request.triggering,
         cacheability: Cacheability::Uncacheable,
         entity_map: request.entity_map,
+        acted_on: refused.acted_on(),
     }
 }
