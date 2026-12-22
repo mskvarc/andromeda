@@ -10,7 +10,7 @@ Every release attaches Andromeda's NGSI-LD Implementation Conformance Statement 
 - `pro-forma.toml` is the published pro forma, its 42 tables with every item's number, order and mnemonic, and the corrections and remarks. It changes only when ETSI revises the pro forma.
 - `statement.toml` holds the answers, the specification they are given against, the A.2 identification and the A.4 answer.
 
-The two monochrome lockups of the logo are in `docs/assets/`, beside the logo of the README. The fonts aren't kept in the repository. A build fetches Inter, Sora and Iosevka at pinned versions, as [Building](#building) describes.
+The two monochrome lockups of the logo are in `docs/assets/`, and the README uses the same two files. The fonts aren't kept in the repository. A build fetches Inter, Sora and Iosevka at pinned versions, as [Building](#building) describes.
 
 ## Answering an item
 
