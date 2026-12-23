@@ -8,7 +8,9 @@
 //! an entity, and a periodic copy has no `watchedAttributes` either (Table
 //! 5.2.12-1). The registration is respected on receipt instead: an Attribute
 //! it does not cover is no part of what the source sent, and an entity it
-//! covers nothing of is no part of the notification.
+//! covers nothing of is no part of the notification. A deleted entity is
+//! notified by its `deletedAt` alone (clause 5.8.6), which names no Attribute
+//! the registration could leave uncovered.
 
 use andromeda_federation::attribute_coverage::AttributeCoverage;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedDocument;
@@ -16,12 +18,14 @@ use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 
 /// `part` reduced to the Attributes `registration` covers for its entity, the
 /// previous values its source reported under `showChanges` with it; `None`
-/// when the registration covers none of them.
+/// when the registration covers none of them. The deletion of an entity,
+/// reported without an Attribute, is taken as it is.
 pub(crate) fn covered_part(mut part: ReceivedDocument, registration: &ContextSourceRegistration) -> Option<ReceivedDocument> {
     let coverage = AttributeCoverage::of(registration, part.document.types(), part.document.id()?);
     match coverage {
         AttributeCoverage::NotMatching => None,
         AttributeCoverage::Unrestricted => Some(part),
+        AttributeCoverage::Names(_) if reports_deletion_alone(&part) => Some(part),
         AttributeCoverage::Names(_) => {
             part.document.attributes_mut().retain(|name, _| coverage.covers(name));
             if part.document.attributes().is_empty() {
@@ -37,6 +41,12 @@ pub(crate) fn covered_part(mut part: ReceivedDocument, registration: &ContextSou
             Some(part)
         }
     }
+}
+
+/// Whether `part` reports that its entity was deleted and names no Attribute
+/// of it, as clause 5.8.6 has a deletion notified without `showChanges`.
+fn reports_deletion_alone(part: &ReceivedDocument) -> bool {
+    part.system_times.deleted_at.is_some() && part.document.attributes().is_empty()
 }
 
 #[cfg(test)]
@@ -111,6 +121,31 @@ mod tests {
         assert!(covered_part(received(&engine, &fuel_only).await, &naming_speed()).is_none());
         let buildings = registration(&json!([{"entities": [{"type": default_iri("Building")}]}]));
         assert!(covered_part(received(&engine, &notified()).await, &buildings).is_none());
+    }
+
+    /// Clause 5.8.6: "only the deletedAt system property" reports a deleted
+    /// entity, so the deletion of an entity the registration registers is
+    /// taken although it names none of the registered Attributes. One reported
+    /// with previous values names the Attributes the entity held, and those
+    /// decide.
+    #[tokio::test]
+    async fn the_deletion_of_a_registered_entity_is_taken_without_an_attribute() {
+        let engine = offline_engine();
+        let deleted = |attributes: &[(&str, Value)]| {
+            let mut entity = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "deletedAt": "2026-10-06T12:00:00Z"});
+            for (name, attribute) in attributes {
+                entity[*name] = attribute.clone();
+            }
+            entity
+        };
+        let part = covered_part(received(&engine, &deleted(&[])).await, &naming_speed()).expect("the deletion is taken");
+        pretty_assertions::assert_eq!(names(&part.document), Vec::<String>::new());
+        assert!(part.system_times.deleted_at.is_some());
+
+        let buildings = registration(&json!([{"entities": [{"type": default_iri("Building")}]}]));
+        assert!(covered_part(received(&engine, &deleted(&[])).await, &buildings).is_none());
+        let null = json!({"type": "Property", "value": "urn:ngsi-ld:null", "previousValue": 12});
+        assert!(covered_part(received(&engine, &deleted(&[("fuel", null)])).await, &naming_speed()).is_none());
     }
 
     /// A registration naming no Attribute covers every Attribute of the
