@@ -78,19 +78,11 @@ pub fn structured_string(row: impl IntoIden) -> SimpleExpr {
     collate(string, &PostgresCollation::byte_order())
 }
 
-/// The structured JSON of the row under `row` as text: a string without its
-/// quotes and any other JSON in its JSON spelling, so a JSON literal reads as
-/// the text the same value held in a typed column reads as.
-#[must_use]
-pub fn structured_text(row: impl IntoIden) -> SimpleExpr {
-    jsonb_whole_text(structured_json(row))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
         alias::Ah,
-        structured_json::{structured_json, structured_reading, structured_string, structured_text},
+        structured_json::{structured_json, structured_reading, structured_string},
     };
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, json_type::JsonType, pg_type::PostgresType};
     use sea_query::{Query, SelectStatement, SimpleExpr};
@@ -144,12 +136,5 @@ mod tests {
     fn a_literal_string_is_read_without_its_quotes_under_byte_order() {
         let statement = rendered(structured_string(Ah));
         assert_statement_snapshot!("structured-json-a-literal-string-is-read-without-its-quotes-under-byte-order", statement);
-    }
-
-    /// The text of the structured JSON is the text of the value it stands for.
-    #[test]
-    fn the_text_is_the_text_of_the_value_it_stands_for() {
-        let statement = rendered(structured_text(Ah));
-        assert_statement_snapshot!("structured-json-the-text-is-the-text-of-the-value-it-stands-for", statement);
     }
 }

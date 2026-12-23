@@ -1,6 +1,6 @@
 //! Decoding one grouped aggregation row's group-key values (the `aggrGroupBy` extension).
 //!
-//! Each grouping term contributes one [`GroupKeyValue`], in order. Most keys derive from data the row already carries, so only the bucket and value-in-effect keys read a projected `group_key_N` column. A value-in-effect key holding a `DateTime` is read from its `group_key_N_instant` column and spelled as every emitted instant is. A SQL NULL column is the absent key (`@none`), and a JSON `null` literal in effect is keyed as the NGSI-LD Null.
+//! Each grouping term contributes one [`GroupKeyValue`], in order. Most keys derive from data the row already carries, so only the bucket and value-in-effect keys read a projected `group_key_N` column. A value-in-effect key is the text its group is answered under, so the texts `@none` and `urn:ngsi-ld:null` are the absent key and the NGSI-LD Null whatever put them there.
 
 use crate::{aggregation_row_decode::projected_column, error::TemporalStoreError, stored_aggregation_error::StoredAggregationError};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, time::rendering::instant_text};
@@ -9,11 +9,8 @@ use andromeda_ngsi_ld_query::{
     name_stage::Expanded,
     temporal::grouping::{aggregation_grouping::AggregationGrouping, bucket_term::BucketKind, entity_member::EntityMember, group_key::GroupKey},
 };
-use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
-use andromeda_postgresql_temporal_query::{
-    aggregation_group::ObservedUnits,
-    aggregation_grouping::{group_key_column, group_key_instant_column},
-};
+use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::NULL_URI};
+use andromeda_postgresql_temporal_query::{aggregation_group::ObservedUnits, aggregation_grouping::group_key_column};
 use chrono::{DateTime, Utc};
 use sqlx::postgres::PgRow;
 
@@ -48,10 +45,7 @@ pub(crate) fn decode_group_keys(
                 // day-of-week 0-6, month 1-12) that renders as its integer.
                 BucketKind::Cyclic => optional_value(projected_column::<f64>(row, &group_key_column(index))?.map(|field| format!("{field}"))),
             },
-            (GroupKey::Path(_), None) => match projected_column::<DateTime<Utc>>(row, &group_key_instant_column(index))? {
-                Some(instant) => GroupKeyValue::Value(instant_text(instant)),
-                None => value_in_effect(projected_column::<String>(row, &group_key_column(index))?),
-            },
+            (GroupKey::Path(_), None) => value_in_effect(projected_column::<String>(row, &group_key_column(index))?),
         };
         keys.push(value);
     }
@@ -66,11 +60,15 @@ fn optional_value(value: Option<String>) -> GroupKeyValue {
     }
 }
 
-/// The key a value-in-effect column holding `text` stands for: no text where no
-/// value is in effect, and the NGSI-LD Null where a JSON `null` literal is.
+/// The key a value-in-effect column holding `text` stands for.
+///
+/// A value whose own text is a reserved key is in the group of that key: the
+/// statement grouped the two together, since both are answered under one
+/// member.
 fn value_in_effect(text: Option<String>) -> GroupKeyValue {
     match text {
         Some(text) if text == NULL_URI.as_str() => GroupKeyValue::Null,
+        Some(text) if text == keyword::NONE => GroupKeyValue::Absent,
         text => optional_value(text),
     }
 }
@@ -94,14 +92,14 @@ fn unit_group_value(units: ObservedUnits) -> Result<GroupKeyValue, TemporalStore
 mod tests {
     use crate::aggregation_group_key_decode::value_in_effect;
     use andromeda_ngsi_ld_model::temporal::aggregation_row::GroupKeyValue;
-    use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
+    use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::NULL_URI};
     use pretty_assertions::assert_eq;
 
     /// Clause 4.5.0 puts the NGSI-LD Null in the place of a null, and a null in
     /// effect is not the absence of a value.
     #[test]
     fn a_null_in_effect_is_keyed_apart_from_no_value_in_effect() {
-        assert_eq!(value_in_effect(None), GroupKeyValue::Absent);
+        assert_eq!(value_in_effect(Some(keyword::NONE.to_owned())), GroupKeyValue::Absent);
         assert_eq!(value_in_effect(Some(NULL_URI.as_str().to_owned())), GroupKeyValue::Null);
         assert_eq!(value_in_effect(Some("north".to_owned())), GroupKeyValue::Value("north".to_owned()));
     }

@@ -229,6 +229,7 @@ pub mod reserved_receiver_info;
 pub mod respond_async;
 pub mod retry_chain;
 pub mod room_building;
+pub mod room_readings;
 pub mod row_hold;
 pub mod scope_deletion;
 pub mod seeded_draw;

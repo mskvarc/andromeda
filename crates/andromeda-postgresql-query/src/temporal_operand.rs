@@ -27,7 +27,7 @@
 use andromeda_ngsi_ld_lexicon::time::value::TimeValueForm;
 use andromeda_postgresql_seaquery::{
     cast::cast_compound,
-    datetime::{pg_input_is_valid, to_char, with_iso_year_zero},
+    datetime::{pg_input_is_valid, to_char, with_iso_year_zero, with_minimal_fraction_and_iso_year},
     literal::text_literal,
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
@@ -46,6 +46,20 @@ const TIME_ANCHOR: &str = "1970-01-01T";
 /// The `to_char` template of the fixed-width storage encoding of a time of
 /// day, `HH:MM:SS.ffffff`, to which the designator `Z` is appended.
 pub(crate) const STORED_TIME_TEMPLATE: &str = "HH24:MI:SS.US";
+
+/// The `to_char` template of an instant with six fractional digits and the
+/// designator `Z`, its era after it.
+///
+/// `to_char` writes the ISO 8601 year `0000` as the year 1 before the era, so
+/// the era is written with the instant and read back into the year.
+const INSTANT_WITH_ERA_TEMPLATE: &str = "YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"BC";
+
+/// The `timestamptz` `instant` as the text the broker serves an instant in:
+/// `2026-04-12T08:00:00Z`, `...:00.250Z` or `...:00.123456Z`, in UTC.
+#[must_use]
+pub fn served_instant(instant: SimpleExpr) -> SimpleExpr {
+    with_minimal_fraction_and_iso_year(to_char(instant.at_time_zone(text_literal("UTC")), INSTANT_WITH_ERA_TEMPLATE))
+}
 
 /// Whether `datatype` names `form`.
 fn declares(datatype: SimpleExpr, form: TimeValueForm) -> SimpleExpr {
@@ -99,7 +113,7 @@ pub fn declared_time(text: SimpleExpr, datatype: SimpleExpr) -> SimpleExpr {
 
 #[cfg(test)]
 mod tests {
-    use crate::temporal_operand::{declared_date, declared_date_time, declared_time};
+    use crate::temporal_operand::{declared_date, declared_date_time, declared_time, served_instant};
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, json_type::jsonb_whole_text};
     use sea_query::{Alias, Expr, Query, SelectStatement, SimpleExpr};
 
@@ -127,6 +141,14 @@ mod tests {
             declared_date(text(), datatype()),
             declared_time(text(), datatype()),
         ]
+    }
+
+    #[test]
+    fn a_served_instant_is_written_in_utc_and_in_the_iso_year() {
+        assert_statement_snapshot!(
+            "temporal-operand-a-served-instant-is-written-in-utc-and-in-the-iso-year",
+            render(served_instant(Expr::col(Alias::new("observed_at"))))
+        );
     }
 
     #[test]

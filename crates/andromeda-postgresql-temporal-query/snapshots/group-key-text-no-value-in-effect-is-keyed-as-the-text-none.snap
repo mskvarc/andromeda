@@ -1,0 +1,5 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/group_key_text.rs
+---
+SELECT
+  COALESCE("group_key_0", '@none')

@@ -1,0 +1,16 @@
+---
+source: crates/andromeda-postgresql-query/src/temporal_operand.rs
+---
+SELECT
+  regexp_replace(
+    regexp_replace(
+      to_char(
+        "observed_at" AT TIME ZONE ('UTC'),
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC'
+      ),
+      '^0001(.*)BC$',
+      E'0000\\1AD'
+    ),
+    E'(\\.000000|000)?ZAD$',
+    'Z'
+  )

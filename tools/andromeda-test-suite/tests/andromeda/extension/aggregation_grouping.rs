@@ -11,3 +11,6 @@ mod a_ext_agg_0008;
 mod a_ext_agg_0009;
 mod a_ext_agg_0010;
 mod a_ext_agg_0011;
+mod a_ext_agg_0012;
+mod a_ext_agg_0013;
+mod a_ext_agg_0014;

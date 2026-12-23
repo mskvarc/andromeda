@@ -1,0 +1,64 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/group_key_text.rs
+---
+SELECT
+  COALESCE(
+    (
+      CASE
+        WHEN ("ahk0"."value_kind" = (9)) THEN regexp_replace("ahk0"."value_string", E'(\\.000000|000)Z$', 'Z')
+      END
+    ),
+    regexp_replace(
+      regexp_replace(
+        to_char(
+          "ahk0"."value_date_time" AT TIME ZONE ('UTC'),
+          'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC'
+        ),
+        '^0001(.*)BC$',
+        E'0000\\1AD'
+      ),
+      E'(\\.000000|000)?ZAD$',
+      'Z'
+    ),
+    COALESCE(
+      "ahk0"."value_number"::text,
+      "ahk0"."value_string"::text,
+      "ahk0"."value_boolean"::text,
+      "ahk0"."value_geometry"::text,
+      COALESCE(
+        (
+          CASE
+            WHEN ("ahk0"."attribute_kind" = (5)) THEN (
+              CASE
+                WHEN (jsonb_array_length("ahk0"."value_object") > (1)) THEN to_jsonb(
+                  ARRAY (
+                    SELECT
+                      "ahk0"."value_object" -> "position"
+                    FROM
+                      generate_series(
+                        0,
+                        jsonb_array_length("ahk0"."value_object") - (1)
+                      ) AS "position"
+                    ORDER BY
+                      (
+                        ("ahk0"."value_object" -> "position") ->> ('@language')
+                      ) COLLATE "C" ASC,
+                      "position" ASC
+                  )
+                )
+              END
+            )
+          END
+        ),
+        COALESCE(
+          (
+            CASE
+              WHEN (
+                "ahk0"."attribute_kind" = (1)
+                AND ("ahk0"."value_object" ->> ('@type')) = ('@json')
+              ) THEN "ahk0"."value_object" -> ('@value')
+            END
+          ),
+          "ahk0"."value_object"
+        )
+      ) #>> ('{}'), "ahk0"."value_date_time"::text, "ahk0"."value_uri"::text), 'urn:ngsi-ld:null')

@@ -10,11 +10,34 @@ SELECT
     COALESCE(
       (
         CASE
-          WHEN (
-            "ah"."attribute_kind" = (1)
-            AND ("ah"."value_object" ->> ('@type')) = ('@json')
-          ) THEN "ah"."value_object" -> ('@value')
+          WHEN ("ah"."attribute_kind" = (5)) THEN (
+            CASE
+              WHEN (jsonb_array_length("ah"."value_object") > (1)) THEN to_jsonb(
+                ARRAY (
+                  SELECT
+                    "ah"."value_object" -> "position"
+                  FROM
+                    generate_series(0, jsonb_array_length("ah"."value_object") - (1)) AS "position"
+                  ORDER BY
+                    (
+                      ("ah"."value_object" -> "position") ->> ('@language')
+                    ) COLLATE "C" ASC,
+                    "position" ASC
+                )
+              )
+            END
+          )
         END
       ),
-      "ah"."value_object"
+      COALESCE(
+        (
+          CASE
+            WHEN (
+              "ah"."attribute_kind" = (1)
+              AND ("ah"."value_object" ->> ('@type')) = ('@json')
+            ) THEN "ah"."value_object" -> ('@value')
+          END
+        ),
+        "ah"."value_object"
+      )
     ) #>> ('{}'), "ah"."value_date_time"::text, "ah"."value_uri"::text)

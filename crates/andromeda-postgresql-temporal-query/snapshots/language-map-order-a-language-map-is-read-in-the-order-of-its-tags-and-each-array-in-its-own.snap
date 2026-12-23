@@ -1,0 +1,25 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/language_map_order.rs
+---
+SELECT
+  (
+    CASE
+      WHEN ("ah"."attribute_kind" = (5)) THEN (
+        CASE
+          WHEN (jsonb_array_length("ah"."value_object") > (1)) THEN to_jsonb(
+            ARRAY (
+              SELECT
+                "ah"."value_object" -> "position"
+              FROM
+                generate_series(0, jsonb_array_length("ah"."value_object") - (1)) AS "position"
+              ORDER BY
+                (
+                  ("ah"."value_object" -> "position") ->> ('@language')
+                ) COLLATE "C" ASC,
+                "position" ASC
+            )
+          )
+        END
+      )
+    END
+  )

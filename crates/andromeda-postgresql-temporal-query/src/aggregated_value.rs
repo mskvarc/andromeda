@@ -210,7 +210,10 @@ pub fn average_time_expr() -> SimpleExpr {
 /// Two values of different data types are different values however alike they
 /// read, so the shape comes first: the number 5 is not the string "5". A JSON
 /// literal has the shape of the JSON it holds, so it is one value with the
-/// same plain value. The `null` literal clause 4.5.0 leaves as the way to hold
+/// same plain value. A JSON object is unordered (RFC 8259 section 4), so
+/// objects of the same members are one value in whatever order each was
+/// written, a `languageMap` included, while the order of an array is part of it.
+/// The `null` literal clause 4.5.0 leaves as the way to hold
 /// a null reads as no text, and its shape alone tells it from every other
 /// value.
 ///
