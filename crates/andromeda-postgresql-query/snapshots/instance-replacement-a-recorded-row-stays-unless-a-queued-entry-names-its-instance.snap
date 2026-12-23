@@ -1,0 +1,36 @@
+---
+source: crates/andromeda-postgresql-query/src/history_source/instance_replacement.rs
+---
+SELECT
+WHERE
+  (
+    NOT EXISTS (
+      SELECT
+        1
+      FROM
+        "temporal_append_intents" AS "pn"
+      WHERE
+        4 = ANY("pn"."entry_needs")
+        AND "pn"."entity_id" = "id"
+    )
+  )
+  OR (
+    NOT EXISTS (
+      SELECT
+        1
+      FROM
+        "temporal_append_entries" AS "pr"
+      WHERE
+        "pr"."entity_id" = "id"
+        AND "pr"."attribute_name_key" = "key"
+        AND "pr"."verbatim_instance_id" IS NOT NULL
+        AND "pr"."entry_kind" IN (1, 2)
+        AND COALESCE(
+          "pr"."generated_instance_id"::text,
+          "pr"."verbatim_instance_id"
+        ) = COALESCE(
+          "row"."generated_instance_id"::text,
+          "row"."verbatim_instance_id"
+        )
+    )
+  )

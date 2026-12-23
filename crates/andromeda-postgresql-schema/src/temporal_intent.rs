@@ -36,7 +36,8 @@ pub enum TemporalEntry {
     ValueDateTime,
     /// The instance's clause 4.22 `expiresAt`
     ExpiresAt,
-    /// Broker-minted instance identifier
+    /// UUID of an instance identifier in the form the broker mints, whoever
+    /// gave it
     GeneratedInstanceId,
     /// `entity_type_names` key of the clause 4.5.2 `valueType`
     ValueTypeKey,
@@ -46,7 +47,8 @@ pub enum TemporalEntry {
     UnitCodeId,
     /// Boolean value, when `value_kind` selects it
     ValueBoolean,
-    /// Instance identifier exactly as the client wrote it (clause 4.5.7)
+    /// Instance identifier exactly as the write supplied it (clause 4.5.7), one
+    /// in the form the broker mints among them; NULL when the broker minted it
     VerbatimInstanceId,
     /// Numeric value, when `value_kind` selects it
     ValueNumber,

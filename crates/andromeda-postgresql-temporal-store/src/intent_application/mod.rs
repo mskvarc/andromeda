@@ -109,6 +109,15 @@ enum StepRole {
     Replace,
 }
 
+/// The branches a step runs in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StepBranches {
+    /// Every branch.
+    Every,
+    /// The live branch alone.
+    Live,
+}
+
 /// One statement of the application, before it is built.
 struct Step {
     /// What its outcome means.
@@ -122,6 +131,8 @@ struct Step {
     /// writes what it writes when the source holds that; `None` when nothing
     /// stops it.
     unless: Option<TemporalIntentReach>,
+    /// The branches it runs in.
+    branches: StepBranches,
     /// The statement it runs.
     statement: StepStatement,
 }
@@ -135,6 +146,7 @@ impl Step {
             need,
             reads,
             unless: None,
+            branches: StepBranches::Every,
             statement,
         }
     }
@@ -145,9 +157,19 @@ impl Step {
         self
     }
 
-    /// Whether the step runs for `source`.
-    fn runs_for(&self, source: &IntentSource<'_>) -> bool {
-        self.need.is_none_or(|need| source.may_meet(need)) && self.unless.is_none_or(|reach| !source.may_meet(reach))
+    /// The same step, skipped in a Snapshot branch.
+    const fn in_live_branch(mut self) -> Step {
+        self.branches = StepBranches::Live;
+        self
+    }
+
+    /// Whether the step runs for `source` in the branch of `target`.
+    fn runs_for(&self, source: &IntentSource<'_>, target: &ContextTarget) -> bool {
+        let in_branch = match (self.branches, target) {
+            (StepBranches::Every, ContextTarget::Live | ContextTarget::Snapshot(_)) | (StepBranches::Live, ContextTarget::Live) => true,
+            (StepBranches::Live, ContextTarget::Snapshot(_)) => false,
+        };
+        in_branch && self.need.is_none_or(|need| source.may_meet(need)) && self.unless.is_none_or(|reach| !source.may_meet(reach))
     }
 }
 
@@ -176,7 +198,11 @@ impl Step {
 /// when a statement cannot be built, and [`TemporalStoreError::Database`] when
 /// one fails.
 pub async fn apply_intents_in_tx(connection: &mut PgConnection, source: &IntentSource<'_>, target: &ContextTarget) -> Result<(), TemporalStoreError> {
-    let steps = ApplicationPlan::of(source).steps().into_iter().filter(|step| step.runs_for(source)).collect();
+    let steps = ApplicationPlan::of(source)
+        .steps()
+        .into_iter()
+        .filter(|step| step.runs_for(source, target))
+        .collect();
     apply_steps(connection, source, target, steps, QueueCheck::Unchecked).await?;
     Ok(())
 }
@@ -194,7 +220,11 @@ pub async fn apply_intents_in_tx(connection: &mut PgConnection, source: &IntentS
 ///
 /// As [`apply_intents_in_tx`].
 pub async fn apply_intents_unless_queued(connection: &mut PgConnection, source: &IntentSource<'_>) -> Result<GuardedApplication, TemporalStoreError> {
-    let steps: Vec<Step> = ApplicationPlan::of(source).steps().into_iter().filter(|step| step.runs_for(source)).collect();
+    let steps: Vec<Step> = ApplicationPlan::of(source)
+        .steps()
+        .into_iter()
+        .filter(|step| step.runs_for(source, &ContextTarget::Live))
+        .collect();
     if steps.first().is_none_or(|step| step.statement.queue_reading() == QueueReading::Unguardable) {
         return Ok(GuardedApplication::Unguardable);
     }

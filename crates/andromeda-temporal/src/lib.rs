@@ -52,6 +52,8 @@ mod hop_targets;
 mod in_effect_scope;
 /// The page sizes an instance-returning temporal read runs under.
 pub mod instance_limits;
+/// Who names an instance a write adds to a Temporal Evolution.
+pub mod instance_naming;
 /// Bounded delivery of queued temporal append intents, and the mutation
 /// barrier over them.
 pub mod intent_drain;

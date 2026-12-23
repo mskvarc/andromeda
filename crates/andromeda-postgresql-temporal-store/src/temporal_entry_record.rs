@@ -6,6 +6,12 @@
 //! stores it, every name as its dictionary key. Applying an intent therefore
 //! moves its entries into history in SQL, and nothing is read back into the
 //! broker on the way.
+//!
+//! One field says more than its column will: `verbatim_instance_id` holds every
+//! `instanceId` the write supplied, one in the form the broker mints beside the
+//! UUID its row holds alone. An entry without it is an instance the broker named
+//! itself, which no history holds, so an application neither looks it up nor
+//! claims its identifier.
 
 use crate::{
     attribute_history_value::AttributeHistoryValue,
@@ -20,7 +26,7 @@ use crate::{
     },
     temporal_store_invariant::TemporalStoreInvariant,
 };
-use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, instance_identity::RenderedInstanceId};
 use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
 use andromeda_postgresql_attribute_instance::{
     name_keys::{MentionedNames, NameKeys},
@@ -37,6 +43,7 @@ use andromeda_postgresql_stored_values::{
 };
 use andromeda_temporal::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
+    instance_naming::InstanceNaming,
     scope_observation::ScopeObservation,
     write_purpose::TemporalWritePurpose,
 };
@@ -70,7 +77,8 @@ pub struct TemporalEntryRecord {
     pub value_date_time: Option<DateTime<Utc>>,
     /// `expires_at`.
     pub expires_at: Option<DateTime<Utc>>,
-    /// `generated_instance_id`.
+    /// `generated_instance_id`, the UUID of an `instanceId` in the form the
+    /// broker mints, whoever gave it.
     pub generated_instance_id: Option<Uuid>,
     /// `value_type_key`.
     pub value_type_key: Option<i32>,
@@ -80,7 +88,8 @@ pub struct TemporalEntryRecord {
     pub unit_code_id: Option<i16>,
     /// `value_boolean`.
     pub value_boolean: Option<bool>,
-    /// `verbatim_instance_id`.
+    /// `verbatim_instance_id`, the `instanceId` the write supplied, in either
+    /// form; NULL when the broker minted it.
     pub verbatim_instance_id: Option<String>,
     /// `value_number`.
     pub value_number: Option<StoredNumber>,
@@ -136,7 +145,7 @@ pub fn mention_intent(intent: &TemporalAppendIntent, mentioned: &mut MentionedNa
     }
     for entry in &intent.entries {
         match entry {
-            TemporalAppendEntry::Observation { row } => {
+            TemporalAppendEntry::Observation { row, .. } => {
                 mentioned.attributes.push(row.attribute_name.clone());
                 mentioned.types.extend(row.value.datatype().map(EntityTypeName::from));
                 if let Some(metadata) = &row.metadata {
@@ -212,18 +221,36 @@ impl TemporalIntentRecord {
     }
 }
 
+impl TemporalEntryRecord {
+    /// The entry as one whose `instanceId` its write supplied: it holds the
+    /// identifier as text beside the UUID of one in the form the broker mints.
+    fn supplied(self) -> TemporalEntryRecord {
+        TemporalEntryRecord {
+            verbatim_instance_id: self
+                .generated_instance_id
+                .map(|uuid| RenderedInstanceId::Generated(uuid).to_string())
+                .or(self.verbatim_instance_id),
+            ..self
+        }
+    }
+}
+
 /// The record one entry waits in, its instants those of the write accepted at
 /// `recorded_at`.
 fn entry_record(entry: &TemporalAppendEntry, recorded_at: DateTime<Utc>, keys: &NameKeys) -> Result<TemporalEntryRecord, TemporalStoreError> {
     match entry {
-        TemporalAppendEntry::Observation { row } => {
+        TemporalAppendEntry::Observation { row, naming } => {
             let members = row
                 .metadata
                 .as_ref()
                 .map(|metadata| HistoryMembers::keyed(metadata, keys))
                 .transpose()?
                 .unwrap_or_default();
-            observation_record(row, &row.value, members, keys)
+            let entry = observation_record(row, &row.value, members, keys)?;
+            Ok(match naming {
+                InstanceNaming::Supplied => entry.supplied(),
+                InstanceNaming::Minted => entry,
+            })
         }
         TemporalAppendEntry::Tombstone {
             attribute_name,
@@ -279,7 +306,8 @@ fn entry_record(entry: &TemporalAppendEntry, recorded_at: DateTime<Utc>, keys: &
 }
 
 /// The entry `row` is recorded as, holding `value`, beside the `members` its
-/// metadata stores as.
+/// metadata stores as, its `instanceId` in the column its history row holds it
+/// in alone.
 ///
 /// # Errors
 ///

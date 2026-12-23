@@ -20,7 +20,11 @@ WITH
     "e"."value_datatype_key" AS "value_datatype_key",
     "e"."unit_code_id" AS "unit_code_id",
     "e"."value_boolean" AS "value_boolean",
-    "e"."verbatim_instance_id" AS "verbatim_instance_id",
+    (
+      CASE
+        WHEN ("e"."generated_instance_id" IS NULL) THEN "e"."verbatim_instance_id"
+      END
+    ) AS "verbatim_instance_id",
     "e"."value_number" AS "value_number",
     "e"."value_string" AS "value_string",
     "e"."value_language" AS "value_language",

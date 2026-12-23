@@ -9,7 +9,7 @@
 //!
 //! On the live branch while its queue holds intents, the read answers as it
 //! will once the drain applied them. The queued entries the application would
-//! write add their own shapes. A queued entry carrying a client `instanceId`
+//! write add their own shapes. A queued entry whose write supplied its `instanceId`
 //! replaces the recorded row of that instance on any dataset of its attribute
 //! (clause 4.5.7), and only the rows tell whether another instance of the
 //! stream still carries the replaced row's shape, so the streams of an Entity
@@ -30,7 +30,7 @@ use andromeda_postgresql_query::history_source::{
     HistoryBranch,
     HistoryOf,
     attribute_rows::pending_attribute_rows,
-    instance_replacement::{kept_beside_pending, queued_instance_replacements},
+    instance_replacement::{queued_instance_replacements, recorded_instance, unreplaced},
 };
 use andromeda_postgresql_schema::{
     current::Entities,
@@ -241,15 +241,12 @@ fn replaced_stream_shapes(branch: &HistoryBranch, keys: &[i32]) -> Option<Select
             Expr::col((Ah, AttributeHistory::StreamKey)).equals((Replaced, TemporalAttributeStreams::StreamKey)),
         )
         .and_where(named(keys))
-        .cond_where(stream_value_rows(Ah));
-    if let Some(kept) = kept_beside_pending(
-        branch.pending(),
-        Expr::col((Replaced, Entities::Id)),
-        Expr::col((Replaced, TemporalAttributeStreams::AttributeNameKey)),
-        Expr::col((Ah, AttributeHistory::VerbatimInstanceId)),
-    ) {
-        select.cond_where(kept);
-    }
+        .cond_where(stream_value_rows(Ah))
+        .and_where(unreplaced(
+            Expr::col((Replaced, Entities::Id)),
+            Expr::col((Replaced, TemporalAttributeStreams::AttributeNameKey)),
+            recorded_instance(Ah),
+        ));
     Some(select)
 }
 

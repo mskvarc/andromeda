@@ -7,7 +7,14 @@
 //! alike. Ordering ties keep breaking on the write identity, which a queued
 //! entry carries exactly as its recorded row will.
 
-use crate::history_source::{EntityHistory, HistoryBranch, HistoryOf, PendingEntries, instance_replacement::kept_beside_pending, pending};
+use crate::history_source::{
+    EntityHistory,
+    HistoryBranch,
+    HistoryOf,
+    PendingEntries,
+    instance_replacement::{HeldInstance, kept_beside_pending, recorded_instance},
+    pending,
+};
 use andromeda_postgresql_schema::{
     current::Entities,
     temporal::{AttributeHistory, TemporalAttributeStreams},
@@ -102,9 +109,12 @@ fn recorded_rows(schema: Option<&DynIden>, of: &HistoryOf, pending: PendingEntri
     of.narrow(&mut select, Expr::col((RecordedEvolution, Entities::Id)));
     if let Some(kept) = kept_beside_pending(
         pending,
-        Expr::col((RecordedEvolution, Entities::Id)),
-        Expr::col((RecordedStream, TemporalAttributeStreams::AttributeNameKey)),
-        Expr::col((RecordedRow, AttributeHistory::VerbatimInstanceId)),
+        of,
+        HeldInstance {
+            entity_id: Expr::col((RecordedEvolution, Entities::Id)),
+            attribute_key: Expr::col((RecordedStream, TemporalAttributeStreams::AttributeNameKey)),
+            instance: recorded_instance(RecordedRow),
+        },
     ) {
         select.cond_where(kept);
     }
@@ -258,6 +268,9 @@ mod tests {
         assert_statement_snapshot!("attribute-rows-a-recorded-row-a-queued-entry-replaces-is-left-out", statement);
     }
 
+    /// Whether a queued intent of the Entity names an instance is asked by the
+    /// identifier the read is narrowed to as well, which PostgreSQL answers once
+    /// rather than for every recorded row.
     #[test]
     fn the_entity_a_source_is_read_for_narrows_both_branches() {
         let of = HistoryOf::Entity(Expr::col((Alias::new("e"), Alias::new("id"))));

@@ -1,11 +1,13 @@
-//! The temperatures of a Room several brokers hold a version of one instance of, under one `instanceId`, among more
-//! others than one answer holds, for a test whose subject is which version a Snapshot stored (clauses 4.5.5.3 and
+//! The temperatures of a Room several brokers, or several writes, hold a version of one instance of, under one
+//! `instanceId`, for a test whose subject is which version a history or a Snapshot holds (clauses 4.5.2.2, 4.5.5.3 and
 //! 5.16.1.4).
 
 use crate::{
     aggregation_matcher::{has_aggregate, period},
+    attribute_matcher::any_attribute,
     broker::BrokerClient,
     captured_rooms::values,
+    evolution_matcher::instances,
     namespace::Namespace,
     nth::nth,
     room_readings::Room,
@@ -60,11 +62,20 @@ impl HeldTemperatures {
     /// # Errors
     ///
     /// Returns the error of the identifier, or of the instant for an hour no day has.
-    pub fn shared(mut self, namespace: &Namespace, value: i64, hour: u32) -> Result<HeldTemperatures> {
+    pub fn shared(self, namespace: &Namespace, value: i64, hour: u32) -> Result<HeldTemperatures> {
+        self.named(&namespace.urn_text("instance", 1).parse()?, value, hour)
+    }
+
+    /// These and the version of the instance `instance_id` names that is `value`, observed at `hour` o'clock.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the instant for an hour no day has.
+    pub fn named(mut self, instance_id: &InstanceId, value: i64, hour: u32) -> Result<HeldTemperatures> {
         self.0.push(Temperature {
             value,
             observed_at: on_the_day(hour * 3_600)?,
-            instance_id: Some(namespace.urn_text("instance", 1).parse()?),
+            instance_id: Some(instance_id.clone()),
         });
         Ok(self)
     }
@@ -107,6 +118,25 @@ impl HeldTemperatures {
         broker.temporal().create_or_update(&self.evolution(room)?).send().await?;
         Ok(())
     }
+}
+
+/// Requires `room` at `broker` to hold exactly the temperatures of `held`, each its number, the hour it was observed at
+/// and the `instanceId` that names it.
+///
+/// # Errors
+///
+/// Returns the error of a read the broker refuses, or of an hour no day has.
+pub async fn expect_held(broker: &BrokerClient, room: &Room, held: &[(i64, u32, &InstanceId)]) -> Result<()> {
+    let read = broker.with_accept(Accept::any()).temporal().retrieve(&room.id).send().await?;
+    let instances = instances(read.body(), "temperature").unwrap_or_default();
+    expect_that!(instances, len(eq(held.len())));
+    for (value, hour, instance_id) in held {
+        expect_that!(
+            instances,
+            contains(any_attribute().value(*value).observed_at(on_the_day(hour * 3_600)?).instance_id(instance_id)).times(eq(1))
+        );
+    }
+    Ok(())
 }
 
 /// The instant `second` seconds into 2026-11-06.

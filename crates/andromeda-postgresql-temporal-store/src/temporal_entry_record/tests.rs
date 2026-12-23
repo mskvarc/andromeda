@@ -34,6 +34,7 @@ use andromeda_postgresql_stored_values::{
 };
 use andromeda_temporal::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
+    instance_naming::InstanceNaming,
     scope_entry_kind::ScopeEntryKind,
     scope_observation::ScopeObservation,
 };
@@ -103,9 +104,15 @@ fn unit_and_accuracy() -> ObservationMetadata {
         .expect("the members are metadata")
 }
 
-/// An observation of `speed` holding `value`, recorded as `instance`.
+/// An observation of `speed` holding `value`, recorded as `instance`: one the
+/// broker named where the identity is generated, else one its write did.
 pub(crate) fn observation(value: TemporalValue, instance: InstanceIdentity, metadata: Option<ObservationMetadata>) -> TemporalAppendEntry {
+    let naming = match &instance {
+        InstanceIdentity::Generated(_) => InstanceNaming::Minted,
+        InstanceIdentity::Verbatim(_) => InstanceNaming::Supplied,
+    };
     TemporalAppendEntry::Observation {
+        naming,
         row: TemporalHistoryRow {
             attribute_name: SPEED.parse().expect("an attribute name"),
             attribute_type: AttributeType::Property,
@@ -120,6 +127,22 @@ pub(crate) fn observation(value: TemporalValue, instance: InstanceIdentity, meta
             stream_extent: StreamExtent::Whole,
         },
     }
+}
+
+/// The identifier a write supplied in the form the broker mints.
+pub(crate) const MINTED_ELSEWHERE: &str = "urn:ngsi-ld:attribute:instance:01a2a2f4-f7b0-71b1-8b9f-b30b42b54851";
+
+/// An observation of `speed` whose write supplied [`MINTED_ELSEWHERE`].
+pub(crate) fn observation_minted_elsewhere() -> TemporalAppendEntry {
+    let mut entry = observation(
+        TemporalValue::Boolean { flag: true, datatype: None },
+        InstanceIdentity::from_identifier(MINTED_ELSEWHERE.parse().expect("a URI")),
+        None,
+    );
+    if let TemporalAppendEntry::Observation { naming, .. } = &mut entry {
+        *naming = InstanceNaming::Supplied;
+    }
+    entry
 }
 
 #[test]
@@ -162,6 +185,23 @@ fn a_client_instance_id_is_held_verbatim() {
     assert_eq!(entry.verbatim_instance_id.as_deref(), Some("urn:x"));
     assert_eq!(entry.generated_instance_id, None);
     assert!(entry.sub_attributes.is_none() && entry.unit_code_id.is_none());
+}
+
+/// Clause 4.5.2.2 has an `instanceId` identify one instance uniquely, so the
+/// history may hold one a write names whoever minted it. The entry of such an
+/// instance keeps the identifier as the write supplied it beside the UUID its
+/// row will hold, which reaches the statements that look it up and claim it.
+#[test]
+fn an_instance_id_supplied_in_the_form_the_broker_mints_is_looked_up_as_any_other() {
+    let intent = intent(vec![observation_minted_elsewhere()]);
+    let entry = only_entry(&intent);
+    assert_eq!(entry.verbatim_instance_id.as_deref(), Some(MINTED_ELSEWHERE));
+    assert_eq!(
+        entry.generated_instance_id.map(|uuid| uuid.to_string()).as_deref(),
+        Some("01a2a2f4-f7b0-71b1-8b9f-b30b42b54851")
+    );
+    let record = TemporalIntentRecord::of(&intent, &keys(&intent)).expect("the intent is storable");
+    assert!(record.reaches(TemporalIntentReach::VerbatimInstance));
 }
 
 /// Clause 4.5.8: a deleted Relationship is recorded as an instance of the

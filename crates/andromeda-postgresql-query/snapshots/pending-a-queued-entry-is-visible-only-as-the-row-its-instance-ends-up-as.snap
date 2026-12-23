@@ -21,7 +21,11 @@ SELECT
   "pe"."value_datatype_key" AS "value_datatype_key",
   "pe"."unit_code_id" AS "unit_code_id",
   "pe"."value_boolean" AS "value_boolean",
-  "pe"."verbatim_instance_id" AS "verbatim_instance_id",
+  (
+    CASE
+      WHEN ("pe"."generated_instance_id" IS NULL) THEN "pe"."verbatim_instance_id"
+    END
+  ) AS "verbatim_instance_id",
   "pe"."value_number" AS "value_number",
   "pe"."value_string" AS "value_string",
   "pe"."value_language" AS "value_language",
@@ -78,14 +82,45 @@ WHERE
           WHERE
             "pr"."entity_id" = "pe"."entity_id"
             AND "pr"."attribute_name_key" = "pe"."attribute_name_key"
-            AND "pr"."verbatim_instance_id" = "pe"."verbatim_instance_id"
+            AND "pr"."verbatim_instance_id" IS NOT NULL
             AND "pr"."entry_kind" IN (1, 2)
+            AND "pr"."verbatim_instance_id" = "pe"."verbatim_instance_id"
             AND "pr"."intent_key" > "pe"."intent_key"
         )
       )
     )
     OR (
       "pe"."verbatim_instance_id" IS NULL
+      AND (
+        "pe"."entity_id" NOT IN (
+          SELECT
+            "pn"."entity_id"
+          FROM
+            "temporal_append_intents" AS "pn"
+          WHERE
+            4 = ANY("pn"."entry_needs")
+        )
+        OR (
+          NOT EXISTS (
+            SELECT
+              1
+            FROM
+              "temporal_append_entries" AS "pr"
+            WHERE
+              "pr"."entity_id" = "pe"."entity_id"
+              AND "pr"."attribute_name_key" = "pe"."attribute_name_key"
+              AND "pr"."verbatim_instance_id" IS NOT NULL
+              AND "pr"."entry_kind" IN (1, 2)
+              AND COALESCE(
+                "pr"."generated_instance_id"::text,
+                "pr"."verbatim_instance_id"
+              ) = COALESCE(
+                "pe"."generated_instance_id"::text,
+                "pe"."verbatim_instance_id"
+              )
+          )
+        )
+      )
       AND (
         NOT EXISTS (
           SELECT

@@ -3,6 +3,7 @@
 use crate::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
     error::TemporalError,
+    instance_naming::InstanceNaming,
     observed_instance::{ObservedInstance, declared_observed_at},
     reified_scope::scope_observations,
     scope_entry_kind::ScopeEntryKind,
@@ -171,6 +172,7 @@ fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance,
         instance_id,
         metadata,
     } = observed;
+    let (instance, naming) = added_instance(instance_id);
     TemporalAppendEntry::Observation {
         row: TemporalHistoryRow {
             attribute_name: attribute_name.clone(),
@@ -187,10 +189,11 @@ fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance,
             // modified at the instant the write was accepted.
             created_at: Some(recorded_at),
             modified_at: Some(recorded_at),
-            instance: EvolutionInstance::Attribute(instance_id.map_or_else(InstanceIdentity::generate, InstanceIdentity::from_identifier)),
+            instance,
             metadata,
             stream_extent: StreamExtent::Whole,
         },
+        naming,
     }
 }
 
@@ -211,6 +214,7 @@ fn deletion_entry(attribute_name: &AttributeName, deleted: DeletedInstance, reco
         observed_at,
         instance_id,
     } = deleted;
+    let (instance, naming) = added_instance(instance_id);
     TemporalAppendEntry::Observation {
         row: TemporalHistoryRow {
             attribute_name: attribute_name.clone(),
@@ -221,11 +225,22 @@ fn deletion_entry(attribute_name: &AttributeName, deleted: DeletedInstance, reco
             recorded_at,
             created_at: None,
             modified_at: None,
-            instance: EvolutionInstance::Attribute(instance_id.map_or_else(InstanceIdentity::generate, InstanceIdentity::from_identifier)),
+            instance,
             metadata: None,
             stream_extent: StreamExtent::Whole,
         },
+        naming,
     }
+}
+
+/// The identity an instance the write adds is recorded under, and who gave
+/// it: the `instanceId` the write names, else one minted for the instance.
+fn added_instance(instance_id: Option<Identifier>) -> (EvolutionInstance, InstanceNaming) {
+    let (identity, naming) = match instance_id {
+        Some(identifier) => (InstanceIdentity::from_identifier(identifier), InstanceNaming::Supplied),
+        None => (InstanceIdentity::generate(), InstanceNaming::Minted),
+    };
+    (EvolutionInstance::Attribute(identity), naming)
 }
 
 /// Refuse entries giving one `instanceId` to two instances of one attribute.
@@ -246,7 +261,7 @@ fn refuse_repeated_instance_ids(entries: &[TemporalAppendEntry]) -> Result<(), T
     let repeated = entries
         .iter()
         .filter_map(|entry| match entry {
-            TemporalAppendEntry::Observation { row } => match &row.instance {
+            TemporalAppendEntry::Observation { row, .. } => match &row.instance {
                 EvolutionInstance::Attribute(instance) => Some((&row.attribute_name, instance)),
                 EvolutionInstance::Scope => None,
             },

@@ -38,7 +38,11 @@
 
 use crate::{
     bucket_window::BucketWindow,
-    history_source::{HistoryBranch, HistoryOf, instance_replacement::kept_beside_pending},
+    history_source::{
+        HistoryBranch,
+        HistoryOf,
+        instance_replacement::{HeldInstance, kept_beside_pending, recorded_instance},
+    },
     stored_geometry::GeometryBox,
 };
 use andromeda_postgresql_schema::{
@@ -97,7 +101,8 @@ pub(crate) fn bucketed_geometries(
     probe
         .expr(int_literal(1))
         .from(qualified(schema, TemporalAttributeStreams::Table).alias(ProbedStream));
-    correlate(&mut probe, branch, of, row(AttributeHistory::VerbatimInstanceId));
+    // clone: the rows' alias names the instance each row holds.
+    correlate(&mut probe, branch, of, recorded_instance(rows.clone()));
     probe
         .join_lateral(JoinType::Join, probed_buckets(schema, window), ProbedBucket, SimpleExpr::from(true))
         .join_as(
@@ -142,8 +147,8 @@ fn probed_buckets(schema: Option<&DynIden>, window: &BucketWindow) -> SelectStat
 /// Narrow `probe` to the streams of the Evolution `of` names: by the surrogate
 /// key the stream carries over recorded rows alone; where the branch reads its
 /// queue, by the identifier of the stream's identity row, keeping only the
-/// rows no queued entry replaces, whose client `instanceId` `verbatim` reads.
-fn correlate(probe: &mut SelectStatement, branch: &HistoryBranch, of: &HistoryOf, verbatim: SimpleExpr) {
+/// rows whose `instance` no queued entry replaces.
+fn correlate(probe: &mut SelectStatement, branch: &HistoryBranch, of: &HistoryOf, instance: SimpleExpr) {
     if let Some(key) = branch.evolution_key(of) {
         // clone: the key stays with the read, which every source of it shares.
         probe.and_where(Expr::col((ProbedStream, TemporalAttributeStreams::EntityKey)).eq(key.clone()));
@@ -158,9 +163,12 @@ fn correlate(probe: &mut SelectStatement, branch: &HistoryBranch, of: &HistoryOf
     of.narrow(probe, Expr::col((ProbedEvolution, Entities::Id)));
     if let Some(kept) = kept_beside_pending(
         branch.pending(),
-        Expr::col((ProbedEvolution, Entities::Id)),
-        Expr::col((ProbedStream, TemporalAttributeStreams::AttributeNameKey)),
-        verbatim,
+        of,
+        HeldInstance {
+            entity_id: Expr::col((ProbedEvolution, Entities::Id)),
+            attribute_key: Expr::col((ProbedStream, TemporalAttributeStreams::AttributeNameKey)),
+            instance,
+        },
     ) {
         probe.cond_where(kept);
     }

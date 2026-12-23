@@ -63,7 +63,7 @@ pub(crate) mod horizon_raise;
 pub mod hypertable_policy;
 /// Reading the Scope event in force when a split query's window opens.
 pub(crate) mod in_effect_scope_read;
-/// The invariant that one client-supplied `instanceId` names one attribute
+/// The invariant that one supplied `instanceId` names one attribute
 /// instance across every sibling `datasetId` stream of an attribute, and the
 /// race a statement meeting it lost.
 pub mod instance_claim_race;

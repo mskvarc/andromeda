@@ -4,6 +4,9 @@
 //! reading it while it is still queued take the same values from it: the
 //! application inserts them, the live history sources project them, and the
 //! one mapping here keeps the two from disagreeing.
+//!
+//! An entry also keeps the `instanceId` its write supplied, which a row whose
+//! UUID spells the identifier already does not repeat.
 
 use andromeda_postgresql_schema::{
     temporal::{AttributeHistory, ScopeHistory},
@@ -14,7 +17,7 @@ use andromeda_postgresql_seaquery::{
     pg_type::PostgresType,
     postgis::{reach_or_geometry, repaired_when_invalid},
 };
-use sea_query::SimpleExpr;
+use sea_query::{CaseStatement, ExprTrait, SimpleExpr};
 
 /// How an entry field's value is recorded in its column.
 #[derive(Clone, Copy)]
@@ -25,15 +28,19 @@ enum Recorded {
     RepairedWhenInvalid,
     /// A label path, cast to the `ltree` a `scopeQ` matches.
     AsLtree,
+    /// As the entry holds it, NULL beside a `generated_instance_id`, which
+    /// identifies the instance alone.
+    UnlessGenerated,
 }
 
 impl Recorded {
-    /// `value` as it is recorded.
-    fn of(self, value: SimpleExpr) -> SimpleExpr {
+    /// `value` as it is recorded, `field` reading one field of its entry.
+    fn of(self, value: SimpleExpr, field: impl Fn(TemporalEntry) -> SimpleExpr) -> SimpleExpr {
         match self {
             Recorded::AsHeld => value,
             Recorded::RepairedWhenInvalid => repaired_when_invalid(value),
             Recorded::AsLtree => cast(value, PostgresType::Ltree),
+            Recorded::UnlessGenerated => CaseStatement::new().case(field(TemporalEntry::GeneratedInstanceId).is_null(), value).into(),
         }
     }
 }
@@ -54,7 +61,11 @@ const ATTRIBUTE_FIELDS: [(AttributeHistory, TemporalEntry, Recorded); 25] = [
     (AttributeHistory::ValueDatatypeKey, TemporalEntry::ValueDatatypeKey, Recorded::AsHeld),
     (AttributeHistory::UnitCodeId, TemporalEntry::UnitCodeId, Recorded::AsHeld),
     (AttributeHistory::ValueBoolean, TemporalEntry::ValueBoolean, Recorded::AsHeld),
-    (AttributeHistory::VerbatimInstanceId, TemporalEntry::VerbatimInstanceId, Recorded::AsHeld),
+    (
+        AttributeHistory::VerbatimInstanceId,
+        TemporalEntry::VerbatimInstanceId,
+        Recorded::UnlessGenerated,
+    ),
     (AttributeHistory::ValueNumber, TemporalEntry::ValueNumber, Recorded::AsHeld),
     (AttributeHistory::ValueString, TemporalEntry::ValueString, Recorded::AsHeld),
     (AttributeHistory::ValueLanguage, TemporalEntry::ValueLanguage, Recorded::AsHeld),
@@ -103,9 +114,10 @@ pub fn scope_value_columns() -> [ScopeHistory; 7] {
 ///
 /// The geometry is recorded as written, and `value_geometry_valid` derives
 /// its repaired form from the same field: the one value the entry does not
-/// hold as it is recorded.
+/// hold as it is recorded. The `instanceId` its write supplied is recorded as
+/// text only where no UUID spells it, so a row names its instance once.
 pub fn attribute_entry_values(field: impl Fn(TemporalEntry) -> SimpleExpr) -> [(AttributeHistory, SimpleExpr); 25] {
-    ATTRIBUTE_FIELDS.map(|(column, entry, recorded)| (column, recorded.of(field(entry))))
+    ATTRIBUTE_FIELDS.map(|(column, entry, recorded)| (column, recorded.of(field(entry), &field)))
 }
 
 /// What a stream extent grows by for an attribute entry, `field` reading one
@@ -123,7 +135,7 @@ pub fn recorded_extent(field: impl Fn(TemporalEntry) -> SimpleExpr) -> SimpleExp
 ///
 /// The label path is cast to the `ltree` a `scopeQ` matches.
 pub fn scope_entry_values(field: impl Fn(TemporalEntry) -> SimpleExpr) -> [(ScopeHistory, SimpleExpr); 7] {
-    SCOPE_FIELDS.map(|(column, entry, recorded)| (column, recorded.of(field(entry))))
+    SCOPE_FIELDS.map(|(column, entry, recorded)| (column, recorded.of(field(entry), &field)))
 }
 
 #[cfg(test)]
@@ -142,6 +154,8 @@ mod tests {
         select
     }
 
+    /// An `instanceId` a write supplied in the form the broker mints is
+    /// recorded as its UUID alone, whatever text its entry keeps of it.
     #[test]
     fn an_attribute_entry_records_each_field_in_its_column_and_the_geometry_as_written_beside_its_repair() {
         let statement =

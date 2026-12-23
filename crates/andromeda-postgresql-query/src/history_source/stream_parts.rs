@@ -8,10 +8,11 @@
 
 use crate::history_source::{
     HistoryBranch,
+    HistoryOf,
     HistoryStream,
     PendingEntries,
     attribute_rows::{IDENTITY_COLUMNS, RecordedRow},
-    instance_replacement::kept_beside_pending,
+    instance_replacement::{HeldInstance, kept_beside_pending, recorded_instance},
     pending,
 };
 use andromeda_postgresql_schema::temporal::AttributeHistory;
@@ -41,9 +42,12 @@ fn recorded_stream_rows(schema: Option<&DynIden>, stream: &HistoryStream, pendin
         .and_where(Expr::col((RecordedRow, AttributeHistory::StreamKey)).eq(stream.column(HistoryGrain::StreamKey)));
     if let Some(kept) = kept_beside_pending(
         pending,
-        stream.column(HistoryGrain::EntityId),
-        stream.column(HistoryGrain::AttributeNameKey),
-        Expr::col((RecordedRow, AttributeHistory::VerbatimInstanceId)),
+        &HistoryOf::Entity(stream.column(HistoryGrain::EntityId)),
+        HeldInstance {
+            entity_id: stream.column(HistoryGrain::EntityId),
+            attribute_key: stream.column(HistoryGrain::AttributeNameKey),
+            instance: recorded_instance(RecordedRow),
+        },
     ) {
         select.cond_where(kept);
     }

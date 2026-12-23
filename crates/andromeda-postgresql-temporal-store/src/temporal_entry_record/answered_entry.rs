@@ -201,7 +201,7 @@ mod tests {
     /// The observation of `speed` holding `value` with `metadata`.
     fn answered(value: TemporalValue, metadata: Option<ObservationMetadata>) -> TemporalHistoryRow {
         match observation(value, InstanceIdentity::generate(), metadata) {
-            TemporalAppendEntry::Observation { row } => row,
+            TemporalAppendEntry::Observation { row, .. } => row,
             other @ (TemporalAppendEntry::Tombstone { .. } | TemporalAppendEntry::Scope { .. }) => panic!("an observation: {other:?}"),
         }
     }

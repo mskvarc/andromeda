@@ -168,10 +168,10 @@ pub(crate) fn join_attribute_names(select: &mut SelectStatement) {
 
 /// Project every column a history row carries.
 ///
-/// The two instance-identity columns are projected side by side: a broker-minted
-/// identifier is a `UUID` rendered through the permanent URN template, a
-/// client-supplied one (clause 4.5.7 requires it to survive) is the stored text,
-/// and exactly one of them is populated on every row.
+/// The two instance-identity columns are projected side by side: an identifier
+/// in the form the broker mints is a `UUID` rendered through the permanent URN
+/// template, any other (clause 4.5.7 requires a client's to survive) is the
+/// stored text, and exactly one of them is populated on every row.
 pub(crate) fn project_base_columns(select: &mut SelectStatement) {
     for column in [
         AttributeHistory::RecordedAt,

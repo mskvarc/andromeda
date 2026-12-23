@@ -15,16 +15,19 @@ use uuid::Uuid;
 /// repeat the URN prefix on every history row, so the two populations are held
 /// apart and one instance carries exactly one of them.
 ///
-/// A broker-minted identifier keeps only its [`Uuid`] and is re-rendered
-/// through the permanently stable template. A client-supplied
-/// identifier, and any older broker-minted spelling the template cannot
-/// reproduce byte for byte, is kept verbatim, because re-rendering it would
-/// hand a client a different identifier than the one it already holds.
+/// An identifier in the form the broker mints keeps only its [`Uuid`] and is
+/// re-rendered through the permanently stable template. Any other, an older
+/// broker-minted spelling the template cannot reproduce byte for byte among
+/// them, is kept verbatim, because re-rendering it would hand a client a
+/// different identifier than the one it already holds.
+///
+/// The shape does not say who gave the identifier: a client that copies a
+/// history writes the ones the broker minted for it.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum InstanceIdentity {
-    /// The broker minted the identifier and keeps only its UUID.
+    /// An identifier in the form the broker mints, kept as its UUID alone.
     Generated(Uuid),
-    /// The identifier is kept exactly as it was received.
+    /// Any other identifier, kept exactly as it was received.
     Verbatim(Identifier),
 }
 

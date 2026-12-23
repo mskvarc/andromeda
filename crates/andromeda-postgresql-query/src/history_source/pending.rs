@@ -10,13 +10,18 @@
 //!   applying the intents one after the other leaves it; an observation of an
 //!   Entity with neither stays queued until one exists, and is not visible
 //!   until then.
-//! - An attribute entry carrying a client `instanceId` replaces the recorded
-//!   row of that instance on any dataset of the attribute (clause 4.5.7), and
-//!   a later queued entry naming the same instance replaces it in turn.
-//! - An attribute entry without one whose write identity is already recorded
-//!   lands on nothing, the history insert ignoring the conflict.
+//! - An attribute entry whose write supplied its `instanceId` replaces the
+//!   recorded row of that instance on any dataset of the attribute (clause
+//!   4.5.7), and a later queued entry naming the same instance replaces it in
+//!   turn.
+//! - An attribute entry whose instance the broker named is new, so no earlier
+//!   entry can name it. A read answers the identifier while the entry is still
+//!   queued, and an entry whose write supplied that identifier replaces it as it
+//!   replaces a recorded row.
+//! - An attribute entry of such an instance whose write identity is already
+//!   recorded lands on nothing, the history insert ignoring the conflict.
 //! - A Scope entry whose write identity is already recorded lands on
-//!   nothing, as an attribute entry without a client `instanceId` does.
+//!   nothing, as an attribute entry without a supplied `instanceId` does.
 //! - A Scope assertion is written only where the Scope in force at its write
 //!   differs, judged against the recorded Scope events and the earlier queued
 //!   ones by the one judgement the application applies too.
@@ -33,7 +38,7 @@
 use crate::history_source::{
     HistoryOf,
     HistoryStream,
-    instance_replacement::{ReplacingEntry, naming_instance},
+    instance_replacement::{HeldInstance, ReplacingEntry, kept_beside_queued, naming_entries, queued_instance},
 };
 use andromeda_postgresql_schema::{
     current::Entities,
@@ -164,15 +169,16 @@ fn recorded_under_entry_identity(history: TableRef, [recorded_at, write_id, writ
 }
 
 /// Whether the attribute entry under `pe` is the row its instance ends up
-/// as: a client `instanceId` no later queued entry names again, or a write
-/// identity no row recorded in `schema` holds.
-fn lands(schema: Option<&DynIden>) -> Condition {
-    let mut replaced = naming_instance(
-        entry(TemporalAppendEntries::EntityId),
-        entry(TemporalEntry::AttributeNameKey),
-        entry(TemporalEntry::VerbatimInstanceId),
-    );
-    replaced.and_where(Expr::col((ReplacingEntry, TemporalAppendEntries::IntentKey)).gt(entry(TemporalAppendEntries::IntentKey)));
+/// as: a supplied `instanceId` no later queued entry names again, or one the
+/// broker minted that no queued entry names, under a write identity no row
+/// recorded in `schema` holds.
+///
+/// `of` is whose entries the read takes.
+fn lands(schema: Option<&DynIden>, of: &HistoryOf) -> Condition {
+    let mut replaced = naming_entries(entry(TemporalAppendEntries::EntityId), entry(TemporalEntry::AttributeNameKey));
+    replaced
+        .and_where(Expr::col((ReplacingEntry, TemporalEntry::VerbatimInstanceId)).eq(entry(TemporalEntry::VerbatimInstanceId)))
+        .and_where(Expr::col((ReplacingEntry, TemporalAppendEntries::IntentKey)).gt(entry(TemporalAppendEntries::IntentKey)));
     let recorded = recorded_under_entry_identity(
         qualified(schema, AttributeHistory::Table).alias(RecordedRow),
         [
@@ -187,7 +193,19 @@ fn lands(schema: Option<&DynIden>) -> Condition {
                 .add(entry(TemporalEntry::VerbatimInstanceId).is_not_null())
                 .add(Expr::exists(replaced).not()),
         )
-        .add(Condition::all().add(entry(TemporalEntry::VerbatimInstanceId).is_null()).add(recorded.not()))
+        .add(
+            Condition::all()
+                .add(entry(TemporalEntry::VerbatimInstanceId).is_null())
+                .add(kept_beside_queued(
+                    of,
+                    HeldInstance {
+                        entity_id: entry(TemporalAppendEntries::EntityId),
+                        attribute_key: entry(TemporalEntry::AttributeNameKey),
+                        instance: queued_instance(PendingEntry),
+                    },
+                ))
+                .add(recorded.not()),
+        )
 }
 
 /// The queued attribute entries the application would write, as rows of the
@@ -208,7 +226,7 @@ pub(crate) fn attribute_rows(schema: Option<&DynIden>, of: &HistoryOf) -> Select
         .from_as(TemporalAppendEntries::Table, PendingEntry)
         .and_where(entry_kind_in(PendingEntry, &ATTRIBUTE_KINDS))
         .cond_where(applied(schema))
-        .cond_where(lands(schema));
+        .cond_where(lands(schema, of));
     of.narrow(&mut select, entry(TemporalAppendEntries::EntityId));
     select
 }
@@ -426,9 +444,11 @@ mod tests {
         );
     }
 
-    /// Clause 4.5.7: a queued entry naming a client `instanceId` replaces the
-    /// recorded row of that instance and is replaced by a later one, and an
-    /// entry without one whose write identity is recorded lands on nothing.
+    /// Clause 4.5.7: a queued entry whose write supplied its `instanceId` replaces the
+    /// recorded row of that instance and is replaced by a later one. An entry
+    /// whose instance the broker named gives way to any entry supplying that
+    /// identifier, since a read answers it before the drain applied the entry,
+    /// and lands on nothing where its write identity is recorded.
     #[test]
     fn a_queued_entry_is_visible_only_as_the_row_its_instance_ends_up_as() {
         assert_statement_snapshot!("pending-a-queued-entry-is-visible-only-as-the-row-its-instance-ends-up-as", statement());

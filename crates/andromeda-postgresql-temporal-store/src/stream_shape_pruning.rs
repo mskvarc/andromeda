@@ -5,8 +5,8 @@
 //! stream's mask when it records an instance of one the mask lacks, and never
 //! clears one. A path that removes or modifies
 //! recorded instances (a clause 5.6.14 modification, a clause 5.6.15
-//! deletion, a client `instanceId` a later write replaces under clause 4.5.7,
-//! a windowed deletion, operator retention) prunes the streams it touched: a
+//! deletion, an instance a later write names again under clause 4.5.7, a
+//! windowed deletion, operator retention) prunes the streams it touched: a
 //! combination stays while one instance of the stream still carries it and
 //! goes with the last, so the catalogue answers clause 5.7.4.4 as the
 //! instances that exist do.

@@ -104,6 +104,12 @@ const fn evolution_step() -> Step {
 /// reads the entries' values. Every statement reading attribute entries after
 /// the evolutions are written reads the keys of the ones the application
 /// created, which decide the ends of an instance it records.
+///
+/// The claims are staked in the live branch alone, where a drain applies
+/// several intents of one Entity at once. A Snapshot branch has no queue, so
+/// an application there records one commit, which holds one intent for an Entity
+/// and the lock on its identity row: the replacement it reads first already
+/// sees every instance the branch holds.
 fn sequenced_steps() -> Vec<Step> {
     let identities = EntryReads::Identities;
     vec![
@@ -125,8 +131,9 @@ fn sequenced_steps() -> Vec<Step> {
             Some(TemporalIntentReach::VerbatimInstance),
             identities,
             StepStatement::ReleasedClaims,
-        ),
-        Step::of(StepRole::Claim, Some(TemporalIntentReach::VerbatimInstance), identities, StepStatement::Claims),
+        )
+        .in_live_branch(),
+        Step::of(StepRole::Claim, Some(TemporalIntentReach::VerbatimInstance), identities, StepStatement::Claims).in_live_branch(),
         Step::of(
             StepRole::Write,
             Some(TemporalIntentReach::AttributeEntry),

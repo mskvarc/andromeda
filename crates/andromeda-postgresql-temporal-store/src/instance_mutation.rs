@@ -14,7 +14,7 @@ use crate::{
         grow_stream_extent_statement,
         grow_stream_shapes_statement,
         instance_horizon_statement,
-        release_verbatim_instance_claim_statement,
+        release_instance_claim_statement,
         select_instances_statements,
         update_instance_statement,
     },
@@ -95,16 +95,12 @@ impl TemporalRepository {
         if deleted == 0 {
             return Err(TemporalStoreError::NotFound(instance_not_found(instance)));
         }
-        // A broker-minted identifier never claims a row in the first place,
-        // so only a verbatim one has a claim to
-        // release. Releasing it here is what lets a client reuse the
-        // `instanceId` of an instance it has just deleted.
-        if let InstanceIdentity::Verbatim(identifier) = instance {
-            release_verbatim_instance_claim_statement(target, identifier, entity_id, attribute)
-                .to_query()
-                .execute(&mut *tx)
-                .await?;
-        }
+        // The row does not tell whether a write supplied its `instanceId`, so
+        // the claim that write staked is released by the identifier itself.
+        release_instance_claim_statement(target, instance, entity_id, attribute)
+            .to_query()
+            .execute(&mut *tx)
+            .await?;
         prune_stream_shapes(&mut tx, schema.as_ref(), &stream_keys).await?;
         tx.commit().await?;
         Ok(())

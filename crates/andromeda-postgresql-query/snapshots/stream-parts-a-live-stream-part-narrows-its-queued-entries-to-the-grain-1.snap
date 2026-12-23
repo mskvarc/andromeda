@@ -38,7 +38,17 @@ FROM
 WHERE
   "rh"."stream_key" = "st"."stream_key"
   AND (
-    "rh"."verbatim_instance_id" IS NULL
+    (
+      NOT EXISTS (
+        SELECT
+          1
+        FROM
+          "temporal_append_intents" AS "pn"
+        WHERE
+          4 = ANY("pn"."entry_needs")
+          AND "pn"."entity_id" = "st"."entity_id"
+      )
+    )
     OR (
       NOT EXISTS (
         SELECT
@@ -48,8 +58,15 @@ WHERE
         WHERE
           "pr"."entity_id" = "st"."entity_id"
           AND "pr"."attribute_name_key" = "st"."attribute_name_key"
-          AND "pr"."verbatim_instance_id" = "rh"."verbatim_instance_id"
+          AND "pr"."verbatim_instance_id" IS NOT NULL
           AND "pr"."entry_kind" IN (1, 2)
+          AND COALESCE(
+            "pr"."generated_instance_id"::text,
+            "pr"."verbatim_instance_id"
+          ) = COALESCE(
+            "rh"."generated_instance_id"::text,
+            "rh"."verbatim_instance_id"
+          )
       )
     )
   )

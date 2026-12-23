@@ -2,6 +2,7 @@
 
 use crate::{
     error::TemporalError,
+    instance_naming::InstanceNaming,
     intent_preparation::prepare,
     scope_entry_kind::ScopeEntryKind,
     scope_observation::ScopeObservation,
@@ -77,6 +78,9 @@ pub enum TemporalAppendEntry {
     Observation {
         /// Fully interpreted neutral history row.
         row: TemporalHistoryRow,
+        /// Who gave the instance its `instanceId`, which decides whether the
+        /// history can hold the instance already.
+        naming: InstanceNaming,
     },
     /// End of one temporal attribute instance.
     Tombstone {
@@ -242,6 +246,7 @@ impl TemporalAppendIntent {
 mod tests {
     use crate::{
         append_intent::{TemporalAppendEntry, TemporalAppendIntent, TemporalObservationIdentity},
+        instance_naming::InstanceNaming,
         scope_entry_kind::ScopeEntryKind,
         scope_observation::ScopeObservation,
         write_purpose::TemporalWritePurpose,
@@ -306,7 +311,7 @@ mod tests {
         )
         .expect("valid history")
         .expect("non-empty intent");
-        let TemporalAppendEntry::Observation { row } = &intent.entries[0] else {
+        let TemporalAppendEntry::Observation { row, naming } = &intent.entries[0] else {
             return;
         };
         pretty_assertions::assert_eq!(
@@ -319,6 +324,7 @@ mod tests {
         pretty_assertions::assert_eq!(intent.record.recorded_at(), recorded_at);
         pretty_assertions::assert_eq!(row.recorded_at, recorded_at);
         assert!(matches!(row.instance, EvolutionInstance::Attribute(InstanceIdentity::Generated(_))));
+        pretty_assertions::assert_eq!(*naming, InstanceNaming::Minted);
     }
 
     /// Clause 4.5.6 makes the Temporal Evolution "the Entity [...] as mandated

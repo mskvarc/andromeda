@@ -3,6 +3,7 @@
 use crate::{
     append_intent::TemporalAppendEntry,
     error::TemporalError,
+    instance_naming::InstanceNaming,
     intent_preparation::prepare,
     scope_entry_kind::ScopeEntryKind,
     scope_observation::ScopeObservation,
@@ -86,7 +87,19 @@ fn rows(entries: &[TemporalAppendEntry]) -> Vec<&TemporalHistoryRow> {
     entries
         .iter()
         .filter_map(|entry| match entry {
-            TemporalAppendEntry::Observation { row } => Some(row),
+            TemporalAppendEntry::Observation { row, .. } => Some(row),
+            TemporalAppendEntry::Tombstone { .. } | TemporalAppendEntry::Scope { .. } => None,
+        })
+        .collect()
+}
+
+/// Who named each instance among `entries`, beside the identity it is recorded
+/// under.
+fn namings(entries: &[TemporalAppendEntry]) -> Vec<(&EvolutionInstance, InstanceNaming)> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            TemporalAppendEntry::Observation { row, naming } => Some((&row.instance, *naming)),
             TemporalAppendEntry::Tombstone { .. } | TemporalAppendEntry::Scope { .. } => None,
         })
         .collect()
@@ -396,6 +409,40 @@ fn every_written_instance_is_its_own_observation() {
     );
 }
 
+/// Clause 4.5.2.2 has an `instanceId` identify one instance uniquely, so an
+/// instance the write names, one its evolution states deleted among them, may
+/// be one the history holds, however the identifier is spelled. Only the
+/// instance the broker names itself is new for certain.
+#[test]
+fn an_instance_the_write_names_in_the_spelling_the_broker_mints_is_told_from_a_minted_one() {
+    let minted_elsewhere = "urn:ngsi-ld:attribute:instance:01a2a2f4-f7b0-71b1-8b9f-b30b42b54851";
+    let entries = prepared(&[written(&json!([{
+        "@id": entity_id(),
+        "@type": [VEHICLE],
+        "https://example.com/speed": [
+            {
+                "@type": [PROPERTY],
+                "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 55}],
+                "https://uri.etsi.org/ngsi-ld/instanceId": [{"@id": minted_elsewhere}]
+            },
+            {
+                "@type": [PROPERTY],
+                "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "urn:ngsi-ld:null"}],
+                "https://uri.etsi.org/ngsi-ld/deletedAt": [{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": "2020-08-01T12:00:00Z"}],
+                "https://uri.etsi.org/ngsi-ld/instanceId": [{"@id": "urn:ngsi-ld:instance:1"}]
+            },
+            {"@type": [PROPERTY], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 61}]}
+        ]
+    }]))]);
+
+    let namings = namings(&entries);
+    let supplied = |id: &str| EvolutionInstance::Attribute(InstanceIdentity::from_identifier(id.parse().expect("valid URI")));
+    pretty_assertions::assert_eq!(namings.len(), 3);
+    pretty_assertions::assert_eq!(namings[0], (&supplied(minted_elsewhere), InstanceNaming::Supplied));
+    pretty_assertions::assert_eq!(namings[1], (&supplied("urn:ngsi-ld:instance:1"), InstanceNaming::Supplied));
+    pretty_assertions::assert_eq!(namings[2].1, InstanceNaming::Minted);
+}
+
 /// Table 5.2.5-2 makes `instanceId` output-only and clause 5.2.5 has the
 /// broker ignore one a producer writes through the Core API, so the instance a
 /// Core write adds to the Temporal Evolution is given a minted identity.
@@ -416,6 +463,7 @@ fn a_core_write_records_a_minted_instance_id_whatever_the_producer_wrote() {
         "{:?}",
         rows[0].instance
     );
+    pretty_assertions::assert_eq!(namings(&entries)[0].1, InstanceNaming::Minted);
 }
 
 /// The entity state a Property holding a `DateTime`-typed `raw` value

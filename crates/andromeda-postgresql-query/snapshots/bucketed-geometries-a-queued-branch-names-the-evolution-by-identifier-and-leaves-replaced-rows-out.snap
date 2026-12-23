@@ -23,7 +23,17 @@ FROM
 WHERE
   "qe"."id" = "e"."id"
   AND (
-    "qh"."verbatim_instance_id" IS NULL
+    (
+      NOT EXISTS (
+        SELECT
+          1
+        FROM
+          "temporal_append_intents" AS "pn"
+        WHERE
+          4 = ANY("pn"."entry_needs")
+          AND "pn"."entity_id" = "e"."id"
+      )
+    )
     OR (
       NOT EXISTS (
         SELECT
@@ -31,10 +41,17 @@ WHERE
         FROM
           "temporal_append_entries" AS "pr"
         WHERE
-          "pr"."entity_id" = "qe"."id"
+          "pr"."entity_id" = "e"."id"
           AND "pr"."attribute_name_key" = "qs"."attribute_name_key"
-          AND "pr"."verbatim_instance_id" = "qh"."verbatim_instance_id"
+          AND "pr"."verbatim_instance_id" IS NOT NULL
           AND "pr"."entry_kind" IN (1, 2)
+          AND COALESCE(
+            "pr"."generated_instance_id"::text,
+            "pr"."verbatim_instance_id"
+          ) = COALESCE(
+            "qh"."generated_instance_id"::text,
+            "qh"."verbatim_instance_id"
+          )
       )
     )
   )

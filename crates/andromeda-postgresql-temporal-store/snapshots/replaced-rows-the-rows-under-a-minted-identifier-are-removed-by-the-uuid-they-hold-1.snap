@@ -1,0 +1,21 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/intent_application/replaced_rows.rs
+---
+DELETE FROM
+  "attribute_history"
+WHERE
+  "stream_key" = $1
+  AND "recorded_at" >= $2
+  AND "recorded_at" <= $3
+  AND ("stream_key", "generated_instance_id") IN (
+    SELECT
+      "replaced"."stream_key",
+      "replaced"."generated_instance_id"
+    FROM
+      UNNEST($4::bigint[], $5::uuid[]) AS replaced(stream_key, generated_instance_id)
+  )
+1: BigInt 13
+2: ChronoDateTimeUtc '2026-06-03 00:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2026-06-03 00:00:00.000000 +00:00'
+4: Array ARRAY [13]
+5: Array ARRAY ['01a2a2f4-f7b0-71b1-8b9f-b30b42b54851']

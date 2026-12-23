@@ -3,8 +3,8 @@
 //!
 //! Clause 5.6.15 addresses one instance of one temporal attribute by its
 //! `instanceId`, and that identifier is stored in one of two columns: the bare
-//! UUID of a broker-minted identifier, or the verbatim text of one a client
-//! supplied. Every statement here addresses the column that matches the
+//! UUID of one in the form the broker mints, or the text of any other.
+//! Every statement on a history row addresses the column that matches the
 //! identity it is given, so each reads the partial index that covers it
 //! instead of an `OR` the planner has to resolve with a scan.
 //!
@@ -58,7 +58,7 @@ use sea_query::{
 use uuid::Uuid;
 
 /// The `attribute_history` column the identity is addressed through: the bare
-/// UUID of a broker-minted identifier, or the verbatim text of a client's.
+/// UUID of an identifier in the form the broker mints, or the text of any other.
 const fn identity_column(instance: &InstanceIdentity) -> AttributeHistory {
     match instance {
         InstanceIdentity::Generated(_) => AttributeHistory::GeneratedInstanceId,
@@ -114,15 +114,19 @@ pub(crate) fn delete_instance_statement(instance: &InstanceIdentity, target: &Co
         .to_owned()
 }
 
-/// Free the `(entity, attribute, verbatim instanceId)` claim a deleted
-/// instance held, so a future write may reuse the identifier (clause 4.5.7
-/// does not reserve a deleted instance's identity forever).
+/// Free the `(entity, attribute, instanceId)` claim a deleted instance held,
+/// so a future write may reuse the identifier (clause 4.5.7 does not reserve a
+/// deleted instance's identity forever).
+///
+/// A claim holds the identifier as text in either form. The row does not tell
+/// whether its write supplied it, so the statement removes nothing for an
+/// instance the broker named.
 ///
 /// The claim names its attribute by dictionary key; the entity is resolved
 /// through a correlated `EXISTS`, since sea-query has no `DELETE … USING`.
-pub(crate) fn release_verbatim_instance_claim_statement(
+pub(crate) fn release_instance_claim_statement(
     target: &ContextTarget,
-    identifier: &Identifier,
+    instance: &InstanceIdentity,
     entity_id: &Identifier,
     attribute: AttributeNameKey,
 ) -> DeleteStatement {
@@ -134,7 +138,7 @@ pub(crate) fn release_verbatim_instance_claim_statement(
         .to_owned();
     Query::delete()
         .from_table(table_of(target, AttributeHistoryInstanceClaims::Table))
-        .and_where(Expr::col(AttributeHistoryInstanceClaims::VerbatimInstanceId).eq(identifier.as_str()))
+        .and_where(Expr::col(AttributeHistoryInstanceClaims::VerbatimInstanceId).eq(instance.rendered().to_string()))
         .and_where(Expr::exists(entity_scope))
         .and_where(Expr::col(AttributeHistoryInstanceClaims::AttributeNameKey).eq(attribute.get()))
         .to_owned()
@@ -353,7 +357,7 @@ mod tests {
             grow_stream_extent_statement,
             grow_stream_shapes_statement,
             instance_horizon_statement,
-            release_verbatim_instance_claim_statement,
+            release_instance_claim_statement,
             select_instances_statements,
             update_instance_statement,
         },
@@ -588,17 +592,24 @@ mod tests {
         }
     }
 
+    /// A claim holds the identifier its write supplied as text, one in the form
+    /// the broker mints among them, so a deletion releases it by that text
+    /// whichever column the row held it in.
     #[test]
-    fn a_verbatim_deletion_releases_the_instance_claim_it_held() {
-        let identifier: Identifier = "urn:x:instance".parse().expect("a valid identifier");
-        let (statement, values) =
-            release_verbatim_instance_claim_statement(&ContextTarget::Live, &identifier, &entity(), AttributeNameKey::from(7)).build(PostgresQueryBuilder);
-        assert!(statement.starts_with(r#"DELETE FROM "attribute_history_instance_claims""#), "{statement}");
-        assert!(statement.contains(r#""verbatim_instance_id" = $1"#), "{statement}");
-        assert!(statement.contains(r#""te"."id" = $2"#), "{statement}");
-        assert!(statement.contains(r#"attribute_name_key" = $3"#), "{statement}");
-        assert_eq!(statement.matches("EXISTS").count(), 1, "{statement}");
-        assert_eq!(values.0.len(), 3);
+    fn a_deletion_releases_the_claim_of_an_instance_by_its_identifier_as_text() {
+        let instances = [
+            InstanceIdentity::Generated(Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_1343)),
+            InstanceIdentity::Verbatim("urn:x:instance".parse().expect("a valid identifier")),
+        ];
+        for (index, instance) in instances.iter().enumerate() {
+            assert_statement_snapshot!(
+                format!(
+                    "instance-statements-a-deletion-releases-the-claim-of-an-instance-by-its-identifier-as-text-{}",
+                    index + 1
+                ),
+                release_instance_claim_statement(&ContextTarget::Live, instance, &entity(), AttributeNameKey::from(7))
+            );
+        }
     }
 
     /// Clause 4.7.1 reads the replacing geometry back as written; clause

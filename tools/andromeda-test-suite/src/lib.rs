@@ -150,6 +150,7 @@ pub mod load_run;
 pub mod maintenance_seed;
 pub mod many_entries;
 pub mod minted_context_url;
+pub mod minted_instance_id;
 pub mod minted_wrapper;
 pub mod mqtt_observer;
 pub mod mqtt_server;

@@ -252,6 +252,16 @@ impl HistoryOf {
         }
     }
 
+    /// The identifier of the Entity a row belongs to: the one the read is
+    /// narrowed to, else `own`, the row's.
+    pub(crate) fn entity_id_or(&self, own: SimpleExpr) -> SimpleExpr {
+        match self {
+            // clone: the identifier stays with the read, which every reader of it shares.
+            HistoryOf::Entity(id) | HistoryOf::Evolution(EvolutionColumns { id, .. }) => id.clone(),
+            HistoryOf::EveryEntity => own,
+        }
+    }
+
     /// The identifier of the Entity a row of the source this reads belongs
     /// to, the row read under `alias`: the identifier the read is narrowed to,
     /// else the row's own [`HistoryGrain::EntityId`]. A source read for an
@@ -259,11 +269,7 @@ impl HistoryOf {
     /// is the one that names its rows.
     #[must_use]
     pub fn entity_id_of_row(&self, alias: impl IntoIden) -> SimpleExpr {
-        match self {
-            // clone: the identifier stays with the read, which every reader of it shares.
-            HistoryOf::Entity(id) | HistoryOf::Evolution(EvolutionColumns { id, .. }) => id.clone(),
-            HistoryOf::EveryEntity => Expr::col((alias.into_iden(), HistoryGrain::EntityId)),
-        }
+        self.entity_id_or(Expr::col((alias.into_iden(), HistoryGrain::EntityId)))
     }
 
     /// The Evolution a row of the source this reads names, read under

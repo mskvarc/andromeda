@@ -1,4 +1,4 @@
-//! The invariant that one client-supplied `instanceId` names one attribute
+//! The invariant that one `instanceId` a write supplies names one attribute
 //! instance across every sibling `datasetId` stream of an attribute, and what
 //! a statement meeting it means.
 //!
@@ -11,7 +11,10 @@
 //! there must include the partitioning column, which would not even help:
 //! two rows claiming the same `instanceId` at two different write instants
 //! would still both pass it. `attribute_history_instance_claims` is an
-//! ordinary table that carries the invariant on the database's own behalf.
+//! ordinary table that carries the invariant on the database's own behalf. It
+//! holds each identifier as text, one in the form the broker mints as any
+//! other: a write that supplies one can meet another that does, whoever minted
+//! it.
 //!
 //! The constraint never refuses a client's write. One write naming an
 //! `instanceId` twice is refused while its history is interpreted, before any
@@ -19,10 +22,10 @@
 //! replaces before staking its own. What is left to meet the constraint is a
 //! claim another transaction committed after this one released: a concurrent
 //! writer of the same `instanceId`, or an earlier queued intent of the same
-//! Entity applied in the same batch. Either is contention. A rerun sees the
-//! committed instance and replaces it, so the last writer's value is the one
-//! kept, and a drain batch is applied again one intent at a time, in commit
-//! order.
+//! Entity applied in the same batch, one whose instance the broker named among
+//! them. Either is contention. A rerun sees the committed instance and replaces
+//! it, so the last writer's value is the one kept, and a drain batch is applied
+//! again one intent at a time, in commit order.
 
 use crate::error::TemporalStoreError;
 use thiserror::Error;

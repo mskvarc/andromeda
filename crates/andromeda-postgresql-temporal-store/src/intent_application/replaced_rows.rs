@@ -1,23 +1,25 @@
 //! Removing the attribute history rows an application's entries replace.
 //!
-//! An entry naming a client-supplied `instanceId` that history already holds
+//! An entry whose write supplied an `instanceId` that history already holds
 //! (clause 4.5.7) replaces that row. The row may sit in a converted chunk, and
 //! TimescaleDB narrows the compressed batches an `UPDATE` or `DELETE`
 //! decompresses only by bound values on the segmenting column and on the order
 //! column's min/max summary; a delete correlated to the entries would have it
 //! decompress every batch of every converted chunk. So the rows are found by a
-//! read, which the join narrows through the compressed segment index, and
-//! removed by a delete that binds their streams, the span of their instants and
-//! each stream's replaced `instanceId`. A client-supplied `instanceId` names
-//! one row of its stream, as the instance claims hold it unique across the
-//! attribute of the Entity the stream records.
+//! read, which the streams and the identifiers narrow through the compressed
+//! segment index, and removed by a delete for each identifier column they hold
+//! their `instanceId` in, which binds their streams, the span of their instants
+//! and each stream's replaced `instanceId`. An `instanceId` names one instance
+//! of its stream, so the delete removes every row holding it there.
 
 use crate::{
     decompression_allowance::allow_confined_decompression,
     error::TemporalStoreError,
-    stored_history_error::{HistoryTable, StoredHistoryError},
+    history_row_identity::decode_instance_identity,
+    stored_history_error::HistoryTable,
+    stored_instance_columns::{generated_instance_id, verbatim_instance_id},
 };
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::instance_identity::InstanceIdentity;
 use andromeda_postgresql_schema::temporal::AttributeHistory;
 use andromeda_postgresql_seaquery::{
     branch::qualified,
@@ -27,28 +29,27 @@ use andromeda_postgresql_seaquery::{
     unnest::{UnnestAliased, UnnestColumn, unnest_call},
 };
 use chrono::{DateTime, Utc};
-use sea_query::{DeleteStatement, DynIden, Expr, ExprTrait, Iden, Query};
+use sea_query::{DeleteStatement, DynIden, Expr, ExprTrait, Iden, Query, SimpleExpr};
 use sqlx::{PgConnection, Row, postgres::PgRow};
+use uuid::Uuid;
+
+/// The columns the read of the replaced rows projects, in this order: the
+/// stream and write clock the delete is confined by, and the two identifier
+/// columns, one of which names the instance.
+pub(crate) const REPLACED_ROW_COLUMNS: [AttributeHistory; 4] = [
+    AttributeHistory::StreamKey,
+    AttributeHistory::RecordedAt,
+    AttributeHistory::GeneratedInstanceId,
+    AttributeHistory::VerbatimInstanceId,
+];
 
 /// The `UNNEST` source of the replaced instances.
 #[derive(Iden, Clone, Copy)]
 #[iden = "replaced"]
 struct Replaced;
 
-/// The replaced row's `stream_key` in the instance source.
-#[derive(Iden, Clone, Copy)]
-#[iden = "stream_key"]
-struct ReplacedStreamKey;
-
-/// The replaced row's `verbatim_instance_id` in the instance source.
-#[derive(Iden, Clone, Copy)]
-#[iden = "verbatim_instance_id"]
-struct ReplacedVerbatimInstanceId;
-
 /// One history row a replacement removes: its stream, its write clock and
-/// the client-supplied `instanceId` it holds.
-///
-/// The identity read projects these three columns in this order.
+/// the `instanceId` it holds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ReplacedRow {
     /// The stream the row is segmented by.
@@ -56,86 +57,111 @@ pub(crate) struct ReplacedRow {
     /// The row's write clock, which confines the delete to the chunks and
     /// batches whose span holds it.
     recorded_at: DateTime<Utc>,
-    /// The client-supplied `instanceId` the row holds.
-    verbatim_instance_id: Identifier,
+    /// The `instanceId` the row holds.
+    instance: InstanceIdentity,
 }
 
 impl ReplacedRow {
-    /// Decode one row of an identity read.
+    /// Decode one row of the read, which projects [`REPLACED_ROW_COLUMNS`].
     fn of(row: &PgRow) -> Result<ReplacedRow, TemporalStoreError> {
-        let raw: String = row.try_get(2)?;
         Ok(ReplacedRow {
             stream_key: row.try_get(0)?,
             recorded_at: row.try_get(1)?,
-            verbatim_instance_id: raw.parse::<Identifier>().map_err(|source| StoredHistoryError::VerbatimInstanceId {
-                table: HistoryTable::AttributeHistory,
-                source,
-            })?,
+            instance: decode_instance_identity(row, HistoryTable::AttributeHistory)?,
         })
     }
 }
 
-/// The delete of exactly `rows`, which must not be empty.
-fn delete_statement(schema: Option<&DynIden>, rows: &[ReplacedRow]) -> DeleteStatement {
-    let mut statement = Query::delete().from_table(qualified(schema, AttributeHistory::Table)).to_owned();
-    let streams = || rows.iter().map(|row| row.stream_key).collect::<Vec<i64>>();
-    let earliest = rows.iter().map(|row| row.recorded_at).min();
-    let latest = rows.iter().map(|row| row.recorded_at).max();
-    let columns = instance_columns();
-    let instances = Query::select()
-        .column((Replaced, ReplacedStreamKey))
-        .column((Replaced, ReplacedVerbatimInstanceId))
-        .from_function(
-            unnest_call([
-                (&columns[0], Expr::val(streams())),
-                (
-                    &columns[1],
-                    Expr::val(rows.iter().map(|row| row.verbatim_instance_id.as_str().to_owned()).collect::<Vec<String>>()),
-                ),
-            ]),
-            Replaced,
-        )
-        .to_owned();
-    statement.and_where(is_any_of(Expr::col(AttributeHistory::StreamKey), streams()));
-    if let (Some(earliest), Some(latest)) = (earliest, latest) {
-        statement
-            .and_where(Expr::col(AttributeHistory::RecordedAt).gte(earliest))
-            .and_where(Expr::col(AttributeHistory::RecordedAt).lte(latest));
+/// The rows of a replacement holding their `instanceId` in one column.
+struct ReplacedInColumn {
+    /// The column.
+    column: AttributeHistory,
+    /// The array type the identifiers are bound as.
+    array_type: PostgresType,
+    /// The identifiers, one for each of `rows`.
+    identifiers: SimpleExpr,
+    /// The stream and write clock of each row.
+    rows: Vec<(i64, DateTime<Utc>)>,
+}
+
+impl ReplacedInColumn {
+    /// The delete of exactly these rows.
+    fn delete_statement(self, schema: Option<&DynIden>) -> UnnestAliased<DeleteStatement> {
+        let columns = [
+            UnnestColumn::new(AttributeHistory::StreamKey, PostgresType::BigintArray),
+            UnnestColumn::new(self.column, self.array_type),
+        ];
+        let streams = || self.rows.iter().map(|(stream_key, _)| *stream_key).collect::<Vec<i64>>();
+        let recorded_at = || self.rows.iter().map(|(_, recorded_at)| *recorded_at);
+        let mut statement = Query::delete().from_table(qualified(schema, AttributeHistory::Table)).to_owned();
+        statement.and_where(is_any_of(Expr::col(AttributeHistory::StreamKey), streams()));
+        if let (Some(earliest), Some(latest)) = (recorded_at().min(), recorded_at().max()) {
+            statement
+                .and_where(Expr::col(AttributeHistory::RecordedAt).gte(earliest))
+                .and_where(Expr::col(AttributeHistory::RecordedAt).lte(latest));
+        }
+        let instances = Query::select()
+            .column((Replaced, AttributeHistory::StreamKey))
+            .column((Replaced, self.column))
+            .from_function(unnest_call([(&columns[0], Expr::val(streams())), (&columns[1], self.identifiers)]), Replaced)
+            .to_owned();
+        statement.and_where(Expr::tuple([Expr::col(AttributeHistory::StreamKey), Expr::col(self.column)]).in_subquery(instances));
+        UnnestAliased::new(statement).with_columns(Replaced, &columns)
     }
-    statement.and_where(Expr::tuple([Expr::col(AttributeHistory::StreamKey), Expr::col(AttributeHistory::VerbatimInstanceId)]).in_subquery(instances));
-    statement
 }
 
-/// The columns of the instance source, in projection order.
-fn instance_columns() -> [UnnestColumn; 2] {
+/// The deletes of exactly `rows`, one for each identifier column that names
+/// any of them.
+fn delete_statements(schema: Option<&DynIden>, rows: &[ReplacedRow]) -> Vec<UnnestAliased<DeleteStatement>> {
+    let (generated, generated_rows): (Vec<Uuid>, Vec<_>) = rows
+        .iter()
+        .filter_map(|row| generated_instance_id(&row.instance).map(|uuid| (uuid, (row.stream_key, row.recorded_at))))
+        .unzip();
+    let (verbatim, verbatim_rows): (Vec<String>, Vec<_>) = rows
+        .iter()
+        .filter_map(|row| verbatim_instance_id(&row.instance).map(|text| (String::from(text), (row.stream_key, row.recorded_at))))
+        .unzip();
     [
-        UnnestColumn::new(ReplacedStreamKey, PostgresType::BigintArray),
-        UnnestColumn::new(ReplacedVerbatimInstanceId, PostgresType::TextArray),
+        ReplacedInColumn {
+            column: AttributeHistory::GeneratedInstanceId,
+            array_type: PostgresType::UuidArray,
+            identifiers: Expr::val(generated),
+            rows: generated_rows,
+        },
+        ReplacedInColumn {
+            column: AttributeHistory::VerbatimInstanceId,
+            array_type: PostgresType::TextArray,
+            identifiers: Expr::val(verbatim),
+            rows: verbatim_rows,
+        },
     ]
+    .into_iter()
+    .filter(|replaced| !replaced.rows.is_empty())
+    .map(|replaced| replaced.delete_statement(schema))
+    .collect()
 }
 
-/// Remove the rows the identity read `rows` returned from attribute history,
-/// returning the streams they were removed from, each once.
+/// Remove the rows the read `rows` returned from attribute history, returning
+/// the streams they were removed from, each once.
 ///
 /// A replaced row's batch is decompressed whole, so the transaction lifts the
-/// decompression limit before the delete: the bound values already confine it
-/// to the batches holding the replaced rows.
+/// decompression limit before the deletes: the bound values already confine
+/// them to the batches holding the replaced rows.
 ///
 /// # Errors
 ///
-/// Returns [`TemporalStoreError::Database`] when a row does not decode or a
-/// statement fails.
+/// Returns [`TemporalStoreError::Database`] when a statement fails and
+/// [`TemporalStoreError::StoredHistory`] when a row holds no identifier that
+/// reads back.
 pub(crate) async fn remove_replaced(connection: &mut PgConnection, schema: Option<&DynIden>, rows: &[PgRow]) -> Result<Vec<i64>, TemporalStoreError> {
     let replaced = rows.iter().map(ReplacedRow::of).collect::<Result<Vec<ReplacedRow>, TemporalStoreError>>()?;
     if replaced.is_empty() {
         return Ok(Vec::new());
     }
     allow_confined_decompression(connection).await?;
-    UnnestAliased::new(delete_statement(schema, &replaced))
-        .with_columns(Replaced, &instance_columns())
-        .to_query()
-        .execute(connection)
-        .await?;
+    for statement in delete_statements(schema, &replaced) {
+        statement.to_query().execute(&mut *connection).await?;
+    }
     Ok(replaced_streams(&replaced))
 }
 
@@ -149,58 +175,82 @@ fn replaced_streams(rows: &[ReplacedRow]) -> Vec<i64> {
 
 #[cfg(test)]
 mod tests {
-    use crate::intent_application::replaced_rows::{ReplacedRow, delete_statement, replaced_streams};
-    use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
-    use chrono::{DateTime, Utc};
+    use crate::intent_application::replaced_rows::{ReplacedRow, delete_statements, replaced_streams};
+    use andromeda_ngsi_ld_lexicon::{instance_identity::InstanceIdentity, time::date_time::NgsiLdDateTime};
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use pretty_assertions::assert_eq;
-    use sea_query::{Alias, DynIden, IntoIden, PostgresQueryBuilder};
+    use sea_query::{Alias, DynIden, IntoIden};
+    use std::iter;
 
-    fn instant(raw: &str) -> DateTime<Utc> {
-        raw.parse::<NgsiLdDateTime>().expect("valid instant").get()
+    /// The row of `instance_id` on the stream `stream_key`, recorded at
+    /// `recorded_at`.
+    fn row(stream_key: i64, recorded_at: &str, instance_id: &str) -> ReplacedRow {
+        ReplacedRow {
+            stream_key,
+            recorded_at: recorded_at.parse::<NgsiLdDateTime>().expect("valid instant").get(),
+            instance: InstanceIdentity::from_identifier(instance_id.parse().expect("a valid identifier")),
+        }
     }
 
-    fn rows() -> Vec<ReplacedRow> {
-        vec![
-            ReplacedRow {
-                stream_key: 11,
-                recorded_at: instant("2026-05-02T00:00:00Z"),
-                verbatim_instance_id: "urn:x:instance:a".parse().expect("a valid identifier"),
-            },
-            ReplacedRow {
-                stream_key: 12,
-                recorded_at: instant("2026-04-01T00:00:00Z"),
-                verbatim_instance_id: "urn:x:instance:b".parse().expect("a valid identifier"),
-            },
+    /// Two rows under identifiers a client chose.
+    fn chosen() -> [ReplacedRow; 2] {
+        [
+            row(11, "2026-05-02T00:00:00Z", "urn:x:instance:a"),
+            row(12, "2026-04-01T00:00:00Z", "urn:x:instance:b"),
         ]
+    }
+
+    /// A row under an identifier in the form the broker mints.
+    fn minted() -> ReplacedRow {
+        row(
+            13,
+            "2026-06-03T00:00:00Z",
+            "urn:ngsi-ld:attribute:instance:01a2a2f4-f7b0-71b1-8b9f-b30b42b54851",
+        )
     }
 
     /// The streams and the span of instants confine the converted batches the
     /// delete decompresses; each stream's `instanceId` names the row, which
-    /// the stream-led verbatim instance index finds in a rowstore chunk.
+    /// the stream-led index over its column finds in a rowstore chunk.
     #[test]
     fn a_replaced_instance_is_removed_by_its_stream_its_instant_span_and_its_instance_id() {
-        let (sql, values) = delete_statement(None, &rows()).build(PostgresQueryBuilder);
-        assert_eq!(
-            sql,
-            r#"DELETE FROM "attribute_history" WHERE "stream_key" = ANY($1) AND "recorded_at" >= $2 AND "recorded_at" <= $3 AND ("stream_key", "verbatim_instance_id") IN (SELECT "replaced"."stream_key", "replaced"."verbatim_instance_id" FROM UNNEST($4::bigint[], $5::text[]) AS "replaced")"#
+        let Ok([statement]) = <[_; 1]>::try_from(delete_statements(None, &chosen())) else {
+            panic!("one column names both rows");
+        };
+        assert_statement_snapshot!(
+            "replaced-rows-a-replaced-instance-is-removed-by-its-stream-its-instant-span-and-its-instance-id",
+            statement
         );
-        let bound = format!("{values:?}");
-        assert!(bound.contains("2026-04-01") && bound.contains("2026-05-02"), "{bound}");
-        assert!(bound.contains("urn:x:instance:a") && bound.contains("urn:x:instance:b"), "{bound}");
-        assert_eq!(values.0.len(), 5, "{bound}");
+    }
+
+    /// A row holds its `instanceId` in one column alone, so the rows of each
+    /// column are removed by a delete of their own, confined to their own
+    /// streams and instants.
+    #[test]
+    fn the_rows_under_a_minted_identifier_are_removed_by_the_uuid_they_hold() {
+        let rows: Vec<ReplacedRow> = chosen().into_iter().chain(iter::once(minted())).collect();
+        let Ok([generated, verbatim]) = <[_; 2]>::try_from(delete_statements(None, &rows)) else {
+            panic!("each column names a row");
+        };
+        assert_statement_snapshot!(
+            "replaced-rows-the-rows-under-a-minted-identifier-are-removed-by-the-uuid-they-hold-1",
+            generated
+        );
+        assert_statement_snapshot!("replaced-rows-the-rows-under-a-minted-identifier-are-removed-by-the-uuid-they-hold-2", verbatim);
     }
 
     #[test]
     fn each_stream_a_replacement_removed_rows_from_is_named_once() {
-        let mut replaced = rows();
-        replaced.push(replaced[0].clone());
-        assert_eq!(replaced_streams(&replaced), vec![11, 12]);
+        let [first, second] = chosen();
+        assert_eq!(replaced_streams(&[second, first.clone(), first]), vec![11, 12]);
     }
 
     #[test]
     fn a_replacement_removes_the_rows_of_the_addressed_branch_schema() {
         let schema: DynIden = Alias::new("snap_3").into_iden();
-        let (sql, _) = delete_statement(Some(&schema), &rows()).build(PostgresQueryBuilder);
-        assert!(sql.starts_with(r#"DELETE FROM "snap_3"."attribute_history""#), "{sql}");
+        let Ok([statement]) = <[_; 1]>::try_from(delete_statements(Some(&schema), &[minted()])) else {
+            panic!("one column names the row");
+        };
+        assert_statement_snapshot!("replaced-rows-a-replacement-removes-the-rows-of-the-addressed-branch-schema", statement);
     }
 }

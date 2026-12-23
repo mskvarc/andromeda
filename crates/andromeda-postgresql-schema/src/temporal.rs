@@ -97,9 +97,9 @@ pub enum AttributeHistory {
     ObservedAt,
     /// Instant a tombstone row records the instance ended, when it does
     DeletedAt,
-    /// Bare UUID of a broker-minted `instanceId`
+    /// Bare UUID of an `instanceId` in the form the broker mints
     GeneratedInstanceId,
-    /// Verbatim text of a client-supplied `instanceId`
+    /// Verbatim text of an `instanceId` in any other form
     VerbatimInstanceId,
     /// Attribute family code of the stored instance
     AttributeKind,
@@ -144,13 +144,14 @@ pub enum AttributeHistory {
     SubAttributes,
 }
 
-/// The `attribute_history_instance_claims` table - the uniqueness reservations a
-/// client-supplied `instanceId` holds so a verbatim identifier stays singular.
+/// The `attribute_history_instance_claims` table - the uniqueness reservations
+/// the `instanceId`s live writes supplied hold, so each names one instance of its
+/// attribute.
 #[derive(Iden, Clone, Copy)]
 pub enum AttributeHistoryInstanceClaims {
     /// Table name: `attribute_history_instance_claims`
     Table,
-    /// The verbatim `instanceId` the claim reserves
+    /// The `instanceId` the claim reserves, as text whatever its form
     VerbatimInstanceId,
     /// Foreign key to `entities`
     EntityKey,

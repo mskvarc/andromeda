@@ -9,11 +9,12 @@ use crate::{
     },
     temporal_entry_record::{
         TemporalIntentRecord,
-        tests::{intent, keys, observation, recorded_at},
+        tests::{intent, keys, observation, observation_minted_elsewhere, recorded_at},
     },
 };
 use andromeda_architecture_checks::assert_named_snapshot;
 use andromeda_context_commit::{write_id::WriteId, write_record::WriteRecord};
+use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, instance_identity::InstanceIdentity, scope::path::ScopePath};
 use andromeda_ngsi_ld_model::temporal::TemporalValue;
 use andromeda_ngsi_ld_number::JsonNumber;
@@ -500,7 +501,8 @@ fn a_commit_to_a_snapshot_branch_records_in_its_schema() {
 }
 
 /// A statement no entry of a commit reaches is not run: a typed observation
-/// with a broker-minted instance needs no claim and no Scope row.
+/// of an instance the broker named needs no claim and no Scope row. One whose
+/// write supplied the `instanceId` does, in the form the broker mints as well.
 #[test]
 fn a_commit_runs_only_the_statements_its_entries_reach() {
     let typed = record_of(&intent(vec![observation(
@@ -512,6 +514,9 @@ fn a_commit_runs_only_the_statements_its_entries_reach() {
         None,
     )]));
     assert_eq!(needs_met(&[typed]), [true, false, true, false, false, false]);
+
+    let copied = record_of(&intent(vec![observation_minted_elsewhere()]));
+    assert_eq!(needs_met(&[copied]), [true, false, true, true, false, false]);
 
     let claimed = record_of(&intent(vec![observation(
         TemporalValue::Number {
@@ -607,7 +612,7 @@ fn each_statement_reads_no_entry_field_beyond_what_it_is_bound() {
 }
 
 /// The server decodes every value a statement is sent, so of the statements
-/// a write with a client-supplied `instanceId` and a Scope entry runs, the
+/// a write that supplies an `instanceId` and a Scope entry runs, the
 /// recording alone is sent the entries' values: it inserts the streams their
 /// grains lack and records the Scope rows beside the history.
 #[test]
@@ -638,7 +643,7 @@ fn only_the_recording_is_sent_the_values_of_the_entries() {
     let sent_values: Vec<StepRole> = plan
         .steps()
         .into_iter()
-        .filter(|step| step.runs_for(&source) && step.reads == EntryReads::Everything)
+        .filter(|step| step.runs_for(&source, &ContextTarget::Live) && step.reads == EntryReads::Everything)
         .map(|step| step.role)
         .collect();
     assert_eq!(sent_values, [StepRole::Write]);
@@ -1312,28 +1317,65 @@ fn only_an_intent_stating_no_type_holds_an_untyped_attribute_entry() {
     assert!(!reaches(&[record_of(&typed)]));
 }
 
-/// Clause 4.5.7: a client-supplied `instanceId` names one instance across
-/// every `datasetId` of the attribute, so the row it replaces is sought on
-/// every sibling stream, by that identifier and never by its instant.
+/// Clause 4.5.7: a supplied `instanceId` names one instance across every
+/// `datasetId` of the attribute, so the row it replaces is sought on every
+/// sibling stream, by that identifier and never by its instant: by the UUID of
+/// one in the form the broker mints, else by its text. The row is read rather
+/// than deleted in place, so the delete that follows can bind its stream, write
+/// clock and `instanceId`.
 #[test]
-fn a_replaced_instance_is_sought_across_every_dataset_of_its_attribute() {
-    let replaced = in_role(StepRole::Replace);
-    assert!(replaced.contains(r#""s2"."attribute_name_key" = "e"."attribute_name_key""#), "{replaced}");
-    assert!(!replaced.contains(r#""s2"."dataset_key""#), "{replaced}");
-    assert!(replaced.contains(r#""e"."verbatim_instance_id" IS NOT NULL"#), "{replaced}");
-    assert!(!replaced.contains("observed_at") && !replaced.contains("generated_instance_id"), "{replaced}");
+fn a_replaced_instance_is_sought_across_every_dataset_of_its_attribute_in_the_column_that_holds_it() {
+    assert_named_snapshot!(
+        "intent-application-a-replaced-instance-is-sought-across-every-dataset-of-its-attribute-in-the-column-that-holds-it",
+        step_text(&drain(), None, StepStatement::ReplacedInstances)
+    );
 }
 
-/// The replacement is read rather than deleted in place, so the delete that
-/// follows can bind each replaced row's stream, write clock and `instanceId`.
+/// The statements an application of one supplied `instanceId` runs in the
+/// branch of `target`.
+fn supplied_steps(target: &ContextTarget) -> Vec<StepStatement> {
+    let intents = [record_of(&intent(vec![observation_minted_elsewhere()]))];
+    let source = IntentSource::Bound {
+        record: &COMMIT_RECORD,
+        intents: &intents,
+        established: &[],
+    };
+    ApplicationPlan::of(&source)
+        .steps()
+        .into_iter()
+        .filter(|step| step.runs_for(&source, target))
+        .map(|step| step.statement)
+        .collect()
+}
+
+/// An application in a Snapshot branch records one commit, whose one intent
+/// for an Entity names an instance once, so the replacement alone keeps the
+/// instance single there. In the live branch a drain applies several intents of
+/// an Entity at once, which the claims tell apart.
 #[test]
-fn a_replacement_reads_the_segment_write_clock_and_instance_id_of_each_replaced_row() {
-    let instances = in_role(StepRole::Replace);
-    assert!(
-        instances.starts_with(r#"SELECT "attribute_history"."stream_key", "attribute_history"."recorded_at", "attribute_history"."verbatim_instance_id" FROM"#),
-        "{instances}"
+fn a_snapshot_branch_replaces_a_named_instance_and_claims_none() {
+    let snapshot = ContextTarget::Snapshot(SnapshotTarget::published(
+        SnapshotKey::try_from(3).expect("a positive key"),
+        "urn:ngsi-ld:Snapshot:3".parse().expect("a valid identifier"),
+    ));
+    assert_eq!(
+        supplied_steps(&snapshot),
+        [
+            StepStatement::EvolutionsAndMemberships,
+            StepStatement::ReplacedInstances,
+            StepStatement::Recording
+        ]
     );
-    assert!(!instances.contains("DELETE"), "{instances}");
+    assert_eq!(
+        supplied_steps(&ContextTarget::Live),
+        [
+            StepStatement::EvolutionsAndMemberships,
+            StepStatement::ReplacedInstances,
+            StepStatement::ReleasedClaims,
+            StepStatement::Claims,
+            StepStatement::Recording
+        ]
+    );
 }
 
 /// Clause 4.5.6 gives the temporal Scope no `instanceId`, so a Scope row is
@@ -1363,6 +1405,21 @@ fn a_duplicate_claim_fails_the_claim_insert() {
     let claims = writing("attribute_history_instance_claims");
     assert!(claims.contains(r#"("entity_key", "attribute_name_key", "verbatim_instance_id")"#), "{claims}");
     assert!(!claims.contains("ON CONFLICT"), "{claims}");
+}
+
+/// Clause 4.5.2.2 has an `instanceId` identify one instance uniquely. A read
+/// answers a queued instance the broker named, so a client can write under its
+/// identifier before the drain applied it, and one batch then holds both. The
+/// entry of the first stakes the identifier the second supplied, so the claims
+/// refuse the batch and its intents are applied one after the other, where the
+/// second finds the row of the first and replaces it. The entries are compared
+/// in one pass over the source.
+#[test]
+fn an_instance_the_broker_named_is_claimed_where_another_entry_supplies_its_identifier() {
+    assert_named_snapshot!(
+        "intent-application-an-instance-the-broker-named-is-claimed-where-another-entry-supplies-its-identifier",
+        step_text(&drain(), None, StepStatement::Claims)
+    );
 }
 
 /// The recorded entries are read once, into one materialized relation of the
