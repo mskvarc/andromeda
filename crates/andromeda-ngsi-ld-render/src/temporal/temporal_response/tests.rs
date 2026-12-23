@@ -252,6 +252,100 @@ fn lang_reduces_language_properties() {
     );
 }
 
+/// Clauses 4.15, 4.5.9: a `LanguageProperty` negotiated against `lang=nl` is
+/// written as a Property whose pairs hold the texts, one that has no Dutch text
+/// holding its `@none` default (clause 5.7.2.5), and a deletion its Null.
+#[test]
+fn lang_converts_the_language_maps_of_temporal_values() {
+    let body = evolution(json!({"label": [
+        {"type": "LanguageProperty", "languageMap": {"en": "north", "nl": "noord"}, "observedAt": "2025-01-01T00:00:00Z"},
+        {"type": "LanguageProperty", "languageMap": {"en": "south", "@none": "S"}, "observedAt": "2025-01-02T00:00:00Z"},
+        {"type": "LanguageProperty", "languageMap": {"nl": ["oost", "oosten"]}, "observedAt": "2025-01-03T00:00:00Z"},
+        {"type": "LanguageProperty", "languageMap": {"@none": "urn:ngsi-ld:null"}, "deletedAt": "2025-01-04T00:00:00Z"},
+        {"type": "LanguageProperty", "languageMap": {"nl": "west"}, "observedAt": "2025-01-01T00:00:00Z", "datasetId": "urn:ngsi-ld:Dataset:a"}
+    ]}));
+    let filter = LanguageFilter::parse("nl").expect("a language filter");
+    assert_eq!(
+        written(&body, VALUES, None, Some(&filter))["label"],
+        json!([
+            {"type": "Property", "values": [
+                ["noord", "2025-01-01T00:00:00Z"],
+                ["S", "2025-01-02T00:00:00Z"],
+                [["oost", "oosten"], "2025-01-03T00:00:00Z"],
+                ["urn:ngsi-ld:null", "2025-01-04T00:00:00Z"]
+            ]},
+            {"type": "Property", "datasetId": "urn:ngsi-ld:Dataset:a", "values": [["west", "2025-01-01T00:00:00Z"]]}
+        ])
+    );
+}
+
+/// Clause 4.15 with clause 6.3.10: a `LanguageProperty` whose instances all lie
+/// past the page's cut is the Property the other pages answer it as.
+#[test]
+fn an_emptied_language_property_is_a_property_under_lang() {
+    let TemporalBody::Evolution(mut entity) = evolution(json!({})) else {
+        panic!("an evolution is built");
+    };
+    entity.attrs.insert(
+        AttributeName::from_str("label").expect("a name"),
+        TemporalAttribute::emptied(AttributeType::LanguageProperty),
+    );
+    let body = TemporalBody::Evolution(entity);
+    let filter = LanguageFilter::parse("nl").expect("a language filter");
+    assert_eq!(written(&body, VALUES, None, Some(&filter))["label"], json!({"type": "Property", "values": []}));
+    assert_eq!(
+        written(&body, VALUES, None, None)["label"],
+        json!({"type": "LanguageProperty", "languageMaps": []})
+    );
+}
+
+/// Clause 4.5.9 describes the object of each family by itself, its `type` and
+/// its plural member, so an attribute that was a Property and is a
+/// `LanguageProperty` is one object of each. Under `lang` both are Properties,
+/// and one object holds them.
+#[test]
+fn an_attribute_of_two_families_is_one_object_of_each() {
+    let body = evolution(json!({"label": [
+        {"type": "Property", "value": "north", "observedAt": "2025-01-01T00:00:00Z"},
+        {"type": "LanguageProperty", "languageMap": {"en": "south", "nl": "zuid"}, "observedAt": "2025-01-02T00:00:00Z"},
+        {"type": "Relationship", "object": "urn:ngsi-ld:Label:1", "observedAt": "2025-01-03T00:00:00Z"}
+    ]}));
+    assert_eq!(
+        written(&body, VALUES, None, None)["label"],
+        json!([
+            {"type": "Property", "values": [["north", "2025-01-01T00:00:00Z"]]},
+            {"type": "LanguageProperty", "languageMaps": [[{"languageMap": {"en": "south", "nl": "zuid"}}, "2025-01-02T00:00:00Z"]]},
+            {"type": "Relationship", "objects": [["urn:ngsi-ld:Label:1", "2025-01-03T00:00:00Z"]]}
+        ])
+    );
+    let filter = LanguageFilter::parse("nl").expect("a language filter");
+    assert_eq!(
+        written(&body, VALUES, None, Some(&filter))["label"],
+        json!([
+            {"type": "Property", "values": [["north", "2025-01-01T00:00:00Z"], ["zuid", "2025-01-02T00:00:00Z"]]},
+            {"type": "Relationship", "objects": [["urn:ngsi-ld:Label:1", "2025-01-03T00:00:00Z"]]}
+        ])
+    );
+}
+
+/// Table 4.3.6.8-1 notes 2 and 3: a target below 1.3 receives the default
+/// dataset alone, whole when its family changed.
+#[test]
+fn a_target_below_1_3_keeps_every_family_of_the_default_dataset() {
+    let body = evolution(json!({"label": [
+        {"type": "Property", "value": "west", "observedAt": "2025-01-01T00:00:00Z", "datasetId": "urn:ngsi-ld:Dataset:a"},
+        {"type": "Property", "value": "north", "observedAt": "2025-01-01T00:00:00Z"},
+        {"type": "Relationship", "object": "urn:ngsi-ld:Label:1", "observedAt": "2025-01-02T00:00:00Z"}
+    ]}));
+    assert_eq!(
+        written(&body, VALUES, Some(SpecVersion::new(1, 2)), None)["label"],
+        json!([
+            {"type": "Property", "values": [["north", "2025-01-01T00:00:00Z"]]},
+            {"type": "Relationship", "objects": [["urn:ngsi-ld:Label:1", "2025-01-02T00:00:00Z"]]}
+        ])
+    );
+}
+
 /// RFC 3986 section 6.2.2.2: a percent-encoded reserved character is not
 /// equivalent to the character, so a Temporal Evolution names the target the
 /// Relationship was written with.

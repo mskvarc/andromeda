@@ -22,7 +22,6 @@ use crate::{
         reified_member::Reification,
         value_body::ValueBody,
     },
-    language_negotiation::negotiated_entry,
     version::fallback::InstanceMember,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_null_encoding::NullEncoding, attribute_type::AttributeType};
@@ -205,12 +204,10 @@ impl<'a> ReifiedInstance<'a> {
 
 impl Serialize for ReifiedInstance<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if let (Some(filter), Attribute::LanguageProperty(language_property)) = (self.walk.language_filter, self.attribute)
-            && let Some(entry) = negotiated_entry(language_property, filter)
-        {
+        if let Some(entry) = self.walk.negotiated(self.attribute) {
             return NegotiatedInstance {
                 entry,
-                common: &language_property.common,
+                common: self.attribute.common(),
                 reification: self.reification,
                 walk: self.nested(),
             }

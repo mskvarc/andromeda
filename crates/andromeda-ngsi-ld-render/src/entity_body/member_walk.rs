@@ -2,6 +2,7 @@
 
 use crate::{
     entity_body::linked_entities::AttributeJoin,
+    language_negotiation::{NegotiatedEntry, negotiated_entry},
     version::{
         deletion::{DeletionEncoding, DeletionSite},
         fallback::{EntityMember, InstanceMember, VersionFallback},
@@ -9,6 +10,7 @@ use crate::{
 };
 use andromeda_http_headers::language::LanguageFilter;
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
+use andromeda_ngsi_ld_model::attribute::instance::Attribute;
 
 /// The presentation-boundary rules the walk applies while it writes an
 /// attribute member: the clause 4.3.6.8 version fallback
@@ -52,6 +54,40 @@ impl<'a> MemberWalk<'a> {
             language_filter: None,
             join: None,
             fallback: self.fallback,
+        }
+    }
+
+    /// The entry clause 4.15 answers `attribute` with, as the `Property` it
+    /// converts a `LanguageProperty` to. `None` for every other family, without
+    /// a `lang` filter, and for a language map that offers no entry: the
+    /// instance is then written as itself.
+    pub(crate) fn negotiated(self, attribute: &'a Attribute) -> Option<NegotiatedEntry<'a>> {
+        match attribute {
+            Attribute::LanguageProperty(language_property) => self.language_filter.and_then(|filter| negotiated_entry(language_property, filter)),
+            Attribute::Property(_)
+            | Attribute::Relationship(_)
+            | Attribute::VocabProperty(_)
+            | Attribute::GeoProperty(_)
+            | Attribute::JsonProperty(_)
+            | Attribute::ListProperty(_)
+            | Attribute::ListRelationship(_) => None,
+        }
+    }
+
+    /// The family an attribute of `family` is answered as when no instance of
+    /// it is: the `Property` of clause 4.15 for a `LanguageProperty` under a
+    /// `lang` filter, else the family the version fallback writes.
+    pub(crate) const fn emptied_family(self, family: AttributeType) -> AttributeType {
+        match family {
+            AttributeType::LanguageProperty if self.language_filter.is_some() => AttributeType::Property,
+            AttributeType::LanguageProperty
+            | AttributeType::Property
+            | AttributeType::Relationship
+            | AttributeType::VocabProperty
+            | AttributeType::GeoProperty
+            | AttributeType::JsonProperty
+            | AttributeType::ListProperty
+            | AttributeType::ListRelationship => self.written_family(family),
         }
     }
 

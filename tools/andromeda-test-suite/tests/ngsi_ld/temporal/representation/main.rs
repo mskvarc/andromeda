@@ -16,5 +16,6 @@ mod n_tmp_trl_9010;
 mod n_tmp_trl_9011;
 mod n_tmp_trl_9012;
 mod n_tmp_trl_9013;
+mod n_tmp_trl_9600;
 mod o_tmp_trl_9003;
 mod o_tmp_trl_9004;

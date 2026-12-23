@@ -18,16 +18,13 @@
 //! URIs a Relationship's simplified rendering is, so the reformat leaves both
 //! as they are.
 
-use crate::{
-    entity_body::{
-        family_value::FamilyValue,
-        instance_fallback::kept_instance,
-        linked_entities::{list_relationship_entities, relationship_entities},
-        member_walk::MemberWalk,
-        notified_member::{InstanceReport, MemberInstances, NotifiedInstance, NotifiedMember},
-        reified_member::Reification,
-    },
-    language_negotiation::negotiated_entry,
+use crate::entity_body::{
+    family_value::FamilyValue,
+    instance_fallback::kept_instance,
+    linked_entities::{list_relationship_entities, relationship_entities},
+    member_walk::MemberWalk,
+    notified_member::{InstanceReport, MemberInstances, NotifiedInstance, NotifiedMember},
+    reified_member::Reification,
 };
 use andromeda_ngsi_ld_lexicon::{
     attribute_null_encoding::NullEncoding,
@@ -236,7 +233,7 @@ struct SimplifiedTyped<'a> {
 impl Serialize for SimplifiedTyped<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.attribute {
-            Attribute::LanguageProperty(language_property) => match self.walk.language_filter.and_then(|filter| negotiated_entry(language_property, filter)) {
+            Attribute::LanguageProperty(_) => match self.walk.negotiated(self.attribute) {
                 Some(entry) => entry.value.serialize(serializer),
                 None => self.wrapped(serializer, AttributeType::LanguageProperty, &self.value()),
             },
