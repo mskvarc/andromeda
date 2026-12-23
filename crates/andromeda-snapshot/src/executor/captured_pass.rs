@@ -35,14 +35,14 @@ pub(super) struct CapturePass<'p> {
     pub(super) interval: TimeInterval,
     /// What of the window the pass stores.
     pub(super) settled: SettledStretch,
+    /// What was decided of the split filters over its entities.
+    pub(super) verdict: &'p SplitVerdict,
 }
 
-/// The entities of a pass whose parts held here are read alike.
-pub(super) struct HeldHere<'p> {
+/// The entities of a pass whose parts held here it reads.
+pub(super) struct HeldHere {
     /// The entities, page by page.
     pub(super) entities: LocalEntities,
-    /// What was decided of the split filters over them.
-    pub(super) verdict: &'p SplitVerdict,
     /// The window their parts are read over.
     pub(super) window: TimeInterval,
     /// Which read of them the pass makes.
@@ -64,13 +64,11 @@ impl SnapshotExecutor {
         pass: CapturePass<'_>,
         progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        if progress.read_on.entity_ids.is_empty() {
+        if progress.read_on.is_empty() {
             return Ok(None);
         }
-        let verdict = progress.read_on.verdict();
         let held_here = HeldHere {
-            entities: LocalEntities::Admitted(progress.read_on.entity_ids.clone().into_iter()), // clone: the later passes read the same entities on
-            verdict: &verdict,
+            entities: LocalEntities::Admitted(progress.read_on.clone().into_iter()), // clone: the later passes read the same entities on
             window: if capture.params.filters_merged_entities() {
                 capture.interval
             } else {
@@ -82,24 +80,20 @@ impl SnapshotExecutor {
     }
 
     /// Capture `held_here`, page by page, each page with what the sources
-    /// answered of its entities.
+    /// answered of its entities, those the filters were decided over here apart
+    /// from the others.
     ///
     /// Returns the query's failure, or `None` once every page is stored.
     pub(super) async fn capture_held_here(
         &self,
         capture: &TemporalCapture<'_>,
         pass: CapturePass<'_>,
-        held_here: HeldHere<'_>,
+        held_here: HeldHere,
         progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        let HeldHere {
-            mut entities,
-            verdict,
-            window,
-            turn,
-        } = held_here;
+        let HeldHere { mut entities, window, turn } = held_here;
         loop {
-            let page = match self.next_local_page(capture, &mut entities, verdict.contributed()).await {
+            let page = match self.next_local_page(capture, &mut entities, pass.verdict.contributed()).await {
                 Ok(page) => page,
                 Err(error) => {
                     warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Snapshot temporal query failed");
@@ -107,14 +101,14 @@ impl SnapshotExecutor {
                 }
             };
             let continues = entities.continues_after(&page, self.capture_page_size);
-            let entity_ids: Vec<Identifier> = page.into_iter().filter(|entity_id| verdict.keeps(entity_id)).collect();
-            let contributed = verdict.contributed_among(&entity_ids);
-            let page = CapturePage {
-                entity_ids,
-                held_here: Some(HeldHereRead { window, turn, contributed }),
-            };
-            if let Some(failure) = self.capture_temporal_page(capture, pass, page, progress).await? {
-                return Ok(Some(failure));
+            for entity_ids in pass.verdict.read_alike(page) {
+                let page = CapturePage {
+                    entity_ids,
+                    held_here: Some(HeldHereRead { window, turn }),
+                };
+                if let Some(failure) = self.capture_temporal_page(capture, pass, page, progress).await? {
+                    return Ok(Some(failure));
+                }
             }
             if !continues {
                 return Ok(None);
@@ -138,6 +132,7 @@ impl SnapshotExecutor {
             params: capture.params,
             interval: capture.interval,
             settled: SettledStretch::new(None, capture.params.timeproperty_or_default()),
+            verdict: &SplitVerdict::default(),
         };
         self.capture_held_elsewhere(capture, whole, progress).await
     }

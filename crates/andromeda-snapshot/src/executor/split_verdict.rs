@@ -1,18 +1,23 @@
 //! Deciding a split temporal capture's values filter, geoquery and Scope query
-//! over the gathered parts of every entity a Context Source answered a pass
-//! with (clauses 5.7.4.4 and 5.16.1.4).
+//! over the gathered parts of every entity a Context Source contributed to
+//! (clauses 5.7.4.4 and 5.16.1.4).
 //!
 //! Under `splitEntities` the query forwarded to the sources carries none of
 //! those filters, and clause 5.7.4.4 applies them "after the Entity
 //! information from different Context Sources and local information, if there
-//! is any, has been aggregated". A pass of the capture is a request of its
-//! own, as Query Temporal Evolution of Entities answers it: every entity its
-//! sources answered for its window, or for the Scope in force when the window
-//! opens, is contributed. Every local read of the pass exempts the contributed
-//! entities from the filters, and the gathered parts of each decide them,
-//! judged by the same engine Query Temporal Evolution of Entities judges them
-//! by. An entity no source answered for is decided by the local read, as an
-//! unsplit query decides it.
+//! is any, has been aggregated". Every entity a source answered for the window,
+//! or for the Scope in force when it opens, is contributed. Every local read
+//! exempts the contributed entities from the filters, and the gathered parts of
+//! each decide them, judged by the same engine Query Temporal Evolution of
+//! Entities judges them by. They are judged once, over the whole window: two
+//! instances that meet the filters together can lie on two pages of a source.
+//! An entity no source answered for is decided by the local read, as an unsplit
+//! query decides it.
+//!
+//! The last step of clause 5.7.4.4 includes only the instances "which meet the
+//! temporal, query and geoquery restrictions", so the instances of a kept entity
+//! are narrowed once its parts are merged. The store does it for every other
+//! entity.
 
 use crate::{
     error::SnapshotError,
@@ -28,12 +33,11 @@ use andromeda_federation::split_entities::SplitEntities;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{snapshot::ExecutionResultDetails, temporal::temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::contributed_entities::{ContributedEntities, ContributedRendering};
-use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest};
+use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use andromeda_temporal::{
     query_reading::QueryReading,
     split_settlement::{AnsweredParts, SplitSettlement},
 };
-use std::collections::HashSet;
 use tracing::warn;
 
 /// Where a captured temporal query's values filter, geoquery and Scope query
@@ -58,16 +62,22 @@ impl FilterGathering {
     }
 }
 
-/// What one pass of a capture decided of its split filters: the entities its
-/// sources contributed to, and which of them their gathered parts keep. A
-/// pass whose filters each holder decides contributes none and keeps every
-/// entity.
+/// How the part held here of a contributed entity is read: `lastN` counts the
+/// instances that meet the filters, whichever holder has them, so no part may
+/// stop at its own last n.
+const CONTRIBUTED_READ: ContributedRendering = ContributedRendering::WholeWindow;
+
+/// What a capture decided of its split filters: the entities its sources
+/// contributed to, which of them their gathered parts keep, and which of the
+/// instances of those. A capture whose filters each holder decides contributes
+/// none and keeps everything.
 #[derive(Debug, Default)]
 pub(super) struct SplitVerdict {
-    /// The entities a source answered the pass with, for its window or for
-    /// the Scope in force when it opens.
+    /// The entities a source answered, for the window or for the Scope in force
+    /// when it opens.
     contributed: ContributedEntities,
-    /// Which contributed entities the filters keep.
+    /// Which contributed entities the filters keep, and how their instances are
+    /// narrowed.
     settlement: SplitSettlement,
 }
 
@@ -78,43 +88,50 @@ impl SplitVerdict {
         SplitVerdict { contributed, settlement }
     }
 
-    /// The verdict exempting and keeping `kept`, the entities an earlier pass
-    /// decided.
-    pub(super) fn keeping(kept: HashSet<Identifier>) -> SplitVerdict {
-        SplitVerdict {
-            contributed: ContributedEntities::new(kept.iter().cloned(), ContributedRendering::Local), // clone: both halves of the verdict name them
-            settlement: SplitSettlement {
-                retained: kept,
-                incomplete: Vec::new(),
-                narrowing: None,
-            },
-        }
-    }
-
-    /// The entities a source contributed to, which every local read of the
-    /// pass exempts from the filters.
+    /// The entities a source contributed to, which every local read exempts from
+    /// the filters.
     pub(super) const fn contributed(&self) -> &ContributedEntities {
         &self.contributed
     }
 
-    /// Whether the entity `entity_id` stays in the pass's answer.
+    /// Whether the entity `entity_id` stays in the answer.
     pub(super) fn keeps(&self, entity_id: &Identifier) -> bool {
         self.settlement.keeps(&self.contributed, entity_id)
     }
 
+    /// The entities of `entity_ids`, one local page, that stay in the answer,
+    /// those a source contributed to apart from the others: the parts held here
+    /// of the first are read over the whole window at once, and the store
+    /// filters the others and pages them. A page without either is left out.
+    pub(super) fn read_alike(&self, entity_ids: Vec<Identifier>) -> impl Iterator<Item = Vec<Identifier>> {
+        let kept = entity_ids.into_iter().filter(|entity_id| self.keeps(entity_id));
+        let (contributed, held_here_alone): (Vec<Identifier>, Vec<Identifier>) = kept.partition(|entity_id| self.contributed.contains(entity_id));
+        [contributed, held_here_alone].into_iter().filter(|entity_ids| !entity_ids.is_empty())
+    }
+
     /// The contributed entities among `entity_ids`, which a read of those
-    /// entities alone exempts.
+    /// entities alone exempts and reads over the whole window.
     pub(super) fn contributed_among(&self, entity_ids: &[Identifier]) -> ContributedEntities {
         ContributedEntities::new(
             entity_ids.iter().filter(|entity_id| self.contributed.contains(entity_id)).cloned(),
-            ContributedRendering::Local,
+            CONTRIBUTED_READ,
         )
+    }
+
+    /// Keep, of the entities of `merged` a source contributed to, the instances
+    /// that meet the values filter and the geoquery. Every part of them is
+    /// merged by then, so a version another holder replaced is not judged, and
+    /// `lastN` has cut none, since it counts what is left.
+    pub(super) fn narrow(&self, merged: &mut [TemporalHistory]) {
+        if let Some(narrowing) = &self.settlement.narrowing {
+            narrowing.narrow(merged, &self.contributed);
+        }
     }
 }
 
-/// How judging the split filters of a pass ended.
-pub(super) enum PassJudgement {
-    /// The pass's verdict.
+/// How judging the split filters of a capture ended.
+pub(super) enum PartsJudgement {
+    /// The verdict.
     Judged(SplitVerdict),
     /// The query's failure: a probe exceeded its budget or failed in this
     /// broker's own store, or the gathered parts could not be judged.
@@ -122,42 +139,42 @@ pub(super) enum PassJudgement {
 }
 
 impl SnapshotExecutor {
-    /// Judge the split filters of the pass the sources answered `params`
-    /// with, over the gathered parts of every entity they contributed to; the
-    /// failed sources a probe met are recorded in `shortfall`.
+    /// Judge the split filters of the query over `histories`, everything the
+    /// sources hold of its window, and what this broker holds of the same
+    /// entities; the failed sources a probe met are recorded in `shortfall`.
     ///
-    /// The probes and the judgement are boxed: inline, the capture loop's
-    /// future would carry them across every await.
+    /// The probes and the judgement are boxed: inline, the capture's future
+    /// would carry them across every await.
     ///
     /// # Errors
     ///
     /// Returns a transient failure reading the parts held here met, on which
     /// the preparation restarts.
-    pub(super) async fn judge_pass(
+    pub(super) async fn judge_parts(
         &self,
         capture: &TemporalCapture<'_>,
-        params: &AdmittedTemporalRequest,
-        pass: &SourcePass,
+        histories: &SourcePass,
         shortfall: &mut SourceShortfall,
-    ) -> Result<PassJudgement, SnapshotError> {
-        if capture.gathering == FilterGathering::EachHolder {
-            return Ok(PassJudgement::Judged(SplitVerdict::default()));
-        }
-        let probed = match Box::pin(self.in_effect_answers(capture, params)).await {
+    ) -> Result<PartsJudgement, SnapshotError> {
+        let probed = match Box::pin(self.in_effect_answers(capture)).await {
             Ok(probed) => probed,
-            Err(failure) => return Ok(PassJudgement::Ended(failure)),
+            Err(failure) => return Ok(PartsJudgement::Ended(failure)),
         };
         shortfall.record(probed.iter().flat_map(|answer| answer.warnings.iter()));
         let probed_parts = || probed.iter().flat_map(|answer| answer.entities.iter());
         let contributed = ContributedEntities::new(
-            pass.identifiers().into_iter().chain(probed_parts().filter_map(TemporalHistory::id)).cloned(),
-            ContributedRendering::Local,
+            histories
+                .identifiers()
+                .into_iter()
+                .chain(probed_parts().filter_map(TemporalHistory::id))
+                .cloned(),
+            CONTRIBUTED_READ,
         );
         if contributed.is_empty() {
-            return Ok(PassJudgement::Judged(SplitVerdict::default()));
+            return Ok(PartsJudgement::Judged(SplitVerdict::default()));
         }
         let answered = AnsweredParts {
-            in_window: pass.answered_documents().collect(),
+            in_window: histories.answered_documents().collect(),
             in_effect: probed_parts().filter_map(TemporalHistory::instances).collect(),
         };
         let temporal = &self.sources.temporal;
@@ -167,10 +184,10 @@ impl SnapshotExecutor {
         };
         let settled = Box::pin(async {
             let local = temporal
-                .read_local_in_effect(&self.sources.live_target, params, reading, contributed.as_slice())
+                .read_local_in_effect(&self.sources.live_target, capture.params, reading, contributed.as_slice())
                 .await?;
             temporal
-                .settle_split_filters(&self.sources.live_target, params, reading, &answered, &local)
+                .settle_split_filters(&self.sources.live_target, capture.params, reading, &answered, &local)
                 .await
         })
         .await;
@@ -179,11 +196,11 @@ impl SnapshotExecutor {
                 for unread in &settlement.incomplete {
                     warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, entity_id = %unread.id, kind = %unread.kind, detail = %unread.detail, "Snapshot temporal query decided its split filters without a Relationship target that could not be read");
                 }
-                Ok(PassJudgement::Judged(SplitVerdict::new(contributed, settlement)))
+                Ok(PartsJudgement::Judged(SplitVerdict::new(contributed, settlement)))
             }
             Err(error) => {
                 warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Snapshot temporal query failed");
-                temporal_failure(error, TemporalStep::Query).map(PassJudgement::Ended)
+                temporal_failure(error, TemporalStep::Query).map(PartsJudgement::Ended)
             }
         }
     }
@@ -237,8 +254,8 @@ mod tests {
     }
 
     /// A verdict drops only the contributed entities their gathered parts
-    /// failed, and a read of some entities alone exempts the contributed
-    /// ones among them.
+    /// failed. What is held here of the kept ones is read apart from the
+    /// entities of the page the store decides on, and over the whole window.
     #[test]
     fn a_verdict_drops_only_the_contributed_entities_the_filters_failed() {
         let verdict = SplitVerdict::new(
@@ -253,8 +270,13 @@ mod tests {
         assert!(verdict.keeps(&id(2)));
         assert!(verdict.keeps(&id(3)));
         assert_eq!(
+            verdict.read_alike(vec![id(1), id(3), id(2), id(4)]).collect::<Vec<_>>(),
+            [vec![id(2)], vec![id(3), id(4)]]
+        );
+        assert_eq!(verdict.read_alike(vec![id(1)]).count(), 0);
+        assert_eq!(
             verdict.contributed_among(&[id(2), id(3)]),
-            ContributedEntities::new([id(2)], ContributedRendering::Local)
+            ContributedEntities::new([id(2)], ContributedRendering::WholeWindow)
         );
     }
 

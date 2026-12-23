@@ -21,6 +21,10 @@ mod execution;
 mod execution_failure;
 /// Merging a capture's entities with what its sources answered, and writing the merged ones.
 mod forwarded_capture;
+/// Capturing a split temporal query whose filters are decided over the gathered parts of every entity.
+mod gathered_capture;
+/// Reading everything the Context Sources hold of the window of a query whose filters are decided over it.
+mod gathered_history;
 /// Histories the capture tests put in the mouth of a source or of this broker.
 #[cfg(test)]
 mod history_fixture;
@@ -33,6 +37,8 @@ mod lease_renewal;
 mod local_page;
 /// The `lastN` of a captured query over the merged entities.
 mod merged_last_n;
+/// What a page of a snapshot temporal capture stores of its entities once every part of them is together.
+mod merged_page;
 /// How reading or selecting one page of a snapshot entity capture ended.
 mod page_outcome;
 /// What the Context Sources answered an entity query, until the capture takes it.
@@ -51,13 +57,16 @@ mod source_parts;
 mod source_pass;
 /// The failed Context Sources a Snapshot query's answer was given without.
 mod source_shortfall;
-/// Deciding a split temporal capture's filters over the gathered parts of the entities a pass's sources answered.
+/// Deciding a split temporal capture's filters over the gathered parts of the entities its sources contributed to.
 mod split_verdict;
 /// Capturing every query into the staging branch, starting over without one that failed after staging.
 mod staged_capture;
 mod status;
 /// Capturing the whole answer of one snapshot temporal query.
 mod temporal_capture;
+/// A temporal service over a store that only judges a split query's filters.
+#[cfg(test)]
+mod temporal_double;
 /// Recording a failed temporal step of a snapshot query.
 mod temporal_failure;
 /// The local entities a snapshot temporal query captures, page by page.

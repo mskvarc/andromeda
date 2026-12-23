@@ -44,11 +44,20 @@ pub(super) enum LocalEntities {
 
 impl LocalEntities {
     /// The keyset walk of every local entity, from the first.
-    pub(super) const fn from_first(page_size: u32) -> LocalEntities {
+    const fn from_first(page_size: u32) -> LocalEntities {
         LocalEntities::Keyset(PageWindow {
             limit: page_size,
             start: PageStart::Cursor(None),
         })
+    }
+
+    /// The entities `admitted` lists where a merged collection was admitted, and
+    /// otherwise the keyset walk of every local entity.
+    pub(super) fn admitted_or_every(admitted: Option<Vec<Identifier>>, page_size: u32) -> LocalEntities {
+        admitted.map_or_else(
+            || LocalEntities::from_first(page_size),
+            |identifiers| LocalEntities::Admitted(identifiers.into_iter()),
+        )
     }
 
     /// Whether another local page may follow `page`, the one just taken.

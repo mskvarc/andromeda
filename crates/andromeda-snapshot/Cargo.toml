@@ -47,7 +47,10 @@ url = "2.5.9"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
+andromeda-configuration.workspace = true
+andromeda-linked-retrieval.workspace = true
 andromeda-ngsi-ld-geometry.workspace = true
+async-trait = "0.1.92"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "test-util", "time"] }

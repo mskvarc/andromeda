@@ -50,7 +50,11 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-retry",
         "andromeda-temporal",
     ],
-    allow_workspace_dev_dependencies: ["andromeda-ngsi-ld-geometry"],
+    allow_workspace_dev_dependencies: [
+        "andromeda-configuration",
+        "andromeda-linked-retrieval",
+        "andromeda-ngsi-ld-geometry",
+    ],
     allow_production_dependencies: ["tokio"],
 }
 

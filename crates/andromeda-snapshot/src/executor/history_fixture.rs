@@ -11,6 +11,7 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use chrono::{DateTime, Datelike, Utc};
 use indexmap::IndexMap;
+use sonic_rs::{JsonContainerTrait, Value, json};
 
 /// The identifier of vehicle `number`.
 pub(super) fn identifier(number: u32) -> Identifier {
@@ -48,6 +49,16 @@ pub(super) fn vehicle(number: u32, kind: &str, days: &[u32], scoped: bool) -> Te
     put(properties::SCOPE.as_str(), scoped.then(|| instance(None)).into_iter().collect());
     let types = vec![format!("https://example.com/{kind}").parse().expect("a type")];
     let entity = EntityDocument::new(Some(identifier(number)), types, None, None, attributes);
+    TemporalDocument::new(entity, EntitySystemTimes::default(), IndexMap::new())
+}
+
+/// Vehicle `number` holding what `attributes` writes in the expanded form.
+pub(super) fn recorded(number: u32, attributes: &Value) -> TemporalDocument {
+    let mut node = json!({"@id": identifier(number).as_str(), "@type": ["https://example.com/Vehicle"]});
+    for (name, instances) in attributes.as_object().expect("the attributes by name") {
+        node[name] = instances.clone();
+    }
+    let entity = EntityDocument::from_slice(json!([node]).to_string().as_bytes()).expect("a written document");
     TemporalDocument::new(entity, EntitySystemTimes::default(), IndexMap::new())
 }
 

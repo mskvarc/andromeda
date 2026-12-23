@@ -54,11 +54,6 @@ impl SourceParts {
         self.waiting.keys()
     }
 
-    /// Whether a part of the entity `entity_id` waits.
-    pub(super) fn hold(&self, entity_id: &Identifier) -> bool {
-        self.waiting.contains_key(entity_id)
-    }
-
     /// Leave out the parts of the entities `entity_ids`.
     pub(super) fn forget(&mut self, entity_ids: &HashSet<Identifier>) {
         self.waiting.retain(|entity_id, _| !entity_ids.contains(entity_id));
@@ -138,7 +133,7 @@ mod tests {
 
         assert_eq!(parts.of(&one_and_three).count(), 3);
         assert_eq!(days(&parts.take(&one_and_three, from(Some(3)))), vec![vec![4], vec![]]);
-        assert!(parts.hold(&identifier(1)) && !parts.hold(&identifier(3)));
+        assert_eq!(parts.entities().collect::<Vec<_>>(), [&identifier(2), &identifier(1)]);
         assert_eq!(days(&parts.take(&one_and_three, from(None))), vec![vec![2], vec![1]]);
         assert_eq!(parts.entities().collect::<Vec<_>>(), [&identifier(2)]);
         parts.forget(&[identifier(2)].into_iter().collect());

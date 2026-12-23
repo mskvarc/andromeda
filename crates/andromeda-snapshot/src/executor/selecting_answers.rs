@@ -15,7 +15,6 @@ use crate::executor::{
     source_parts::SourceParts,
     source_pass::SourcePass,
     source_shortfall::SourceShortfall,
-    split_verdict::SplitVerdict,
     temporal_capture::{TemporalCapture, capture_refused},
 };
 use andromeda_federation::{dataset_keeping::DatasetKeeping, split_entities::SplitEntities};
@@ -49,7 +48,7 @@ impl SnapshotExecutor {
         loop {
             let mut pass = self.every_source_page(capture, &latest, SplitEntities::Complete, walk.repeating()).await?;
             shortfall.record(pass.warnings());
-            pass.settle(&SplitVerdict::default(), &mut walk);
+            pass.settle(&mut walk);
             selecting.gather(pass.into_answers());
             match walk.next_pass() {
                 Ok(Some(interval)) => latest.set_interval(interval),

@@ -10,10 +10,10 @@
 //! Every page of a pass is charged to one budget, and the pass is read whole
 //! before the capture stores any of it, so a refused pass stores nothing.
 //!
-//! The pass holds the pages as the sources answered them until it is settled:
-//! a split query decides its filters over those answers (clause 5.7.4.4).
-//! Settling leaves out the entities the decision dropped, then what an earlier
-//! page or pass captured.
+//! The pass holds the pages as the sources answered them until it is settled,
+//! which leaves out what an earlier page or pass captured. A split query with a
+//! filter to decide over the gathered parts is answered in one pass instead,
+//! every source's history of the whole window.
 //!
 //! A forwarding that fails is read as Query Temporal Evolution of Entities
 //! reads it: one this broker's own store failed fails the query, and any other
@@ -65,8 +65,8 @@ use tracing::warn;
 pub(super) struct SourcePass {
     /// Every source's answer on every page, in the order they were asked for,
     /// none of them cut short at no readable range: as the sources answered
-    /// them until the pass is settled, then each trimmed of what the pass
-    /// dropped and of what an earlier page or pass answered.
+    /// them until the pass is settled, then each trimmed of what an earlier page
+    /// or pass answered.
     answers: Vec<ForwardedTemporalEntities>,
     /// The budget every page of the pass was charged to.
     budget: ResultBudget,
@@ -77,6 +77,18 @@ pub(super) struct SourcePass {
 }
 
 impl SourcePass {
+    /// The one pass of a query whose sources answered `histories`, everything
+    /// they hold of its window, charged to `budget`; the sources of the
+    /// registrations `failing` failed it.
+    pub(super) const fn of_histories(histories: Vec<ForwardedTemporalEntities>, budget: ResultBudget, failing: Vec<Identifier>) -> SourcePass {
+        SourcePass {
+            answers: histories,
+            budget,
+            repeating: Vec::new(),
+            failing,
+        }
+    }
+
     /// Whether a source answered an entity on any page of the pass.
     pub(super) fn holds_entities(&self) -> bool {
         self.answers.iter().any(|answer| !answer.entities.is_empty())
@@ -118,18 +130,18 @@ impl SourcePass {
         self.budget.admit_collection(u64::try_from(entities).unwrap_or(u64::MAX))
     }
 
-    /// Leave out of every answer the entities `verdict` drops, then what `walk`
-    /// says an earlier page or pass answered.
-    ///
-    /// A dropped entity is left out before the walk reads the answers, so the
-    /// walk remembers only what the capture stores. The walk asks the sources
-    /// that repeated a page no further.
-    pub(super) fn settle(&mut self, verdict: &SplitVerdict, walk: &mut SourceInstanceWalk) {
+    /// Leave out of every answer what `walk` says an earlier page or pass
+    /// answered. The walk asks the sources that repeated a page no further.
+    pub(super) fn settle(&mut self, walk: &mut SourceInstanceWalk) {
         walk.stop_asking(mem::take(&mut self.repeating));
+        walk.trim(&mut self.answers);
+    }
+
+    /// Leave out of every answer the entities `verdict` drops.
+    pub(super) fn keep_selected(&mut self, verdict: &SplitVerdict) {
         for answer in &mut self.answers {
             answer.entities.retain(|history| history.id().is_none_or(|entity_id| verdict.keeps(entity_id)));
         }
-        walk.trim(&mut self.answers);
     }
 
     /// Every source's answer on every page, in the order they were asked for.
@@ -225,7 +237,7 @@ impl SnapshotExecutor {
     }
 
     /// What the sources answer the probes for the Scope in force when the
-    /// window of `params` opens (clauses 4.18 and 5.7.4.4), each walked to its
+    /// window of the query opens (clauses 4.18 and 5.7.4.4), each walked to its
     /// last page under a budget of its own, as Query Temporal Evolution of
     /// Entities probes them; none when the query carries no Scope query or its
     /// window opens where no Scope set before it can be in force.
@@ -234,11 +246,7 @@ impl SnapshotExecutor {
     ///
     /// Returns the query's failure when a probe exceeds its budget or the
     /// forwarding failed in this broker's own store.
-    pub(super) async fn in_effect_answers(
-        &self,
-        capture: &TemporalCapture<'_>,
-        params: &TemporalQueryParameters,
-    ) -> Result<Vec<ForwardedTemporalEntities>, ExecutionResultDetails> {
+    pub(super) async fn in_effect_answers(&self, capture: &TemporalCapture<'_>) -> Result<Vec<ForwardedTemporalEntities>, ExecutionResultDetails> {
         let mut answers = Vec::new();
         for reading in [InEffectReading::Placed, InEffectReading::Deletion] {
             let budget = ResultBudget::new(self.sources.forwarding.result_limits());
@@ -247,7 +255,7 @@ impl SnapshotExecutor {
                 .forwarding
                 .forward_in_effect_probe(
                     &self.sources.live_target,
-                    forwarded_request(capture, (params, capture.split), SourcePaging::Walk(&budget), SourceReach::Every),
+                    forwarded_request(capture, (capture.params, capture.split), SourcePaging::Walk(&budget), SourceReach::Every),
                     reading,
                 )
                 .await;
@@ -259,7 +267,7 @@ impl SnapshotExecutor {
 
 /// The forwarding of a query under a `splitEntities` to the registrations of
 /// `reach` that `capture` matches, read as `paging` says.
-fn forwarded_request<'r>(
+pub(super) fn forwarded_request<'r>(
     capture: &'r TemporalCapture<'_>,
     (client_query, split): (&'r TemporalQueryParameters, SplitEntities),
     paging: SourcePaging<'r>,
@@ -288,7 +296,7 @@ fn forwarded_request<'r>(
 /// Returns the query's failure when the answers exceed their budget or the
 /// forwarding failed in this broker's own store; any other failure leaves the
 /// capture with no answer.
-fn forwarded_outcome(
+pub(super) fn forwarded_outcome(
     capture: &TemporalCapture<'_>,
     forwarded: Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError>,
 ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, ExecutionResultDetails> {
@@ -428,13 +436,33 @@ mod tests {
         pretty_assertions::assert_eq!(pass.warnings().cloned().collect::<Vec<_>>(), vec![failed(1), failed(2)]);
     }
 
-    /// Clause 5.7.4.4: a split pass judges the parts its sources answered, so
-    /// they are held as answered until it is settled, and settling leaves out
-    /// every part of an entity the filters dropped.
+    /// The entities each answer of `pass` holds, in order.
+    fn held(pass: SourcePass) -> Vec<Vec<Identifier>> {
+        pass.into_answers()
+            .iter()
+            .map(|answer| answer.entities.iter().filter_map(TemporalHistory::id).cloned().collect())
+            .collect()
+    }
+
+    /// A settled pass holds nothing an earlier page of it answered, and its
+    /// repeating sources are asked no further.
     #[test]
-    fn a_settled_pass_leaves_out_the_entities_its_verdict_dropped() {
+    fn a_settled_pass_leaves_out_what_an_earlier_page_answered() {
         let mut pass = pass(vec![vec![answer(&[1, 2])], vec![answer(&[1, 3])]], 10);
         pass.repeating = vec![identifier(9)];
+        let mut walk = SourceInstanceWalk::new(TimeInterval::After(DateTime::UNIX_EPOCH), TimeProp::Observed, None);
+
+        pass.settle(&mut walk);
+
+        pretty_assertions::assert_eq!(walk.repeating(), [identifier(9)]);
+        pretty_assertions::assert_eq!(held(pass), vec![vec![identifier(1), identifier(2)], vec![identifier(3)]]);
+    }
+
+    /// Clause 5.7.4.4: the filters are judged over every part the sources
+    /// answered, and leave out every part of an entity they drop.
+    #[test]
+    fn a_pass_leaves_out_every_part_of_an_entity_the_filters_dropped() {
+        let mut pass = pass(vec![vec![answer(&[1, 2])], vec![answer(&[1, 3])]], 10);
         pretty_assertions::assert_eq!(pass.answered_documents().count(), 4);
         let verdict = SplitVerdict::new(
             ContributedEntities::new([identifier(1), identifier(2), identifier(3)], ContributedRendering::Local),
@@ -444,16 +472,9 @@ mod tests {
                 narrowing: None,
             },
         );
-        let mut walk = SourceInstanceWalk::new(TimeInterval::After(DateTime::UNIX_EPOCH), TimeProp::Observed, None);
 
-        pass.settle(&verdict, &mut walk);
+        pass.keep_selected(&verdict);
 
-        pretty_assertions::assert_eq!(walk.repeating(), [identifier(9)]);
-        let kept: Vec<Vec<Identifier>> = pass
-            .into_answers()
-            .iter()
-            .map(|answer| answer.entities.iter().filter_map(TemporalHistory::id).cloned().collect())
-            .collect();
-        pretty_assertions::assert_eq!(kept, vec![vec![identifier(2)], vec![identifier(3)]]);
+        pretty_assertions::assert_eq!(held(pass), vec![vec![identifier(2)], vec![identifier(3)]]);
     }
 }

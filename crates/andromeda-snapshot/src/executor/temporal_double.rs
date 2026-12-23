@@ -1,0 +1,346 @@
+//! A temporal service over a store that only judges a split query's filters, for
+//! the tests of what a capture keeps of the histories it was handed.
+//!
+//! Every port the reduction of a page never reaches panics, so a test that
+//! reaches one says so.
+
+use andromeda_configuration::schema::{request_limits::RequestLimitsConfig, temporal::query::DEFAULT_MAX_AGGREGATION_INSTANCES};
+use andromeda_context_commit::{
+    atomic_write::AtomicWrite,
+    commit_replay::CommitReplay,
+    committer::{CommitFuture, ContextCommitter},
+    registration_fence::RegistrationFence,
+};
+use andromeda_context_space::context_target::ContextTarget;
+use andromeda_entity::{
+    change_notifier::{ChangeNotifier, SubscriptionMatching},
+    configured_policy::{filter_complexity_limits, payload_budget},
+    entity_snapshot::EntitySnapshot,
+    error::EntityError,
+    port::entity_snapshot_reader::EntitySnapshotReader,
+};
+use andromeda_jsonld::engine::processor::JsonLdEngine;
+use andromeda_linked_retrieval::admission::TemporalJoin;
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    entity_type_name::EntityTypeName,
+    identifier::Identifier,
+    instance_identity::InstanceIdentity,
+    time::system_instant::SystemInstant,
+};
+use andromeda_ngsi_ld_model::temporal::TemporalHistoryRow;
+use andromeda_ngsi_ld_query::{
+    count_policy::CountPolicy,
+    filter::language_targeting::LanguageTargeting,
+    geo::near_distance_band::NearDistanceBand,
+    page_window::PageWindow,
+    split_filter::LeafTruths,
+    temporal::{compiled::CompiledTemporalQuery, history_delete::TemporalHistoryDeleteScope, instance_page::DirectedPage},
+};
+use andromeda_retry::retry_delay::RetryDelay;
+use andromeda_temporal::{
+    error::TemporalError,
+    instance_limits::TemporalInstanceLimits,
+    merged_parts::LocalPart,
+    observed_instance::ObservedInstance,
+    outcome::TemporalEntityIdOutcome,
+    port::{
+        history_reader::{HistoryStream, MergedAggregationOutcome, RecordedAttributeShape, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
+        mutation_barrier::TemporalMutationBarrier,
+        mutator::{TemporalDeleteScope, TemporalMutator},
+        paged_history::OpenedPagedHistory,
+        read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
+        service_ports::TemporalServicePorts,
+    },
+    service::TemporalService,
+    service_limits::TemporalServiceLimits,
+    temporal_write_admission::TemporalWriteAdmission,
+};
+use async_trait::async_trait;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
+
+/// The parts of a split query's entities a store holds, by the truth of each
+/// filter leaf over them.
+struct JudgedParts(HashMap<Identifier, LeafTruths>);
+
+/// A service whose store reads `truths` as the leaves of a split query's filters
+/// over what it holds of each entity, and answers nothing else.
+pub(super) fn judging(truths: impl IntoIterator<Item = (Identifier, LeafTruths)>) -> TemporalService {
+    let parts = Arc::new(JudgedParts(truths.into_iter().collect()));
+    let limits = RequestLimitsConfig::default();
+    TemporalService::new(
+        TemporalServicePorts {
+            entity_snapshots: Arc::clone(&parts) as Arc<dyn EntitySnapshotReader>,
+            reader: Arc::clone(&parts) as Arc<dyn TemporalHistoryReader>,
+            mutation_barrier: Arc::clone(&parts) as Arc<dyn TemporalMutationBarrier>,
+            mutator: Arc::clone(&parts) as Arc<dyn TemporalMutator>,
+            writes: Arc::clone(&parts) as Arc<dyn ContextCommitter>,
+            retry_delay: parts as Arc<dyn RetryDelay>,
+        },
+        TemporalWriteAdmission::new(
+            JsonLdEngine::builder().allow_remote(false).build().expect("build engine"),
+            payload_budget(&limits),
+        ),
+        Arc::new(ChangeNotifier::new(None, SubscriptionMatching::Absent)),
+        TemporalServiceLimits {
+            instance_limits: TemporalInstanceLimits {
+                default_page: 100,
+                maximum: 1000,
+                edge_group: 100_000,
+                aggregation_instances: DEFAULT_MAX_AGGREGATION_INSTANCES,
+            },
+            delete_by_query_max_matches: 100,
+            aggregation_grouping_max_groups: 100,
+            near_band: NearDistanceBand::Refused,
+            language_targeting: LanguageTargeting::Specification,
+            filter_complexity: filter_complexity_limits(&limits),
+        },
+        None,
+        TemporalJoin::Spec,
+    )
+}
+
+/// The panic of a port no test reaches.
+fn unreached(method: &str) -> ! {
+    panic!("{method} is not reached by the reduction of a page")
+}
+
+#[async_trait]
+impl TemporalHistoryReader for JudgedParts {
+    async fn read_scope<'a>(&self, target: &'a ContextTarget, _reach: ScopeReach<'_>) -> Result<TemporalReadScope<'a>, TemporalError> {
+        Ok(TemporalReadScope::new(target, UnrecordedHistory::Absent))
+    }
+
+    async fn filter_leaf_truths(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _compiled: &CompiledTemporalQuery,
+        entity_ids: &[Identifier],
+    ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError> {
+        let judged = entity_ids
+            .iter()
+            .filter_map(|entity_id| Some((entity_id.clone(), self.0.get(entity_id)?.clone())));
+        Ok(judged.collect())
+    }
+
+    async fn entity_exists(&self, _scope: &TemporalReadScope<'_>, _entity_id: &Identifier) -> Result<bool, TemporalError> {
+        unreached("entity_exists")
+    }
+
+    async fn entity_types(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _entity_ids: &[Identifier],
+    ) -> Result<HashMap<Identifier, Vec<EntityTypeName>>, TemporalError> {
+        unreached("entity_types")
+    }
+
+    async fn query_entity_ids(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _compiled: &CompiledTemporalQuery,
+        _window: &PageWindow,
+        _count: CountPolicy,
+    ) -> Result<TemporalEntityIdOutcome, TemporalError> {
+        unreached("query_entity_ids")
+    }
+
+    async fn in_effect_scope(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _compiled: &CompiledTemporalQuery,
+        _entity_ids: &[Identifier],
+    ) -> Result<HashMap<Identifier, Vec<TemporalHistoryRow>>, TemporalError> {
+        unreached("in_effect_scope")
+    }
+
+    async fn window_relationship_instances(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _compiled: &CompiledTemporalQuery,
+        _entity_ids: &[Identifier],
+    ) -> Result<HashMap<Identifier, Vec<TemporalHistoryRow>>, TemporalError> {
+        unreached("window_relationship_instances")
+    }
+
+    async fn read_page_history(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _entity_ids: &[Identifier],
+        _compiled: &CompiledTemporalQuery,
+    ) -> Result<HistoryStream, TemporalError> {
+        unreached("read_page_history")
+    }
+
+    async fn open_paged_history(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _entity_ids: &[Identifier],
+        _compiled: &CompiledTemporalQuery,
+        _page: DirectedPage,
+        _edge_group: u32,
+    ) -> Result<OpenedPagedHistory, TemporalError> {
+        unreached("open_paged_history")
+    }
+
+    async fn query_entities_aggregation(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _entity_ids: &[Identifier],
+        _compiled: &CompiledTemporalQuery,
+    ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError> {
+        unreached("query_entities_aggregation")
+    }
+
+    async fn query_merged_entity_aggregation(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _entity_id: &Identifier,
+        _local: LocalPart,
+        _entity_types: &[EntityTypeName],
+        _compiled: &CompiledTemporalQuery,
+        _answered: &[TemporalHistoryRow],
+    ) -> Result<MergedAggregationOutcome, TemporalError> {
+        unreached("query_merged_entity_aggregation")
+    }
+
+    async fn recorded_attribute_shapes(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _attributes: &[AttributeName],
+    ) -> Result<HashMap<AttributeName, HashSet<RecordedAttributeShape>>, TemporalError> {
+        unreached("recorded_attribute_shapes")
+    }
+
+    async fn held_attribute_shapes(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _holders: ShapeHolders<'_>,
+        _compiled: &CompiledTemporalQuery,
+        _shapes: &HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
+    ) -> Result<HashMap<AttributeName, HashSet<RecordedAttributeShape>>, TemporalError> {
+        unreached("held_attribute_shapes")
+    }
+}
+
+#[async_trait]
+impl EntitySnapshotReader for JudgedParts {
+    async fn get_snapshot(&self, _target: &ContextTarget, _id: &Identifier) -> Result<Option<EntitySnapshot>, EntityError> {
+        unreached("get_snapshot")
+    }
+
+    async fn get_snapshot_batch(&self, _target: &ContextTarget, _ids: &[Identifier]) -> Result<HashMap<Identifier, EntitySnapshot>, EntityError> {
+        unreached("get_snapshot_batch")
+    }
+}
+
+#[async_trait]
+impl TemporalMutationBarrier for JudgedParts {
+    async fn synchronize(&self, _target: &ContextTarget, _entity_id: &Identifier) -> Result<(), TemporalError> {
+        unreached("synchronize")
+    }
+}
+
+#[async_trait]
+impl TemporalMutator for JudgedParts {
+    async fn entity_exists(&self, _target: &ContextTarget, _entity_id: &Identifier) -> Result<bool, TemporalError> {
+        unreached("entity_exists")
+    }
+
+    async fn attribute_exists(&self, _target: &ContextTarget, _entity_id: &Identifier, _attribute_name: &AttributeName) -> Result<bool, TemporalError> {
+        unreached("attribute_exists")
+    }
+
+    async fn attribute_names_for_entity(&self, _target: &ContextTarget, _entity_id: &Identifier) -> Result<Vec<AttributeName>, TemporalError> {
+        unreached("attribute_names_for_entity")
+    }
+
+    async fn delete_all_for_entity(&self, _target: &ContextTarget, _entity_id: &Identifier) -> Result<u64, TemporalError> {
+        unreached("delete_all_for_entity")
+    }
+
+    async fn delete_attribute(
+        &self,
+        _target: &ContextTarget,
+        _entity_id: &Identifier,
+        _attribute_name: &AttributeName,
+        _dataset_id: Option<&Identifier>,
+        _scope: TemporalDeleteScope,
+    ) -> Result<u64, TemporalError> {
+        unreached("delete_attribute")
+    }
+
+    async fn instance_exists(
+        &self,
+        _target: &ContextTarget,
+        _instance: &InstanceIdentity,
+        _entity_id: &Identifier,
+        _attribute_name: &AttributeName,
+    ) -> Result<bool, TemporalError> {
+        unreached("instance_exists")
+    }
+
+    async fn update_instance(
+        &self,
+        _target: &ContextTarget,
+        _instance: &InstanceIdentity,
+        _entity_id: &Identifier,
+        _attribute_name: &AttributeName,
+        _replacement: &ObservedInstance,
+    ) -> Result<(), TemporalError> {
+        unreached("update_instance")
+    }
+
+    async fn delete_instance(
+        &self,
+        _target: &ContextTarget,
+        _instance: &InstanceIdentity,
+        _entity_id: &Identifier,
+        _attribute_name: &AttributeName,
+    ) -> Result<(), TemporalError> {
+        unreached("delete_instance")
+    }
+
+    async fn count_history_instances(
+        &self,
+        _target: &ContextTarget,
+        _entity_ids: &[Identifier],
+        _scope: &TemporalHistoryDeleteScope,
+    ) -> Result<u64, TemporalError> {
+        unreached("count_history_instances")
+    }
+
+    async fn delete_history_instances(
+        &self,
+        _target: &ContextTarget,
+        _entity_ids: &[Identifier],
+        _scope: &TemporalHistoryDeleteScope,
+    ) -> Result<u64, TemporalError> {
+        unreached("delete_history_instances")
+    }
+}
+
+impl ContextCommitter for JudgedParts {
+    fn commit(&self, _target: &ContextTarget, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
+        unreached("commit")
+    }
+
+    fn commit_enqueued(&self, _accepted_at: SystemInstant, _writes: Vec<AtomicWrite>, _fence: RegistrationFence) -> CommitFuture<'_> {
+        unreached("commit_enqueued")
+    }
+
+    fn commit_replayed(&self, _target: &ContextTarget, _replay: CommitReplay, _writes: Vec<AtomicWrite>) -> CommitFuture<'_> {
+        unreached("commit_replayed")
+    }
+}
+
+#[async_trait]
+impl RetryDelay for JudgedParts {
+    async fn wait(&self, _delay: Duration) {
+        unreached("wait")
+    }
+}

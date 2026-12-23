@@ -11,7 +11,7 @@ use crate::{
 use googletest::prelude::*;
 use ngsi_ld::{
     client::Temporal,
-    model::{EntityId, EntityTypeName, Value},
+    model::{EntityId, EntityTypeName, Output, Value, evolution::TemporalEntity},
     query::temporal_query::TemporalQuery,
     snapshot::{QueryDocument, SettledStatus, Snapshot, SnapshotId, SnapshotStatus, TemporalEvolutionQuery},
 };
@@ -45,7 +45,16 @@ pub async fn capture(
 /// Returns the error of the broker, and a failure when an instance holds no whole number.
 pub async fn values(temporal: Temporal<'_, SuiteTransport>, rooms: &EntityTypeName, attribute: &str, query: TemporalQuery) -> Result<Vec<RoomValues>> {
     let page = temporal.query(query).entity_type(rooms).send().await?;
-    page.items()
+    values_of(page.items(), attribute)
+}
+
+/// The numbers `attribute` holds of every Room of `rooms`, those an answer holds, none for a Room without it.
+///
+/// # Errors
+///
+/// Returns a failure when an instance holds no whole number.
+pub fn values_of(rooms: &[TemporalEntity<Output>], attribute: &str) -> Result<Vec<RoomValues>> {
+    rooms
         .iter()
         .map(|room| {
             let held = instances(room, attribute).unwrap_or_default();
