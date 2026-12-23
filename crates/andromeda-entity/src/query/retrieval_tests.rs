@@ -1,4 +1,4 @@
-//! Clause 5.6.3 retrieval and clause 5.7.2 query over a store holding one
+//! Clause 5.7.1 retrieval and clause 5.7.2 query over a store holding one
 //! entity.
 //!
 //! The store answers the one read a retrieval or a query page makes, the
@@ -17,6 +17,7 @@ use crate::{
     },
     query::{
         EntityQueryService,
+        answer_list::AnswerList,
         entity_versions::{VersionRead, held_version},
         local_read::LocalRead,
         retrieval::RetrievalNarrowing,
@@ -41,6 +42,7 @@ use andromeda_ngsi_ld_query::{
         expanded_projection::ExpandedProjection,
         expanded_projection_term::ExpandedProjectionTerm,
         instance_system_times::InstanceSystemTimes,
+        projected_members::ProjectedMembers,
         returned_attributes::ReturnedAttributes,
     },
     type_selection::TypeSelection,
@@ -51,6 +53,7 @@ use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
+use iri_rs::IriBuf;
 use sonic_rs::json;
 use std::{
     collections::HashMap,
@@ -229,38 +232,52 @@ fn id(value: &str) -> Identifier {
     value.parse().expect("a valid identifier")
 }
 
-fn name(value: &str) -> AttributeName {
-    value.parse().expect("a valid attribute name")
+/// The IRI the test context expands `name` to.
+fn iri(name: &str) -> IriBuf {
+    IriBuf::new(format!("https://example.com/{name}")).expect("a valid IRI")
 }
 
-fn narrowing<'a>(attrs: &'a [AttributeName], sys_attrs: SysAttrsInclusion, projection: Option<&'a ExpandedProjection>) -> RetrievalNarrowing<'a> {
+/// The retrieval of the entity as `list` answers it, whatever its type.
+const fn narrowing(list: AnswerList<'_>) -> RetrievalNarrowing<'_> {
     RetrievalNarrowing {
         entity_type: None,
-        attrs,
-        sys_attrs,
-        dataset_ids: &[],
-        projection,
+        list,
         instance_times: InstanceSystemTimes::Needed,
     }
 }
 
-/// Retrieve `id` (clause 5.6.3) from the one-entity store, narrowed to what
+/// Retrieve `id` (clause 5.7.1) from the one-entity store, narrowed to what
 /// the request selected and compacted under the test context.
-async fn compacted_retrieval(id: &Identifier, narrowing: &RetrievalNarrowing<'_>) -> Result<Entity, EntityError> {
+async fn compacted_retrieval(id: &Identifier, narrowing: &RetrievalNarrowing<'_>, sys_attrs: SysAttrsInclusion) -> Result<Entity, EntityError> {
     let service = service();
     let context = context();
     let held = service.read_held(&ContextTarget::Live, id, narrowing, &context).await?;
     let read = VersionRead {
         id_override: Some(id),
-        sys_attrs: narrowing.sys_attrs,
-        dataset_ids: narrowing.dataset_ids,
+        sys_attrs,
+        dataset_ids: &[],
     };
     let mut entities = service.compact_versions(from_ref(&held), &read, &context).await?;
     entities.pop().ok_or_else(|| EntityError::not_found(id))
 }
 
 async fn retrieve(narrowing: &RetrievalNarrowing<'_>) -> Result<Entity, EntityError> {
-    compacted_retrieval(&id(VEHICLE), narrowing).await
+    compacted_retrieval(&id(VEHICLE), narrowing, SysAttrsInclusion::Strip).await
+}
+
+/// Retrieve the Vehicle listing `attrs`.
+async fn retrieve_listing(attrs: &[&str]) -> Result<Entity, EntityError> {
+    let attrs: Vec<IriBuf> = attrs.iter().map(|name| iri(name)).collect();
+    let projection = ExpandedProjection::default();
+    let list = AnswerList::new(&projection, &attrs, &ProjectedMembers::Unconditional);
+    retrieve(&narrowing(list)).await
+}
+
+/// Retrieve the Vehicle picking `terms`.
+async fn retrieve_picking(terms: Vec<ExpandedProjectionTerm>) -> Result<Entity, EntityError> {
+    let projection = ExpandedProjection::builder().pick(terms).build();
+    let members = ProjectedMembers::of(&projection);
+    retrieve(&narrowing(AnswerList::new(&projection, &[], &members))).await
 }
 
 /// The entity's attribute names, sorted: JSON object member order is not
@@ -282,7 +299,7 @@ async fn an_entity_past_its_expiry_is_not_found() {
         "https://example.com/speed": [{"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 80}]}]
     }]));
     let held = service
-        .read_held(&ContextTarget::Live, &id(VEHICLE), &narrowing(&[], SysAttrsInclusion::Strip, None), &context())
+        .read_held(&ContextTarget::Live, &id(VEHICLE), &narrowing(AnswerList::UNRESTRICTED), &context())
         .await;
     assert!(
         matches!(&held, Err(EntityError::NotFound { identifier }) if *identifier == id(VEHICLE)),
@@ -294,7 +311,9 @@ async fn an_entity_past_its_expiry_is_not_found() {
 /// `modifiedAt` come from the read that returned the state.
 #[tokio::test]
 async fn a_retrieval_with_sys_attrs_carries_the_times_read_with_the_state() {
-    let entity = retrieve(&narrowing(&[], SysAttrsInclusion::Include, None)).await.expect("retrieved");
+    let entity = compacted_retrieval(&id(VEHICLE), &narrowing(AnswerList::UNRESTRICTED), SysAttrsInclusion::Include)
+        .await
+        .expect("retrieved");
     pretty_assertions::assert_eq!(entity.created_at, Some(instant("2026-01-01T00:00:00Z")));
     pretty_assertions::assert_eq!(entity.modified_at, Some(instant("2026-02-01T00:00:00Z")));
 }
@@ -302,7 +321,7 @@ async fn a_retrieval_with_sys_attrs_carries_the_times_read_with_the_state() {
 /// Table 5.2.14-1: without `sysAttrs` the entity carries no system times.
 #[tokio::test]
 async fn a_retrieval_without_sys_attrs_carries_no_entity_times() {
-    let entity = retrieve(&narrowing(&[], SysAttrsInclusion::Strip, None)).await.expect("retrieved");
+    let entity = retrieve(&narrowing(AnswerList::UNRESTRICTED)).await.expect("retrieved");
     assert!(entity.created_at.is_none());
     assert!(entity.modified_at.is_none());
     pretty_assertions::assert_eq!(attribute_names(&entity), vec!["name", "speed"]);
@@ -314,8 +333,7 @@ async fn a_retrieval_without_sys_attrs_carries_no_entity_times() {
 /// `scope`.
 #[tokio::test]
 async fn attrs_narrow_the_retrieved_entity_to_the_named_attributes() {
-    let attrs = [name("speed")];
-    let entity = retrieve(&narrowing(&attrs, SysAttrsInclusion::Strip, None)).await.expect("retrieved");
+    let entity = retrieve_listing(&["speed"]).await.expect("retrieved");
     pretty_assertions::assert_eq!(attribute_names(&entity), vec!["speed"]);
     assert!(entity.scope.is_none());
 }
@@ -324,8 +342,7 @@ async fn attrs_narrow_the_retrieved_entity_to_the_named_attributes() {
 /// `ResourceNotFound`.
 #[tokio::test]
 async fn attrs_naming_no_attribute_of_the_entity_is_not_found() {
-    let attrs = [name("brand")];
-    let error = retrieve(&narrowing(&attrs, SysAttrsInclusion::Strip, None)).await.expect_err("not found");
+    let error = retrieve_listing(&["brand"]).await.expect_err("not found");
     assert!(matches!(error, EntityError::NotFound { .. }), "{error}");
 }
 
@@ -334,11 +351,7 @@ async fn attrs_naming_no_attribute_of_the_entity_is_not_found() {
 /// still the answer.
 #[tokio::test]
 async fn a_pick_keeping_only_the_id_answers_with_an_entity_without_attributes() {
-    let projection = ExpandedProjection {
-        pick: vec![ExpandedProjectionTerm::Id],
-        omit: Vec::new(),
-    };
-    let entity = retrieve(&narrowing(&[], SysAttrsInclusion::Strip, Some(&projection))).await.expect("retrieved");
+    let entity = retrieve_picking(vec![ExpandedProjectionTerm::Id]).await.expect("retrieved");
     assert!(!entity.has_attribute_members());
     assert!(entity.scope.is_none(), "a pick not naming scope drops it");
 }
@@ -347,16 +360,11 @@ async fn a_pick_keeping_only_the_id_answers_with_an_entity_without_attributes() 
 /// leaves nothing to answer with.
 #[tokio::test]
 async fn a_pick_naming_nothing_the_entity_has_is_not_found() {
-    let projection = ExpandedProjection {
-        pick: vec![ExpandedProjectionTerm::Attribute {
-            iri: "https://example.com/brand".parse().expect("valid IRI"),
-            linked: Vec::new(),
-        }],
-        omit: Vec::new(),
+    let brand = ExpandedProjectionTerm::Attribute {
+        iri: iri("brand"),
+        linked: Vec::new(),
     };
-    let error = retrieve(&narrowing(&[], SysAttrsInclusion::Strip, Some(&projection)))
-        .await
-        .expect_err("not found");
+    let error = retrieve_picking(vec![brand]).await.expect_err("not found");
     assert!(matches!(error, EntityError::NotFound { .. }), "{error}");
 }
 
@@ -367,7 +375,7 @@ async fn an_entity_outside_the_type_selector_is_not_found() {
     let building = TypeSelection::single("Building".parse().expect("a valid type name"));
     let outside = RetrievalNarrowing {
         entity_type: Some(&building),
-        ..narrowing(&[], SysAttrsInclusion::Strip, None)
+        ..narrowing(AnswerList::UNRESTRICTED)
     };
     let error = retrieve(&outside).await.expect_err("not found");
     assert!(matches!(error, EntityError::NotFound { .. }), "{error}");
@@ -375,15 +383,15 @@ async fn an_entity_outside_the_type_selector_is_not_found() {
     let vehicle = TypeSelection::single("Vehicle".parse().expect("a valid type name"));
     let inside = RetrievalNarrowing {
         entity_type: Some(&vehicle),
-        ..narrowing(&[], SysAttrsInclusion::Strip, None)
+        ..narrowing(AnswerList::UNRESTRICTED)
     };
     retrieve(&inside).await.expect("the entity carries the selected type");
 }
 
-/// Clause 5.6.3: an identifier the store does not hold is not found.
+/// Clause 5.7.1.4: an identifier the store does not hold is not found.
 #[tokio::test]
 async fn an_entity_the_store_does_not_hold_is_not_found() {
-    let error = compacted_retrieval(&id("urn:ngsi-ld:Vehicle:2"), &narrowing(&[], SysAttrsInclusion::Strip, None))
+    let error = compacted_retrieval(&id("urn:ngsi-ld:Vehicle:2"), &narrowing(AnswerList::UNRESTRICTED), SysAttrsInclusion::Strip)
         .await
         .expect_err("not found");
     assert!(matches!(error, EntityError::NotFound { .. }), "{error}");
@@ -525,7 +533,7 @@ async fn a_retrieval_and_a_query_page_read_instance_times_as_the_caller_chose() 
         let context = context();
         let retrieval = RetrievalNarrowing {
             instance_times,
-            ..narrowing(&[], SysAttrsInclusion::Strip, None)
+            ..narrowing(AnswerList::UNRESTRICTED)
         };
         service
             .read_held(&ContextTarget::Live, &id(VEHICLE), &retrieval, &context)

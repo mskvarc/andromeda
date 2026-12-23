@@ -213,7 +213,7 @@ pub(crate) async fn run(request: EntityQueryRequest) -> Result<Response, Problem
         // through the list in force, every Linked Entity the traversal reaches
         // (clause 5.7.2.5). Both read it off the compilation the query already
         // ran, which has to outlive the join that borrows its terms.
-        let request_projection = RequestProjection::of(service, &query, &context).await.with_entity_instance(&uri)?;
+        let request_projection = RequestProjection::of_query(service, &query, &context).await.with_entity_instance(&uri)?;
         let AdmittedQuery {
             fallback_language,
             prefer,

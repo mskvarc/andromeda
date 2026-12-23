@@ -1,14 +1,11 @@
-//! The clause 4.21 projection a query request compiled to.
+//! The list a read request narrows its entities by, expanded once.
 //!
-//! Both query endpoints already have the request compiled: `EntityQueryService`
-//! caches a [`CompiledEntityQuery`] keyed on the parameters and the context
-//! fingerprint, and its `projection` is the very thing the response has to be
-//! narrowed by. Reading it back off that cached compilation is what stops the
-//! handlers from expanding the same `pick`/`omit` terms a second time.
-//!
-//! The compilation is skipped altogether when the request named none of
-//! `pick`, `omit` and `attrs`: with nothing to narrow, a cache lookup that
-//! clones a whole compiled query would be pure waste.
+//! A query has its list compiled already: `EntityQueryService` caches a
+//! compiled query keyed on the parameters and the context fingerprint, and the
+//! list is taken off it, so the handlers never expand the same `pick`, `omit`
+//! or `attrs` terms a second time. A query that named none of the three has
+//! nothing to narrow, and compiling it for that would be pure waste. A
+//! retrieval compiles no query, so its terms are expanded here.
 
 use andromeda_entity::{
     error::EntityError,
@@ -16,54 +13,78 @@ use andromeda_entity::{
 };
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::narrowing::list::ListInForce;
-use andromeda_ngsi_ld_query::{entity::compiled::CompiledEntityQuery, projection::expanded_projection::ExpandedProjection};
-use andromeda_ngsi_ld_request::query::entity::admitted::AdmittedEntityQuery;
+use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjection, projected_members::ProjectedMembers};
+use andromeda_ngsi_ld_request::{entity::GetEntityParams, query::entity::admitted::AdmittedEntityQuery};
+use iri_rs::IriBuf;
 
-/// The compiled query a response's projection is read from, held so the
-/// borrows handed to the renderer and the join outlive it.
+/// The expanded list of one read request, held so the borrows handed to the
+/// renderer and the join outlive it. The default names nothing and selects
+/// every member.
+#[derive(Default)]
 pub(crate) struct RequestProjection {
-    /// The compiled query, absent when the request named no `pick`, `omit` or
-    /// `attrs`.
-    compiled: Option<CompiledEntityQuery>,
+    /// The clause 4.21 projection, empty when the request named neither `pick`
+    /// nor `omit`.
+    projection: ExpandedProjection,
+    /// The `attrs` names, empty when the request named none.
+    attrs: Vec<IriBuf>,
+    /// What an entity has to carry for the projection to leave it a member.
+    members: ProjectedMembers,
 }
 
 impl RequestProjection {
-    /// Compile the request, or establish that it selects every member.
+    /// The list of a query, or the default when it names none.
     ///
     /// # Errors
     ///
     /// Returns [`EntityError`] when the query cannot be compiled against the
     /// active context.
-    pub(crate) async fn of(service: &EntityQueryService, params: &AdmittedEntityQuery, context: &ContextSpec) -> Result<RequestProjection, EntityError> {
-        let compiled = match (params.pick.as_ref(), params.omit.as_ref(), params.attrs.as_ref()) {
-            (None, None, None) => None,
-            (Some(_), _, _) | (_, Some(_), _) | (_, _, Some(_)) => Some(service.compile_query_public(params, context, service.language_targeting()).await?),
-        };
-        Ok(RequestProjection { compiled })
+    pub(crate) async fn of_query(service: &EntityQueryService, params: &AdmittedEntityQuery, context: &ContextSpec) -> Result<RequestProjection, EntityError> {
+        if params.pick.is_none() && params.omit.is_none() && params.attrs.is_none() {
+            return Ok(RequestProjection::default());
+        }
+        let compiled = service.compile_query_public(params, context, service.language_targeting()).await?;
+        Ok(RequestProjection {
+            projection: compiled.projection,
+            attrs: compiled.selection.attrs,
+            members: compiled.selection.projected_members,
+        })
+    }
+
+    /// The list of a single-entity retrieval.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EntityError`] when a term cannot be expanded against the
+    /// active context, or names a member its parameter does not admit.
+    pub(crate) async fn of_retrieval(service: &EntityQueryService, params: &GetEntityParams, context: &ContextSpec) -> Result<RequestProjection, EntityError> {
+        let projection = service
+            .compile_projection(params.pick.as_deref(), params.omit.as_deref(), context)
+            .await?
+            .unwrap_or_default();
+        let attrs = service.expand_attribute_names(params.attrs.as_deref().unwrap_or_default(), context).await?;
+        Ok(RequestProjection {
+            members: ProjectedMembers::of(&projection),
+            projection,
+            attrs,
+        })
     }
 
     /// The clause 4.21 projection, or `None` when the request named neither
     /// `pick` nor `omit`.
     pub(crate) fn projection(&self) -> Option<&ExpandedProjection> {
-        self.compiled
-            .as_ref()
-            .map(|compiled| &compiled.projection)
-            .filter(|projection| !projection.is_empty())
+        Some(&self.projection).filter(|projection| !projection.is_empty())
     }
 
     /// The list the request narrows every entity of the payload by, Linked
-    /// Entities included (clause 5.7.2.5).
+    /// Entities included (clauses 5.7.1.5 and 5.7.2.5).
     pub(crate) fn list(&self) -> ListInForce<'_> {
-        match &self.compiled {
-            Some(compiled) => ListInForce::of(Some(&compiled.projection), &compiled.selection.attrs),
-            None => ListInForce::Unrestricted,
-        }
+        ListInForce::of(Some(&self.projection), &self.attrs)
     }
 
-    /// The list the request answers its merged entities by, with what an
-    /// entity has to carry to be answered under it (clauses 5.7.2.4 and
+    /// The list the request answers its entities by, with what an entity has
+    /// to carry to be answered under it (clauses 5.7.1.4, 5.7.1.5, 5.7.2.4 and
     /// 5.7.2.5).
-    pub(crate) fn answer_list(&self) -> AnswerList<'_> {
-        self.compiled.as_ref().map_or(AnswerList::UNRESTRICTED, AnswerList::of)
+    pub(crate) const fn answer_list(&self) -> AnswerList<'_> {
+        AnswerList::new(&self.projection, self.attrs.as_slice(), &self.members)
     }
 }

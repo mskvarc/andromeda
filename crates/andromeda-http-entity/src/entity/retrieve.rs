@@ -16,6 +16,7 @@ use crate::{
         NgsiLdRequestEnvelope,
         NgsiLdResponse,
         ProblemResponse,
+        RequestProjection,
         ResolvedJoin,
         Response,
         ResponseContextSource,
@@ -35,7 +36,6 @@ use andromeda_federation::request::{EntityMapInUse, TriggeringRequest};
 use andromeda_http_extraction::{context_target, path_segment::EntityId, response_context_request::ResponseContextRequest};
 use andromeda_http_headers::{language::LanguageFilter, ngsild_entity_map::NgsiLdEntityMap, ngsild_warning::NgsiLdWarning};
 use andromeda_jsonld::user_context_admission::{SubmittedContext, admit_user_context};
-use andromeda_linked_retrieval::narrowing::list::ListInForce;
 use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
 use andromeda_ngsi_ld_render::{page_ceiling::PageByteCeiling, response::ResponseRenderer};
 use andromeda_ngsi_ld_request::geometry_media_type::require_geojson_for_geometry_property;
@@ -123,14 +123,11 @@ pub(crate) async fn get(
     require_geojson_for_geometry_property(params.geometry_property.as_ref(), accept.media_type()).with_entity_instance(&uri)?;
 
     let sys_attrs = params.sys_attrs().with_entity_instance(&uri)?;
-    // Clause 4.21 governs the single-entity retrieval exactly as it governs
-    // a query: the compiled projection narrows the retrieved entity and, when
-    // its terms carry clause 4.21 sub-projections, the entities the join
-    // reaches from it.
-    let projection = service
-        .compile_projection(params.pick.as_deref(), params.omit.as_deref(), &context)
-        .await
-        .with_entity_instance(&uri)?;
+    // Clause 5.7.1.5 reduces every Entity of the payload by the request's
+    // list: the retrieved one, whoever holds it, and the Linked Entities the
+    // join reaches from it. Table 6.5.3.1-1 makes `attrs` the `pick` synonym.
+    let request_projection = RequestProjection::of_retrieval(service, &params, &context).await.with_entity_instance(&uri)?;
+    let dataset_ids = params.dataset_id.as_deref().unwrap_or_default();
     let is_local = !target.permits_federation() || params.local.unwrap_or(false);
     let referenced = entity_map_header.as_ref().map(NgsiLdEntityMap::as_inner);
     let map_use = resolve_retrieval_map_use(&state.entity_maps, service, &target, &params, &context, referenced, &uri).await?;
@@ -146,6 +143,7 @@ pub(crate) async fn get(
             headers: Some(&headers),
         },
         entity_map: EntityMapInUse::from(&map_use),
+        list: request_projection.answer_list().selected_at_holders(dataset_ids),
     });
     // The registrations are matched before the local read, which takes the
     // instances' own system times when a source's answer can be merged
@@ -153,10 +151,7 @@ pub(crate) async fn get(
     let matched = OptionFuture::from(forwarding.as_ref().map(RetrieveForwarding::matched)).await.transpose()?;
     let narrowing = RetrievalNarrowing {
         entity_type: params.entity_type.as_ref(),
-        attrs: params.attrs.as_deref().unwrap_or_default(),
-        sys_attrs,
-        dataset_ids: params.dataset_id.as_deref().unwrap_or_default(),
-        projection: projection.as_ref(),
+        list: request_projection.answer_list(),
         instance_times: InstanceSystemTimes::of(sys_attrs, source_merge(matched.as_ref())),
     };
     let local_result = service.read_held(&target, &id, &narrowing, &context).await;
@@ -172,7 +167,8 @@ pub(crate) async fn get(
             // to. A registration that matched but whose sources returned no
             // Attribute data leaves nothing to answer with: the broker does not
             // invent an Entity from the registration's id and type, and clause
-            // 6.3.17 does not treat a source's empty answer as abnormal.
+            // 6.3.17 does not treat a source's empty answer as abnormal. An
+            // Entity the request's list leaves nothing of is not found either.
             let Some(merged) = retrieved.entity else {
                 return Err(entity_not_found(&id, &uri).with_warnings(retrieved.warnings));
             };
@@ -192,7 +188,7 @@ pub(crate) async fn get(
     let read = VersionRead {
         id_override: Some(&id),
         sys_attrs,
-        dataset_ids: params.dataset_id.as_deref().unwrap_or_default(),
+        dataset_ids,
     };
     let carried = ResolvedJoin::carried_by(from_mut(&mut held));
     let mut entity = service
@@ -202,19 +198,13 @@ pub(crate) async fn get(
         .pop()
         .ok_or_else(|| entity_not_found(&id, &uri))?;
 
-    let representation = EntityRepresentation::new(params.resolve_render_mode().with_entity_instance(&uri)?, projection.as_ref());
-    // Table 6.5.3.1-1 makes `attrs` the `pick` synonym, so it narrows every
-    // Linked Entity as `pick` would (clause 5.7.1.5).
-    let attrs = service
-        .expand_attribute_names(params.attrs.as_deref().unwrap_or_default(), &context)
-        .await
-        .with_entity_instance(&uri)?;
+    let representation = EntityRepresentation::new(params.resolve_render_mode().with_entity_instance(&uri)?, request_projection.projection());
     let request = JoinRequest {
         join: params.join,
         join_level: params.join_level,
         contained_by: params.contained_by.as_deref(),
         sys_attrs,
-        list: ListInForce::of(projection.as_ref(), &attrs),
+        list: request_projection.list(),
         carried: &carried,
     };
     let mut resolved = ResolvedJoin::prepare(service, &target, from_ref(&entity), &context, &request)
@@ -234,10 +224,7 @@ pub(crate) async fn get(
         .start_rendering(accept.media_type(), prefer.rendering_preferences(), representation.mode)
         .await
         .with_entity_instance(&uri)?
-        .with_geometry_selection(GeometrySelection::new(
-            params.geometry_property.as_ref(),
-            params.dataset_id.as_deref().unwrap_or_default(),
-        ));
+        .with_geometry_selection(GeometrySelection::new(params.geometry_property.as_ref(), dataset_ids));
     // Clause 5.7.1.5 converts the Attributes the operation returns, so the
     // merged entity is written under the filter here and no source is asked to
     // apply it.

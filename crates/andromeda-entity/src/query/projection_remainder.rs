@@ -19,7 +19,7 @@
 
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjection, projected_members::ProjectedMembers};
+use andromeda_ngsi_ld_query::projection::projected_members::ProjectedMembers;
 use chrono::{DateTime, Utc};
 use derive_more::IsVariant;
 
@@ -32,19 +32,13 @@ pub enum ProjectionRemainder {
     Nothing,
 }
 
-/// What `projection` left of `state`, at `now`.
+/// What a projection requiring `members` of an Entity left of `state`, at
+/// `now`.
 ///
 /// `state` may have been narrowed by the projection already, which removes
 /// only members the projection does not keep. An attribute whose every
 /// instance expired at `now` is not one the compacted entity will carry
 /// (clause 4.22), so only the standing ones count.
-#[must_use]
-pub fn state_remainder(state: &EntityState, projection: &ExpandedProjection, now: DateTime<Utc>) -> ProjectionRemainder {
-    remainder_under(state, &ProjectedMembers::of(projection), now)
-}
-
-/// What a projection requiring `members` of an Entity left of `state`, at
-/// `now`, read as [`state_remainder`] reads it.
 #[must_use]
 pub fn remainder_under(state: &EntityState, members: &ProjectedMembers, now: DateTime<Utc>) -> ProjectionRemainder {
     let standing = state

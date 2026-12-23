@@ -1,12 +1,18 @@
-//! The list a query answers its merged Entities by (clauses 4.21, 5.7.2.4
-//! and 5.7.2.5).
+//! The list a read answers its Entities by, whoever holds them (clauses 4.21,
+//! 5.7.1.4, 5.7.1.5, 5.7.2.4 and 5.7.2.5).
 //!
-//! A Context Source returns every Attribute it holds, and under split
-//! entities so does the local read, so the request's `attrs`, `pick` or
-//! `omit` is applied to the merged Entities. `attrs` is also a filter: an
-//! Entity holding none of its Attributes does not match (clause 5.7.2.4). A
-//! projection reducing an Entity to no member at all leaves it unanswered, by
-//! the rule the local read selects by ([`ProjectedMembers`]).
+//! A Context Source is never told a `pick` or an `omit` and returns every
+//! Attribute it holds, and under split entities so does the local read, so the
+//! request's `attrs`, `pick` or `omit` is applied to the merged Entities.
+//! `attrs` is also a filter: an Entity holding none of its Attributes does not
+//! match a query (clause 5.7.2.4) and is not found by a retrieval (clause
+//! 5.7.1.4). A projection reducing an Entity to no member at all leaves it
+//! unanswered, by the rule the local query selects by ([`ProjectedMembers`]).
+//!
+//! Both clauses read the `attrs` list over the instances of every dataset and
+//! keep those of the named `datasetId`s afterwards, and what they keep nothing
+//! of is the Attribute and not the Entity. A holder that did both answers such
+//! an Entity without any Attribute.
 
 use crate::query::{
     projection_remainder::remainder_under,
@@ -14,57 +20,119 @@ use crate::query::{
 };
 use andromeda_linked_retrieval::narrowing::{list::ListInForce, list_terms::ListTerms};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
-use andromeda_ngsi_ld_query::{entity::compiled::CompiledEntityQuery, projection::projected_members::ProjectedMembers};
+use andromeda_ngsi_ld_query::{
+    dataset_selector::DatasetSelector,
+    entity::compiled::CompiledEntityQuery,
+    projection::{expanded_projection::ExpandedProjection, projected_members::ProjectedMembers, returned_attributes::ReturnedAttributes},
+};
 use chrono::{DateTime, Utc};
+use iri_rs::IriBuf;
 
-/// The clause 4.21 list a query answers its merged Entities by, with what an
-/// Entity has to carry to be answered under it.
+/// Which instances the Entities a list is applied to still hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldInstances {
+    /// Those of every dataset.
+    EveryDataset,
+    /// Those of the named datasets, kept by a holder that had applied the
+    /// `attrs` list before.
+    NamedDatasets,
+}
+
+/// The clause 4.21 list a read answers its Entities by, with what an Entity
+/// has to carry to be answered under it.
 #[derive(Debug, Clone, Copy)]
 pub struct AnswerList<'q> {
-    /// The `attrs`, `pick` or `omit` each answered Entity is reduced by.
-    list: ListInForce<'q>,
+    /// The `pick` and `omit` each answered Entity is reduced by.
+    projection: &'q ExpandedProjection,
+    /// The `attrs` each answered Entity is reduced by where there is no
+    /// projection.
+    attrs: &'q [IriBuf],
     /// What an Entity has to carry for the projection to leave it a member.
     members: &'q ProjectedMembers,
+    /// Which instances the Entities hold.
+    instances: HeldInstances,
 }
 
 impl<'q> AnswerList<'q> {
-    /// The list of a query that named no `attrs`, `pick` or `omit`: every
+    /// The list of a read that named no `attrs`, `pick` or `omit`: every
     /// Entity is answered whole.
     pub const UNRESTRICTED: AnswerList<'static> = AnswerList {
-        list: ListInForce::Unrestricted,
+        projection: &ExpandedProjection {
+            pick: Vec::new(),
+            omit: Vec::new(),
+        },
+        attrs: &[],
         members: &ProjectedMembers::Unconditional,
+        instances: HeldInstances::EveryDataset,
     };
+
+    /// The list `projection` or else `attrs` states, `members` being what the
+    /// projection requires of an Entity.
+    #[must_use]
+    pub const fn new(projection: &'q ExpandedProjection, attrs: &'q [IriBuf], members: &'q ProjectedMembers) -> AnswerList<'q> {
+        AnswerList {
+            projection,
+            attrs,
+            members,
+            instances: HeldInstances::EveryDataset,
+        }
+    }
 
     /// The list `compiled` answers by.
     #[must_use]
-    pub fn of(compiled: &'q CompiledEntityQuery) -> AnswerList<'q> {
+    pub const fn of(compiled: &'q CompiledEntityQuery) -> AnswerList<'q> {
+        AnswerList::new(&compiled.projection, compiled.selection.attrs.as_slice(), &compiled.selection.projected_members)
+    }
+
+    /// The same list over Entities whose holders applied the `attrs` list to
+    /// what they hold and then kept the instances of the `named` datasets, all
+    /// of them where it names none (clauses 5.7.1.4 and 5.7.2.4).
+    #[must_use]
+    pub const fn selected_at_holders(self, named: &[DatasetSelector]) -> AnswerList<'q> {
         AnswerList {
-            list: ListInForce::of(Some(&compiled.projection), &compiled.selection.attrs),
-            members: &compiled.selection.projected_members,
+            instances: if named.is_empty() {
+                HeldInstances::EveryDataset
+            } else {
+                HeldInstances::NamedDatasets
+            },
+            ..self
         }
+    }
+
+    /// The Attributes an answered Entity can hold.
+    #[must_use]
+    pub fn returned_attributes(self) -> ReturnedAttributes<'q> {
+        ReturnedAttributes::of(self.projection, self.attrs)
     }
 
     /// The `entities` the list answers at `now`, each reduced to it, in the
     /// order they come.
+    #[must_use]
+    pub fn answered<T: AsRef<EntityState> + AsMut<EntityState>>(self, entities: Vec<T>, now: DateTime<Utc>) -> Vec<T> {
+        entities.into_iter().filter_map(|entity| self.answered_entity(entity, now)).collect()
+    }
+
+    /// `entity` reduced to the list, `None` when the list leaves it unanswered
+    /// at `now`.
     ///
     /// An Entity is answered when it holds a standing Attribute the `attrs`
     /// list names, or, under a projection, when it keeps a member: an
     /// attribute whose every instance expired at `now` is not one the
-    /// compacted Entity carries (clause 4.22).
+    /// compacted Entity carries (clause 4.22). One that comes without any
+    /// Attribute from holders that kept the named datasets alone was selected
+    /// by an instance they left out, so it is answered as it is.
     #[must_use]
-    pub fn answered<T: AsRef<EntityState> + AsMut<EntityState>>(self, mut entities: Vec<T>, now: DateTime<Utc>) -> Vec<T> {
-        if self.list.is_unrestricted() {
-            return entities;
+    pub fn answered_entity<T: AsRef<EntityState> + AsMut<EntityState>>(self, mut entity: T, now: DateTime<Utc>) -> Option<T> {
+        let list = ListInForce::of(Some(self.projection), self.attrs);
+        if list.is_unrestricted() {
+            return Some(entity);
         }
-        for entity in &mut entities {
-            narrow_state(entity.as_mut(), self.list);
-        }
-        let listed = matches!(self.list, ListInForce::Payload(ListTerms::Attributes(_)));
-        entities.retain(|entity| {
-            let state = entity.as_ref();
-            (!listed || keeps_a_standing_attribute(state, now)) && remainder_under(state, self.members, now).is_members()
-        });
-        entities
+        let emptied_at_its_holders = self.instances == HeldInstances::NamedDatasets && entity.as_ref().attributes().is_empty();
+        narrow_state(entity.as_mut(), list);
+        let state = entity.as_ref();
+        let listed = matches!(list, ListInForce::Payload(ListTerms::Attributes(_)));
+        let selected = !listed || emptied_at_its_holders || keeps_a_standing_attribute(state, now);
+        (selected && remainder_under(state, self.members, now).is_members()).then_some(entity)
     }
 }
 
@@ -76,6 +144,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
     use andromeda_ngsi_ld_query::{
+        dataset_selector::DatasetSelector,
         entity::compiled::CompiledEntityQuery,
         entity_selection::EntitySelection,
         projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm, projected_members::ProjectedMembers},
@@ -140,6 +209,21 @@ mod tests {
         AnswerList::of(compiled).answered(merged(), Utc::now())
     }
 
+    /// The Vehicle as its holder answers it once it kept no instance of it.
+    fn emptied() -> ReceivedState {
+        let document = json!([{"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.com/Vehicle"]}]);
+        let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state");
+        ReceivedState {
+            state,
+            system_times: EntitySystemTimes::default(),
+            linked: Vec::new(),
+        }
+    }
+
+    fn datasets(named: &[&str]) -> Vec<DatasetSelector> {
+        named.iter().map(|dataset| dataset.parse().expect("a valid dataset selector")).collect()
+    }
+
     fn names(versions: &[ReceivedState]) -> Vec<&str> {
         versions
             .iter()
@@ -177,6 +261,37 @@ mod tests {
     #[test]
     fn attrs_naming_nothing_held_leave_no_merged_entity() {
         pretty_assertions::assert_eq!(answered(&listing(&["https://example.com/other"])).len(), 0);
+    }
+
+    /// Clauses 5.7.1.4 and 5.7.2.4: a holder told the `attrs` list and the
+    /// `datasetId`s answers an entity bare where it holds a listed attribute in
+    /// another dataset, and without a `datasetId` such an entity holds none.
+    /// One that holds attributes and no listed one is none the list selects.
+    #[test]
+    fn an_entity_its_holder_left_no_instance_is_answered_under_attrs_beside_a_dataset() {
+        let compiled = listing(&[SPEED]);
+        for (named, answers_the_emptied) in [(vec!["urn:ngsi-ld:Dataset:a"], true), (Vec::new(), false)] {
+            let named = datasets(&named);
+            let list = AnswerList::of(&compiled).selected_at_holders(&named);
+            pretty_assertions::assert_eq!(list.answered_entity(emptied(), Utc::now()).is_some(), answers_the_emptied, "{named:?}");
+        }
+        let named = datasets(&["urn:ngsi-ld:Dataset:a"]);
+        let other = listing(&["https://example.com/other"]);
+        pretty_assertions::assert_eq!(AnswerList::of(&other).selected_at_holders(&named).answered(merged(), Utc::now()).len(), 0);
+    }
+
+    /// A `pick` keeping neither `id` nor `type` leaves an entity without
+    /// attributes nothing, whatever its holder left out of it.
+    #[test]
+    fn a_pick_leaves_an_emptied_entity_unanswered() {
+        let compiled = projecting(ExpandedProjection::builder().pick(vec![attribute(SPEED)]).build());
+        let named = datasets(&["urn:ngsi-ld:Dataset:a"]);
+        assert!(
+            AnswerList::of(&compiled)
+                .selected_at_holders(&named)
+                .answered_entity(emptied(), Utc::now())
+                .is_none()
+        );
     }
 
     /// Clause 4.21: a `pick` keeping `id` answers the entity whatever else it

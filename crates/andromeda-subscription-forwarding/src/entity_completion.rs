@@ -11,7 +11,10 @@ use crate::{
     received_entity::NotifiedPart,
     service::SubscriptionForwardingService,
 };
-use andromeda_entity::{error::EntityError, query::retrieval::RetrievalNarrowing};
+use andromeda_entity::{
+    error::EntityError,
+    query::{answer_list::AnswerList, retrieval::RetrievalNarrowing},
+};
 use andromeda_federation::{
     entity_result::merge_retrieve_results,
     forwarded_query::client_query::ClientQuery,
@@ -24,7 +27,6 @@ use andromeda_ngsi_ld_expansion::received_state::ReceivedDocument;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
 use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
-use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_ngsi_ld_request::entity::GetEntityParams;
 use tracing::{debug, warn};
 
@@ -58,10 +60,7 @@ impl SubscriptionForwardingService {
         let id = version.state.id();
         let narrowing = RetrievalNarrowing {
             entity_type: None,
-            attrs: &[],
-            sys_attrs: SysAttrsInclusion::Strip,
-            dataset_ids: &[],
-            projection: None,
+            list: AnswerList::UNRESTRICTED,
             // The local copy is merged with the relayed part and every other
             // holder's, which orders instances by `modifiedAt` (clause 4.5.5.3).
             instance_times: InstanceSystemTimes::Needed,
