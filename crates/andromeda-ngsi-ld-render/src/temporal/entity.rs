@@ -190,7 +190,7 @@ fn place_unread(attrs: &mut TemporalAttrMap, unread: Vec<(AttributeName, Attribu
 /// was written, which is that instant again. A removal a client dated otherwise
 /// keeps its `observedAt`: the Scope ends there, and nothing else in the answer
 /// says so.
-fn leave_out_repeated_removal_instant(row: &mut TemporalHistoryRow) {
+pub fn leave_out_repeated_removal_instant(row: &mut TemporalHistoryRow) {
     if row.attribute_name.is_scope() && row.value.deleted_at().is_some_and(|deleted_at| row.observed_at == Some(deleted_at)) {
         row.observed_at = None;
     }

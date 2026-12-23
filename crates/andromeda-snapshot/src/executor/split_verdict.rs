@@ -131,8 +131,8 @@ impl SplitVerdict {
 
 /// How judging the split filters of a capture ended.
 pub(super) enum PartsJudgement {
-    /// The verdict.
-    Judged(SplitVerdict),
+    /// The verdict, boxed so a failure stays small.
+    Judged(Box<SplitVerdict>),
     /// The query's failure: a probe exceeded its budget or failed in this
     /// broker's own store, or the gathered parts could not be judged.
     Ended(ExecutionResultDetails),
@@ -171,7 +171,7 @@ impl SnapshotExecutor {
             CONTRIBUTED_READ,
         );
         if contributed.is_empty() {
-            return Ok(PartsJudgement::Judged(SplitVerdict::default()));
+            return Ok(PartsJudgement::Judged(Box::default()));
         }
         let answered = AnsweredParts {
             in_window: histories.answered_documents().collect(),
@@ -196,7 +196,7 @@ impl SnapshotExecutor {
                 for unread in &settlement.incomplete {
                     warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, entity_id = %unread.id, kind = %unread.kind, detail = %unread.detail, "Snapshot temporal query decided its split filters without a Relationship target that could not be read");
                 }
-                Ok(PartsJudgement::Judged(SplitVerdict::new(contributed, settlement)))
+                Ok(PartsJudgement::Judged(Box::new(SplitVerdict::new(contributed, settlement))))
             }
             Err(error) => {
                 warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Snapshot temporal query failed");

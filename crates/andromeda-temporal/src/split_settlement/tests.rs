@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_model::temporal::{
     TemporalHistoryRow,
     TemporalValue,
     evolution_instance::EvolutionInstance,
-    temporal_document::TemporalDocument,
+    temporal_document::{TemporalDocument, scope_history::scope_instant},
     temporal_history::TemporalHistory,
     text_annotation::TextAnnotation,
 };
@@ -190,9 +190,8 @@ fn scope_query(scope_q: &str) -> AdmittedTemporalRequest {
     })
 }
 
-/// Which contributed entities `broker` and the answered parts keep under
-/// `scopeQ=/Madrid`.
-async fn retained_in_madrid(broker: StubBroker, in_window: &TemporalDocument, in_effect: &[&TemporalDocument], local: &LocalInEffect) -> Vec<Identifier> {
+/// What the parts of `broker` and the answered ones make of `scopeQ=/Madrid`.
+async fn settled_in_madrid(broker: StubBroker, in_window: &TemporalDocument, in_effect: &[&TemporalDocument], local: &LocalInEffect) -> SplitSettlement {
     let parts = AnsweredParts {
         in_window: vec![in_window],
         in_effect: in_effect.to_vec(),
@@ -210,9 +209,12 @@ async fn retained_in_madrid(broker: StubBroker, in_window: &TemporalDocument, in
         )
         .await
         .expect("the settlement runs")
-        .retained
-        .into_iter()
-        .collect()
+}
+
+/// Which contributed entities `broker` and the answered parts keep under
+/// `scopeQ=/Madrid`.
+async fn retained_in_madrid(broker: StubBroker, in_window: &TemporalDocument, in_effect: &[&TemporalDocument], local: &LocalInEffect) -> Vec<Identifier> {
+    settled_in_madrid(broker, in_window, in_effect, local).await.retained.into_iter().collect()
 }
 
 /// The Scope `broker` holds in force for Vehicle 1 under `scopeQ=/Madrid`,
@@ -278,6 +280,81 @@ async fn a_local_scope_in_force_a_source_event_supersedes_is_not_retained() {
     let spain = vehicle_part(json!({"scope": [{"type": "Property", "value": "/Spain", "observedAt": "2020-08-01T11:30:00Z"}]})).await;
     pretty_assertions::assert_eq!(retained_in_madrid(broker(), &window, &[], &local).await, vec![uri(VEHICLE)]);
     pretty_assertions::assert_eq!(retained_in_madrid(broker(), &window, &[&spain], &local).await, Vec::<Identifier>::new());
+}
+
+/// Clause 4.18 has one Scope in force at an instant, the latest any part holds, so
+/// the entity is answered with the one that decided the filter: not with an older
+/// one of the holder that answered the window, and with the removal that ended it.
+/// What was set in the window stays beside it.
+#[tokio::test]
+async fn an_entity_is_answered_with_the_scope_that_was_in_force_when_the_window_opened() {
+    let scope = |value: &str, observed: &str| json!({"type": "Property", "value": value, "observedAt": observed});
+    let removed = json!({"type": "Property", "value": "urn:ngsi-ld:null", "deletedAt": "2020-08-01T11:30:00Z"});
+    let brand = json!([{"type": "Property", "value": "Mercedes", "observedAt": "2020-08-01T12:10:00Z"}]);
+    let older = scope("/Spain", "2020-08-01T11:00:00Z");
+    let inside = scope("/Madrid", "2020-08-01T12:10:00Z");
+    let later = scope("/Madrid", "2020-08-01T11:30:00Z");
+    for (held, probed, answered) in [
+        (json!([older]), &later, vec!["2020-08-01T11:30:00Z"]),
+        (json!([older, inside]), &removed, vec!["2020-08-01T11:30:00Z", "2020-08-01T12:10:00Z"]),
+        (json!([older, inside]), &older, vec!["2020-08-01T11:00:00Z", "2020-08-01T12:10:00Z"]),
+    ] {
+        let window = vehicle_part(json!({"brand": brand, "scope": held})).await;
+        let probe = vehicle_part(json!({"scope": [probed]})).await;
+        let broker = StubBroker::new([]).judging(uri(VEHICLE), LeafTruths::none(1));
+        let settlement = settled_in_madrid(broker, &window, &[&probe], &LocalInEffect::default()).await;
+        let contributed = ContributedEntities::new([uri(VEHICLE)], ContributedRendering::WholeWindow);
+        let mut merged = [TemporalHistory::Instances(window)];
+        settlement.narrowing.expect("a scope query").narrow(&mut merged, &contributed);
+        let document = merged[0].instances().expect("a history of instances");
+        let events: Vec<DateTime<Utc>> = document
+            .instances()
+            .filter(|(name, _)| name.is_scope())
+            .filter_map(|(_, event)| scope_instant(event, TimeProp::Observed))
+            .collect();
+        pretty_assertions::assert_eq!(events, answered.into_iter().map(at).collect::<Vec<_>>(), "{probed}");
+        pretty_assertions::assert_eq!(document.axis_instances().count(), 1);
+    }
+}
+
+/// The Scope this broker holds in force is read beside the part it holds of the
+/// window, which has it too, and clause 4.5.6 gives a Scope no `instanceId` to tell
+/// one event by: each is answered once, a removal that its `deletedAt` alone dates
+/// among them.
+#[tokio::test]
+async fn a_scope_held_here_is_answered_once() {
+    let recorded = |value: TemporalValue, observed: &str| TemporalHistoryRow {
+        value,
+        instance: EvolutionInstance::Scope,
+        ..scope_row("/Madrid", observed)
+    };
+    let set = |observed: &str| recorded(TemporalValue::Scopes(vec!["/Madrid".parse().expect("a scope path")]), observed);
+    let removed = |observed: &str| {
+        let deleted_at = observed.parse::<NgsiLdDateTime>().expect("a valid instant").get();
+        recorded(TemporalValue::Tombstone { deleted_at }, observed)
+    };
+    let (before, inside) = ("2020-08-01T11:30:00Z", "2020-08-01T12:20:00Z");
+    let madrid = |observed: &str| json!({"type": "Property", "value": "/Madrid", "observedAt": observed});
+    let ended = |deleted: &str| json!({"type": "Property", "value": "urn:ngsi-ld:null", "deletedAt": deleted});
+    for (rows, evolution) in [
+        (vec![set(before)], json!([madrid(before)])),
+        (vec![removed(before), set(inside)], json!([ended(before), madrid(inside)])),
+    ] {
+        let events = rows.len();
+        let broker = || {
+            StubBroker::new([])
+                .judging(uri(VEHICLE), LeafTruths::none(1))
+                .holding_in_effect(uri(VEHICLE), rows.clone())
+        };
+        let local = local_scope_in_effect(broker()).await;
+        let window = vehicle_part(json!({"scope": evolution})).await;
+        let older = vehicle_part(json!({"scope": [{"type": "Property", "value": "/Spain", "observedAt": "2020-08-01T11:00:00Z"}]})).await;
+        let settlement = settled_in_madrid(broker(), &window, &[&older], &local).await;
+        let mut merged = [TemporalHistory::Instances(window)];
+        let contributed = ContributedEntities::new([uri(VEHICLE)], ContributedRendering::WholeWindow);
+        settlement.narrowing.expect("a scope query").narrow(&mut merged, &contributed);
+        pretty_assertions::assert_eq!(merged[0].instances().map(TemporalDocument::instance_count), Some(events), "{rows:?}");
+    }
 }
 
 /// Clause 4.18: a query without a scope filter reads no Scope in force from

@@ -15,7 +15,8 @@
 //! every part, which no part decides alone and which a newer removal in one
 //! part ends, so the in-force Scope events of every part are merged first and
 //! the merged entity is judged once. A requirement holds when either reading
-//! holds it.
+//! holds it. That Scope is then the one the entity is answered with: a holder
+//! that answered the window alone may hold an older one.
 //!
 //! A Query Term crossing a Relationship hop reaches entities any part may name
 //! and any broker may hold, so every part, this broker's Relationship
@@ -59,8 +60,8 @@ pub struct SplitSettlement {
     /// filters were decided without.
     pub incomplete: Vec<LinkedResolutionFailure>,
     /// How `q` and the geo-query narrow the instances of the retained
-    /// entities once their parts are merged; `None` when the query carries
-    /// none of the filters.
+    /// entities once their parts are merged, and which Scope each of them had when
+    /// the window opened; `None` when the query carries none of the filters.
     pub narrowing: Option<SplitNarrowing>,
 }
 
@@ -151,6 +152,7 @@ impl TemporalService {
                 .or_insert_with(|| LeafTruths::none(filter.leaf_count()))
                 .or(&leaf_truths(&filter, &AnsweredEvolution::of(part, compiled.window), &linked));
         }
+        let mut scopes = HashMap::new();
         for (entity_id, mut held) in parts.into_iter().filter(|_| filter.reads_scope()) {
             held.extend(local.part_of(entity_id));
             let Some(in_effect) = InEffectScope::merged(&held, compiled.window) else {
@@ -160,16 +162,18 @@ impl TemporalService {
                 .entry(entity_id.clone())
                 .or_insert_with(|| LeafTruths::none(filter.leaf_count()))
                 .or(&leaf_truths(&filter, &in_effect, &linked));
+            scopes.extend(in_effect.part_of(entity_id, compiled.window.timeproperty).map(|part| (entity_id.clone(), part)));
         }
-        let retained = entity_ids
+        let retained: HashSet<Identifier> = entity_ids
             .into_iter()
             .filter(|entity_id| truths.get(entity_id).is_some_and(|held| filter.holds(held)))
             .collect();
+        scopes.retain(|entity_id, _| retained.contains(entity_id));
         let incomplete = mem::take(&mut hop_reading.incomplete);
         Ok(SplitSettlement {
             retained,
             incomplete,
-            narrowing: Some(SplitNarrowing::new(compiled, hop_reading, truths)),
+            narrowing: Some(SplitNarrowing::new(compiled, hop_reading, (truths, scopes))),
         })
     }
 }

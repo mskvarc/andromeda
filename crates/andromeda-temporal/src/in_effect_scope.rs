@@ -15,14 +15,25 @@
 //! entity names no attribute instance.
 
 use crate::reified_scope::reified_paths;
-use andromeda_ngsi_ld_entity::document::{attribute_member::AttributeMember, instance_document::InstanceDocument};
+use andromeda_ngsi_ld_entity::document::{EntityDocument, attribute_member::AttributeMember, instance_document::InstanceDocument};
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
-use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, scope::path::ScopePath};
-use andromeda_ngsi_ld_model::temporal::temporal_document::{TemporalDocument, scope_history::scope_instant};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_iri::AttributeIri,
+    attribute_name::AttributeName,
+    entity_type_name::EntityTypeName,
+    identifier::Identifier,
+    scope::path::ScopePath,
+    time_prop::TimeProp,
+};
+use andromeda_ngsi_ld_model::{
+    entity_system_times::EntitySystemTimes,
+    temporal::temporal_document::{MergeMode, TemporalDocument, scope_history::scope_instant},
+};
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_ngsi_ld_query_evaluation::queried_entity::{attribute_reading::QueriedEntity, located_entity::LocatedEntity, scoped_entity::ScopedEntity};
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use chrono::{DateTime, Utc};
+use indexmap::IndexMap;
 use std::iter;
 
 /// The Scope in force when a window opens, as the filters of a split query
@@ -31,6 +42,8 @@ use std::iter;
 pub(crate) struct InEffectScope<'a> {
     /// The paths the Scope in force names.
     scopes: Vec<ScopePath>,
+    /// The events that set it, or the removals that ended the one before.
+    events: Vec<&'a InstanceDocument>,
     /// The entity's types, as the first part naming any names them: a part
     /// this broker read from its history names none.
     types: &'a [EntityTypeName],
@@ -88,13 +101,34 @@ impl<'a> InEffectScope<'a> {
                 }
             }
         }
+        let events = scope.map_or_default(|latest| latest.instances);
         Some(InEffectScope {
-            scopes: scope.map_or_default(|latest| reified_paths(latest.instances)),
+            scopes: reified_paths(events.iter().copied()),
+            events,
             types: parts
                 .iter()
                 .map(|part| part.entity().types())
                 .find(|types| !types.is_empty())
                 .unwrap_or_default(),
+        })
+    }
+}
+
+impl InEffectScope<'_> {
+    /// The Scope in force as a part of the entity `entity_id`, which names nothing
+    /// else of it; `None` when no part holds a Scope event before the window. An
+    /// event several parts hold is in it once.
+    pub(crate) fn part_of(&self, entity_id: &Identifier, timeproperty: TimeProp) -> Option<TemporalDocument> {
+        let scope: AttributeName = expanded_properties::SCOPE.as_str().parse().ok()?;
+        let part = |event: &InstanceDocument| {
+            // clone: the Scope joins an entity whose parts it was read from
+            let events = AttributeMember::Instances(vec![event.clone()]);
+            let entity = EntityDocument::new(Some(entity_id.clone()), Vec::new(), None, None, [(scope.clone(), events)].into_iter().collect());
+            TemporalDocument::new(entity, EntitySystemTimes::default(), IndexMap::new())
+        };
+        self.events.iter().map(|event| part(event)).reduce(|mut held, event| {
+            held.merge(event, MergeMode::Inclusive, timeproperty);
+            held
         })
     }
 }

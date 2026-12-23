@@ -14,12 +14,6 @@
 //! part of the entity: clause 4.18 has one Scope in force when the window opens,
 //! the latest any part holds, whichever parts answered the window.
 //!
-//! A listing holds the merged instances in memory and narrows them there. An
-//! aggregate is of the same instances, most of which a store holds: the store
-//! leaves out its own by the truths [`EntityRestriction::truths`] states, and
-//! the answered ones, with those whose Relationships a filter follows out of the
-//! entity, are kept by [`EntityRestriction::keeps`]. One rule decides for both.
-//!
 //! An entity the narrowing leaves no instance stays, as the store answers one
 //! held here whole: its parts selected it before any instance was left out, and
 //! the last step decides what its representation includes, not whether it is
@@ -29,8 +23,7 @@ use crate::{
     hop_targets::{HopReading, HopTargets},
     reduced_instance::ReducedInstance,
 };
-use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
-use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{
     temporal_document::{MergeMode, TemporalDocument},
     temporal_history::TemporalHistory,
@@ -55,27 +48,38 @@ pub struct SplitNarrowing {
     /// The truth of every leaf over the gathered parts of each contributed
     /// entity.
     truths: HashMap<Identifier, LeafTruths>,
+    /// The Scope each contributed entity had in force when the window opened, as
+    /// a part of the entity; empty for a query that reads no Scope.
+    scopes: HashMap<Identifier, TemporalDocument>,
 }
 
 impl SplitNarrowing {
     /// The narrowing `compiled` makes, its hops reaching what `hops` read,
-    /// over entities whose gathered parts hold the leaves as `truths` says.
-    pub(crate) fn new(compiled: CompiledTemporalQuery, hops: HopReading, truths: HashMap<Identifier, LeafTruths>) -> SplitNarrowing {
+    /// over entities whose gathered parts hold the leaves as `truths` says and had
+    /// the Scopes `scopes` in force when the window opened.
+    pub(crate) fn new(
+        compiled: CompiledTemporalQuery,
+        hops: HopReading,
+        (truths, scopes): (HashMap<Identifier, LeafTruths>, HashMap<Identifier, TemporalDocument>),
+    ) -> SplitNarrowing {
         SplitNarrowing {
             compiled: Box::new(compiled),
             hops,
             truths,
+            scopes,
         }
     }
 
     /// Keep, of every entity of `entities` a source contributed to, the
-    /// instances that meet the query and geoquery restrictions. An entity no
+    /// instances that meet the query and geoquery restrictions, and give it the
+    /// Scope it had in force when the window opened. An entity no
     /// source contributed to was narrowed by the store and is left as it is, and
     /// so is an aggregated one, which is rendered from its narrowed instances.
     pub fn narrow(&self, entities: &mut [TemporalHistory], contributed: &ContributedEntities) {
         self.join_scopes(entities);
-        let rule = self.rule();
-        if rule.attributes.is_empty() {
+        let restriction = InstanceRestriction::of(&self.compiled.entities);
+        let attributes = restriction.narrowed_attributes();
+        if attributes.is_empty() {
             return;
         }
         for history in entities {
@@ -117,10 +121,27 @@ impl SplitNarrowing {
     }
 }
 
-/// The rule the merged instances of the contributed entities are kept by.
-#[derive(Debug)]
-pub(crate) struct MergedRestriction<'n> {
-    /// The rule an instance is kept by.
+impl SplitNarrowing {
+    /// Put the Scope in force when the window opened beside the ones each of
+    /// `entities` holds, which it ends where they were set before it.
+    fn join_scopes(&self, entities: &mut [TemporalHistory]) {
+        let window = self.compiled.window;
+        for history in entities {
+            let TemporalHistory::Instances(document) = history else {
+                continue;
+            };
+            if let Some(scope) = document.id().and_then(|entity_id| self.scopes.get(entity_id)) {
+                let scope = scope.clone(); // clone: the narrowing is made of a page at a time
+                document.merge(scope, MergeMode::Inclusive, window.timeproperty);
+                document.retain_valid_scope(window);
+            }
+        }
+    }
+}
+
+/// One narrowing of the contributed documents, set up once for all of them.
+struct DocumentNarrowing<'n> {
+    /// The rule the instances are kept by.
     restriction: InstanceRestriction<'n>,
     /// The Attributes the rule narrows.
     attributes: Vec<&'n AttributeIri>,

@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_model::{
     temporal::{TemporalHistoryRow, temporal_document::TemporalDocument},
 };
 use andromeda_ngsi_ld_query::{projection::attrs_selection::AttrsAdmission, split_filter::SplitFilter};
-use andromeda_ngsi_ld_render::temporal::history_row::neutral_row_to_instance;
+use andromeda_ngsi_ld_render::temporal::{entity::leave_out_repeated_removal_instant, history_row::neutral_row_to_instance};
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -74,7 +74,8 @@ impl TemporalService {
 
 /// The document the `rows` this broker holds of `entity_id` make up, every
 /// instance carrying its system times, as a split query judges a part. The part
-/// names no types: the parts a source answered do.
+/// names no types: the parts a source answered do. A removal is dated as the
+/// evolution of the entity dates it, so that the two are told to be one.
 ///
 /// # Errors
 ///
@@ -82,7 +83,8 @@ impl TemporalService {
 /// reads as the instance it recorded.
 pub(crate) fn part_document(entity_id: &Identifier, rows: Vec<TemporalHistoryRow>) -> Result<TemporalDocument, TemporalError> {
     let mut instances: IndexMap<AttributeName, Vec<InstanceDocument>> = IndexMap::new();
-    for row in rows {
+    for mut row in rows {
+        leave_out_repeated_removal_instant(&mut row);
         // clone: the name is taken before `row` is moved into the instance.
         let attribute = row.attribute_name.clone();
         let instance = neutral_row_to_instance(row).map_err(|error| TemporalError::from(TemporalInvariant::RenderedInstance(error)))?;
