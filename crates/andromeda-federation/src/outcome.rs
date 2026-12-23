@@ -2,6 +2,7 @@
 
 use crate::{
     answer_body::AnswerBody,
+    asked_source::AskedSource,
     error::FederationError,
     linked_pages::LinkedPages,
     partial_page::{PartialPage, nearest_range_end, says_where_it_stops},
@@ -265,6 +266,8 @@ pub struct MatchedSources {
     /// The registrations whose source failed a read it was sent: it answered
     /// another error status, or not at all.
     pub failing: Vec<Identifier>,
+    /// The sources of a temporal read, one for each registration sent it.
+    pub asked: Vec<AskedSource>,
 }
 
 /// The result of forwarding a read: what each registration answered, and what
@@ -289,6 +292,7 @@ impl<T> ForwardReadOutcome<T> {
                 single_source_status: None,
                 refusing: Vec::new(),
                 failing: Vec::new(),
+                asked: Vec::new(),
             },
         }
     }

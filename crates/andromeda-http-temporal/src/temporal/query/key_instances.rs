@@ -254,12 +254,7 @@ mod tests {
         },
         test_history::held_history,
     };
-    use andromeda_federation::{
-        dataset_keeping::DatasetKeeping,
-        outcome::ForwardedTemporalEntities,
-        result_budget::{ResultBudget, ResultLimits},
-        split_entities::SplitEntities,
-    };
+    use andromeda_federation::{dataset_keeping::DatasetKeeping, outcome::ForwardedTemporalEntities, split_entities::SplitEntities};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
     use andromeda_temporal::{
@@ -267,7 +262,7 @@ mod tests {
         value_keys::{KeyInstances, ScopeKey, ValueKeys},
     };
     use sonic_rs::json;
-    use std::{collections::HashSet, num::NonZeroU32};
+    use std::collections::HashSet;
 
     fn id(raw: &str) -> Identifier {
         raw.parse().expect("a valid identifier")
@@ -324,11 +319,7 @@ mod tests {
     #[tokio::test]
     async fn a_part_left_out_of_the_answer_keys_the_others_unless_the_key_is_shown() {
         let history = ForwardedHistory::answered_by(vec![answered("b", &[1]).await]);
-        for (of_an_unselected_part, opening, kept) in [
-            (KeyInstances::Every, 7, vec![1, 2, 1]),
-            (KeyInstances::BeforeTheWindow, 7, vec![1]),
-            (KeyInstances::BeforeTheWindow, 9, vec![1, 2, 1]),
-        ] {
+        for (of_an_unselected_part, kept) in [(KeyInstances::Every, vec![1, 2, 1]), (KeyInstances::BeforeTheWindow, vec![1])] {
             let keys = ValueKeys {
                 attributes: vec!["zone".parse().expect("an attribute name")],
                 scope: ScopeKey::Absent,

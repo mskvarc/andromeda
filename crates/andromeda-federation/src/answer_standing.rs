@@ -1,6 +1,6 @@
 //! How a source stands after a forwarded read.
 
-use crate::{acted_on_answer::ActedOnAnswer, outcome::ForwardGetOutcome};
+use crate::{acted_on_answer::ActedOnAnswer, asked_source::Judgement, outcome::ForwardGetOutcome};
 use reqwest::StatusCode;
 
 /// Whether a source answered a forwarded read, refused it, or gave no answer
@@ -45,6 +45,15 @@ impl AnswerStanding {
     /// Whether the source refused the request as sent.
     pub(crate) const fn is_refusal(self) -> bool {
         matches!(self, AnswerStanding::Refused(_))
+    }
+
+    /// What the source makes of the Attributes the request names.
+    pub(crate) const fn judgement(self) -> Judgement {
+        match self {
+            AnswerStanding::Answered => Judgement::Accepted,
+            AnswerStanding::Refused(400) => Judgement::Refused,
+            AnswerStanding::Refused(_) | AnswerStanding::ErrorStatus(_) | AnswerStanding::NoAnswer => Judgement::Withheld,
+        }
     }
 
     /// Whether the source failed, neither answering nor refusing.

@@ -55,6 +55,8 @@ pub struct ContributedEntities {
     filters: FilterDecision,
     /// How the local read renders the exempt ones.
     rendering: ContributedRendering,
+    /// What is said of the sources where none answered with an entity.
+    unanswered: SourceAnswers,
 }
 
 impl ContributedEntities {
@@ -64,6 +66,7 @@ impl ContributedEntities {
             answered: in_text_order(ids),
             filters: FilterDecision::AfterTheMerge,
             rendering,
+            unanswered: SourceAnswers::Absent,
         }
     }
 
@@ -76,14 +79,20 @@ impl ContributedEntities {
         }
     }
 
+    /// These entities, of a query that sources were asked, whether or not any
+    /// answered.
+    #[must_use]
+    pub fn of_asked_sources(self) -> ContributedEntities {
+        ContributedEntities {
+            unanswered: SourceAnswers::Silent,
+            ..self
+        }
+    }
+
     /// Whether any source answered the query.
     #[must_use]
     pub const fn source_answers(&self) -> SourceAnswers {
-        if self.answered.is_empty() {
-            SourceAnswers::Absent
-        } else {
-            SourceAnswers::Held
-        }
+        if self.answered.is_empty() { self.unanswered } else { SourceAnswers::Held }
     }
 
     /// Every entity a source answered the query with, contributed or not,

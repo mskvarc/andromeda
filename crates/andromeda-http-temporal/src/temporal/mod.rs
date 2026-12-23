@@ -105,6 +105,8 @@ mod retrieved_keys;
 mod retrieved_period;
 /// The Scope histories the context sources answered a request for them with.
 mod scope_histories;
+/// Refusing an aggregate over an Attribute that was recorded nowhere.
+mod unrecorded_refusal;
 /// Temporal update attribute instance handling.
 pub(crate) mod update_attribute_instance;
 

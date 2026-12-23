@@ -14,6 +14,8 @@ mod answer_standing;
 pub mod answer_verdict;
 /// Reading every source's answer of Temporal Evolutions into the model.
 mod answered_temporal;
+/// What the sources asked about an Attribute make of aggregating it.
+pub mod asked_source;
 /// Which attributes of an entity a registration covers, for a forwarded write and for a relayed notification.
 pub mod attribute_coverage;
 /// Cached forwarded GET responses (clause 6.3.17).

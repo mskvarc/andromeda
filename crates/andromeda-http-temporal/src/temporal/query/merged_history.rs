@@ -80,6 +80,7 @@ pub(crate) fn merge_forwarded_history(
         sources,
         budget,
         refusing: _,
+        asked: _,
         failing: _,
         declined: _,
         unjudged: _,

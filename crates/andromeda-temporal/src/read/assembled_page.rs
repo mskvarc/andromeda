@@ -236,8 +236,8 @@ fn refusals_of(compiled: &CompiledTemporalQuery) -> Refusals {
         .as_ref()
         .is_some_and(CompiledGrouping::keys_on_what_was_in_effect);
     match compiled.contributed.source_answers() {
-        SourceAnswers::Absent if !keyed => Refusals::Final,
-        SourceAnswers::Absent | SourceAnswers::Held => Refusals::LeftToTheMerge,
+        SourceAnswers::Absent | SourceAnswers::Silent if !keyed => Refusals::Final,
+        SourceAnswers::Absent | SourceAnswers::Silent | SourceAnswers::Held => Refusals::LeftToTheMerge,
     }
 }
 

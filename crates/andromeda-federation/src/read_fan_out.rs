@@ -185,6 +185,7 @@ pub(crate) fn read_outcome<T: LinkedAnswer>(mut answers: Vec<SourceAnswer<T>>, m
             single_source_status,
             refusing,
             failing,
+            asked: Vec::new(),
         },
     }
 }

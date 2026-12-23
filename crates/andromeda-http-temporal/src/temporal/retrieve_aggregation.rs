@@ -83,7 +83,77 @@ pub(crate) struct RetrievalRound<'a> {
 }
 
 impl RetrievalRound<'_> {
-    /// The entity's history put together from `parts`, its local part and what the sources answered the first round with, each narrowed to `window`. The parts are aggregated here once more than one holds the entity and the aggregated representation is asked for, and merged as answered otherwise. A local part no source holds a part beside is aggregated again over the periods of its page once a source holds the keys of its groups.
+    /// Ask every matching source for its part of the history: the instances of the window when `aggregation` gathers every instance in this round, the representation the client asked for otherwise, with the methods [`JudgingMethods`] adds. Beside the answers comes how their parts are put together.
+    ///
+    /// A source judges its own part, so it refuses the aggregates over an Attribute the client leaves out, one it never recorded, or one whose units it cannot combine, and one that supports no aggregated representation refuses them all (clause 6.3.7). A refusal has every source asked for its instances instead, whose answers and warnings replace the first ones, and the merged instances are judged here. The 501 of the one source holding all of the data stays the outcome's when that source gives no instances either.
+    ///
+    /// # Errors
+    ///
+    /// The clause 4.12 `TooManyResults` refusal when the sources answer with more instances than one request gathers, and the classified failure of a forwarding this broker's own store failed.
+    pub(crate) async fn first(
+        self,
+        aggregation: RetrievalAggregation,
+    ) -> Result<(ForwardReadOutcome<ForwardedTemporalEntities>, RetrievalAggregation), ProblemResponse> {
+        let refused = match self.gap() {
+            AggregateGap::Closed => RefusedAggregate::Reported,
+            AggregateGap::Refusal | AggregateGap::Omission => RefusedAggregate::AskedAgain,
+        };
+        let outcome = match aggregation {
+            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) => self.instances().await?,
+            RetrievalAggregation::AsAnswered | RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) => {
+                let judging = self.judging_methods();
+                let asked = judging.asked(self.params);
+                let request = ForwardRetrieveRequest {
+                    client_query: ClientQuery::TemporalRetrieve {
+                        id: self.request.entity_id,
+                        params: &asked,
+                        traversal: TemporalTraversal::WalkedHere,
+                    },
+                    ..self.request
+                };
+                let forwarded = self
+                    .forwarding
+                    .forward_temporal_retrieve(self.target, request, refused)
+                    .await
+                    .map_err(QueryForwardingError::Federation);
+                let outcome = forwarding_outcome(forwarded, self.instance)?;
+                if refused == RefusedAggregate::AskedAgain && !outcome.sources.refusing.is_empty() {
+                    let mut instances = self.instances().await?;
+                    let sources = &mut instances.sources;
+                    // What the sources make of the requested Attributes is what they said of the aggregates.
+                    sources.asked = outcome.sources.asked;
+                    let declined = declined_altogether(outcome.sources.single_source_status, &sources.refusing, &sources.failing);
+                    sources.single_source_status = declined.or(sources.single_source_status);
+                    return Ok((instances, RetrievalAggregation::AtHub(AggregationGathering::EveryInstance)));
+                }
+                outcome
+            }
+        };
+        Ok((outcome, aggregation))
+    }
+
+    /// The methods the sources asked for their aggregates are asked for on this broker's account.
+    fn judging_methods(self) -> JudgingMethods {
+        JudgingMethods::of(self.params, SplitEntities::Complete)
+    }
+
+    /// What the aggregates of the sources leave open. Clause 5.7.3.4 knows no split entities, so `attrs` always travels.
+    fn gap(self) -> AggregateGap {
+        AggregateGap::of(self.params, SplitEntities::Complete)
+    }
+
+    /// Ask every matching source for the instances of the window, each answer read to the end of it.
+    ///
+    /// # Errors
+    ///
+    /// As for [`RetrievalRound::first`].
+    async fn instances(self) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, ProblemResponse> {
+        let budget = InstanceBudget::new(self.forwarding.max_query_instances());
+        let forwarded = self.forwarding.forward_temporal_retrieve_history(self.target, self.request, &budget).await;
+        forwarding_outcome(forwarded, self.instance)
+    }
+
+    /// The entity's history put together from `local`, its local part, and `answered`, what the sources answered the first round with, each part narrowed to `window`. The parts are aggregated here once more than one holds the entity and the aggregated representation is asked for, and merged as answered otherwise. A local part no source holds a part beside is aggregated again over the periods of its page once a source holds the keys of its groups.
     ///
     /// # Errors
     ///

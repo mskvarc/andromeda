@@ -133,6 +133,8 @@ pub mod temporal_write_admission;
 mod unit_code_admission;
 /// The aggregates of a Context Source that leave a requested attribute unjudged.
 pub mod unjudged_aggregates;
+/// The requested Attributes nothing gathered of an aggregated read shows to have been recorded.
+pub mod unrecorded_attributes;
 /// A mutation refused while its entity's queued history is held elsewhere.
 pub mod unsettled_history;
 /// The value keys of a grouped aggregate over the parts of an entity.

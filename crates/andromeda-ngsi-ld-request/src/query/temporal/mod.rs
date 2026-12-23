@@ -79,6 +79,8 @@ pub mod delete_validation;
 pub mod deserialization;
 /// The attributes an aggregate is grouped by the value in effect of.
 pub mod group_keys;
+/// The query for what a holder makes of aggregating some Attributes of another.
+pub mod judging_attributes;
 /// The temporal query for the instance each stream held just before an
 /// instant.
 pub mod latest_before;

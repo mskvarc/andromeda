@@ -204,11 +204,12 @@ pub(crate) async fn distributed_retrieval(
         gathered: &gathered,
         instance,
     };
-    let mut forwarded = round.first(aggregation).await?;
+    let asked_for = aggregation;
+    let (mut forwarded, aggregation) = round.first(asked_for).await?;
     if let Some(status) = forwarded.sources.single_source_status {
         return Err(single_source_declined(status, instance));
     }
-    round.refuse_unrecorded(aggregation, &mut forwarded).await?;
+    round.refuse_unrecorded(asked_for, &mut forwarded).await?;
     let forwarded = forwarded;
     let mut warnings = collect_temporal_warnings(&forwarded.results);
     // Capture which registration returned which entity, and with which map,
@@ -216,7 +217,11 @@ pub(crate) async fn distributed_retrieval(
     let mut contributions: Vec<SourceContribution> = temporal_contributions_of(&forwarded.results).collect();
 
     let had_remote_history = forwarded.results.iter().any(|result| !result.entities.is_empty());
-    let source_answers = if had_remote_history { SourceAnswers::Held } else { SourceAnswers::Absent };
+    let source_answers = match (had_remote_history, forwarded.sources.asked.is_empty()) {
+        (true, _) => SourceAnswers::Held,
+        (false, true) => SourceAnswers::Absent,
+        (false, false) => SourceAnswers::Silent,
+    };
     let local_result = service.get(target, id, params, context, source_answers).await;
     // Clauses 5.6.12.4 and 5.7.3.4: a local not-found beside a matching
     // registration is nothing held here, not an error, and an aggregate this

@@ -245,9 +245,14 @@ impl TemporalHistoryReader for StubBroker {
     async fn recorded_attribute_shapes(
         &self,
         _scope: &TemporalReadScope<'_>,
-        _attributes: &[AttributeName],
+        attributes: &[AttributeName],
     ) -> Result<HashMap<AttributeName, HashSet<RecordedAttributeShape>>, TemporalError> {
-        Ok(HashMap::new())
+        Ok(self
+            .recorded_shapes
+            .iter()
+            .filter(|(attribute, _)| attributes.contains(attribute))
+            .map(|(attribute, shapes)| (attribute.clone(), shapes.clone()))
+            .collect())
     }
 
     async fn held_attribute_shapes(

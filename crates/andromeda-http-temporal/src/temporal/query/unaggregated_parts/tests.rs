@@ -10,17 +10,12 @@ use crate::{
     },
     test_history::{held_aggregates, held_history},
 };
-use andromeda_federation::{
-    dataset_keeping::DatasetKeeping,
-    outcome::ForwardedTemporalEntities,
-    partial_page::PartialPage,
-    result_budget::{ResultBudget, ResultLimits},
-};
+use andromeda_federation::{dataset_keeping::DatasetKeeping, outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
 use sonic_rs::{Value, json};
-use std::{collections::HashSet, num::NonZeroU32};
+use std::collections::HashSet;
 
 fn id(raw: &str) -> Identifier {
     raw.parse().expect("a valid identifier")
@@ -73,18 +68,8 @@ fn answered(name: &str, entities: Vec<TemporalHistory>, warnings: Vec<NgsiLdWarn
 
 fn history(sources: Vec<ForwardedTemporalEntities>, refusing: &[&str]) -> ForwardedHistory {
     ForwardedHistory {
-        sources,
-        budget: ResultBudget::new(ResultLimits {
-            distinct_entities: NonZeroU32::MIN,
-            source_rows: NonZeroU32::MIN,
-        }),
-        failing: Vec::new(),
-        declined: None,
-        unjudged: Vec::new(),
-        undecided: HashSet::new(),
-        past_the_cut: Vec::new(),
-        latest_instants: None,
         refusing: refusing.iter().map(|name| registration(name)).collect(),
+        ..ForwardedHistory::answered_by(sources)
     }
 }
 

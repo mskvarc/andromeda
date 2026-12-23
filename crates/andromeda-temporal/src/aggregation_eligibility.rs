@@ -52,8 +52,8 @@ where
 /// admits the method, so one holding none of them inside the request is. An
 /// attribute never recorded has no values to aggregate and is eligible only for
 /// the counting methods, which need neither a family nor a value shape at all,
-/// unless a Context Source answered the read: `source_answers` then leaves an
-/// attribute this broker never recorded to the source that may hold it.
+/// unless a Context Source was asked: `source_answers` then leaves an
+/// attribute this broker never recorded to the sources, one of which may have.
 ///
 /// # Errors
 ///
@@ -76,7 +76,10 @@ where
         for method in methods {
             let eligible = match recorded.get(attribute) {
                 Some(shapes) if !shapes.is_empty() => held.get(attribute).is_none_or(|shapes| shapes.iter().all(|shape| admits(*shape, *method))),
-                Some(_) | None => source_answers == SourceAnswers::Held || counting_only(*method),
+                Some(_) | None => match source_answers {
+                    SourceAnswers::Absent => counting_only(*method),
+                    SourceAnswers::Silent | SourceAnswers::Held => true,
+                },
             };
             if !eligible {
                 return Err(ParameterError::AggregationIneligible {
@@ -483,13 +486,15 @@ mod tests {
         assert!(ensure_aggregation_eligible(&[attribute("unknown")], &COUNTING, &none, &none, SourceAnswers::Absent).is_ok());
     }
 
-    /// Clause 5.7.4.4: a source that answered the read may hold an attribute
-    /// this broker never recorded, so what this broker holds refuses none; a
+    /// Clause 5.7.4.4: a source that was asked may hold an attribute this
+    /// broker never recorded, so what this broker holds refuses none; a
     /// shape it does hold still refuses.
     #[test]
     fn an_attribute_a_source_may_hold_is_not_refused_for_being_unrecorded_here() {
         let none = recorded(&[]);
-        assert!(ensure_aggregation_eligible(&[attribute("unknown")], &[AggrMethod::Avg], &none, &none, SourceAnswers::Held).is_ok());
+        for source_answers in [SourceAnswers::Silent, SourceAnswers::Held] {
+            assert!(ensure_aggregation_eligible(&[attribute("unknown")], &[AggrMethod::Avg], &none, &none, source_answers).is_ok());
+        }
         let text = recorded(&[("load", &[shape(AttributeType::Property, RecordedValueKind::String)])]);
         assert!(ensure_aggregation_eligible(&[attribute("load")], &[AggrMethod::Avg], &text, &text, SourceAnswers::Held).is_err());
     }

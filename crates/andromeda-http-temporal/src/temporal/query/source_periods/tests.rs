@@ -5,37 +5,19 @@ use crate::{
     },
     test_history::{held_aggregates, held_history},
 };
-use andromeda_federation::{
-    outcome::ForwardedTemporalEntities,
-    partial_page::PartialPage,
-    result_budget::{ResultBudget, ResultLimits},
-};
+use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
 use sonic_rs::json;
-use std::{collections::HashSet, num::NonZeroU32};
 
 fn history(entity: TemporalHistory, partial_pages: Vec<PartialPage>) -> ForwardedHistory {
-    ForwardedHistory {
-        sources: vec![ForwardedTemporalEntities {
-            registration_id: None,
-            mode: ForwardingMode::Inclusive,
-            entities: vec![entity],
-            warnings: Vec::new(),
-            linked_map: None,
-            partial_pages,
-        }],
-        budget: ResultBudget::new(ResultLimits {
-            distinct_entities: NonZeroU32::MIN,
-            source_rows: NonZeroU32::MIN,
-        }),
-        refusing: Vec::new(),
-        failing: Vec::new(),
-        declined: None,
-        unjudged: Vec::new(),
-        undecided: HashSet::new(),
-        past_the_cut: Vec::new(),
-        latest_instants: None,
-    }
+    ForwardedHistory::answered_by(vec![ForwardedTemporalEntities {
+        registration_id: None,
+        mode: ForwardingMode::Inclusive,
+        entities: vec![entity],
+        warnings: Vec::new(),
+        linked_map: None,
+        partial_pages,
+    }])
 }
 
 /// A query that names its end or a period keeps the periods it is answered

@@ -27,6 +27,7 @@ use crate::{
             request::TemporalQueryRequest,
             split_contribution::{ContributionShape, contributed_entities},
             streamed_page::{AnsweringSources, answer_streamed_page, answers_alone},
+            unrecorded_query::refuse_unrecorded,
         },
     },
 };
@@ -99,6 +100,8 @@ mod unaggregated_parts;
 mod undecided_parts;
 /// What a page says of the entities whose history stored here does not read back.
 mod unread_here;
+/// Refusing a query for aggregates over an Attribute that was recorded nowhere.
+mod unrecorded_query;
 /// The query as the client wrote it, compiled once when a cursor or an Entity Map reads it.
 mod written_query;
 
@@ -141,7 +144,9 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
     // from the value, geo and scope filters (clause 5.7.4.4).
     let sources = TemporalForwarding::new(&state.forwarding, &admitted, &headers, split, shape.reach());
     let gathering = GatheringRequest::new(&target, &params, &context, admitted.language.targeting, &uri);
-    let forwarded = first_answers(service, sources, shape, scope, gathering).await?;
+    let mut forwarded = first_answers(service, sources, shape, scope, gathering).await?;
+    refuse_unrecorded(service, sources, gathering, shape, forwarded.as_mut()).await?;
+    let forwarded = forwarded;
     let in_effect = gather_in_effect(sources, service, gathering, filtering, forwarded.as_ref()).await?;
 
     let contributed = contributed_entities(filtering, &params, forwarded.as_ref(), in_effect.as_ref(), shape.rendering());

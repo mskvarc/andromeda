@@ -4,13 +4,16 @@
 /// Whether any Context Source answered a temporal read with an Entity.
 ///
 /// What this broker recorded is all there is to a read no source answered, and
-/// only a part of one a source did: an Attribute with no history here may have
-/// one there.
+/// only a part of one a source did. An Attribute with no history here may have
+/// one at any source that was asked, whether or not it answered with an Entity.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SourceAnswers {
-    /// This broker holds the whole answer.
+    /// No source was asked: this broker holds the whole answer.
     #[default]
     Absent,
+    /// Sources were asked and none answered with an Entity: this broker holds
+    /// every part of the answer, and not all that was ever recorded.
+    Silent,
     /// A source holds a part of the answer.
     Held,
 }

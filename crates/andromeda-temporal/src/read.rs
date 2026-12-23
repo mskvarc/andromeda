@@ -263,7 +263,8 @@ impl TemporalService {
 const fn decided_by_the_merge(compiled: &CompiledTemporalQuery, holders: ShapeHolders<'_>, source_answers: SourceAnswers) -> bool {
     match (holders, source_answers) {
         (ShapeHolders::Entity(_), SourceAnswers::Held) => compiled.instances.page.requested_last_n().is_some(),
-        (ShapeHolders::Entity(_), SourceAnswers::Absent) | (ShapeHolders::Selected, SourceAnswers::Held | SourceAnswers::Absent) => false,
+        (ShapeHolders::Entity(_), SourceAnswers::Absent | SourceAnswers::Silent)
+        | (ShapeHolders::Selected, SourceAnswers::Absent | SourceAnswers::Silent | SourceAnswers::Held) => false,
     }
 }
 

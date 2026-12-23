@@ -178,7 +178,7 @@ pub(crate) fn settle_aggregation_pages(compiled: &CompiledTemporalQuery, pages: 
             page.rows.retain(|row| cut.keeps_period(row));
         }
     }
-    if period.is_none() && compiled.contributed.source_answers() == SourceAnswers::Absent {
+    if period.is_none() && compiled.contributed.source_answers() != SourceAnswers::Held {
         let range = WholeRange::of_response(pages.iter().flat_map(|page| page.rows.iter()));
         for row in pages.iter_mut().flat_map(|page| page.rows.iter_mut()) {
             range.close(row);

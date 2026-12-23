@@ -82,6 +82,8 @@ pub(crate) struct StubBroker {
     aggregated: Vec<TemporalAggregationRow>,
     /// The shapes of the instances every merged aggregation is over.
     merged_shapes: HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
+    /// The shapes each attribute was recorded with, whichever entity holds it.
+    recorded_shapes: HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
     /// The entities whose instances, merged or not, mix units within a period.
     mixing: HashSet<Identifier>,
     /// The answered instances each merged aggregation was handed that stand, a
@@ -133,6 +135,7 @@ impl StubBroker {
             current_state: CurrentState::Held,
             aggregated: Vec::new(),
             merged_shapes: HashMap::new(),
+            recorded_shapes: HashMap::new(),
             mixing: HashSet::new(),
             merged_answers: Mutex::new(Vec::new()),
             merged_entities: Mutex::new(Vec::new()),
@@ -274,6 +277,12 @@ impl StubBroker {
     /// The same graph whose merged instances hold `attribute` in `shapes`.
     pub(crate) fn aggregating_over(mut self, attribute: AttributeName, shapes: impl IntoIterator<Item = RecordedAttributeShape>) -> StubBroker {
         self.merged_shapes.entry(attribute).or_default().extend(shapes);
+        self
+    }
+
+    /// The same graph having recorded `attribute` in `shapes` somewhere.
+    pub(crate) fn recording(mut self, attribute: AttributeName, shapes: impl IntoIterator<Item = RecordedAttributeShape>) -> StubBroker {
+        self.recorded_shapes.entry(attribute).or_default().extend(shapes);
         self
     }
 

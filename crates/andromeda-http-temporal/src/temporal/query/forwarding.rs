@@ -19,6 +19,7 @@ use andromeda_failure_classification::{
 };
 use andromeda_federation::{
     FederationService,
+    asked_source::AskedSource,
     expanded_registration_filters::ExpandedRegistrationFilters,
     instance_budget::InstanceBudget,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
@@ -164,6 +165,9 @@ pub(crate) struct ForwardedHistory {
     pub(crate) refusing: Vec<Identifier>,
     /// The registrations whose source gave no answer that can be read.
     pub(crate) failing: Vec<Identifier>,
+    /// The registrations the client's query was sent to, with what their sources
+    /// made of it.
+    pub(crate) asked: Vec<AskedSource>,
     /// The 501 with which the one source holding all of the data declined its
     /// aggregates (clause 6.3.7), which stands for the query when it gives no
     /// instances either.
@@ -294,6 +298,7 @@ pub(crate) async fn forward_temporal_history(
             budget,
             refusing: outcome.sources.refusing,
             failing: outcome.sources.failing,
+            asked: outcome.sources.asked,
             declined,
             unjudged: Vec::new(),
             undecided: HashSet::new(),
@@ -341,12 +346,12 @@ pub(crate) fn forwarding_outcome(
 
 #[cfg(test)]
 mod tests {
-    use crate::temporal::query::forwarding::{QueryScope, forwarding_outcome};
+    use crate::temporal::query::forwarding::{ForwardedHistory, QueryScope, forwarding_outcome};
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_federation::{
-        outcome::ForwardReadOutcome,
+        outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
         query_forwarding_error::QueryForwardingError,
-        result_budget::ResultBudgetExceeded,
+        result_budget::{ResultBudget, ResultBudgetExceeded, ResultLimits},
         split_entities::SplitEntities,
     };
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
@@ -355,7 +360,28 @@ mod tests {
         http::{StatusCode, Uri},
         response::IntoResponse,
     };
-    use std::num::NonZeroU32;
+    use std::{collections::HashSet, num::NonZeroU32};
+
+    impl ForwardedHistory {
+        /// The history `sources` answered, of which nothing further is known.
+        pub(crate) fn answered_by(sources: Vec<ForwardedTemporalEntities>) -> ForwardedHistory {
+            ForwardedHistory {
+                sources,
+                budget: ResultBudget::new(ResultLimits {
+                    distinct_entities: NonZeroU32::MIN,
+                    source_rows: NonZeroU32::MIN,
+                }),
+                refusing: Vec::new(),
+                failing: Vec::new(),
+                asked: Vec::new(),
+                declined: None,
+                unjudged: Vec::new(),
+                undecided: HashSet::new(),
+                past_the_cut: Vec::new(),
+                latest_instants: None,
+            }
+        }
+    }
 
     /// The tenant's ordinary live branch, which a distributed read may leave.
     fn live_target() -> ContextTarget {

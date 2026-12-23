@@ -4,27 +4,32 @@
 //! Such an Attribute has no data type, so no method that reads its values is
 //! defined for it, whichever broker would have held it. This broker can say so of
 //! its own history alone. A source that was told the names a read requests has
-//! judged them: it answers, or refuses the request over one of them. The
-//! instances gathered after a refusal account for every Attribute they hold, and
-//! one that no part holds and that every source asked about it refuses is refused
-//! here. A source that was not told the names, because `pick` is applied here,
-//! because a split query travels without its `attrs`, or because it was asked for
-//! instances, is asked once about the Attributes nothing accounts for.
+//! judged them: it answers, or refuses the request over one of them, which it
+//! doesn't name and which another holder may have recorded. The instances gathered
+//! after a refusal account for every Attribute they hold. The Attributes nothing
+//! accounts for are asked about together, where that asks less than the sources
+//! refused already, and each alone where they refuse those too. One that every
+//! source asked about it alone refuses is refused here. A source is told no names
+//! when `pick` is applied here, when a split query travels without its `attrs`, and
+//! when it was asked for instances.
 //!
 //! A source that gave no answer, or aggregates nothing at all, says nothing of an
 //! Attribute it may have recorded, so the read is not refused on its account.
 
-use crate::temporal::{
-    ProblemResponse,
-    ResultInstanceExt,
-    TemporalQueryParameters,
-    aggregate_gap::AggregateGap,
-    query::forwarding::{HistoryReach, forwarding_outcome},
-    retrieve_aggregation::{RetrievalAggregation, RetrievalRound},
+use crate::{
+    error::temporal_problem,
+    temporal::{
+        ProblemResponse,
+        ResultInstanceExt,
+        TemporalQueryParameters,
+        aggregate_gap::AggregateGap,
+        query::forwarding::{HistoryReach, forwarding_outcome},
+        retrieve_aggregation::{RetrievalAggregation, RetrievalRound},
+    },
 };
 use andromeda_federation::{
     aggregation_gathering::AggregationGathering,
-    asked_source::{AskedSource, refused_by_each},
+    asked_source::{AskedSource, JointJudgement, judged_together},
     forwarded_query::client_query::{ClientQuery, TemporalTraversal},
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
@@ -37,6 +42,7 @@ use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::Attribu
 use andromeda_ngsi_ld_request::error::ParameterError;
 use andromeda_temporal::{error::TemporalError, unrecorded_attributes::UnrecordedAttributes};
 use axum::http::Uri;
+use std::slice;
 
 /// Whether the sources of a read know which Attributes it requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +60,7 @@ impl NamesTold {
         match (reach, AggregateGap::of(params, split)) {
             (HistoryReach::AsAnswered, AggregateGap::Refusal) => NamesTold::All,
             (HistoryReach::AsAnswered, AggregateGap::Closed | AggregateGap::Omission)
-            | (HistoryReach::Complete | HistoryReach::Scope, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => NamesTold::Not,
+            | (HistoryReach::Complete, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => NamesTold::Not,
         }
     }
 
@@ -90,10 +96,6 @@ pub(super) trait AskableSources: Sync {
 /// nowhere, or answer the sources that failed to say. `told` is what the sources
 /// make of the read, when they know the names it requests.
 ///
-/// A source that refuses several Attributes at once doesn't say over which of
-/// them, so where more than one may be the reason they are asked about one by one,
-/// up to the last, which is then the one left.
-///
 /// # Errors
 ///
 /// The clause 5.7.4.4 `InvalidRequest`, and the failures of
@@ -104,28 +106,45 @@ pub(super) async fn refuse(
     sources: &impl AskableSources,
     instance: &Uri,
 ) -> Result<Vec<ForwardedTemporalEntities>, ProblemResponse> {
+    let UnrecordedAttributes { attributes, requested, method } = unrecorded;
+    let refusing = |attribute| temporal_problem(&TemporalError::from(ParameterError::AggregationIneligible { attribute, method }), instance);
     let mut failures = Vec::new();
-    let mut refused = unrecorded.attributes;
-    if let Some(asked) = told {
-        refused.retain(|attribute| refused_by_each(asked, attribute));
-    } else {
-        let judged = sources.ask(refused.clone()).await?; // clone: the request owns the names it is made of
-        refused.retain(|attribute| refused_by_each(&judged.asked, attribute));
+    let mut open = match told {
+        Some(asked) => undecided(attributes, asked, &requested).map_err(refusing)?,
+        None => attributes,
+    };
+    if told.is_none() || (open.len() > 1 && open.len() < requested.len()) {
+        let judged = sources.ask(open.clone()).await?; // clone: the request owns the names it is made of
         failures.extend(judged.failures);
+        let named = open.clone(); // clone: the names asked about are read while they are judged
+        open = undecided(open, &judged.asked, &named).map_err(refusing)?;
     }
-    let mut refused = refused.into_iter().peekable();
-    while let Some(attribute) = refused.next() {
-        if refused.peek().is_some() {
-            let judged = sources.ask(vec![attribute.clone()]).await?; // clone: the request owns the name, which the refusal gives
-            failures.extend(judged.failures);
-            if !refused_by_each(&judged.asked, &attribute) {
-                continue;
-            }
+    for attribute in open {
+        let judged = sources.ask(vec![attribute.clone()]).await?; // clone: the request owns the name, which the refusal gives
+        failures.extend(judged.failures);
+        match judged_together(&judged.asked, slice::from_ref(&attribute), &attribute) {
+            JointJudgement::Refused => return Err(refusing(attribute)),
+            JointJudgement::Open | JointJudgement::Undecided => {}
         }
-        let method = unrecorded.method;
-        return Err(TemporalError::from(ParameterError::AggregationIneligible { attribute, method })).with_instance(instance);
     }
     Ok(failures)
+}
+
+/// Those of `attributes` that `asked`, the sources asked about `named` together,
+/// leave undecided.
+///
+/// # Errors
+///
+/// The first Attribute they refuse.
+fn undecided(attributes: Vec<AttributeName>, asked: &[AskedSource], named: &[AttributeName]) -> Result<Vec<AttributeName>, AttributeName> {
+    attributes
+        .into_iter()
+        .filter_map(|attribute| match judged_together(asked, named, &attribute) {
+            JointJudgement::Open => None,
+            JointJudgement::Undecided => Some(Ok(attribute)),
+            JointJudgement::Refused => Some(Err(attribute)),
+        })
+        .collect()
 }
 
 /// What the sources of `first` and `then` make of the Attributes `then` was asked
@@ -300,46 +319,59 @@ mod tests {
         );
     }
 
-    /// A source that recorded some attributes and refuses a request over any other.
-    struct RecordingSource {
-        /// The names of the ones it recorded.
-        recorded: Vec<String>,
-        /// The names it was asked about, in turn.
+    /// Sources that each recorded some attributes and refuse a request over any
+    /// other.
+    struct RecordingSources {
+        /// The names each of them recorded.
+        recorded: Vec<Vec<String>>,
+        /// The names they were asked about, in turn.
         asked: Mutex<Vec<Vec<String>>>,
     }
 
-    impl RecordingSource {
-        fn judged(&self, names: &[String]) -> AskedSource {
-            let recorded = names.iter().all(|name| self.recorded.contains(name));
-            source("a", if recorded { Judgement::Accepted } else { Judgement::Refused })
+    impl RecordingSources {
+        fn judged(&self, names: &[String]) -> Vec<AskedSource> {
+            let judgement = |recorded: &Vec<String>| {
+                if names.iter().all(|name| recorded.contains(name)) {
+                    Judgement::Accepted
+                } else {
+                    Judgement::Refused
+                }
+            };
+            self.recorded.iter().map(|recorded| source("a", judgement(recorded))).collect()
         }
     }
 
-    impl AskableSources for RecordingSource {
+    impl AskableSources for RecordingSources {
         fn ask(&self, attributes: Vec<AttributeName>) -> impl Future<Output = Result<Judged, ProblemResponse>> + Send {
             let names: Vec<String> = attributes.iter().map(ToString::to_string).collect();
-            let asked = vec![self.judged(&names)];
+            let asked = self.judged(&names);
             self.asked.lock().expect("the lock is never poisoned").push(names);
             ready(Ok(Judged { asked, failures: Vec::new() }))
         }
     }
 
-    /// The names the sources are asked about, in turn, when a source recorded
-    /// those of `recorded` alone, and the one the read is refused over.
-    async fn asked_over(unrecorded: &[&str], recorded: &[&str], told: bool) -> (Vec<Vec<String>>, Option<String>) {
-        let names: Vec<String> = unrecorded.iter().map(|name| (*name).to_owned()).collect();
-        let sources = RecordingSource {
-            recorded: recorded.iter().map(|name| (*name).to_owned()).collect(),
+    fn owned(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    /// The names the sources are asked about, in turn, by a read of `requested`
+    /// that finds `unrecorded` accounted for nowhere, when each source recorded one
+    /// of the lists of `recorded`, and the name the read is refused over.
+    async fn asked_over(requested: &[&str], unrecorded: &[&str], recorded: &[&[&str]], told: bool) -> (Vec<Vec<String>>, Option<String>) {
+        let sources = RecordingSources {
+            recorded: recorded.iter().map(|names| owned(names)).collect(),
             asked: Mutex::new(Vec::new()),
         };
-        let first = [sources.judged(&names)];
-        let unrecorded = UnrecordedAttributes {
-            attributes: unrecorded.iter().map(|name| name.parse().expect("a valid name")).collect(),
+        let first = sources.judged(&owned(requested));
+        let named = |names: &[&str]| names.iter().map(|name| name.parse().expect("a valid name")).collect();
+        let judged = UnrecordedAttributes {
+            attributes: named(unrecorded),
+            requested: named(requested),
             method: AggrMethod::Max,
         };
-        let outcome = refuse(unrecorded, told.then_some(first.as_slice()), &sources, &Uri::from_static("/")).await;
+        let outcome = refuse(judged, told.then_some(first.as_slice()), &sources, &Uri::from_static("/")).await;
         let refused = outcome.err().map(|problem| {
-            names
+            owned(unrecorded)
                 .into_iter()
                 .find(|name| format!("{problem:?}").contains(&format!("attribute {name} ")))
                 .expect("a named attribute")
@@ -347,21 +379,61 @@ mod tests {
         (sources.asked.into_inner().expect("the lock is never poisoned"), refused)
     }
 
-    /// One refusal of several names is of any of them: the read is refused over the
-    /// one that was recorded nowhere, and nothing more is asked where one is left.
+    /// One refusal of several names is of any of them, whichever this broker or
+    /// another source recorded: the read is refused over a name every source refuses
+    /// alone, and nothing is asked twice.
     #[tokio::test]
     async fn the_attribute_refused_is_one_that_was_recorded_nowhere() {
-        let asked = |rounds: &[&[&str]]| -> Vec<Vec<String>> { rounds.iter().map(|names| names.iter().map(|name| (*name).to_owned()).collect()).collect() };
-        for (unrecorded, recorded, told, rounds, refused) in [
-            (&["missing"][..], &[][..], true, &[][..], Some("missing")),
-            (&["missing"], &[], false, &[&["missing"][..]], Some("missing")),
-            (&["level"], &["level"], false, &[&["level"]], None),
-            (&["level", "missing"], &["level"], true, &[&["level"]], Some("missing")),
-            (&["missing", "level"], &["level"], true, &[&["missing"]], Some("missing")),
-            (&["level", "missing"], &["level"], false, &[&["level", "missing"], &["level"]], Some("missing")),
+        for (requested, unrecorded, recorded, told, rounds, refused) in [
+            (&["missing"][..], &["missing"][..], &[&[][..]][..], true, &[][..], Some("missing")),
+            (&["missing"], &["missing"], &[&[]], false, &[&["missing"][..]], Some("missing")),
+            (&["level"], &["level"], &[&["level"]], false, &[&["level"]], None),
+            (&["here", "level"], &["level"], &[&["level"]], true, &[&["level"]], None),
+            (&["here", "missing"], &["missing"], &[&[]], true, &[&["missing"]], Some("missing")),
+            (
+                &["here", "level", "load"],
+                &["level", "load"],
+                &[&["level", "load"]],
+                true,
+                &[&["level", "load"]],
+                None,
+            ),
+            (
+                &["level", "load"],
+                &["level", "load"],
+                &[&["level"], &["load"]],
+                true,
+                &[&["level"], &["load"]],
+                None,
+            ),
+            (
+                &["level", "missing"],
+                &["level", "missing"],
+                &[&["level"]],
+                true,
+                &[&["level"], &["missing"]],
+                Some("missing"),
+            ),
+            (
+                &["missing", "level"],
+                &["missing", "level"],
+                &[&["level"]],
+                true,
+                &[&["missing"]],
+                Some("missing"),
+            ),
+            (
+                &["level", "missing"],
+                &["level", "missing"],
+                &[&["level"]],
+                false,
+                &[&["level", "missing"], &["level"], &["missing"]],
+                Some("missing"),
+            ),
         ] {
-            let outcome = asked_over(unrecorded, recorded, told).await;
-            assert_eq!(outcome, (asked(rounds), refused.map(ToOwned::to_owned)), "{unrecorded:?} {recorded:?} {told}");
+            let outcome = asked_over(requested, unrecorded, recorded, told).await;
+            let expected = (rounds.iter().map(|names| owned(names)).collect(), refused.map(ToOwned::to_owned));
+            assert_eq!(outcome, expected, "{requested:?} {unrecorded:?} {recorded:?} {told}");
         }
     }
 }

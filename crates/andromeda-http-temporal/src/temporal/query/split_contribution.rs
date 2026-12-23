@@ -234,7 +234,7 @@ pub(crate) fn contributed_entities(
     let Some(history) = forwarded else {
         return ContributedEntities::default();
     };
-    match filtering {
+    let contributed = match filtering {
         SplitEntities::Split if params.filters_merged_entities() => {
             let probed = in_effect
                 .into_iter()
@@ -243,6 +243,11 @@ pub(crate) fn contributed_entities(
             ContributedEntities::new(answered_parts(history).chain(probed).filter_map(|answer| answer.id().cloned()), rendering)
         }
         SplitEntities::Split | SplitEntities::Complete => ContributedEntities::none_beside(answered_parts(history).filter_map(|answer| answer.id().cloned())),
+    };
+    if history.asked.is_empty() {
+        contributed
+    } else {
+        contributed.of_asked_sources()
     }
 }
 
@@ -365,19 +370,13 @@ mod tests {
         },
         test_history::held_history,
     };
-    use andromeda_federation::{
-        aggregation_gathering::AggregationGathering,
-        outcome::ForwardedTemporalEntities,
-        result_budget::{ResultBudget, ResultLimits},
-        split_entities::SplitEntities,
-    };
+    use andromeda_federation::{aggregation_gathering::AggregationGathering, outcome::ForwardedTemporalEntities, split_entities::SplitEntities};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
     use andromeda_ngsi_ld_query::temporal::contributed_entities::{ContributedEntities, ContributedRendering};
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use andromeda_temporal::{local_in_effect::LocalInEffect, split_settlement::SplitSettlement};
     use sonic_rs::json;
-    use std::{collections::HashSet, num::NonZeroU32};
 
     fn id(raw: &str) -> Identifier {
         raw.parse().expect("a valid identifier")
@@ -426,20 +425,7 @@ mod tests {
     /// answered only the Scope probe for is exempt locally too.
     #[tokio::test]
     async fn probe_answers_join_the_contributed_set() {
-        let forwarded = ForwardedHistory {
-            sources: vec![answered_by_source(vec![history("urn:ngsi-ld:Vehicle:1").await])],
-            budget: ResultBudget::new(ResultLimits {
-                distinct_entities: NonZeroU32::MIN,
-                source_rows: NonZeroU32::MIN,
-            }),
-            refusing: Vec::new(),
-            failing: Vec::new(),
-            declined: None,
-            unjudged: Vec::new(),
-            undecided: HashSet::new(),
-            past_the_cut: Vec::new(),
-            latest_instants: None,
-        };
+        let forwarded = ForwardedHistory::answered_by(vec![answered_by_source(vec![history("urn:ngsi-ld:Vehicle:1").await])]);
         let gathering = InEffectGathering {
             sources: vec![answered_by_source(vec![history("urn:ngsi-ld:Vehicle:2").await])],
             local: LocalInEffect::default(),

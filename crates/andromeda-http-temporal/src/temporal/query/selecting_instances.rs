@@ -117,14 +117,10 @@ mod tests {
         temporal::query::{forwarding::ForwardedHistory, selecting_instances::select_by},
         test_history::held_history,
     };
-    use andromeda_federation::{
-        outcome::ForwardedTemporalEntities,
-        result_budget::{ResultBudget, ResultLimits},
-    };
+    use andromeda_federation::outcome::ForwardedTemporalEntities;
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
-    use std::{collections::HashSet, num::NonZeroU32};
 
     /// What the registration `name` answers of the vehicles `numbers`.
     async fn answer(name: &str, numbers: &[u32]) -> ForwardedTemporalEntities {
@@ -156,20 +152,7 @@ mod tests {
     /// so an entity in it is only selected, and one left out of it joins.
     #[tokio::test]
     async fn an_instance_only_selects_the_entity_its_registration_answered() {
-        let mut history = ForwardedHistory {
-            sources: vec![answer("a", &[1]).await, answer("b", &[2]).await],
-            budget: ResultBudget::new(ResultLimits {
-                distinct_entities: NonZeroU32::MIN,
-                source_rows: NonZeroU32::MIN,
-            }),
-            refusing: Vec::new(),
-            failing: Vec::new(),
-            declined: None,
-            unjudged: Vec::new(),
-            undecided: HashSet::new(),
-            past_the_cut: Vec::new(),
-            latest_instants: None,
-        };
+        let mut history = ForwardedHistory::answered_by(vec![answer("a", &[1]).await, answer("b", &[2]).await]);
         select_by(&mut history, vec![answer("a", &[1, 2]).await], None);
         assert_eq!(ids(&history.past_the_cut), ["urn:ngsi-ld:Vehicle:1"]);
         assert_eq!(
