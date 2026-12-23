@@ -82,6 +82,7 @@ fn history(sources: Vec<ForwardedTemporalEntities>, refusing: &[&str]) -> Forwar
         unjudged: Vec::new(),
         undecided: HashSet::new(),
         past_the_cut: Vec::new(),
+        latest_instants: None,
         refusing: refusing.iter().map(|name| registration(name)).collect(),
     }
 }
@@ -117,6 +118,24 @@ async fn an_entity_the_source_left_out_joins_its_answer_and_an_aggregated_one_st
     );
     pretty_assertions::assert_eq!(held(&history), vec![(registration("b").to_string(), vehicles(&[1, 2]), 0)]);
     pretty_assertions::assert_eq!(unaggregated_entities(&history.sources).collect::<Vec<_>>(), vec![&id("urn:ngsi-ld:Vehicle:2")]);
+}
+
+/// The latest instance of an entity its source aggregated leaves the answer and
+/// says where the aggregate ends, unless the query names the end itself.
+#[tokio::test]
+async fn the_latest_instances_that_are_dropped_say_where_the_aggregates_end() {
+    for (timerel, said) in [("after", true), ("before", false)] {
+        let params: TemporalQueryParameters =
+            serde_urlencoded::from_str(&format!("timerel={timerel}&timeAt=2024-01-01T00:00:00Z")).expect("a valid temporal query");
+        let mut history = history(vec![answered("b", vec![aggregates(1)], Vec::new())], &[]);
+        join_latest(
+            &mut history,
+            self::history(vec![answered("b", vec![latest(1).await], Vec::new())], &[]),
+            &params,
+        );
+        pretty_assertions::assert_eq!(unaggregated_entities(&history.sources).count(), 0, "{timerel}");
+        pretty_assertions::assert_eq!(history.latest_instants.is_some(), said, "{timerel}");
+    }
 }
 
 /// The latest instances of an undecided entity are kept apart from its

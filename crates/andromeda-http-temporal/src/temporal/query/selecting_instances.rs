@@ -168,6 +168,7 @@ mod tests {
             unjudged: Vec::new(),
             undecided: HashSet::new(),
             past_the_cut: Vec::new(),
+            latest_instants: None,
         };
         select_by(&mut history, vec![answer("a", &[1, 2]).await], None);
         assert_eq!(ids(&history.past_the_cut), ["urn:ngsi-ld:Vehicle:1"]);

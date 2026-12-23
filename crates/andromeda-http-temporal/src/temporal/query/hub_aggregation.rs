@@ -69,6 +69,11 @@ pub(crate) struct HubAggregates {
 }
 
 impl HubAggregates {
+    /// Whether the entity `entity_id` is aggregated here.
+    pub(super) fn holds(&self, entity_id: &Identifier) -> bool {
+        self.ids.contains(entity_id)
+    }
+
     /// Put the entities aggregated here in place of what the merge made of
     /// them. The instances that only told of an unaggregated entity are no
     /// aggregate, so one that could not be aggregated here either leaves,
@@ -281,7 +286,7 @@ fn entities_asked_again(local: &HashSet<Identifier>, answered: &ForwardedHistory
 
 /// The entities more than one part answered: this broker's local read and
 /// each source's answer count as one part each, however many pages they took.
-fn overlapping_entities(local: &HashSet<Identifier>, sources: &[ForwardedTemporalEntities]) -> Vec<Identifier> {
+pub(super) fn overlapping_entities(local: &HashSet<Identifier>, sources: &[ForwardedTemporalEntities]) -> Vec<Identifier> {
     let local_parts = local.iter().map(|entity_id| (entity_id, 0));
     let source_parts = sources.iter().enumerate().flat_map(|(position, source)| {
         source

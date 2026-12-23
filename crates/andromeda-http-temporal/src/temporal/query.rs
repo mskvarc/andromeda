@@ -47,6 +47,8 @@ use axum::http::Uri;
 
 /// Admitting a decoded query before it runs.
 mod admission;
+/// The one whole-range period of an answer holding the aggregates of sources asked for more than it holds.
+mod answer_period;
 /// Answering the query with its rendered page, whichever way the page was read.
 mod answered_page;
 /// A page answered whole, merged with what the context sources contributed.

@@ -294,6 +294,7 @@ mod tests {
             unjudged: Vec::new(),
             undecided: HashSet::new(),
             past_the_cut: Vec::new(),
+            latest_instants: None,
         };
         for (of_an_unselected_part, kept) in [(KeyInstances::Every, vec![1, 2, 1]), (KeyInstances::BeforeTheWindow, vec![1])] {
             let keys = ValueKeys {

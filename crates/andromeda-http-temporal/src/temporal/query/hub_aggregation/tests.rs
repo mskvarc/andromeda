@@ -147,6 +147,7 @@ async fn an_entity_its_source_did_not_aggregate_or_judge_is_asked_again_beside_t
         unjudged: vec![id("urn:ngsi-ld:Vehicle:5"), id("urn:ngsi-ld:Vehicle:1")],
         undecided: HashSet::new(),
         past_the_cut: Vec::new(),
+        latest_instants: None,
     };
     pretty_assertions::assert_eq!(
         entities_asked_again(&local, &answered, &TemporalQueryParameters::default()),
@@ -190,6 +191,7 @@ async fn an_instance_of_a_named_dataset_alone_is_aggregated_past_a_cut_or_asked_
             unjudged: Vec::new(),
             undecided: HashSet::new(),
             past_the_cut: selecting,
+            latest_instants: None,
         };
         let parts = parts_past_the_cut(&answered, &params, |_| false);
         pretty_assertions::assert_eq!(parts.into_iter().map(|(entity_id, _)| entity_id).collect::<Vec<_>>(), vehicles(&past_the_cut));
@@ -217,6 +219,7 @@ async fn an_entity_without_an_aggregate_is_aggregated_over_what_it_holds_past_th
         unjudged: Vec::new(),
         undecided: HashSet::new(),
         past_the_cut: vec![vehicle(2, &[1]).await, vehicle(3, &[]).await],
+        latest_instants: None,
     };
     let params = TemporalQueryParameters::default();
     let parts = parts_past_the_cut(&history, &params, |_| false);

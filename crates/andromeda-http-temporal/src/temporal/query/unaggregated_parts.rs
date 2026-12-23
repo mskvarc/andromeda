@@ -19,13 +19,15 @@
 //!
 //! Sources that keep the datasets a query names are asked the same of every
 //! dataset, for the `attrs` list to select by: one request finds what they did
-//! not aggregate and what the list reads beside their aggregates.
+//! not aggregate and what the list reads beside their aggregates. The same
+//! instances say where the aggregates that stand end.
 
 use crate::temporal::{
     ProblemResponse,
     TemporalQueryParameters,
     aggregate_gap::AggregateGap,
     query::{
+        answer_period::ends_of_sources,
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
         page_stop::PageStop,
@@ -155,7 +157,11 @@ fn asked_for_their_latest<'h>(
 /// the entities it did not aggregate, and the warnings it had not given. The
 /// instances of the undecided entities are kept apart, whose aggregates stand,
 /// and an answer cut short leaves them undecided.
+///
+/// The entities the sources aggregated leave their latest instances, once those
+/// have said where the aggregates end.
 fn join_latest(history: &mut ForwardedHistory, latest: ForwardedHistory, params: &TemporalQueryParameters) {
+    history.latest_instants = ends_of_sources(params, history, &latest);
     let ForwardedHistory {
         sources: latest,
         refusing: still_refusing,
@@ -222,7 +228,7 @@ fn shows_something_left_out(latest: &TemporalHistory, datasets: &DatasetFilter, 
         .instances()
         .into_iter()
         .flat_map(|document| named_instances(document, datasets))
-        .any(|instance| cut.is_none_or(|cut| !cut.leaves_out(instance.instant_on(cut.timeproperty))))
+        .any(|(_, instance)| cut.is_none_or(|cut| !cut.leaves_out(instance.instant_on(cut.timeproperty))))
 }
 
 /// Add to the answers of `registration` in `sources` the entities its latest

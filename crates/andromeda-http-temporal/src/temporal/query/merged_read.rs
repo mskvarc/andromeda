@@ -20,6 +20,7 @@ use crate::temporal::{
     ResultInstanceExt,
     complete_history::HistoryCompleteness,
     query::{
+        answer_period::SourcePeriods,
         answered_page::PageOutline,
         element_boundary,
         forwarding::{ForwardedHistory, TemporalForwarding},
@@ -112,7 +113,7 @@ impl MergedRead<'_> {
             held_here: &held_here,
         };
         let local = (local_parts, &local_result.projection);
-        let mut merged = reduced_merge(self.service, self.sources, self.gathering, merge, local, answers).await?;
+        let mut merged = Box::pin(reduced_merge(self.service, self.sources, self.gathering, merge, local, answers)).await?;
         let completeness = bound_merged_history(&mut merged, completeness, self.contributed, local_result.page, params).with_instance(instance)?;
         let CutPage {
             entities,
@@ -152,7 +153,8 @@ impl MergedRead<'_> {
 /// Merge `local` with what the context sources answered for the window and for
 /// the Scope in force when it opens, every part of an entity merged as `merge`
 /// says, the filters decided over them, and what they kept selected by the
-/// request's `attrs`, narrowed to its `datasetId`s and reduced to `projection`.
+/// request's `attrs`, narrowed to its `datasetId`s and reduced to `projection`,
+/// the aggregates of it closed to one whole-range period.
 ///
 /// # Errors
 ///
@@ -181,6 +183,9 @@ async fn reduced_merge(
         Vec::new()
     };
     let hub_aggregates = aggregate_at_hub(service, sources, gathering, merge.shape, &mut local, forwarded.as_ref(), &mut keys).await?;
+    let source_periods = forwarded
+        .as_mut()
+        .and_then(|history| SourcePeriods::of(history, merge.held_here, |entity_id| hub_aggregates.holds(entity_id)));
     let mut merged = merge_with_contributions(service, merge, local.entities, (forwarded, in_effect), &mut keys, instance).await?;
     hub_aggregates.replace_in(&mut merged);
     merged.warnings.extend(keys.warnings);
@@ -195,6 +200,9 @@ async fn reduced_merge(
         .project_histories(&mut merged.entities, projection, merge.context)
         .await
         .with_instance(instance)?;
+    if let Some(source_periods) = source_periods {
+        source_periods.close(service, gathering.query, &mut merged.entities).await?;
+    }
     Ok(merged)
 }
 

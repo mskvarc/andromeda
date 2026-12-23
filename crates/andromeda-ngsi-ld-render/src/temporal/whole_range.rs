@@ -14,9 +14,10 @@
 //! Entity, so each stream reports its own extreme and the response closes them
 //! all to the widest.
 //!
-//! The response closes in two stages: the rows of one read within it, and the
-//! entities across the reads that make up one response (the entities read
-//! locally and the ones rendered over merged instances).
+//! The response closes in stages: the rows of one read within it, the entities
+//! across the reads that make up one response (the entities read locally and the
+//! ones rendered over merged instances), and those beside the ones a Context
+//! Source aggregated, once it is known where they end.
 
 use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, period_bounds::PeriodBounds};
 
@@ -29,6 +30,14 @@ pub struct WholeRange {
 }
 
 impl WholeRange {
+    /// The whole range of a response made of the whole-range `periods`.
+    #[must_use]
+    pub fn of_periods(periods: impl IntoIterator<Item = PeriodBounds>) -> WholeRange {
+        WholeRange {
+            range: PeriodBounds::widest(periods),
+        }
+    }
+
     /// The whole range of a response whose whole-range periods are `rows`.
     ///
     /// A bounded side is the query's bound on every row, so its extreme is
@@ -36,9 +45,7 @@ impl WholeRange {
     /// extreme is the response's.
     #[must_use]
     pub fn of_response<'a>(rows: impl IntoIterator<Item = &'a TemporalAggregationRow>) -> WholeRange {
-        WholeRange {
-            range: PeriodBounds::widest(rows.into_iter().map(|row| row.period)),
-        }
+        WholeRange::of_periods(rows.into_iter().map(|row| row.period))
     }
 
     /// The whole range of a response whose whole-range periods are those the
@@ -46,9 +53,7 @@ impl WholeRange {
     /// among them; an entity holding no period adds nothing.
     #[must_use]
     pub fn of_entities<'a>(entities: impl IntoIterator<Item = &'a AggregatedTemporalEntity>) -> WholeRange {
-        WholeRange {
-            range: PeriodBounds::widest(entities.into_iter().filter_map(AggregatedTemporalEntity::period_span)),
-        }
+        WholeRange::of_periods(entities.into_iter().filter_map(AggregatedTemporalEntity::period_span))
     }
 
     /// Report the response's whole range on `row`.

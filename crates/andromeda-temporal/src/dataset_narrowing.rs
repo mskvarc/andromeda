@@ -13,6 +13,7 @@
 //! answered of another is left out whole.
 
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_ngsi_ld_render::temporal::entity::is_scope_attribute;
@@ -47,12 +48,11 @@ pub fn holds_a_selected_dataset(document: &TemporalDocument, datasets: &DatasetF
 }
 
 /// The instances of an Attribute `document` holds in `datasets`, or in any when
-/// they name none.
-pub fn named_instances<'h>(document: &'h TemporalDocument, datasets: &'h DatasetFilter) -> impl Iterator<Item = &'h InstanceDocument> {
+/// they name none, each with the expanded name of its Attribute.
+pub fn named_instances<'h>(document: &'h TemporalDocument, datasets: &'h DatasetFilter) -> impl Iterator<Item = (&'h AttributeName, &'h InstanceDocument)> {
     document
         .instances()
         .filter(|(name, instance)| !is_scope_attribute(name) && datasets.selects(instance.dataset_id()))
-        .map(|(_, instance)| instance)
 }
 
 #[cfg(test)]

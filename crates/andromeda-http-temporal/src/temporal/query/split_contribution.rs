@@ -430,6 +430,7 @@ mod tests {
             unjudged: Vec::new(),
             undecided: HashSet::new(),
             past_the_cut: Vec::new(),
+            latest_instants: None,
         };
         let gathering = InEffectGathering {
             sources: vec![answered_by_source(vec![history("urn:ngsi-ld:Vehicle:2").await])],

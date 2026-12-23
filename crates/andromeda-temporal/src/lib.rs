@@ -58,6 +58,8 @@ pub mod intent_drain;
 mod intent_preparation;
 /// How a rejected temporal append intent is rescheduled and when it is stuck.
 pub mod intent_retry_policy;
+/// The instant the Attributes of an aggregated entity end at, as the latest instance of each says.
+pub mod latest_instants;
 /// Clause 4.5.23 join over the temporal evolution of Linked Entities.
 pub mod linked;
 /// The Scope this broker holds in force for each contributed entity when a

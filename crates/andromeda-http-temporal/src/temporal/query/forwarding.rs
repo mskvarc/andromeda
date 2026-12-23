@@ -32,6 +32,7 @@ use andromeda_federation::{
 use andromeda_http_response::declined_representation::single_source_declined;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_temporal::latest_instants::LatestInstants;
 use axum::http::{HeaderMap, Uri};
 use std::collections::HashSet;
 use tracing::warn;
@@ -173,6 +174,9 @@ pub(crate) struct ForwardedHistory {
     /// doesn't show: one past the cut of its aggregates, or one of a dataset its
     /// source left out.
     pub(crate) past_the_cut: Vec<TemporalHistory>,
+    /// Where the aggregates end, as the latest instances say; `None` where they
+    /// weren't asked for or the end isn't open.
+    pub(crate) latest_instants: Option<LatestInstants>,
 }
 
 impl ForwardedHistory {
@@ -285,6 +289,7 @@ pub(crate) async fn forward_temporal_history(
             unjudged: Vec::new(),
             undecided: HashSet::new(),
             past_the_cut: Vec::new(),
+            latest_instants: None,
         })),
     }
 }

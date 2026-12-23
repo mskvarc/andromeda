@@ -5,7 +5,8 @@
 //! two reads of one response, each closed to the widest instant of its own
 //! rows. For a query leaving a side open each read ends at its own extreme
 //! instant, so the response closes them again to the widest across both. An
-//! aggregate a source answered keeps the period the source answered.
+//! aggregate a source answered is no part of this: it keeps the period the source
+//! answered, until the latest instances the sources hold say where it ends.
 
 use crate::temporal::TemporalQueryParameters;
 use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory};
@@ -24,7 +25,7 @@ pub(crate) fn close_hub_aggregates(params: &TemporalQueryParameters, local: &mut
 }
 
 /// The aggregated entities of `histories`.
-fn aggregates(histories: &[TemporalHistory]) -> impl Iterator<Item = &AggregatedTemporalEntity> {
+pub(super) fn aggregates(histories: &[TemporalHistory]) -> impl Iterator<Item = &AggregatedTemporalEntity> {
     histories.iter().filter_map(|history| match history {
         TemporalHistory::Aggregates(entity) => Some(entity),
         TemporalHistory::Instances(_) => None,
@@ -32,7 +33,7 @@ fn aggregates(histories: &[TemporalHistory]) -> impl Iterator<Item = &Aggregated
 }
 
 /// The aggregated entities of `histories`, mutably.
-fn aggregates_mut(histories: &mut [TemporalHistory]) -> impl Iterator<Item = &mut AggregatedTemporalEntity> {
+pub(super) fn aggregates_mut(histories: &mut [TemporalHistory]) -> impl Iterator<Item = &mut AggregatedTemporalEntity> {
     histories.iter_mut().filter_map(|history| match history {
         TemporalHistory::Aggregates(entity) => Some(entity),
         TemporalHistory::Instances(_) => None,
