@@ -9,7 +9,6 @@ use crate::temporal::{
     aggregate_gap::AggregateGap,
     collect_temporal_warnings,
     judging_methods::JudgingMethods,
-    merge_temporal_retrieve_results,
     query::{
         forwarding::forwarding_outcome,
         hub_aggregation::render_merged_instances,
@@ -30,6 +29,7 @@ use andromeda_federation::{
     refused_aggregate::RefusedAggregate,
     request::ForwardRetrieveRequest,
     split_entities::SplitEntities,
+    temporal_result::{emptied_at_a_source, merge_temporal_retrieve_results},
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -181,7 +181,9 @@ impl RetrievalRound<'_> {
             }
             RetrievedParts::Merged(answered) => {
                 let local = local.decided_alone().with_instance(self.instance)?;
-                merge_temporal_retrieve_results(local, answered, window)
+                // Clause 5.7.3.4 knows no split entities, so a source applied the whole retrieval.
+                let emptied = emptied_at_a_source(self.params, SplitEntities::Complete);
+                merge_temporal_retrieve_results(local, answered, window, emptied)
             }
             RetrievedParts::AggregatedHere(answered) => {
                 let local_part = match (local_part, keys) {

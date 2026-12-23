@@ -203,12 +203,12 @@ async fn an_entity_and_an_attribute_named_in_a_partial_answer_are_answered() {
         assert_eq!(emptied(&merged[0]), without_an_instance, "{answer:?}");
 
         let answers = retrieved(observed_vehicle(), answer).await;
-        let merged = merge_temporal_retrieve_results(None, answers, window).expect("the vehicle");
+        let merged = merge_temporal_retrieve_results(None, answers, window, EmptiedEntity::LeftOut).expect("the vehicle");
         assert_eq!(emptied(&merged), without_an_instance, "{answer:?}");
 
         let answers = retrieved(json!({"id": VEHICLE, "type": "Vehicle", "fuel": []}), answer).await;
         assert_eq!(
-            merge_temporal_retrieve_results(None, answers, window).is_some(),
+            merge_temporal_retrieve_results(None, answers, window, EmptiedEntity::LeftOut).is_some(),
             matches!(answer, Answer::Partial),
             "{answer:?}"
         );

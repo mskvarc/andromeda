@@ -10,7 +10,6 @@ use andromeda_federation::{
     operation::{ForwardingOperation, ProvisionResource},
     outcome::ForwardedWriteResult,
     request::{CsrModeFilter, ForwardProvisionRequest, ForwardTemporalQueryRequest, TriggeringRequest},
-    temporal_result::merge_temporal_retrieve_results,
 };
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
 use andromeda_http_extraction::{

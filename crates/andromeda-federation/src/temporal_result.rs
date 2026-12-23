@@ -184,8 +184,8 @@ pub fn merge_temporal_query_results(
 }
 
 /// Merge remote temporal entity results for a single entity retrieval, each
-/// source's part narrowed to `window`. A part without data joins from an answer
-/// that stops short alone.
+/// source's part narrowed to `window`. A part without data joins as `emptied`
+/// says, and from an answer that stops short in any case.
 ///
 /// Returns the merged temporal entity or None if no entity found from any source.
 #[must_use]
@@ -193,13 +193,14 @@ pub fn merge_temporal_retrieve_results(
     local_entity: Option<TemporalHistory>,
     mut remote_results: Vec<ForwardedTemporalEntities>,
     window: TemporalWindow,
+    emptied: EmptiedEntity,
 ) -> Option<TemporalHistory> {
     let mut result = local_entity;
     supplements_last(&mut remote_results);
 
     for forwarded in remote_results {
         let mode = merge_mode(forwarded.mode);
-        let emptied = emptied_in(&forwarded, EmptiedEntity::LeftOut);
+        let emptied = emptied_in(&forwarded, emptied);
         for mut remote_entity in forwarded.entities {
             if !in_window(&mut remote_entity, window, emptied) {
                 continue;
