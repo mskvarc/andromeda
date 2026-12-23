@@ -157,7 +157,10 @@ impl ClientQuery<'_> {
     /// Without any of them nothing reads the instances of another dataset, and
     /// a registration listing none of the named ones has nothing to answer
     /// (clause 5.12). Nor has a retrieval a filter to hide an instance from
-    /// (clauses 5.7.1.4 and 5.7.3.4), whatever `split` says.
+    /// (clauses 5.7.1.4 and 5.7.3.4), whatever `split` says. Whether an
+    /// auxiliary source takes part, which reads them too, is known once the
+    /// registrations have matched
+    /// ([`primary_query`](crate::matched_registrations::PhasedRegistrations::primary_query)).
     #[must_use]
     pub fn forwarded_dataset_ids(&self, split: SplitEntities) -> Option<&[DatasetSelector]> {
         let decided_over_every_dataset = match (self, split) {

@@ -136,6 +136,8 @@ pub mod participating_read;
 /// The two forwarding phases of a query read the registrations once.
 #[cfg(test)]
 mod phased_read_tests;
+/// What the sources contacted first are asked when an auxiliary one follows them.
+pub mod primary_request;
 #[cfg(test)]
 mod private_ip_forwarding_tests;
 /// Single-entity provision forwarding.

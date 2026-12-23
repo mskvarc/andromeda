@@ -148,7 +148,7 @@ impl MergeParams {
 /// The default is the parameter-less retrieval, which is what a forwarded
 /// Linked Entity retrieval (clause 4.5.23) starts from before adding its
 /// traversal continuation.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GetEntityParams {
     /// The clause 4.17 selector the target entity's types must satisfy
@@ -226,6 +226,17 @@ query_parameter_set!(GetEntityParams {
 });
 
 impl GetEntityParams {
+    /// This retrieval without its `datasetId`s: what a holder is asked in its
+    /// place when the merged entity has to show what it has in every dataset.
+    #[must_use]
+    pub fn over_every_dataset(&self) -> GetEntityParams {
+        GetEntityParams {
+            dataset_id: None,
+            // clone: the client's retrieval still narrows the merged entity
+            ..self.clone()
+        }
+    }
+
     /// Determine the [`ResponseFormat`] from the `format` and `options` query parameters.
     ///
     /// `format` takes precedence over the deprecated `options` (clause 4.5.1). The

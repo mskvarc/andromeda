@@ -47,7 +47,8 @@ impl SnapshotExecutor {
     }
 
     /// Walk every matching Context Source to the end of its answer (clause
-    /// 5.16.1.4), charging what they send to `budget`.
+    /// 5.16.1.4), charging what they send to `budget`: the auxiliary ones once
+    /// the others have answered, as Query Entities contacts them.
     pub(super) async fn walk_sources(
         &self,
         params: &EntityQueryParameters,
@@ -56,12 +57,14 @@ impl SnapshotExecutor {
         budget: &ResultBudget,
     ) -> WalkedSources {
         let forwarding = &self.sources.forwarding;
-        let request = ForwardQueryRequest {
+        let live = &self.sources.live_target;
+        let split = forwarding.split_entities(params.split_entities);
+        let request = || ForwardQueryRequest {
             client_query: ClientQuery::EntityQuery(params),
             // A Snapshot materialises its members through the GET query
             // binding (clause 5.5.15).
             delivery: QueryDelivery::Query,
-            split: forwarding.split_entities(params.split_entities),
+            split,
             context,
             triggering: TriggeringRequest::default(),
             csf: filters.csf(),
@@ -69,12 +72,20 @@ impl SnapshotExecutor {
             entity_map: EntityMapInUse::None,
             budget,
         };
-        let forwarded = match forwarding.match_query(&self.sources.live_target, &request).await {
-            Ok(matched) => forwarding.forward_query(&self.sources.live_target, request, matched.into_registrations()).await,
-            Err(error) => Err(error),
-        };
-        match forwarded {
-            Ok(outcome) => WalkedSources::Answered(PendingSources { answers: outcome.results }),
+        let walked = async {
+            let phased = forwarding.match_query(live, &request()).await?.into_phases();
+            let asked = phased.primary_query(params, split, EntityMapInUse::None);
+            let primary = ForwardQueryRequest {
+                client_query: ClientQuery::EntityQuery(&asked.params),
+                ..request()
+            };
+            let mut answers = forwarding.forward_query(live, primary, phased.primary).await?.results;
+            answers.extend(forwarding.forward_query(live, request(), phased.auxiliary).await?.results);
+            Ok(answers)
+        }
+        .await;
+        match walked {
+            Ok(answers) => WalkedSources::Answered(PendingSources { answers }),
             Err(QueryForwardingError::TooManyResults(exceeded)) => WalkedSources::TooManyResults(exceeded),
             Err(QueryForwardingError::TooManyInstances(exceeded)) => WalkedSources::TooManyInstances(exceeded),
             Err(QueryForwardingError::Federation(error)) => WalkedSources::Unreachable(error),

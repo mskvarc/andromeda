@@ -23,13 +23,18 @@ use crate::{
         retrieved_entity::RetrievedEntity,
         stored_entry::StoredEntry,
     },
-    query::{EntityQueryService, local_read::LocalRead, state_projection::narrow_state},
+    query::{
+        EntityQueryService,
+        local_read::{LocalRead, MemberDatasets},
+        state_projection::narrow_state,
+    },
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_linked_retrieval::narrowing::list::ListInForce;
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     count_policy::CountPolicy,
+    dataset_selector::DatasetFilter,
     entity::compiled::CompiledEntityQuery,
     geo::default_location_narrowing::{CandidateExtent, DefaultLocationNarrowing},
     page_window::PageWindow,
@@ -51,11 +56,16 @@ impl EntityQueryService {
     /// filter expressions are not well formed.
     pub async fn compiled_read(&self, read: LocalRead<'_>) -> Result<Arc<CompiledEntityQuery>, EntityError> {
         let compiled = self.compile_query_cached(read.query, read.context, read.language_targeting).await?;
-        Ok(match read.filters {
-            CandidateFilters::Applied => compiled,
-            // The cached compilation is shared, so the deferring read holds a
+        Ok(match (read.filters, read.member_datasets) {
+            (CandidateFilters::Applied, MemberDatasets::Named) => compiled,
+            // The cached compilation is shared, so a read that alters it holds a
             // copy of its own.
-            CandidateFilters::Deferred => Arc::new(Arc::unwrap_or_clone(compiled).held_to(read.filters)),
+            (CandidateFilters::Applied, MemberDatasets::Every) => {
+                let mut compiled = Arc::unwrap_or_clone(compiled);
+                compiled.selection.member_datasets = DatasetFilter::Unfiltered;
+                Arc::new(compiled)
+            }
+            (CandidateFilters::Deferred, MemberDatasets::Named | MemberDatasets::Every) => Arc::new(Arc::unwrap_or_clone(compiled).held_to(read.filters)),
         })
     }
 

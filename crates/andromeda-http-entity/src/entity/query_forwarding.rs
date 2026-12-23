@@ -64,6 +64,12 @@ impl ForwardedQueryResults {
         self.primary.iter().chain(&self.auxiliary).any(|result| !result.entities.is_empty())
     }
 
+    /// Whether an auxiliary source answered an entity, whose Attributes are
+    /// added where nobody else has them (clause 4.3.6.2).
+    pub(crate) fn adds_auxiliary_entities(&self) -> bool {
+        self.auxiliary.iter().any(|result| !result.entities.is_empty())
+    }
+
     /// Whether what the sources answered with is merged into the entities
     /// the query returns: once a source returned an entity. A source that
     /// returned none brings no instance a clause 4.5.5.3 merge orders.
@@ -176,7 +182,13 @@ impl QueryForwarding<'_> {
         let budget = ResultBudget::new(self.forwarding.result_limits());
         // Both phases match the same registrations, so they are read once.
         let phased = self.matched(csf, &budget).await?;
-        let (primary, auxiliary) = in_phases(phased, |registrations| self.phase(registrations, csf, &budget), self.uri).await?;
+        let asked = phased.primary_query(self.query, self.split, self.entity_map());
+        let (primary, auxiliary) = in_phases(
+            || self.phase(phased.primary, self.request(&asked.params, asked.entity_map, csf, &budget)),
+            || self.phase(phased.auxiliary, self.request(self.query, self.entity_map(), csf, &budget)),
+            self.uri,
+        )
+        .await?;
 
         let mut warnings = collect_warnings(&primary.results);
         warnings.extend(collect_warnings(&auxiliary.results));
@@ -193,13 +205,21 @@ impl QueryForwarding<'_> {
         })
     }
 
-    /// The forwarded query, as both phases send it.
-    fn request<'b>(&self, csf: Option<&'b FilterReading>, budget: &'b ResultBudget) -> ForwardQueryRequest<'b>
-    where
-        Self: 'b,
-    {
+    /// The `EntityMap` the query runs under.
+    fn entity_map(&self) -> EntityMapInUse<'_> {
+        EntityMapInUse::from(&self.admitted.map_use)
+    }
+
+    /// The forwarded query `query`, its sources told of `entity_map`.
+    const fn request<'b>(
+        &'b self,
+        query: &'b EntityQueryParameters,
+        entity_map: EntityMapInUse<'b>,
+        csf: Option<&'b FilterReading>,
+        budget: &'b ResultBudget,
+    ) -> ForwardQueryRequest<'b> {
         ForwardQueryRequest {
-            client_query: ClientQuery::EntityQuery(self.query),
+            client_query: ClientQuery::EntityQuery(query),
             delivery: self.delivery,
             split: self.split,
             context: self.context,
@@ -209,7 +229,7 @@ impl QueryForwarding<'_> {
             },
             csf,
             geo: self.admitted.registration_filters.geo(),
-            entity_map: EntityMapInUse::from(&self.admitted.map_use),
+            entity_map,
             budget,
         }
     }
@@ -219,13 +239,14 @@ impl QueryForwarding<'_> {
     /// One that could not be read because this broker's own store is saturated
     /// or unreachable fails the query rather than hide every source.
     async fn matched(&self, csf: Option<&FilterReading>, budget: &ResultBudget) -> Result<PhasedRegistrations, ProblemResponse> {
-        match self.forwarding.match_query(self.target, &self.request(csf, budget)).await {
+        let request = self.request(self.query, self.entity_map(), csf, budget);
+        match self.forwarding.match_query(self.target, &request).await {
             Ok(matched) => Ok(matched.into_phases()),
             Err(error) => self.failed(error).map(|()| PhasedRegistrations::default()),
         }
     }
 
-    /// One forwarding phase over the registrations it contacts.
+    /// One forwarding phase, sending `request` to the registrations it contacts.
     ///
     /// A forwarding that failed at its sources leaves the query with the local
     /// answer; a phase whose sources answer with more entities than the request
@@ -235,10 +256,9 @@ impl QueryForwarding<'_> {
     async fn phase(
         &self,
         registrations: Vec<ContextSourceRegistration>,
-        csf: Option<&FilterReading>,
-        budget: &ResultBudget,
+        request: ForwardQueryRequest<'_>,
     ) -> Result<ForwardReadOutcome<ForwardedEntities>, ProblemResponse> {
-        match self.forwarding.forward_query(self.target, self.request(csf, budget), registrations).await {
+        match self.forwarding.forward_query(self.target, request, registrations).await {
             Ok(outcome) => Ok(outcome),
             Err(error) => self.failed(error).map(|()| ForwardReadOutcome::empty()),
         }
@@ -263,41 +283,35 @@ impl QueryForwarding<'_> {
     }
 }
 
-/// Run the two clause 5.7.2.4 phases in order: the auxiliary sources are
-/// contacted only once the first phase has been answered, so a query the first
-/// phase refuses (clause 4.12) or that one proxied source declined (Table
-/// 6.4.3.2-3) never reaches them.
+/// Run the two clause 5.7.2.4 phases, `primary` and then `auxiliary`: the
+/// auxiliary sources are contacted only once the first phase has been answered,
+/// so a query the first phase refuses (clause 4.12) or that one proxied source
+/// declined (Table 6.4.3.2-3) never reaches them.
 ///
 /// # Errors
 ///
 /// The failure of either phase, and the 501 of a lone proxied source.
-async fn in_phases<Phase, Answered>(
-    phased: PhasedRegistrations,
-    mut phase: Phase,
+async fn in_phases<Primary, Auxiliary>(
+    primary: impl FnOnce() -> Primary,
+    auxiliary: impl FnOnce() -> Auxiliary,
     uri: &HttpUri,
 ) -> Result<(ForwardReadOutcome<ForwardedEntities>, ForwardReadOutcome<ForwardedEntities>), ProblemResponse>
 where
-    Phase: FnMut(Vec<ContextSourceRegistration>) -> Answered,
-    Answered: Future<Output = Result<ForwardReadOutcome<ForwardedEntities>, ProblemResponse>>,
+    Primary: Future<Output = Result<ForwardReadOutcome<ForwardedEntities>, ProblemResponse>>,
+    Auxiliary: Future<Output = Result<ForwardReadOutcome<ForwardedEntities>, ProblemResponse>>,
 {
-    let primary = phase(phased.primary).await?;
+    let primary = primary().await?;
     if let Some(status) = primary.sources.single_source_status {
         return Err(single_source_declined(status, uri));
     }
-    let auxiliary = phase(phased.auxiliary).await?;
+    let auxiliary = auxiliary().await?;
     Ok((primary, auxiliary))
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        entity::{ProblemResponse, query_forwarding::in_phases},
-        error::public_error,
-    };
-    use andromeda_federation::{
-        matched_registrations::PhasedRegistrations,
-        outcome::{ForwardReadOutcome, ForwardedEntities},
-    };
+    use crate::{entity::query_forwarding::in_phases, error::public_error};
+    use andromeda_federation::outcome::ForwardReadOutcome;
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use axum::http::Uri as HttpUri;
     use std::cell::Cell;
@@ -313,16 +327,12 @@ mod tests {
         let uri = uri();
         let started = Cell::new(0_usize);
 
-        let answer = in_phases(
-            PhasedRegistrations::default(),
-            |_registrations| {
-                started.set(started.get() + 1);
-                let refusal = public_error(NgsiLdErrorType::TooManyResults, "over the entity limit".to_owned(), &uri);
-                async move { Err::<ForwardReadOutcome<ForwardedEntities>, _>(refusal) }
-            },
-            &uri,
-        )
-        .await;
+        let phase = async || {
+            started.set(started.get() + 1);
+            Err(public_error(NgsiLdErrorType::TooManyResults, "over the entity limit".to_owned(), &uri))
+        };
+
+        let answer = in_phases(phase, phase, &uri).await;
 
         assert!(answer.is_err());
         pretty_assertions::assert_eq!(started.get(), 1);
@@ -334,15 +344,12 @@ mod tests {
         let uri = uri();
         let started = Cell::new(0_usize);
 
-        let answer = in_phases(
-            PhasedRegistrations::default(),
-            |_registrations| {
-                started.set(started.get() + 1);
-                async { Ok::<_, ProblemResponse>(ForwardReadOutcome::<ForwardedEntities>::empty()) }
-            },
-            &uri,
-        )
-        .await;
+        let phase = async || {
+            started.set(started.get() + 1);
+            Ok(ForwardReadOutcome::empty())
+        };
+
+        let answer = in_phases(phase, phase, &uri).await;
 
         assert!(answer.is_ok());
         pretty_assertions::assert_eq!(started.get(), 2);

@@ -80,7 +80,8 @@ impl RetrieveForwarding<'_> {
     /// representation (Table 6.4.3.2-3), which is the operation's answer, and
     /// the 503 of a registration store that is saturated or unreachable.
     pub(crate) async fn run(&self, phased: PhasedRegistrations, local_entity: Option<ReceivedState>) -> Result<ForwardedRetrieval, ProblemResponse> {
-        let primary = self.phase(phased.primary).await?;
+        let asked = phased.primary_retrieval(self.params, self.entity_map);
+        let primary = self.phase(phased.primary, self.request(&asked.params, asked.entity_map)).await?;
         if let Some(status) = primary.sources.single_source_status {
             return Err(single_source_declined(status, self.uri));
         }
@@ -91,7 +92,7 @@ impl RetrieveForwarding<'_> {
         // registration applies, and a matching auxiliary one does: its sources
         // are asked even when nobody else held the entity, and their
         // Attributes fill whatever no other holder supplied.
-        let auxiliary = self.phase(phased.auxiliary).await?;
+        let auxiliary = self.phase(phased.auxiliary, self.request(self.params, self.entity_map)).await?;
         warnings.extend(collect_warnings(&auxiliary.results));
         contributions.extend(contributions_of(&auxiliary.results));
         Ok(ForwardedRetrieval {
@@ -101,19 +102,16 @@ impl RetrieveForwarding<'_> {
         })
     }
 
-    /// The forwarded retrieval, as both phases send it.
-    const fn request(&self) -> ForwardRetrieveRequest<'_> {
+    /// The forwarded retrieval by `params`, its sources told of `entity_map`.
+    const fn request<'b>(&'b self, params: &'b GetEntityParams, entity_map: EntityMapInUse<'b>) -> ForwardRetrieveRequest<'b> {
         ForwardRetrieveRequest {
             entity_id: self.entity_id,
             reach: SourceReach::Every,
-            client_query: ClientQuery::EntityRetrieve {
-                id: self.entity_id,
-                params: self.params,
-            },
+            client_query: ClientQuery::EntityRetrieve { id: self.entity_id, params },
             context: self.context,
             triggering: self.triggering,
             mode_filter: CsrModeFilter::All,
-            entity_map: self.entity_map,
+            entity_map,
         }
     }
 
@@ -126,17 +124,21 @@ impl RetrieveForwarding<'_> {
     /// unreachable: registrations this broker's own store could not read fail
     /// the retrieval rather than hide every source.
     pub(crate) async fn matched(&self) -> Result<PhasedRegistrations, ProblemResponse> {
-        match self.forwarding.match_retrieve(self.target, &self.request()).await {
+        match self.forwarding.match_retrieve(self.target, &self.request(self.params, self.entity_map)).await {
             Ok(matched) => Ok(matched.into_phases()),
             Err(error) => self.failed(&error).map(|()| PhasedRegistrations::default()),
         }
     }
 
-    /// One forwarding phase over the registrations it contacts.
+    /// One forwarding phase, sending `request` to the registrations it contacts.
     ///
     /// A source that could not be reached leaves the phase empty.
-    async fn phase(&self, registrations: Vec<ContextSourceRegistration>) -> Result<ForwardReadOutcome<ForwardedEntities>, ProblemResponse> {
-        match self.forwarding.forward_retrieve(self.target, self.request(), registrations).await {
+    async fn phase(
+        &self,
+        registrations: Vec<ContextSourceRegistration>,
+        request: ForwardRetrieveRequest<'_>,
+    ) -> Result<ForwardReadOutcome<ForwardedEntities>, ProblemResponse> {
+        match self.forwarding.forward_retrieve(self.target, request, registrations).await {
             Ok(outcome) => Ok(outcome),
             Err(error) => self.failed(&error).map(|()| ForwardReadOutcome::empty()),
         }

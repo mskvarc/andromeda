@@ -149,9 +149,17 @@ pub(crate) async fn get(
     // instances' own system times when a source's answer can be merged
     // into the entity (clause 4.5.5.3).
     let matched = OptionFuture::from(forwarding.as_ref().map(RetrieveForwarding::matched)).await.transpose()?;
+    let list = request_projection.answer_list();
     let narrowing = RetrievalNarrowing {
         entity_type: params.entity_type.as_ref(),
-        list: request_projection.answer_list(),
+        // Clause 4.3.6.2: an Attribute held here in any dataset keeps an
+        // auxiliary source's from being added, so the part held here is read
+        // whichever dataset it is in and the merged entity is held to the list.
+        list: if matched.as_ref().is_some_and(|phased| !phased.auxiliary.is_empty()) {
+            list.over_every_dataset()
+        } else {
+            list
+        },
         instance_times: InstanceSystemTimes::of(sys_attrs, source_merge(matched.as_ref())),
     };
     let local_result = service.read_held(&target, &id, &narrowing, &context).await;

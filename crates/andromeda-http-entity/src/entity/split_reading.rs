@@ -11,7 +11,11 @@
 
 use crate::entity::{EntityResultExt, ProblemResponse, query_forwarding::ForwardedQueryResults};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity::query::{EntityQueryService, answer_list::AnswerList, local_read::LocalRead};
+use andromeda_entity::query::{
+    EntityQueryService,
+    answer_list::AnswerList,
+    local_read::{LocalRead, MemberDatasets},
+};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_query::{
@@ -37,6 +41,9 @@ pub(crate) struct SplitReading {
     /// Whether what the sources answered with is merged into the local
     /// entities.
     merge: SourceMerge,
+    /// The datasets the projection's members are looked for in: every one once
+    /// an auxiliary source answered an entity (clause 4.3.6.2).
+    member_datasets: MemberDatasets,
 }
 
 impl SplitReading {
@@ -50,6 +57,11 @@ impl SplitReading {
             candidates: split,
             deferred: gathered.then(|| query.defer_split_filters()),
             merge,
+            member_datasets: if forwarded.is_some_and(ForwardedQueryResults::adds_auxiliary_entities) {
+                MemberDatasets::Every
+            } else {
+                MemberDatasets::Named
+            },
         }
     }
 
@@ -79,16 +91,19 @@ impl SplitReading {
                 None => CandidateFilters::Applied,
             },
             instance_times: InstanceSystemTimes::of(sys_attrs, self.merge),
+            member_datasets: self.member_datasets,
         }
     }
 
     /// The read the Entity Map the query mints lists the local entities of
     /// `page_read` by: every local candidate under `splitEntities`, as each
     /// source contributes every entity it answered with (clauses 5.7.2.4 and
-    /// 5.14.4.4).
+    /// 5.14.4.4), and otherwise those the query matches, in the datasets it
+    /// names.
     pub(crate) const fn map_listing<'q>(&self, page_read: LocalRead<'q>) -> LocalRead<'q> {
         LocalRead {
             filters: self.candidates,
+            member_datasets: MemberDatasets::Named,
             ..page_read
         }
     }
@@ -134,7 +149,7 @@ impl SplitReading {
 #[cfg(test)]
 mod tests {
     use crate::entity::{query_forwarding::ForwardedQueryResults, split_reading::SplitReading};
-    use andromeda_entity::query::answer_list::AnswerList;
+    use andromeda_entity::query::{answer_list::AnswerList, local_read::MemberDatasets};
     use andromeda_federation::{
         outcome::ForwardedEntities,
         result_budget::{ResultBudget, ResultLimits},
@@ -263,6 +278,36 @@ mod tests {
                 .merge_onto(Vec::new(), reading.merge_list(list, named))
                 .expect("a merge within its budget");
             pretty_assertions::assert_eq!(merged.entities.len(), answered, "{named:?}");
+        }
+    }
+
+    /// Clause 4.3.6.2: an auxiliary Attribute is added only where nobody else
+    /// has it in any dataset, so once a source answered one the entities held
+    /// here are read over every dataset. The map lists what the query matches,
+    /// which is read over the named ones.
+    #[test]
+    fn the_part_an_auxiliary_source_is_added_to_is_read_over_every_dataset() {
+        let auxiliary = |entities: Vec<ReceivedState>| ForwardedQueryResults {
+            auxiliary: vec![ForwardedEntities {
+                registration_id: None,
+                mode: ForwardingMode::Auxiliary,
+                entities,
+                warnings: Vec::new(),
+                linked_map: None,
+            }],
+            ..forwarded(Vec::new())
+        };
+        let context = ContextSpec::core_only();
+        for (answers, read_over) in [
+            (auxiliary(vec![vehicle()]), MemberDatasets::Every),
+            (auxiliary(Vec::new()), MemberDatasets::Named),
+            (forwarded(vec![vehicle()]), MemberDatasets::Named),
+        ] {
+            let mut query = filtered();
+            let reading = SplitReading::of(&mut query, CandidateFilters::Applied, Some(&answers));
+            let page_read = reading.page_read(&query, &context, LanguageTargeting::Specification, SysAttrsInclusion::Strip);
+            pretty_assertions::assert_eq!(page_read.member_datasets, read_over);
+            pretty_assertions::assert_eq!(reading.map_listing(page_read).member_datasets, MemberDatasets::Named);
         }
     }
 

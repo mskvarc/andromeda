@@ -6,7 +6,7 @@ use crate::{
     query::{
         EntityQueryService,
         entity_versions::VersionRead,
-        local_read::LocalRead,
+        local_read::{LocalRead, MemberDatasets},
         service_test_double::{admitted_query, service},
         streamed_page::{AnswerListing, EntityPageFailure, StreamedEntityQuery, StreamedEntityWriting},
     },
@@ -60,6 +60,7 @@ async fn opened(service: &EntityQueryService) -> StreamedEntityQuery {
             language_targeting: LanguageTargeting::Specification,
             filters: CandidateFilters::Applied,
             instance_times: InstanceSystemTimes::Needed,
+            member_datasets: MemberDatasets::Named,
         })
         .await
         .expect("a compiled query")

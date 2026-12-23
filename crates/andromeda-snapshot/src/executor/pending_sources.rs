@@ -16,6 +16,7 @@ use andromeda_federation::{
 };
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
 use std::collections::HashSet;
 
 /// What every matching Context Source answered, not yet captured.
@@ -50,6 +51,14 @@ impl PendingSources {
     /// Whether any answer still holds an entity.
     pub(crate) fn holds_entities(&self) -> bool {
         self.answers.iter().any(|answer| !answer.entities.is_empty())
+    }
+
+    /// Whether an auxiliary source answered an entity, whose Attributes are
+    /// added where nobody else has them (clause 4.3.6.2).
+    pub(crate) fn adds_auxiliary_entities(&self) -> bool {
+        self.answers
+            .iter()
+            .any(|answer| answer.mode == ForwardingMode::Auxiliary && !answer.entities.is_empty())
     }
 
     /// Whether the merged collection fits the entity limit of `budget`: the
@@ -128,6 +137,22 @@ mod tests {
             distinct_entities: limit(entities),
             source_rows: limit(u32::MAX),
         })
+    }
+
+    /// Clause 4.3.6.2: only an auxiliary source that answered an entity adds to
+    /// one held here.
+    #[test]
+    fn an_auxiliary_answer_adds_to_what_is_held_here_once_it_holds_an_entity() {
+        for (mode, held, adds) in [
+            (ForwardingMode::Auxiliary, vec!["urn:a"], true),
+            (ForwardingMode::Auxiliary, Vec::new(), false),
+            (ForwardingMode::Inclusive, vec!["urn:a"], false),
+        ] {
+            let pending = PendingSources {
+                answers: vec![ForwardedEntities { mode, ..answer(&held) }],
+            };
+            assert_eq!(pending.adds_auxiliary_entities(), adds, "{mode:?} {held:?}");
+        }
     }
 
     /// A local page claims exactly the source entities it holds; the others

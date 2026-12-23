@@ -29,4 +29,20 @@ pub struct LocalRead<'q> {
     /// Whether the Attribute instances read carry their clause 4.8 system
     /// times.
     pub instance_times: InstanceSystemTimes,
+    /// The datasets a member the projection keeps an entity by is looked for
+    /// in.
+    pub member_datasets: MemberDatasets,
+}
+
+/// The datasets one of whose instances an Attribute needs for the projection of
+/// a query to keep the entity holding it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberDatasets {
+    /// Those the query names, all of them where it names none.
+    Named,
+    /// Every dataset. Clause 4.3.6.2 has an auxiliary source's Attribute added
+    /// only where nobody else has it, in whichever dataset, so an entity one is
+    /// added to is read for it, and the merged entity is held to the named
+    /// ones.
+    Every,
 }

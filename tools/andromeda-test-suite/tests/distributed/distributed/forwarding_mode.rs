@@ -10,3 +10,5 @@ mod n_fed_mod_6406;
 mod n_fed_mod_6407;
 mod n_fed_mod_6408;
 mod n_fed_mod_6409;
+mod n_fed_mod_9865;
+mod n_fed_mod_9871;

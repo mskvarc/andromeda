@@ -55,7 +55,10 @@ use crate::{
     },
 };
 use andromeda_context_space::snapshot_target::SnapshotTarget;
-use andromeda_entity::query::{EntityQueryService, local_read::LocalRead};
+use andromeda_entity::query::{
+    EntityQueryService,
+    local_read::{LocalRead, MemberDatasets},
+};
 use andromeda_failure_classification::{
     forwarding_failure::classify_federation_error,
     parameter_failure::classify_parameter_error,
@@ -158,7 +161,7 @@ impl SnapshotExecutor {
             Err(error) => return Ok(failure_detail(classify_query_error(&error).into_problem())),
         };
         let budget = ResultBudget::new(self.sources.forwarding.result_limits());
-        let (mut pending, forwarding_failure) = match self.walk_sources(&params, context, &filters, &budget).await {
+        let (mut pending, forwarding_failure) = match Box::pin(self.walk_sources(&params, context, &filters, &budget)).await {
             WalkedSources::Answered(pending) => (pending, None),
             WalkedSources::Unreachable(error) => {
                 warn!(snapshot_id = %snapshot_id, query_index = index, error = %error, "Snapshot CSR forwarding failed");
@@ -187,6 +190,11 @@ impl SnapshotExecutor {
             language_targeting: query.language_targeting(),
             filters: if gathered { CandidateFilters::Deferred } else { CandidateFilters::Applied },
             instance_times: InstanceSystemTimes::Needed,
+            member_datasets: if pending.adds_auxiliary_entities() {
+                MemberDatasets::Every
+            } else {
+                MemberDatasets::Named
+            },
         };
         let compiled = match query.compile_query_public(&params, context, local.language_targeting).await {
             Ok(compiled) => compiled,

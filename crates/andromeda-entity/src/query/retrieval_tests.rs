@@ -19,7 +19,7 @@ use crate::{
         EntityQueryService,
         answer_list::AnswerList,
         entity_versions::{VersionRead, held_version},
-        local_read::LocalRead,
+        local_read::{LocalRead, MemberDatasets},
         retrieval::RetrievalNarrowing,
     },
     spatial_acceleration::SpatialAcceleration,
@@ -425,6 +425,7 @@ async fn read_page(parameters: &str, filters: CandidateFilters) -> Vec<Entity> {
         language_targeting: LanguageTargeting::Specification,
         filters,
         instance_times: InstanceSystemTimes::Needed,
+        member_datasets: MemberDatasets::Named,
     };
     let (rows, _) = service
         .query_states(&ContextTarget::Live, read, &PageWindow::offset(20, 0), CountPolicy::Omit)
@@ -468,6 +469,7 @@ async fn the_page_entries_of_the_kept_heads_are_narrowed_one_by_one() {
         language_targeting: LanguageTargeting::Specification,
         filters: CandidateFilters::Applied,
         instance_times: InstanceSystemTimes::Unneeded,
+        member_datasets: MemberDatasets::Named,
     };
     let compiled = service.compiled_read(read).await.expect("compiled");
     let page = service
@@ -494,6 +496,32 @@ async fn the_page_entries_of_the_kept_heads_are_narrowed_one_by_one() {
         store.instance_times.lock().expect("an unpoisoned record").clone(),
         vec![InstanceSystemTimes::Unneeded]
     );
+}
+
+/// Clause 4.3.6.2: the part an auxiliary source is added to is selected by a
+/// member it holds in any dataset, and every other read by one in the datasets
+/// the query names.
+#[tokio::test]
+async fn a_part_an_auxiliary_source_is_added_to_is_selected_over_every_dataset() {
+    let service = service();
+    let parameters = serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle&pick=speed&datasetId=urn:ngsi-ld:Dataset:b")
+        .expect("valid query parameters")
+        .admit(EntityQueryOperation::Query, service.filter_admission())
+        .expect("a query validation admits");
+    let context = context();
+    for (member_datasets, unfiltered) in [(MemberDatasets::Named, false), (MemberDatasets::Every, true)] {
+        let read = LocalRead {
+            query: &parameters,
+            context: &context,
+            language_targeting: LanguageTargeting::Specification,
+            filters: CandidateFilters::Applied,
+            instance_times: InstanceSystemTimes::Needed,
+            member_datasets,
+        };
+        let selection = &service.compiled_read(read).await.expect("compiled").selection;
+        pretty_assertions::assert_eq!(selection.member_datasets == DatasetFilter::Unfiltered, unfiltered, "{member_datasets:?}");
+        assert!(selection.projected_members.constrains(), "an entity without the member is left out either way");
+    }
 }
 
 /// Table 5.2.14-1: without `sysAttrs` a query page carries no system times.
@@ -550,6 +578,7 @@ async fn a_retrieval_and_a_query_page_read_instance_times_as_the_caller_chose() 
             language_targeting: LanguageTargeting::Specification,
             filters: CandidateFilters::Applied,
             instance_times,
+            member_datasets: MemberDatasets::Named,
         };
         service
             .query_states(&ContextTarget::Live, read, &PageWindow::offset(20, 0), CountPolicy::Omit)

@@ -16,6 +16,17 @@ impl EntityQueryParameters {
     pub fn selects_over_every_dataset(&self) -> bool {
         self.q.is_some() || self.geo.0.is_some() || self.scope_q.is_some() || self.attrs.as_deref().is_some_and(|names| !names.is_empty())
     }
+
+    /// This query without its `datasetId`s: what a holder is asked in its place
+    /// when the merged entities have to show what it has in every dataset.
+    #[must_use]
+    pub fn over_every_dataset(&self) -> EntityQueryParameters {
+        EntityQueryParameters {
+            dataset_id: None,
+            // clone: the client's query still narrows the merged entities
+            ..self.clone()
+        }
+    }
 }
 
 #[cfg(test)]

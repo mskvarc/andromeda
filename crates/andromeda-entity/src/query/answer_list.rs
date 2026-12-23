@@ -9,10 +9,14 @@
 //! 5.7.1.4). A projection reducing an Entity to no member at all leaves it
 //! unanswered, by the rule the local query selects by ([`ProjectedMembers`]).
 //!
-//! Both clauses read the `attrs` list over the instances of every dataset and
-//! keep those of the named `datasetId`s afterwards, and what they keep nothing
-//! of is the Attribute and not the Entity. A holder that did both answers such
-//! an Entity without any Attribute.
+//! The `attrs` list is read over the instances of every dataset, and those of
+//! the named `datasetId`s are kept afterwards, the order clause 5.7.2.4 states.
+//! Clause 5.7.1.4 names the two steps of a retrieval the other way round, and
+//! there "the Attribute shall not be returned with the Entity" for want of an
+//! instance in a named dataset, while the Entity is not found when it "does not
+//! have any of the Attributes in the Attribute list". An Entity holding a listed
+//! Attribute in another dataset has it, so both operations answer the Entity
+//! without the Attribute, and so does a holder that did both.
 
 use crate::query::{
     projection_remainder::remainder_under,
@@ -111,6 +115,21 @@ impl<'q> AnswerList<'q> {
             } else {
                 HeldInstances::NamedDatasets
             },
+            ..self
+        }
+    }
+
+    /// The same list, its projection satisfied by a member held in any dataset:
+    /// what a holder reads its own part by before an auxiliary source's is
+    /// added.
+    ///
+    /// Clause 4.3.6.2 has an auxiliary Attribute added only where nobody else
+    /// has it, in whichever dataset, so a part whose instances the named
+    /// `datasetId`s all leave out still keeps the Attribute from being added.
+    #[must_use]
+    pub const fn over_every_dataset(self) -> AnswerList<'q> {
+        AnswerList {
+            member_datasets: &DatasetFilter::Unfiltered,
             ..self
         }
     }
@@ -352,5 +371,23 @@ mod tests {
     fn an_unrestricted_list_keeps_every_member() {
         let narrowed = AnswerList::UNRESTRICTED.answered(merged(), Utc::now());
         pretty_assertions::assert_eq!(names(&narrowed).len(), 3);
+    }
+
+    /// Clause 4.3.6.2: the part an auxiliary source is added to is kept for an
+    /// Attribute in any dataset, and the merged Entity is answered for one in a
+    /// named dataset alone.
+    #[test]
+    fn a_part_is_read_over_every_dataset_and_the_merged_entity_over_the_named() {
+        let dataset: DatasetSelector = "urn:ngsi-ld:Dataset:b".parse().expect("a dataset selector");
+        let datasets = DatasetFilter::from_selectors(&[dataset]);
+        let speed = ExpandedProjectionTerm::Attribute {
+            iri: IriBuf::new(SPEED.to_owned()).expect("a valid IRI"),
+            linked: Vec::new(),
+        };
+        let projection = ExpandedProjection::builder().pick(vec![speed]).build();
+        let members = ProjectedMembers::of(&projection);
+        let list = AnswerList::new(&projection, &[], &members, &datasets);
+        pretty_assertions::assert_eq!(list.answered(merged(), Utc::now()).len(), 0);
+        pretty_assertions::assert_eq!(list.over_every_dataset().answered(merged(), Utc::now()).len(), 1);
     }
 }
