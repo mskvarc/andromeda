@@ -42,7 +42,7 @@ pub mod forwarded_evolution;
 #[cfg(test)]
 mod gathered_fixture;
 /// Naming the groups a vocabulary term keys.
-mod group_naming;
+pub mod group_naming;
 /// How many grouping terms nest the aggregates of a read.
 mod grouping_depth;
 /// The clause 4.21 projection of the Temporal Evolutions a read gathered.

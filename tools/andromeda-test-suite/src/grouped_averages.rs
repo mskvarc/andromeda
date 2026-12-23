@@ -28,24 +28,23 @@ const fn averages_by(grouping: &str) -> [(&str, &str); 6] {
     ]
 }
 
-/// The groups `node` nests below the keys `above`, each as its keys joined by ` / ` beside the average of its first
-/// period, added to `groups`.
-fn collect(node: &Value, above: &str, groups: &mut BTreeMap<String, Option<f64>>) {
-    match node.as_object() {
-        Some(below) => {
-            for (key, node) in below {
-                let keys = if above.is_empty() { key.to_owned() } else { format!("{above} / {key}") };
-                collect(node, &keys, groups);
-            }
-        }
-        None => {
-            groups.insert(above.to_owned(), node.get(0).and_then(|period| period.get(0)).and_then(Value::as_f64));
-        }
+/// The groups `node` nests below the keys `above`, each as its keys joined by ` / ` beside the average of every period
+/// it has, added to `groups`.
+fn collect(node: &Value, above: &str, groups: &mut BTreeMap<String, Vec<Option<f64>>>) {
+    let Some(below) = node.as_object() else {
+        let periods = node.as_array().map_or(&[][..], |periods| periods.as_slice());
+        let averages = periods.iter().map(|period| period.get(0).and_then(Value::as_f64)).collect();
+        groups.insert(above.to_owned(), averages);
+        return;
+    };
+    for (key, node) in below {
+        let keys = if above.is_empty() { key.to_owned() } else { format!("{above} / {key}") };
+        collect(node, &keys, groups);
     }
 }
 
 /// The groups the first Entity of `answer` holds the average speed of.
-fn averages(answer: &Response<Bytes>) -> Result<BTreeMap<String, Option<f64>>> {
+fn averages(answer: &Response<Bytes>) -> Result<BTreeMap<String, Vec<Option<f64>>>> {
     let document: Value = sonic_rs::from_slice(answer.body())?;
     let entity = document.as_array().map_or(Some(&document), |entities| entities.first()).or_fail()?;
     let mut groups = BTreeMap::new();
@@ -54,7 +53,8 @@ fn averages(answer: &Response<Bytes>) -> Result<BTreeMap<String, Option<f64>>> {
 }
 
 /// Requires Retrieve and Query of `room` as `groupedValues` avg, naming attrs=speed and aggrGroupBy=`grouping`, to answer
-/// exactly the groups of `expected`: the keys of each, the outermost first and joined by ` / `, beside its average.
+/// exactly the groups of `expected`: the keys of each, the outermost first and joined by ` / `, beside its average over
+/// the one period the window is.
 ///
 /// # Errors
 ///
@@ -64,13 +64,14 @@ pub async fn expect_averages(broker: &BrokerClient, room: &Room, grouping: &str,
 }
 
 /// Requires Retrieve and Query of `room` with `parameters`, which ask for the average speed as `groupedValues`, to answer
-/// exactly the groups of `expected`, each as [`expect_averages`] names it beside the average of its first period.
+/// exactly the groups of `expected`, each as [`expect_averages`] names it beside its average over the one period its
+/// speeds lie in.
 ///
 /// # Errors
 ///
 /// Returns the error of a request that cannot be written, sent or read.
 pub async fn expect_averages_asking(broker: &BrokerClient, room: &Room, parameters: &[(&str, &str)], expected: &[(&str, f64)]) -> Result<()> {
-    let expected: BTreeMap<String, Option<f64>> = expected.iter().map(|(keys, average)| ((*keys).to_owned(), Some(*average))).collect();
+    let expected: BTreeMap<String, Vec<Option<f64>>> = expected.iter().map(|(keys, average)| ((*keys).to_owned(), vec![Some(*average)])).collect();
     for (answer, answered) in room.read(broker, parameters).await? {
         expect_that!(answer.status(), eq(StatusCode::OK), "{parameters:?} at {answered}: {:?}", answer.body());
         if answer.status() == StatusCode::OK {
@@ -105,11 +106,14 @@ mod tests {
 
     #[gtest]
     fn every_group_is_read_under_the_keys_that_nest_it() -> Result<()> {
-        let nested =
-            r#"[{"id":"urn:ngsi-ld:Room:1","speed":{"type":"Property","avg":{"Delft":{"Markt":[[20,"a","b"]],"@none":[]},"@none":{"@none":[[10,"a","b"]]}}}}]"#;
+        let nested = r#"[{"id":"urn:ngsi-ld:Room:1","speed":{"type":"Property","avg":{"Delft":{"Markt":[[20,"a","b"],[25,"b","c"]],"@none":[]},"@none":{"@none":[[10,"a","b"]]}}}}]"#;
         let groups = averages(&Response::new(Bytes::from_static(nested.as_bytes())))?;
-        let expected =
-            [("Delft / Markt", Some(20.0)), ("Delft / @none", None), ("@none / @none", Some(10.0))].map(|(keys, average)| (keys.to_owned(), average));
+        let expected = [
+            ("Delft / Markt", vec![Some(20.0), Some(25.0)]),
+            ("Delft / @none", vec![]),
+            ("@none / @none", vec![Some(10.0)]),
+        ]
+        .map(|(keys, averages)| (keys.to_owned(), averages));
         verify_that!(groups, eq(&BTreeMap::from(expected)))
     }
 }

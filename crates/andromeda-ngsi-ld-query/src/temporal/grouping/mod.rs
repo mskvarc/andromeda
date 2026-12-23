@@ -25,4 +25,5 @@ pub mod entity_member;
 pub mod group_key;
 pub mod grouping_error;
 pub mod grouping_term;
+pub mod term_names;
 pub mod time_bucket;

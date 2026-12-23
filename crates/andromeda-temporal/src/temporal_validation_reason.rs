@@ -18,7 +18,6 @@ use andromeda_ngsi_ld_lexicon::{
     reference::NgsiLdReferenceError,
     unit_code_resolution::UnitCodeRefusal,
 };
-use andromeda_ngsi_ld_model::temporal::aggregation_row::GroupKeyValue;
 use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_ngsi_ld_query::{filter::value_path::ValuePath, name_stage::Written, ordering::icu_collation::IcuCollation};
 use thiserror::Error;
@@ -87,18 +86,6 @@ pub enum TemporalValidationReason {
     StructuredGroupKey {
         /// The key, as the client wrote it.
         key: Box<ValuePath<Written>>,
-    },
-    /// A vocabulary term and another value key two groups of one period and are
-    /// both answered under one name, although each has aggregates of its own.
-    #[error(
-        "a vocabulary term and another value both name the group '{}' of '{attribute}' in one period, and their aggregates cannot be combined",
-        .keys.iter().map(GroupKeyValue::as_map_key).collect::<Vec<_>>().join(", ")
-    )]
-    AmbiguousGroupKey {
-        /// The aggregated attribute, by its expanded name.
-        attribute: AttributeName,
-        /// The keys both groups are answered under, one per grouping term.
-        keys: Vec<GroupKeyValue>,
     },
     /// The clause 5.6.14.3 `EntityTemporal` Fragment of an instance modification
     /// does not carry exactly one instance of the Attribute the request targets.

@@ -3,6 +3,7 @@
 
 use crate::{
     error::TemporalError,
+    group_naming::GroupNaming,
     merged_instances::AnsweredInstances,
     merged_parts::MergedEntity,
     outcome::TemporalEntityIdOutcome,
@@ -150,8 +151,9 @@ impl TemporalHistoryReader for RecordingReader {
         scope: &TemporalReadScope<'_>,
         entity_ids: &[Identifier],
         compiled: &CompiledTemporalQuery,
+        naming: GroupNaming<'_>,
     ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError> {
-        self.broker.query_entities_aggregation(scope, entity_ids, compiled).await
+        self.broker.query_entities_aggregation(scope, entity_ids, compiled, naming).await
     }
 
     async fn query_merged_entity_aggregation(
@@ -160,8 +162,9 @@ impl TemporalHistoryReader for RecordingReader {
         entity: MergedEntity<'_>,
         compiled: &CompiledTemporalQuery,
         answered: AnsweredInstances,
+        naming: GroupNaming<'_>,
     ) -> Result<MergedAggregationOutcome, TemporalError> {
-        self.broker.query_merged_entity_aggregation(scope, entity, compiled, answered).await
+        self.broker.query_merged_entity_aggregation(scope, entity, compiled, answered, naming).await
     }
 
     async fn recorded_attribute_shapes(

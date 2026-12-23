@@ -26,21 +26,18 @@
 //!   `@none` where no value is in effect, so the values of one key are
 //!   aggregated together and no key is answered twice. Beside the text it keys
 //!   on what that is answered as ([`crate::group_key_form`]), so the reader
-//!   refuses a value no one text stands for and compacts a vocabulary term.
+//!   refuses a value no one text stands for and compacts a vocabulary term. A
+//!   term the grouping names is keyed by its name ([`crate::group_key_term`]).
 //!   The instance in effect is chosen first and the path of the key applied to
 //!   it second ([`PathTarget`]): one holding nothing at the path is keyed
 //!   `@none`, whatever an older one holds there.
 
-use crate::{
-    aggregation_group::PromotedGroupFacets,
-    alias::Ah,
-    group_key_form::{GroupKeyForm, value_key_form},
-    group_key_text::{or_absent_key, value_key_text},
-};
+use crate::{aggregation_group::PromotedGroupFacets, alias::Ah, group_key_form::GroupKeyForm, group_key_term::ValueKeyColumns, group_key_text::or_absent_key};
 use andromeda_ngsi_ld_query::temporal::grouping::{
     bucket_term::{BucketKind, BucketTerm},
     compiled_grouping::{CompiledGroupKey, CompiledGrouping},
     entity_member::EntityMember,
+    term_names::TermNames,
     time_bucket::TimeBucket,
 };
 use andromeda_postgresql_query::{
@@ -152,7 +149,12 @@ pub fn apply_grouping(
                 keys.push(expr);
             }
             CompiledGroupKey::Value(key) => {
-                project_value_in_effect(select, index, ResolvedTerm::of(&key.reading, names).as_ref(), axis, branch, of);
+                let in_effect = InEffect {
+                    path: ResolvedTerm::of(&key.reading, names),
+                    axis,
+                    term_names: grouping.term_names(),
+                };
+                project_value_in_effect(select, index, &in_effect, branch, of);
                 let key = or_absent_key(Expr::col((value_key_alias(index), group_key_alias(index))));
                 select.expr_as(key.clone(), group_key_alias(index));
                 keys.push(key);
@@ -165,23 +167,33 @@ pub fn apply_grouping(
     keys
 }
 
+/// What one value key reads at each aggregated instant.
+struct InEffect<'k> {
+    /// The path of the key with its names resolved, `None` when one of them was
+    /// never recorded.
+    path: Option<ResolvedTerm<'k>>,
+    /// The Temporal Property an instance is in effect on.
+    axis: AttributeHistory,
+    /// The vocabulary terms keyed by their name.
+    term_names: &'k TermNames,
+}
+
 /// Join the value in effect at each aggregated instant for one value key.
 ///
 /// Reads the history of the aggregated entity, which `of` names: the instance
 /// of the key attribute whose axis value is the greatest one not after the
 /// aggregated row's axis value (clause 4.8; the "in effect at t" rule). A
-/// tombstone carries no value, so it is excluded. `path` is the path of the key
-/// with its names resolved, `None` when one of them was never recorded.
+/// tombstone carries no value, so it is excluded.
 /// The key and its form are SQL `NULL` at an instant that finds no instance, and
 /// where the instance holds nothing at the path.
 fn project_value_in_effect(
     select: &mut SelectStatement,
     index: usize,
-    path: Option<&ResolvedTerm<'_>>,
-    axis: AttributeHistory,
+    InEffect { path, axis, term_names }: &InEffect<'_>,
     branch: &HistoryBranch,
     of: &HistoryOf,
 ) {
+    let (path, axis) = (path.as_ref(), *axis);
     let history = value_key_history_alias(index);
     let target = path.and_then(PathTarget::below_the_row);
     let row = if target.is_some() { PathTarget::row_alias() } else { history.clone() };
@@ -202,9 +214,8 @@ fn project_value_in_effect(
         Some(target) => Query::select().from_subquery(target.read_from(in_effect), history.clone()).to_owned(),
         None => in_effect,
     };
-    lateral
-        .expr_as(value_key_text(history.clone()), group_key_alias(index))
-        .expr_as(value_key_form(history), group_key_form_alias(index));
+    let key = ValueKeyColumns::of(history, term_names);
+    lateral.expr_as(key.text, group_key_alias(index)).expr_as(key.form, group_key_form_alias(index));
     select.join_lateral(JoinType::LeftJoin, lateral.take(), value_key_alias(index), SimpleExpr::from(true));
 }
 

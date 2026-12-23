@@ -13,7 +13,7 @@
 use crate::{
     aggregation_eligibility::ensure_aggregation_eligible,
     error::TemporalError,
-    group_naming::with_named_terms,
+    group_naming::GroupNaming,
     grouping_depth::grouping_depth,
     instance_narrowing::InstanceNarrowing,
     merged_instances::AnsweredInstances,
@@ -26,7 +26,7 @@ use crate::{
     service::{TemporalQueryWarning, TemporalService},
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, entity_compactor::EntityCompactor};
+use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, entity_compactor::EntityCompactor, name_compaction::NameCompaction};
 use andromeda_ngsi_ld_entity::entity_types::distinct_types;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{aggregation_row::TemporalAggregationRow, temporal_document::TemporalDocument, temporal_history::TemporalHistory};
@@ -88,10 +88,9 @@ impl TemporalService {
     /// of them holds a requested attribute in a shape a method is not defined
     /// for: clause 5.7.4.4 judges the aggregated entity, so instances of
     /// different parts refuse the request as instances of one part do. A value
-    /// that names no group, or the group of another, refuses it too. An
-    /// attribute no part holds refuses nothing. Any other failure of one
-    /// entity is a warning, and so are the instances the model does not admit,
-    /// which are left out of it.
+    /// that names no group refuses it too. An attribute no part holds refuses
+    /// nothing. Any other failure of one entity is a warning, and so are the
+    /// instances the model does not admit, which are left out of it.
     pub async fn render_merged_aggregations(
         &self,
         target: &ContextTarget,
@@ -118,10 +117,6 @@ impl TemporalService {
         let compactor = self.engine().compactor(context);
         let compactor = EntityCompactor::new(&compactor);
         let context_names = compactor.names().await?;
-        let rule = match narrowing {
-            InstanceNarrowing::ByEachHolder => None,
-            InstanceNarrowing::AfterTheMerge(narrowing) => Some(narrowing.rule()),
-        };
         let mut rendering = MergedRendering::default();
         let mut aggregated_entities = Vec::with_capacity(parts.len());
         for EntityParts {
@@ -147,14 +142,16 @@ impl TemporalService {
                 restriction: rule.as_ref().map(|rule| rule.of_entity(Some(&entity_id), &entity_types)),
             };
             let answered = AnsweredInstances::within(answered, keys, compiled.window, &returned);
-            let aggregated = match self.reader.query_merged_entity_aggregation(&scope, entity, &compiled, answered).await.and_then(
-                |MergedAggregationOutcome { periods, shapes, refusal }| {
+            let aggregated = match self
+                .reader
+                .query_merged_entity_aggregation(&scope, entity, &compiled, answered, GroupNaming::of(context_names, &compiled))
+                .await
+                .and_then(|MergedAggregationOutcome { periods, shapes, refusal }| {
                     rendering.warnings.extend(refusal.map(|error| unreadable(&entity_id, error)));
                     let methods = &compiled.representation.aggr_methods;
                     ensure_aggregation_eligible(&requested, methods, &shapes, &shapes, SourceAnswers::Held)?;
                     periods
-                },
-            ) {
+                }) {
                 Ok(aggregated) => aggregated,
                 Err(error) if error.refuses_the_read() => return Err(error),
                 Err(error) => {
@@ -185,41 +182,28 @@ impl TemporalService {
                 range.close(row);
             }
         }
-        write_entities(aggregated_entities, &compiled, &compactor, &mut rendering).await?;
+        rendering
+            .entities
+            .extend(aggregated_entities.into_iter().map(|entity| rendered(entity, &compiled, context_names)));
         Ok(rendering)
     }
 }
 
-/// Write each of `aggregated`, an entity with its types and the rows aggregated
-/// of it, into `rendering` under the names of the request context.
-///
-/// # Errors
-///
-/// Returns [`TemporalError::Validation`] when two values name one group of a
-/// period. An entity whose names do not resolve is a warning.
-async fn write_entities(
-    aggregated: Vec<(Identifier, Vec<EntityTypeName>, Vec<TemporalAggregationRow>)>,
+/// One entity with its types and the rows aggregated of it, written under the
+/// `names` of the request context.
+fn rendered(
+    (entity_id, entity_types, rows): (Identifier, Vec<EntityTypeName>, Vec<TemporalAggregationRow>),
     compiled: &CompiledTemporalQuery,
-    compactor: &EntityCompactor<'_>,
-    rendering: &mut MergedRendering,
-) -> Result<(), TemporalError> {
-    for (entity_id, entity_types, rows) in aggregated {
-        match compactor.names().await {
-            Ok(names) => {
-                let rows = with_named_terms(rows, names)?;
-                rendering.entities.push(TemporalHistory::Aggregates(aggregated_entity(
-                    entity_id,
-                    &entity_types,
-                    &rows,
-                    &compiled.representation.aggr_methods,
-                    grouping_depth(compiled),
-                    names,
-                )));
-            }
-            Err(error) => rendering.warnings.push(unreadable(&entity_id, TemporalError::from(error))),
-        }
-    }
-    Ok(())
+    names: &NameCompaction,
+) -> TemporalHistory {
+    TemporalHistory::Aggregates(aggregated_entity(
+        entity_id,
+        &entity_types,
+        &rows,
+        &compiled.representation.aggr_methods,
+        grouping_depth(compiled),
+        names,
+    ))
 }
 
 /// Which of the parts the sources answered of one entity are in it.

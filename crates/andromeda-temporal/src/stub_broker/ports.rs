@@ -4,6 +4,7 @@
 use crate::{
     aggregation_conflict::AggregationConflict,
     error::TemporalError,
+    group_naming::{GroupNaming, NamedGroups},
     merged_instances::AnsweredInstances,
     merged_parts::MergedEntity,
     observed_instance::ObservedInstance,
@@ -44,7 +45,10 @@ use andromeda_ngsi_ld_lexicon::{
     instance_identity::InstanceIdentity,
     time::system_instant::SystemInstant,
 };
-use andromeda_ngsi_ld_model::{notification::SysAttrsSnapshot, temporal::TemporalHistoryRow};
+use andromeda_ngsi_ld_model::{
+    notification::SysAttrsSnapshot,
+    temporal::{TemporalHistoryRow, aggregation_row::TemporalAggregationRow},
+};
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
@@ -188,6 +192,7 @@ impl TemporalHistoryReader for StubBroker {
         _scope: &TemporalReadScope<'_>,
         entity_ids: &[Identifier],
         _compiled: &CompiledTemporalQuery,
+        naming: GroupNaming<'_>,
     ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError> {
         Ok(entity_ids
             .iter()
@@ -197,7 +202,7 @@ impl TemporalHistoryReader for StubBroker {
                     Err(mixed_units())
                 } else {
                     Ok(TemporalAggregationOutcome {
-                        periods: self.aggregated.clone(),
+                        periods: self.named_aggregates(naming),
                         origin: None,
                     })
                 };
@@ -212,6 +217,7 @@ impl TemporalHistoryReader for StubBroker {
         entity: MergedEntity<'_>,
         _compiled: &CompiledTemporalQuery,
         answered: AnsweredInstances,
+        naming: GroupNaming<'_>,
     ) -> Result<MergedAggregationOutcome, TemporalError> {
         if self.mixing.contains(entity.entity_id) {
             return Ok(MergedAggregationOutcome {
@@ -230,7 +236,7 @@ impl TemporalHistoryReader for StubBroker {
             .expect("the recording lock is never poisoned")
             .extend(merged.aggregated);
         Ok(MergedAggregationOutcome {
-            periods: Ok(self.aggregated.clone()),
+            periods: Ok(self.named_aggregates(naming)),
             shapes: self.merged_shapes.clone(),
             refusal: merged.refusal,
         })
@@ -271,6 +277,15 @@ fn thing(id: &Identifier) -> EntitySnapshot {
 }
 
 impl StubBroker {
+    /// The aggregated rows as `naming` names their groups. The stub aggregates
+    /// nothing, so rows that read alike are a mistake of the test.
+    fn named_aggregates(&self, naming: GroupNaming<'_>) -> Vec<TemporalAggregationRow> {
+        match naming.name(self.aggregated.clone()) {
+            NamedGroups::Named(rows) => rows,
+            NamedGroups::ReadAlike(terms) => panic!("the stub groups nothing by name: {terms:?}"),
+        }
+    }
+
     /// Whether `id` names a known entity that has current state.
     fn holds_current_state(&self, id: &Identifier) -> bool {
         matches!(self.current_state, CurrentState::Held) && self.links.contains_key(id)

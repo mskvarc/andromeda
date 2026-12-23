@@ -21,6 +21,7 @@ pub mod capped_count;
 mod declared_datatype;
 pub mod entity_reads;
 pub mod group_key_form;
+mod group_key_term;
 mod group_key_text;
 pub mod history;
 pub mod kept_counts;

@@ -14,7 +14,7 @@
 
 use crate::{
     error::TemporalError,
-    group_naming::with_named_terms,
+    group_naming::GroupNaming,
     grouping_depth::grouping_depth,
     port::{history_reader::TemporalAggregationOutcome, read_scope::TemporalReadScope},
     read::{
@@ -71,7 +71,7 @@ impl EntityAggregationPage {
 
 impl TemporalService {
     /// Read the page of one entity's aggregated periods the compiled query
-    /// selects.
+    /// selects, their groups named by `names`.
     ///
     /// # Errors
     ///
@@ -82,14 +82,19 @@ impl TemporalService {
         scope: &TemporalReadScope<'_>,
         entity_id: &Identifier,
         compiled: &CompiledTemporalQuery,
+        names: &NameCompaction,
     ) -> Result<EntityAggregationPage, TemporalError> {
-        let mut read = self.reader.query_entities_aggregation(scope, slice::from_ref(entity_id), compiled).await?;
+        let mut read = self
+            .reader
+            .query_entities_aggregation(scope, slice::from_ref(entity_id), compiled, GroupNaming::of(names, compiled))
+            .await?;
         aggregation_page(entity_id.clone(), read.remove(entity_id)).map_err(|unread| *unread.error)
     }
 
     /// Read the page of aggregated periods of each of `entity_ids` the
-    /// compiled query selects, in one read and in their order, each the page
-    /// or the failure that kept its aggregates from reading back.
+    /// compiled query selects, in one read and in their order, their groups
+    /// named by `names`, each the page or the failure that kept its aggregates
+    /// from reading back.
     ///
     /// # Errors
     ///
@@ -99,11 +104,15 @@ impl TemporalService {
         scope: &TemporalReadScope<'_>,
         entity_ids: Vec<Identifier>,
         compiled: &CompiledTemporalQuery,
+        names: &NameCompaction,
     ) -> Result<Vec<Result<EntityAggregationPage, UnreadEntity>>, TemporalError> {
         if entity_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut read = self.reader.query_entities_aggregation(scope, &entity_ids, compiled).await?;
+        let mut read = self
+            .reader
+            .query_entities_aggregation(scope, &entity_ids, compiled, GroupNaming::of(names, compiled))
+            .await?;
         Ok(entity_ids
             .into_iter()
             .map(|entity_id| {
@@ -255,8 +264,7 @@ pub(crate) struct AggregationRendering<'r> {
 ///
 /// Returns [`TemporalError::TooManyResults`] when a grouped aggregation
 /// produced more distinct groups than the broker's bound: one per row,
-/// mirroring the delete-by-query bound; and [`TemporalError::Validation`] when
-/// two values name one group of a period.
+/// mirroring the delete-by-query bound.
 pub(crate) fn render_aggregation_page(
     page: EntityAggregationPage,
     entity_types: &[EntityTypeName],
@@ -272,7 +280,6 @@ pub(crate) fn render_aggregation_page(
     let presence = page.presence();
     let time_range = period_time_range(&page.rows);
     let EntityAggregationPage { entity_id, rows, .. } = page;
-    let rows = with_named_terms(rows, rendering.names)?;
     let aggregates = aggregated_entity(
         entity_id,
         entity_types,

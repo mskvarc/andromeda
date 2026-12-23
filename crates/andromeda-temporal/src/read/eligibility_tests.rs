@@ -2,6 +2,7 @@
 
 use crate::{
     error::TemporalError,
+    group_naming::GroupNaming,
     merged_instances::AnsweredInstances,
     merged_parts::MergedEntity,
     outcome::TemporalEntityIdOutcome,
@@ -182,6 +183,7 @@ impl TemporalHistoryReader for ShapedReader {
         _scope: &TemporalReadScope<'_>,
         _entity_ids: &[Identifier],
         _compiled: &CompiledTemporalQuery,
+        _naming: GroupNaming<'_>,
     ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError> {
         panic!("no Entity is selected to aggregate")
     }
@@ -192,6 +194,7 @@ impl TemporalHistoryReader for ShapedReader {
         _entity: MergedEntity<'_>,
         _compiled: &CompiledTemporalQuery,
         _answered: AnsweredInstances,
+        _naming: GroupNaming<'_>,
     ) -> Result<MergedAggregationOutcome, TemporalError> {
         panic!("no Entity is merged")
     }

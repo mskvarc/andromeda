@@ -7,14 +7,14 @@
 //! page still reads.
 
 use crate::{
-    aggregation_rows_read::{decode_aggregation_rows, decode_group_spans, decode_period_origin},
+    aggregation_rows_read::{decode_aggregation_rows, decode_group_spans, decode_period_origin, group_by_name},
     entity_history_runs::by_entity,
     error::TemporalStoreError,
     repo::TemporalRepository,
     scope_history_read::decode_scope_history,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
+use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, grouping::term_names::TermNames};
 use andromeda_postgresql_query::history_source::HistoryBranch;
 use andromeda_postgresql_seaquery::unnest::UnnestAliased;
 use andromeda_postgresql_temporal_query::{
@@ -26,11 +26,13 @@ use andromeda_postgresql_temporal_query::{
 use andromeda_telemetry::statement::ObservedStatement;
 use andromeda_temporal::{
     error::TemporalError,
+    group_naming::{GroupNaming, NamedGroups},
     port::history_reader::{TemporalAggregationOutcome, TemporalHistoryObservation},
 };
+use chrono::{DateTime, Utc};
 use sea_query::SelectStatement;
 use sqlx::postgres::PgRow;
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 /// What a read of several entities answered for each of them: its rows, or
 /// the failure that kept them from reading back. An entity the read found
@@ -97,7 +99,12 @@ impl TemporalRepository {
     }
 
     /// The aggregated periods of each of `entity_ids` the compiled query
-    /// selects, with the origin each was laid from.
+    /// selects, with the origin each was laid from, their groups named as
+    /// `naming` names them.
+    ///
+    /// One statement answers them all. A second one reads the entities in which
+    /// a vocabulary term and another value name one group of a period, those
+    /// terms grouped by their name.
     ///
     /// # Errors
     ///
@@ -107,23 +114,55 @@ impl TemporalRepository {
         branch: &HistoryBranch,
         entity_ids: &[Identifier],
         compiled: &CompiledTemporalQuery,
+        naming: GroupNaming<'_>,
     ) -> Result<EntityAnswers<TemporalAggregationOutcome>, TemporalError> {
         let names = self.resolve_query_names(compiled).await?;
-        let statement = build_temporal_history_query(branch, entity_ids, compiled, &names, StreamBound::OwnEdge).map_err(TemporalStoreError::Render)?;
-        let rows = self
-            .execute_temporal_query(ObservedStatement::TemporalAggregation, &statement, ENTITY_READ_PLANNING)
-            .await?;
-        Ok(by_entity(&rows)?
-            .into_iter()
-            .map(|(entity_id, run)| {
-                let outcome = decode_group_spans(run).and_then(|spans| {
-                    Ok(TemporalAggregationOutcome {
-                        periods: decode_aggregation_rows(run, &spans, &entity_id, compiled)?,
-                        origin: decode_period_origin(run)?,
-                    })
-                });
-                (entity_id, outcome)
-            })
-            .collect())
+        let mut answers = EntityAnswers::new();
+        let mut compiled = Cow::Borrowed(compiled);
+        let mut unnamed = Cow::Borrowed(entity_ids);
+        while !unnamed.is_empty() {
+            let statement = build_temporal_history_query(branch, &unnamed, &compiled, &names, StreamBound::OwnEdge).map_err(TemporalStoreError::Render)?;
+            let rows = self
+                .execute_temporal_query(ObservedStatement::TemporalAggregation, &statement, ENTITY_READ_PLANNING)
+                .await?;
+            let mut alike = TermNames::default();
+            let mut again = Vec::new();
+            for (entity_id, run) in by_entity(&rows)? {
+                match named_periods(run, &entity_id, &compiled, naming) {
+                    Ok((NamedGroups::Named(periods), origin)) => {
+                        answers.insert(entity_id, Ok(TemporalAggregationOutcome { periods, origin }));
+                    }
+                    Ok((NamedGroups::ReadAlike(terms), _)) => {
+                        alike.extend(terms);
+                        again.push(entity_id);
+                    }
+                    Err(error) => {
+                        answers.insert(entity_id, Err(error));
+                    }
+                }
+            }
+            if !alike.is_empty() {
+                group_by_name(compiled.to_mut(), alike);
+            }
+            unnamed = Cow::Owned(again);
+        }
+        Ok(answers)
     }
+}
+
+/// The periods the rows `run` of `entity_id` hold, their groups named as
+/// `naming` names them, with the origin they were laid from.
+///
+/// # Errors
+///
+/// As for [`decode_aggregation_rows`].
+fn named_periods(
+    run: &[PgRow],
+    entity_id: &Identifier,
+    compiled: &CompiledTemporalQuery,
+    naming: GroupNaming<'_>,
+) -> Result<(NamedGroups, Option<DateTime<Utc>>), TemporalError> {
+    let spans = decode_group_spans(run)?;
+    let periods = decode_aggregation_rows(run, &spans, entity_id, compiled)?;
+    Ok((naming.name(periods), decode_period_origin(run)?))
 }

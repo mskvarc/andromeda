@@ -13,7 +13,7 @@
 //! The term of a `VocabProperty` is one text, compacted under the request
 //! context once the group is read. It is stored as its IRI, which a String may
 //! hold too and which that String is answered as, so the two are groups of
-//! their own.
+//! their own unless the term is keyed by its name ([`crate::group_key_term`]).
 
 use crate::structured_json::structured_json;
 use andromeda_postgresql_schema::temporal::AttributeHistory;

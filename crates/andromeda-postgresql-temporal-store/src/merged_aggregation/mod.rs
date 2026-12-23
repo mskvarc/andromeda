@@ -31,7 +31,7 @@ mod staged_scope;
 mod staging_statements;
 
 use crate::{
-    aggregation_rows_read::{decode_aggregation_rows, decode_group_spans},
+    aggregation_rows_read::{decode_aggregation_rows, decode_group_spans, group_by_name},
     error::TemporalStoreError,
     merged_aggregation::{
         copied_history::{CopiedHistory, copy_history, source_branch},
@@ -70,6 +70,7 @@ use andromeda_postgresql_temporal_query::{
 };
 use andromeda_temporal::{
     error::TemporalError,
+    group_naming::{GroupNaming, NamedGroups},
     merged_instances::AnsweredInstances,
     merged_parts::{LocalPart, MergedEntity},
     port::history_reader::{MergedAggregationOutcome, RecordedAttributeShape},
@@ -77,7 +78,10 @@ use andromeda_temporal::{
 use chrono::Utc;
 use sea_query::{DynIden, Expr, ExprTrait, SimpleExpr};
 use sqlx::{PgConnection, Row};
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 /// The key the staging counts its own catalogue and stream keys down from:
 /// far past every key an identity sequence assigns, so a staged key never
@@ -125,7 +129,11 @@ impl StagedWrites {
 impl TemporalRepository {
     /// Aggregate `entity` over `answered`, together with its local instances
     /// when its local part includes them, or with those of its value keys when
-    /// it names them alone.
+    /// it names them alone, the groups named as `naming` names them.
+    ///
+    /// The history is settled and staged once. A vocabulary term and another
+    /// value that name one group of a period are aggregated again over what is
+    /// staged, those terms grouped by their name.
     ///
     /// # Errors
     ///
@@ -138,6 +146,7 @@ impl TemporalRepository {
         entity: MergedEntity<'_>,
         compiled: &CompiledTemporalQuery,
         answered: AnsweredInstances,
+        naming: GroupNaming<'_>,
     ) -> Result<MergedAggregationOutcome, TemporalError> {
         let mut tx = self.reads.begin(&TransactionStart::default()).await.map_err(TemporalStoreError::from)?;
         let snapshot = schema_iden(target);
@@ -152,13 +161,10 @@ impl TemporalRepository {
         // transaction, where no other connection sees its key yet.
         let names = self.resolve_query_names_on(&mut tx, compiled).await?;
         let staging = staging_of(snapshot.as_ref());
-        if let (LocalPart::Included, Some(restriction)) = (entity.local, entity.restriction) {
-            self.set_unmet_rows_apart(&mut tx, &staging, entity, (compiled, &names), restriction, &writes)
-                .await?;
-        }
         let mut compiled = Cow::Borrowed(compiled);
         let (spans, periods) = loop {
-            let statement = build_merged_aggregation_query(&staging, entity.entity_id, &compiled, &names, writes.joined());
+            let statement = build_merged_aggregation_query(&staging, entity.entity_id, &compiled, &names, entity.narrowing, writes.joined())
+                .map_err(TemporalStoreError::Render)?;
             let pg_rows = statement.to_query().fetch_all(&mut *tx).await.map_err(TemporalStoreError::from)?;
             let spans = decode_group_spans(&pg_rows)?;
             match decode_aggregation_rows(&pg_rows, &spans, entity.entity_id, &compiled).map(|rows| naming.name(rows)) {

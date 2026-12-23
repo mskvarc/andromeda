@@ -255,7 +255,8 @@ impl TemporalService {
         compiled: &CompiledTemporalQuery,
         compactor: &EntityCompactor<'_>,
     ) -> Result<RenderedTemporalEntity, TemporalError> {
-        let mut pages = [self.read_aggregation_page(scope, entity_id, compiled).await?];
+        let names = compactor.names().await?;
+        let mut pages = [self.read_aggregation_page(scope, entity_id, compiled, names).await?];
         let cut = settle_aggregation_pages(compiled, &mut pages)?;
         let [page] = pages;
         render_aggregation_page(
@@ -263,7 +264,7 @@ impl TemporalService {
             entity_types,
             AggregationRendering {
                 compiled,
-                names: compactor.names().await?,
+                names,
                 max_groups: self.limits.aggregation_grouping_max_groups,
                 cut,
             },

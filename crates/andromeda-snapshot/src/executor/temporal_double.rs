@@ -41,6 +41,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_retry::retry_delay::RetryDelay;
 use andromeda_temporal::{
     error::TemporalError,
+    group_naming::GroupNaming,
     instance_limits::TemporalInstanceLimits,
     merged_instances::AnsweredInstances,
     merged_parts::MergedEntity,
@@ -226,6 +227,7 @@ impl TemporalHistoryReader for JudgedParts {
         _scope: &TemporalReadScope<'_>,
         _entity_ids: &[Identifier],
         _compiled: &CompiledTemporalQuery,
+        _naming: GroupNaming<'_>,
     ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError> {
         unreached("query_entities_aggregation")
     }
@@ -236,6 +238,7 @@ impl TemporalHistoryReader for JudgedParts {
         _entity: MergedEntity<'_>,
         _compiled: &CompiledTemporalQuery,
         _answered: AnsweredInstances,
+        _naming: GroupNaming<'_>,
     ) -> Result<MergedAggregationOutcome, TemporalError> {
         unreached("query_merged_entity_aggregation")
     }

@@ -20,7 +20,7 @@ use wiremock::ResponseTemplate;
 
 /// The path a source registered under the prefix `a` answers Query Temporal Evolution of Entities at, and beneath which
 /// it answers a retrieval.
-const SOURCE_PATH: &str = "/a/ngsi-ld/v1/temporal/entities";
+pub const SOURCE_PATH: &str = "/a/ngsi-ld/v1/temporal/entities";
 
 /// The `speed` of the Room: 10 at 07:00, 20 at 09:00 and 30 at 11:00.
 pub const SPEEDS: &str = r#""speed": [
@@ -106,6 +106,32 @@ pub async fn answer_zone(source: &ContextSource, room: &Room, (relation, instant
     source
         .answer_when(asking(SOURCE_PATH).query("id", &room.id), json(&format!("[{held}]")))
         .await?;
+    Ok(())
+}
+
+/// Has `source`, which holds the one Attribute `named` of `room` in the window, answer Retrieve and Query of it with
+/// `attributes`: a request naming another Attribute it answers as one it holds nothing for.
+///
+/// # Errors
+///
+/// Returns an error when the source does not serve.
+pub async fn answer_alone(source: &ContextSource, room: &Room, named: &str, attributes: &str) -> Result<()> {
+    let held = evolution(room, attributes);
+    let retrieval = format!("{SOURCE_PATH}/{}", room.id);
+    for naming_it in [true, false] {
+        let asking = |path: &str| {
+            let asked = SourceRequest::new(Method::GET, path).query("timerel", "after");
+            if naming_it {
+                asked.query_containing("attrs", named)
+            } else {
+                asked.without_query("attrs")
+            }
+        };
+        source.answer_when(asking(&retrieval), json(&held)).await?;
+        source
+            .answer_when(asking(SOURCE_PATH).query_containing("id", &room.id), json(&format!("[{held}]")))
+            .await?;
+    }
     Ok(())
 }
 

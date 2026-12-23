@@ -332,16 +332,12 @@ impl TemporalError {
     /// Whether this failure refuses the aggregates of one part of an entity,
     /// which another part of it may still make: over instances that disagree in
     /// unit, family or value shape within one period, or grouped by a value that
-    /// names no group or the group of another one.
+    /// names no group.
     #[must_use]
     pub const fn refuses_the_aggregate(&self) -> bool {
         matches!(
             self,
-            TemporalError::Validation(
-                TemporalValidationReason::MixedAggregation { .. }
-                    | TemporalValidationReason::StructuredGroupKey { .. }
-                    | TemporalValidationReason::AmbiguousGroupKey { .. }
-            )
+            TemporalError::Validation(TemporalValidationReason::MixedAggregation { .. } | TemporalValidationReason::StructuredGroupKey { .. })
         )
     }
 

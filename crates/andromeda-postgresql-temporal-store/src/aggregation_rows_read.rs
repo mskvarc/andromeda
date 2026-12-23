@@ -9,7 +9,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::aggregation_row::TemporalAggregationRow;
-use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
+use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, grouping::term_names::TermNames};
 use andromeda_postgresql_temporal_query::{
     aggregation_group::{AggregationGroupSpan, PromotedGroupFacets, ensure_uniform_aggregation_groups},
     aggregation_grouping::promoted_facets,
@@ -70,6 +70,13 @@ pub(crate) fn decode_aggregation_rows(
     }
 
     Ok(periods)
+}
+
+/// Group each term of `names` by its name in the grouping of `compiled`.
+pub(crate) fn group_by_name(compiled: &mut CompiledTemporalQuery, names: TermNames) {
+    if let Some(grouping) = &mut compiled.representation.grouping {
+        grouping.by_name(names);
+    }
 }
 
 /// The instant the periods of an aggregation statement were laid from, which

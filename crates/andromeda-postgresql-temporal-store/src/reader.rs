@@ -25,6 +25,7 @@ use andromeda_postgresql_temporal_query::stage1::build_stage1_entity_ids;
 use andromeda_telemetry::statement::ObservedStatement;
 use andromeda_temporal::{
     error::TemporalError,
+    group_naming::GroupNaming,
     merged_instances::AnsweredInstances,
     merged_parts::MergedEntity,
     outcome::TemporalEntityIdOutcome,
@@ -261,8 +262,9 @@ impl TemporalHistoryReader for TemporalRepository {
         entity: MergedEntity<'_>,
         compiled: &CompiledTemporalQuery,
         answered: AnsweredInstances,
+        naming: GroupNaming<'_>,
     ) -> Result<MergedAggregationOutcome, TemporalError> {
-        self.merged_entity_aggregation(scope.target(), entity, compiled, answered).await
+        self.merged_entity_aggregation(scope.target(), entity, compiled, answered, naming).await
     }
 
     async fn query_entities_aggregation(
@@ -270,8 +272,9 @@ impl TemporalHistoryReader for TemporalRepository {
         scope: &TemporalReadScope<'_>,
         entity_ids: &[Identifier],
         compiled: &CompiledTemporalQuery,
+        naming: GroupNaming<'_>,
     ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError> {
-        self.read_entities_aggregation(&branch_of(scope), entity_ids, compiled).await
+        self.read_entities_aggregation(&branch_of(scope), entity_ids, compiled, naming).await
     }
 }
 

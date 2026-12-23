@@ -16,7 +16,7 @@ use crate::{
     service::{TemporalQueryResult, TemporalQueryWarning, TemporalService},
     streamed_page::SelectedPage,
 };
-use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
+use andromeda_ngsi_ld_compaction::{entity_compactor::EntityCompactor, name_compaction::NameCompaction};
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::{
     projection::expanded_projection::ExpandedProjection,
@@ -50,9 +50,10 @@ impl TemporalService {
         let mut warnings = Vec::new();
         let mut refused = Vec::new();
         let (rendered, whole_windows) = if compiled.representation.format.is_aggregated() {
-            let pages = self.read_aggregation_pages(scope, entity_ids, &compiled).await?;
+            let names = compactor.names().await?;
+            let pages = self.read_aggregation_pages(scope, entity_ids, &compiled, names).await?;
             let pages = settle_unread_aggregates(pages, refusals_of(&compiled), &mut warnings, &mut refused)?;
-            let aggregated = self.render_aggregated_pages(pages, &compiled, &entity_types, compactor, &mut warnings).await?;
+            let aggregated = self.render_aggregated_pages(pages, &compiled, &entity_types, names, &mut warnings)?;
             (aggregated, Vec::new())
         } else {
             let (whole_ids, paged_ids): (Vec<Identifier>, Vec<Identifier>) =
@@ -142,20 +143,19 @@ impl TemporalService {
     ///
     /// # Errors
     ///
-    /// Returns the [`TemporalError::TooManyResults`] an entity raised, or the
-    /// failure to resolve the names the request context gives.
-    async fn render_aggregated_pages(
+    /// Returns the [`TemporalError::TooManyResults`] an entity raised.
+    fn render_aggregated_pages(
         &self,
         mut pages: Vec<EntityAggregationPage>,
         compiled: &CompiledTemporalQuery,
         entity_types_map: &HashMap<Identifier, Vec<EntityTypeName>>,
-        compactor: &EntityCompactor<'_>,
+        names: &NameCompaction,
         warnings: &mut Vec<TemporalQueryWarning>,
     ) -> Result<Vec<RenderedTemporalEntity>, TemporalError> {
         let cut = settle_aggregation_pages(compiled, &mut pages)?;
         let rendering = AggregationRendering {
             compiled,
-            names: compactor.names().await?,
+            names,
             max_groups: self.limits.aggregation_grouping_max_groups,
             cut,
         };

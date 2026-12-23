@@ -1,7 +1,7 @@
 //! A vocabulary term keys its group as the request context names it.
 
 use andromeda_test_suite::{
-    body_json::{json_contains_text, json_count, json_equals},
+    body_json::{json_count, json_equals},
     broker,
     namespace::Namespace,
     raw_temporal,
@@ -13,11 +13,11 @@ use http::StatusCode;
 /// Pins: a grouped temporal retrieve and query by zone and hour over a Room moving 20 while its zone is the
 /// `VocabProperty` north, 40 while it is the String north and 60 while it is the `VocabProperty` south answer two groups,
 /// north with the averages 20 and 40 of two hours in their order and south with 60; over the whole range, whose one period
-/// both a term and a String key as north, they answer 400 `BadRequestData` naming north
+/// both a term and a String key as north, they answer north with 30, the average over both, and south with 60
 /// Clause: 4.5.19, 4.5.20, 5.5.7, 6.19.3.1
 /// Recorded: Andromeda extension, not v1.9.1: the temporal binding defines neither `aggrGroupBy` nor the
 /// `groupedValues` format; the `temporal_aggregation_grouping` extension adds them. The groups are the members of a JSON
-/// object, whose names are unique (IETF RFC 8259 section 4), and two aggregates of one period are none of their union
+/// object, whose names are unique (IETF RFC 8259 section 4), so the values reading as one name are one group
 #[gtest]
 #[tokio::test]
 async fn a_ext_agg_0015_a_vocabulary_term_keys_its_group_as_the_context_names_it() -> Result<()> {
@@ -58,13 +58,15 @@ async fn a_ext_agg_0015_a_vocabulary_term_keys_its_group_as_the_context_names_it
         }
     }
     for (answer, answered) in room.read(&broker, &grouping).await? {
-        expect_that!(answer.status(), eq(StatusCode::BAD_REQUEST), "{answered}");
-        expect_that!(
-            answer.body(),
-            json_equals("$.type", "https://uri.etsi.org/ngsi-ld/errors/BadRequestData"),
-            "{answered}"
-        );
-        expect_that!(answer.body(), json_contains_text("$.detail", "'north'"), "{answered}");
+        expect_that!(answer.status(), eq(StatusCode::OK), "{answered}");
+        expect_that!(answer.body(), json_count(&format!("{answered}.speed.avg"), 2), "{answered}");
+        for (zone, average) in [("north", 30), ("south", 60)] {
+            expect_that!(
+                answer.body(),
+                json_equals(&format!("{answered}.speed.avg.{zone}[0][0]"), average),
+                "{answered} {zone}"
+            );
+        }
     }
     Ok(())
 }

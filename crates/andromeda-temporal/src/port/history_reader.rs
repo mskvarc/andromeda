@@ -3,6 +3,7 @@
 use crate::{
     append_intent::TemporalObservationIdentity,
     error::TemporalError,
+    group_naming::GroupNaming,
     merged_instances::AnsweredInstances,
     merged_parts::MergedEntity,
     outcome::TemporalEntityIdOutcome,
@@ -295,12 +296,16 @@ pub trait TemporalHistoryReader: Send + Sync {
     /// result. One whose aggregates do not read back, or whose groups span
     /// inputs a requested method cannot, maps to that failure; a failure of
     /// the read itself fails the call.
+    ///
+    /// Each group is answered under the name `naming` gives it, and the values
+    /// that read as one name are aggregated together.
     #[must_use = "temporal aggregation reads must be awaited"]
     async fn query_entities_aggregation(
         &self,
         scope: &TemporalReadScope<'_>,
         entity_ids: &[Identifier],
         compiled: &CompiledTemporalQuery,
+        naming: GroupNaming<'_>,
     ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError>;
 
     /// Read the aggregation buckets of `entity` over its instances held in
@@ -310,17 +315,10 @@ pub trait TemporalHistoryReader: Send + Sync {
     /// Clause 5.7.4.4 renders an entity held in several parts with the
     /// "aggregated values of Attribute instances" of the aggregated entity,
     /// which is one aggregation over the union of the parts, never a union of
-    /// per-part aggregates. The union has the instances a listing of the whole
-    /// window merges, and a `lastN` counts among those: the reader finds among
-    /// its own the ones an answered one may be ([`AnsweredInstances::sought`]),
-    /// each in the role `compiled` gives it, and reads what
-    /// [`AnsweredInstances::settle`] leaves of the two.
-    /// Its own that stand are left out where they do not meet the restriction
-    /// `entity` states, by the truths it holds or, of a Relationship a filter
-    /// follows, one by one.
-    /// Where the Scope in force keys the groups, it is the Scope of every part:
-    /// the events held here together with those `answered` states
-    /// ([`AnsweredInstances::scope_on`]).
+    /// per-part aggregates. The union has the instances a listing of the same
+    /// request merges: the reader finds among its own the ones an answered one
+    /// may be ([`AnsweredInstances::sought`]), each in the role `compiled`
+    /// gives it, and reads what [`AnsweredInstances::settle`] leaves of the two.
     /// The groups are named as [`Self::query_entities_aggregation`] names them.
     #[must_use = "temporal aggregation reads must be awaited"]
     async fn query_merged_entity_aggregation(
@@ -329,6 +327,7 @@ pub trait TemporalHistoryReader: Send + Sync {
         entity: MergedEntity<'_>,
         compiled: &CompiledTemporalQuery,
         answered: AnsweredInstances,
+        naming: GroupNaming<'_>,
     ) -> Result<MergedAggregationOutcome, TemporalError>;
 
     /// The family-and-value-shape combinations each named attribute has ever

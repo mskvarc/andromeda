@@ -9,15 +9,10 @@ use andromeda_test_suite::{
     raw_call::{call, target},
     room_readings::{Room, WINDOW},
     shared_averages::rooms_at,
-    source_answer,
-    source_request::SourceRequest,
-    zoned_rooms::{SPEEDS, hold, source},
+    zoned_rooms::{SOURCE_PATH, SPEEDS, answer_alone, hold, source},
 };
 use googletest::prelude::*;
-use http::{HeaderValue, Method, StatusCode};
-
-/// The path a source registered under the prefix `a` answers Query Temporal Evolution of Entities at.
-const SOURCE_PATH: &str = "/a/ngsi-ld/v1/temporal/entities";
+use http::{Method, StatusCode};
 
 /// The `label` a Room carries from 08:00, in English and in Dutch.
 const LABEL: &str = r#""label": [{"type": "LanguageProperty", "languageMap": {"en": "north", "nl": "noord"}, "observedAt": "2026-11-06T08:00:00Z"}]"#;
@@ -41,24 +36,7 @@ async fn a_fed_tmp_9621_a_language_filter_changes_no_group_of_a_key_a_source_hol
     let (here, there) = (Room::of(&namespace, 1)?, Room::of(&namespace, 2)?);
     hold(&broker, &here, &format!("{SPEEDS}, {LABEL}")).await?;
     hold(&broker, &there, SPEEDS).await?;
-    let held = format!(r#"{{"id": "{}", "type": "{}", {LABEL}}}"#, there.id, there.entity_type);
-    let json = |body: &str| source_answer::text(StatusCode::OK, HeaderValue::from_static("application/json"), body);
-    let retrieval = format!("{SOURCE_PATH}/{}", there.id);
-    // The source holds the label alone, so it answers a request naming another Attribute as one it holds nothing for.
-    for naming_the_label in [true, false] {
-        let asking = |path: &str| {
-            let asked = SourceRequest::new(Method::GET, path).query("timerel", "after");
-            if naming_the_label {
-                asked.query_containing("attrs", "label")
-            } else {
-                asked.without_query("attrs")
-            }
-        };
-        source.answer_when(asking(&retrieval), json(&held)).await?;
-        source
-            .answer_when(asking(SOURCE_PATH).query_containing("id", &there.id), json(&format!("[{held}]")))
-            .await?;
-    }
+    answer_alone(&source, &there, "label", LABEL).await?;
     broker
         .registrations()
         .register(&rooms_at(&namespace, source.endpoint("a")?, None)?)
@@ -108,7 +86,7 @@ async fn a_fed_tmp_9621_a_language_filter_changes_no_group_of_a_key_a_source_hol
             }
         }
     }
-    for path in [SOURCE_PATH, &retrieval] {
+    for path in [SOURCE_PATH, &format!("{SOURCE_PATH}/{}", there.id)] {
         let forwarded = source.received_on(Method::GET, path).await?;
         expect_that!(forwarded, not(is_empty()), "{path}");
         for request in &forwarded {

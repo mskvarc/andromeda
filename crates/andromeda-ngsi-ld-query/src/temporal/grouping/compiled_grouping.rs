@@ -9,12 +9,17 @@ use crate::{
         value_path::ValuePath,
     },
     name_stage::{Expanded, Written},
-    temporal::grouping::{entity_member::EntityMember, grouping_error::GroupingError, time_bucket::TimeBucket},
+    temporal::grouping::{entity_member::EntityMember, grouping_error::GroupingError, term_names::TermNames, time_bucket::TimeBucket},
 };
 
 /// The keys of a grouping, outermost first.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompiledGrouping(Vec<CompiledGroupKey>);
+pub struct CompiledGrouping {
+    /// The keys.
+    keys: Vec<CompiledGroupKey>,
+    /// The vocabulary terms the value keys group by their name.
+    term_names: TermNames,
+}
 
 /// What one term of a grouping keys its groups by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,19 +47,35 @@ pub struct ValueKey {
 impl CompiledGrouping {
     /// The grouping by `keys`, outermost first.
     #[must_use]
-    pub const fn new(keys: Vec<CompiledGroupKey>) -> CompiledGrouping {
-        CompiledGrouping(keys)
+    pub fn new(keys: Vec<CompiledGroupKey>) -> CompiledGrouping {
+        CompiledGrouping {
+            keys,
+            term_names: TermNames::default(),
+        }
+    }
+
+    /// Group each term of `names` by its name too, together with every other
+    /// value that reads as it does.
+    pub fn by_name(&mut self, names: TermNames) {
+        self.term_names.extend(names);
+    }
+
+    /// The vocabulary terms the value keys group by their name; every other one
+    /// is grouped by its IRI.
+    #[must_use]
+    pub const fn term_names(&self) -> &TermNames {
+        &self.term_names
     }
 
     /// The keys, outermost first.
     #[must_use]
     pub const fn keys(&self) -> &[CompiledGroupKey] {
-        self.0.as_slice()
+        self.keys.as_slice()
     }
 
     /// The keys naming a value by its path, outermost first.
     pub fn value_keys(&self) -> impl Iterator<Item = &ValueKey> {
-        self.0.iter().filter_map(|key| match key {
+        self.keys.iter().filter_map(|key| match key {
             CompiledGroupKey::Value(key) => Some(key.as_ref()),
             CompiledGroupKey::Member(_) | CompiledGroupKey::Bucket(_) => None,
         })
