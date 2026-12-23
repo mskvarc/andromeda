@@ -96,7 +96,8 @@ fn supplement(held: &mut Vec<InstanceDocument>, candidate: InstanceDocument, sta
 struct HeldInstances<'h> {
     /// The instances.
     held: &'h mut Vec<InstanceDocument>,
-    /// The position of the first instance of each `instanceId`.
+    /// The position of the instance of each `instanceId`, the most current where
+    /// the holder stored more than one under it.
     named: HashMap<Identifier, usize>,
     /// The positions of the instances held before the answer that stand for
     /// none of it yet, by their moment. Empty where every instance of both sides
@@ -114,7 +115,11 @@ impl HeldInstances<'_> {
         let all_named = held.iter().chain(received).all(|instance| instance.instance_id().is_some());
         for (position, instance) in held.iter().enumerate() {
             if let Some(id) = instance.instance_id() {
-                named.entry(id.clone()).or_insert(position); // clone: the instances change while the answer joins them
+                // clone: the instances change while the answer joins them
+                let current = named.entry(id.clone()).or_insert(position);
+                if held.get(*current).is_some_and(|current| is_more_current(instance, current)) {
+                    *current = position;
+                }
             }
             if !all_named {
                 unanswered.entry(InstanceMoment::of(instance)).or_default().push(position);
@@ -186,19 +191,29 @@ impl HeldInstances<'_> {
     }
 }
 
+/// Whether `instance` is more current than `other`, which carries the same
+/// `instanceId` (clause 4.5.5.3).
+fn is_more_current(instance: &InstanceDocument, other: &InstanceDocument) -> bool {
+    InstanceRecency::of_document(instance).order(&InstanceRecency::of_document(other)).is_gt()
+}
+
 /// Settle `standing` and `candidate`, which carry one `instanceId`.
 ///
 /// Two holders answering it with different data are in conflict, and clause
 /// 4.5.5.3 keeps the more current: the held instance stays unless the
 /// candidate's `observedAt`, then its `modifiedAt`, is the more recent.
 fn settle_conflict(standing: &mut InstanceDocument, candidate: InstanceDocument) -> Standing {
-    match InstanceRecency::of_document(standing).order(&InstanceRecency::of_document(&candidate)) {
-        Ordering::Less => {
-            *standing = candidate;
-            Standing::Answered
-        }
-        Ordering::Equal | Ordering::Greater => Standing::Held,
+    if is_more_current(&candidate, standing) {
+        *standing = candidate;
+        Standing::Answered
+    } else {
+        Standing::Held
     }
+}
+
+/// Whether `instance` is more current than `other` (clause 4.5.5.3).
+fn is_more_current(instance: &InstanceDocument, other: &InstanceDocument) -> bool {
+    InstanceRecency::of_document(instance).order(&InstanceRecency::of_document(other)) == Ordering::Greater
 }
 
 /// Settle `standing` and `candidate`, one instance told by what it holds.
@@ -309,6 +324,25 @@ mod tests {
         }
     }
 
+    /// A history can hold one `instanceId` twice. An answered version is weighed
+    /// against the more current of the two (clause 4.5.5.3), in whichever order
+    /// they are held.
+    #[test]
+    fn a_version_is_weighed_against_the_most_current_one_held() {
+        let version = |day: u32| observed(day, Some("urn:i:1"), None);
+        let days = |answered: u32, mut held: Vec<InstanceDocument>| {
+            join_instances(&mut held, vec![version(answered)], MergeMode::Inclusive, |instance| {
+                instance.instant_on(TimeProp::Observed)
+            });
+            held.sort_by_key(|instance| instance.instant_on(TimeProp::Observed));
+            held
+        };
+        for held in [[version(1), version(20)], [version(20), version(1)]] {
+            assert_eq!(days(10, held.to_vec()), [version(1), version(20)]);
+            assert_eq!(days(25, held.to_vec()), [version(1), version(25)]);
+        }
+    }
+
     #[test]
     fn an_answer_that_only_repeats_what_is_held_changes_nothing() {
         let mut held = vec![observed(1, None, Some(1)), observed(2, Some("urn:i:2"), Some(1))];
@@ -316,5 +350,31 @@ mod tests {
         let stands = |instance: &InstanceDocument| instance.instant_on(TimeProp::Observed);
         assert!(!join_instances(&mut held, repeated.clone(), MergeMode::Inclusive, stands).is_change());
         assert_eq!(held, repeated);
+    }
+
+    /// A holder can have stored two versions of an instance under its
+    /// `instanceId`. Another that has the current one adds nothing, and a later
+    /// version takes the place of that one alone.
+    #[test]
+    fn an_instance_held_twice_is_met_in_its_current_version() {
+        let (older, current, later) = (
+            observed(1, Some("urn:i:1"), Some(1)),
+            observed(8, Some("urn:i:1"), Some(2)),
+            observed(9, Some("urn:i:1"), Some(3)),
+        );
+        for held in [[&older, &current], [&current, &older]] {
+            for (answer, expected) in [
+                (vec![current.clone()], [&older, &current]),
+                (vec![older.clone(), current.clone()], [&older, &current]),
+                (vec![later.clone()], [&older, &later]),
+            ] {
+                let mut held = held.map(InstanceDocument::clone).to_vec();
+                join_instances(&mut held, answer.clone(), MergeMode::Inclusive, |instance| {
+                    instance.instant_on(TimeProp::Observed)
+                });
+                held.sort_by_key(|instance| instance.instant_on(TimeProp::Observed));
+                assert_eq!(held.iter().collect::<Vec<_>>(), expected, "{answer:?}");
+            }
+        }
     }
 }
