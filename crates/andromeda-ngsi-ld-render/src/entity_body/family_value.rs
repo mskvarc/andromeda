@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, coerced_term::Coe
 use andromeda_ngsi_ld_model::attribute::{
     geo_property_value::GeoPropertyValue,
     instance::Attribute,
-    language_property::LanguageMap,
+    language_property::{LanguageMap, LanguageMapValue},
     one_or_many::OneOrMany,
     value_member::ValueMember,
 };
@@ -41,6 +41,9 @@ pub(crate) enum FamilyValue<'a> {
     Geometry(&'a GeoPropertyValue),
     /// A `LanguageProperty`'s language map.
     LanguageMap(&'a LanguageMap),
+    /// The text a `lang` filter converts a `LanguageProperty`'s map to, the
+    /// value of the Property clause 4.15 answers.
+    Text(&'a LanguageMapValue),
     /// A `JsonProperty`'s JSON value.
     Json(&'a JsonLiteral),
     /// A `ListProperty`'s values.
@@ -90,6 +93,7 @@ impl<'a> FamilyValue<'a> {
             | FamilyValue::Vocab(_)
             | FamilyValue::Geometry(_)
             | FamilyValue::LanguageMap(_)
+            | FamilyValue::Text(_)
             | FamilyValue::Json(_)
             | FamilyValue::ValueList(_)
             | FamilyValue::ObjectList(_)
@@ -127,6 +131,7 @@ impl Serialize for FamilyValue<'_> {
             FamilyValue::Vocab(vocab) => vocab.serialize(serializer),
             FamilyValue::Geometry(geometry) => geometry.serialize(serializer),
             FamilyValue::LanguageMap(language_map) => language_map.serialize(serializer),
+            FamilyValue::Text(text) => text.serialize(serializer),
             FamilyValue::Json(json) => json.serialize(serializer),
             FamilyValue::ValueList(values) => values.serialize(serializer),
             FamilyValue::ObjectList(list) => list.serialize(serializer),

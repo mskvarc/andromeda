@@ -6,6 +6,7 @@ use crate::{
     notified_changes::{DeletedInstances, HeldAttributes, NotifiedChanges},
     structural_projection::StructuralProjection,
 };
+use andromeda_http_headers::language::LanguageFilter;
 use andromeda_ngsi_ld_model::entity::Entity;
 use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm};
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
@@ -20,8 +21,17 @@ fn entity(document: &Value) -> Entity {
 
 /// `notified` in `format` with `changes` reported beside it.
 fn rendered(notified: &Entity, changes: NotifiedChanges<'_>, format: ResponseFormat) -> Value {
+    rendered_in(notified, changes, format, None)
+}
+
+/// `notified` in `format` with `changes` reported beside it, under the `lang`
+/// of the subscription.
+fn rendered_in(notified: &Entity, changes: NotifiedChanges<'_>, format: ResponseFormat, lang: Option<&str>) -> Value {
     let stamped = StampedInstants::default();
-    let written = NotificationEntity::new(notified, &stamped, format).with_changes(changes);
+    let filter = lang.map(|lang| LanguageFilter::parse(lang).expect("a language filter"));
+    let written = NotificationEntity::new(notified, &stamped, format)
+        .with_changes(changes)
+        .with_language(filter.as_ref());
     sonic_rs::to_string(&written)
         .and_then(|text| sonic_rs::from_str::<Value>(&text))
         .expect("the walk writes it")
@@ -429,4 +439,121 @@ fn a_pick_naming_an_attribute_or_scope_leaves_the_id_and_type_out() {
     let id_and_type = written(vec![ExpandedProjectionTerm::Id, ExpandedProjectionTerm::Type]);
     assert_eq!(id_and_type["id"], json!("urn:ngsi-ld:Vehicle:1"));
     assert!(id_and_type.get("type").is_some(), "{id_and_type}");
+}
+
+/// What a change to `after` from `before` reports of the attribute `name` under
+/// `lang` with `showChanges`.
+fn changed_in(lang: &str, before: &Value, after: &Value) -> Value {
+    let sign = |label: &Value| entity(&json!({"id": "urn:ngsi-ld:Sign:1", "type": "Sign", "label": label}));
+    let previous = sign(before);
+    let changes = NotifiedChanges {
+        held: HeldAttributes::Current,
+        deleted: None,
+        previous: Some(&previous),
+    };
+    rendered_in(&sign(after), changes, ResponseFormat::Normalized, Some(lang))["label"].clone()
+}
+
+/// Clause 5.8.6 sets the `languageMap` of a deleted `LanguageProperty` to the
+/// Null under `@none`, which clause 4.15 converts to a Property holding the
+/// Null: the text it had is its `previousValue`, never its value.
+#[test]
+fn a_deleted_language_property_is_a_property_holding_the_null_under_lang() {
+    let notified = every_family();
+    let written = |changes, format| rendered_in(&notified, changes, format, Some("en"));
+    let document = written(entity_deletion(None), ResponseFormat::Normalized);
+    assert_eq!(document["name"], json!({"type": "Property", "value": "urn:ngsi-ld:null", "lang": "@none"}));
+    assert_eq!(
+        document["labels"][1],
+        json!({"type": "Property", "value": "urn:ngsi-ld:null", "lang": "@none", "datasetId": "urn:ngsi-ld:Dataset:b"})
+    );
+    let document = written(entity_deletion(Some(&notified)), ResponseFormat::Concise);
+    assert_eq!(document["name"], json!({"value": "urn:ngsi-ld:null", "lang": "@none", "previousValue": "bus"}));
+    assert_eq!(document["labels"][1]["previousValue"], json!("b"));
+    let document = written(entity_deletion(None), ResponseFormat::Simplified);
+    assert_eq!(document["name"], json!("urn:ngsi-ld:null"));
+    assert_eq!(
+        document["labels"]["dataset"],
+        json!({"@none": "urn:ngsi-ld:null", "urn:ngsi-ld:Dataset:b": "urn:ngsi-ld:null"})
+    );
+}
+
+/// A deleted instance is stamped with the instant of its deletion under `lang`
+/// as it is without (clause 4.8).
+#[test]
+fn a_deleted_language_instance_keeps_its_deletion_instant_under_lang() {
+    let held = entity(&json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"}));
+    let deleted = every_family();
+    let deleted_at = Utc.with_ymd_and_hms(2025, 1, 2, 0, 0, 0).single();
+    let changes = NotifiedChanges {
+        held: HeldAttributes::Current,
+        deleted: Some(DeletedInstances {
+            instances: &deleted,
+            deleted_at,
+        }),
+        previous: None,
+    };
+    assert_eq!(
+        rendered_in(&held, changes, ResponseFormat::Normalized, Some("en"))["name"],
+        json!({"type": "Property", "value": "urn:ngsi-ld:null", "lang": "@none", "deletedAt": "2025-01-02T00:00:00Z"})
+    );
+}
+
+/// Table 5.2.14.1-1 gives the previous value of every modified Attribute, and
+/// the previous value of a converted `LanguageProperty` is the text the same
+/// filter gave before the change: in another language when only one of the two
+/// maps holds the preferred one.
+#[test]
+fn a_changed_language_property_holds_the_text_it_was_answered_with_before() {
+    let map = |map: Value| json!({"type": "LanguageProperty", "languageMap": map});
+    let answered = |value: &str, lang: &str, previous: &str| json!({"type": "Property", "value": value, "lang": lang, "previousValue": previous});
+    let (both, english) = (map(json!({"en": "north", "nl": "noord"})), map(json!({"en": "south"})));
+    let renamed = map(json!({"en": "north", "nl": "noordzijde"}));
+    assert_eq!(changed_in("nl", &both, &renamed), answered("noordzijde", "nl", "noord"));
+    assert_eq!(changed_in("nl", &english, &both), answered("noord", "nl", "south"));
+    assert_eq!(changed_in("nl", &both, &english), answered("south", "en", "noord"));
+}
+
+/// Clause 5.6.19 lets a change replace the family of an Attribute. Under `lang`
+/// a Property and a `LanguageProperty` are both answered as Properties, so each
+/// is the previous value of the other; a Relationship is of neither.
+#[test]
+fn a_property_and_a_converted_language_property_are_each_others_previous_value() {
+    let labelled = json!({"type": "LanguageProperty", "languageMap": {"en": "north", "nl": "noord"}});
+    let plain = json!({"type": "Property", "value": "N"});
+    let target = json!({"type": "Relationship", "object": "urn:ngsi-ld:Label:1"});
+    assert_eq!(
+        changed_in("nl", &plain, &labelled),
+        json!({"type": "Property", "value": "noord", "lang": "nl", "previousValue": "N"})
+    );
+    assert_eq!(
+        changed_in("nl", &labelled, &plain),
+        json!({"type": "Property", "value": "N", "previousValue": "noord"})
+    );
+    assert_eq!(
+        changed_in("nl", &target, &labelled),
+        json!({"type": "Property", "value": "noord", "lang": "nl"})
+    );
+    assert_eq!(changed_in("nl", &labelled, &target), target);
+}
+
+/// A relayed instance carries its own `previousLanguageMap` (clause 4.5.18.2),
+/// which is converted as a reported one is.
+#[test]
+fn a_carried_previous_language_map_is_converted_under_lang() {
+    let relayed = entity(&json!({"id": "urn:ngsi-ld:Sign:1", "type": "Sign", "label": {
+        "type": "LanguageProperty",
+        "languageMap": {"@none": "urn:ngsi-ld:null"},
+        "previousLanguageMap": {"en": "north", "nl": "noord"},
+        "deletedAt": "2025-01-02T00:00:00Z"
+    }}));
+    let changes = NotifiedChanges {
+        held: HeldAttributes::Current,
+        deleted: None,
+        previous: None,
+    };
+    assert_eq!(
+        rendered_in(&relayed, changes, ResponseFormat::Normalized, Some("nl"))["label"],
+        json!({"type": "Property", "value": "urn:ngsi-ld:null", "lang": "@none", "previousValue": "noord", "deletedAt": "2025-01-02T00:00:00Z"})
+    );
 }

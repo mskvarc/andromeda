@@ -4,156 +4,109 @@
 //! not rendered as itself: clause 4.15 says the broker picks one entry from the
 //! language map by RFC 4647 basic filtering and answers with a `Property`
 //! carrying that entry plus a `lang` member naming the tag it chose. This
-//! module picks the entry; the entity renderers write the `Property` from it.
+//! module picks the entry, of the map the property holds and, under
+//! `showChanges`, of the one it held before; the entity renderers write the
+//! `Property` from it.
 
 use andromeda_http_headers::language::{LanguageFilter, LanguageRange};
-use andromeda_ngsi_ld_model::attribute::language_property::{LanguageMapKey, LanguageMapValue, LanguageProperty};
+use andromeda_ngsi_ld_model::attribute::language_property::{LanguageMap, LanguageMapKey, LanguageMapValue};
 use endonym::tag::LanguageTag;
-use indexmap::IndexMap;
 
 /// The language-map entry clause 4.15 answers a `LanguageProperty` with under
 /// a `lang` filter: the entry the filter selects by RFC 4647 basic filtering,
 /// or, when nothing matches, the unmatched-language default.
 ///
-/// `None` only when the language map is empty, or held as written for the
-/// JSON-LD processor, which has nothing to serve and leaves the property as
-/// itself.
-pub(crate) fn negotiated_entry<'a>(language_property: &'a LanguageProperty, filter: &LanguageFilter) -> Option<NegotiatedEntry<'a>> {
-    let available = language_entries(language_property.language_map.read()?);
-    negotiate_entry(&available, filter)
-        .or_else(|| unmatched_language_entry(&available))
-        .map(AvailableLanguage::entry)
+/// `None` only when the language map is empty, which has nothing to serve and
+/// leaves the property as itself.
+pub(crate) fn negotiated_entry<'a>(language_map: &'a LanguageMap, filter: &LanguageFilter) -> Option<NegotiatedEntry<'a>> {
+    selected_entry(&language_entries(language_map), filter)
+}
+
+/// The entry the same filter selects of `language_map`, the map a property held
+/// before a change that answers it in `answered`: what the property was
+/// answered with then.
+///
+/// The filter's ranking decides as it does for the current map. Among the
+/// entries it ranks alike, which clause 4.15 lets the broker choose from, the
+/// one in `answered` comes first, so the two texts compare wherever they can.
+pub(crate) fn previous_entry<'a>(language_map: &'a LanguageMap, filter: &LanguageFilter, answered: Option<&LanguageMapKey>) -> Option<NegotiatedEntry<'a>> {
+    let mut available = language_entries(language_map);
+    // The sort is stable: the other entries keep the order of the map.
+    available.sort_by_key(|entry| answered != Some(entry.lang));
+    selected_entry(&available, filter)
+}
+
+/// The entry `filter` selects of `available`, or the unmatched-language
+/// default.
+fn selected_entry<'a>(available: &[NegotiatedEntry<'a>], filter: &LanguageFilter) -> Option<NegotiatedEntry<'a>> {
+    negotiate_entry(available, filter).or_else(|| unmatched_language_entry(available)).copied()
 }
 
 /// The entry served when no range of the filter matches: the `@none` default
 /// when present, else a tagged entry. Clause 4.15 lets the broker default to any
 /// supported language, and clause 5.7.2.5 makes it the `@none` entry if present.
-fn unmatched_language_entry<'a, 'b>(available: &'b [AvailableLanguage<'a>]) -> Option<&'b AvailableLanguage<'a>> {
-    available
-        .iter()
-        .find(|entry| matches!(entry.range, AvailableLanguageRange::Default))
-        .or_else(|| available.iter().find(|entry| matches!(entry.range, AvailableLanguageRange::Tag(_))))
+fn unmatched_language_entry<'a, 'b>(available: &'b [NegotiatedEntry<'a>]) -> Option<&'b NegotiatedEntry<'a>> {
+    available.iter().find(|entry| entry.tag().is_none()).or_else(|| available.first())
 }
 
-/// The entry clause 4.15 selects out of a language map.
-#[derive(Debug)]
+/// One entry of a language map: a candidate, and the one clause 4.15 selects.
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct NegotiatedEntry<'a> {
     /// The tag the entry is keyed by, or `@none`.
-    pub(crate) lang: LanguageMapKey,
+    pub(crate) lang: &'a LanguageMapKey,
     /// The text the entry carries.
     pub(crate) value: &'a LanguageMapValue,
 }
 
-/// The entry the wildcard range selects: a tagged one by preference, since
-/// RFC 4647 `*` matches any language tag, else the `@none` default.
-fn wildcard_entry<'a, 'b>(available: &'b [AvailableLanguage<'a>]) -> Option<&'b AvailableLanguage<'a>> {
-    available
-        .iter()
-        .find(|entry| matches!(entry.range, AvailableLanguageRange::Tag(_)))
-        .or_else(|| available.iter().find(|entry| matches!(entry.range, AvailableLanguageRange::Default)))
-}
-
-/// Pick the language-map entry the filter selects, by RFC 4647 basic filtering.
-fn negotiate_entry<'a, 'b>(available: &'b [AvailableLanguage<'a>], filter: &LanguageFilter) -> Option<&'b AvailableLanguage<'a>> {
-    for preference in filter.ordered() {
-        let range = preference.value();
-        match range {
-            LanguageRange::Wildcard => {
-                if let Some(entry) = wildcard_entry(available) {
-                    return Some(entry);
-                }
-            }
-            LanguageRange::Tag(_) => {
-                if let Some(entry) = available.iter().find(|entry| entry.matches_exact(range)) {
-                    return Some(entry);
-                }
-                if let Some(entry) = available.iter().find(|entry| entry.matches_filtering(range)) {
-                    return Some(entry);
-                }
-            }
+impl<'a> NegotiatedEntry<'a> {
+    /// The language tag the entry is keyed by; `None` for the `@none` default,
+    /// which no range of a filter matches.
+    const fn tag(&self) -> Option<&'a LanguageTag> {
+        match self.lang {
+            LanguageMapKey::None => None,
+            LanguageMapKey::Tag(tag) => Some(tag),
         }
     }
+}
 
-    None
+/// The entry the wildcard range selects: a tagged one by preference, since
+/// RFC 4647 `*` matches any language tag, else the `@none` default.
+fn wildcard_entry<'a, 'b>(available: &'b [NegotiatedEntry<'a>]) -> Option<&'b NegotiatedEntry<'a>> {
+    available.iter().find(|entry| entry.tag().is_some()).or_else(|| available.first())
+}
+
+/// The first entry whose tag `matches`.
+fn tagged_entry<'a, 'b>(available: &'b [NegotiatedEntry<'a>], matches: impl Fn(&LanguageTag) -> bool) -> Option<&'b NegotiatedEntry<'a>> {
+    available.iter().find(|entry| entry.tag().is_some_and(&matches))
+}
+
+/// Pick the language-map entry the filter selects, by RFC 4647 basic filtering
+/// (section 3.3.1): the tag a range names wins over a longer tag it prefixes.
+fn negotiate_entry<'a, 'b>(available: &'b [NegotiatedEntry<'a>], filter: &LanguageFilter) -> Option<&'b NegotiatedEntry<'a>> {
+    filter.ordered().into_iter().find_map(|preference| {
+        let range = preference.value();
+        match range {
+            LanguageRange::Wildcard => wildcard_entry(available),
+            LanguageRange::Tag(_) => tagged_entry(available, |tag| range.exact_matches(tag)).or_else(|| tagged_entry(available, |tag| range.matches(tag))),
+        }
+    })
 }
 
 /// The language map read as a list of what is available to select from.
-fn language_entries(language_map: &IndexMap<LanguageMapKey, LanguageMapValue>) -> Vec<AvailableLanguage<'_>> {
-    language_map.iter().map(|(key, value)| AvailableLanguage::from_entry(key, value)).collect()
-}
-
-#[derive(Debug)]
-/// One entry of a language map, as a candidate for negotiation.
-struct AvailableLanguage<'a> {
-    /// The tag this entry is keyed by, or the absence of one.
-    range: AvailableLanguageRange,
-    /// The text this entry carries.
-    value: &'a LanguageMapValue,
-}
-
-impl<'a> AvailableLanguage<'a> {
-    /// Construct from a typed language map entry. Infallible because keys are
-    /// already validated at deserialization time.
-    fn from_entry(key: &LanguageMapKey, value: &'a LanguageMapValue) -> AvailableLanguage<'a> {
-        let range = match key {
-            LanguageMapKey::None => AvailableLanguageRange::Default,
-            LanguageMapKey::Tag(tag) => AvailableLanguageRange::Tag(tag.clone()),
-        };
-        AvailableLanguage { range, value }
-    }
-
-    /// Case-insensitive exact match using [`LanguageRange::exact_matches`].
-    fn matches_exact(&self, range: &LanguageRange) -> bool {
-        match &self.range {
-            AvailableLanguageRange::Tag(tag) => range.exact_matches(tag),
-            AvailableLanguageRange::Default => false,
-        }
-    }
-
-    /// The negotiated entry this candidate answers with.
-    fn entry(&self) -> NegotiatedEntry<'a> {
-        NegotiatedEntry {
-            lang: match &self.range {
-                AvailableLanguageRange::Default => LanguageMapKey::None,
-                AvailableLanguageRange::Tag(tag) => LanguageMapKey::Tag(tag.clone()),
-            },
-            value: self.value,
-        }
-    }
-
-    /// RFC 4647 section 3.3.1 basic filtering using [`LanguageRange::matches`],
-    /// which an entry keyed by a longer tag the range prefixes passes too.
-    fn matches_filtering(&self, range: &LanguageRange) -> bool {
-        match &self.range {
-            AvailableLanguageRange::Tag(tag) => range.matches(tag),
-            AvailableLanguageRange::Default => false,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-/// What a language-map key names.
-enum AvailableLanguageRange {
-    /// The `@none` key: text with no language stated.
-    Default,
-    /// A BCP 47 language tag.
-    Tag(LanguageTag),
+fn language_entries(language_map: &LanguageMap) -> Vec<NegotiatedEntry<'_>> {
+    language_map.iter().map(|(lang, value)| NegotiatedEntry { lang, value }).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::language_negotiation::negotiated_entry;
+    use crate::language_negotiation::{negotiated_entry, previous_entry};
     use andromeda_http_headers::language::LanguageFilter;
-    use andromeda_ngsi_ld_model::attribute::{instance::Attribute, language_property::LanguageProperty};
+    use andromeda_ngsi_ld_model::attribute::language_property::{LanguageMap, LanguageMapKey};
     use sonic_rs::{Value, json};
 
-    /// A `LanguageProperty` carrying `map` as its language map.
-    fn language_property(map: &Value) -> LanguageProperty {
-        let attribute: Attribute = sonic_rs::from_value(&json!({"type": "LanguageProperty", "languageMap": map})).expect("a language property");
-        let Attribute::LanguageProperty(language_property) = attribute else {
-            panic!("a LanguageProperty reads as a LanguageProperty");
-        };
-        language_property
+    /// The language map `map` spells.
+    fn language_map(map: &Value) -> LanguageMap {
+        sonic_rs::from_value(map).expect("a language map")
     }
 
     /// A language filter parsed from a `lang` value.
@@ -163,8 +116,8 @@ mod tests {
 
     /// The text and the tag of the entry `lang` selects, as written.
     fn negotiated(map: &Value, lang: &str) -> (Value, Value) {
-        let language_property = language_property(map);
-        let entry = negotiated_entry(&language_property, &filter(lang)).expect("an entry is served");
+        let map = language_map(map);
+        let entry = negotiated_entry(&map, &filter(lang)).expect("an entry is served");
         (
             sonic_rs::to_string(&entry.value)
                 .and_then(|text| sonic_rs::from_str::<Value>(&text))
@@ -233,5 +186,41 @@ mod tests {
         let (value, lang) = negotiated(&json!({"@none": "x", "en": "red"}), "*");
         pretty_assertions::assert_eq!(value, "red");
         pretty_assertions::assert_eq!(lang, "en");
+    }
+
+    /// The tag of the entry `lang` selects of the previous map `map` for a
+    /// property answered in `answered`.
+    fn previous(map: &Value, lang: &str, answered: &str) -> String {
+        let answered = LanguageMapKey::Tag(answered.parse().expect("a language tag"));
+        let map = language_map(map);
+        let entry = previous_entry(&map, &filter(lang), Some(&answered)).expect("an entry is served");
+        entry.lang.as_str().to_owned()
+    }
+
+    #[test]
+    fn a_previous_map_is_read_by_the_ranking_of_the_filter() {
+        let map = json!({"en": "north", "nl": "noord"});
+        pretty_assertions::assert_eq!(previous(&map, "nl", "en"), "nl");
+        pretty_assertions::assert_eq!(previous(&map, "nl;q=0.5,en", "nl"), "en");
+    }
+
+    /// Clause 4.15 lets any language answer a wildcard and an unmatched filter,
+    /// and RFC 4647 section 3.3.1 lets a range match several tags: the language
+    /// the current text is in is chosen among them.
+    #[test]
+    fn a_previous_map_answers_in_the_current_language_where_the_filter_leaves_the_choice() {
+        let map = json!({"en": "north", "nl": "noord"});
+        for lang in ["*", "de"] {
+            pretty_assertions::assert_eq!(previous(&map, lang, "nl"), "nl", "{lang}");
+        }
+        pretty_assertions::assert_eq!(previous(&json!({"fr-BE": "nord", "fr-CA": "nord"}), "fr", "fr-CA"), "fr-CA");
+        pretty_assertions::assert_eq!(previous(&map, "*", "fr"), "en");
+    }
+
+    /// Clause 5.7.2.5: the `@none` default answers an unmatched filter before
+    /// any tagged entry, in the previous map as in the current one.
+    #[test]
+    fn a_previous_default_entry_answers_an_unmatched_filter() {
+        pretty_assertions::assert_eq!(previous(&json!({"nl": "noord", "@none": "N"}), "de", "nl"), "@none");
     }
 }

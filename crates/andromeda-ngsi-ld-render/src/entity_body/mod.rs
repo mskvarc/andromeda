@@ -21,6 +21,7 @@ pub(crate) mod member_walk;
 pub(crate) mod negotiated_instance;
 pub(crate) mod notified_member;
 pub(crate) mod object_list_body;
+pub(crate) mod previous_member;
 pub(crate) mod reified_instance;
 pub(crate) mod reified_member;
 pub(crate) mod simplified_member;

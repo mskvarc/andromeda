@@ -59,11 +59,12 @@ impl<'a> MemberWalk<'a> {
 
     /// The entry clause 4.15 answers `attribute` with, as the `Property` it
     /// converts a `LanguageProperty` to. `None` for every other family, without
-    /// a `lang` filter, and for a language map that offers no entry: the
-    /// instance is then written as itself.
+    /// a `lang` filter, and for a language map that offers no entry, which is
+    /// empty or held as written for the JSON-LD processor: the instance is then
+    /// written as itself.
     pub(crate) fn negotiated(self, attribute: &'a Attribute) -> Option<NegotiatedEntry<'a>> {
         match attribute {
-            Attribute::LanguageProperty(language_property) => self.language_filter.and_then(|filter| negotiated_entry(language_property, filter)),
+            Attribute::LanguageProperty(language_property) => negotiated_entry(language_property.language_map.read()?, self.language_filter?),
             Attribute::Property(_)
             | Attribute::Relationship(_)
             | Attribute::VocabProperty(_)
@@ -74,10 +75,11 @@ impl<'a> MemberWalk<'a> {
         }
     }
 
-    /// The family an attribute of `family` is answered as when no instance of
-    /// it is: the `Property` of clause 4.15 for a `LanguageProperty` under a
-    /// `lang` filter, else the family the version fallback writes.
-    pub(crate) const fn emptied_family(self, family: AttributeType) -> AttributeType {
+    /// The family an attribute of `family` is answered as when it answers with
+    /// no value of its own, being deleted or left without an instance: the
+    /// `Property` clause 4.15 converts a `LanguageProperty` to under a `lang`
+    /// filter, else its own.
+    pub(crate) const fn converted_family(self, family: AttributeType) -> AttributeType {
         match family {
             AttributeType::LanguageProperty if self.language_filter.is_some() => AttributeType::Property,
             AttributeType::LanguageProperty
@@ -87,7 +89,7 @@ impl<'a> MemberWalk<'a> {
             | AttributeType::GeoProperty
             | AttributeType::JsonProperty
             | AttributeType::ListProperty
-            | AttributeType::ListRelationship => self.written_family(family),
+            | AttributeType::ListRelationship => family,
         }
     }
 

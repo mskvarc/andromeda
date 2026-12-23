@@ -257,6 +257,42 @@ fn lang_reduces_language_properties() {
     );
 }
 
+/// Clause 4.15 converts the family and the value alone: the instance keeps the
+/// `instanceId` of clause 4.5.7, the system times of clause 4.8 and its
+/// expiry. A deletion (clause 4.5.18.2) is the Null under `@none`, converted
+/// like any other entry, at its `deletedAt`.
+#[test]
+fn lang_keeps_the_members_of_an_instance() {
+    let body = evolution(json!({"label": [
+        {
+            "type": "LanguageProperty", "languageMap": {"en": "north", "nl": "noord"}, "valueType": "langString",
+            "observedAt": "2025-01-01T00:00:00Z", "createdAt": "2025-01-01T00:00:01Z", "modifiedAt": "2025-01-01T00:00:02Z",
+            "expiresAt": "2035-01-01T00:00:00Z", "instanceId": "urn:ngsi-ld:attribute:instance:1", "datasetId": "urn:ngsi-ld:Dataset:a",
+            "accuracy": {"type": "Property", "value": 1}
+        },
+        {
+            "type": "LanguageProperty", "languageMap": {"@none": "urn:ngsi-ld:null"},
+            "deletedAt": "2025-01-02T00:00:00Z", "instanceId": "urn:ngsi-ld:attribute:instance:2"
+        }
+    ]}));
+    let filter = LanguageFilter::parse("nl").expect("a language filter");
+    assert_eq!(
+        written(&body, NORMALIZED, None, Some(&filter))["label"],
+        json!([
+            {
+                "type": "Property", "value": "noord", "lang": "nl",
+                "observedAt": "2025-01-01T00:00:00Z", "createdAt": "2025-01-01T00:00:01Z", "modifiedAt": "2025-01-01T00:00:02Z",
+                "expiresAt": "2035-01-01T00:00:00Z", "instanceId": "urn:ngsi-ld:attribute:instance:1", "datasetId": "urn:ngsi-ld:Dataset:a",
+                "accuracy": {"type": "Property", "value": 1}
+            },
+            {
+                "type": "Property", "value": "urn:ngsi-ld:null", "lang": "@none",
+                "deletedAt": "2025-01-02T00:00:00Z", "instanceId": "urn:ngsi-ld:attribute:instance:2"
+            }
+        ])
+    );
+}
+
 /// Clauses 4.15, 4.5.9: a `LanguageProperty` negotiated against `lang=nl` is
 /// written as a Property whose pairs hold the texts, one that has no Dutch text
 /// holding its `@none` default (clause 5.7.2.5), and a deletion its Null.

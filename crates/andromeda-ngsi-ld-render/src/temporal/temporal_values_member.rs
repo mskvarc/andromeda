@@ -79,7 +79,7 @@ impl<'a> ValuesMember<'a> {
         if gathered.is_empty() {
             let emptied = self.attribute.family().map(|family| FamilyObject {
                 dataset_id: None,
-                family: self.walk.emptied_family(family),
+                family: self.walk.written_family(self.walk.converted_family(family)),
                 instances: Vec::new(),
             });
             return emptied.into_iter().collect();

@@ -189,7 +189,7 @@ struct SimplifiedInstance<'a> {
 
 impl Serialize for SimplifiedInstance<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let family = simplified_family(self.walk, self.source.attribute_type());
+        let family = simplified_family(self.walk, self.walk.converted_family(self.source.attribute_type()));
         match self.report.null(family) {
             Some(null) => simplified_null(serializer, family, null),
             None => SimplifiedTyped {

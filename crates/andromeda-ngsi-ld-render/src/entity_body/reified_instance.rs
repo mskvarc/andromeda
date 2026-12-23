@@ -18,7 +18,7 @@ use crate::{
         linked_entities::{list_as_relationship_entities, list_relationship_entities, relationship_entities},
         member_walk::MemberWalk,
         negotiated_instance::NegotiatedInstance,
-        notified_member::{InstanceReport, previous_value_of},
+        notified_member::InstanceReport,
         reified_member::Reification,
         value_body::ValueBody,
     },
@@ -94,7 +94,7 @@ impl<'a> ReifiedInstance<'a> {
     fn bare_value(&self, generalized: Option<&GeneralizedValue>) -> Option<BareValue<'a>> {
         if self.standing == InstanceStanding::AmongInstances
             || self.report.deleted_at.is_some()
-            || self.previous_member().is_some()
+            || self.previous().is_some()
             || self.carries_qualifier()
             || !carries_nothing(self.attribute.common(), |member| self.keeps(member))
         {
@@ -138,25 +138,9 @@ impl<'a> ReifiedInstance<'a> {
         (unit_code && self.keeps(InstanceMember::UnitCode)) || (value_type && self.keeps(InstanceMember::ValueType))
     }
 
-    /// The previous member the instance is written with: the one a
-    /// notification reports, or else the one the instance carries, as its
-    /// written family writes it.
-    ///
-    /// A reported previous instance gives its value only when it spells the
-    /// value member of this instance's family: clause 5.6.19 lets a change
-    /// replace an attribute's family, and each family prohibits the other
-    /// families' previous members (clauses 4.5.2.2 and 4.5.21.2), so a value
-    /// in another family's spelling is no previous value of this one.
-    fn previous_member(&self) -> Option<FamilyValue<'a>> {
-        let (reification, written) = (self.reification, self.written_family());
-        match self
-            .report
-            .previous
-            .and_then(|previous| previous_value_of(previous, self.attribute.attribute_type()))
-        {
-            Some(previous) => Some(FamilyValue::current(previous, reification).written_as(written)),
-            None => FamilyValue::previous(self.attribute, reification).map(|previous| previous.written_as(written)),
-        }
+    /// The previous member the instance is written with as its own family.
+    fn previous(&self) -> Option<FamilyValue<'a>> {
+        self.previous_member(self.attribute.attribute_type(), None)
     }
 
     /// Whether the instance names its family in `type`: always in the
@@ -204,14 +188,8 @@ impl<'a> ReifiedInstance<'a> {
 
 impl Serialize for ReifiedInstance<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if let Some(entry) = self.walk.negotiated(self.attribute) {
-            return NegotiatedInstance {
-                entry,
-                common: self.attribute.common(),
-                reification: self.reification,
-                walk: self.nested(),
-            }
-            .serialize(serializer);
+        if let Some(negotiated) = NegotiatedInstance::of(*self) {
+            return negotiated.serialize(serializer);
         }
         let generalized = match self.reification {
             Reification::Concise => self.generalized_value().map_err(S::Error::custom)?,
@@ -245,7 +223,7 @@ impl ReifiedInstance<'_> {
             None => object.serialize_entry(family.compact_value_key(), &self.current())?,
         }
         self.serialize_qualifiers(object)?;
-        serialize_present(object, family.previous_key(), self.previous_member())?;
+        serialize_present(object, family.previous_key(), self.previous())?;
         if self.null().is_some() {
             return Ok(());
         }
