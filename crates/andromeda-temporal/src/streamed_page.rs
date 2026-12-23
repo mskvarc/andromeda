@@ -17,7 +17,6 @@ use crate::{
     port::history_reader::{HistoryStream, TemporalHistoryOutcome},
     read::{
         compacted_history::compact_history,
-        emptied_entity::EmptiedEntity,
         query::{answers, settle_entity},
         rendered_entity::{history_page, render_history_page},
         response_cut::ResponseCut,
@@ -29,7 +28,11 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{temporal_body::TemporalBody, temporal_history::TemporalHistory};
-use andromeda_ngsi_ld_query::{page_reach::PageReach, projection::expanded_projection::ExpandedProjection, temporal::compiled::CompiledTemporalQuery};
+use andromeda_ngsi_ld_query::{
+    page_reach::PageReach,
+    projection::expanded_projection::ExpandedProjection,
+    temporal::{compiled::CompiledTemporalQuery, emptied_entity::EmptiedEntity},
+};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_telemetry::operation::{OpenOperation, Outcome};
 use futures::{StreamExt, TryStreamExt, stream::Fuse};
@@ -187,9 +190,9 @@ impl StreamedTemporalPage {
         self.reach
     }
 
-    /// The number of Entities the page selected: the most it answers with,
-    /// since an Entity with no history in the window, or one that cannot be
-    /// read, is left out.
+    /// The number of Entities the page selected: the most it answers with, for
+    /// one deleted after it was selected, or one that cannot be read, is left
+    /// out.
     #[must_use]
     pub const fn members(&self) -> usize {
         self.members
@@ -211,10 +214,10 @@ impl StreamedTemporalPage {
     /// The history of the next Entity the page answers with, or `None` once
     /// the page has ended.
     ///
-    /// An Entity the window selects no history of is left out, unless
-    /// `datasetId` or the projection reduced it after its selection (clauses
-    /// 5.7.4.4 and 5.7.4.5); one whose history does
-    /// not read back or render is left out with a warning.
+    /// An Entity the window selects no history of is left out, unless `q`, the
+    /// geo-query, `datasetId` or the projection emptied it after its selection
+    /// (clauses 5.7.4.4 and 5.7.4.5); one whose history does not read back or
+    /// render is left out with a warning.
     ///
     /// # Errors
     ///

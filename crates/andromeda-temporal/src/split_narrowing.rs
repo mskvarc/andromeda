@@ -10,14 +10,13 @@
 //! Attribute, and every other leaf holds as it held over the entity's
 //! gathered parts when the settlement judged them.
 //!
-//! An entity the narrowing leaves no instance is no part of the answer unless
-//! the query names a `datasetId`, as the local read leaves out an entity it
-//! reads no instance of (clause 5.7.4.4 step S8 removes Attributes, never the
-//! Entity).
+//! An entity the narrowing leaves no instance stays, as the store answers one
+//! held here whole: its parts selected it before any instance was left out, and
+//! the last step decides what its representation includes, not whether it is
+//! answered.
 
 use crate::{
     hop_targets::{HopReading, HopTargets},
-    read::dataset_step::DatasetStep,
     reduced_instance::ReducedInstance,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, identifier::Identifier};
@@ -56,12 +55,10 @@ impl SplitNarrowing {
     }
 
     /// Keep, of every entity of `entities` a source contributed to, the
-    /// instances that meet the query and geoquery restrictions, and leave out
-    /// one the narrowing leaves no instance when no `datasetId` keeps it. An
-    /// entity no source contributed to was narrowed by the store and is left
-    /// as it is, and so is an aggregated one, which is rendered from its
-    /// narrowed instances.
-    pub fn narrow(&self, entities: &mut Vec<TemporalHistory>, contributed: &ContributedEntities) {
+    /// instances that meet the query and geoquery restrictions. An entity no
+    /// source contributed to was narrowed by the store and is left as it is, and
+    /// so is an aggregated one, which is rendered from its narrowed instances.
+    pub fn narrow(&self, entities: &mut [TemporalHistory], contributed: &ContributedEntities) {
         let restriction = InstanceRestriction::of(&self.compiled.entities);
         let attributes = restriction.narrowed_attributes();
         if attributes.is_empty() {
@@ -73,14 +70,14 @@ impl SplitNarrowing {
             linked: HopTargets::of(&self.hops, self.compiled.window),
             narrowing: self,
         };
-        let dataset_step = DatasetStep::of(&self.compiled);
-        entities.retain_mut(|history| match history {
-            TemporalHistory::Instances(document) if document.id().is_some_and(|entity_id| contributed.contains(entity_id)) => {
-                narrowing.narrow(document);
-                dataset_step == DatasetStep::Present || document.instance_count() > 0
+        for history in entities {
+            match history {
+                TemporalHistory::Instances(document) if document.id().is_some_and(|entity_id| contributed.contains(entity_id)) => {
+                    narrowing.narrow(document);
+                }
+                TemporalHistory::Instances(_) | TemporalHistory::Aggregates(_) => {}
             }
-            TemporalHistory::Instances(_) | TemporalHistory::Aggregates(_) => true,
-        });
+        }
     }
 }
 

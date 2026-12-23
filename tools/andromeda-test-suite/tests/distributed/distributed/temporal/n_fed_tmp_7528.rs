@@ -19,9 +19,9 @@ use http::{HeaderValue, Method, StatusCode};
 const SOURCE_PATH: &str = "/a/ngsi-ld/v1/temporal/entities";
 
 /// Pins: over a source answering the temperature average 21 of Room 1 in the dataset a and Rooms 2 and 3 by `id` and `type`
-/// alone, Query Temporal Evolution as `aggregatedValues` avg with the `datasetId` a answers the 21 and asks the source once,
-/// with attrs=temperature and without a list. Without attrs, and with pick=id,type,temperature, it answers Rooms 2 and 3 by
-/// `id` and `type`, and asks once more for the latest instances with the pick alone. It never asks for a history
+/// alone, Query Temporal Evolution as `aggregatedValues` avg with the `datasetId` a answers the 21 and Rooms 2 and 3 by
+/// `id` and `type`, with attrs=temperature, without a list and with pick=id,type,temperature. It asks the source once, and
+/// once more for the latest instances with the pick alone, and never for a history
 /// Clause: 5.7.4.4, 4.5.19
 /// Recorded: step S8 leaves an entity without an instance of the named datasets in the result without an Attribute, so its
 /// source has nothing to aggregate. A source isn't told the pick, and may leave an entity out over an Attribute outside it
@@ -77,17 +77,15 @@ async fn n_fed_tmp_7528_an_entity_a_source_answers_without_an_aggregate_is_not_a
         expect_that!(answer.headers().get("ngsild-warning"), none(), "{list:?}");
         expect_that!(answer.body(), json_equals("$[0].id", rooms[0].id.to_string()), "{list:?}");
         expect_that!(answer.body(), json_equals("$[0].temperature.avg[0][0]", 21), "{list:?}");
-        if list.is_none_or(|(name, _)| name == "pick") {
-            expect_that!(answer.body(), json_count("$", 3), "{list:?}");
-            for (position, room) in rooms.iter().enumerate().skip(1) {
-                expect_that!(answer.body(), json_equals(&format!("$[{position}].id"), room.id.to_string()), "{list:?}");
-                expect_that!(
-                    answer.body(),
-                    json_equals(&format!("$[{position}].type"), room.entity_type.to_string()),
-                    "{list:?}"
-                );
-                expect_that!(answer.body(), json_absent(&format!("$[{position}].temperature")), "{list:?}");
-            }
+        expect_that!(answer.body(), json_count("$", 3), "{list:?}");
+        for (position, room) in rooms.iter().enumerate().skip(1) {
+            expect_that!(answer.body(), json_equals(&format!("$[{position}].id"), room.id.to_string()), "{list:?}");
+            expect_that!(
+                answer.body(),
+                json_equals(&format!("$[{position}].type"), room.entity_type.to_string()),
+                "{list:?}"
+            );
+            expect_that!(answer.body(), json_absent(&format!("$[{position}].temperature")), "{list:?}");
         }
         let asked = source.received_on(Method::GET, SOURCE_PATH).await?.len();
         expect_that!(asked - asked_before, eq(requests), "{list:?}");

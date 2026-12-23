@@ -20,7 +20,7 @@ use crate::{
     port::{history_reader::MergedAggregationOutcome, read_scope::ScopeReach},
     query_reading::QueryReading,
     query_warning_reason::TemporalQueryWarningReason,
-    read::{emptied_entity::EmptiedEntity, requested_attributes},
+    read::requested_attributes,
     result_bound::ResultBound,
     service::{TemporalQueryWarning, TemporalService},
 };
@@ -31,7 +31,7 @@ use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Id
 use andromeda_ngsi_ld_model::temporal::{aggregation_row::TemporalAggregationRow, temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::{
     projection::attrs_selection::AttrsAdmission,
-    temporal::{compiled::CompiledTemporalQuery, source_answers::SourceAnswers, window::TemporalWindow},
+    temporal::{compiled::CompiledTemporalQuery, emptied_entity::EmptiedEntity, source_answers::SourceAnswers, window::TemporalWindow},
 };
 use andromeda_ngsi_ld_render::temporal::whole_range::WholeRange;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
@@ -41,7 +41,7 @@ use chrono::Utc;
 /// warnings of the parts or entities that could not be rendered.
 #[derive(Debug, Default)]
 pub struct MergedRendering {
-    /// One aggregated representation per entity the window selects history of.
+    /// One aggregated representation per entity the query selects.
     pub entities: Vec<TemporalHistory>,
     /// One warning per answered part, or entity, that could not be read or
     /// rendered (clause 6.3.17).
@@ -57,6 +57,10 @@ impl TemporalService {
     /// part together, so each entity is aggregated over its whole window, or
     /// the `lastN` it asks for, and the response's common bound is applied to
     /// the merge.
+    ///
+    /// An answer without an instance is of an entity its source selected and `q`,
+    /// the geo-query or the `datasetId`s left none there, so it joins the others
+    /// and gives the entity its types.
     ///
     /// The key instances of a part take no part in the entity but for the group
     /// its aggregated instances fall in: they give it no type and hold nothing
@@ -93,6 +97,7 @@ impl TemporalService {
         compiled.instances.page = compiled.instances.page.unpaged();
         let compiled = compiled;
         let emptied = EmptiedEntity::of(&compiled);
+        let emptied_parts = params.emptied_entity();
         let requested = requested_attributes(&compiled)?;
         let entity_ids: Vec<Identifier> = parts
             .iter()
@@ -117,9 +122,7 @@ impl TemporalService {
             let mut named: Vec<EntityTypeName> = local_types.remove(&entity_id).unwrap_or_default();
             let mut held_elsewhere = false;
             for answer in answered {
-                // A source that keeps the named datasets itself answers an
-                // entity whose data is of others without any (step S8).
-                let joins = holds_data_in(&answer, compiled.window) || (params.names_datasets() && answer.instance_count() == 0);
+                let joins = holds_data_in(&answer, compiled.window) || (answer.instance_count() == 0 && emptied_parts == EmptiedEntity::Answered);
                 held_elsewhere |= joins;
                 match answered_history(answer, recorded_at) {
                     Ok(history) => {
@@ -132,9 +135,10 @@ impl TemporalService {
                 }
             }
             let entity_types = distinct_types(named);
-            // An entity `datasetId` or the projection left no instance to
-            // aggregate still answers when the window selects history of it. One
-            // selected here that no part names a type of was deleted since.
+            // An entity `q`, the geo-query, `datasetId` or the projection left no
+            // instance to aggregate still answers when the window selects history
+            // of it. One selected here that no part names a type of was deleted
+            // since.
             let held = (local == LocalPart::Included && !entity_types.is_empty()) || held_elsewhere;
             for answer in keys {
                 match answered_history(answer, recorded_at) {

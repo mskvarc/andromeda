@@ -36,6 +36,16 @@ impl TemporalHistory {
         }
     }
 
+    /// Whether the history names a type of its entity, as every representation
+    /// of one does (clause 4.5.1).
+    #[must_use]
+    pub fn names_a_type(&self) -> bool {
+        match self {
+            TemporalHistory::Instances(document) => !document.types().is_empty(),
+            TemporalHistory::Aggregates(entity) => entity.type_.iter().next().is_some(),
+        }
+    }
+
     /// Put `other`'s history of the same entity beside this one, as `mode`
     /// says. Histories in different representations cannot be put together, so
     /// the one held stays.

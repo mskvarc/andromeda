@@ -16,17 +16,18 @@
 //! series, for all the concerned Attributes of an Entity, does not include
 //! data corresponding to the temporal query interval, then such Entity [...]
 //! shall not appear in the final result set". An entity a source answered
-//! without any instance to a query naming `datasetId`s does join: step S8 of
-//! clause 5.7.4.4 leaves an entity whose data in the interval is of other
-//! datasets in the result set, and only removes its attributes.
+//! without any instance does join where the source applied a step of the query
+//! that leaves out instances of the entities it selected: the entity is in the
+//! result set, and what it held in the interval is no part of its
+//! representation.
 
-use crate::outcome::ForwardedTemporalEntities;
+use crate::{outcome::ForwardedTemporalEntities, split_entities::SplitEntities};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     registration::forwarding_mode::ForwardingMode,
     temporal::{temporal_document::MergeMode, temporal_history::TemporalHistory},
 };
-use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
+use andromeda_ngsi_ld_query::temporal::{emptied_entity::EmptiedEntity, window::TemporalWindow};
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use indexmap::IndexMap;
 
@@ -47,48 +48,58 @@ fn supplements_last(received: &mut [ForwardedTemporalEntities]) {
     received.sort_by_key(|answer| matches!(merge_mode(answer.mode), MergeMode::Auxiliary));
 }
 
-/// What an entity a source answers a temporal query with, and gives no data of,
-/// stands for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DatalessEntity {
-    /// An entity with nothing in the interval, which is in no result set.
-    Unselected,
-    /// An entity whose data in the interval is of datasets the query does not
-    /// name, which stays in the result set without it.
-    Selected,
+/// What an entity stands for that a source asked for `params` under `split`
+/// answers and gives no data of.
+///
+/// A source of a split query is told neither a filter nor, where there is one,
+/// the `datasetId`s. It then leaves out no instance it holds in the interval,
+/// and an entity it gives none of has nothing there.
+#[must_use]
+pub fn emptied_at_a_source(params: &TemporalQueryParameters, split: SplitEntities) -> EmptiedEntity {
+    match split {
+        SplitEntities::Split if params.filters_merged_entities() => EmptiedEntity::LeftOut,
+        SplitEntities::Split | SplitEntities::Complete => params.emptied_entity(),
+    }
 }
 
-impl DatalessEntity {
-    /// What a source answering `params` means by one.
-    #[must_use]
-    pub fn of(params: &TemporalQueryParameters) -> DatalessEntity {
-        if params.names_datasets() {
-            DatalessEntity::Selected
-        } else {
-            DatalessEntity::Unselected
-        }
-    }
+/// The entities of `answered`, what the sources asked for `params` under
+/// `split` answered, that hold no data and the `attrs` list selects all the
+/// same: a source told the list applied it before it left out their instances.
+/// None of a split query, whose sources are not told it.
+pub fn listed_without_data<'h>(
+    answered: impl IntoIterator<Item = &'h TemporalHistory>,
+    params: &TemporalQueryParameters,
+    split: SplitEntities,
+) -> impl Iterator<Item = &'h Identifier> {
+    let emptied = match split {
+        SplitEntities::Split => EmptiedEntity::LeftOut,
+        SplitEntities::Complete => emptied_at_a_source(params, split),
+    };
+    answered
+        .into_iter()
+        .filter(move |entity| emptied == EmptiedEntity::Answered && !entity.holds_data())
+        .filter_map(TemporalHistory::id)
 }
 
 /// Narrow a source's `entity` to `window`, and say whether it still joins:
 /// without a temporal query it always does, under one while it holds data in
-/// the window, or came without any and `dataless` keeps it.
-fn in_window(entity: &mut TemporalHistory, window: TemporalWindow, dataless: DatalessEntity) -> bool {
-    let kept_without_data = dataless == DatalessEntity::Selected && !entity.holds_data();
+/// the window, or came without any and `emptied` answers it.
+fn in_window(entity: &mut TemporalHistory, window: TemporalWindow, emptied: EmptiedEntity) -> bool {
+    let kept_without_data = emptied == EmptiedEntity::Answered && !entity.holds_data();
     entity.retain_window(window);
     !window.interval.is_bounded() || entity.holds_data() || kept_without_data
 }
 
 /// Merge local and forwarded temporal query entities by entity identifier,
 /// each source's part narrowed to `window`, the instances of each ordered by
-/// its time property. An entity a source gave no data of joins as `dataless`
+/// its time property. An entity a source gave no data of joins as `emptied`
 /// says.
 #[must_use]
 pub fn merge_temporal_query_results(
     local_entities: Vec<TemporalHistory>,
     mut remote_results: Vec<ForwardedTemporalEntities>,
     window: TemporalWindow,
-    dataless: DatalessEntity,
+    emptied: EmptiedEntity,
 ) -> Vec<TemporalHistory> {
     if remote_results.is_empty() {
         return local_entities;
@@ -106,7 +117,7 @@ pub fn merge_temporal_query_results(
     for forwarded in remote_results {
         let mode = merge_mode(forwarded.mode);
         for mut remote_entity in forwarded.entities {
-            if !in_window(&mut remote_entity, window, dataless) {
+            if !in_window(&mut remote_entity, window, emptied) {
                 continue;
             }
             let Some(remote_id) = remote_entity.id().cloned() else {
@@ -140,7 +151,7 @@ pub fn merge_temporal_retrieve_results(
     for forwarded in remote_results {
         let mode = merge_mode(forwarded.mode);
         for mut remote_entity in forwarded.entities {
-            if !in_window(&mut remote_entity, window, DatalessEntity::Unselected) {
+            if !in_window(&mut remote_entity, window, EmptiedEntity::LeftOut) {
                 continue;
             }
             match &mut result {

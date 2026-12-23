@@ -133,11 +133,11 @@ async fn a_disjunction_keeps_an_instance_the_other_attribute_satisfies() {
 
 /// `speed<50;speed>90` selects an Entity whose speeds 30 and 100 each meet a
 /// term, but no single instance meets both, so no `speed` instance is kept.
-/// The Entity keeps its other Attributes, and one left with no instance is no
-/// part of the answer, as the local read leaves out an Entity it reads no
-/// instance of.
+/// The Entity keeps its other Attributes, and one left with no instance stays:
+/// step S2 of clause 5.7.4.4 selected it "against all the Attribute instances",
+/// and the last step decides what is included in its representation.
 #[tokio::test]
-async fn a_conjunction_no_single_instance_meets_keeps_no_instance_of_it() {
+async fn a_conjunction_no_single_instance_meets_keeps_the_entity_and_no_instance_of_it() {
     let restricted = "q=%22https://example.com/speed%22%3C50%3B%22https://example.com/speed%22%3E90";
     let with_brand = vehicle(json!({
         "speed": [observed(30, 1), observed(100, 2)],
@@ -148,7 +148,12 @@ async fn a_conjunction_no_single_instance_meets_keeps_no_instance_of_it() {
     pretty_assertions::assert_eq!(kept(&entities, SPEED), Vec::<DateTime<Utc>>::new());
     pretty_assertions::assert_eq!(kept(&entities, BRAND), vec![at("2020-08-01T12:01:00Z")]);
     let speed_only = vehicle(json!({"speed": [observed(30, 1), observed(100, 2)]})).await;
-    assert!(narrowed(query(restricted), speed_only).await.is_empty());
+    let entities = narrowed(query(restricted), speed_only).await;
+    let left: Vec<_> = entities
+        .iter()
+        .map(|entity| (entity.id(), entity.names_a_type(), entity.instance_count()))
+        .collect();
+    pretty_assertions::assert_eq!(left, vec![(Some(&uri(VEHICLE)), true, 0)]);
 }
 
 /// Clause 5.7.4.4 keeps the `GeoProperty` instances that meet the geo-query,

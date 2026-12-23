@@ -128,6 +128,8 @@ mod n_tmp_qry_9403;
 mod n_tmp_qry_9404;
 mod n_tmp_qry_9650;
 mod n_tmp_qry_9651;
+mod n_tmp_qry_9652;
+mod n_tmp_qry_9653;
 mod o_tmp_qry_0001;
 mod o_tmp_qry_0003;
 mod o_tmp_qry_0010;

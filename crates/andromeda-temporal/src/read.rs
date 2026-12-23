@@ -10,7 +10,7 @@ use crate::{
         read_scope::{ScopeReach, TemporalReadScope},
     },
     query_reading::QueryReading,
-    read::{emptied_entity::EmptiedEntity, rendered_entity::HistoryPresence},
+    read::rendered_entity::HistoryPresence,
     requested_identifiers::RequestedIdentifiers,
     service::{TemporalReadResult, TemporalService},
     temporal_invariant::TemporalInvariant,
@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
     projection::{attrs_selection::AttrsAdmission, expanded_projection::ExpandedProjection, returned_attributes::ReturnedAttributes},
-    temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, source_answers::SourceAnswers},
+    temporal::{compiled::CompiledTemporalQuery, emptied_entity::EmptiedEntity, instance_page::InstancePage, source_answers::SourceAnswers},
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_telemetry::temporal::{self, TemporalOperation};
@@ -297,12 +297,8 @@ mod assembled_page;
 pub(crate) mod compacted_history;
 /// Answering a page with a direction one Entity at a time at its common cut.
 mod cut_page;
-/// Whether a temporal read carries the `datasetId` step.
-pub(crate) mod dataset_step;
 /// What the edges of a page's streams settle before any value is read.
 mod edge_settlement;
-/// What an Entity a temporal read finds no history of stands for.
-pub(crate) mod emptied_entity;
 /// Rendering the contributed entities of a split query over their merged instances.
 pub(crate) mod merged_rendering;
 /// Query Temporal Evolution of Entities (clause 5.7.4).

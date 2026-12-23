@@ -8,6 +8,7 @@
 //! named datasets of its own part, and no step reads what it leaves out.
 
 use crate::query::temporal::TemporalQueryParameters;
+use andromeda_ngsi_ld_query::temporal::emptied_entity::EmptiedEntity;
 
 impl TemporalQueryParameters {
     /// Whether the query carries a values filter, a geoquery or a Scope query,
@@ -38,6 +39,14 @@ impl TemporalQueryParameters {
         self.names_datasets() || self.selects_over_every_dataset()
     }
 
+    /// What an entity stands for that a holder answers the query with and gives
+    /// no instance of, the holder having applied to its own part all of the
+    /// query but `pick` and `omit`, which this broker applies to every part.
+    #[must_use]
+    pub fn emptied_entity(&self) -> EmptiedEntity {
+        EmptiedEntity::narrowed_by(self.q.as_ref(), self.geo.0.as_ref(), self.dataset_id.as_deref().unwrap_or_default())
+    }
+
     /// This query without its Attribute list: what a source is asked in its
     /// place when the list selects by instances asked for apart.
     #[must_use]
@@ -52,6 +61,7 @@ impl TemporalQueryParameters {
 #[cfg(test)]
 mod tests {
     use crate::query::temporal::TemporalQueryParameters;
+    use andromeda_ngsi_ld_query::temporal::emptied_entity::EmptiedEntity;
     use pretty_assertions::assert_eq;
 
     fn query(raw: &str) -> TemporalQueryParameters {
@@ -83,5 +93,28 @@ mod tests {
         assert!(query("datasetId=@none").names_datasets() && !query("attrs=speed").names_datasets());
         assert!(query("datasetId=@none").leaves_out_instances() && query("attrs=speed").leaves_out_instances());
         assert!(!query("type=Vehicle").leaves_out_instances());
+    }
+
+    /// Clause 5.7.4.4: the last step keeps the instances "which meet the
+    /// temporal, query and geoquery restrictions" and step S8 those of the named
+    /// datasets. The Scope query and the list select entities, and a holder is
+    /// not told of the projection.
+    #[test]
+    fn a_filter_or_a_dataset_may_leave_a_selected_entity_no_instance() {
+        for (raw, emptied) in [
+            ("type=Vehicle", EmptiedEntity::LeftOut),
+            ("attrs=speed", EmptiedEntity::LeftOut),
+            ("scopeQ=/Madrid", EmptiedEntity::LeftOut),
+            ("pick=id,type,speed", EmptiedEntity::LeftOut),
+            ("q=speed%3E50;speed%3C60", EmptiedEntity::Answered),
+            (
+                "georel=near%3BmaxDistance%3D%3D3000&geometry=Point&coordinates=%5B-3.7%2C40.4%5D",
+                EmptiedEntity::Answered,
+            ),
+            ("datasetId=@none", EmptiedEntity::Answered),
+            ("attrs=speed&q=speed%3E50&omit=speed", EmptiedEntity::Answered),
+        ] {
+            assert_eq!(query(raw).emptied_entity(), emptied, "{raw}");
+        }
     }
 }

@@ -9,11 +9,13 @@
 //! judged and reduced here, after the `q`, geo and Scope filters read the
 //! attributes the list leaves out and before `lastN`, the page and the count.
 //!
-//! What selects an entity is an instance of a named attribute in any of its
-//! parts, whatever its `datasetId`: clause 5.7.4.4 keeps the instances of the
-//! datasets a query names at step S8, once the entities are selected, and
-//! removes attributes there, never the Entity. The entities the parts select
-//! are therefore read off the parts themselves, before any is narrowed.
+//! What selects an entity is an instance of a named attribute in the interval
+//! in any of its parts (step S1), whatever its `datasetId` and whether or not it
+//! meets `q` and the geo-query alone: clause 5.7.4.4 leaves instances out once
+//! the entities are selected, at step S8 those of the datasets a query does not
+//! name and at the last step those the restrictions leave out, and never the
+//! Entity. The entities the parts select are therefore read off the parts
+//! themselves, before any is narrowed.
 
 use crate::{error::TemporalError, history_projection::HistoryProjection, service::TemporalService};
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -27,9 +29,9 @@ use std::collections::HashSet;
 impl TemporalService {
     /// The entities of the unmerged `parts` that the `attrs` of `params`
     /// selects by one of them: those a part of which names an attribute of the
-    /// list, one whose every instance lies past the cut of its page included;
-    /// none when the query has no list. `context` is the request context, whose
-    /// names the aggregates carry.
+    /// list with an instance in the window of `params`, one whose every instance
+    /// lies past the cut of its page included; none when the query has no list.
+    /// `context` is the request context, whose names the aggregates carry.
     ///
     /// Naming `scope` keeps the Scope of a selected Entity and selects none, as
     /// the store reads the list: step S1 looks for the instances of Attributes,
@@ -38,7 +40,8 @@ impl TemporalService {
     /// # Errors
     ///
     /// Returns [`TemporalError::Query`] when a name of the list, or the name of
-    /// an aggregated attribute, does not expand through `context`.
+    /// an aggregated attribute, does not expand through `context`, and when the
+    /// window cannot be read back, which validation has already ruled out.
     pub async fn selected_by_a_part<'h>(
         &self,
         parts: impl IntoIterator<Item = &'h TemporalHistory>,
@@ -48,12 +51,13 @@ impl TemporalService {
         let Some(attrs) = self.attribute_list(params, context).await? else {
             return Ok(HashSet::new());
         };
+        let window = params.window()?;
         let parts: Vec<&TemporalHistory> = parts.into_iter().collect();
         let index = self.aggregated_index(parts.iter().copied(), context).await?;
         let selection = HistoryProjection::naming(&attrs);
         Ok(parts
             .into_iter()
-            .filter(|part| selection.keeps_an_attribute_of(part, &index))
+            .filter(|part| selection.keeps_an_attribute_within(part, &index, window))
             .filter_map(TemporalHistory::id)
             .cloned() // clone: the parts are merged once the entities are known
             .collect())
@@ -65,8 +69,8 @@ impl TemporalService {
     ///
     /// The entities `selected` names stay whatever they hold: the list selected
     /// them by a part, which a page cut before the first instance of a named
-    /// attribute (clause 6.3.10) or the `datasetId`s of the query may have left
-    /// without one.
+    /// attribute (clause 6.3.10), a filter or the `datasetId`s of the query may
+    /// have left without one.
     ///
     /// # Errors
     ///

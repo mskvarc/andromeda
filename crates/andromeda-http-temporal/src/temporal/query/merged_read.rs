@@ -9,11 +9,11 @@
 //! is left.
 //!
 //! What a merged entity holds is not always what selected it. A page may be cut
-//! before the first instance of a listed attribute, and the `datasetId`s leave
-//! out the instances of the others, so the parts say which entities the list
-//! selects. An entity gathered whole to decide a filter is cut by no page and
-//! holds every instance the filter kept: without a `datasetId` one the filter
-//! left no listed attribute of is not selected, as the store decides it.
+//! before the first instance of a listed attribute, `q` and the geo-query keep
+//! the instances that meet them, and the `datasetId`s leave out the instances of
+//! the others, so the parts say which entities the list selects, as the store
+//! says it of an entity held here whole: by the instances they hold in the
+//! interval, before any is left out.
 
 use crate::temporal::{
     ProblemResponse,
@@ -38,7 +38,7 @@ use crate::temporal::{
         unread_entities,
     },
 };
-use andromeda_federation::split_entities::SplitEntities;
+use andromeda_federation::{split_entities::SplitEntities, temporal_result::listed_without_data};
 use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
@@ -207,10 +207,8 @@ async fn reduced_merge(
 }
 
 /// The entities the request's `attrs` selects whatever the merge leaves of
-/// them: the ones the store selected, and the ones a part of which names a
-/// listed attribute. Where the entities a source contributed to were gathered
-/// whole and no `datasetId` narrows them, what they hold once the filters are
-/// decided selects them instead.
+/// them: the ones the store selected, the ones a part of which names a listed
+/// attribute, and the ones a source told the list answers without an instance.
 ///
 /// # Errors
 ///
@@ -222,19 +220,17 @@ async fn selected_entities(
     forwarded: Option<&ForwardedHistory>,
     instance: &Uri,
 ) -> Result<HashSet<Identifier>, ProblemResponse> {
-    match merge.shape {
-        ContributionShape::GatheredWhole(_) if !merge.params.names_datasets() => {
-            let decided_here = merge.held_here.iter().filter(|entity_id| !merge.contributed.contains(entity_id));
-            return Ok(decided_here.cloned().collect()); // clone: the entities held here outlive the merge that reads them
-        }
-        ContributionShape::GatheredWhole(_) | ContributionShape::AsAnswered | ContributionShape::HubAggregated(_) => {}
-    }
     let past_the_cut = forwarded.into_iter().flat_map(|history| &history.past_the_cut);
     let mut selected = service
         .selected_by_a_part(answered_parts(forwarded).chain(past_the_cut), merge.params, merge.context)
         .await
         .with_instance(instance)?;
-    selected.extend(merge.held_here.iter().cloned()); // clone: the entities held here outlive the merge that reads them
+    // clone: the identifiers outlive the merge, which takes the answers and the entities held here
+    selected.extend(
+        listed_without_data(answered_parts(forwarded), merge.params, merge.filtering)
+            .chain(merge.held_here)
+            .cloned(),
+    );
     Ok(selected)
 }
 

@@ -12,7 +12,6 @@ use crate::{
         read_scope::{ScopeReach, TemporalReadScope},
     },
     read::{
-        emptied_entity::EmptiedEntity,
         query::answers,
         rendered_entity::{EntityHistoryPage, render_history_page},
         tests::minute,
@@ -44,6 +43,7 @@ use andromeda_ngsi_ld_query::{
     page_reach::PageReach,
     temporal::{
         compiled::CompiledTemporalQuery,
+        emptied_entity::EmptiedEntity,
         instance_page::{DirectedPage, InstancePage, PageDirection},
         instance_selection::InstanceSelection,
         representation::Representation,

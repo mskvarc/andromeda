@@ -9,10 +9,7 @@ use crate::{
     port::{history_reader::ShapeHolders, read_scope::ScopeReach},
     query_reading::QueryReading,
     query_warning_reason::TemporalQueryWarningReason,
-    read::{
-        emptied_entity::EmptiedEntity,
-        rendered_entity::{HistoryPresence, RenderedTemporalEntity},
-    },
+    read::rendered_entity::{HistoryPresence, RenderedTemporalEntity},
     service::{TemporalQueryResult, TemporalQueryWarning, TemporalService},
     streamed_page::{SelectedPage, StreamedTemporalPage, TemporalQueryPage},
 };
@@ -23,7 +20,7 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
     projection::attrs_selection::AttrsAdmission,
-    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities, instance_page::DirectedPage},
+    temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities, emptied_entity::EmptiedEntity, instance_page::DirectedPage},
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_telemetry::{
@@ -210,14 +207,19 @@ fn page_reading(compiled: &CompiledTemporalQuery, entity_ids: &[Identifier]) -> 
 /// An entity the window selects no history for is simply not part of the
 /// result set. One the page's common cut emptied is: its history continues on
 /// the next page. So is one a step after the selection emptied, as `emptied`
-/// says: stage one selected it before `datasetId` and the projection reduced
-/// it.
+/// says: stage one selected it over the instances those steps then leave out.
+/// One without a type is no such entity: the catalogue records it no more, so
+/// it was deleted since it was selected.
 ///
 /// An Entity the projection would reduce to no member at all was never
 /// selected (`EntitySelection::projected_members`), so none is left out here
 /// for it, after the page was cut.
 pub(crate) fn answers(rendered: &RenderedTemporalEntity, emptied: EmptiedEntity) -> bool {
-    rendered.presence == HistoryPresence::Present || emptied == EmptiedEntity::Answered
+    match (rendered.presence, emptied) {
+        (HistoryPresence::Present, EmptiedEntity::LeftOut | EmptiedEntity::Answered) => true,
+        (HistoryPresence::Absent, EmptiedEntity::Answered) => rendered.history.names_a_type(),
+        (HistoryPresence::Absent, EmptiedEntity::LeftOut) => false,
+    }
 }
 
 /// Settle one entity of a temporal query: its representation, nothing, or a

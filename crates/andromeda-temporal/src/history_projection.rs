@@ -16,9 +16,13 @@
 use crate::{error::TemporalError, service::TemporalService};
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};
 use andromeda_linked_retrieval::{keyword::Keyword, narrowing::list::ListInForce};
+use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::projection::{attribute_iri_index::AttributeIriIndex, expanded_projection::ExpandedProjection};
+use andromeda_ngsi_ld_query::{
+    projection::{attribute_iri_index::AttributeIriIndex, expanded_projection::ExpandedProjection},
+    temporal::window::TemporalWindow,
+};
 use andromeda_ngsi_ld_render::temporal::entity::is_scope_attribute;
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use iri_rs::IriBuf;
@@ -117,15 +121,29 @@ impl<'p> HistoryProjection<'p> {
     /// every instance lies past the cut of its page (clause 6.3.10) included;
     /// the reified Scope is none.
     pub(crate) fn keeps_an_attribute_of(&self, history: &TemporalHistory, index: &AttributeIriIndex) -> bool {
+        self.keeps_an_attribute(history, index, |_| true)
+    }
+
+    /// Whether `history` holds an Attribute the projection keeps that has an
+    /// instance in `window`, as [`HistoryProjection::keeps_an_attribute_of`]
+    /// reads it: one past the cut is in the window the page was cut from, and an
+    /// aggregate is of the instances of one.
+    pub(crate) fn keeps_an_attribute_within(&self, history: &TemporalHistory, index: &AttributeIriIndex, window: TemporalWindow) -> bool {
+        self.keeps_an_attribute(history, index, |instances| {
+            !window.interval.is_bounded() || instances.is_empty() || instances.iter().any(|instance| instance.lies_within(window))
+        })
+    }
+
+    /// Whether `history` holds an Attribute the projection keeps whose instances
+    /// `counts` admits, none of them where all lie past the cut of the page.
+    fn keeps_an_attribute(&self, history: &TemporalHistory, index: &AttributeIriIndex, counts: impl Fn(&[InstanceDocument]) -> bool) -> bool {
         match history {
             TemporalHistory::Instances(document) => {
                 let expanded = AttributeIriIndex::default();
-                document
-                    .entity()
-                    .attributes()
-                    .keys()
-                    .chain(document.emptied().keys())
-                    .any(|name| !is_scope_attribute(name) && self.list.returns_attribute(name.as_str(), &expanded))
+                let held = document.entity().attributes().iter().map(|(name, member)| (name, member.instances()));
+                let past_the_cut = document.emptied().keys().map(|name| (name, [].as_slice()));
+                held.chain(past_the_cut)
+                    .any(|(name, instances)| !is_scope_attribute(name) && self.list.returns_attribute(name.as_str(), &expanded) && counts(instances))
             }
             TemporalHistory::Aggregates(entity) => entity.attrs.keys().any(|name| self.list.returns_attribute(name.as_str(), index)),
         }

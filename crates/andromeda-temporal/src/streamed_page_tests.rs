@@ -156,6 +156,38 @@ async fn an_entity_without_history_in_the_window_is_left_out_of_a_streamed_page(
     assert!(result.warnings.is_empty());
 }
 
+/// Clause 5.7.4.4: a filter selects an Entity over all its instances, and the
+/// last step decides what its representation includes, so one left without an
+/// instance is answered in its place, whether the page is streamed whole, cut or
+/// assembled. One the catalogue names no type of was deleted since.
+#[tokio::test]
+async fn an_entity_a_filter_leaves_no_instance_is_answered_in_its_place() {
+    let q = "q=speed%3E2%3Bspeed%3C2";
+    let geo = "georel=near%3BmaxDistance%3D%3D10&geometry=Point&coordinates=%5B1%2C2%5D";
+    let aggregated = "format=aggregatedValues&aggrMethods=avg";
+    for (query, answered) in [
+        (format!("{q}&lastN=5"), vec![1, 2, 3]),
+        (q.to_owned(), vec![1, 2, 3]),
+        (geo.to_owned(), vec![1, 2, 3]),
+        (format!("{q}&{geo}"), vec![1, 2, 3]),
+        (format!("{q}&{aggregated}"), vec![1, 2, 3]),
+        (format!("{q}&omit=id,type"), vec![1, 3]),
+        ("scopeQ=/Madrid".to_owned(), vec![1, 3]),
+        (aggregated.to_owned(), vec![]),
+    ] {
+        let params = serde_urlencoded::from_str(&format!("{query}&timerel=after&timeAt=2020-01-01T00:00:00Z")).expect("a valid temporal query");
+        let broker = StubBroker::new([])
+            .paging(vehicle(1), three_speeds(1))
+            .paging(vehicle(2), Vec::new())
+            .paging(vehicle(3), three_speeds(3))
+            .listing([vehicle(1), vehicle(2), vehicle(3), vehicle(4)]);
+        let page = page_of(&service(broker), &admitted(params)).await.expect("a readable page");
+        let result = page.collected().await.expect("a readable page");
+        pretty_assertions::assert_eq!(ids_of(&result.entities), answered.into_iter().map(vehicle).collect::<Vec<_>>(), "{query}");
+        assert!(result.warnings.is_empty(), "{query}");
+    }
+}
+
 #[tokio::test]
 async fn an_entity_whose_history_does_not_read_back_is_left_out_of_a_streamed_page_with_a_warning() {
     let broker = StubBroker::new([])

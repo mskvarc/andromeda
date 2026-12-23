@@ -303,13 +303,13 @@ async fn an_entity_no_part_holds_in_the_window_is_not_rendered() {
     assert!(rendering.entities.is_empty(), "{rendering:?}");
 }
 
-/// Step S8 of clause 5.7.4.4 keeps an entity whose data is of other datasets
-/// than the query names: a source that applied it answers the entity bare.
+/// The filters and step S8 of clause 5.7.4.4 leave out instances of an entity
+/// and never the entity: a source that applied them answers it bare.
 #[tokio::test]
-async fn a_bare_entity_is_rendered_for_the_query_that_names_datasets() {
-    for (datasets, rendered) in [(None, 0), (Some("@none"), 1)] {
-        let mut params = TemporalQueryParameters::clone(&aggregated_query());
-        params.dataset_id = datasets.map(|dataset| vec![dataset.parse().expect("a datasetId")]);
+async fn a_bare_entity_is_rendered_for_the_query_that_may_have_emptied_it() {
+    for (query, rendered) in [("", 0), ("scopeQ=/Madrid", 0), ("datasetId=@none", 1), ("q=speed%3E2%3Bspeed%3C2", 1)] {
+        let window = "timerel=after&timeAt=2024-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=avg";
+        let params = serde_urlencoded::from_str(&format!("{window}&{query}")).expect("a valid temporal query");
         let bare = document(json!({"id": "urn:ngsi-ld:T:A", "type": "Basin"})).await;
         let rendering = service_over(Arc::new(StubBroker::new([])), None)
             .render_merged_aggregations(
@@ -328,7 +328,7 @@ async fn a_bare_entity_is_rendered_for_the_query_that_names_datasets() {
             )
             .await
             .expect("the merged aggregation renders");
-        assert_eq!(rendering.entities.len(), rendered, "{rendering:?}");
+        assert_eq!(rendering.entities.len(), rendered, "{query}: {rendering:?}");
     }
 }
 

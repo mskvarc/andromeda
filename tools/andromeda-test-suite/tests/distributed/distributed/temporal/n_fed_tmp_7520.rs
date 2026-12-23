@@ -1,7 +1,7 @@
-//! An entity the filter of a split query leaves no listed instance of is not selected.
+//! An entity a filter leaves no listed instance of is answered without it.
 
 use andromeda_test_suite::{
-    body_json::{json_count, json_equals},
+    body_json::{json_absent, json_count, json_equals},
     broker,
     broker_role::BrokerRole,
     cleanup::Cleanup,
@@ -17,14 +17,18 @@ use std::slice;
 
 /// Pins: over Room 1, whose temperatures 10 and 50 and humidity broker B holds, Room 2, whose same temperatures broker A
 /// and humidity broker B hold, and Room 3, whose temperatures 25 and 50 broker B holds, Query Temporal Evolution under
-/// `splitEntities` with attrs=temperature and q=temperature>20;temperature<30 answers and counts Room 3 alone, with the
-/// 25, as `temporalValues`, under lastN=1 and as `aggregatedValues` avg, and the same without `splitEntities`
+/// `splitEntities` with attrs=temperature and q=temperature>20;temperature<30 answers and counts the three Rooms, Rooms 1
+/// and 2 with their `id` and `type` alone and Room 3 with the 25, as `temporalValues`, under lastN=1 and as
+/// `aggregatedValues` avg, and the same without `splitEntities`
 /// Clause: 5.7.4.4, 5.7.4.3, 4.9
-/// Recorded: each condition holds for a temperature of Rooms 1 and 2 and none meets both, so the instances which meet the
-/// query are none of the listed Attribute
+/// Recorded: step S1 selects the Rooms by "any of whose Attribute instances (corresponding to the Attributes specified by
+/// the query [...]) match the temporal restrictions", and the query is "checked against all the Attribute instances
+/// resulting from the initial filtering performed by the temporal query", so the 10 and the 50 select Rooms 1 and 2
+/// together. The last step then decides what "to include in their temporal representation", "only the Attribute instances
+/// [...] which meet the temporal, query and geoquery restrictions", and neither temperature meets both conditions
 #[gtest]
 #[tokio::test]
-async fn n_fed_tmp_7520_an_entity_left_no_listed_instance_by_the_filter_is_not_answered() -> Result<()> {
+async fn n_fed_tmp_7520_an_entity_left_no_listed_instance_by_the_filter_is_answered_without_it() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let broker_b = broker::client(BrokerRole::B)?;
@@ -62,11 +66,22 @@ async fn n_fed_tmp_7520_an_entity_left_no_listed_instance_by_the_filter_is_not_a
             let asking = [selecting.as_slice(), representation, &[("splitEntities", split)]].concat();
             let answer = raw_temporal::query(&broker, &asking).await?;
             expect_that!(answer.status(), eq(StatusCode::OK), "{asking:?}");
-            expect_that!(answer.headers().get("ngsild-results-count"), some(eq("1")), "{asking:?}");
-            expect_that!(answer.body(), json_count("$", 1), "{asking:?}");
-            expect_that!(answer.body(), json_equals("$[0].id", rooms[2].id.to_string()), "{asking:?}");
-            expect_that!(answer.body(), json_count(&format!("$[0].temperature.{member}"), 1), "{asking:?}");
-            expect_that!(answer.body(), json_equals(&format!("$[0].temperature.{member}[0][0]"), 25), "{asking:?}");
+            expect_that!(answer.headers().get("ngsild-results-count"), some(eq("3")), "{asking:?}");
+            expect_that!(answer.body(), json_count("$", 3), "{asking:?}");
+            for (position, room) in rooms.iter().enumerate() {
+                expect_that!(answer.body(), json_equals(&format!("$[{position}].id"), room.id.to_string()), "{asking:?}");
+                expect_that!(
+                    answer.body(),
+                    json_equals(&format!("$[{position}].type"), room.entity_type.to_string()),
+                    "{asking:?}"
+                );
+                expect_that!(answer.body(), json_absent(&format!("$[{position}].humidity")), "{asking:?}");
+            }
+            for emptied in ["$[0].temperature", "$[1].temperature"] {
+                expect_that!(answer.body(), json_absent(emptied), "{asking:?}");
+            }
+            expect_that!(answer.body(), json_count(&format!("$[2].temperature.{member}"), 1), "{asking:?}");
+            expect_that!(answer.body(), json_equals(&format!("$[2].temperature.{member}[0][0]"), 25), "{asking:?}");
         }
     }
     Ok(())

@@ -36,7 +36,7 @@ pub struct EntityParts {
     pub entity_id: Identifier,
     /// Whether this broker's own instances of it join the aggregation.
     pub local: LocalPart,
-    /// The documents the sources answered for it, in the order they came.
+    /// The documents the sources answered for it, in the order they came; one without an instance is of an entity its source selected and left none.
     pub answered: Vec<TemporalDocument>,
     /// The documents the sources answered of the attributes its aggregates are grouped by the value of; none without such a key.
     pub keys: Vec<TemporalDocument>,

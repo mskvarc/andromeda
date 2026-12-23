@@ -9,13 +9,13 @@
 //! They count as held by the source from there on, and this broker asks for
 //! their whole history and aggregates it itself.
 //!
-//! An entity a source answers without an aggregate is aggregated all the same,
-//! and nothing is asked for on its account: step S8 leaves it no Attribute to
-//! aggregate. Where the latest instances are asked for in any case, one of a
-//! dataset the query names says that the source left something out. Where the
-//! source cut its aggregates short, those of the entity may lie past the cut
-//! (clause 6.3.10), so the source is asked for its latest instances, and one past
-//! the cut stands for them on this page.
+//! An entity a source answers without an aggregate counts as aggregated, and
+//! nothing is asked for on its account: a filter or step S8 leaves it no
+//! instance to aggregate. Where the latest instances are asked for in any case,
+//! one of a dataset the query names says that the source left something out.
+//! Where the source cut its aggregates short, those of the entity may lie past
+//! the cut (clause 6.3.10), so the source is asked for its latest instances, and
+//! one past the cut stands for them on this page.
 //!
 //! Sources that keep the datasets a query names are asked the same of every
 //! dataset, for the `attrs` list to select by: one request finds what they did

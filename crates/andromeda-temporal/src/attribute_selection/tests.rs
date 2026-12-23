@@ -84,6 +84,28 @@ async fn a_part_holding_a_named_attribute_selects_its_entity() {
     }
 }
 
+/// Clause 5.7.4.4 step S1 asks for data "corresponding to the temporal query
+/// interval", so an instance outside it that a source answers all the same
+/// selects nothing, and an attribute the cut of a page leaves empty does.
+#[tokio::test]
+async fn a_part_selects_its_entity_by_an_instance_in_the_window_alone() {
+    let mut cut = instances().await;
+    cut.retain_instants(TimeProp::Observed, |_| false);
+    let held = instances().await;
+    for (part, window, selects) in [
+        (&held, "timerel=after&timeAt=2020-01-01T00:00:00Z", true),
+        (&held, "timerel=before&timeAt=2020-01-01T00:00:00Z", false),
+        (&cut, "timerel=after&timeAt=2020-01-01T00:00:00Z", true),
+    ] {
+        let params: TemporalQueryParameters = serde_urlencoded::from_str(&format!("attrs=velocity&{window}")).expect("a valid temporal query");
+        let selected = service(StubBroker::new([]))
+            .selected_by_a_part([part], &params, &context())
+            .await
+            .expect("every name expands");
+        assert_eq!(!selected.is_empty(), selects, "{window}");
+    }
+}
+
 #[tokio::test]
 async fn a_query_without_the_list_reduces_nothing() {
     assert_eq!(

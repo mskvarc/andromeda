@@ -8,7 +8,6 @@ use crate::{
     port::read_scope::TemporalReadScope,
     read::{
         aggregated_page::{AggregationRendering, EntityAggregationPage, render_aggregation_page, settle_aggregation_pages},
-        emptied_entity::EmptiedEntity,
         query::{answers, settle_entity},
         rendered_entity::{RenderedTemporalEntity, render_history_page},
         unread_entity::UnreadEntity,
@@ -21,7 +20,7 @@ use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::{
     projection::expanded_projection::ExpandedProjection,
-    temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, source_answers::SourceAnswers},
+    temporal::{compiled::CompiledTemporalQuery, emptied_entity::EmptiedEntity, instance_page::InstancePage, source_answers::SourceAnswers},
 };
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;

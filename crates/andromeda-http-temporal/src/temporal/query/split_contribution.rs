@@ -34,7 +34,7 @@ use crate::temporal::{
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_federation::{aggregation_gathering::AggregationGathering, split_entities::SplitEntities};
+use andromeda_federation::{aggregation_gathering::AggregationGathering, split_entities::SplitEntities, temporal_result::emptied_at_a_source};
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_http_response::linked_resolution_warning::with_linked_resolution_warnings;
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -42,7 +42,10 @@ use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::Tempora
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
-    temporal::contributed_entities::{ContributedEntities, ContributedRendering},
+    temporal::{
+        contributed_entities::{ContributedEntities, ContributedRendering},
+        emptied_entity::EmptiedEntity,
+    },
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
@@ -140,7 +143,8 @@ impl ContributionShape {
 /// Render every contributed entity the filters kept with the aggregates of
 /// its merged instances, grouped by what `keys` holds of it too, when the shape
 /// asks for it; `None` otherwise. The local part of one is among them when the
-/// local read selected it.
+/// local read selected it, and an answer without an instance is none of its
+/// parts, for its source left out nothing it holds in the interval.
 ///
 /// # Errors
 ///
@@ -167,7 +171,8 @@ async fn render_contributions(
     if parts.is_empty() {
         return Ok(None);
     }
-    for answer in instance_documents(&history.sources) {
+    let emptied = emptied_at_a_source(request.params, merge.filtering);
+    for answer in instance_documents(&history.sources).filter(|answer| answer.instance_count() > 0 || emptied == EmptiedEntity::Answered) {
         let Some(entity_id) = answer.id() else {
             continue;
         };

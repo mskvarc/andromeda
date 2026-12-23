@@ -12,7 +12,8 @@
 //! merged entities are therefore selected by the first and narrowed to the
 //! `datasetId`s (clause 5.7.4.4), and reduced to the members the query's lists
 //! keep before they are stored (clause 5.7.4.5), and one left no member is not
-//! captured.
+//! captured. An entity a filter each holder decides for itself leaves no instance
+//! is captured without one, as the query answers it.
 //!
 //! Under `lastN` each holder is held to it apart, which bounds what is read, and
 //! the merged entity is held to it last (clause 5.7.4.4). Its instances settle
@@ -32,7 +33,7 @@ use crate::{
         temporal_failure::{TemporalStep, temporal_failure},
     },
 };
-use andromeda_federation::temporal_result::{DatalessEntity, merge_temporal_query_results};
+use andromeda_federation::temporal_result::{emptied_at_a_source, listed_without_data, merge_temporal_query_results};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     snapshot::{ExecutionResultDetails, ExecutionResultStatus},
@@ -123,10 +124,13 @@ impl SnapshotExecutor {
             walk = walk.holding(entity_ids.iter().cloned()); // clone: the walk remembers the entities beside the page
         }
         let answered = progress.parts.of(&entity_ids).chain(progress.selecting.of(&entity_ids));
-        let mut selected = match self.sources.temporal.selected_by_a_part(answered, pass.params, capture.context).await {
+        // The list selects over the window of the query, which a pass reads the rest of.
+        let mut selected = match self.sources.temporal.selected_by_a_part(answered, capture.params, capture.context).await {
             Ok(selected) => selected,
             Err(error) => return temporal_failure(error, TemporalStep::Query).map(Some),
         };
+        // clone: the identifiers outlive the parts, which the pages of the walk take
+        selected.extend(listed_without_data(progress.parts.of(&entity_ids), capture.params, capture.split).cloned());
         loop {
             narrowed.set_interval(walk.interval());
             let (mut local, range, projection) = match &held_here {
@@ -165,7 +169,7 @@ impl SnapshotExecutor {
                 local,
                 progress.parts.take(&entity_ids, settled),
                 TemporalWindow::builder().interval(pass.interval).timeproperty(timeproperty).build(),
-                DatalessEntity::of(pass.params),
+                emptied_at_a_source(pass.params, capture.split),
             );
             let reduced = self
                 .sources

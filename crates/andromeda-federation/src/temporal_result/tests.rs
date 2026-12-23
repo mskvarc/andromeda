@@ -1,6 +1,7 @@
 use crate::{
     outcome::ForwardedTemporalEntities,
-    temporal_result::{DatalessEntity, merge_temporal_query_results, merge_temporal_retrieve_results},
+    split_entities::SplitEntities,
+    temporal_result::{emptied_at_a_source, listed_without_data, merge_temporal_query_results, merge_temporal_retrieve_results},
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
@@ -14,7 +15,10 @@ use andromeda_ngsi_ld_model::{
         temporal_history::TemporalHistory,
     },
 };
-use andromeda_ngsi_ld_query::temporal::window::{TemporalWindow, TimeInterval};
+use andromeda_ngsi_ld_query::temporal::{
+    emptied_entity::EmptiedEntity,
+    window::{TemporalWindow, TimeInterval},
+};
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use chrono::{DateTime, Utc};
@@ -131,7 +135,7 @@ async fn inclusive_sources_are_deduplicated_by_instance_id() {
         vec![local],
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
         observed_unbounded(),
-        DatalessEntity::Unselected,
+        EmptiedEntity::LeftOut,
     );
     assert_eq!(result.len(), 1);
     assert_eq!(instances(&result[0], SPEED), 2);
@@ -150,7 +154,7 @@ async fn auxiliary_instances_fill_only_missing_instants() {
         vec![local],
         vec![forwarded(ForwardingMode::Auxiliary, vec![supplement, unknown])],
         observed_unbounded(),
-        DatalessEntity::Unselected,
+        EmptiedEntity::LeftOut,
     );
     assert_eq!(result.len(), 2);
     assert_eq!(id_of(&result[0]), "urn:a");
@@ -173,7 +177,7 @@ async fn an_auxiliary_answer_yields_to_an_inclusive_one_whatever_their_order() {
             forwarded(ForwardingMode::Inclusive, vec![inclusive.clone()]),
         ]
     };
-    let queried = merge_temporal_query_results(Vec::new(), answers(), observed_unbounded(), DatalessEntity::Unselected);
+    let queried = merge_temporal_query_results(Vec::new(), answers(), observed_unbounded(), EmptiedEntity::LeftOut);
     assert_eq!(queried.len(), 1);
     assert_eq!(instances(&queried[0], SPEED), 1);
     assert_eq!(instances(&queried[0], FUEL), 1);
@@ -191,7 +195,7 @@ async fn merged_instances_are_listed_oldest_first() {
         vec![local],
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
         observed_unbounded(),
-        DatalessEntity::Unselected,
+        EmptiedEntity::LeftOut,
     );
     let TemporalHistory::Instances(document) = &result[0] else {
         panic!("a history of instances");
@@ -211,7 +215,7 @@ async fn a_remote_entity_the_broker_does_not_hold_is_added() {
         Vec::new(),
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
         observed_unbounded(),
-        DatalessEntity::Unselected,
+        EmptiedEntity::LeftOut,
     );
     assert_eq!(result.iter().map(id_of).collect::<Vec<_>>(), vec!["urn:b"]);
 }
@@ -251,7 +255,7 @@ async fn a_source_instance_without_the_requested_temporal_property_is_left_out()
         vec![local.clone()],
         vec![forwarded(ForwardingMode::Inclusive, vec![joining.clone(), alone.clone()])],
         observed_unbounded(),
-        DatalessEntity::Unselected,
+        EmptiedEntity::LeftOut,
     );
     assert_eq!(result.iter().map(id_of).collect::<Vec<_>>(), vec!["urn:a", "urn:b"]);
     assert_eq!(instances(&result[0], SPEED), 2);
@@ -309,7 +313,7 @@ async fn a_source_history_joins_narrowed_to_the_window() {
             vec![local],
             vec![forwarded(ForwardingMode::Inclusive, vec![remote().await])],
             observed_within(interval),
-            DatalessEntity::Unselected,
+            EmptiedEntity::LeftOut,
         );
         assert_eq!(joined.len(), 1, "{interval:?}");
         assert_eq!(speed_instants(&joined[0]), expected, "{interval:?}");
@@ -332,7 +336,7 @@ async fn a_source_entity_or_attribute_with_nothing_in_the_window_does_not_join()
         Vec::new(),
         vec![forwarded(ForwardingMode::Inclusive, vec![before_the_window().await])],
         after_the_fifth,
-        DatalessEntity::Unselected,
+        EmptiedEntity::LeftOut,
     );
     assert!(queried.is_empty(), "{queried:?}");
     assert!(
@@ -347,7 +351,7 @@ async fn a_source_entity_or_attribute_with_nothing_in_the_window_does_not_join()
         Vec::new(),
         vec![forwarded(ForwardingMode::Inclusive, vec![before_the_window().await])],
         observed_unbounded(),
-        DatalessEntity::Unselected,
+        EmptiedEntity::LeftOut,
     );
     assert_eq!(unbounded.iter().map(id_of).collect::<Vec<_>>(), vec!["urn:b"]);
 
@@ -363,14 +367,24 @@ async fn a_source_entity_or_attribute_with_nothing_in_the_window_does_not_join()
     assert!(document.emptied().is_empty(), "{document:?}");
 }
 
-/// Step S8 of clause 5.7.4.4 removes the attributes without an instance of a
-/// named dataset and never the entity, so one a source answers bare is in the
-/// result set of a query naming `datasetId`s, and one holding data outside the
-/// window alone still is not.
+/// The last step of clause 5.7.4.4 and step S8 leave out instances and never
+/// the entity, so one a source that applied them answers bare is in the result
+/// set, and one holding data outside the window alone still is not. A source of
+/// a split query is told no filter, nor the `datasetId`s beside one.
 #[tokio::test]
-async fn a_bare_entity_joins_the_query_that_names_datasets() {
+async fn a_bare_entity_joins_the_query_its_source_may_have_emptied_it_under() {
     let after_the_fifth = observed_within(TimeInterval::After(january(5)));
-    for (raw, joining) in [("type=T", Vec::new()), ("type=T&datasetId=urn:ngsi-ld:Dataset:a", vec!["urn:bare"])] {
+    let bare = || vec!["urn:bare"];
+    for (raw, split, joining) in [
+        ("type=T", SplitEntities::Complete, Vec::new()),
+        ("type=T&scopeQ=/Madrid", SplitEntities::Complete, Vec::new()),
+        ("type=T&pick=id", SplitEntities::Complete, Vec::new()),
+        ("type=T&q=speed%3E2;speed%3C2", SplitEntities::Complete, bare()),
+        ("type=T&q=speed%3E2;speed%3C2", SplitEntities::Split, Vec::new()),
+        ("type=T&datasetId=urn:ngsi-ld:Dataset:a", SplitEntities::Complete, bare()),
+        ("type=T&datasetId=urn:ngsi-ld:Dataset:a", SplitEntities::Split, bare()),
+        ("type=T&datasetId=urn:ngsi-ld:Dataset:a&q=speed%3E2", SplitEntities::Split, Vec::new()),
+    ] {
         let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
         let answered = vec![
             history(json!({"id": "urn:bare", "type": "T"})).await,
@@ -380,9 +394,36 @@ async fn a_bare_entity_joins_the_query_that_names_datasets() {
             Vec::new(),
             vec![forwarded(ForwardingMode::Inclusive, answered)],
             after_the_fifth,
-            DatalessEntity::of(&params),
+            emptied_at_a_source(&params, split),
         );
-        assert_eq!(merged.iter().map(id_of).collect::<Vec<_>>(), joining, "{raw}");
+        assert_eq!(merged.iter().map(id_of).collect::<Vec<_>>(), joining, "{raw} under {split:?}");
+    }
+}
+
+/// Clause 5.7.4.4 selects by the `attrs` list at step S1, so a source told the
+/// list and a step that leaves out instances answers bare an entity the list
+/// selected. A source of a split query is not told the list.
+#[tokio::test]
+async fn a_bare_entity_is_listed_by_the_source_that_applied_the_list() {
+    let speeding = || async {
+        [
+            history(json!({"id": "urn:bare", "type": "T"})).await,
+            history(json!({"id": "urn:held", "type": "T", "speed": [observed(1, 10, None)]})).await,
+            aggregate(&json!({"id": "urn:unaggregated", "type": "T"})),
+        ]
+    };
+    let listed = || vec!["urn:bare", "urn:unaggregated"];
+    for (raw, split, expected) in [
+        ("attrs=speed", SplitEntities::Complete, Vec::new()),
+        ("attrs=speed&q=speed%3E2;speed%3C2", SplitEntities::Complete, listed()),
+        ("attrs=speed&q=speed%3E2;speed%3C2", SplitEntities::Split, Vec::new()),
+        ("attrs=speed&datasetId=urn:ngsi-ld:Dataset:a", SplitEntities::Complete, listed()),
+        ("attrs=speed&datasetId=urn:ngsi-ld:Dataset:a", SplitEntities::Split, Vec::new()),
+    ] {
+        let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+        let answered = speeding().await;
+        let found: Vec<&str> = listed_without_data(&answered, &params, split).map(Identifier::as_str).collect();
+        assert_eq!(found, expected, "{raw} under {split:?}");
     }
 }
 
@@ -398,7 +439,7 @@ fn a_source_aggregate_without_a_value_joins_while_it_holds_data_in_the_window() 
     let after_the_fifth = observed_within(TimeInterval::After(january(5)));
     for (average, joins) in [(json!([]), true), (inside, true), (outside, false)] {
         let answers = || vec![forwarded(ForwardingMode::Inclusive, vec![answer(average.clone())])];
-        let queried = merge_temporal_query_results(Vec::new(), answers(), after_the_fifth, DatalessEntity::Unselected);
+        let queried = merge_temporal_query_results(Vec::new(), answers(), after_the_fifth, EmptiedEntity::LeftOut);
         assert_eq!(queried.len(), usize::from(joins), "{average}");
         let retrieved = merge_temporal_retrieve_results(None, answers(), after_the_fifth);
         assert_eq!(retrieved.is_some(), joins, "{average}");
@@ -421,7 +462,7 @@ async fn merged_temporal_values_merge_pairs() {
         vec![local],
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
         observed_unbounded(),
-        DatalessEntity::Unselected,
+        EmptiedEntity::LeftOut,
     );
     let TemporalHistory::Instances(document) = &result[0] else {
         panic!("a history of instances");
@@ -450,7 +491,7 @@ async fn a_joining_source_gives_the_entity_its_types() {
     let basin = "https://uri.etsi.org/ngsi-ld/default-context/Basin";
     for (interval, expected) in [(TimeInterval::Unbounded, vec![pond, basin]), (TimeInterval::After(january(5)), vec![pond])] {
         let answers = || async { vec![forwarded(ForwardingMode::Inclusive, vec![remote().await])] };
-        let queried = merge_temporal_query_results(vec![local().await], answers().await, observed_within(interval), DatalessEntity::Unselected);
+        let queried = merge_temporal_query_results(vec![local().await], answers().await, observed_within(interval), EmptiedEntity::LeftOut);
         assert_eq!(types(&queried[0]), expected, "{interval:?}");
         let retrieved = merge_temporal_retrieve_results(Some(local().await), answers().await, observed_within(interval)).expect("the held entity");
         assert_eq!(types(&retrieved), expected, "{interval:?}");
