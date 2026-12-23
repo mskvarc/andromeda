@@ -265,6 +265,37 @@ async fn each_leaf_may_hold_in_another_part() {
     pretty_assertions::assert_eq!(retained(broker(), q, &[&slow], &[], &nothing).await, Vec::<Identifier>::new());
 }
 
+/// Clauses 4.5.5.3 and 5.7.4.4: two sources hold one instance, 60 until 12:20 and
+/// 40 since, and the filters read the entity, which has the 40. The same values
+/// under two `instanceId`s are two instances, and either selects.
+#[tokio::test]
+async fn a_version_another_source_replaced_selects_nothing() {
+    let broker = || StubBroker::new([]).judging(uri(VEHICLE), LeafTruths::none(1));
+    let nothing = LocalInEffect::default();
+    let held = |value: u32, modified: &str, name: &str| {
+        let instance = json!({
+            "type": "Property",
+            "value": value,
+            "observedAt": "2020-08-01T12:10:00Z",
+            "modifiedAt": format!("2020-08-01T{modified}:00Z"),
+            "instanceId": format!("urn:ngsi-ld:Instance:{name}")
+        });
+        vehicle_part(json!({"speed": [instance]}))
+    };
+    let (replaced, replacing, other) = (held(60, "12:10", "a").await, held(40, "12:20", "a").await, held(40, "12:20", "b").await);
+    let below_50 = "\"https://example.com/speed\"<50";
+    for (q, parts, selected) in [
+        (ABOVE_50, [&replaced, &replacing], false),
+        (ABOVE_50, [&replacing, &replaced], false),
+        (below_50, [&replaced, &replacing], true),
+        (ABOVE_50, [&replaced, &other], true),
+        (below_50, [&replaced, &other], true),
+    ] {
+        let expected: Vec<Identifier> = selected.then(|| uri(VEHICLE)).into_iter().collect();
+        pretty_assertions::assert_eq!(retained(broker(), q, &parts, &[], &nothing).await, expected, "{q}");
+    }
+}
+
 /// Clause 4.18 with clause 5.7.4.4: the local Scope /Madrid set at 11:00 is in
 /// force at 12:00 alone, and a source's /Spain set at 11:30 supersedes it, so
 /// the Vehicle is kept without the source's answer and dropped with it.

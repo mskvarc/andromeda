@@ -31,7 +31,24 @@ pub async fn capture(
     queries: impl IntoIterator<Item = QueryDocument<TemporalEvolutionQuery>>,
 ) -> Result<SnapshotId> {
     let id = snapshot_id(namespace)?;
-    settle(broker, id.clone(), &Snapshot::builder().id(id).temporal_queries(queries).build()?).await
+    let snapshot = Snapshot::builder().id(id.clone()).temporal_queries(queries).build()?;
+    settle(broker, id, &snapshot, SettledStatus::Success).await
+}
+
+/// Creates the Snapshot 1 of `namespace` with the temporal `queries` at `broker`, and waits until it settles holding no
+/// Entity (clause 5.2.41).
+///
+/// # Errors
+///
+/// Returns the failure of creating it, or of the last read when it never settles so.
+pub async fn capture_nothing(
+    broker: &BrokerClient,
+    namespace: &Namespace,
+    queries: impl IntoIterator<Item = QueryDocument<TemporalEvolutionQuery>>,
+) -> Result<SnapshotId> {
+    let id = snapshot_id(namespace)?;
+    let snapshot = Snapshot::builder().id(id.clone()).temporal_queries(queries).build()?;
+    settle(broker, id, &snapshot, SettledStatus::Empty).await
 }
 
 /// Creates the Snapshot 1 of `namespace` with the entity `queries` at `broker`, and waits until it settles as a success.
@@ -41,7 +58,8 @@ pub async fn capture(
 /// Returns the failure of creating it, or of the last read when it never settles so.
 pub async fn capture_current(broker: &BrokerClient, namespace: &Namespace, queries: impl IntoIterator<Item = QueryDocument>) -> Result<SnapshotId> {
     let id = snapshot_id(namespace)?;
-    settle(broker, id.clone(), &Snapshot::builder().id(id).queries(queries).build()?).await
+    let snapshot = Snapshot::builder().id(id.clone()).queries(queries).build()?;
+    settle(broker, id, &snapshot, SettledStatus::Success).await
 }
 
 /// The identifier of the Snapshot 1 of `namespace`.
@@ -49,10 +67,10 @@ fn snapshot_id(namespace: &Namespace) -> Result<SnapshotId> {
     Ok(format!("urn:ngsi-ld:Snapshot:{namespace}-1").parse()?)
 }
 
-/// Creates `snapshot`, named `id`, at `broker`, and waits until it settles as a success.
-async fn settle(broker: &BrokerClient, id: SnapshotId, snapshot: &Snapshot<Input>) -> Result<SnapshotId> {
+/// Creates `snapshot`, named `id`, at `broker`, and waits until it settles as `settled`.
+async fn settle(broker: &BrokerClient, id: SnapshotId, snapshot: &Snapshot<Input>, settled: SettledStatus) -> Result<SnapshotId> {
     broker.snapshots().create(snapshot).send().await?;
-    await_status(broker, &id, SnapshotStatus::Settled(SettledStatus::Success)).await?;
+    await_status(broker, &id, SnapshotStatus::Settled(settled)).await?;
     Ok(id)
 }
 

@@ -232,7 +232,6 @@ async fn an_aggregate_is_of_the_answered_instances_a_listing_keeps() {
         })
         .build();
     for params in queries {
-        // clone: the settlement reads the parameters the failure names
         let settlement = settled(params.clone(), &part).await;
         let narrowing = settlement.narrowing.as_ref().expect("a filter");
         let mut listing = vec![TemporalHistory::Instances(part.clone())];

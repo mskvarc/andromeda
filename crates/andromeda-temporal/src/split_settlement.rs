@@ -8,7 +8,8 @@
 //! instances inside the window (steps S2 and S3), so it holds over the
 //! gathered entity when it holds over any part: each part is judged on its own
 //! and the truths are joined, the local part by the store, an answered part as
-//! the Temporal Evolution it is.
+//! the Temporal Evolution it is. Parts that answer one instance in several
+//! versions are judged together, for one version of it stands in the entity.
 //!
 //! A scope requirement also reads the Scope in force when the window opens
 //! (clause 4.18, Annex C clause C.5.16). That is the latest Scope event across
@@ -33,6 +34,7 @@ use crate::{
     query_reading::QueryReading,
     service::TemporalService,
     split_narrowing::SplitNarrowing,
+    standing_versions::standing_parts,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -136,7 +138,8 @@ impl TemporalService {
                 .map(|(entity_id, rows)| part_document(&entity_id, rows))
                 .collect::<Result<Vec<_>, _>>()?
         };
-        let windowed: Vec<&TemporalDocument> = answered.in_window.iter().copied().chain(&local_links).collect();
+        let standing = standing_parts(&answered.in_window, compiled.window.timeproperty);
+        let windowed: Vec<&TemporalDocument> = standing.iter().map(AsRef::as_ref).chain(&local_links).collect();
         let mut hop_reading = if hops.is_empty() {
             HopReading::default()
         } else {

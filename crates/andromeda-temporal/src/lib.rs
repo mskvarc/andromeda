@@ -119,6 +119,8 @@ pub mod split_narrowing;
 pub mod split_settlement;
 /// Settling what a capture retrieves of an Entity with what the Snapshot's branch holds of it already.
 pub mod staged_part;
+/// The versions of the answered instances that stand, before a split query's filters read them.
+mod standing_versions;
 /// The physical storage policy an operator sets for temporal history.
 pub mod storage_policy;
 /// A page of a temporal query answered one Entity at a time.
