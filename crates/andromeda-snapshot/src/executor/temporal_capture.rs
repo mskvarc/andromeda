@@ -30,7 +30,8 @@
 //! A Context Source that fails does not fail the query, as it does not fail
 //! Query Temporal Evolution of Entities: the capture holds what the broker and
 //! the other sources answered, and its execution result names every source
-//! that failed in any pass.
+//! that failed in any pass, one that answers the same page to every offset
+//! among them.
 //!
 //! A failure met after a page was stored leaves that page in the staging
 //! branch: the query's capture says it wrote, and the Snapshot is captured
@@ -201,7 +202,7 @@ impl SnapshotExecutor {
         shortfall: &mut SourceShortfall,
         captured: &mut HashSet<Identifier>,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        let mut pass = match self.gather_source_pass(capture, capture.params).await {
+        let mut pass = match self.gather_source_pass(capture, capture.params, sources.repeating()).await {
             Ok(pass) => pass,
             Err(failure) => return Ok(Some(failure)),
         };
@@ -272,7 +273,7 @@ impl SnapshotExecutor {
             let params = resumed.get_or_insert_with(|| capture.params.clone());
             params.set_interval(interval);
             let params: &AdmittedTemporalRequest = params;
-            let mut pass = match self.gather_source_pass(capture, params).await {
+            let mut pass = match self.gather_source_pass(capture, params, sources.repeating()).await {
                 Ok(pass) => pass,
                 Err(failure) => return Ok(Some(failure)),
             };

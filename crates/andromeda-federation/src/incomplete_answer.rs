@@ -14,6 +14,10 @@ pub(crate) enum IncompleteReason<'a> {
     /// The source's next-page pointer led back to a page it already answered.
     #[error("pointed back at a page it already answered")]
     PointedBack,
+    /// The source answered a page it already answered in the place of the next
+    /// one.
+    #[error("answered a page it already answered instead of the next one")]
+    PageRepeated,
     /// The source no longer found the page it had pointed at.
     #[error("no longer found the next page of its answer")]
     NextPageGone,
@@ -33,9 +37,11 @@ impl IncompleteReason<'_> {
     const fn code(&self) -> WarnCode {
         match self {
             IncompleteReason::NextPageGone => WarnCode::MiscellaneousPersistentWarning,
-            IncompleteReason::HistoryCutShort | IncompleteReason::PointedBack | IncompleteReason::EmptyPageWithNext | IncompleteReason::Unfollowable(_) => {
-                WarnCode::RevalidationFailed
-            }
+            IncompleteReason::HistoryCutShort
+            | IncompleteReason::PointedBack
+            | IncompleteReason::PageRepeated
+            | IncompleteReason::EmptyPageWithNext
+            | IncompleteReason::Unfollowable(_) => WarnCode::RevalidationFailed,
         }
     }
 }
@@ -61,4 +67,11 @@ pub(crate) fn incomplete_answer(registration: &Identifier, reason: IncompleteRea
 #[must_use]
 pub fn history_cut_short(registration: &Identifier) -> NgsiLdWarning {
     incomplete_answer(registration, IncompleteReason::HistoryCutShort)
+}
+
+/// The clause 6.3.17 warning of the source `registration` names, which answered
+/// the same page of its result set whatever the offset it was asked for.
+#[must_use]
+pub fn page_repeated(registration: &Identifier) -> NgsiLdWarning {
+    incomplete_answer(registration, IncompleteReason::PageRepeated)
 }

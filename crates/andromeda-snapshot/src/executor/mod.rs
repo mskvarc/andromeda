@@ -1,5 +1,7 @@
 //! Snapshot query execution for NGSI-LD clause 5.16.1.4.
 
+/// Telling a source that pages on from one that repeats itself.
+mod answered_pages;
 mod attempts;
 /// Where a snapshot capture reads the context it freezes.
 pub mod capture_sources;

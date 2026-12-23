@@ -91,6 +91,9 @@ pub(crate) struct SourceInstanceWalk {
     resumed_at: Option<DateTime<Utc>>,
     /// What each registration answered.
     answered: HashMap<Identifier, Answered>,
+    /// The registrations whose source repeated a page it had answered. No later
+    /// pass asks them: they disregard what tells one request from the next.
+    repeating: Vec<Identifier>,
 }
 
 impl SourceInstanceWalk {
@@ -104,7 +107,18 @@ impl SourceInstanceWalk {
             pass_cut: None,
             resumed_at: None,
             answered: HashMap::new(),
+            repeating: Vec::new(),
         }
+    }
+
+    /// The registrations asked no further.
+    pub(crate) fn repeating(&self) -> &[Identifier] {
+        &self.repeating
+    }
+
+    /// Ask the registrations `repeating` no further.
+    pub(crate) fn stop_asking(&mut self, repeating: Vec<Identifier>) {
+        self.repeating.extend(repeating);
     }
 
     /// Leave out of `answers` what an earlier page captured of each entity,
