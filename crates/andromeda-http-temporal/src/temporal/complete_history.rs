@@ -21,9 +21,12 @@
 //! leave the page no instance at all, the page could not advance, so the stop
 //! is taken inclusively and the source is reported (clause 6.3.17): what it
 //! held at that instant beyond its page is not reached. An aggregated period
-//! is whole, so every stop of an aggregated merge is inclusive. A source whose
-//! methods obtained no value on its page names no period of it, so a page
-//! holding no other period ends on the stop itself.
+//! is whole, so every stop of an aggregated merge is inclusive.
+//!
+//! A page may hold nothing before the stop: the methods obtained no value, or
+//! the source answered only attributes the query leaves out once the parts are
+//! merged. It serves the history up to the stop all the same, so it ends there,
+//! just short of an exclusive one, and the client reads on from it.
 
 use crate::temporal::TemporalQueryParameters;
 use andromeda_federation::{incomplete_answer::history_cut_short, outcome::ForwardedTemporalEntities, partial_page::PartialPage};
@@ -36,9 +39,9 @@ use andromeda_ngsi_ld_query::temporal::{
     instance_page::{InstancePage, PageDirection},
     window::{TemporalWindow, TimeInterval},
 };
-use andromeda_ngsi_ld_render::temporal::{history_row::TimeRange, page_cut::PageCut};
+use andromeda_ngsi_ld_render::temporal::page_cut::PageCut;
 use andromeda_temporal::{error::TemporalError, service::TemporalRange};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 
 /// How complete the history a federated temporal read answers with is.
 #[derive(Debug)]
@@ -72,6 +75,16 @@ struct Stop {
 }
 
 impl Stop {
+    /// The last instant, in `direction`, a page complete up to this stop
+    /// serves: instants are of microsecond precision (clause 4.6.3).
+    fn last_served(self, direction: PageDirection) -> DateTime<Utc> {
+        match (self.side, direction) {
+            (StopSide::Inclusive, _) => self.at,
+            (StopSide::Exclusive, PageDirection::Forward) => self.at - TimeDelta::microseconds(1),
+            (StopSide::Exclusive, PageDirection::Backward { .. }) => self.at + TimeDelta::microseconds(1),
+        }
+    }
+
     /// The tighter of two stops: forwards the earlier, backwards the later,
     /// and of two at one instant the exclusive one, which admits less.
     fn tighter(self, other: Stop, direction: PageDirection) -> Stop {
@@ -105,18 +118,6 @@ impl MergedForm {
             MergedForm::Periods
         } else {
             MergedForm::Instances
-        }
-    }
-
-    /// The range of a page of this form that holds no instant of its own and
-    /// is complete up to `stop`.
-    ///
-    /// Aggregates of which no method obtained a value hold no period to read
-    /// one from, although the page serves the history before the stop.
-    const fn range_up_to(self, stop: DateTime<Utc>) -> Option<TimeRange> {
-        match self {
-            MergedForm::Instances => None,
-            MergedForm::Periods => Some((stop, stop)),
         }
     }
 
@@ -265,8 +266,9 @@ impl HistoryCompleteness {
     ///
     /// The bound is settled here, against the histories it trims: an
     /// aggregated merge takes every stop inclusively, an exclusive stop that
-    /// would leave no instance is taken inclusively, and the fewest instances
-    /// it admits of any stream are counted before anything is left out.
+    /// would leave no instance is taken inclusively unless there is none at it
+    /// and the page advances without one, and the fewest instances it admits of
+    /// any stream are counted before anything is left out.
     pub(crate) fn trim(&mut self, entities: &mut [TemporalHistory], timeproperty: TimeProp) -> Vec<NgsiLdWarning> {
         let HistoryCompleteness::UpTo(bound) = self else {
             return Vec::new();
@@ -275,8 +277,13 @@ impl HistoryCompleteness {
         match (MergedForm::of(entities), bound.stop.side) {
             (MergedForm::Periods, StopSide::Exclusive) => bound.stop.side = StopSide::Inclusive,
             (MergedForm::Instances, StopSide::Exclusive) if !bound.admits_any(entities, timeproperty) => {
+                let exclusive = bound.stop;
                 bound.stop.side = StopSide::Inclusive;
-                warnings.extend(bound.cut_short.iter().map(history_cut_short));
+                if !bound.admits_any(entities, timeproperty) && bound.interval.holds(exclusive.last_served(bound.direction)) {
+                    bound.stop = exclusive;
+                } else {
+                    warnings.extend(bound.cut_short.iter().map(history_cut_short));
+                }
             }
             (MergedForm::Instances, StopSide::Exclusive) | (MergedForm::Instances | MergedForm::Periods, StopSide::Inclusive) => {}
         }
@@ -300,15 +307,18 @@ impl HistoryCompleteness {
             HistoryCompleteness::Complete => None,
             HistoryCompleteness::UpTo(bound) => {
                 let form = MergedForm::of(page);
-                let observed = instant_span(page, timeproperty).or_else(|| form.range_up_to(bound.stop.at));
-                let edge = observed.map(|(least, most)| match bound.direction {
+                let (least, most) = instant_span(page, timeproperty).unwrap_or_else(|| {
+                    let served = bound.stop.last_served(bound.direction);
+                    (served, served)
+                });
+                let edge = match bound.direction {
                     PageDirection::Forward => most,
                     PageDirection::Backward { .. } => least,
-                });
-                let next = edge.and_then(|edge| TemporalContinuation::following(bound.interval, bound.direction, form.edge(edge), bound.fewest_served));
+                };
+                let next = TemporalContinuation::following(bound.interval, bound.direction, form.edge(edge), bound.fewest_served);
                 Some(TemporalRange {
                     interval: bound.interval,
-                    observed,
+                    observed: Some((least, most)),
                     direction: bound.direction,
                     next,
                 })

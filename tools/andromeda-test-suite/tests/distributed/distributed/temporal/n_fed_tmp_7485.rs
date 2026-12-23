@@ -7,13 +7,13 @@ use andromeda_test_suite::{
     namespace::Namespace,
     outcome::Upserted,
     peer_role::PeerRole,
-    shared_ponds::{depth_at, expect_aggregated_types, ponds_at},
+    shared_ponds::{depth_at, expect_aggregated_types, expect_normalized_types, ponds_at},
 };
 use googletest::prelude::*;
 use ngsi_ld::query::type_selection;
 
 /// Pins: over a Pond broker B alone holds and two registrations of broker B match, Retrieve and Query Temporal Evolution of
-/// Entities as `aggregatedValues` answer its one type as a string
+/// Entities as `aggregatedValues` answer its one type as a string, and so do they normalized
 /// Clause: 4.5.1, 5.7.3.4, 5.7.4.4
 #[gtest]
 #[tokio::test]
@@ -42,5 +42,6 @@ async fn n_fed_tmp_7485_a_type_two_registrations_of_one_source_answer_is_named_o
             .await?;
     }
     let ponds = type_selection::entity_type(&pond_type).build()?;
-    expect_aggregated_types(&broker, &pond_id, &ponds, &[&pond_type]).await
+    expect_aggregated_types(&broker, &pond_id, &ponds, &[&pond_type]).await?;
+    expect_normalized_types(&broker, &pond_id, &ponds, &[&pond_type]).await
 }

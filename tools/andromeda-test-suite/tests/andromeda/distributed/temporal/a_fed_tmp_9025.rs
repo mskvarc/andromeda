@@ -27,8 +27,8 @@ const SOURCE_PATH: &str = "/a/ngsi-ld/v1/temporal/entities";
 /// observedAt;month and a q over a Vehicle whose instances are two held by the broker (January, February) and two
 /// held by the source (February, March) answers one group per month over the four merged instances, asks the source
 /// for instances without grouping, and answers 403 `TooManyResults` when an April instance makes a fourth group over
-/// the bound of 3; without a filter the source is asked for its plain aggregate, and the groups stay the ones built
-/// over the broker's own instances
+/// the bound of 3; without a filter the groups of a second Vehicle are the same three over its own four instances, and the
+/// source is asked for no aggregate either
 /// Clause: 5.7.4.4, 4.5.19, 5.5.2
 /// Recorded: Andromeda extension, not v1.9.1: the temporal binding defines neither aggrGroupBy nor the groupedValues
 /// format; the `temporal_aggregation_grouping` extension adds them, here with at most 3 groups. The grouping is
@@ -110,13 +110,16 @@ async fn a_fed_tmp_9025_a_grouping_is_applied_over_the_merged_instances_of_an_en
         .await;
     expect_that!(&refused, problem(StatusCode::FORBIDDEN, ErrorType::TooManyResults));
     broker.temporal().create_or_update(&held(vehicle_2_id.clone())?).send().await?.created()?;
-    // Without a filter the source is asked for its plain aggregate, which the broker leaves out of the groups.
+    // Without a filter the instances of a part are gathered all the same, since no source can be asked for the groups.
     let source_answer_2 = format!(
-        r#"[{{"id": "{vehicle_2_id}", "type": "{vehicle_type}", "speed": {{"type": "Property", "avg": [[100, "2024-01-01T00:00:00Z", "2024-04-01T00:00:00Z"]]}}}}]"#
+        r#"[{{"id": "{vehicle_2_id}", "type": "{vehicle_type}", "speed": [
+{{"type": "Property", "value": 30, "observedAt": "2024-02-20T08:00:00Z", "instanceId": "urn:ngsi-ld:instance:{namespace}-43"}},
+{{"type": "Property", "value": 40, "observedAt": "2024-03-10T08:00:00Z", "instanceId": "urn:ngsi-ld:instance:{namespace}-44"}}
+]}}]"#
     );
     source
         .answer_when(
-            SourceRequest::new(Method::GET, SOURCE_PATH).query_containing("format", "").priority(1),
+            SourceRequest::new(Method::GET, SOURCE_PATH).query("id", &vehicle_2_id).priority(1),
             source_answer::text(StatusCode::OK, HeaderValue::from_static("application/json"), &source_answer_2),
         )
         .await?;
@@ -137,12 +140,14 @@ async fn a_fed_tmp_9025_a_grouping_is_applied_over_the_merged_instances_of_an_en
         .and_then(|entity| entity.attribute("speed"))
         .and_then(GroupedAttribute::single)
         .or_fail()?;
-    expect_that!(speed_2.group_count("avg"), eq(2));
+    expect_that!(speed_2.group_count("avg"), eq(3));
     expect_that!(speed_2.group_value("avg", "2024-01-01T00:00:00Z"), some(eq(10.0)));
-    expect_that!(speed_2.group_value("avg", "2024-02-01T00:00:00Z"), some(eq(20.0)));
+    expect_that!(speed_2.group_value("avg", "2024-02-01T00:00:00Z"), some(eq(25.0)));
+    expect_that!(speed_2.group_value("avg", "2024-03-01T00:00:00Z"), some(eq(40.0)));
     for request in source.received_on(Method::GET, SOURCE_PATH).await? {
         if query_values(&request, "id").first() == Some(&vehicle_2_id.to_string()) {
             expect_that!(query_values(&request, "aggrGroupBy"), is_empty());
+            expect_that!(query_values(&request, "format"), is_empty());
         }
     }
     broker.registrations().delete(&registration_id).send().await?;

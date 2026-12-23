@@ -197,7 +197,7 @@ impl FederationService {
                     csf: filters.csf(),
                     scope_q: self.registration_scope_query(&client_query),
                     geo: filters.geo(),
-                    dataset: client_query.dataset_ids(),
+                    dataset: client_query.forwarded_dataset_ids(self.split_entities(client_query.split_entities())),
                     serving: RegistrationServing::Operation(query.operation()),
                     // Clause 4.5.25: the map lists every registration that
                     // returned data, and an auxiliary source can return an

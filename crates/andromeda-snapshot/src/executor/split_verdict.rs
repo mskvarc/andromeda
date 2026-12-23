@@ -40,10 +40,11 @@ use tracing::warn;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FilterGathering {
     /// Each holder decides them over its own part: the query is not split,
-    /// stays local, or carries none of them.
+    /// stays local, or carries none of them and names no `datasetId`.
     EachHolder,
-    /// The gathered parts of each entity a source contributed to decide them
-    /// (clause 5.7.4.4).
+    /// The gathered parts of each entity a source contributed to decide them,
+    /// or are narrowed to the `datasetId`s once they are merged (clause
+    /// 5.7.4.4).
     GatheredParts,
 }
 
@@ -51,7 +52,7 @@ impl FilterGathering {
     /// Where `params`, asked under `split`, decides its filters.
     pub(super) fn of(params: &TemporalQueryParameters, split: SplitEntities) -> FilterGathering {
         match split {
-            SplitEntities::Split if !params.is_local() && params.carries_split_filters() => FilterGathering::GatheredParts,
+            SplitEntities::Split if !params.is_local() && params.narrows_merged_instances() => FilterGathering::GatheredParts,
             SplitEntities::Split | SplitEntities::Complete => FilterGathering::EachHolder,
         }
     }

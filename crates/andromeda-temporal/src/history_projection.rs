@@ -42,9 +42,24 @@ enum ScopeStanding {
 }
 
 impl ScopeStanding {
-    /// The standing of a Scope the list keeps when `kept`.
-    const fn of(kept: bool) -> ScopeStanding {
-        if kept { ScopeStanding::Kept } else { ScopeStanding::LeftOut }
+    /// The standing of the Scope under `list`, which names it by its keyword.
+    fn under(list: &ListInForce<'_>) -> ScopeStanding {
+        if list.keeps_keyword(Keyword::Scope) {
+            ScopeStanding::Kept
+        } else {
+            ScopeStanding::LeftOut
+        }
+    }
+
+    /// The standing of the Scope under an `attrs` list of the expanded names
+    /// `attrs`, which names it as the Property it is in the temporal
+    /// representation (clause 4.18); an empty list leaves nothing out.
+    fn named_by(attrs: &[IriBuf]) -> ScopeStanding {
+        if attrs.is_empty() || attrs.iter().any(|iri| iri.as_str() == expanded_properties::SCOPE.as_str()) {
+            ScopeStanding::Kept
+        } else {
+            ScopeStanding::LeftOut
+        }
     }
 }
 
@@ -53,8 +68,8 @@ impl<'p> HistoryProjection<'p> {
     pub(crate) fn of(projection: &'p ExpandedProjection) -> HistoryProjection<'p> {
         let list = ListInForce::of(Some(projection), &[]);
         HistoryProjection {
+            scope: ScopeStanding::under(&list),
             list,
-            scope: ScopeStanding::of(list.keeps_keyword(Keyword::Scope)),
         }
     }
 
@@ -66,7 +81,7 @@ impl<'p> HistoryProjection<'p> {
     pub(crate) fn naming(attrs: &'p [IriBuf]) -> HistoryProjection<'p> {
         HistoryProjection {
             list: ListInForce::of(None, attrs),
-            scope: ScopeStanding::of(attrs.is_empty() || attrs.iter().any(|iri| iri.as_str() == expanded_properties::SCOPE.as_str())),
+            scope: ScopeStanding::named_by(attrs),
         }
     }
 
@@ -92,6 +107,30 @@ impl<'p> HistoryProjection<'p> {
         }
     }
 
+    /// Whether the projection keeps the Attribute of the expanded name
+    /// `attribute`.
+    pub(crate) fn keeps_the_attribute(&self, attribute: &IriBuf) -> bool {
+        self.list.returns_attribute(attribute.as_str(), &AttributeIriIndex::default())
+    }
+
+    /// Whether `history` holds an Attribute the projection keeps, one whose
+    /// every instance lies past the cut of its page (clause 6.3.10) included;
+    /// the reified Scope is none.
+    pub(crate) fn keeps_an_attribute_of(&self, history: &TemporalHistory, index: &AttributeIriIndex) -> bool {
+        match history {
+            TemporalHistory::Instances(document) => {
+                let expanded = AttributeIriIndex::default();
+                document
+                    .entity()
+                    .attributes()
+                    .keys()
+                    .chain(document.emptied().keys())
+                    .any(|name| !is_scope_attribute(name) && self.list.returns_attribute(name.as_str(), &expanded))
+            }
+            TemporalHistory::Aggregates(entity) => entity.attrs.keys().any(|name| self.list.returns_attribute(name.as_str(), index)),
+        }
+    }
+
     /// Whether the projection leaves `history` an Entity member to write.
     ///
     /// `history` holds the Attributes the projection keeps and no other, so
@@ -106,9 +145,9 @@ impl<'p> HistoryProjection<'p> {
 }
 
 /// The names the aggregated histories of `histories` carry.
-pub(crate) fn aggregated_names(histories: &[TemporalHistory]) -> impl Iterator<Item = &str> {
+fn aggregated_names<'h>(histories: impl IntoIterator<Item = &'h TemporalHistory>) -> impl Iterator<Item = &'h str> {
     histories
-        .iter()
+        .into_iter()
         .filter_map(|history| match history {
             TemporalHistory::Aggregates(entity) => Some(entity.attrs.keys()),
             TemporalHistory::Instances(_) => None,
@@ -135,15 +174,30 @@ impl TemporalService {
         if projection.is_empty() {
             return Ok(());
         }
-        let prepared = self.engine().prepare_term_context(context);
-        let expander = ContextualExpander::new(self.engine(), &prepared);
-        let index = AttributeIriIndex::of_keys(aggregated_names(histories), &expander).await?;
+        let index = self.aggregated_index(histories.iter(), context).await?;
         let projection = HistoryProjection::of(projection);
         histories.retain_mut(|history| {
             projection.reduce(history, &index);
             projection.leaves_members(history)
         });
         Ok(())
+    }
+
+    /// What `context` expands the names of the aggregated ones of `histories`
+    /// to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TemporalError::Query`] when a name does not expand.
+    pub(crate) async fn aggregated_index<'h>(
+        &self,
+        histories: impl Iterator<Item = &'h TemporalHistory>,
+        context: &ContextSpec,
+    ) -> Result<AttributeIriIndex, TemporalError> {
+        let names: Vec<&str> = aggregated_names(histories).collect();
+        let prepared = self.engine().prepare_term_context(context);
+        let expander = ContextualExpander::new(self.engine(), &prepared);
+        Ok(AttributeIriIndex::of_keys(names, &expander).await?)
     }
 }
 

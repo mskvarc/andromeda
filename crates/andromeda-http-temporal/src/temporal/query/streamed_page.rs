@@ -30,7 +30,7 @@ use crate::{
 use andromeda_entity_map::reuse::EntityMapUse;
 use andromeda_federation::entity_result::temporal_contributions_of;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
-use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
+use andromeda_http_response::unreadable_entity_warning::{UnreadableEntity, with_unreadable_entity_warnings};
 use andromeda_linked_retrieval::join::RetrievingJoin;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::temporal::contributed_entities::ContributedEntities;
@@ -103,7 +103,7 @@ pub(super) async fn answer_streamed_page(
     // Clause 6.3.17: a query evaluated by tag equality because a reached
     // source lacks extended filtering says so.
     warnings.extend(language_warning);
-    let warnings = with_unreadable_entity_warnings(warnings, &unread_entities(page.warnings()));
+    let warnings = with_unreadable_entity_warnings(warnings, unread_entities(page.warnings()).map(UnreadableEntity::LeftOut));
     let outline = PageOutline {
         warnings,
         total_count,

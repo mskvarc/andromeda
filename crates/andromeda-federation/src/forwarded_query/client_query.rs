@@ -7,6 +7,7 @@
 //! in common: the members the narrowing reads before it knows which operation
 //! it is looking at.
 
+use crate::split_entities::SplitEntities;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_query::{
     dataset_selector::DatasetSelector,
@@ -129,6 +130,25 @@ impl ClientQuery<'_> {
             ClientQuery::EntityQuery(params) => params.dataset_id.as_deref(),
             ClientQuery::EntityRetrieve { params, .. } => params.dataset_id.as_deref(),
             ClientQuery::TemporalQuery(params) | ClientQuery::TemporalRetrieve { params, .. } => params.dataset_id.as_deref(),
+        }
+    }
+
+    /// The `datasetId`s a read under `split` selects its registrations by and
+    /// asks their sources for.
+    ///
+    /// Clauses 5.7.2.4 and 5.7.4.4 keep the instances of the named datasets
+    /// once the filters are decided, and under [`SplitEntities::Split`] those
+    /// are decided over the merged entities. A source asked for the named
+    /// datasets alone would hide from them what it holds in another one, so a
+    /// split query names none and no registration is passed over for the
+    /// `datasetId`s it lists. A retrieval has no filter to hide an instance
+    /// from (clauses 5.7.1.4 and 5.7.3.4), whatever `split` says.
+    #[must_use]
+    pub fn forwarded_dataset_ids(&self, split: SplitEntities) -> Option<&[DatasetSelector]> {
+        match (self, split) {
+            (ClientQuery::EntityQuery(_) | ClientQuery::TemporalQuery(_), SplitEntities::Split) => None,
+            (ClientQuery::EntityQuery(_) | ClientQuery::TemporalQuery(_), SplitEntities::Complete)
+            | (ClientQuery::EntityRetrieve { .. } | ClientQuery::TemporalRetrieve { .. }, SplitEntities::Split | SplitEntities::Complete) => self.dataset_ids(),
         }
     }
 

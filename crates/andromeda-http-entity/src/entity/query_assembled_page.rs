@@ -28,7 +28,7 @@ use andromeda_entity::query::{EntityQueryService, answer_list::AnswerList, entit
 use andromeda_entity_map::{recording::PageMatches, reuse::EntityMapUse};
 use andromeda_failure_classification::result_limit_failure::classify_result_budget_refusal;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
-use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
+use andromeda_http_response::unreadable_entity_warning::{UnreadableEntity, with_unreadable_entity_warnings};
 use andromeda_jsonld::user_context_admission::AdmittedContext;
 use andromeda_linked_retrieval::{plan::JoinPlan, typed::TypedEntities};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
@@ -87,7 +87,7 @@ pub(crate) async fn answer_assembled_page(
     // Clause 6.3.17: a query evaluated by tag equality because a reached
     // source lacks extended filtering says so.
     let warnings = warnings.into_iter().chain(language_warning).collect::<Vec<_>>();
-    let warnings = with_unreadable_entity_warnings(warnings, &local.unreadable);
+    let warnings = with_unreadable_entity_warnings(warnings, local.unreadable.into_iter().map(UnreadableEntity::LeftOut));
     let split_survivors = split_entities.then(|| split_match_set(&versions));
     let (mut versions, reach, total_count) = answering.page.cut(versions, |version| version.state.id().as_str(), local.total, local.reach);
     let carried = ResolvedJoin::carried_by(&mut versions);

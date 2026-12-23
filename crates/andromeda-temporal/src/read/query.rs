@@ -76,8 +76,8 @@ impl TemporalService {
     /// answering it one Entity at a time when nothing about it needs the page
     /// whole first.
     ///
-    /// When a Context Source answered the query, as `contributed` says, an
-    /// entity whose aggregates this broker's part alone refuses is handed to
+    /// When a Context Source answered the query, as `contributed` says, or may
+    /// hold the values its aggregates are grouped by, an entity whose aggregates this broker's part alone refuses is handed to
     /// the merge in [`TemporalQueryResult::refused`] instead of refusing the
     /// query here.
     ///
@@ -139,10 +139,8 @@ impl TemporalService {
             total: total_count,
         } = self.reader.query_entity_ids(&scope, &compiled, &read_window, count).await?;
         let (entity_ids, reach) = window.settle(entity_ids);
-        let entity_ids: Vec<Identifier> = entity_ids
-            .into_iter()
-            .filter(|entity_id| compiled.contributed.renders_locally(entity_id))
-            .collect();
+        let (entity_ids, rendered_merged): (Vec<Identifier>, Vec<Identifier>) =
+            entity_ids.into_iter().partition(|entity_id| compiled.contributed.renders_locally(entity_id));
 
         // One batch read of the temporal catalogue, which owns the entity types
         // (clauses 4.5.1 and 4.5.6) and answers for entities whose current
@@ -150,6 +148,7 @@ impl TemporalService {
         let entity_types = self.reader.entity_types(&scope, &entity_ids).await?;
         let selected = SelectedPage {
             entity_ids,
+            rendered_merged,
             entity_types,
             total_count,
             reach,

@@ -42,6 +42,7 @@ impl TemporalService {
     ) -> Result<TemporalQueryResult, TemporalError> {
         let SelectedPage {
             entity_ids,
+            rendered_merged,
             entity_types,
             total_count,
             reach,
@@ -51,7 +52,7 @@ impl TemporalService {
         let mut refused = Vec::new();
         let (rendered, whole_windows) = if compiled.representation.format.is_aggregated() {
             let pages = self.read_aggregation_pages(scope, entity_ids, &compiled).await?;
-            let pages = settle_unread_aggregates(pages, compiled.contributed.source_answers(), &mut warnings, &mut refused)?;
+            let pages = settle_unread_aggregates(pages, refusals_of(&compiled), &mut warnings, &mut refused)?;
             let aggregated = self.render_aggregated_pages(pages, &compiled, &entity_types, compactor, &mut warnings).await?;
             (aggregated, Vec::new())
         } else {
@@ -91,6 +92,7 @@ impl TemporalService {
 
         Ok(TemporalQueryResult {
             entities,
+            rendered_merged,
             total_count,
             reach,
             any_truncated,
@@ -210,11 +212,33 @@ impl TemporalService {
     }
 }
 
+/// Who decides on an entity whose instances held here disagree within a period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusals {
+    /// This read: nothing held elsewhere can change them.
+    Final,
+    /// The caller, once it knows what the Context Sources hold: another part of
+    /// the entity (clause 5.7.4.4), or the values its groups are keyed by.
+    LeftToTheMerge,
+}
+
+/// Who decides on the refusals of the read `compiled` states.
+fn refusals_of(compiled: &CompiledTemporalQuery) -> Refusals {
+    let keyed = compiled
+        .representation
+        .grouping
+        .as_ref()
+        .is_some_and(|grouping| grouping.value_keys().next().is_some());
+    match compiled.contributed.source_answers() {
+        SourceAnswers::Absent if !keyed => Refusals::Final,
+        SourceAnswers::Absent | SourceAnswers::Held => Refusals::LeftToTheMerge,
+    }
+}
+
 /// The aggregated pages of `read` that read back.
 ///
 /// An entity whose instances disagree within a period goes to `refused` when
-/// `source_answers` says a Context Source answered the query, since a source
-/// may hold another part of it (clause 5.7.4.4); any other failure settles as
+/// `refusals` leaves it to the merge; any other failure settles as
 /// [`settle_entity`] says.
 ///
 /// # Errors
@@ -222,7 +246,7 @@ impl TemporalService {
 /// Returns the failure of an entity that refuses the read.
 fn settle_unread_aggregates(
     read: Vec<Result<EntityAggregationPage, UnreadEntity>>,
-    source_answers: SourceAnswers,
+    refusals: Refusals,
     warnings: &mut Vec<TemporalQueryWarning>,
     refused: &mut Vec<RefusedPart>,
 ) -> Result<Vec<EntityAggregationPage>, TemporalError> {
@@ -230,7 +254,7 @@ fn settle_unread_aggregates(
     for page in read {
         match page {
             Ok(page) => pages.push(page),
-            Err(UnreadEntity { entity_id, error }) if source_answers == SourceAnswers::Held && error.is_mixed_aggregation() => {
+            Err(UnreadEntity { entity_id, error }) if refusals == Refusals::LeftToTheMerge && error.is_mixed_aggregation() => {
                 refused.push(RefusedPart { entity_id, error: *error });
             }
             Err(UnreadEntity { entity_id, error }) => {

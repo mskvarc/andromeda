@@ -6,7 +6,7 @@ use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use pretty_assertions::assert_eq;
-use std::collections::HashSet;
+use std::{collections::HashSet, slice};
 
 /// The attributes each of `histories` holds once selected by `query`, those
 /// not selected left out.
@@ -65,14 +65,23 @@ async fn the_reified_scope_stays_only_when_the_list_names_it() {
     assert_eq!(selected(vec![instances().await], "attrs=scope").await, Vec::<Vec<String>>::new());
 }
 
-/// Clause 5.7.4.4 step S8 removes attributes, never the Entity, and a source
-/// asked for one dataset does not say what it holds in another.
+/// Clause 5.7.4.4 step S1 asks one part of an entity for an instance of a named
+/// attribute, whatever the `datasetId`s step S8 keeps afterwards.
 #[tokio::test]
-async fn under_a_dataset_an_evolution_holding_no_named_attribute_stays_without_attributes() {
-    assert_eq!(
-        selected(both().await, "attrs=colour&datasetId=urn:ngsi-ld:Dataset:a").await,
-        [Vec::<String>::new(), Vec::new()]
-    );
+async fn a_part_holding_a_named_attribute_selects_its_entity() {
+    let params: TemporalQueryParameters = serde_urlencoded::from_str("attrs=velocity&datasetId=urn:ngsi-ld:Dataset:a").expect("a valid temporal query");
+    let vehicle = HashSet::from([uri("urn:ngsi-ld:Vehicle:1")]);
+    for (part, expected) in [
+        (instances().await, vehicle.clone()),
+        (aggregates(&["velocity"]), vehicle),
+        (aggregates(&["brand"]), HashSet::new()),
+    ] {
+        let selected = service(StubBroker::new([]))
+            .selected_by_a_part([&part], &params, &context())
+            .await
+            .expect("every name expands");
+        assert_eq!(selected, expected, "{:?}", held_names(slice::from_ref(&part)));
+    }
 }
 
 #[tokio::test]

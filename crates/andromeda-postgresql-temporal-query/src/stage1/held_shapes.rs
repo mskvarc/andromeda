@@ -12,10 +12,12 @@
 //! carrying it.
 //!
 //! A query looks among the Entities stage 1 selects, unpaginated, so a page
-//! never answers what another page of the same request refuses. Under a `lastN`
-//! it looks past the Entities a Context Source answered a part of: the last n
-//! instances of such an Entity are those of its parts together, and only the
-//! aggregation over them reads which they are. The selection
+//! never answers what another page of the same request refuses. It looks past
+//! the Entities a Context Source contributed to a split query, which the
+//! filters select and narrow once their parts are merged, and under a `lastN`
+//! past every Entity a source answered a part of: the last n instances of such
+//! an Entity are those of its parts together. The aggregation over the merged
+//! parts judges the ones looked past. The selection
 //! is narrowed to the candidates first: the Evolutions holding a recorded
 //! stream of one of the combinations in a requested dataset, reached through
 //! the distinct shape masks holding it, and, where the branch reads its
@@ -179,10 +181,16 @@ fn selected_holder(
 
 /// Whether the instances of the selected Evolution held here decide which of
 /// them the representation aggregates; `None` when those of every one do.
+///
+/// Clause 5.7.4.4 applies the filters of a split query to the merged Entity,
+/// so the ones a contributed Entity meets are not known here, and `lastN`
+/// counts the merged instances of every Entity a source holds a part of.
 fn judged_here(compiled: &CompiledTemporalQuery) -> Option<SimpleExpr> {
-    let answered = compiled.contributed.answered();
-    let among_parts = compiled.instances.page.requested_last_n().is_some() && !answered.is_empty();
-    among_parts.then(|| is_none_of(Expr::col((E, Entities::Id)), answered.iter().map(ToString::to_string)))
+    let judged_merged = match compiled.instances.page.requested_last_n() {
+        Some(_) => compiled.contributed.answered(),
+        None => compiled.contributed.as_slice(),
+    };
+    (!judged_merged.is_empty()).then(|| is_none_of(Expr::col((E, Entities::Id)), judged_merged.iter().map(ToString::to_string)))
 }
 
 /// `SELECT 1` from an instance of the Evolution `of` names that the
@@ -486,29 +494,61 @@ mod tests {
         assert_statement_snapshot!("held-shapes-a-queued-branch-adds-every-queued-entity-to-the-candidates", statement);
     }
 
-    /// Clause 5.7.4.4 aggregates the instances that meet `q`, so a query whose
-    /// `q` names the attribute looks among those, an Entity a Context Source
-    /// contributed among all of its own, named by the identifier the keyed
-    /// read is narrowed to.
-    #[test]
-    fn a_query_with_a_q_looks_among_the_instances_meeting_it() {
-        let load = "https://example.com/load";
-        let names = QueryNames {
-            attributes: ResolvedNames::from_pairs([(load.parse().expect("valid attribute name"), AttributeNameKey::from(7))]),
+    /// The attribute the `q` of [`heavy_loads`] names, keyed 7.
+    const LOAD: &str = "https://example.com/load";
+
+    /// The names resolved with [`LOAD`] keyed 7.
+    fn load_is_known() -> QueryNames {
+        QueryNames {
+            attributes: ResolvedNames::from_pairs([(LOAD.parse().expect("valid attribute name"), AttributeNameKey::from(7))]),
             ..QueryNames::default()
-        };
+        }
+    }
+
+    /// A query after 2024 whose `q` keeps the heavy loads.
+    fn heavy_loads() -> CompiledTemporalQuery {
         let mut compiled = after_2024(TimeProp::Observed);
         compiled.entities.q = Some(CompiledFilter::new(
             EXAMPLE_NAMESPACE
-                .expanded(format!("\"{load}\"==\"heavy\"").parse::<Filter<Written>>().expect("q parses"))
+                .expanded(format!("\"{LOAD}\"==\"heavy\"").parse::<Filter<Written>>().expect("q parses"))
                 .expect("the names expand"),
             LanguageMatching::TagEquality,
         ));
-        compiled.contributed = ContributedEntities::new([truck()], ContributedRendering::Merged);
-        let statement = rendered(&HistoryBranch::live_recorded(), ShapeHolders::Selected, &names, &compiled, &[string_load()]);
+        compiled
+    }
+
+    /// Clause 5.7.4.4 aggregates the instances that meet `q`, so a query whose
+    /// `q` names the attribute looks among those.
+    #[test]
+    fn a_query_with_a_q_looks_among_the_instances_meeting_it() {
+        let statement = rendered(
+            &HistoryBranch::live_recorded(),
+            ShapeHolders::Selected,
+            &load_is_known(),
+            &heavy_loads(),
+            &[string_load()],
+        );
         let text = statement.to_string(PostgresQueryBuilder);
         assert!(!text.contains("\"ah\".\"entity_id\""), "{text}");
         assert_statement_snapshot!("held-shapes-a-query-with-a-q-looks-among-the-instances-meeting-it", statement);
+    }
+
+    /// Clause 5.7.4.4 applies the filters of a split query once the parts are
+    /// merged, so an Entity a Context Source contributed to may not be
+    /// selected at all, or be left the instances this broker holds no trace
+    /// of. It is judged over its merged instances.
+    #[test]
+    fn a_split_query_looks_past_the_entities_a_source_contributed_to() {
+        let mut compiled = heavy_loads();
+        compiled.contributed = ContributedEntities::new([truck()], ContributedRendering::Merged);
+        let statement = rendered(
+            &HistoryBranch::live_recorded(),
+            ShapeHolders::Selected,
+            &load_is_known(),
+            &compiled,
+            &[string_load()],
+        );
+        assert_statement_snapshot!("held-shapes-a-split-query-looks-past-the-entities-a-source-contributed-to", statement);
     }
 
     /// Clauses 5.7.3.4 and 5.7.4.4 aggregate "only the Attribute instances (up

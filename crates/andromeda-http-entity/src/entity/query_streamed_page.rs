@@ -40,7 +40,10 @@ use andromeda_entity::{
 use andromeda_entity_map::{recording::PageMatches, reuse::EntityMapUse};
 use andromeda_failure_classification::result_limit_failure::classify_result_budget_refusal;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
-use andromeda_http_response::{rendering_page::RenderingEntityPage, unreadable_entity_warning::with_unreadable_entity_warnings};
+use andromeda_http_response::{
+    rendering_page::RenderingEntityPage,
+    unreadable_entity_warning::{UnreadableEntity, with_unreadable_entity_warnings},
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::projection::expanded_projection::ExpandedProjection;
 
@@ -153,7 +156,10 @@ pub(crate) async fn answer_streamed_page(
                 rendered,
                 // Clause 6.3.17: a query evaluated by tag equality because a
                 // reached source lacks extended filtering says so.
-                warnings: with_unreadable_entity_warnings(forwarding_warnings.into_iter().chain(language_warning).collect(), &unreadable),
+                warnings: with_unreadable_entity_warnings(
+                    forwarding_warnings.into_iter().chain(language_warning).collect(),
+                    unreadable.into_iter().map(UnreadableEntity::LeftOut),
+                ),
                 total_count,
                 reach,
                 boundary: first.zip(last),

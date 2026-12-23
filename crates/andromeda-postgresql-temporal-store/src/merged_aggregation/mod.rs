@@ -34,6 +34,7 @@ use crate::{
         staging_tables,
         temporary_schema,
     },
+    query_names_resolution::value_key_attributes,
     reader::neutral_attribute_shape,
     repo::TemporalRepository,
     stored_attribute_shape::StoredAttributeShape,
@@ -56,6 +57,7 @@ use andromeda_temporal::{
     error::TemporalError,
     merged_parts::LocalPart,
     port::history_reader::{MergedAggregationOutcome, RecordedAttributeShape},
+    value_keys::KeyInstances,
 };
 use chrono::Utc;
 use sea_query::DynIden;
@@ -75,7 +77,8 @@ type Grain = (AttributeName, Option<Identifier>);
 
 impl TemporalRepository {
     /// Aggregate `entity_id` over `answered`, together with its local
-    /// instances when `local` includes them.
+    /// instances when `local` includes them, or with those of its value keys
+    /// when it names them alone.
     ///
     /// # Errors
     ///
@@ -96,9 +99,8 @@ impl TemporalRepository {
         for statement in staging_tables(&branch) {
             statement.to_query().execute(&mut *tx).await.map_err(TemporalStoreError::from)?;
         }
-        match local {
-            LocalPart::Included => self.copy_local_part(&mut tx, target, &branch, entity_id, entity_types, compiled).await?,
-            LocalPart::Excluded => {}
+        if let Some(copied) = self.copied_history(&mut tx, local, compiled).await? {
+            self.copy_local_part(&mut tx, target, &branch, (entity_id, entity_types), copied).await?;
         }
         let reading = AnsweredReading::of(&compiled.representation.aggr_methods);
         self.stage_answered(&mut tx, entity_id, entity_types, answered, reading).await?;
@@ -123,26 +125,46 @@ impl TemporalRepository {
         })
     }
 
-    /// Copy the entity's catalogue row, its streams and the history the
-    /// aggregation reads of it from `target` into the staging, together with
-    /// the streams its queued entries extend on the live branch.
+    /// What the aggregation `compiled` states reads of the local history of
+    /// an entity whose local part is `local`; `None` when it reads nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TemporalError`] when the dictionary lookup of a key fails.
+    async fn copied_history(&self, tx: &mut PgConnection, local: LocalPart, compiled: &CompiledTemporalQuery) -> Result<Option<CopiedHistory>, TemporalError> {
+        let instances = match local {
+            LocalPart::Excluded => return Ok(None),
+            LocalPart::Included if compiled.representation.format.is_grouped() => return Ok(Some(CopiedHistory::Whole)),
+            LocalPart::Included => {
+                return Ok(Some(CopiedHistory::Window {
+                    timeproperty: compiled.window.timeproperty,
+                    interval: compiled.window.interval,
+                }));
+            }
+            LocalPart::KeysAlone(instances) => instances,
+        };
+        let before = match (instances, compiled.window.in_effect_start()) {
+            (KeyInstances::Every, _) => None,
+            (KeyInstances::BeforeTheWindow, None) => return Ok(None),
+            (KeyInstances::BeforeTheWindow, Some(start)) => Some((compiled.window.timeproperty, start)),
+        };
+        let names = self.resolve_query_names_on(tx, compiled).await?;
+        let attributes = names.attributes.keys_of(value_key_attributes(compiled));
+        Ok((!attributes.is_empty()).then_some(CopiedHistory::Keys { attributes, before }))
+    }
+
+    /// Copy the catalogue row of the entity named and typed as `entity` says,
+    /// its streams and the history `copied` names from `target` into the
+    /// staging, together with the streams its queued entries extend on the live
+    /// branch.
     async fn copy_local_part(
         &self,
         tx: &mut PgConnection,
         target: &ContextTarget,
         branch: &DynIden,
-        entity_id: &Identifier,
-        entity_types: &[EntityTypeName],
-        compiled: &CompiledTemporalQuery,
+        (entity_id, entity_types): (&Identifier, &[EntityTypeName]),
+        copied: CopiedHistory,
     ) -> Result<(), TemporalStoreError> {
-        let copied = if compiled.representation.format.is_grouped() {
-            CopiedHistory::Whole
-        } else {
-            CopiedHistory::Window {
-                timeproperty: compiled.window.timeproperty,
-                interval: compiled.window.interval,
-            }
-        };
         let snapshot = schema_iden(target);
         copy_entity(branch, entity_id)?.to_query().execute(&mut *tx).await?;
         copy_streams(branch)?.to_query().execute(&mut *tx).await?;

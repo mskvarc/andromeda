@@ -295,3 +295,4 @@ pub mod written_json;
 pub mod written_parameters;
 pub mod written_temporal_query;
 pub mod written_value;
+pub mod zoned_rooms;

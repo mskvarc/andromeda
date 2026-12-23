@@ -2,6 +2,7 @@ use crate::{
     temporal::query::{
         forwarding::ForwardedHistory,
         hub_aggregation::{HubAggregates, asked_documents, entities_asked_again, overlapping_entities, parts_by_entity, with_local_parts},
+        key_instances::GatheredKeys,
         merged_history::MergedTemporalHistory,
     },
     test_history::{held_aggregates, held_history},
@@ -191,9 +192,9 @@ async fn an_entity_aggregated_here_replaces_its_merged_holders() {
     aggregated.replace_in(&mut merged);
     pretty_assertions::assert_eq!(
         ids_of(&merged.entities),
-        vec!["urn:ngsi-ld:Vehicle:1", "urn:ngsi-ld:Vehicle:3", "urn:ngsi-ld:Vehicle:2"]
+        vec!["urn:ngsi-ld:Vehicle:1", "urn:ngsi-ld:Vehicle:2", "urn:ngsi-ld:Vehicle:3"]
     );
-    pretty_assertions::assert_eq!(merged.entities.last().map(TemporalHistory::instance_count), Some(3));
+    pretty_assertions::assert_eq!(merged.entities.get(1).map(TemporalHistory::instance_count), Some(3));
     pretty_assertions::assert_eq!(merged.warnings.len(), 1);
 }
 
@@ -208,7 +209,7 @@ async fn only_an_entity_the_local_read_returned_joins_its_local_part() {
         (id("urn:ngsi-ld:Vehicle:1"), vec![document(vehicle(1, &[70, 80]).await)]),
         (id("urn:ngsi-ld:Vehicle:2"), vec![document(vehicle(2, &[90]).await)]),
     ];
-    let joined: Vec<(String, LocalPart, Vec<usize>)> = with_local_parts(&local, parts)
+    let joined: Vec<(String, LocalPart, Vec<usize>)> = with_local_parts(&local, parts, &mut GatheredKeys::default())
         .iter()
         .map(|part| {
             (

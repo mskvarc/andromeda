@@ -24,11 +24,12 @@ use andromeda_postgresql_schema::{
 };
 use andromeda_postgresql_seaquery::{
     branch::qualified,
+    pg_array::is_any_of,
     pg_operator::PgBinaryOperator,
     temporary_table::{TemporaryCopy, TemporarySchema},
 };
 use andromeda_postgresql_stored_form::{entity_sides::holds_evolution, history_entry_values::attribute_value_columns, history_grain::HistoryGrain};
-use andromeda_postgresql_stored_values::dataset_key::DatasetKey;
+use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, dataset_key::DatasetKey};
 use chrono::{DateTime, Utc};
 use sea_query::{
     Condition,
@@ -95,7 +96,7 @@ const STREAM_COLUMNS: [TemporalAttributeStreams; 4] = [
 ];
 
 /// Which of the entity's local history rows the staging copies.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) enum CopiedHistory {
     /// The rows positioned within the window on the Temporal Property: what an
     /// aggregation over the window reads.
@@ -108,6 +109,15 @@ pub(crate) enum CopiedHistory {
     /// Every row: a grouping whose keys read the value in effect reads rows
     /// before the window too.
     Whole,
+    /// The rows of the attributes a grouping reads the value in effect of, and
+    /// of no other.
+    Keys {
+        /// The dictionary keys of the attributes.
+        attributes: Vec<AttributeNameKey>,
+        /// The Temporal Property and the instant on it the rows are placed
+        /// before; `None` for every row.
+        before: Option<(TimeProp, DateTime<Utc>)>,
+    },
 }
 
 /// The schema the branch's relations are named in: its Snapshot schema, or
@@ -228,6 +238,15 @@ pub(crate) fn copy_history(snapshot: Option<&DynIden>, entity_id: &Identifier, c
             select.cond_where(axis_window(Local, timeproperty, &interval));
         }
         CopiedHistory::Whole => {}
+        CopiedHistory::Keys { attributes, before } => {
+            select.and_where(is_any_of(
+                Expr::col((Local, HistoryGrain::AttributeNameKey)),
+                attributes.into_iter().map(AttributeNameKey::get),
+            ));
+            if let Some((timeproperty, instant)) = before {
+                select.cond_where(axis_window(Local, timeproperty, &TimeInterval::Before(instant)));
+            }
+        }
     }
     let mut insert = Query::insert();
     insert
@@ -332,6 +351,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
     use andromeda_postgresql_seaquery::temporary_table::TemporaryCopy;
+    use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
     use sea_query::{Alias, IntoIden, PostgresQueryBuilder};
 
     fn vehicle() -> Identifier {
@@ -384,6 +404,26 @@ mod tests {
         };
         let copy = copy_history(None, &vehicle(), window).expect("the copy builds").to_string(PostgresQueryBuilder);
         assert!(copy.contains(r#""l"."modified_at" <"#), "{copy}");
+    }
+
+    /// A part the merged entity leaves out is copied the rows of the key
+    /// attributes alone, before the window where the response shows them.
+    #[test]
+    fn a_copy_of_the_keys_reads_their_attributes_alone() {
+        let copied = |before| {
+            let keys = CopiedHistory::Keys {
+                attributes: vec![AttributeNameKey::from(7)],
+                before,
+            };
+            copy_history(None, &vehicle(), keys).expect("the copy builds").to_string(PostgresQueryBuilder)
+        };
+        let opening = "2030-01-01T00:00:00Z".parse().expect("an instant");
+        let (every, before) = (copied(None), copied(Some((TimeProp::Observed, opening))));
+        for copy in [&every, &before] {
+            assert!(copy.contains(r#""l"."attribute_name_key" = 7"#), "{copy}");
+        }
+        assert!(before.contains(r#""l"."observed_at" <"#), "{before}");
+        assert!(!every.contains(r#""l"."observed_at" <"#), "{every}");
     }
 
     /// The live branch's queued entries are copied beside its recorded rows,

@@ -116,12 +116,12 @@ pub(crate) enum ForwardingRound<'a> {
     /// The client's own query, which every matching source is asked and the
     /// Entity Map of the read pins.
     First,
-    /// A query of this broker's following up the first answers. It leaves out
-    /// `failed`, the registrations whose source gave none, and names no Entity
-    /// Map, which pins the client's query alone (clause 5.5.14).
+    /// A query of this broker's following up the first answers. It names no
+    /// Entity Map, which pins the client's query alone (clause 5.5.14).
     FollowUp {
-        /// The registrations left out.
-        failed: &'a [Identifier],
+        /// The registrations asked: never one whose source gave no first
+        /// answer.
+        asked: SourceReach<'a>,
     },
 }
 
@@ -163,7 +163,8 @@ pub(crate) struct ForwardedHistory {
     /// The registrations whose source gave no answer that can be read.
     pub(crate) failing: Vec<Identifier>,
     /// The entities whose aggregates say too little of a requested Attribute
-    /// to judge it; empty where none was looked for.
+    /// to judge it, or of the entity to select it; empty where none was looked
+    /// for.
     pub(crate) unjudged: Vec<Identifier>,
 }
 
@@ -236,7 +237,7 @@ pub(crate) async fn forward_temporal_history(
     let entity_map = EntityMapInUse::from(map_use);
     let (asked, entity_map) = match round {
         ForwardingRound::First => (SourceReach::Every, entity_map),
-        ForwardingRound::FollowUp { failed } => (SourceReach::Excluding(failed), entity_map.unnamed()),
+        ForwardingRound::FollowUp { asked } => (asked, entity_map.unnamed()),
     };
     let budget = ResultBudget::new(forwarding.result_limits());
     let instances = InstanceBudget::new(forwarding.max_query_instances());

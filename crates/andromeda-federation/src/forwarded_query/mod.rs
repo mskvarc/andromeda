@@ -13,7 +13,9 @@
 //! The `datasetId` is a member of the registration, so every block's query names
 //! the same ones. The rest of the client's parameters travel unchanged, except
 //! the filters that read attributes, which clauses 5.7.2.4 and 5.7.4.4 remove
-//! under split entities so they can be applied once to the aggregated result.
+//! under split entities so they can be applied once to the aggregated result,
+//! and with them the `datasetId`s those clauses keep the instances of
+//! afterwards.
 //! A query's Linked Entities are walked by this broker once the sources have
 //! answered (clause 4.5.23), so its `join` travels only beside a `q` that
 //! crosses a Relationship, which a source cannot read without one.
@@ -85,7 +87,7 @@ impl ForwardedQuery {
         answer: TemporalAnswer,
         names: &ForwardedNames<'_>,
     ) -> Result<Vec<ForwardedQuery>, FederationError> {
-        let datasets = registration.coverage.dataset_overlap(client.dataset_ids());
+        let datasets = registration.coverage.dataset_overlap(client.forwarded_dataset_ids(split));
         if !datasets.matches() {
             return Ok(Vec::new());
         }
@@ -679,8 +681,10 @@ mod tests {
     }
 
     /// Clause 5.7.2.4: under split entities the client's value, geo, scope and
-    /// attribute filters are removed before forwarding, but the block's declared
-    /// attribute names still travel as a registration constraint.
+    /// attribute filters are removed before forwarding, and with them the
+    /// `datasetId`s, which keep instances only once the filters are decided, but
+    /// the block's declared attribute names still travel as a registration
+    /// constraint.
     #[tokio::test]
     async fn split_entities_drop_the_client_filters_but_keep_the_block_attributes() {
         let block = registration(&json!([{"entities": [{"type": VEHICLE}], "propertyNames": [SPEED]}]));
@@ -698,7 +702,7 @@ mod tests {
         // The filter is written back in its canonical clause 4.9 text: a bare
         // token is a string literal, spelled as one.
         pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::Csf), Some("mode==\"inclusive\""));
-        pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::DatasetId), Some("@none"));
+        pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::DatasetId), None);
     }
 
     /// Without split entities every filter is forwarded for remote application,
@@ -1380,5 +1384,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Clauses 5.7.2.4 and 5.7.4.4: the filters of a split query read every
+    /// instance of the merged entity, and the `datasetId`s are kept only then,
+    /// so a source is asked for all it may provide, and one whose registration
+    /// lists other `datasetId`s is asked too. A retrieval has no filter, so it
+    /// names them whatever the deployment's `splitEntities` is.
+    #[tokio::test]
+    async fn a_split_query_asks_a_source_for_the_instances_of_every_dataset() {
+        let vehicles = json!([{"entities": [{"id": VEHICLE_X, "type": VEHICLE}]}]);
+        let unlisted = registration(&vehicles);
+        let listing_a = registration_listing(&vehicles, &["urn:ngsi-ld:Dataset:a"]);
+        let id = uri(VEHICLE_X);
+        let entities = entity_query("type=Vehicle&q=speed>50&datasetId=urn:ngsi-ld:Dataset:b");
+        let temporal = temporal_query("type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00Z&datasetId=urn:ngsi-ld:Dataset:b");
+        for client in [ClientQuery::EntityQuery(&entities), ClientQuery::TemporalQuery(&temporal)] {
+            for (source, named) in [(&unlisted, None), (&listing_a, Some("urn:ngsi-ld:Dataset:a"))] {
+                let [query] = <[ForwardedQuery; 1]>::try_from(narrow(client, source, SplitEntities::Split).await).expect("one block, one query");
+                pretty_assertions::assert_eq!(query.value_of(ForwardedParameter::DatasetId), named, "{client:?}");
+            }
+        }
+        let retrieval = temporal_retrieve(&id, &temporal, TemporalTraversal::WalkedHere);
+        pretty_assertions::assert_eq!(
+            narrow(retrieval, &unlisted, SplitEntities::Split)
+                .await
+                .iter()
+                .map(|query| query.value_of(ForwardedParameter::DatasetId))
+                .collect::<Vec<_>>(),
+            vec![Some("urn:ngsi-ld:Dataset:b")]
+        );
     }
 }

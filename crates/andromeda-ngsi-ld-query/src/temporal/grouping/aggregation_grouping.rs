@@ -1,9 +1,10 @@
 //! A whole `aggrGroupBy` value: its grouping terms, outermost first.
 
 use crate::{
+    filter::value_path::ValuePath,
     name_stage::{NameStage, Written},
     query_text::unquoted_delimiter::split_unquoted,
-    temporal::grouping::{grouping_error::GroupingError, grouping_term::GroupingTerm},
+    temporal::grouping::{group_key::GroupKey, grouping_error::GroupingError, grouping_term::GroupingTerm},
 };
 use std::str::FromStr;
 
@@ -16,6 +17,15 @@ impl<S: NameStage> AggregationGrouping<S> {
     #[must_use]
     pub fn terms(&self) -> &[GroupingTerm<S>] {
         &self.0
+    }
+
+    /// The paths of the terms that key on the value in effect of an attribute,
+    /// outermost first. A bucketed path keys on the time axis instead.
+    pub fn value_keys(&self) -> impl Iterator<Item = &ValuePath<S>> {
+        self.0.iter().filter_map(|term| match (&term.key, term.bucket) {
+            (GroupKey::Path(path), None) => Some(path),
+            (GroupKey::Path(_), Some(_)) | (GroupKey::Member(_), _) => None,
+        })
     }
 }
 
@@ -68,6 +78,13 @@ mod tests {
         assert_eq!(grouping.terms().len(), 1);
         assert_eq!(grouping.terms()[0].key, GroupKey::Member(EntityMember::DatasetId));
         assert_eq!(grouping.terms()[0].bucket, None);
+    }
+
+    #[test]
+    fn only_an_attribute_without_a_bucket_keys_on_its_value() {
+        let grouping = parse("zone,unitCode,observedAt;month,driver");
+        let attributes: Vec<&str> = grouping.value_keys().map(|path| path.attribute.as_str()).collect();
+        assert_eq!(attributes, ["zone", "driver"]);
     }
 
     #[test]

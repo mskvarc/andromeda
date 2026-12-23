@@ -7,10 +7,7 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::{
     filter::compiled_filter::CompiledFilter,
     projection::returned_attributes::ReturnedAttributes,
-    temporal::{
-        compiled::CompiledTemporalQuery,
-        grouping::{aggregation_grouping::AggregationGrouping, group_key::GroupKey},
-    },
+    temporal::{compiled::CompiledTemporalQuery, grouping::aggregation_grouping::AggregationGrouping},
 };
 use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_query::{
@@ -46,6 +43,17 @@ fn census_holder(row: &PgRow) -> Result<(AttributeNameKey, HolderType), Temporal
     ))
 }
 
+/// The attributes `aggrGroupBy` keys the aggregates of `compiled` by the value
+/// in effect of.
+pub(crate) fn value_key_attributes(compiled: &CompiledTemporalQuery) -> impl Iterator<Item = &str> {
+    compiled
+        .representation
+        .grouping
+        .iter()
+        .flat_map(AggregationGrouping::value_keys)
+        .map(|path| path.attribute.as_str())
+}
+
 /// The attribute names a compiled query's statement reads by key.
 fn query_attribute_names(compiled: &CompiledTemporalQuery) -> Vec<AttributeName> {
     // Clause 5.7.4.3 confines a temporal ordering to the `id` member, which is
@@ -54,15 +62,6 @@ fn query_attribute_names(compiled: &CompiledTemporalQuery) -> Vec<AttributeName>
     // projection and the attributes an `aggrGroupBy` keys by resolve with the
     // filters, so a statement narrows the history it reads by key inside the
     // source rather than by name above it.
-    let grouped = compiled
-        .representation
-        .grouping
-        .iter()
-        .flat_map(AggregationGrouping::terms)
-        .filter_map(|term| match &term.key {
-            GroupKey::Path(path) => Some(path.attribute.as_str()),
-            GroupKey::Member(_) => None,
-        });
     projected_attribute_names(
         compiled
             .instances
@@ -71,7 +70,7 @@ fn query_attribute_names(compiled: &CompiledTemporalQuery) -> Vec<AttributeName>
             .chain(ReturnedAttributes::of(&compiled.projection, &[]).into_names())
             .map(IriBuf::as_str)
             .chain(compiled.entities.projected_members.names())
-            .chain(grouped),
+            .chain(value_key_attributes(compiled)),
         compiled.entities.q.as_ref().map(CompiledFilter::reading),
         compiled.entities.geo.as_ref(),
         &[],

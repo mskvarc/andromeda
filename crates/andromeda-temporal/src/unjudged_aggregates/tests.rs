@@ -83,3 +83,19 @@ async fn a_period_counted_and_not_averaged_leaves_its_entity_unjudged() {
         vec![uri("urn:ngsi-ld:Room:2"), uri("urn:ngsi-ld:Room:3")]
     );
 }
+
+/// The deviation of a single number has no value (Table 4.5.19.1-1 defines it
+/// all the same), and the sum of its square has one, so the deviation leaves
+/// nothing unjudged where the sum of squares counts every period.
+#[tokio::test]
+async fn a_deviation_without_a_value_is_judged_by_the_sum_of_squares() {
+    let counted = json!([[1, EIGHT, NINE]]);
+    let answered = [
+        room(
+            1,
+            &json!({"type": "Property", "stddev": [], "sumsq": [[25, EIGHT, NINE]], "totalCount": counted}),
+        ),
+        room(2, &json!({"type": "Property", "stddev": [], "sumsq": [], "totalCount": counted})),
+    ];
+    assert_eq!(unjudged("aggrMethods=stddev&pick=id,name", &answered).await, vec![uri("urn:ngsi-ld:Room:2")]);
+}

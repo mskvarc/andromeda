@@ -130,6 +130,7 @@ async fn aggregation_over_sources_uses_the_merged_instances() {
                 entity_id: uri("urn:ngsi-ld:T:A"),
                 local: LocalPart::Included,
                 answered: vec![answered(5).await],
+                keys: Vec::new(),
             }],
         )
         .await
@@ -179,6 +180,7 @@ async fn an_excluded_local_part_is_left_to_the_store_and_the_answered_types_name
                 entity_id: uri("urn:ngsi-ld:T:A"),
                 local: LocalPart::Excluded,
                 answered: vec![answered(5).await],
+                keys: Vec::new(),
             }],
         )
         .await
@@ -212,6 +214,7 @@ async fn types_over(local: LocalPart, answered: Vec<TemporalDocument>) -> (Vec<E
                 entity_id: uri("urn:ngsi-ld:T:A"),
                 local,
                 answered,
+                keys: Vec::new(),
             }],
         )
         .await
@@ -284,6 +287,7 @@ async fn an_entity_no_part_holds_in_the_window_is_not_rendered() {
                 entity_id: uri("urn:ngsi-ld:T:A"),
                 local: LocalPart::Included,
                 answered: vec![answered_as("Basin", 7, "2023-01-01T00:00:00Z").await],
+                keys: Vec::new(),
             }],
         )
         .await
@@ -330,6 +334,7 @@ async fn an_entity_the_projection_leaves_no_attribute_keeps_its_id_and_type() {
                     entity_id: uri("urn:ngsi-ld:T:A"),
                     local: LocalPart::Excluded,
                     answered: vec![answered(5).await],
+                    keys: Vec::new(),
                 }],
             )
             .await
@@ -359,6 +364,7 @@ async fn an_entity_whose_merged_instances_mix_units_refuses_the_request() {
                 entity_id: uri("urn:ngsi-ld:T:A"),
                 local: LocalPart::Included,
                 answered: vec![answered(5).await],
+                keys: Vec::new(),
             }],
         )
         .await
@@ -403,6 +409,7 @@ async fn rendered_by(broker: StubBroker, params: &AdmittedTemporalRequest) -> Re
                 entity_id: uri("urn:ngsi-ld:T:A"),
                 local: LocalPart::Excluded,
                 answered: vec![answered(5).await],
+                keys: Vec::new(),
             }],
         )
         .await

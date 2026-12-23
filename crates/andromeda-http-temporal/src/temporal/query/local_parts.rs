@@ -11,21 +11,32 @@ pub(crate) struct LocalParts {
     pub(crate) entities: Vec<TemporalHistory>,
     /// The entities it holds and refuses to aggregate on their own.
     pub(crate) refused: Vec<RefusedPart>,
+    /// The entities it selected and left to be rendered from their merged
+    /// instances.
+    rendered_merged: Vec<Identifier>,
 }
 
 impl LocalParts {
-    /// The rendered `entities` and the `refused` ones of one local read.
-    pub(crate) const fn new(entities: Vec<TemporalHistory>, refused: Vec<RefusedPart>) -> LocalParts {
-        LocalParts { entities, refused }
+    /// The rendered `entities`, the `refused` ones and the ones
+    /// `rendered_merged` of one local read.
+    pub(crate) const fn new(entities: Vec<TemporalHistory>, refused: Vec<RefusedPart>, rendered_merged: Vec<Identifier>) -> LocalParts {
+        LocalParts {
+            entities,
+            refused,
+            rendered_merged,
+        }
     }
 
-    /// The entities this broker holds a part of, whether it rendered or
-    /// refused it.
+    /// The entities the local read selected a part of, whether it rendered,
+    /// refused or left it to the merge: each holds an instance of the window,
+    /// of an Attribute the query's `attrs` names when it has one (clause
+    /// 5.7.4.4 step S1).
     pub(crate) fn held(&self) -> impl Iterator<Item = &Identifier> {
         self.entities
             .iter()
             .filter_map(TemporalHistory::id)
             .chain(self.refused.iter().map(|part| &part.entity_id))
+            .chain(&self.rendered_merged)
     }
 
     /// Take the refused parts out, once `merged` says which entities are
@@ -61,7 +72,8 @@ mod tests {
         format!("urn:ngsi-ld:Vehicle:{number}").parse().expect("a valid identifier")
     }
 
-    /// The local read of the vehicle 1, whose vehicle 2 mixes value shapes.
+    /// The local read of the vehicle 1, whose vehicle 2 mixes value shapes and
+    /// whose vehicle 3 is rendered once merged.
     fn local() -> LocalParts {
         LocalParts::new(
             vec![held_aggregates(&json!({
@@ -79,12 +91,13 @@ mod tests {
                     },
                 }),
             }],
+            vec![vehicle(3)],
         )
     }
 
     #[test]
-    fn a_refused_part_is_held_as_a_rendered_one_is() {
-        pretty_assertions::assert_eq!(local().held().collect::<Vec<_>>(), vec![&vehicle(1), &vehicle(2)]);
+    fn every_part_the_local_read_selected_is_held() {
+        pretty_assertions::assert_eq!(local().held().collect::<Vec<_>>(), vec![&vehicle(1), &vehicle(2), &vehicle(3)]);
     }
 
     /// Clause 5.7.4.4 judges the merged entity, so a refused part stands for
@@ -97,6 +110,6 @@ mod tests {
         joined
             .settle_refused(|entity_id| *entity_id == vehicle(2))
             .expect("another part of vehicle 2 joins");
-        pretty_assertions::assert_eq!(joined.held().collect::<Vec<_>>(), vec![&vehicle(1)]);
+        pretty_assertions::assert_eq!(joined.held().collect::<Vec<_>>(), vec![&vehicle(1), &vehicle(3)]);
     }
 }

@@ -124,6 +124,11 @@ pub struct TemporalQueryResult {
     /// The histories of the entities matching the query, before they are
     /// compacted under the request context.
     pub entities: Vec<TemporalHistory>,
+    /// The entities the query selected and rendered no history of, because the
+    /// response renders them from the instances of every part of them once
+    /// those are merged (clause 5.7.4.4); empty for a query no source
+    /// contributed to.
+    pub rendered_merged: Vec<Identifier>,
     /// Total entity count when the `count` option was requested.
     pub total_count: Option<i64>,
     /// Whether the matching entities continue past the page in the direction
@@ -137,7 +142,8 @@ pub struct TemporalQueryResult {
     pub warnings: Vec<TemporalQueryWarning>,
     /// The entities whose aggregates this broker's part alone refuses, left
     /// for the merge with the parts of the Context Sources to decide; empty
-    /// when no source answered the query, whose refusal is then final.
+    /// when no source answered the query and no value keys its groups, whose
+    /// refusal is then final.
     pub refused: Vec<RefusedPart>,
     /// The instances of every attribute stream the read keeps (clause
     /// 6.3.10), which also cut a contributed entity read over its whole

@@ -15,21 +15,17 @@ use crate::{
         Response,
         ResultInstanceExt,
         StatusCode,
-        complete_history::HistoryCompleteness,
         query::{
             admission::{AdmittedQuery, admit_request},
-            answered_page::{PageOutline, QueryAnswering},
+            answered_page::QueryAnswering,
             assembled_page::answer_assembled_page,
             first_answers::first_answers,
-            forwarding::{ForwardedHistory, QueryScope, TemporalForwarding},
-            hub_aggregation::aggregate_at_hub,
-            in_effect_gathering::{GatheringRequest, InEffectGathering, gather_in_effect},
-            local_parts::LocalParts,
-            merged_history::MergedTemporalHistory,
-            merged_page::{MergedPageCut, cut_merged_page},
+            forwarding::{QueryScope, TemporalForwarding},
+            in_effect_gathering::{GatheringRequest, gather_in_effect},
+            merged_read::MergedRead,
             page::LocalRead,
             request::TemporalQueryRequest,
-            split_contribution::{ContributionMerge, ContributionShape, contributed_entities, merge_with_contributions},
+            split_contribution::{ContributionShape, contributed_entities},
             streamed_page::{AnsweringSources, answer_streamed_page, answers_alone},
         },
     },
@@ -37,23 +33,17 @@ use crate::{
 use andromeda_entity_map::reuse::EntityMapUse;
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
 use andromeda_http_extraction::prefer::PreferHeader;
-use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::{
-    projection::attrs_selection::AttrsAdmission,
-    temporal::{contributed_entities::ContributedEntities, instance_page::InstancePage},
-};
+use andromeda_ngsi_ld_query::{projection::attrs_selection::AttrsAdmission, temporal::contributed_entities::ContributedEntities};
 use andromeda_ngsi_ld_render::response::ResponseRenderer;
-use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
     error::TemporalError,
-    service::{TemporalQueryWarning, TemporalRange, TemporalService},
+    service::{TemporalQueryWarning, TemporalRange},
     streamed_page::TemporalQueryPage,
     temporal_invariant::TemporalInvariant,
 };
 use axum::http::Uri;
-use std::collections::HashSet;
 
 /// Admitting a decoded query before it runs.
 mod admission;
@@ -71,12 +61,16 @@ pub(crate) mod forwarding;
 pub(crate) mod hub_aggregation;
 /// Gathering the Scope every part holds in force when a split query's window opens.
 mod in_effect_gathering;
+/// The instances the sources hold of the attributes a grouped query keys its aggregates by.
+mod key_instances;
 /// The parts this broker holds of the entities of an aggregated query.
 mod local_parts;
 /// Folding what those sources returned into the locally read history.
 mod merged_history;
 /// The page the query answers with, cut from the merged history.
 mod merged_page;
+/// The page of a query the context sources may have contributed to.
+mod merged_read;
 /// The clause 6.3.10 element page the response points around.
 pub(crate) mod page;
 /// The query-string binding, and the request both bindings hand the operation.
@@ -91,6 +85,10 @@ mod split_contribution;
 mod streamed_page;
 /// Finding the entities a source holds without having aggregated them.
 mod unaggregated_parts;
+/// Deciding by its whole history an entity a partial answer says too little of.
+mod undecided_parts;
+/// What a page says of the entities whose history stored here does not read back.
+mod unread_here;
 /// Closing the hub-computed aggregates of one response to the same whole-range period.
 mod whole_range_join;
 /// The query as the client wrote it, compiled once when a cursor or an Entity Map reads it.
@@ -172,129 +170,21 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
         }
         opened @ (TemporalQueryPage::Streamed(_) | TemporalQueryPage::Assembled(_)) => opened.collected().await.with_instance(&uri)?,
     };
-    let unread = unread_entities(&local_result.warnings);
-    let local_total = local_match_count(local_result.total_count).with_instance(&uri)?;
-    let answers = forwarded.as_ref().map_or(&[][..], |history| history.sources.as_slice());
-    let completeness = HistoryCompleteness::of(&params, local_result.range, answers).with_instance(&uri)?;
-    let contribution = ContributionMerge {
-        target: &target,
-        params: &params,
-        context: &context,
-        language_targeting: admitted.language.targeting,
+    let merged = MergedRead {
+        service,
+        sources,
+        gathering,
         filtering,
         shape,
         contributed: &contributed,
-        projection: &local_result.projection,
+        local: &local,
+        count: page.count(),
     };
-    let local_parts = LocalParts::new(local_result.entities, local_result.refused);
-    let mut merged = reduced_merge(service, sources, gathering, contribution, local_parts, (forwarded, in_effect)).await?;
-    let completeness = bound_merged_history(&mut merged, completeness, &contributed, local_result.page, &params).with_instance(&uri)?;
-    let timeproperty = params.timeproperty_or_default();
+    let (entities, projection, mut outline) = merged.page(local_result, (forwarded, in_effect)).await?;
     // Clause 6.3.17: a query evaluated by tag equality because a reached
     // source lacks extended filtering says so.
-    merged.warnings.extend(admitted.language.warning);
-    let warnings = with_unreadable_entity_warnings(merged.warnings, &unread);
-
-    let (entities, total_count, reach) = cut_merged_page(
-        merged.entities,
-        MergedPageCut {
-            window: local.merged,
-            count: page.count(),
-            local_total,
-            local_reach: local_result.reach,
-        },
-        &params,
-    );
-    // Clause 6.3.10: the `Content-Range` describes the history the page's own
-    // entities carry, read before a flat join appends the linked ones.
-    let range = completeness.range(&entities, timeproperty);
-    let outline = PageOutline {
-        warnings,
-        total_count,
-        range,
-        reach,
-        // Clause 5.5.9.1: the boundary a cursor pointer walks from is the
-        // first and last identifiers of the matching page, captured here
-        // before the flat join appends the linked entities the page must not
-        // point past.
-        boundary: element_boundary(&entities),
-        contributions: merged.contributions,
-    };
-    answer_assembled_page(answering, renderer, entities, &local_result.projection, outline, admitted.map_use).await
-}
-
-/// The history the page is cut from: `local` beside what the context
-/// sources answered for the window and for the Scope in force when it opens,
-/// every part of an entity merged as `merge` says, the filters decided over
-/// them, and what they kept selected by the request's `attrs` and reduced to
-/// its projection.
-///
-/// Clause 5.7.4.4 applies the Attribute list with the other filters, and
-/// clause 5.7.4.5 reduces the entities they kept, so `lastN`, the page and the
-/// count read them reduced.
-///
-/// # Errors
-///
-/// The failures of aggregating an entity here, of merging what the sources
-/// answered, and of expanding a name of `attrs` or of an aggregated Attribute.
-async fn reduced_merge(
-    service: &TemporalService,
-    sources: TemporalForwarding<'_>,
-    gathering: GatheringRequest<'_>,
-    merge: ContributionMerge<'_>,
-    mut local: LocalParts,
-    (forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
-) -> Result<MergedTemporalHistory, ProblemResponse> {
-    let instance = gathering.query.instance;
-    let selected_here = selected_here(&local, &merge);
-    let hub_aggregates = aggregate_at_hub(service, sources, gathering, merge.shape, &mut local, forwarded.as_ref()).await?;
-    let mut merged = merge_with_contributions(service, merge, local.entities, forwarded, in_effect, instance).await?;
-    hub_aggregates.replace_in(&mut merged);
-    service
-        .select_by_attributes(&mut merged.entities, merge.params, merge.context, &selected_here)
-        .await
-        .with_instance(instance)?;
-    service
-        .project_histories(&mut merged.entities, merge.projection, merge.context)
-        .await
-        .with_instance(instance)?;
-    Ok(merged)
-}
-
-/// The entities the store selected by the request's `attrs` with nothing left to
-/// decide of them once the parts are merged; none when the request has no list.
-fn selected_here(local: &LocalParts, merge: &ContributionMerge<'_>) -> HashSet<Identifier> {
-    if merge.params.attrs.is_none() {
-        return HashSet::new();
-    }
-    // clone: the local parts move into the merge the list is applied after
-    local.held().filter(|entity_id| !merge.contributed.contains(entity_id)).cloned().collect()
-}
-
-/// Leave out of the merged history the instances past the bound it is
-/// complete up to (clause 6.3.10), with the warnings of the sources whose stop
-/// had to be taken inclusively, and return that completeness.
-///
-/// The page counts a contributed entity's instances only once they are
-/// narrowed (clause 5.7.4.4), so the cut of an entity gathered whole is made
-/// here, beside the others.
-///
-/// # Errors
-///
-/// Returns [`TemporalError::Query`] when the request's temporal window cannot
-/// be read back, which validation has already ruled out.
-fn bound_merged_history(
-    merged: &mut MergedTemporalHistory,
-    completeness: HistoryCompleteness,
-    contributed: &ContributedEntities,
-    page: InstancePage,
-    params: &AdmittedTemporalRequest,
-) -> Result<HistoryCompleteness, TemporalError> {
-    let window = params.window()?;
-    let mut completeness = completeness.hold_gathered(&merged.entities, contributed, page, window);
-    let cut_short = completeness.trim(&mut merged.entities, window.timeproperty);
-    merged.warnings.extend(cut_short);
-    Ok(completeness)
+    outline.warnings.extend(admitted.language.warning);
+    answer_assembled_page(answering, renderer, entities, &projection, outline, admitted.map_use).await
 }
 
 /// Open the local read of the query under `read`.
@@ -366,10 +256,9 @@ fn element_boundary(entities: &[TemporalHistory]) -> Option<(Identifier, Identif
     Some((first.clone(), last.clone()))
 }
 
-/// The matching entities whose stored history the local read left out, each of
-/// which the response names in a warning.
-fn unread_entities(warnings: &[TemporalQueryWarning]) -> Vec<Identifier> {
-    warnings.iter().map(|warning| warning.entity_id.clone()).collect() // clone: the list outlives the read it is taken from
+/// The matching entities whose stored history the local read left out.
+fn unread_entities(warnings: &[TemporalQueryWarning]) -> impl Iterator<Item = Identifier> {
+    warnings.iter().map(|warning| warning.entity_id.clone()) // clone: the list outlives the read it is taken from
 }
 
 /// The number of matches the local read reported, in the width the

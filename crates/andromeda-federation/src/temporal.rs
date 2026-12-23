@@ -138,7 +138,7 @@ impl FederationService {
                     csf,
                     scope_q: split.registration_scope_query(client_query.scope_q.as_ref()),
                     geo,
-                    dataset: client.dataset_ids(),
+                    dataset: client.forwarded_dataset_ids(split),
                     serving: RegistrationServing::Operation(operation),
                     mode_filter,
                     entity_map,

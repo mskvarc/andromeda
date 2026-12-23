@@ -1619,7 +1619,8 @@ max_instances = 100000
 # entities it leaves out of its aggregates. When a source's aggregates hold no
 # value for a period of an attribute `attrs` or `pick` names, it asks for the
 # entity's instances too, because they decide whether the method is defined for
-# the attribute.
+# the attribute. A `groupedValues` query is always read as `"instances"` says,
+# since a source cannot be asked for groups.
 #
 # One of "instances", "overlapping-instances".
 aggregation = "overlapping-instances"

@@ -3,7 +3,11 @@
 //! Clause 5.5.9 cuts the requested window from the merged collection once
 //! context sources contribute, rather than from the local rows.
 
-use crate::temporal::TemporalQueryParameters;
+use crate::temporal::{
+    TemporalQueryParameters,
+    query::unread_here::{missing_from, unread_on_page},
+};
+use andromeda_http_response::unreadable_entity_warning::UnreadableEntity;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::{count_policy::CountPolicy, page_reach::PageReach, page_window::PageWindow};
@@ -24,12 +28,7 @@ use andromeda_ngsi_ld_query::{count_policy::CountPolicy, page_reach::PageReach, 
 /// identifiers. No other order reaches this point, because clause 5.7.4.4
 /// refuses an ordering on a query not limited to the local scope. The window
 /// is the one the client asked for, by offset or by cursor alike.
-fn merged_page(
-    entities: Vec<TemporalHistory>,
-    params: &TemporalQueryParameters,
-    window: &PageWindow,
-    count: CountPolicy,
-) -> (Vec<TemporalHistory>, Option<usize>, PageReach) {
+fn merged_page(entities: Vec<TemporalHistory>, params: &TemporalQueryParameters, window: &PageWindow, count: CountPolicy, unread: Vec<Identifier>) -> CutPage {
     let mut bounded = entities;
     if let Some(last_n) = params.last_n {
         let timeproperty = params.timeproperty_or_default();
@@ -43,8 +42,22 @@ fn merged_page(
         CountPolicy::Emit => Some(bounded.len()),
         CountPolicy::Omit => None,
     };
-    let (page, reach) = window.cut_settled(bounded, identifier_key);
-    (page, total, reach)
+    // A `limit` of 0 asks for the count alone (clause 6.3.10), so its page
+    // misses no entity.
+    let named = !unread.is_empty() && window.limit > 0;
+    let ordered: Vec<Identifier> = if named {
+        // clone: the entities move into the page the unread ones are placed beside
+        bounded.iter().filter_map(TemporalHistory::id).cloned().collect()
+    } else {
+        Vec::new()
+    };
+    let (entities, reach) = window.cut_settled(bounded, identifier_key);
+    CutPage {
+        unread: if named { unread_on_page(unread, &ordered, &entities) } else { Vec::new() },
+        entities,
+        total,
+        reach,
+    }
 }
 
 /// The identifier a merged temporal entity is ordered by; one that names none
@@ -71,13 +84,30 @@ pub(crate) struct MergedPageCut<'page> {
     pub(crate) local_reach: PageReach,
 }
 
-/// Cut the page the client asked for from the merged collection, with its
-/// total when asked for and whether the collection continues past it.
+/// The page the client asked for, cut from the merged collection.
+pub(crate) struct CutPage {
+    /// The entities of the page.
+    pub(crate) entities: Vec<TemporalHistory>,
+    /// The number of matches, when the client asked for it.
+    pub(crate) total: Option<usize>,
+    /// Whether the collection continues past the page.
+    pub(crate) reach: PageReach,
+    /// What the page misses of the entities whose history stored here does not
+    /// read back.
+    pub(crate) unread: Vec<UnreadableEntity>,
+}
+
+/// Cut the page the client asked for from the merged collection, the entities
+/// of `unread`, whose history stored here does not read back, named where the
+/// page would have held them.
+///
+/// Without a merge the store read the page itself, and met only those.
 pub(crate) fn cut_merged_page(
     merged_entities: Vec<TemporalHistory>,
     cut: MergedPageCut<'_>,
     params: &TemporalQueryParameters,
-) -> (Vec<TemporalHistory>, Option<usize>, PageReach) {
+    unread: Vec<Identifier>,
+) -> CutPage {
     let MergedPageCut {
         window,
         count,
@@ -85,8 +115,13 @@ pub(crate) fn cut_merged_page(
         local_reach,
     } = cut;
     match window {
-        Some(window) => merged_page(merged_entities, params, window, count),
-        None => (merged_entities, local_total, local_reach),
+        Some(window) => merged_page(merged_entities, params, window, count, unread),
+        None => CutPage {
+            unread: unread.into_iter().map(|id| missing_from(id, &merged_entities)).collect(),
+            entities: merged_entities,
+            total: local_total,
+            reach: local_reach,
+        },
     }
 }
 
@@ -95,7 +130,7 @@ mod tests {
     use crate::{
         temporal::{
             TemporalQueryParameters,
-            query::merged_page::{MergedPageCut, cut_merged_page},
+            query::merged_page::{CutPage, MergedPageCut, cut_merged_page},
         },
         test_history::held_history,
     };
@@ -128,7 +163,7 @@ mod tests {
             ..TemporalQueryParameters::default()
         };
         let window = PageWindow::unbounded();
-        let (page, total, _) = cut_merged_page(
+        let CutPage { entities: page, total, .. } = cut_merged_page(
             vec![observed_daily("urn:ngsi-ld:Vehicle:2").await, observed_daily("urn:ngsi-ld:Vehicle:1").await],
             MergedPageCut {
                 window: Some(&window),
@@ -137,6 +172,7 @@ mod tests {
                 local_reach: PageReach::Exhausted,
             },
             &params,
+            Vec::new(),
         );
         assert_eq!(total, Some(2));
         assert_eq!(
@@ -176,7 +212,7 @@ mod tests {
             local_total: None,
             local_reach: PageReach::Continues,
         };
-        let (page, _, reach) = cut_merged_page(merged, cut, &TemporalQueryParameters::default());
+        let CutPage { entities: page, reach, .. } = cut_merged_page(merged, cut, &TemporalQueryParameters::default(), Vec::new());
         assert_eq!(page.len(), 2);
         assert_eq!(reach, PageReach::Exhausted);
     }

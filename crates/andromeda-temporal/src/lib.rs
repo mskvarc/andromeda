@@ -23,6 +23,8 @@ mod attribute_selection;
 /// What a listing of the identifiers a temporal query matches holds them to.
 pub mod candidate_listing;
 mod compilation;
+/// The `datasetId`s of a query, applied to the merged Temporal Evolutions.
+pub mod dataset_narrowing;
 /// The ways a temporal policy configuration is refused as it is read.
 /// Whether Core API writes add to the Temporal Evolution of an Entity.
 pub mod delete_by_query;
@@ -112,6 +114,8 @@ mod unit_code_admission;
 pub mod unjudged_aggregates;
 /// A mutation refused while its entity's queued history is held elsewhere.
 pub mod unsettled_history;
+/// The value keys of a grouped aggregate over the parts of an entity.
+pub mod value_keys;
 mod write;
 /// What one temporal write is for, and what an absent evolution means for it.
 pub mod write_purpose;

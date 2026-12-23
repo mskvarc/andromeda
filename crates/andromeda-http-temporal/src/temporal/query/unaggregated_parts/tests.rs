@@ -1,7 +1,10 @@
 use crate::{
-    temporal::query::{
-        forwarding::ForwardedHistory,
-        unaggregated_parts::{join_latest, unaggregated_entities},
+    temporal::{
+        aggregate_gap::AggregateGap,
+        query::{
+            forwarding::ForwardedHistory,
+            unaggregated_parts::{asked_for_their_latest, join_latest, unaggregated_entities},
+        },
     },
     test_history::{held_aggregates, held_history},
 };
@@ -213,4 +216,32 @@ async fn the_entities_of_a_source_that_left_no_entry_join_the_history() {
             (registration("b").to_string(), vehicles(&[2]), 0),
         ]
     );
+}
+
+/// A source told every Attribute the client asks for judged them all, so only
+/// the one that refused is asked for its latest instances; one told too few
+/// may have left an entity out of its answer, so every one that answered is.
+#[tokio::test]
+async fn only_the_sources_that_left_the_gap_are_asked_again() {
+    let mut history = history(
+        vec![
+            answered("answering", vec![aggregates(1)], Vec::new()),
+            answered("refusing", Vec::new(), Vec::new()),
+        ],
+        &["refusing"],
+    );
+    history.failing = vec![registration("failing")];
+    let asked = |gap: AggregateGap| -> Vec<&str> {
+        asked_for_their_latest(gap, &history).map_or_default(|reach| {
+            ["answering", "refusing", "failing"]
+                .into_iter()
+                .filter(|name| reach.admits(&registration(name)))
+                .collect()
+        })
+    };
+    pretty_assertions::assert_eq!(asked(AggregateGap::Closed), Vec::<&str>::new());
+    pretty_assertions::assert_eq!(asked(AggregateGap::Refusal), vec!["refusing"]);
+    pretty_assertions::assert_eq!(asked(AggregateGap::Omission), vec!["answering", "refusing"]);
+    history.refusing.clear();
+    pretty_assertions::assert_eq!(asked_for_their_latest(AggregateGap::Refusal, &history), None);
 }

@@ -249,6 +249,57 @@ async fn an_exclusive_bound_that_would_leave_nothing_is_taken_inclusively_with_a
     );
 }
 
+/// A source of a split query answers the attributes the list leaves out here
+/// too, so its page may hold nothing the response shows. The page serves the
+/// history before the stop all the same, and the client reads on from the stop
+/// itself, whose instances the source may not have served whole.
+#[tokio::test]
+async fn a_page_holding_nothing_before_a_source_stop_ends_just_short_of_it() {
+    for (last_n, cut, end, next) in [
+        (
+            None,
+            range("2020-01-01T00:00:00Z", "2020-01-01T01:10:00Z"),
+            "2020-01-01T01:09:59.999999Z",
+            TimeInterval::After(at("2020-01-01T01:10:00Z")),
+        ),
+        (
+            NonZeroU32::new(50),
+            range("2020-01-01T02:00:00Z", "2020-01-01T01:10:00Z"),
+            "2020-01-01T01:10:00.000001Z",
+            TimeInterval::Between {
+                from: at("2020-01-01T00:00:00Z"),
+                to: at("2020-01-01T01:10:00.000001Z"),
+            },
+        ),
+    ] {
+        let sources = [source(&[cut]).await];
+        let mut completeness = HistoryCompleteness::of(&params(last_n), None, &sources).expect("a readable window");
+        let mut page = merged(&[if last_n.is_some() { "2020-01-01T01:05:00Z" } else { "2020-01-01T01:15:00Z" }]).await;
+        let warnings = completeness.trim(&mut page, TimeProp::Observed);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(page[0].instance_count(), 0, "{:?}", page[0]);
+        let reported = completeness.range(&page, TimeProp::Observed).expect("a partial response");
+        assert_eq!(reported.observed, Some((at(end), at(end))));
+        assert_eq!(reported.next, Some(TemporalContinuation { interval: next, last_n }));
+    }
+}
+
+/// The window opens at the source's stop, so a page ending short of it would
+/// ask for the same page again: the stop is taken inclusively and the source
+/// reported.
+#[tokio::test]
+async fn a_page_holding_nothing_at_the_opening_of_its_window_passes_the_stop_with_a_warning() {
+    let sources = [source(&[range("2020-01-01T00:00:00Z", "2020-01-01T00:00:00Z")]).await];
+    let mut completeness = HistoryCompleteness::of(&params(None), None, &sources).expect("a readable window");
+    let mut page = merged(&["2020-01-01T01:15:00Z"]).await;
+    assert_eq!(completeness.trim(&mut page, TimeProp::Observed).len(), 1);
+    let reported = completeness.range(&page, TimeProp::Observed).expect("a partial response");
+    assert_eq!(
+        reported.next.map(|next| next.interval),
+        Some(TimeInterval::After(at("2020-01-01T00:00:00.000001Z")))
+    );
+}
+
 /// Backwards the source's stop at 01:10 is the latest, and exclusive: only
 /// 01:15 stays, and the continuation closes before it asking for the 49
 /// instances of `lastN` the one stream is still owed.

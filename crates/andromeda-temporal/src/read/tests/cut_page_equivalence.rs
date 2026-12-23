@@ -203,6 +203,7 @@ async fn streamed(service: &TemporalService, broker: &StubBroker, compiled: Comp
     let target = live_target();
     let scope: TemporalReadScope<'_> = broker.read_scope(&target, ScopeReach::Every).await.expect("a readable scope");
     let selected = SelectedPage {
+        rendered_merged: Vec::new(),
         entity_ids,
         entity_types: HashMap::new(),
         total_count: None,

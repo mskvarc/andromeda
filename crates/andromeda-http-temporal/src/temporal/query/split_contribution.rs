@@ -12,9 +12,10 @@
 //! entities.
 //!
 //! The last step of clause 5.7.4.4 includes "only the Attribute instances (up
-//! to lastN) ... which meet the temporal, query and geoquery restrictions", so
-//! `lastN` and the page count the instances that remain once the kept
-//! entity's merged instances are narrowed. No part may therefore stop at its
+//! to lastN) ... which meet the temporal, query and geoquery restrictions", and
+//! step S8 before it keeps those of the datasets the query names. `lastN` and
+//! the page therefore count the instances that remain once the kept entity's
+//! merged instances are narrowed. No part may therefore stop at its
 //! own last n instances or its own page, and every part of a contributed
 //! entity is gathered whole before anything is bounded.
 
@@ -27,6 +28,7 @@ use crate::temporal::{
         forwarding::{ForwardedHistory, HistoryReach},
         hub_aggregation::render_merged_instances,
         in_effect_gathering::{InEffectGathering, instance_documents},
+        key_instances::GatheredKeys,
         merged_history::{MergedTemporalHistory, RemoteParts, merge_forwarded_history},
         whole_range_join::close_hub_aggregates,
     },
@@ -36,22 +38,23 @@ use andromeda_federation::{aggregation_gathering::AggregationGathering, split_en
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_http_response::linked_resolution_warning::with_linked_resolution_warnings;
 use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::TemporalFormat};
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
-    projection::expanded_projection::ExpandedProjection,
     temporal::contributed_entities::{ContributedEntities, ContributedRendering},
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
     error::TemporalError,
     local_in_effect::LocalInEffect,
-    merged_parts::{EntityParts, LocalPart},
+    merged_parts::EntityParts,
     query_reading::QueryReading,
     service::TemporalService,
     split_settlement::{AnsweredParts, SplitSettlement},
 };
 use axum::http::Uri;
+use std::collections::HashSet;
 
 /// How a split query gathers and renders the entities a source contributed to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,17 +62,18 @@ pub(crate) enum ContributionShape {
     /// The sources answer in the representation the client asked for, and
     /// their answers are merged with the local one.
     AsAnswered,
-    /// The query is split and carries a filter clause 5.7.4.4 applies after
-    /// the merge: every part of a contributed entity is gathered whole, the
+    /// The query is split and carries a filter or a `datasetId`, which clause
+    /// 5.7.4.4 applies after the merge: every part of a contributed entity is gathered whole, the
     /// sources answering every instance of the window and the local read
     /// reading all of it, and the filters, the narrowing of the instances,
     /// `lastN` and the page are decided here over the merged instances, which
     /// the entity is rendered from as the representation says.
     GatheredWhole(GatheredRepresentation),
-    /// The query asks for an aggregated representation and decides no filter
+    /// The query asks for an aggregated representation and narrows no instance
     /// after the merge: an entity held in more than one part is aggregated
     /// here over the instances of every part (clause 5.7.4.4), found as the
-    /// deployment's gathering says.
+    /// deployment's gathering says. A grouped one is always aggregated here:
+    /// clause 4.5.19 has no grouping, so no source can be asked for it.
     HubAggregated(AggregationGathering),
 }
 
@@ -87,10 +91,16 @@ impl ContributionShape {
     /// The shape `params` takes under `filtering`, an aggregated one gathering
     /// the instances of entities held in several parts as `gathering` says.
     pub(crate) fn of(filtering: SplitEntities, params: &TemporalQueryParameters, gathering: AggregationGathering) -> ContributionShape {
-        let aggregated = params.parse_format().is_ok_and(|format| format.is_aggregated());
+        let format = params.parse_format().ok();
+        let aggregated = format.as_ref().is_some_and(TemporalFormat::is_aggregated);
+        let gathering = if format.as_ref().is_some_and(TemporalFormat::is_grouped) {
+            AggregationGathering::EveryInstance
+        } else {
+            gathering
+        };
         match filtering {
-            SplitEntities::Split if params.carries_split_filters() && aggregated => ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates),
-            SplitEntities::Split if params.carries_split_filters() => ContributionShape::GatheredWhole(GatheredRepresentation::Instances),
+            SplitEntities::Split if params.narrows_merged_instances() && aggregated => ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates),
+            SplitEntities::Split if params.narrows_merged_instances() => ContributionShape::GatheredWhole(GatheredRepresentation::Instances),
             SplitEntities::Split | SplitEntities::Complete if aggregated => ContributionShape::HubAggregated(gathering),
             SplitEntities::Split | SplitEntities::Complete => ContributionShape::AsAnswered,
         }
@@ -129,7 +139,10 @@ impl ContributionShape {
 }
 
 /// Render every contributed entity the filters kept with the aggregates of
-/// its merged instances, when the shape asks for it; `None` otherwise.
+/// its merged instances, when the shape asks for it; `None` otherwise. The
+/// local part of one is among them when the local read selected it. So is every
+/// entity `keys` holds a key instance of that no source contributed to, since
+/// the store grouped its aggregates without it.
 ///
 /// # Errors
 ///
@@ -139,23 +152,25 @@ impl ContributionShape {
 async fn render_contributions(
     service: &TemporalService,
     request: SettledRequest<'_>,
-    shape: ContributionShape,
+    merge: ContributionMerge<'_>,
     settlement: Option<&SplitSettlement>,
+    mut keys: GatheredKeys,
     instance: &Uri,
 ) -> Result<Option<(Vec<TemporalHistory>, Vec<NgsiLdWarning>)>, ProblemResponse> {
-    let (ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates), Some(history), Some(settlement)) = (shape, request.forwarded, settlement) else {
+    let (ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates), Some(history)) = (merge.shape, request.forwarded) else {
         return Ok(None);
     };
-    // Every part is merged before a split query's filters are decided, so the local part of a retained entity is in it.
-    let mut parts: Vec<EntityParts> = settlement
-        .retained
-        .iter()
-        .map(|entity_id| EntityParts {
-            entity_id: entity_id.clone(),
-            local: LocalPart::Included,
-            answered: Vec::new(),
-        })
+    let keyed_alone = keys.keying_the_local_part_alone(merge.held_here, |entity_id| merge.contributed.contains(entity_id));
+    let retained = settlement.into_iter().flat_map(|settlement| &settlement.retained);
+    // clone: the settlement still says which entities it retained once they are rendered
+    let mut parts: Vec<EntityParts> = retained
+        .cloned()
+        .chain(keyed_alone)
+        .map(|entity_id| keys.parts_of(entity_id, Vec::new(), merge.held_here))
         .collect();
+    if parts.is_empty() {
+        return Ok(None);
+    }
     for answer in instance_documents(&history.sources) {
         let Some(entity_id) = answer.id() else {
             continue;
@@ -165,8 +180,9 @@ async fn render_contributions(
             part.answered.push(answer.clone());
         }
     }
-    let rendered = render_merged_instances(service, request.target, request.params, request.reading(), parts, instance).await?;
-    Ok(Some(rendered))
+    let (entities, mut warnings) = render_merged_instances(service, request.target, request.params, request.reading(), parts, instance).await?;
+    warnings.append(&mut keys.warnings);
+    Ok(Some((entities, warnings)))
 }
 
 /// What settling and rendering the contributed entities reads of the request.
@@ -215,7 +231,7 @@ pub(crate) fn contributed_entities(
         return ContributedEntities::default();
     };
     match filtering {
-        SplitEntities::Split if params.carries_split_filters() => {
+        SplitEntities::Split if params.narrows_merged_instances() => {
             let probed = in_effect
                 .into_iter()
                 .flat_map(|gathering| gathering.sources.iter())
@@ -249,9 +265,8 @@ pub(crate) struct ContributionMerge<'r> {
     pub(crate) shape: ContributionShape,
     /// The entities a source contributed to.
     pub(crate) contributed: &'r ContributedEntities,
-    /// The request's clause 4.21 projection, which reduces every merged entity
-    /// once the filters kept it.
-    pub(crate) projection: &'r ExpandedProjection,
+    /// The entities the local read selected a part of.
+    pub(crate) held_here: &'r HashSet<Identifier>,
 }
 
 /// Fold what the sources answered into the local entities, the filters
@@ -268,8 +283,8 @@ pub(crate) async fn merge_with_contributions(
     service: &TemporalService,
     merge: ContributionMerge<'_>,
     local_entities: Vec<TemporalHistory>,
-    forwarded: Option<ForwardedHistory>,
-    in_effect: Option<InEffectGathering>,
+    (forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
+    keys: GatheredKeys,
     instance: &Uri,
 ) -> Result<MergedTemporalHistory, ProblemResponse> {
     let settled = SettledRequest {
@@ -281,7 +296,7 @@ pub(crate) async fn merge_with_contributions(
         in_effect: in_effect.as_ref(),
     };
     let settlement = settle_contributions(service, settled, merge.contributed, instance).await?;
-    let rendered = render_contributions(service, settled, merge.shape, settlement.as_ref(), instance).await?;
+    let rendered = render_contributions(service, settled, merge, settlement.as_ref(), keys, instance).await?;
     let window = merge.params.window().map_err(TemporalError::from).with_instance(instance)?;
     let mut merged = merge_forwarded_history(local_entities, forwarded, merge.filtering, merge.shape.remote_parts(), window, instance)?;
     if let Some(settlement) = settlement {
@@ -292,6 +307,7 @@ pub(crate) async fn merge_with_contributions(
         merged.warnings.extend(with_linked_resolution_warnings(Vec::new(), &settlement.incomplete));
     }
     if let Some((mut entities, warnings)) = rendered {
+        merged.entities.retain(|local| !entities.iter().any(|entity| entity.id() == local.id()));
         close_hub_aggregates(merge.params, &mut merged.entities, &mut entities);
         merged.entities.extend(entities);
         merged.warnings.extend(warnings);
@@ -479,8 +495,9 @@ mod tests {
 
     /// Clause 5.7.4.4 counts `lastN` and the page over the instances that
     /// meet the query and geoquery restrictions, so a split query carrying
-    /// `q` or a geo-query gathers every part whole, in any representation,
-    /// and one carrying neither merges the parts as answered.
+    /// `q` or a geo-query gathers every part whole, in any representation, and
+    /// so does one naming a `datasetId`, whose instances step S8 keeps after the
+    /// filters. One carrying none of them merges the parts as answered.
     #[test]
     fn a_split_query_carrying_a_filter_gathers_every_part_whole() {
         let window = "timerel=between&timeAt=2020-08-01T12:00:00Z&endTimeAt=2020-08-01T13:00:00Z&lastN=2";
@@ -492,6 +509,14 @@ mod tests {
             (
                 format!("{window}&georel=near%3BmaxDistance%3D%3D2000&geometry=Point&coordinates=%5B4.5%2C52.5%5D"),
                 ContributionShape::GatheredWhole(GatheredRepresentation::Instances),
+            ),
+            (
+                format!("{window}&datasetId=urn:ngsi-ld:Dataset:a"),
+                ContributionShape::GatheredWhole(GatheredRepresentation::Instances),
+            ),
+            (
+                format!("{window}&format=aggregatedValues&aggrMethods=totalCount&datasetId=@none"),
+                ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates),
             ),
             (window.to_owned(), ContributionShape::AsAnswered),
             (
@@ -539,6 +564,19 @@ mod tests {
                     ContributionShape::HubAggregated(gathering)
                 );
             }
+        }
+    }
+
+    /// Clause 4.5.19 has no grouping, so a source answers none and a grouped
+    /// aggregate is always made here of the instances.
+    #[test]
+    fn a_grouped_aggregate_is_made_here_of_every_instance() {
+        let params = query("format=groupedValues&aggrMethods=totalCount&aggrGroupBy=zone");
+        for filtering in [SplitEntities::Split, SplitEntities::Complete] {
+            pretty_assertions::assert_eq!(
+                ContributionShape::of(filtering, &params, AggregationGathering::OverlapsAgain),
+                ContributionShape::HubAggregated(AggregationGathering::EveryInstance)
+            );
         }
     }
 

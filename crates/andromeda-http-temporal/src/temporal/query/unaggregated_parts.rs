@@ -20,7 +20,7 @@ use crate::temporal::{
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_federation::{aggregation_gathering::AggregationGathering, outcome::ForwardedTemporalEntities};
+use andromeda_federation::{aggregation_gathering::AggregationGathering, outcome::ForwardedTemporalEntities, source_reach::SourceReach};
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
@@ -33,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 /// instances. A source found to hold them is no longer refusing.
 ///
 /// Nothing more is asked unless the sources were asked for their aggregates
-/// and those leave a gap.
+/// and those leave a gap, and then only of the sources that left it.
 ///
 /// # Errors
 ///
@@ -53,21 +53,12 @@ pub(crate) async fn with_unaggregated_parts(
     let Some(mut history) = answered else {
         return Ok(None);
     };
-    let asked_again = match AggregateGap::of(params, sources.split) {
-        AggregateGap::Closed => false,
-        AggregateGap::Refusal => !history.refusing.is_empty(),
-        AggregateGap::Omission => history
-            .sources
-            .iter()
-            .filter_map(|source| source.registration_id.as_ref())
-            .any(|registration| !history.failing.contains(registration)),
-    };
-    if !asked_again {
+    let Some(asked) = asked_for_their_latest(AggregateGap::of(params, sources.split), &history) else {
         return Ok(Some(history));
-    }
+    };
     let sources = TemporalForwarding {
         reach: HistoryReach::AsAnswered,
-        round: ForwardingRound::FollowUp { failed: &history.failing },
+        round: ForwardingRound::FollowUp { asked },
         ..sources
     };
     let latest = forward_temporal_history(sources, QueryScope::Distributed, target, &params.latest_in_window(), context, instance).await?;
@@ -75,6 +66,24 @@ pub(crate) async fn with_unaggregated_parts(
         join_latest(&mut history, latest);
     }
     Ok(Some(history))
+}
+
+/// The registrations of `history` whose aggregates leave `gap`, or `None` when
+/// none does.
+///
+/// A source told every Attribute the client asks for judged them all: it
+/// refused, and is asked, or it answered, and its answer stands.
+fn asked_for_their_latest(gap: AggregateGap, history: &ForwardedHistory) -> Option<SourceReach<'_>> {
+    match gap {
+        AggregateGap::Closed => None,
+        AggregateGap::Refusal => (!history.refusing.is_empty()).then_some(SourceReach::Among(&history.refusing)),
+        AggregateGap::Omission => history
+            .sources
+            .iter()
+            .filter_map(|source| source.registration_id.as_ref())
+            .any(|registration| !history.failing.contains(registration))
+            .then_some(SourceReach::Excluding(&history.failing)),
+    }
 }
 
 /// Put what the sources answered in `latest` beside their aggregates in
@@ -120,6 +129,14 @@ fn by_registration(answers: Vec<ForwardedTemporalEntities>) -> IndexMap<Identifi
     gathered
 }
 
+/// Put the entities `held_whole` names of what the sources answered in `whole`
+/// in the place of what they had answered of them in `history`.
+pub(crate) fn join_whole(history: &mut ForwardedHistory, whole: ForwardedHistory, held_whole: &HashSet<Identifier>) {
+    for (registration, answers) in by_registration(whole.sources) {
+        put_in_place(&mut history.sources, &registration, answers, held_whole);
+    }
+}
+
 /// Add to the answers of `registration` in `sources` the entities its latest
 /// `answers` hold more often than its aggregates do, in place of the
 /// aggregates, and the warnings it had not given.
@@ -136,14 +153,27 @@ fn join_missing(sources: &mut Vec<ForwardedTemporalEntities>, registration: &Ide
         .filter(|(entity, reads)| aggregated.get(entity).is_none_or(|aggregated| aggregated < reads))
         .map(|(entity, _)| entity)
         .collect();
+    put_in_place(sources, registration, answers, &missing);
+}
+
+/// Put the entities `replaced` of `answers` in the place of what
+/// `registration` answered of them in `sources`, and add the warnings it had
+/// not given.
+fn put_in_place(
+    sources: &mut Vec<ForwardedTemporalEntities>,
+    registration: &Identifier,
+    answers: Vec<ForwardedTemporalEntities>,
+    replaced: &HashSet<Identifier>,
+) {
+    let of_registration = |source: &ForwardedTemporalEntities| source.registration_id.as_ref() == Some(registration);
     let mut given: Vec<NgsiLdWarning> = Vec::new();
     for source in sources.iter_mut().filter(|source| of_registration(source)) {
-        source.entities.retain(|entity| entity.id().is_none_or(|id| !missing.contains(id)));
+        source.entities.retain(|entity| entity.id().is_none_or(|id| !replaced.contains(id)));
         given.extend(source.warnings.iter().cloned());
     }
     let given = given;
     for mut answer in answers {
-        answer.entities.retain(|entity| entity.id().is_some_and(|id| missing.contains(id)));
+        answer.entities.retain(|entity| entity.id().is_some_and(|id| replaced.contains(id)));
         answer.warnings.retain(|warning| !given.contains(warning));
         match sources.iter_mut().find(|source| of_registration(source)) {
             Some(source) => {

@@ -57,6 +57,10 @@ impl TemporalService {
     /// the `lastN` it asks for, and the response's common bound is applied to
     /// the merge.
     ///
+    /// The key instances of a part take no part in the entity but for the group
+    /// its aggregated instances fall in: they give it no type and hold nothing
+    /// in the window for it.
+    ///
     /// Each entity is named by the types of every part in it, each once, its
     /// local ones first: clause 4.16 makes what is given for an id "part of
     /// the same Entity, regardless of the Entity Type(s) specified".
@@ -100,7 +104,13 @@ impl TemporalService {
         let recorded_at = Utc::now();
         let mut rendering = MergedRendering::default();
         let mut aggregated_entities = Vec::with_capacity(parts.len());
-        for EntityParts { entity_id, local, answered } in parts {
+        for EntityParts {
+            entity_id,
+            local,
+            answered,
+            keys,
+        } in parts
+        {
             let mut rows = Vec::new();
             let mut named: Vec<EntityTypeName> = local_types.remove(&entity_id).unwrap_or_default();
             for answer in answered {
@@ -116,6 +126,16 @@ impl TemporalService {
                 }
             }
             let entity_types = distinct_types(named);
+            // An entity `datasetId` or the projection left no instance to
+            // aggregate still answers when the window selects history of it. One
+            // selected here that no part names a type of was deleted since.
+            let held = (local == LocalPart::Included && !entity_types.is_empty()) || lies_in_window(&rows, compiled.window);
+            for answer in keys {
+                match answered_history(answer, recorded_at) {
+                    Ok(history) => rows.extend(history.rows),
+                    Err(error) => rendering.warnings.push(unreadable(&entity_id, error)),
+                }
+            }
             let aggregated = match self
                 .reader
                 .query_merged_entity_aggregation(&scope, &entity_id, local, &entity_types, &compiled, &rows)
@@ -142,10 +162,6 @@ impl TemporalService {
                     ));
                 }
             }
-            // An entity `datasetId` or the projection left no instance to
-            // aggregate still answers when the window selects history of it. One
-            // no part names a type of is held by no part in the window.
-            let held = (local == LocalPart::Included && !entity_types.is_empty()) || lies_in_window(&rows, compiled.window);
             let selected = !aggregated.is_empty() || (emptied == EmptiedEntity::Answered && held);
             if selected {
                 aggregated_entities.push((entity_id, entity_types, aggregated));

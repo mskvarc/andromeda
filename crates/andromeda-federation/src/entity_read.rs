@@ -87,7 +87,7 @@ impl FederationService {
                     csf: request.csf,
                     scope_q: request.split.registration_scope_query(request.client_query.scope_q()),
                     geo: request.geo,
-                    dataset: request.client_query.dataset_ids(),
+                    dataset: request.client_query.forwarded_dataset_ids(request.split),
                     serving: RegistrationServing::EntityQuery(read_intent(request.delivery)),
                     mode_filter: CsrModeFilter::All,
                     entity_map: request.entity_map,

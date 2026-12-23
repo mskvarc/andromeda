@@ -58,9 +58,9 @@ pub(crate) struct RegistrationSelection<'a> {
     /// cannot hold a matching Entity is not contacted (clauses 4.3.6.1 and
     /// 5.10.2.4).
     pub(crate) geo: Option<&'a CompiledGeoQuery>,
-    /// The `datasetId`s the operation selects Attribute instances by: a
-    /// registration declaring `datasetId`s is contacted only when it shares
-    /// one (clause 5.12).
+    /// The `datasetId`s the sources are asked for, absent for a query whose
+    /// entities may be split: a registration declaring `datasetId`s is
+    /// contacted only when it shares one (clause 5.12).
     pub(crate) dataset: Option<&'a [DatasetSelector]>,
     /// What the registration must be able to serve (clause 4.20).
     pub(crate) serving: RegistrationServing,

@@ -5,10 +5,13 @@
 //! eligible for at least one of the aggregation methods", and the value shapes
 //! that decide it are not in an aggregate. A source is told neither `pick` nor,
 //! of a split query, `attrs`, so instead of refusing it answers no value for a
-//! period whose instances the method is not defined for. The standard
-//! deviation of a single number has no value either, and its attribute is
-//! eligible, so an aggregate lacking a value settles nothing: the instances
-//! behind it do.
+//! period whose instances the method is not defined for, and the instances
+//! behind the missing value judge the attribute.
+//!
+//! The standard deviation of a single number has no value either, though its
+//! attribute is eligible. `sumsq` is defined for exactly the data types
+//! `stddev` is (Tables 4.5.19.1-1 and 4.5.19.1-2) and has a value there, so it
+//! is read in the place of the deviation.
 
 use crate::{aggregation_eligibility::counting_only, error::TemporalError, service::TemporalService};
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};
@@ -23,7 +26,8 @@ impl TemporalService {
     /// `context` is the request context, whose names the aggregates carry.
     ///
     /// The methods that only count are defined for every attribute, and an
-    /// entity answered with its instances is judged by them.
+    /// entity answered with its instances is judged by them. The deviation is
+    /// judged by `sumsq`, which the sources are asked for beside it.
     ///
     /// # Errors
     ///
@@ -35,7 +39,14 @@ impl TemporalService {
         params: &TemporalQueryParameters,
         context: &ContextSpec,
     ) -> Result<Vec<Identifier>, TemporalError> {
-        let methods: Vec<AggrMethod> = params.aggr_methods.iter().flatten().copied().filter(|method| !counting_only(*method)).collect();
+        let methods: Vec<AggrMethod> = params
+            .aggr_methods
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|method| !counting_only(*method))
+            .map(judged_by)
+            .collect();
         let lacking: Vec<(&Identifier, &AttributeName)> = answered
             .into_iter()
             .filter_map(|history| match history {
@@ -66,6 +77,17 @@ impl TemporalService {
             .collect();
         unjudged.dedup();
         Ok(unjudged)
+    }
+}
+
+/// The method whose missing value says that `method` is not defined for some
+/// instance.
+const fn judged_by(method: AggrMethod) -> AggrMethod {
+    match method {
+        AggrMethod::StdDev => AggrMethod::SumSq,
+        AggrMethod::Avg | AggrMethod::DistinctCount | AggrMethod::Max | AggrMethod::Min | AggrMethod::Sum | AggrMethod::SumSq | AggrMethod::TotalCount => {
+            method
+        }
     }
 }
 

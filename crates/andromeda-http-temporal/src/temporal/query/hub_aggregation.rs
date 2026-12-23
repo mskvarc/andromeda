@@ -23,6 +23,7 @@ use crate::temporal::{
     query::{
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::{GatheringRequest, instance_documents},
+        key_instances::GatheredKeys,
         local_parts::LocalParts,
         merged_history::MergedTemporalHistory,
         split_contribution::ContributionShape,
@@ -31,16 +32,12 @@ use crate::temporal::{
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_federation::{aggregation_gathering::AggregationGathering, outcome::ForwardedTemporalEntities};
+use andromeda_federation::{aggregation_gathering::AggregationGathering, outcome::ForwardedTemporalEntities, source_reach::SourceReach};
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
-use andromeda_temporal::{
-    merged_parts::{EntityParts, LocalPart},
-    query_reading::QueryReading,
-    service::TemporalService,
-};
+use andromeda_temporal::{merged_parts::EntityParts, query_reading::QueryReading, service::TemporalService};
 use axum::http::Uri;
 use std::collections::HashSet;
 
@@ -76,7 +73,14 @@ impl HubAggregates {
                 !ids.contains(id) && !stands_for_history
             })
         });
-        merged.entities.extend(entities);
+        // The default order of clause 4.23, which no other is asked for in a
+        // query not limited to the local scope: a page the store cut keeps it.
+        if !entities.is_empty() {
+            merged.entities.extend(entities);
+            merged
+                .entities
+                .sort_by(|left, right| left.id().map(Identifier::as_str).cmp(&right.id().map(Identifier::as_str)));
+        }
         merged.warnings.extend(warnings);
     }
 }
@@ -89,7 +93,8 @@ impl HubAggregates {
 /// Nothing is aggregated here when the shape renders as answered or over the
 /// split filters, or when no source answered. A local part `local` refuses is
 /// aggregated here once a source holds another part of its entity, and refuses
-/// the query otherwise.
+/// the query otherwise. An entity `keys` names a key instance of is held in
+/// more than one part whatever the sources answered of it.
 ///
 /// # Errors
 ///
@@ -104,14 +109,15 @@ pub(crate) async fn aggregate_at_hub(
     shape: ContributionShape,
     local: &mut LocalParts,
     forwarded: Option<&ForwardedHistory>,
+    keys: &mut GatheredKeys,
 ) -> Result<HubAggregates, ProblemResponse> {
-    let (ContributionShape::HubAggregated(gathering), Some(history)) = (shape, forwarded.filter(|history| history.holds_remote_entities())) else {
-        local.settle_refused(|_| false).with_instance(request.query.instance)?;
+    let (ContributionShape::HubAggregated(gathering), Some(history)) = (shape, forwarded) else {
+        local.settle_refused(|entity_id| keys.key(entity_id)).with_instance(request.query.instance)?;
         return Ok(HubAggregates::default());
     };
     // clone: the set outlives the refused parts it is read from
     let held: HashSet<Identifier> = local.held().cloned().collect();
-    let (parts, mut warnings) = match gathering {
+    let (mut parts, mut warnings) = match gathering {
         AggregationGathering::EveryInstance => (
             // clone: the sources' answers stay with the history their warnings and contributions are read from
             parts_by_entity(instance_documents(&history.sources).cloned()),
@@ -119,6 +125,10 @@ pub(crate) async fn aggregate_at_hub(
         ),
         AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(&held, history)).await?,
     };
+    let keyed_alone = keys.keying_the_local_part_alone(&held, |entity_id| parts.iter().any(|(merged, _)| merged == entity_id));
+    parts.extend(keyed_alone.into_iter().map(|entity_id| (entity_id, Vec::new())));
+    warnings.append(&mut keys.warnings);
+    let parts = parts;
     // clone: the set outlives the answers it is read from
     let unaggregated: HashSet<Identifier> = match gathering {
         AggregationGathering::EveryInstance => HashSet::new(),
@@ -134,7 +144,7 @@ pub(crate) async fn aggregate_at_hub(
             ..HubAggregates::default()
         });
     }
-    let parts = with_local_parts(&held, parts);
+    let parts = with_local_parts(&held, parts, keys);
     let ids: HashSet<Identifier> = parts.iter().map(|part| part.entity_id.clone()).collect(); // clone: the set outlives the parts the rendering consumes
     let GatheringRequest { target, query } = request;
     let reading = QueryReading {
@@ -191,18 +201,10 @@ pub(crate) async fn render_merged_instances(
 /// broker aggregates only a query carrying none of those filters, so the read left out no local part holding an
 /// instance of the window. The read is never cut to a page: a distributed query reads past its result budget only to
 /// be refused.
-fn with_local_parts(read: &HashSet<Identifier>, parts: Vec<(Identifier, Vec<TemporalDocument>)>) -> Vec<EntityParts> {
+fn with_local_parts(read: &HashSet<Identifier>, parts: Vec<(Identifier, Vec<TemporalDocument>)>, keys: &mut GatheredKeys) -> Vec<EntityParts> {
     parts
         .into_iter()
-        .map(|(entity_id, answered)| EntityParts {
-            local: if read.contains(&entity_id) {
-                LocalPart::Included
-            } else {
-                LocalPart::Excluded
-            },
-            entity_id,
-            answered,
-        })
+        .map(|(entity_id, answered)| keys.parts_of(entity_id, answered, read))
         .collect()
 }
 
@@ -263,7 +265,9 @@ async fn regather(
     let params = params;
     let sources = TemporalForwarding {
         reach: HistoryReach::Complete,
-        round: ForwardingRound::FollowUp { failed },
+        round: ForwardingRound::FollowUp {
+            asked: SourceReach::Excluding(failed),
+        },
         ..sources
     };
     let answered = forward_temporal_history(sources, QueryScope::Distributed, target, &params, query.context, query.instance).await?;

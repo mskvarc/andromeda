@@ -9,9 +9,10 @@
 //! gathered parts decided (clause 5.7.4.4).
 //!
 //! A source is not asked to reduce its part, nor, of a split query, to select by
-//! `attrs`, so the merged entities are selected by it (clause 5.7.4.4) and
-//! reduced to the members the query's lists keep before they are stored (clause
-//! 5.7.4.5), and one left no member is not captured.
+//! `attrs` or to keep the instances of the `datasetId`s alone, so the merged
+//! entities are selected by the first and narrowed to the second (clause
+//! 5.7.4.4), and reduced to the members the query's lists keep before they are
+//! stored (clause 5.7.4.5), and one left no member is not captured.
 //!
 //! Under `lastN` the broker's instances and each source's are held to it
 //! apart, so the Snapshot holds every instance the merged answer keeps: Query
@@ -44,6 +45,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
+    dataset_narrowing::narrow_to_datasets,
     error::TemporalError,
     query_reading::QueryReading,
     service::{TemporalQueryResult, TemporalRange},
@@ -109,14 +111,16 @@ impl SnapshotExecutor {
             // The walk counts the broker's own instances alone: each source's
             // answer was held to the query's `lastN` by the source walk.
             walk.trim(&mut local);
+            let forwarded = forwarded.take();
+            let answered = forwarded.iter().flatten().flat_map(|source| &source.entities);
+            let mut selected = match self.sources.temporal.selected_by_a_part(answered, pass.params, capture.context).await {
+                Ok(selected) => selected,
+                Err(error) => return temporal_failure(error, TemporalStep::Query).map(Some),
+            };
             // clone: the local histories move into the merge `attrs` is applied after
-            let selected_here: HashSet<Identifier> = local
-                .iter()
-                .filter_map(TemporalHistory::id)
-                .filter(|entity_id| !contributed.contains(entity_id))
-                .cloned()
-                .collect();
-            let mut histories = match forwarded.take() {
+            selected.extend(local.iter().filter_map(TemporalHistory::id).cloned());
+            let selected = selected;
+            let mut histories = match forwarded {
                 Some(forwarded) => merge_temporal_query_results(
                     local,
                     forwarded,
@@ -124,14 +128,15 @@ impl SnapshotExecutor {
                 ),
                 None => local,
             };
-            let selected = self
+            let reduced = self
                 .sources
                 .temporal
-                .select_by_attributes(&mut histories, pass.params, capture.context, &selected_here)
+                .select_by_attributes(&mut histories, pass.params, capture.context, &selected)
                 .await;
-            if let Err(error) = selected {
+            if let Err(error) = reduced {
                 return temporal_failure(error, TemporalStep::Query).map(Some);
             }
+            narrow_to_datasets(&mut histories, pass.params);
             if let Err(error) = self.sources.temporal.project_histories(&mut histories, &projection, capture.context).await {
                 return temporal_failure(error, TemporalStep::Query).map(Some);
             }

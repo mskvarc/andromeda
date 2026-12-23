@@ -3,7 +3,7 @@
 //!
 //! A source judges the aggregates it is asked for on its own part. It refuses
 //! a method over an Attribute it never recorded or recorded in units it cannot
-//! combine. That says nothing about the merged entity, whose refusal is this
+//! combine, or answers a query without the entity it cannot aggregate. That says nothing about the merged entity, whose refusal is this
 //! broker's to raise, and nothing about an Attribute the client leaves out.
 //! `pick` and `omit` are applied here, once the parts are merged, so a source
 //! judges the Attributes they leave out too.
@@ -17,7 +17,9 @@ pub(crate) enum AggregateGap {
     /// Nothing: no aggregate is asked for.
     Closed,
     /// The source is asked for every Attribute the client asks for and for no
-    /// other, and refuses them all when it cannot aggregate one of them.
+    /// other. It refuses them all when it cannot aggregate one of them, which
+    /// says so, or answers a query without the entity, which nothing in its
+    /// answer tells from an entity it does not hold.
     Refusal,
     /// The source is not told which Attributes the client leaves out. It
     /// refuses the request over one of them, or answers a query without the

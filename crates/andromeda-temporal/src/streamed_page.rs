@@ -66,6 +66,8 @@ impl TemporalQueryPage {
 pub(crate) struct SelectedPage {
     /// The Entities of the page this broker renders, in the page's order.
     pub(crate) entity_ids: Vec<Identifier>,
+    /// The Entities of the page rendered from their merged instances instead.
+    pub(crate) rendered_merged: Vec<Identifier>,
     /// The types of each Entity of the page, read from the temporal catalogue.
     pub(crate) entity_types: HashMap<Identifier, Vec<EntityTypeName>>,
     /// The number of matches, when the request asked for it (clause 6.3.13).
@@ -103,6 +105,8 @@ pub struct StreamedTemporalPage {
     /// The Entity the history handed over before the Entities ahead of it in
     /// the page, which have no history in the window, were settled.
     read_ahead: Option<(Identifier, Result<TemporalHistoryOutcome, TemporalError>)>,
+    /// The Entities of the page rendered from their merged instances instead.
+    rendered_merged: Vec<Identifier>,
     /// The types of each Entity of the page.
     entity_types: HashMap<Identifier, Vec<EntityTypeName>>,
     /// The query the page answers.
@@ -141,6 +145,7 @@ impl StreamedTemporalPage {
     ) -> StreamedTemporalPage {
         let SelectedPage {
             entity_ids,
+            rendered_merged,
             entity_types,
             total_count,
             reach,
@@ -150,6 +155,7 @@ impl StreamedTemporalPage {
             members: entity_ids.len(),
             pending: entity_ids.into(),
             read_ahead: None,
+            rendered_merged,
             entity_types,
             emptied: EmptiedEntity::of(&compiled),
             compiled,
@@ -266,6 +272,7 @@ impl StreamedTemporalPage {
         let range = self.range();
         Ok(TemporalQueryResult {
             entities,
+            rendered_merged: self.rendered_merged,
             total_count: self.total_count,
             reach: self.reach,
             any_truncated: range.is_some(),

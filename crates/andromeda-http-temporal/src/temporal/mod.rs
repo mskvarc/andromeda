@@ -80,8 +80,8 @@ pub(crate) mod delete_attribute;
 pub(crate) mod delete_attribute_instance;
 /// Temporal history delete-by-query handling (the delete-by-query extension).
 pub(crate) mod delete_by_query;
-/// The count of instances a source is asked for beside the client's methods.
-mod instance_count;
+/// The methods a source is asked for beside the client's, to judge its aggregates by.
+mod judging_methods;
 /// Where the entities a temporal `EntityMap` attributes to this broker come from.
 pub(crate) mod local_map_entities;
 /// Temporal query handling.

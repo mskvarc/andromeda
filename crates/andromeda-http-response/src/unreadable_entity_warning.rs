@@ -8,32 +8,41 @@
 //! store: an entity that matched is missing from the body. The warn-code is
 //! 299, the IANA code for a warning that persists (RFC 7234 section 5.5.7),
 //! because the entity reads no better on the next request.
+//!
+//! A context source may hold another part of such an entity, which is then in
+//! the body, and what is missing from it is the part stored here alone.
 
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use thiserror::Error;
 
-/// A matching entity left out of a page because its stored rows no longer read
-/// back.
-#[derive(Debug, Error)]
-#[error("the stored entity {0} does not read back and is left out of the response")]
-struct UnreadableEntityLeftOut<'a>(&'a Identifier);
+/// What a page is missing of a matching entity whose stored rows no longer
+/// read back.
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub enum UnreadableEntity {
+    /// The entity itself.
+    #[error("the stored entity {0} does not read back and is left out of the response")]
+    LeftOut(Identifier),
+    /// The part stored here of an entity the page answers from its other parts.
+    #[error("the part of the entity {0} stored here does not read back and is left out of the response, which holds the parts of its context sources")]
+    PartLeftOut(Identifier),
+}
 
-/// Append one warning for each entity in `unreadable` that matched the query
-/// but is left out of the page, keeping the warnings already gathered.
+/// Append one warning for each entity of `unreadable`, keeping the warnings
+/// already gathered.
 #[must_use]
-pub fn with_unreadable_entity_warnings(mut warnings: Vec<NgsiLdWarning>, unreadable: &[Identifier]) -> Vec<NgsiLdWarning> {
+pub fn with_unreadable_entity_warnings(mut warnings: Vec<NgsiLdWarning>, unreadable: impl IntoIterator<Item = UnreadableEntity>) -> Vec<NgsiLdWarning> {
     warnings.extend(
         unreadable
-            .iter()
-            .map(|id| NgsiLdWarning::new(WarnCode::MiscellaneousPersistentWarning, UnreadableEntityLeftOut(id))),
+            .into_iter()
+            .map(|missing| NgsiLdWarning::new(WarnCode::MiscellaneousPersistentWarning, missing)),
     );
     warnings
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::unreadable_entity_warning::with_unreadable_entity_warnings;
+    use crate::unreadable_entity_warning::{UnreadableEntity, with_unreadable_entity_warnings};
     use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use pretty_assertions::assert_eq;
@@ -41,8 +50,11 @@ mod tests {
     #[test]
     fn each_unreadable_entity_is_named_by_a_persistent_warning_after_those_already_gathered() {
         let earlier = NgsiLdWarning::new(WarnCode::MiscellaneousWarning, "context source s1 did not respond");
-        let unreadable: Identifier = "urn:ngsi-ld:Building:7".parse().expect("valid URI");
-        let warnings = with_unreadable_entity_warnings(vec![earlier.clone()], &[unreadable]);
+        let building = |number: u32| -> Identifier { format!("urn:ngsi-ld:Building:{number}").parse().expect("valid URI") };
+        let warnings = with_unreadable_entity_warnings(
+            vec![earlier.clone()],
+            [UnreadableEntity::LeftOut(building(7)), UnreadableEntity::PartLeftOut(building(8))],
+        );
         assert_eq!(
             warnings,
             vec![
@@ -51,12 +63,16 @@ mod tests {
                     WarnCode::MiscellaneousPersistentWarning,
                     "the stored entity urn:ngsi-ld:Building:7 does not read back and is left out of the response"
                 ),
+                NgsiLdWarning::new(
+                    WarnCode::MiscellaneousPersistentWarning,
+                    "the part of the entity urn:ngsi-ld:Building:8 stored here does not read back and is left out of the response, which holds the parts of its context sources"
+                ),
             ]
         );
     }
 
     #[test]
     fn a_page_without_unreadable_entities_keeps_its_warnings_unchanged() {
-        assert_eq!(with_unreadable_entity_warnings(Vec::new(), &[]), Vec::<NgsiLdWarning>::new());
+        assert_eq!(with_unreadable_entity_warnings(Vec::new(), []), Vec::<NgsiLdWarning>::new());
     }
 }
