@@ -137,7 +137,7 @@ impl TemporalEntityRenderer<'_> {
             // clone: the map takes its key by value, and the row is still needed after the entry call.
             let (_, instances) = attrs.entry(row.attribute_name.clone()).or_insert_with(|| (family, Vec::new()));
             if kept {
-                leave_deleted_scope_unobserved(&mut row);
+                leave_out_repeated_removal_instant(&mut row);
                 instances.push(neutral_row_to_instance(row)?);
             }
         }
@@ -182,15 +182,16 @@ fn place_unread(attrs: &mut TemporalAttrMap, unread: Vec<(AttributeName, Attribu
     }
 }
 
-/// Drop the `observedAt` of a removed reified Scope instance.
+/// Drop the `observedAt` of a removed reified Scope instance where it repeats
+/// `deletedAt`.
 ///
-/// Clause 4.5.7 gives a deleted instance the instant of its `deletedAt`, and
-/// clause 4.18 makes a Scope valid from when it is set until it is removed, so
-/// a removed Scope has no observation of its own to render. The stored
-/// `observedAt` stays: `scopeQ` and the temporal windows read it. Any other
-/// row, a deleted attribute instance included, renders what it declared.
-fn leave_deleted_scope_unobserved(row: &mut TemporalHistoryRow) {
-    if row.attribute_name.is_scope() && row.value.deleted_at().is_some() {
+/// Clause 4.5.7 gives a deleted instance the instant of its `deletedAt`, and a
+/// removal written without an instant of its own is recorded as observed when it
+/// was written, which is that instant again. A removal a client dated otherwise
+/// keeps its `observedAt`: the Scope ends there, and nothing else in the answer
+/// says so.
+fn leave_out_repeated_removal_instant(row: &mut TemporalHistoryRow) {
+    if row.attribute_name.is_scope() && row.value.deleted_at().is_some_and(|deleted_at| row.observed_at == Some(deleted_at)) {
         row.observed_at = None;
     }
 }
@@ -324,16 +325,20 @@ mod tests {
         instance.observed_at().and_then(Slot::as_set).map(|observed| observed.get())
     }
 
-    /// Clause 4.5.7: a removed Scope instance is placed by `deletedAt` alone.
+    /// Clause 4.5.7: a removed Scope instance is placed by `deletedAt`, so an
+    /// `observedAt` is rendered only where it says something else.
     #[test]
-    fn a_removed_scope_renders_without_observed_at() {
-        let mut tombstone = scope_row(0, removed());
-        tombstone.observed_at = Some(instant());
-        let entity = assembled(vec![tombstone]);
-        let rendered = instance_documents(&entity, expanded_properties::SCOPE.as_str());
-        assert_eq!(rendered.len(), 1);
-        assert_eq!(observed(&rendered[0]), None);
-        assert_eq!(rendered[0].deleted_at().map(NgsiLdDateTime::get), Some(instant()));
+    fn a_removed_scope_renders_only_an_observed_at_of_its_own() {
+        let earlier = instant() - Duration::hours(3);
+        for (observed_at, rendered_at) in [(Some(instant()), None), (Some(earlier), Some(earlier)), (None, None)] {
+            let mut tombstone = scope_row(0, removed());
+            tombstone.observed_at = observed_at;
+            let entity = assembled(vec![tombstone]);
+            let rendered = instance_documents(&entity, expanded_properties::SCOPE.as_str());
+            assert_eq!(rendered.len(), 1);
+            assert_eq!(observed(&rendered[0]), rendered_at, "{observed_at:?}");
+            assert_eq!(rendered[0].deleted_at().map(NgsiLdDateTime::get), Some(instant()));
+        }
     }
 
     #[test]

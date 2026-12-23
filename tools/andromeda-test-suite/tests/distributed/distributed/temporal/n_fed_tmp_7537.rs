@@ -21,13 +21,13 @@ use http::StatusCode;
 /// Pins: between 09:00 and 13:00, Retrieve and Query Temporal Evolution answer a Room broker A holds alone, in /a from
 /// 06:00, /b from 07:00, /c from 08:00 and /d from 10:00, with the Scopes /c and /d and the time each was set, and answer the
 /// same where A holds the first two and broker B the others, where B holds all of them, and where B holds /b and /c and A
-/// the others. A Room A holds in /a and then out of any Scope from 08:00, and B holds a temperature of, is answered with the
-/// removal alone, and one in /a at A and out of any Scope from 08:00 at B with both
+/// the others. A Room in /a at A and out of any Scope from 08:00 on, at A or at B, is answered with the removal alone, at
+/// 08:00
 /// Clause: 4.18, 4.11, 4.8, 5.7.3.4, 5.7.4.4
 /// Recorded: a Scope "is considered valid from the time it has been set until the time it has been explicitly removed",
 /// and the example of annex C, clause C.5.16, answers one set an hour before its window opens with that time
-/// Recorded: a removal is answered with its `deletedAt`, the time its broker recorded it, and without the `observedAt` a
-/// client dated it back to. Where another broker set the Scope, nothing in the answer says that the removal came later
+/// Recorded: a removal is answered with the `observedAt` a client dated it to where that isn't its `deletedAt`, the time its
+/// broker recorded it, so the later of two Scope events shows whichever broker holds each
 #[gtest]
 #[tokio::test]
 async fn n_fed_tmp_7537_the_scope_in_force_when_the_window_opens_is_the_latest_any_holder_set() -> Result<()> {
@@ -88,18 +88,13 @@ async fn n_fed_tmp_7537_the_scope_in_force_when_the_window_opens_is_the_latest_a
             );
         }
     }
-    for (room, scopes) in [(&removed_here, &["urn:ngsi-ld:null"][..]), (&removed_there, &["/a", "urn:ngsi-ld:null"])] {
+    for room in [&removed_here, &removed_there] {
         for (answer, path) in room.read(&broker, &asking).await? {
-            expect_that!(
-                answer.body(),
-                json_count(&format!("{path}.scope.values"), scopes.len()),
-                "{path} of {}",
-                room.id
-            );
-            for (position, scope) in scopes.iter().enumerate() {
+            expect_that!(answer.body(), json_count(&format!("{path}.scope.values"), 1), "{path} of {}", room.id);
+            for (member, value) in ["urn:ngsi-ld:null", "2026-11-06T08:00:00Z"].into_iter().enumerate() {
                 expect_that!(
                     answer.body(),
-                    json_equals(&format!("{path}.scope.values[{position}][0]"), *scope),
+                    json_equals(&format!("{path}.scope.values[0][{member}]"), value),
                     "{path} of {}",
                     room.id
                 );
