@@ -34,10 +34,14 @@ andromeda-ngsi-ld-request.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 andromeda-persistence-failure.workspace = true
 andromeda-registration.workspace = true
+andromeda-retry.workspace = true
 andromeda-subscription.workspace = true
 andromeda-tenancy.workspace = true
 chrono = "0.4.45"
+derive_more = { version = "2.1.1", features = ["from", "into"] }
+enumset = "1.1.15"
 futures = "0.3.34"
+http = "1.6.0"
 indexmap = "2.14.2"
 lockable = { version = "0.2.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -53,7 +57,6 @@ andromeda-architecture-checks.workspace = true
 andromeda-configuration.workspace = true
 andromeda-context-commit.workspace = true
 async-trait = "0.1.92"
-http = "1.6.0"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }

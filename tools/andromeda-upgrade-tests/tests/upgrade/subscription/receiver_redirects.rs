@@ -1,33 +1,59 @@
 //! The companion and the copies a v1.0.0 tenant placed notify the receiver
 //! v1.0.0 served, below its path for the notifications of context sources.
 //! After the upgrade the tenant is due at once while it has not adopted the
-//! receiver this build serves, and adopting it owes that receiver to the
-//! companion and to every copy whose claim is settled, never to a copy whose
-//! claim is open. A companion or copy updated owes nothing, and adopting the
-//! same receiver again owes nothing anew.
+//! terms this build places copies under, and adopting them owes an update to
+//! the companion and to every copy, one whose claim is open included, since its
+//! source may hold what an earlier send left. A companion or copy updated owes
+//! nothing, and adopting the same terms again owes nothing anew.
+//!
+//! A tenant of v1.1.1 adopted its receiver, but not the default of
+//! `splitEntities` its copies were placed under, so it owes the same after the
+//! upgrade. From then on another default is owed to the copies of the
+//! subscriptions that leave `splitEntities` out, and to nothing else.
+//!
+//! A copy the earlier release placed is replaced, withdrawn and deleted by the
+//! records of this build like one this build placed, and one it was still
+//! placing stays claimed. Neither release recorded the context sources a
+//! subscription came through, so its companion is marked with the instant of the
+//! upgrade.
 
 use crate::fixtures::{
     registrations::insert_registration,
     rehearsal::at,
-    statements::{insert, insert_returning, instant, json_document, smallint},
+    statements::{insert, insert_returning, instant, json_document, read_column, smallint},
     test_error::UpgradeTestError,
 };
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
+use andromeda_context_space::context_target::ContextTarget;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_postgresql_context_store::{
     pending_work::context_obligations::context_obligations,
+    subscription::repo::SubscriptionRepository,
     subscription_forwarding::repo::SubscriptionForwardingRepository,
 };
-use andromeda_subscription::forwarding_hook::ForwardedCopy;
+use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
+use andromeda_subscription::{forwarding_hook::ForwardedCopy, store::subscription_records::SubscriptionRecords};
 use andromeda_subscription_forwarding::{
+    copy_members::CopyMember,
+    forwarded_claim::{ForwardedClaim, HeldCopy, OpenClaim, PlacementRecord, SettledPlacement},
+    mapping::{NotifyingRecord, RecordedCopy, SubscriptionForwardingStore},
+    placement_terms::PlacementTerms,
     receiver::ReceiverEndpoint,
-    redirect_ledger::{OwedRedirect, RedirectLedger, RedirectTarget},
+    redirect_ledger::{CopyStanding, DebtKey, RedirectLedger, RedirectTarget},
+    reduced_copy::FilterCarriage,
+    withdrawal_ledger::{SourceDeletions, WithdrawalLedger},
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
+use chrono::Utc;
+use enumset::EnumSet;
 use pretty_assertions::assert_eq;
-use sea_query::Expr;
+use sea_query::{Expr, SimpleExpr};
 use sonic_rs::json;
 use sqlx::PgPool;
-use std::time::SystemTime;
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use url::Url;
 
 /// The origin the hub advertises before and after the upgrade.
@@ -56,8 +82,8 @@ const CLAIMED_COPY: &str = "urn:ngsi-ld:Subscription:claimed";
 
 /// Inserts the subscription `id` of `kind` (1 an entity subscription, 2 a
 /// context source registration subscription) notifying `endpoint`, as v1.0.0
-/// wrote it, and returns its key.
-async fn insert_subscription(pool: &PgPool, id: &str, kind: i16, endpoint: &str) -> Result<i64, UpgradeTestError> {
+/// wrote it, beside `members`, and returns its key.
+async fn insert_subscription(pool: &PgPool, id: &str, kind: i16, endpoint: &str, members: Vec<(&str, SimpleExpr)>) -> Result<i64, UpgradeTestError> {
     let mut row = vec![
         ("id", Expr::val(id)),
         ("kind", smallint(kind)),
@@ -71,6 +97,7 @@ async fn insert_subscription(pool: &PgPool, id: &str, kind: i16, endpoint: &str)
     if kind == 2 {
         row.push(("context_source_revision", Expr::val(0_i64)));
     }
+    row.extend(members);
     insert_returning(pool, "subscriptions", "subscription_key", row).await
 }
 
@@ -94,16 +121,71 @@ fn uri(raw: &str) -> Result<Identifier, UpgradeTestError> {
     Ok(raw.parse()?)
 }
 
-/// The receiver this build serves below [`ADVERTISED`].
-fn current_receiver() -> Result<ReceiverEndpoint, UpgradeTestError> {
-    ReceiverEndpoint::from_advertised(&Url::parse(ADVERTISED)?).ok_or(UpgradeTestError::Missing { what: "the receiver" })
+/// The terms this build places copies under below [`ADVERTISED`], in a
+/// deployment whose default of `splitEntities` prescribes `default_carriage`.
+fn terms(default_carriage: FilterCarriage) -> Result<PlacementTerms, UpgradeTestError> {
+    Ok(PlacementTerms {
+        receiver: ReceiverEndpoint::from_advertised(&Url::parse(ADVERTISED)?).ok_or(UpgradeTestError::Missing { what: "the receiver" })?,
+        default_carriage,
+    })
+}
+
+/// What an update is owed to: a local subscription, and its companion or one of
+/// its copies.
+type Owed = (Identifier, RedirectTarget);
+
+/// The debt of [`LOCAL`] for its copy at `registration`.
+fn owed_copy(registration: &str) -> Result<Owed, UpgradeTestError> {
+    Ok((uri(LOCAL)?, RedirectTarget::CopyAt(uri(registration)?)))
+}
+
+/// The copy `remote` at `registration`.
+fn copy(registration: &str, remote: &str) -> Result<ForwardedCopy, UpgradeTestError> {
+    Ok(ForwardedCopy {
+        registration: uri(registration)?,
+        remote_subscription: uri(remote)?,
+    })
+}
+
+/// The record of the copy of `local` at `registration`.
+async fn recorded(ledger: &SubscriptionForwardingRepository, local: &Identifier, registration: &Identifier) -> Result<RecordedCopy, UpgradeTestError> {
+    ledger.copy_at(local, registration).await?.ok_or(UpgradeTestError::Missing { what: "the copy" })
+}
+
+/// The debt of the copy of `local` at `registration`.
+async fn debt_of(ledger: &SubscriptionForwardingRepository, local: &Identifier, registration: &Identifier) -> Result<DebtKey, UpgradeTestError> {
+    recorded(ledger, local, registration)
+        .await?
+        .debt
+        .ok_or(UpgradeTestError::Missing { what: "the debt of the copy" })
+}
+
+/// Record that the source of the copy of `local` at `registration` took the
+/// update it is owed.
+async fn take_update(ledger: &SubscriptionForwardingRepository, local: &Identifier, registration: &Identifier) -> Result<(), UpgradeTestError> {
+    let debt = debt_of(ledger, local, registration).await?;
+    ledger.copy_updated(local, registration, debt, EnumSet::only(CopyMember::Q)).await?;
+    Ok(())
+}
+
+/// Every companion and copy whose update has fallen due.
+async fn overdue(ledger: &SubscriptionForwardingRepository) -> Result<Vec<Owed>, UpgradeTestError> {
+    let companions = ledger
+        .overdue_companions(100)
+        .await?
+        .into_iter()
+        .map(|local| (local, RedirectTarget::Companion));
+    let copies = ledger.overdue_copies(100).await?.into_iter();
+    Ok(companions
+        .chain(copies.map(|copy| (copy.local, RedirectTarget::CopyAt(copy.registration))))
+        .collect())
 }
 
 #[tokio::test]
-async fn a_v1_0_0_companion_and_settled_copy_owe_the_receiver_this_build_serves_once_it_is_adopted() -> Result<(), UpgradeTestError> {
+async fn a_v1_0_0_companion_and_settled_copy_owe_an_update_once_the_terms_of_this_build_are_adopted() -> Result<(), UpgradeTestError> {
     let (mut database, _) = at(SealedRelease::V1_0_0).await?;
-    let local = insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify").await?;
-    let companion = insert_subscription(database.pool(), COMPANION, 2, V1_0_0_RECEIVER).await?;
+    let local = insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify", Vec::new()).await?;
+    let companion = insert_subscription(database.pool(), COMPANION, 2, V1_0_0_RECEIVER, Vec::new()).await?;
     insert(
         database.pool(),
         "subscription_companions",
@@ -122,7 +204,7 @@ async fn a_v1_0_0_companion_and_settled_copy_owe_the_receiver_this_build_serves_
     insert_copy(database.pool(), local, CLAIMED_SOURCE, CLAIMED_COPY).await?;
     insert(
         database.pool(),
-        "forwarded_subscription_claims",
+        "forwarded_subscription_placements",
         vec![
             ("local_subscription_key", Expr::val(local)),
             ("lease_until", instant("2999-01-01T00:00:00Z")),
@@ -130,47 +212,368 @@ async fn a_v1_0_0_companion_and_settled_copy_owe_the_receiver_this_build_serves_
         ],
     )
     .await?;
-    let receiver = current_receiver()?;
-    let due = context_obligations(database.pool(), Some(&receiver))
+    let terms = terms(FilterCarriage::Keep)?;
+    let due = context_obligations(database.pool(), Some(&terms))
         .await
         .map_err(UpgradeTestError::Obligation)?
         .subscription_forwarding
         .map(SystemTime::from);
     assert!(
         due.is_some_and(|due| due <= SystemTime::now()),
-        "a receiver not yet adopted is due at once: {due:?}"
+        "terms not yet adopted are due at once: {due:?}"
     );
 
     let ledger = SubscriptionForwardingRepository::new(database.pool());
-    ledger.adopt_receiver(&receiver).await?;
-    let copy = RedirectTarget::Copy(ForwardedCopy {
-        registration: uri(SOURCE)?,
-        remote_subscription: uri(COPY)?,
-    });
-    assert_eq!(
-        ledger.overdue_redirects(100).await?,
-        [
-            OwedRedirect {
-                local: uri(LOCAL)?,
-                target: RedirectTarget::Companion,
-            },
-            OwedRedirect {
-                local: uri(LOCAL)?,
-                target: copy.clone(),
-            },
-        ]
-    );
+    ledger.adopt_terms(&terms).await?;
+    let mut owed = overdue(&ledger).await?;
+    owed.sort_by_key(|debt| format!("{debt:?}"));
+    let mut every = vec![(uri(LOCAL)?, RedirectTarget::Companion), owed_copy(SOURCE)?, owed_copy(CLAIMED_SOURCE)?];
+    every.sort_by_key(|debt| format!("{debt:?}"));
+    assert_eq!(owed, every);
 
-    ledger.redirected(&uri(LOCAL)?, &RedirectTarget::Companion).await?;
-    ledger.redirected(&uri(LOCAL)?, &copy).await?;
-    ledger.adopt_receiver(&receiver).await?;
-    assert_eq!(ledger.overdue_redirects(100).await?, []);
-    let due = context_obligations(database.pool(), Some(&receiver))
+    let (local, source) = (uri(LOCAL)?, uri(SOURCE)?);
+    let linked = ledger.companion_of(&local).await?.ok_or(UpgradeTestError::Missing { what: "the companion" })?;
+    assert_eq!((linked.id.as_ref(), linked.encountered_sources.len()), (Some(&uri(COMPANION)?), 0));
+    assert!(linked.origin_unknown_since.is_some(), "v1.0.0 recorded no source the subscription came through");
+    let debt = linked.debt.ok_or(UpgradeTestError::Missing {
+        what: "the debt of the companion",
+    })?;
+    ledger.companion_updated(&local, debt).await?;
+    assert_eq!(
+        recorded(&ledger, &local, &source).await?.held,
+        EnumSet::all(),
+        "what the source holds is not known, so it may hold every member"
+    );
+    take_update(&ledger, &local, &source).await?;
+    assert_eq!(recorded(&ledger, &local, &source).await?.held, EnumSet::only(CopyMember::Q));
+    take_update(&ledger, &local, &uri(CLAIMED_SOURCE)?).await?;
+    ledger.adopt_terms(&terms).await?;
+    assert_eq!(overdue(&ledger).await?, []);
+    let due = context_obligations(database.pool(), Some(&terms))
         .await
         .map_err(UpgradeTestError::Obligation)?
         .subscription_forwarding
         .map(SystemTime::from);
     assert!(due.is_some_and(|due| due > SystemTime::now()), "only the open claim's lease is left: {due:?}");
+    database.drop_database().await?;
+    Ok(())
+}
+
+/// The subscription that states `splitEntities` of its own.
+const STATED: &str = "urn:ngsi-ld:Subscription:stated";
+
+/// The registration of a second source holding a copy of [`LOCAL`].
+const SECOND_SOURCE: &str = "urn:ngsi-ld:ContextSourceRegistration:second";
+
+/// The copy of [`LOCAL`] at the second source.
+const SECOND_COPY: &str = "urn:ngsi-ld:Subscription:second-copy";
+
+#[tokio::test]
+async fn a_v1_1_1_copy_owes_one_update_and_another_split_default_owes_one_to_the_copies_that_follow_it() -> Result<(), UpgradeTestError> {
+    let (mut database, _) = at(SealedRelease::V1_1_1).await?;
+    let whole = terms(FilterCarriage::Keep)?;
+    let receiver = whole.receiver.url().as_str().to_owned();
+    insert(database.pool(), "subscription_receiver", vec![("receiver", Expr::val(receiver.as_str()))]).await?;
+    let local = insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify", Vec::new()).await?;
+    let stated = insert_subscription(
+        database.pool(),
+        STATED,
+        1,
+        "https://subscriber.example.com/notify",
+        vec![("split_entities", Expr::val(false))],
+    )
+    .await?;
+    for source in [SOURCE, SECOND_SOURCE] {
+        insert_registration(database.pool(), source, &json!({})).await?;
+    }
+    insert_copy(database.pool(), local, SOURCE, COPY).await?;
+    insert_copy(database.pool(), local, SECOND_SOURCE, SECOND_COPY).await?;
+    insert_copy(database.pool(), stated, SOURCE, CLAIMED_COPY).await?;
+    insert(
+        database.pool(),
+        "forwarded_subscription_claims",
+        vec![
+            ("local_subscription_key", Expr::val(stated)),
+            ("lease_until", instant("2999-01-01T00:00:00Z")),
+            ("registration_id", Expr::val(SOURCE)),
+        ],
+    )
+    .await?;
+
+    database.migrate_to_current().await?;
+
+    let ledger = SubscriptionForwardingRepository::new(database.pool());
+    assert_eq!(
+        recorded(&ledger, &uri(STATED)?, &uri(SOURCE)?).await?.claim,
+        Some(OpenClaim::Recorded),
+        "a copy its source has not confirmed is sent again after the upgrade"
+    );
+    ledger.adopt_terms(&whole).await?;
+    let owed = overdue(&ledger).await?;
+    assert_eq!(owed.len(), 3, "every copy owes one update: {owed:?}");
+    for (local, source) in [(LOCAL, SOURCE), (LOCAL, SECOND_SOURCE), (STATED, SOURCE)] {
+        take_update(&ledger, &uri(local)?, &uri(source)?).await?;
+    }
+    assert_eq!(overdue(&ledger).await?, []);
+
+    let split = terms(FilterCarriage::Strip)?;
+    ledger.adopt_terms(&split).await?;
+    let mut owed = overdue(&ledger).await?;
+    owed.sort_by_key(|debt| format!("{debt:?}"));
+    let mut following = vec![owed_copy(SOURCE)?, owed_copy(SECOND_SOURCE)?];
+    following.sort_by_key(|debt| format!("{debt:?}"));
+    assert_eq!(owed, following, "the subscription that states splitEntities follows no default");
+
+    // A broker that stops after the first update and starts again adopts the
+    // terms it adopted before.
+    take_update(&ledger, &uri(LOCAL)?, &uri(SOURCE)?).await?;
+    ledger.adopt_terms(&split).await?;
+    assert_eq!(overdue(&ledger).await?, [owed_copy(SECOND_SOURCE)?]);
+    for (copy, standing) in [(COPY, CopyStanding::UpToDate), (SECOND_COPY, CopyStanding::Outdated)] {
+        let notifying = ledger.notifying_copy(&uri(copy)?).await?;
+        assert_eq!(notifying.map(|copy| copy.local), Some(uri(LOCAL)?), "{copy}");
+        assert_eq!(ledger.standing_of(&uri(copy)?).await?, Some(standing), "{copy}");
+    }
+    database.drop_database().await?;
+    Ok(())
+}
+
+/// The copy sent to take the place of [`COPY`].
+const REPLACEMENT: &str = "urn:ngsi-ld:Subscription:replacement";
+
+/// The copy sent to take the place of [`REPLACEMENT`].
+const LATER_REPLACEMENT: &str = "urn:ngsi-ld:Subscription:later-replacement";
+
+/// The lease a placement of these tests holds its claim for.
+const LEASE: Duration = Duration::from_secs(60);
+
+/// The copy [`SECOND_COPY`], claimed at `second` and refused there, leaves its
+/// record and is owed its deletion, which stands even at a source that takes
+/// none.
+async fn a_refused_copy_is_owed_its_deletion(
+    ledger: &SubscriptionForwardingRepository,
+    local: &Identifier,
+    second: &Identifier,
+) -> Result<(), UpgradeTestError> {
+    let refused = uri(SECOND_COPY)?;
+    assert_eq!(ledger.withdraw_claimed(local, second, &refused).await?, Some(copy(SECOND_SOURCE, SECOND_COPY)?));
+    assert_eq!(ledger.withdraw_claimed(local, second, &refused).await?, None, "its claim has ended");
+    assert_eq!(ledger.copy_at(local, second).await?, None);
+    ledger.suspend_withdrawal(&refused).await?;
+    assert_eq!(
+        ledger.deletions_at(second).await?,
+        SourceDeletions::Outstanding,
+        "a source that takes no deletion keeps the copy"
+    );
+    ledger.withdrawn(&refused).await?;
+    Ok(())
+}
+
+/// A replacement its source notifies under is held as it was first sent, so it
+/// settles the debt of that state and leaves the one a later change wrote. The
+/// copy goes on under [`LATER_REPLACEMENT`] and ends under [`REPLACEMENT`] again.
+async fn a_notified_replacement_settles_the_debt_it_was_sent_for(
+    ledger: &SubscriptionForwardingRepository,
+    local: &Identifier,
+    source: &Identifier,
+) -> Result<(), UpgradeTestError> {
+    let later = uri(LATER_REPLACEMENT)?;
+    let notified = SettledPlacement {
+        claimed: later.clone(),
+        assigned: later.clone(),
+        held: HeldCopy::EarlierSend,
+    };
+    ledger.adopt_terms(&terms(FilterCarriage::Strip)?).await?;
+    let sent_for = debt_of(ledger, local, source).await?;
+    ledger.claim_replacement(local, source, &later, sent_for, LEASE).await?;
+    ledger.adopt_terms(&terms(FilterCarriage::Keep)?).await?;
+    let since = debt_of(ledger, local, source).await?;
+    ledger.suspend(local, source, sent_for).await?;
+    assert!(
+        overdue(ledger).await?.contains(&owed_copy(SOURCE)?),
+        "the debt written since keeps the instant it is due at"
+    );
+
+    assert_eq!(ledger.settle_forwarded(local, source, &notified).await?, PlacementRecord::Settled);
+    let standing = recorded(ledger, local, source).await?;
+    assert_eq!((&standing.remote, standing.debt, standing.claim), (&later, Some(since), None));
+    ledger.withdrawn(&uri(REPLACEMENT)?).await?;
+
+    ledger.claim_replacement(local, source, &uri(REPLACEMENT)?, since, LEASE).await?;
+    let notified = SettledPlacement {
+        claimed: uri(REPLACEMENT)?,
+        assigned: uri(REPLACEMENT)?,
+        held: HeldCopy::EarlierSend,
+    };
+    assert_eq!(ledger.settle_forwarded(local, source, &notified).await?, PlacementRecord::Settled);
+    assert_eq!(recorded(ledger, local, source).await?.debt, None, "nothing changed since that one was sent");
+    ledger.withdrawn(&later).await?;
+    Ok(())
+}
+
+/// A copy v1.0.0 placed stays recorded, and notifies, beside the one claimed to
+/// take its place, until the source has accepted the other. It is then owed its
+/// deletion, as each copy is that a withdrawal takes from the records.
+#[tokio::test]
+async fn a_v1_0_0_copy_is_replaced_and_withdrawn_like_one_this_build_placed() -> Result<(), UpgradeTestError> {
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
+    let key = insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify", Vec::new()).await?;
+    insert_subscription(database.pool(), COMPANION, 2, V1_0_0_RECEIVER, Vec::new()).await?;
+    insert_registration(database.pool(), SOURCE, &json!({})).await?;
+    insert_registration(database.pool(), SECOND_SOURCE, &json!({})).await?;
+    insert_copy(database.pool(), key, SOURCE, COPY).await?;
+    database.migrate_to_current().await?;
+
+    let ledger = SubscriptionForwardingRepository::new(database.pool());
+    let (local, source, second) = (uri(LOCAL)?, uri(SOURCE)?, uri(SECOND_SOURCE)?);
+    let (placed, replacement) = (uri(COPY)?, uri(REPLACEMENT)?);
+
+    let companion = uri(COMPANION)?;
+    let debt = ledger.link_companion(&local, &companion).await?;
+    assert!(debt.is_some(), "the copies it calls for are still to be placed");
+    let linked = ledger.companion_of(&local).await?.ok_or(UpgradeTestError::Missing { what: "the companion" })?;
+    assert_eq!((linked.id.as_ref(), linked.origin_unknown_since, linked.debt), (Some(&companion), None, debt));
+    assert_eq!(ledger.link_companion(&local, &companion).await?, None, "the debt that stands is kept");
+    assert_eq!(ledger.local_of_companion(&companion).await?.as_ref(), Some(&local));
+
+    ledger.adopt_terms(&terms(FilterCarriage::Keep)?).await?;
+    let first = debt_of(&ledger, &local, &source).await?;
+    assert_eq!(
+        ledger.claim_replacement(&local, &source, &replacement, first, LEASE).await?,
+        ForwardedClaim::Claimed
+    );
+    assert_eq!(
+        ledger.claim_replacement(&local, &source, &uri(SECOND_COPY)?, first, LEASE).await?,
+        ForwardedClaim::Declined,
+        "a placement is open"
+    );
+    let claimed = recorded(&ledger, &local, &source).await?;
+    assert_eq!((&claimed.remote, claimed.claim), (&placed, Some(OpenClaim::Replacement(replacement.clone()))));
+    for (remote, record) in [(&placed, NotifyingRecord::Recorded), (&replacement, NotifyingRecord::ClaimedReplacement)] {
+        let notifying = ledger.notifying_copy(remote).await?;
+        assert_eq!(
+            notifying.map(|copy| (copy.local, copy.sender, copy.record)),
+            Some((local.clone(), source.clone(), record)),
+            "{remote}"
+        );
+    }
+    let settled = SettledPlacement {
+        claimed: replacement.clone(),
+        assigned: replacement.clone(),
+        held: HeldCopy::AsSent {
+            members: CopyMember::Q | CopyMember::ExpiresAt,
+            settles: Some(first),
+        },
+    };
+    assert_eq!(ledger.settle_forwarded(&local, &source, &settled).await?, PlacementRecord::Settled);
+    let standing = recorded(&ledger, &local, &source).await?;
+    assert_eq!(
+        (&standing.remote, standing.held, standing.debt, standing.claim),
+        (&replacement, CopyMember::Q | CopyMember::ExpiresAt, None, None)
+    );
+    assert_eq!(
+        ledger.deletions_at(&source).await?,
+        SourceDeletions::Confirmed,
+        "the deletion was not tried yet"
+    );
+    ledger.postpone_withdrawal(&placed).await?;
+    assert_eq!(ledger.deletions_at(&source).await?, SourceDeletions::Outstanding);
+    ledger.withdrawn(&placed).await?;
+    assert_eq!(ledger.deletions_at(&source).await?, SourceDeletions::Confirmed);
+    a_notified_replacement_settles_the_debt_it_was_sent_for(&ledger, &local, &source).await?;
+
+    assert_eq!(
+        ledger.claim_forwarded(&local, &second, &uri(SECOND_COPY)?, LEASE).await?,
+        ForwardedClaim::Claimed
+    );
+    assert_eq!(
+        ledger.claim_forwarded(&local, &second, &uri(CLAIMED_COPY)?, LEASE).await?,
+        ForwardedClaim::Declined
+    );
+    let mut held = ledger.forwarded_of(&local).await?;
+    held.sort_by_key(|copy| format!("{copy:?}"));
+    let mut both = vec![copy(SOURCE, REPLACEMENT)?, copy(SECOND_SOURCE, SECOND_COPY)?];
+    both.sort_by_key(|copy| format!("{copy:?}"));
+    assert_eq!(held, both);
+    ledger.postpone(&local, &RedirectTarget::CopyAt(second.clone())).await?;
+    a_refused_copy_is_owed_its_deletion(&ledger, &local, &second).await?;
+    assert_eq!(ledger.settle_forwarded(&local, &second, &settled).await?, PlacementRecord::Gone);
+
+    assert_eq!(ledger.withdraw_every_copy(&local).await?, [copy(SOURCE, REPLACEMENT)?]);
+    assert_eq!(ledger.withdraw_copy(&local, &source).await?, []);
+    assert_eq!(ledger.overdue_withdrawals(100).await?, [], "the withdrawal itself asks first");
+    assert_eq!(ledger.notifying_copy(&replacement).await?, None);
+    assert_eq!(ledger.standing_of(&replacement).await?, None);
+    ledger.owe_withdrawal(&copy(SOURCE, REPLACEMENT)?).await?;
+    ledger.withdrawn(&replacement).await?;
+    let due = context_obligations(database.pool(), Some(&terms(FilterCarriage::Keep)?))
+        .await
+        .map_err(UpgradeTestError::Obligation)?
+        .subscription_forwarding;
+    assert!(due.is_some(), "the companion is still owed its update");
+    database.drop_database().await?;
+    Ok(())
+}
+
+/// The companion of the deleted subscription.
+const DELETED_COMPANION: &str = "urn:ngsi-ld:Subscription:deleted-companion";
+
+/// The deletion of a subscription and the expiry of one write what they owe in
+/// the transaction of the change, so a broker that stops right after either
+/// finds the copies it still has to delete. The companion of a deleted
+/// subscription goes with it, since nothing would name it afterwards.
+#[tokio::test]
+async fn the_copies_of_a_deleted_and_of_an_expired_subscription_are_owed_their_withdrawal() -> Result<(), UpgradeTestError> {
+    let (mut database, _) = at(SealedRelease::V1_0_0).await?;
+    let deleted = insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify", Vec::new()).await?;
+    let expiring = insert_subscription(
+        database.pool(),
+        STATED,
+        1,
+        "https://subscriber.example.com/notify",
+        vec![("expires_at", instant("2026-01-01T00:00:00Z"))],
+    )
+    .await?;
+    for (local, companion) in [(expiring, COMPANION), (deleted, DELETED_COMPANION)] {
+        let companion = insert_subscription(database.pool(), companion, 2, V1_0_0_RECEIVER, Vec::new()).await?;
+        insert(
+            database.pool(),
+            "subscription_companions",
+            vec![
+                ("local_subscription_key", Expr::val(local)),
+                ("companion_subscription_key", Expr::val(companion)),
+            ],
+        )
+        .await?;
+    }
+    insert_registration(database.pool(), SOURCE, &json!({})).await?;
+    insert_copy(database.pool(), deleted, SOURCE, COPY).await?;
+    insert_copy(database.pool(), expiring, SOURCE, SECOND_COPY).await?;
+    database.migrate_to_current().await?;
+
+    let ledger = SubscriptionForwardingRepository::new(database.pool());
+    let epoch = Arc::new(SchemaEpoch::new());
+    let attribute_names = Arc::new(NameCache::<AttributeName>::new(database.pool(), &NameCacheConfig::default(), &epoch));
+    let store = SubscriptionRepository::new(database.pool(), attribute_names);
+    assert_eq!(store.delete(&ContextTarget::Live, &uri(LOCAL)?).await?, 1);
+    let mut left: Vec<String> = read_column(database.pool(), "subscriptions", "id").await?;
+    left.sort_unstable();
+    assert_eq!(left, [COMPANION, STATED], "the companion goes with its subscription");
+    ledger.postpone_withdrawal(&uri(COPY)?).await?;
+    assert_eq!(
+        ledger.deletions_at(&uri(SOURCE)?).await?,
+        SourceDeletions::Outstanding,
+        "the copy of the deleted subscription is owed its deletion"
+    );
+    assert_eq!(store.delete(&ContextTarget::Live, &uri(LOCAL)?).await?, 0);
+
+    let expired = store.expire_due(&ContextTarget::Live, Utc::now()).await?;
+    assert_eq!(expired, [uri(STATED)?]);
+    let owing = ledger
+        .companion_of(&uri(STATED)?)
+        .await?
+        .ok_or(UpgradeTestError::Missing { what: "the companion" })?;
+    assert!(owing.debt.is_some(), "the companion of an expired subscription is owed its withdrawal");
     database.drop_database().await?;
     Ok(())
 }

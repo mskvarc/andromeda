@@ -1,11 +1,15 @@
-//! Placing one reduced copy at a context source (clause 5.8.1.4), claimed
-//! before it is sent, then settled, released or recorded again by what the
-//! source answered.
+//! Placing one reduced copy at a context source (clause 5.8.1.4): claimed
+//! before it is sent, then settled, released or left claimed by what the source
+//! answered.
 
 use crate::{
+    carried_filters::CarriedFilters,
+    copy_members::given_members,
     error::SubscriptionForwardingError,
-    forwarded_claim::{ClaimOrigin, ForwardedClaim, HeldCopy},
+    forwarded_claim::{ForwardedClaim, HeldCopy, OpenClaim, PlacementRecord, SettledPlacement},
+    mapping::RecordedCopy,
     minted_subscription_id::mint_subscription_id,
+    redirect_ledger::RedirectTarget,
     reduced_copy::ReducedSubscription,
     service::SubscriptionForwardingService,
 };
@@ -18,98 +22,119 @@ use andromeda_federation::{
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription::Subscription};
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
+use std::time::Duration;
 use tracing::{debug, warn};
 
-/// What a forward that left nothing at the source does to the claim.
+/// What a failed forward does to the claim it was sent for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UntouchedClaim {
-    /// The claim and the route are released.
+enum ClaimFate {
+    /// The source holds the copy, so the claim settles.
+    Settle,
+    /// The source takes nothing as sent, so the claim ends. What it may hold
+    /// under the identifier from an earlier send is to be deleted.
     Release,
-    /// The claim and the route stay to the lease, and a later pass sends the
-    /// copy again.
-    KeepToLease,
+    /// The source may hold the copy, or may take it another time, so the claim
+    /// stands and the copy is sent again.
+    Stand,
 }
 
-/// What `failure`, which left nothing at the source, does to a claim of
-/// `origin`.
+/// What `failure` does to the claim the copy was sent for.
 ///
-/// A claim recorded with its copy had nothing sent before it, so the source
-/// holds nothing and the claim is released. A claim taken over may name a copy
-/// an earlier send left at the source. A source that refuses the copy as sent
-/// refused that earlier send too, since one holding the copy answers
-/// `AlreadyExists`, so the claim is released. An answer that depends on the
-/// moment it came (an unavailable source, a rate limit) and a forward that
-/// never reached the source (a cooldown, a refused connection, a request that
-/// could not be prepared, a loop) learned nothing of the earlier send, so the
-/// claim stays.
-fn untouched_claim(origin: ClaimOrigin, failure: &SubscriptionForwardFailure) -> UntouchedClaim {
-    match (origin, failure) {
-        (ClaimOrigin::TakenOver, SubscriptionForwardFailure::Answered(answer)) => match answer.verdict() {
-            AnswerVerdict::Refused => UntouchedClaim::Release,
-            AnswerVerdict::Withheld => UntouchedClaim::KeepToLease,
+/// A source that refuses the copy as sent refuses the next one too. It may hold
+/// the copy all the same, since credentials that ran out are refused before the
+/// source looks for it. A registration that loops back into this broker or does
+/// not advertise the creation was sent nothing. An answer that depends on the
+/// moment it came, no answer, and a forward that never reached the source all
+/// leave open what a later send finds, and a source that is down when a
+/// subscription is created is so given its copy once it is back.
+fn claim_fate(failure: &SubscriptionForwardFailure) -> ClaimFate {
+    match failure.remote_effect() {
+        RemoteEffect::Present => ClaimFate::Settle,
+        RemoteEffect::Possible => ClaimFate::Stand,
+        RemoteEffect::Untouched => match failure {
+            SubscriptionForwardFailure::Answered(answer) => match answer.verdict() {
+                AnswerVerdict::Refused => ClaimFate::Release,
+                AnswerVerdict::Withheld => ClaimFate::Stand,
+            },
+            SubscriptionForwardFailure::Transport(_) => ClaimFate::Stand,
+            SubscriptionForwardFailure::LoopDetected | SubscriptionForwardFailure::NotAdvertised => ClaimFate::Release,
         },
-        (
-            ClaimOrigin::TakenOver,
-            SubscriptionForwardFailure::Transport(_) | SubscriptionForwardFailure::LoopDetected | SubscriptionForwardFailure::NotAdvertised,
-        ) => UntouchedClaim::KeepToLease,
-        (
-            ClaimOrigin::Recorded,
-            SubscriptionForwardFailure::Answered(_)
-            | SubscriptionForwardFailure::Transport(_)
-            | SubscriptionForwardFailure::LoopDetected
-            | SubscriptionForwardFailure::NotAdvertised,
-        ) => UntouchedClaim::Release,
     }
 }
 
 impl SubscriptionForwardingService {
-    /// Place a reduced copy of `subscription` at `registration`'s source, in
-    /// the form every copy of it is written in.
+    /// Record a copy of `local` at `registration` under an identifier minted
+    /// for it and a claim of `lease`, before anything is sent.
     ///
-    /// The copy is claimed under a lease and its identifier routed before it is
-    /// sent, so a notification the source sends under it the moment it holds it
-    /// finds both. A claim that took over an abandoned one sends the copy under
-    /// the identifier recorded. An answer saying the source holds the copy
-    /// settles the claim, under an identifier the source assigned when it
-    /// assigned one, and a source that already held the copy holds what an
-    /// earlier send left, which is owed the current receiver. A source
-    /// refusing the copy as sent releases the claim and the route. An error status that depends on the moment it came, and a
-    /// forward that never reached the source, release them too when the claim
-    /// was recorded with the copy, and leave them to the lease when the claim
-    /// was taken over, since an earlier send may have left the copy there. A
-    /// forward that got no answer, or only a gateway's saying the source gave
-    /// none in time, keeps both under the lease, since the source may hold the
-    /// copy and notify under it, and the copy is sent again once the lease runs
-    /// out. A route that cannot be written
-    /// leaves the claim to its lease too, as a placement cut off there would.
+    /// # Errors
+    ///
+    /// Propagates the failure to mint the identifier and the mapping-store
+    /// failure.
+    pub(crate) async fn claim_copy(
+        &self,
+        local: &Identifier,
+        registration: &Identifier,
+        lease: Duration,
+    ) -> Result<ForwardedClaim, SubscriptionForwardingError> {
+        self.mappings.claim_forwarded(local, registration, &mint_subscription_id()?, lease).await
+    }
+
+    /// Send the copy `claim` stands for, written from the subscription and the
+    /// registration as they stand.
+    ///
+    /// A registration that has stopped advertising the creation of subscriptions
+    /// takes no copy (clause 5.8.1.4), so what an earlier send may have left at
+    /// its source is withdrawn.
+    ///
+    /// # Errors
+    ///
+    /// As [`SubscriptionForwardingService::send_claimed`].
+    pub(crate) async fn resend(
+        &self,
+        subscription: &Subscription,
+        registration: &ContextSourceRegistration,
+        copy: &RecordedCopy,
+        claim: &OpenClaim,
+    ) -> Result<(), SubscriptionForwardingError> {
+        match (SubscriptionForwardAdmission::of_creation(registration), claim) {
+            (SubscriptionForwardAdmission::Forwarded, OpenClaim::Recorded) => self.send_claimed(subscription, registration, copy, &copy.remote).await,
+            (SubscriptionForwardAdmission::Forwarded, OpenClaim::Replacement(replacement)) => {
+                self.send_claimed(subscription, registration, copy, replacement).await
+            }
+            (SubscriptionForwardAdmission::NotAdvertised, OpenClaim::Recorded) => self.withdraw_copy(&subscription.id, registration).await,
+            (SubscriptionForwardAdmission::NotAdvertised, OpenClaim::Replacement(replacement)) => {
+                self.end_claim(&subscription.id, registration, replacement).await
+            }
+        }
+    }
+
+    /// Send the copy of `subscription` claimed as `claimed` at `registration`'s
+    /// source, `copy` being the one recorded there: the claimed one itself, or
+    /// the one it takes the place of.
+    ///
+    /// The identifier is routed before the copy is sent, so a notification the
+    /// source sends under it the moment it holds it finds its record and its
+    /// route. An answer saying the source holds the copy settles the claim,
+    /// under an identifier the source assigned when it assigned one.
     ///
     /// # Errors
     ///
     /// Propagates the mapping-store and router failures, and the failure to
-    /// mint an identifier, to process the subscription's `@context` and to
-    /// reduce the subscription.
-    pub(crate) async fn place_copy(&self, subscription: &Subscription, registration: &ContextSourceRegistration) -> Result<(), SubscriptionForwardingError> {
-        if SubscriptionForwardAdmission::of_creation(registration) == SubscriptionForwardAdmission::NotAdvertised {
-            debug!(subscription = %subscription.id, registration = %registration.id, "registration does not advertise createSubscription");
-            return Ok(());
-        }
+    /// process the subscription's `@context` and to reduce the subscription.
+    pub(crate) async fn send_claimed(
+        &self,
+        subscription: &Subscription,
+        registration: &ContextSourceRegistration,
+        copy: &RecordedCopy,
+        claimed: &Identifier,
+    ) -> Result<(), SubscriptionForwardingError> {
         let form = self.copy_form(subscription);
         let names = self.names_of(&form.context).await?;
-        let candidate = ForwardedCopy {
-            registration: registration.id.clone(),
-            remote_subscription: mint_subscription_id()?,
-        };
-        let (remote, origin) = match self.mappings.claim_forwarded(&subscription.id, &candidate, self.placement_lease).await? {
-            ForwardedClaim::Claimed { remote, origin } => (remote, origin),
-            ForwardedClaim::Declined => {
-                debug!(subscription = %subscription.id, registration = %registration.id, "a copy is already recorded at the registration, or either no longer exists");
-                return Ok(());
-            }
-        };
-        self.router.register(&remote, &self.tenant).await?;
+        let filters = CarriedFilters::at(registration, subscription, form.carriage)?;
+        self.router.register(claimed, &self.tenant).await?;
         // Boxed, since the copy is held across the forward and the request is a wide value.
-        let copy = Box::new(
-            ReducedSubscription::reduce(subscription, registration, &self.receiver, &remote, form.carriage, &names)
+        let body = Box::new(
+            ReducedSubscription::reduce(subscription, registration, &self.receiver, claimed, filters, &names)
                 .await?
                 .request,
         );
@@ -118,65 +143,103 @@ impl SubscriptionForwardingService {
             .forward_subscription(
                 registration,
                 SubscriptionForward::Create {
-                    body: &copy,
+                    body: &body,
                     context: &form.context,
                 },
             )
             .await;
-        let Some(failure) = forwarded.failure() else {
-            return self.settle_held(&subscription.id, registration, &remote, &forwarded.assigned_id(&remote)).await;
+        let settled = |assigned, held| SettledPlacement {
+            claimed: claimed.clone(), // clone: the settlement names the claim beside the identifier the source assigned
+            assigned,
+            held,
         };
-        match failure.remote_effect() {
-            RemoteEffect::Present => {
+        let Some(failure) = forwarded.failure() else {
+            let held = HeldCopy::AsSent {
+                members: given_members(&body),
+                settles: copy.debt,
+            };
+            return self
+                .settle_placement(&subscription.id, registration, copy, settled(forwarded.assigned_id(claimed), held))
+                .await;
+        };
+        match claim_fate(&failure) {
+            ClaimFate::Settle => {
                 debug!(subscription = %subscription.id, registration = %registration.id, %failure, "the source already holds the reduced subscription copy");
-                self.mappings.settle_forwarded(&subscription.id, &registration.id, HeldCopy::EarlierSend).await
+                self.settle_placement(&subscription.id, registration, copy, settled(claimed.clone(), HeldCopy::EarlierSend))
+                    .await
             }
-            RemoteEffect::Possible => {
-                warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy got no answer from the source and stays claimed, since the source may hold it; it is sent again once its lease runs out");
-                Ok(())
+            ClaimFate::Release => {
+                warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy was not accepted by the source");
+                self.end_claim(&subscription.id, registration, claimed).await?;
+                self.postpone_copy(&subscription.id, registration).await
             }
-            RemoteEffect::Untouched => match untouched_claim(origin, &failure) {
-                UntouchedClaim::Release => {
-                    warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy was not accepted by the source");
-                    self.router.unregister(&remote).await?;
-                    let refused = ForwardedCopy {
-                        registration: candidate.registration,
-                        remote_subscription: remote,
-                    };
-                    self.mappings.remove_forwarded(&subscription.id, &refused).await
-                }
-                UntouchedClaim::KeepToLease => {
-                    warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy sent again got no verdict from the source and stays claimed, since an earlier send may have left it there; it is sent again once its lease runs out");
-                    Ok(())
-                }
-            },
+            ClaimFate::Stand => {
+                warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy got no verdict from the source and stays claimed; it is sent again later");
+                self.postpone_copy(&subscription.id, registration).await
+            }
         }
     }
 
-    /// Settle the copy of `local` that `registration`'s source accepted under
-    /// `assigned`, after it was sent under `claimed`. A source that assigned
-    /// another identifier notifies under that one (clause 5.2.12), so the copy
-    /// is recorded and routed under it and `claimed` is forgotten.
-    async fn settle_held(
+    /// End the claim of `claimed` for `local` at `registration`, which its source
+    /// refused or is not to be sent, and delete what the source may hold under
+    /// it. A claim a notification of the copy settled meanwhile is left alone.
+    async fn end_claim(&self, local: &Identifier, registration: &ContextSourceRegistration, claimed: &Identifier) -> Result<(), SubscriptionForwardingError> {
+        match self.withdrawals.withdraw_claimed(local, &registration.id, claimed).await? {
+            Some(copy) => self.delete_withdrawn(registration, &copy.remote_subscription).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Space the next attempt at the copy of `local` at `registration`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the redirect ledger's failure.
+    pub(crate) async fn postpone_copy(&self, local: &Identifier, registration: &ContextSourceRegistration) -> Result<(), SubscriptionForwardingError> {
+        let copy = RedirectTarget::CopyAt(registration.id.clone()); // clone: the ledger names a copy by an owned target
+        self.redirects.postpone(local, &copy).await
+    }
+
+    /// Settle the placement of `local` `registration`'s source accepted, and
+    /// delete the copy it replaced there.
+    ///
+    /// A source that assigned another identifier notifies under that one (clause
+    /// 5.2.12), so it is routed as well. A source that accepted a copy nothing
+    /// records any more is asked to delete it.
+    async fn settle_placement(
         &self,
         local: &Identifier,
         registration: &ContextSourceRegistration,
-        claimed: &Identifier,
-        assigned: &Identifier,
+        copy: &RecordedCopy,
+        settled: SettledPlacement,
     ) -> Result<(), SubscriptionForwardingError> {
-        if assigned == claimed {
-            return self.mappings.settle_forwarded(local, &registration.id, HeldCopy::AsSent).await;
+        let SettledPlacement { claimed, assigned, .. } = &settled;
+        if assigned != claimed {
+            self.router.register(assigned, &self.tenant).await?;
         }
-        self.mappings
-            .record_forwarded(
-                local,
-                &ForwardedCopy {
-                    registration: registration.id.clone(),
-                    remote_subscription: assigned.clone(),
-                },
-            )
+        let record = self.mappings.settle_forwarded(local, &registration.id, &settled).await?;
+        if assigned != claimed {
+            self.router.unregister(claimed).await?;
+        }
+        match record {
+            PlacementRecord::Settled if *claimed == copy.remote => Ok(()),
+            PlacementRecord::Settled => self.delete_withdrawn(registration, &copy.remote).await,
+            PlacementRecord::Gone => {
+                debug!(subscription = %local, registration = %registration.id, "a reduced subscription copy was accepted after its record was removed; it is deleted again");
+                self.withdraw_unrecorded(registration, assigned).await
+            }
+        }
+    }
+
+    /// Delete the copy `remote`, which no mapping names, at `registration`'s
+    /// source.
+    async fn withdraw_unrecorded(&self, registration: &ContextSourceRegistration, remote: &Identifier) -> Result<(), SubscriptionForwardingError> {
+        self.withdrawals
+            .owe_withdrawal(&ForwardedCopy {
+                registration: registration.id.clone(), // clone: a copy owns the registration it names
+                remote_subscription: remote.clone(),
+            })
             .await?;
-        self.router.register(assigned, &self.tenant).await?;
-        self.router.unregister(claimed).await
+        self.delete_withdrawn(registration, remote).await
     }
 }

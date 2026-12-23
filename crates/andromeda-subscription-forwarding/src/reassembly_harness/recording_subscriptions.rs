@@ -2,9 +2,10 @@
 //! local subscription and the companions mirroring it, records what the
 //! re-assembly writes back, and can hold a deletion until a test releases it.
 
+use crate::reassembly_harness::held_moment::HeldMoment;
 use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier, time::rendering::instant_text};
 use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
 use andromeda_ngsi_ld_query::page_window::PageWindow;
 use andromeda_subscription::{
@@ -21,30 +22,19 @@ use andromeda_subscription::{
     stored_subscription::StoredSubscription,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
-use sonic_rs::{Value, json};
+use chrono::{DateTime, TimeDelta, Utc};
+use sonic_rs::{JsonValueTrait, Value, json};
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+    atomic::{AtomicU32, AtomicUsize, Ordering},
 };
-use tokio::{sync::Notify, task::yield_now};
+use tokio::task::yield_now;
 
 /// The surrogate key every stored subscription reads back under.
 const KEY: i64 = 1;
 
 /// The instant every document the store writes was created and modified at.
 const WRITTEN_AT: &str = "2020-01-01T00:00:00Z";
-
-/// A deletion held until the test releases it.
-#[derive(Default)]
-struct DeletionHold {
-    /// Whether the next deletions wait for the release.
-    armed: AtomicBool,
-    /// Signalled when a held deletion has started.
-    reached: Notify,
-    /// Signalled by the test to let a held deletion finish.
-    released: Notify,
-}
 
 /// A store holding one local subscription and its companions, whose
 /// notification slot is always free, whose claims and successful deliveries
@@ -60,7 +50,7 @@ pub(crate) struct RecordingSubscriptions {
     /// The subscriptions deleted, in the order they were.
     deleted: Mutex<Vec<Identifier>>,
     /// The deletion a test holds between its start and its effect.
-    hold: DeletionHold,
+    hold: HeldMoment,
     /// How many updates are running.
     updates_in_flight: AtomicUsize,
     /// The most updates that ran at once.
@@ -68,6 +58,8 @@ pub(crate) struct RecordingSubscriptions {
     /// The notification endpoint each update wrote, under the identifier of
     /// the subscription it updated, in the order the updates came.
     endpoints_written: Mutex<Vec<(Identifier, String)>>,
+    /// What happens right after the next read of a subscription.
+    after_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl RecordingSubscriptions {
@@ -78,10 +70,11 @@ impl RecordingSubscriptions {
             claims: AtomicUsize::new(0),
             successes: AtomicU32::new(0),
             deleted: Mutex::new(Vec::new()),
-            hold: DeletionHold::default(),
+            hold: HeldMoment::default(),
             updates_in_flight: AtomicUsize::new(0),
             most_updates_at_once: AtomicUsize::new(0),
             endpoints_written: Mutex::new(Vec::new()),
+            after_read: Mutex::new(None),
         }
     }
 
@@ -90,6 +83,34 @@ impl RecordingSubscriptions {
         let mut documents = self.documents.lock().expect("the documents are never poisoned");
         documents.retain(|stored| stored["id"] != document["id"]);
         documents.push(document);
+    }
+
+    /// Run `change` once the next read of a subscription has returned what it
+    /// read.
+    pub(crate) fn after_the_next_read(&self, change: impl FnOnce() + Send + 'static) {
+        *self.after_read.lock().expect("the change is never poisoned") = Some(Box::new(change));
+    }
+
+    /// Remove the subscription stored under `id`, as the transaction of its
+    /// deletion does.
+    pub(crate) fn remove(&self, id: &Identifier) {
+        self.documents
+            .lock()
+            .expect("the documents are never poisoned")
+            .retain(|stored| stored["id"] != id.as_str());
+    }
+
+    /// Write the subscription stored under `id` at a later instant than before,
+    /// as the transaction of an update does.
+    pub(crate) fn touch(&self, id: &Identifier) {
+        let mut documents = self.documents.lock().expect("the documents are never poisoned");
+        for stored in documents.iter_mut().filter(|stored| stored["id"] == id.as_str()) {
+            let written: DateTime<Utc> = stored["modifiedAt"]
+                .as_str()
+                .and_then(|raw| raw.parse().ok())
+                .expect("a stored subscription names when it was written");
+            stored["modifiedAt"] = json!(instant_text(written + TimeDelta::minutes(1)));
+        }
     }
 
     /// The document stored under `id`.
@@ -119,18 +140,17 @@ impl RecordingSubscriptions {
 
     /// Hold every deletion from now on until [`Self::release_deletions`].
     pub(crate) fn hold_deletions(&self) {
-        self.hold.armed.store(true, Ordering::SeqCst);
+        self.hold.hold();
     }
 
     /// Wait until a held deletion has started.
     pub(crate) async fn deletion_reached(&self) {
-        self.hold.reached.notified().await;
+        self.hold.reached().await;
     }
 
     /// Let the held deletion finish, and the deletions after it run at once.
     pub(crate) fn release_deletions(&self) {
-        self.hold.armed.store(false, Ordering::SeqCst);
-        self.hold.released.notify_one();
+        self.hold.release();
     }
 
     /// The most updates that ran at once.
@@ -184,7 +204,12 @@ fn stored(subscription: Subscription) -> Result<StoredSubscription, Subscription
 #[async_trait]
 impl SubscriptionLookup for RecordingSubscriptions {
     async fn get(&self, _target: &ContextTarget, id: &Identifier) -> Result<Option<StoredSubscription>, SubscriptionError> {
-        self.document(id)
+        let document = self.document(id);
+        let change = self.after_read.lock().expect("the change is never poisoned").take();
+        if let Some(change) = change {
+            change();
+        }
+        document
             .map(|document| sonic_rs::from_value(&document).map_err(SubscriptionError::from).and_then(stored))
             .transpose()
     }
@@ -208,10 +233,7 @@ impl SubscriptionRecords for RecordingSubscriptions {
     }
 
     async fn delete(&self, _target: &ContextTarget, id: &Identifier) -> Result<u64, SubscriptionError> {
-        if self.hold.armed.load(Ordering::SeqCst) {
-            self.hold.reached.notify_one();
-            self.hold.released.notified().await;
-        }
+        self.hold.pass().await;
         self.deleted.lock().expect("the deletion record is never poisoned").push(id.clone());
         let mut documents = self.documents.lock().expect("the documents are never poisoned");
         let before = documents.len();
@@ -246,6 +268,7 @@ impl SubscriptionRecords for RecordingSubscriptions {
         id: &Identifier,
         fields: &SubscriptionFields<'_>,
         _status: SubscriptionStatus,
+        _encountered_sources: &[ContextSourcePseudonym],
     ) -> Result<(), SubscriptionError> {
         let mut document = json!({
             "id": id.as_str(),
@@ -277,6 +300,7 @@ impl SubscriptionRecords for RecordingSubscriptions {
         fields: &SubscriptionFields<'_>,
         _status: SubscriptionStatus,
         _restart: NotifyingRestart,
+        _encountered_sources: &[ContextSourcePseudonym],
     ) -> Result<u64, SubscriptionError> {
         if !self.holds(id) {
             return Ok(0);

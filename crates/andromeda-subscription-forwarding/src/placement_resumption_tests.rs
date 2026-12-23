@@ -1,14 +1,17 @@
 //! What becomes of a reduced copy whose placement was cut off before its
 //! source answered (clause 5.8.1.4), run against a service wired to in-memory
-//! doubles whose mappings keep every claim as the store keeps it.
+//! doubles.
 
-use crate::reassembly_harness::{
-    ReassemblyScene,
-    SceneSpec,
-    forwarding_maps::{ClaimKeeping, ClaimLease},
-    identifier,
-    scripted_answers::{InTurn, already_exists, late_acceptance},
-    subscribing_source::{SPEED, SubscribingSource},
+use crate::{
+    reassembly_harness::{
+        ReassemblyScene,
+        SceneSpec,
+        forwarding_maps::PlacementStanding,
+        identifier,
+        scripted_answers::{InTurn, Switched, already_exists, late_acceptance},
+        subscribing_source::{SPEED, SubscribingSource},
+    },
+    redirect_ledger::RedirectTarget,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
@@ -27,12 +30,10 @@ const CUT_OFF_AFTER: Duration = Duration::from_millis(200);
 /// The forwarding timeout of a registration whose source answers late.
 const FORWARDING_TIMEOUT: Duration = Duration::from_millis(200);
 
-/// A scene whose mappings keep every claim, and whose registration store holds
-/// `registrations`.
+/// A scene whose registration store holds `registrations`.
 async fn scene_keeping(registrations: Vec<ContextSourceRegistration>) -> ReassemblyScene {
     ReassemblyScene::start(SceneSpec {
         registrations,
-        claims: ClaimKeeping::Kept,
         ..SceneSpec::default()
     })
     .await
@@ -43,7 +44,7 @@ async fn scene_keeping(registrations: Vec<ContextSourceRegistration>) -> Reassem
 /// its send.
 async fn cut_off_placement(scene: &ReassemblyScene, registration: &ContextSourceRegistration) {
     scene.router().hold_routing();
-    let cut_off = timeout(CUT_OFF_AFTER, scene.place_as_at_creation(registration)).await;
+    let cut_off = timeout(CUT_OFF_AFTER, scene.place_at(registration)).await;
     assert!(cut_off.is_err(), "the placement waits on its held routing until it is dropped");
     scene.router().release_routing();
 }
@@ -66,10 +67,9 @@ fn first_claimed(scene: &ReassemblyScene) -> Identifier {
     first.remote_subscription.clone()
 }
 
-/// Whether the copy at [`SOURCE`] is kept under a lease still running or
-/// ended, rather than settled or gone.
-fn leased(scene: &ReassemblyScene) -> bool {
-    matches!(scene.maps().lease_at(&identifier(SOURCE)), Some(ClaimLease::Until(_)))
+/// Where the placement at [`SOURCE`] stands.
+fn placement(scene: &ReassemblyScene) -> PlacementStanding {
+    scene.maps().placement_at(&identifier(SOURCE))
 }
 
 /// A notification the source sends under the copy `copy`, of one `Vehicle`
@@ -91,21 +91,19 @@ async fn a_copy_its_source_accepted_is_settled_and_never_placed_again() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
     let scene = scene_keeping(vec![source.stored()]).await;
 
-    scene.place_as_at_creation(&source.stored()).await.expect("the copy is placed");
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.place_at(&source.stored()).await.expect("the copy is placed");
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, vec![first_claimed(&scene)]);
-    pretty_assertions::assert_eq!(scene.maps().lease_at(&identifier(SOURCE)), Some(ClaimLease::Settled));
-    pretty_assertions::assert_eq!(scene.maps().settled(), vec![identifier(SOURCE)]);
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Settled);
 }
 
 /// A placement the request deadline cuts off between its claim and its send
 /// leaves its claim and no copy at the source. While the claim's lease runs, a
-/// second placement leaves it to the first and sends nothing. Once the lease
-/// has run out, the resumption sends the copy under the identifier claimed,
-/// the claim is settled, and a notification the source sends under the copy
-/// reaches the subscriber.
+/// pass leaves it alone. Once the lease has run out, the pass sends the copy
+/// under the identifier claimed, the claim is settled, and a notification the
+/// source sends under the copy reaches the subscriber.
 #[tokio::test]
 async fn a_placement_cut_off_between_its_claim_and_its_send_is_placed_again_once_its_lease_runs_out() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
@@ -114,40 +112,44 @@ async fn a_placement_cut_off_between_its_claim_and_its_send_is_placed_again_once
     cut_off_placement(&scene, &source.stored()).await;
     let claimed = first_claimed(&scene);
     pretty_assertions::assert_eq!(placed_ids(&source).await, Vec::<Identifier>::new());
-    assert!(leased(&scene), "the cut-off claim stays under its lease");
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Claimed, "the cut-off claim stays under its lease");
 
-    scene.place_as_at_creation(&source.stored()).await.expect("the second placement is settled");
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.settle_overdue().await.expect("the pass runs");
     pretty_assertions::assert_eq!(placed_ids(&source).await, Vec::<Identifier>::new());
-    pretty_assertions::assert_eq!(scene.maps().claimed().len(), 1);
 
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, vec![claimed.clone()]);
-    pretty_assertions::assert_eq!(scene.maps().lease_at(&identifier(SOURCE)), Some(ClaimLease::Settled));
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Settled);
     pretty_assertions::assert_eq!(scene.router().registered(), vec![claimed.clone()]);
     scene.post(&notification_under(&claimed)).await.expect("the notification is handled");
     let delivered = scene.delivered().await.expect("the subscriber is sent the notification");
     pretty_assertions::assert_eq!(delivered["data"][0]["id"], json!("urn:ngsi-ld:Vehicle:1"));
 }
 
-/// Past the lease, a later placement takes the abandoned claim over and sends
-/// the copy under the identifier claimed, not under one minted for it.
+/// The steps of a copy run one after the other, so a claim the next one finds
+/// was left by a placement that ended. An update sends the copy at once
+/// under the identifier claimed, not under one minted for it, and as the
+/// subscription stands then.
 #[tokio::test]
-async fn a_later_placement_takes_an_abandoned_claim_over_under_its_identifier() {
+async fn an_update_sends_an_abandoned_copy_under_its_identifier_as_the_subscription_stands() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
     let scene = scene_keeping(vec![source.stored()]).await;
 
     cut_off_placement(&scene, &source.stored()).await;
     let claimed = first_claimed(&scene);
-    scene.maps().end_claim_leases();
-    scene.place_as_at_creation(&source.stored()).await.expect("the copy is placed");
+    scene.store_local(&json!({"description": "updated since"}));
+    scene.update().await;
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, vec![claimed.clone()]);
-    let taken_over: Vec<Identifier> = scene.maps().claimed().into_iter().map(|claim| claim.remote_subscription).collect();
-    pretty_assertions::assert_eq!(taken_over, vec![claimed.clone(), claimed]);
-    pretty_assertions::assert_eq!(scene.maps().lease_at(&identifier(SOURCE)), Some(ClaimLease::Settled));
+    pretty_assertions::assert_eq!(source.placed().await[0]["description"], json!("updated since"));
+    pretty_assertions::assert_eq!(scene.maps().claimed().len(), 1);
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Settled);
+    assert!(
+        !scene.maps().owes(&RedirectTarget::CopyAt(identifier(SOURCE))),
+        "what was sent settles the update"
+    );
 }
 
 /// A source that held the copy without answering in time answers the copy
@@ -159,19 +161,18 @@ async fn a_copy_that_got_no_answer_in_time_is_sent_again_and_settled_by_already_
     let registration = source.stored_timing_out_after(FORWARDING_TIMEOUT);
     let scene = scene_keeping(vec![registration.clone()]).await;
 
-    scene.place_as_at_creation(&registration).await.expect("the placement is settled");
+    scene.place_at(&registration).await.expect("the placement is settled");
     let claimed = first_claimed(&scene);
-    assert!(leased(&scene), "a copy that got no answer stays claimed");
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Claimed, "a copy that got no answer stays claimed");
     pretty_assertions::assert_eq!(scene.router().registered(), vec![claimed.clone()]);
 
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, vec![claimed.clone(), claimed.clone()]);
-    pretty_assertions::assert_eq!(scene.maps().lease_at(&identifier(SOURCE)), Some(ClaimLease::Settled));
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Settled);
     pretty_assertions::assert_eq!(scene.router().registered(), vec![claimed.clone(), claimed]);
     pretty_assertions::assert_eq!(scene.router().unregistered(), Vec::<Identifier>::new());
-    pretty_assertions::assert_eq!(scene.removed_mappings(), Vec::<Identifier>::new());
 }
 
 /// A source that never stored the copy it did not answer in time accepts the
@@ -182,73 +183,91 @@ async fn a_copy_that_got_no_answer_in_time_is_sent_again_and_settled_by_its_acce
     let registration = source.stored_timing_out_after(FORWARDING_TIMEOUT);
     let scene = scene_keeping(vec![registration.clone()]).await;
 
-    scene.place_as_at_creation(&registration).await.expect("the placement is settled");
+    scene.place_at(&registration).await.expect("the placement is settled");
     let claimed = first_claimed(&scene);
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, vec![claimed.clone(), claimed]);
-    pretty_assertions::assert_eq!(scene.maps().lease_at(&identifier(SOURCE)), Some(ClaimLease::Settled));
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Settled);
     pretty_assertions::assert_eq!(scene.router().unregistered(), Vec::<Identifier>::new());
 }
 
-/// A copy sent again and refused leaves nothing at the source, so the claim
-/// and the route are released.
+/// A source can refuse the copy sent again while it holds the one the earlier
+/// send left, so the claim ends with the deletion of that one, which stays owed
+/// until the source answers it. Nothing it notifies meanwhile is relayed.
 #[tokio::test]
-async fn a_copy_sent_again_and_refused_is_released() {
-    let source = SubscribingSource::start_answering(&identifier(SOURCE), InTurn::new(late_acceptance(), ResponseTemplate::new(400))).await;
+async fn a_copy_sent_again_and_refused_is_deleted_at_its_source() {
+    let deletion = Switched::to(ResponseTemplate::new(503));
+    let source = SubscribingSource::start_scripted(
+        &identifier(SOURCE),
+        InTurn::new(late_acceptance(), ResponseTemplate::new(400)),
+        ResponseTemplate::new(204),
+        deletion.clone(),
+    )
+    .await;
     let registration = source.stored_timing_out_after(FORWARDING_TIMEOUT);
     let scene = scene_keeping(vec![registration.clone()]).await;
 
-    scene.place_as_at_creation(&registration).await.expect("the placement is settled");
+    scene.place_at(&registration).await.expect("the placement is settled");
     let claimed = first_claimed(&scene);
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, vec![claimed.clone(), claimed.clone()]);
-    pretty_assertions::assert_eq!(scene.maps().lease_at(&identifier(SOURCE)), None);
-    pretty_assertions::assert_eq!(scene.removed_mappings(), vec![identifier(SOURCE)]);
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Absent);
+    pretty_assertions::assert_eq!(source.deleted().await, vec![format!("/ngsi-ld/v1/subscriptions/{claimed}")]);
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), vec![claimed.clone()]);
+    assert!(scene.post(&notification_under(&claimed)).await.is_err(), "a withdrawn copy notifies nobody");
+
+    deletion.switch(ResponseTemplate::new(204));
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), Vec::<Identifier>::new());
     pretty_assertions::assert_eq!(scene.router().unregistered(), vec![claimed]);
 }
 
-/// The source may hold the copy of a claim taken over from the send that got
-/// no answer in time, and a 503 to the copy sent again (RFC 9110 section
-/// 15.6.4) depends on the moment it came, so it says nothing of what the
-/// source holds. The claim and the route stay under a new lease and nothing is
-/// removed, so a pass once the lease has run out sends the copy once more.
+/// The source may hold the copy a send that got no answer in time left, and a
+/// 503 to the copy sent again (RFC 9110 section 15.6.4) depends on the moment it
+/// came, so it says nothing of what the source holds. The claim and the route
+/// stay under a new lease and nothing is removed, so a pass once the lease has
+/// run out sends the copy once more.
 #[tokio::test]
 async fn a_copy_sent_again_that_its_unavailable_source_did_not_rule_on_stays_claimed() {
     let source = SubscribingSource::start_answering(&identifier(SOURCE), InTurn::new(late_acceptance(), ResponseTemplate::new(503))).await;
     let registration = source.stored_timing_out_after(FORWARDING_TIMEOUT);
     let scene = scene_keeping(vec![registration.clone()]).await;
 
-    scene.place_as_at_creation(&registration).await.expect("the placement is settled");
+    scene.place_at(&registration).await.expect("the placement is settled");
     let claimed = first_claimed(&scene);
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, vec![claimed.clone(), claimed.clone()]);
-    assert!(leased(&scene), "the claim taken over stays under a lease");
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Claimed, "the claim taken over stays under a lease");
     pretty_assertions::assert_eq!(scene.router().registered(), vec![claimed.clone(), claimed]);
     pretty_assertions::assert_eq!(scene.router().unregistered(), Vec::<Identifier>::new());
-    pretty_assertions::assert_eq!(scene.removed_mappings(), Vec::<Identifier>::new());
 }
 
 /// An expired subscription takes part in no distributed operation (clause
-/// 5.8.1.4) and its expiry withdraws its copies, so its abandoned claim is
-/// not placed again.
+/// 5.8.1.4), so its abandoned claim is not placed again. Its source may hold the
+/// copy, so it is asked to delete it.
 #[tokio::test]
-async fn an_abandoned_claim_of_an_expired_subscription_is_not_placed_again() {
+async fn an_abandoned_claim_of_an_expired_subscription_is_withdrawn() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
     let scene = scene_keeping(vec![source.stored()]).await;
 
     cut_off_placement(&scene, &source.stored()).await;
+    let claimed = first_claimed(&scene);
     scene.store_local(&json!({"status": "expired"}));
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
+    for _ in 0..2 {
+        scene.maps().make_due();
+        scene.settle_overdue().await.expect("the pass runs");
+    }
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, Vec::<Identifier>::new());
-    assert!(leased(&scene), "the claim is left to the expiry");
+    pretty_assertions::assert_eq!(source.deleted().await, vec![format!("/ngsi-ld/v1/subscriptions/{claimed}")]);
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Absent);
 }
 
 /// An auxiliary source never takes a copy (clause 5.8.1.4), so an abandoned
@@ -257,17 +276,17 @@ async fn an_abandoned_claim_of_an_expired_subscription_is_not_placed_again() {
 #[tokio::test]
 async fn an_abandoned_claim_at_a_registration_made_auxiliary_is_withdrawn() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
-    let scene = scene_keeping(vec![source.stored_as_auxiliary()]).await;
+    let scene = scene_keeping(vec![source.stored()]).await;
 
     cut_off_placement(&scene, &source.stored()).await;
     let claimed = first_claimed(&scene);
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.registrations().replace(source.stored_as_auxiliary());
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, Vec::<Identifier>::new());
     pretty_assertions::assert_eq!(source.deleted().await, vec![format!("/ngsi-ld/v1/subscriptions/{claimed}")]);
-    pretty_assertions::assert_eq!(scene.maps().lease_at(&identifier(SOURCE)), None);
-    pretty_assertions::assert_eq!(scene.removed_mappings(), vec![identifier(SOURCE)]);
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Absent);
     pretty_assertions::assert_eq!(scene.router().unregistered(), vec![claimed]);
 }
 
@@ -278,54 +297,39 @@ async fn an_abandoned_claim_at_a_registration_made_auxiliary_is_withdrawn() {
 #[tokio::test]
 async fn an_abandoned_claim_at_a_registration_that_stopped_taking_copies_is_withdrawn() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
-    let scene = scene_keeping(vec![source.stored_without_subscription_creation()]).await;
+    let scene = scene_keeping(vec![source.stored()]).await;
 
     cut_off_placement(&scene, &source.stored()).await;
     let claimed = first_claimed(&scene);
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.registrations().replace(source.stored_without_subscription_creation());
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, Vec::<Identifier>::new());
     pretty_assertions::assert_eq!(source.deleted().await, vec![format!("/ngsi-ld/v1/subscriptions/{claimed}")]);
-    pretty_assertions::assert_eq!(scene.maps().lease_at(&identifier(SOURCE)), None);
-    pretty_assertions::assert_eq!(scene.removed_mappings(), vec![identifier(SOURCE)]);
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Absent);
     pretty_assertions::assert_eq!(scene.router().unregistered(), vec![claimed]);
 }
 
-/// The copy of a claim taken over may have reached its source before, so a
-/// send again that never reaches the source (here a refused connection)
-/// learns nothing of it. The claim and the route stay under a new lease, which
-/// a pass right after leaves alone, and nothing is removed, so a pass once the
-/// lease has run out sends the copy once more.
+/// A send that never reaches the source (here a refused connection) learns
+/// nothing of what an earlier one left there. The claim and the route stay under
+/// a new lease, which a pass right after leaves alone, and the copy reaches the
+/// source by the pass that finds it back.
 #[tokio::test]
-async fn a_copy_sent_again_that_never_reached_its_source_stays_claimed() {
+async fn a_copy_that_never_reached_its_source_stays_claimed_until_the_source_is_back() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
     let scene = scene_keeping(vec![source.stored_at_a_closed_port()]).await;
 
-    cut_off_placement(&scene, &source.stored()).await;
+    scene.create().await;
     let claimed = first_claimed(&scene);
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
-    scene.resume_stale_placements().await.expect("the pass runs");
+    scene.settle_overdue().await.expect("the pass runs");
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Claimed);
+    assert!(!scene.router().unregistered().contains(&claimed));
 
-    let taken_over: Vec<Identifier> = scene.maps().claimed().into_iter().map(|claim| claim.remote_subscription).collect();
-    pretty_assertions::assert_eq!(taken_over, vec![claimed.clone(), claimed.clone()]);
-    assert!(leased(&scene), "the claim taken over stays under a lease");
-    pretty_assertions::assert_eq!(scene.router().registered(), vec![claimed]);
-    pretty_assertions::assert_eq!(scene.router().unregistered(), Vec::<Identifier>::new());
-    pretty_assertions::assert_eq!(scene.removed_mappings(), Vec::<Identifier>::new());
-}
+    scene.registrations().replace(source.stored());
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
 
-/// A registration the store no longer holds has had its copies torn down with
-/// it, so an abandoned claim naming it is not placed again.
-#[tokio::test]
-async fn an_abandoned_claim_of_a_registration_no_longer_stored_is_not_placed_again() {
-    let source = SubscribingSource::start(&identifier(SOURCE)).await;
-    let scene = scene_keeping(Vec::new()).await;
-
-    cut_off_placement(&scene, &source.stored()).await;
-    scene.maps().end_claim_leases();
-    scene.resume_stale_placements().await.expect("the pass runs");
-
-    pretty_assertions::assert_eq!(placed_ids(&source).await, Vec::<Identifier>::new());
+    pretty_assertions::assert_eq!(placed_ids(&source).await, vec![claimed]);
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Settled);
 }

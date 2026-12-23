@@ -29,9 +29,9 @@ pub(super) enum TenantAssemblyError {
     /// A part of the runtime refused to be constructed.
     #[error("tenant runtime construction failed: {0}")]
     Invariant(#[from] AssemblyInvariant),
-    /// The receiver context sources notify could not be adopted.
-    #[error("tenant subscription receiver adoption failed: {0}")]
-    ReceiverAdoption(#[from] SubscriptionForwardingError),
+    /// The terms subscription copies are placed under could not be adopted.
+    #[error("tenant subscription placement terms adoption failed: {0}")]
+    TermsAdoption(#[from] SubscriptionForwardingError),
 }
 
 impl TenantAssemblyError {
@@ -45,7 +45,7 @@ impl TenantAssemblyError {
             }
             TenantAssemblyError::JsonLd(_) => RuntimeBuildFailure::JsonLdEngine,
             TenantAssemblyError::Invariant(_) => RuntimeBuildFailure::Invariant,
-            TenantAssemblyError::ReceiverAdoption(error) => receiver_adoption_failure(error),
+            TenantAssemblyError::TermsAdoption(error) => terms_adoption_failure(error),
         }
     }
 
@@ -62,7 +62,7 @@ impl TenantAssemblyError {
             TenantAssemblyError::Database(error) => is_pool_saturated(error),
             TenantAssemblyError::ContextStore(error) => error.is_pool_saturation(),
             TenantAssemblyError::TemporalStoragePolicy(error) => matches!(error, TemporalStoreError::Database(inner) if is_pool_saturated(inner)),
-            TenantAssemblyError::ReceiverAdoption(error) => matches!(error, SubscriptionForwardingError::StoreSaturated),
+            TenantAssemblyError::TermsAdoption(error) => matches!(error, SubscriptionForwardingError::StoreSaturated),
             TenantAssemblyError::JsonLd(_) | TenantAssemblyError::Invariant(_) => false,
         }
     }
@@ -89,9 +89,9 @@ impl TenantAssemblyError {
     }
 }
 
-/// The backend-neutral cause of a receiver adoption that failed. The ledger
+/// The backend-neutral cause of a terms adoption that failed. The ledger
 /// fails only in its store, so any other failure breaks an invariant.
-const fn receiver_adoption_failure(error: &SubscriptionForwardingError) -> RuntimeBuildFailure {
+const fn terms_adoption_failure(error: &SubscriptionForwardingError) -> RuntimeBuildFailure {
     match error {
         SubscriptionForwardingError::Persistence(failure) => RuntimeBuildFailure::Persistence(*failure),
         SubscriptionForwardingError::StoreSaturated => RuntimeBuildFailure::Persistence(PersistenceFailure::Saturated),

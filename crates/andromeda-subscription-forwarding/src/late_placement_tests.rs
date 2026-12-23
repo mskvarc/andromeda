@@ -57,9 +57,9 @@ fn without_id(mut placed: Value) -> Value {
 #[tokio::test]
 async fn a_registration_matching_after_creation_receives_the_copy_a_registration_matching_at_creation_receives() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
-    let scene = scene_with(&source).await;
 
-    scene.place_as_at_creation(&source.stored()).await.expect("the copy is placed at creation");
+    scene_with(&source).await.create().await;
+    let scene = scene_with(&source).await;
     scene.post(&newly_matching(&source.notified())).await.expect("the notification is handled");
 
     let placed = source.placed().await;

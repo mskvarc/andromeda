@@ -1,0 +1,29 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/redirect_statements.rs
+---
+SELECT
+  "overdue"."id",
+  "overdue"."registration_id"
+FROM
+  (
+    SELECT
+      "s"."id",
+      "o"."registration_id",
+      "o"."redirect_due_at" AS "due",
+      ROW_NUMBER() OVER (
+        PARTITION BY
+          "o"."registration_id"
+        ORDER BY
+          "o"."redirect_due_at" ASC
+      ) AS "turn"
+    FROM
+      "forwarded_subscription_redirects" AS "o"
+      INNER JOIN "subscriptions" AS "s" ON "s"."subscription_key" = "o"."local_subscription_key"
+    WHERE
+      "o"."redirect_due_at" <= CURRENT_TIMESTAMP
+  ) AS "overdue"
+ORDER BY
+  "overdue"."turn" ASC,
+  "overdue"."due" ASC
+LIMIT
+  100

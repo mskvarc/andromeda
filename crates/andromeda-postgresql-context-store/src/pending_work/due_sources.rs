@@ -15,6 +15,7 @@
 
 use crate::{
     snapshot::{reap::orphan_branch_keys_statement, status_code::stored_status as stored_snapshot_status},
+    subscription_forwarding::terms_statements::is_split_by_default,
     subscription_store::status_code::status_is_not,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -29,12 +30,18 @@ use andromeda_postgresql_schema::{
     posted_query::PostedQueries,
     queue::{PendingSideEffects, TemporalAppendIntents},
     snapshot::{SnapshotNotificationOutbox, SnapshotPreparation, Snapshots},
-    subscription_forwarding::{ForwardedSubscriptionClaims, ForwardedSubscriptionRedirects, SubscriptionCompanionRedirects, SubscriptionReceiver},
+    subscription_forwarding::{
+        ForwardedSubscriptionPlacements,
+        ForwardedSubscriptionRedirects,
+        SubscriptionCompanionRedirects,
+        SubscriptionPlacementTerms,
+        WithdrawnSubscriptionCopies,
+    },
     subscriptions::Subscriptions,
 };
 use andromeda_postgresql_seaquery::{clock::now, queue::claimable_at};
 use andromeda_postgresql_stored_values::jsonld_context_kind::JsonldContextKindCode;
-use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
+use andromeda_subscription_forwarding::placement_terms::PlacementTerms;
 use sea_query::{
     Alias,
     CaseStatement,
@@ -91,8 +98,8 @@ pub(crate) enum ObligationColumn {
     PostedQueryExpiry,
     /// The expiry of a `"Cached"` `@context`.
     CachedContextExpiry,
-    /// The claims, redirects and receiver of the distributed subscription
-    /// side, read only while it runs.
+    /// The claims, redirects, withdrawals and placement terms of the distributed
+    /// subscription side, read only while it runs.
     SubscriptionForwarding,
 }
 
@@ -119,7 +126,7 @@ impl ObligationColumn {
     /// The scalar expression of the obligation's earliest due instant, `None`
     /// for the distributed subscription side while it does not run, since
     /// nothing then serves it.
-    fn source(self, forwarding: Option<&ReceiverEndpoint>) -> Option<SimpleExpr> {
+    fn source(self, forwarding: Option<&PlacementTerms>) -> Option<SimpleExpr> {
         match self {
             ObligationColumn::NotificationDelivery => Some(claimable_min(
                 NotificationDeliveries::Table,
@@ -159,7 +166,7 @@ impl ObligationColumn {
             ObligationColumn::EntityMapExpiry => Some(earliest_min(EntityMaps::Table, EntityMaps::ExpiresAt)),
             ObligationColumn::PostedQueryExpiry => Some(earliest_min(PostedQueries::Table, PostedQueries::ExpiresAt)),
             ObligationColumn::CachedContextExpiry => Some(cached_context_expiry_min()),
-            ObligationColumn::SubscriptionForwarding => forwarding.map(|receiver| Func::least(forwarding_due(receiver)).into()),
+            ObligationColumn::SubscriptionForwarding => forwarding.map(|terms| Func::least(forwarding_due(terms)).into()),
         }
     }
 }
@@ -167,8 +174,8 @@ impl ObligationColumn {
 /// The earliest due instant of each obligation of the live branch and the
 /// tenant, a single row with one nullable column per obligation, `NULL` when
 /// nothing of it is outstanding. The sources of the distributed subscription
-/// side are read when it runs, notifying context sources at `forwarding`.
-pub(crate) fn obligations_select(forwarding: Option<&ReceiverEndpoint>) -> SelectStatement {
+/// side are read when it runs, placing its copies under `forwarding`.
+pub(crate) fn obligations_select(forwarding: Option<&PlacementTerms>) -> SelectStatement {
     let mut select = Query::select();
     for column in ObligationColumn::iter() {
         if let Some(source) = column.source(forwarding) {
@@ -178,26 +185,29 @@ pub(crate) fn obligations_select(forwarding: Option<&ReceiverEndpoint>) -> Selec
     select
 }
 
-/// The obligations of the distributed subscription side, which notifies
-/// context sources at `receiver`: a copy placement cut off before its source
-/// answered is placed again once its claim's lease ends, a companion or copy
-/// owed an update is sent it when it falls due, and a receiver other than the
-/// one adopted last is adopted at once.
-fn forwarding_due(receiver: &ReceiverEndpoint) -> [SimpleExpr; 4] {
+/// The obligations of the distributed subscription side, which places its
+/// copies under `terms`: a copy placement no answer settled is sent again once
+/// its claim's lease ends, a companion or copy owed an update is sent it and a
+/// withdrawn copy is deleted when either falls due, and terms other than the
+/// ones adopted last are adopted at once. A copy whose update or deletion has no
+/// instant it is due at is no obligation.
+fn forwarding_due(terms: &PlacementTerms) -> [SimpleExpr; 5] {
     [
-        earliest_min(ForwardedSubscriptionClaims::Table, ForwardedSubscriptionClaims::LeaseUntil),
+        earliest_min(ForwardedSubscriptionPlacements::Table, ForwardedSubscriptionPlacements::LeaseUntil),
         earliest_min(SubscriptionCompanionRedirects::Table, SubscriptionCompanionRedirects::RedirectDueAt),
-        earliest_min(ForwardedSubscriptionRedirects::Table, ForwardedSubscriptionRedirects::RedirectDueAt),
-        receiver_change_due(receiver),
+        present_min(ForwardedSubscriptionRedirects::Table, ForwardedSubscriptionRedirects::RedirectDueAt),
+        present_min(WithdrawnSubscriptionCopies::Table, WithdrawnSubscriptionCopies::WithdrawalDueAt),
+        terms_change_due(terms),
     ]
 }
 
-/// A scalar subquery that is now while `receiver` is not the one adopted last.
-fn receiver_change_due(receiver: &ReceiverEndpoint) -> SimpleExpr {
+/// A scalar subquery that is now while `terms` are not the ones adopted last.
+fn terms_change_due(terms: &PlacementTerms) -> SimpleExpr {
     let adopted = Query::select()
         .expr(Expr::val(1))
-        .from(SubscriptionReceiver::Table)
-        .and_where(Expr::col(SubscriptionReceiver::Receiver).eq(receiver.url().as_str()))
+        .from(SubscriptionPlacementTerms::Table)
+        .and_where(Expr::col(SubscriptionPlacementTerms::IsSplitByDefault).eq(is_split_by_default(terms)))
+        .and_where(Expr::col(SubscriptionPlacementTerms::Receiver).eq(terms.receiver.url().as_str()))
         .to_owned();
     let mut select = Query::select();
     select.expr(now()).and_where(Expr::exists(adopted).not());
@@ -379,21 +389,25 @@ fn scalar(select: SelectStatement) -> SimpleExpr {
 
 #[cfg(test)]
 mod tests {
-    use crate::pending_work::due_sources::{ObligationColumn, branch_delivery_due_select, obligations_select};
+    use crate::pending_work::due_sources::{ObligationColumn, branch_delivery_due_select, forwarding_due, obligations_select};
     use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::jsonld_context_kind::JsonldContextKindCode;
-    use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
-    use sea_query::PostgresQueryBuilder;
+    use andromeda_subscription_forwarding::{placement_terms::PlacementTerms, receiver::ReceiverEndpoint, reduced_copy::FilterCarriage};
+    use sea_query::{PostgresQueryBuilder, Query};
     use strum::IntoEnumIterator;
     use url::Url;
 
-    fn receiver() -> ReceiverEndpoint {
-        ReceiverEndpoint::from_advertised(&Url::parse("http://broker-a:1056").expect("a URL")).expect("a receiver")
+    fn terms() -> PlacementTerms {
+        PlacementTerms {
+            receiver: ReceiverEndpoint::from_advertised(&Url::parse("http://broker-a:1056").expect("a URL")).expect("a receiver"),
+            default_carriage: FilterCarriage::Keep,
+        }
     }
 
     /// The statement of a tenant whose distributed subscription side runs.
     fn obligations_sql() -> String {
-        obligations_select(Some(&receiver())).to_string(PostgresQueryBuilder)
+        obligations_select(Some(&terms())).to_string(PostgresQueryBuilder)
     }
 
     /// A delivery queued on a published Snapshot branch is an obligation of the
@@ -501,34 +515,48 @@ mod tests {
     #[test]
     fn the_probe_reads_the_earliest_lease_end_of_an_unsettled_copy_claim() {
         let sql = obligations_sql();
-        assert!(sql.contains(r#"(SELECT MIN("lease_until") FROM "forwarded_subscription_claims")"#), "{sql}");
+        assert!(sql.contains(r#"(SELECT MIN("lease_until") FROM "forwarded_subscription_placements")"#), "{sql}");
     }
 
-    /// A companion or copy owed the current receiver is updated when its
-    /// update falls due, read through the index on each one's due instant.
+    /// A companion or copy owed an update is sent it when it falls due, read
+    /// through the index on each one's due instant. A copy whose update has none
+    /// waits for a change of its subscription or registration and keeps no
+    /// tenant due.
     #[test]
-    fn the_probe_reads_the_earliest_update_owed_the_current_receiver() {
+    fn the_probe_reads_the_earliest_owed_update() {
         let sql = obligations_sql();
         assert!(
             sql.contains(r#"(SELECT MIN("redirect_due_at") FROM "subscription_companion_redirects")"#),
             "{sql}"
         );
         assert!(
-            sql.contains(r#"(SELECT MIN("redirect_due_at") FROM "forwarded_subscription_redirects")"#),
+            sql.contains(r#"(SELECT MIN("redirect_due_at") FROM "forwarded_subscription_redirects" WHERE "redirect_due_at" IS NOT NULL)"#),
             "{sql}"
         );
     }
 
-    /// A receiver other than the one adopted last owes every companion and
-    /// copy an update, so the tenant is due at once to adopt it, a dormant
-    /// one included.
+    /// A withdrawn copy its source has not confirmed the deletion of is asked
+    /// for again when its deletion falls due. One at a source that takes no
+    /// deletion has no such instant and keeps no tenant due.
     #[test]
-    fn the_probe_is_due_now_while_the_receiver_is_not_the_one_adopted_last() {
+    fn the_probe_reads_the_earliest_owed_deletion_of_a_withdrawn_copy() {
+        let [_, _, _, deletion, _] = forwarding_due(&terms());
+        assert_statement_snapshot!(
+            "due-sources-the-probe-reads-the-earliest-owed-deletion-of-a-withdrawn-copy",
+            Query::select().expr(deletion).to_owned()
+        );
+    }
+
+    /// Terms other than the ones adopted last owe companions or copies an
+    /// update, so the tenant is due at once to adopt them, a dormant one
+    /// included.
+    #[test]
+    fn the_probe_is_due_now_while_the_placement_terms_are_not_the_ones_adopted_last() {
         let sql = obligations_sql();
         assert!(
             sql.contains(concat!(
-                r#"(SELECT NOW() WHERE NOT EXISTS(SELECT 1 FROM "subscription_receiver" "#,
-                r#"WHERE "receiver" = 'http://broker-a:1056/ngsi-ld/andromeda/v1/notifications'))"#
+                r#"(SELECT NOW() WHERE NOT EXISTS(SELECT 1 FROM "subscription_placement_terms" "#,
+                r#"WHERE "is_split_by_default" = FALSE AND "receiver" = 'http://broker-a:1056/ngsi-ld/andromeda/v1/notifications'))"#
             )),
             "{sql}"
         );
@@ -540,10 +568,11 @@ mod tests {
     fn the_probe_reads_no_source_of_the_distributed_subscription_side_while_it_does_not_run() {
         let sql = obligations_select(None).to_string(PostgresQueryBuilder);
         for table in [
-            "forwarded_subscription_claims",
+            "forwarded_subscription_placements",
             "subscription_companions",
             "forwarded_subscription_redirects",
-            "subscription_receiver",
+            "withdrawn_subscription_copies",
+            "subscription_placement_terms",
         ] {
             assert!(!sql.contains(table), "{table} in {sql}");
         }

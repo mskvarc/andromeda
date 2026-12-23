@@ -12,6 +12,7 @@
 //! - [`csource_statements`]: the context-source create and replace statements and binders.
 //! - [`conformance_text`]: the text `ngsildConformance` is stored as.
 //! - [`dataset_text`]: the text `datasetId` selectors are stored as.
+//! - [`departure`]: how a subscription leaves, with what it owes its copies.
 //! - [`delivery_state`]: the delivery counters and their statements.
 //! - [`slot_claim`]: the claim of one notification slot, gated by its windows.
 //! - [`projection`]: the read-side projection every subscription query shares.
@@ -33,6 +34,8 @@ pub(crate) mod delivery_state;
 /// address.
 #[cfg(test)]
 mod delivery_state_fixture;
+/// How a subscription leaves: its deletion and its expiry.
+mod departure;
 /// The create and replace statements of an entity subscription row.
 mod entity_statements;
 /// How adapter failures surface at the policy boundary.

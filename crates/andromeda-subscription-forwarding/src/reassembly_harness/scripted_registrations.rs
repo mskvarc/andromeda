@@ -1,7 +1,7 @@
 //! The registrations a re-assembly test finds the other holders of an entity
 //! through.
 
-use crate::reassembly_harness::{default_iri, sender_registration};
+use crate::reassembly_harness::{default_iri, held_moment::HeldMoment, sender_registration};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_registration::{
@@ -17,7 +17,10 @@ use andromeda_registration::{
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sonic_rs::{JsonValueTrait, Value, json};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// The registration of the source that sends the notifications, of
 /// `information`, or of every `Vehicle` when it is absent.
@@ -49,12 +52,18 @@ pub(crate) fn sender_of(information: &Value) -> ContextSourceRegistration {
 /// accepted and forgotten.
 pub(crate) struct ScriptedRegistrations {
     /// The registrations every matching query answers.
-    registrations: Vec<ContextSourceRegistration>,
+    registrations: Mutex<Vec<ContextSourceRegistration>>,
+    /// The registrations a lookup by identifier fails to read.
+    unreadable: Mutex<Vec<Identifier>>,
     /// The registration of the source that sends the notifications, found by
     /// a lookup when the list does not hold it.
     sender: ContextSourceRegistration,
     /// How many of the following matching queries still fail.
     failures_left: AtomicUsize,
+    /// How many pages of every active registration were read.
+    pages_read: AtomicUsize,
+    /// The moment between a matching query's read and its answer.
+    matched: HeldMoment,
 }
 
 impl ScriptedRegistrations {
@@ -62,19 +71,69 @@ impl ScriptedRegistrations {
     /// `failures` of them with a store failure instead, and a lookup of
     /// `sender`'s identifier with `sender` when `registrations` does not hold
     /// it.
-    pub(crate) const fn new(registrations: Vec<ContextSourceRegistration>, sender: ContextSourceRegistration, failures: usize) -> ScriptedRegistrations {
+    pub(crate) fn new(registrations: Vec<ContextSourceRegistration>, sender: ContextSourceRegistration, failures: usize) -> ScriptedRegistrations {
         ScriptedRegistrations {
-            registrations,
+            registrations: Mutex::new(registrations),
+            unreadable: Mutex::new(Vec::new()),
             sender,
             failures_left: AtomicUsize::new(failures),
+            pages_read: AtomicUsize::new(0),
+            matched: HeldMoment::default(),
         }
+    }
+
+    /// The registrations every matching query answers now.
+    fn held(&self) -> Vec<ContextSourceRegistration> {
+        self.registrations.lock().expect("the registrations are never poisoned").clone()
+    }
+
+    /// Hold `registration` in place of the one carrying its identifier, as an
+    /// update of it leaves it.
+    pub(crate) fn replace(&self, registration: ContextSourceRegistration) {
+        let mut registrations = self.registrations.lock().expect("the registrations are never poisoned");
+        registrations.retain(|held| held.id != registration.id);
+        registrations.push(registration);
+    }
+
+    /// Forget the registration `id`, as its deletion does.
+    pub(crate) fn remove(&self, id: &Identifier) {
+        self.registrations
+            .lock()
+            .expect("the registrations are never poisoned")
+            .retain(|held| held.id != *id);
+    }
+
+    /// Fail every lookup of `id` from now on, until
+    /// [`ScriptedRegistrations::make_readable`].
+    pub(crate) fn make_unreadable(&self, id: &Identifier) {
+        self.unreadable
+            .lock()
+            .expect("the unreadable registrations are never poisoned")
+            .push(id.clone());
+    }
+
+    /// Answer every lookup again.
+    pub(crate) fn make_readable(&self) {
+        self.unreadable.lock().expect("the unreadable registrations are never poisoned").clear();
+    }
+
+    /// The moment between a matching query's read and its answer, for a test to
+    /// hold.
+    pub(crate) const fn matched(&self) -> &HeldMoment {
+        &self.matched
+    }
+
+    /// How many pages of every active registration were read.
+    pub(crate) fn pages_read(&self) -> usize {
+        self.pages_read.load(Ordering::SeqCst)
     }
 
     /// A census counting every registration the store holds: the list, and
     /// the sender's registration when the list does not hold it.
     pub(crate) fn census(&self) -> RegistrationCensus {
-        let sender_apart = !self.registrations.iter().any(|registration| registration.id == self.sender.id);
-        let held = self.registrations.len() + usize::from(sender_apart);
+        let registrations = self.held();
+        let sender_apart = !registrations.iter().any(|registration| registration.id == self.sender.id);
+        let held = registrations.len() + usize::from(sender_apart);
         RegistrationCensus::new(u64::try_from(held).expect("a registration count fits a u64"))
     }
 }
@@ -82,22 +141,20 @@ impl ScriptedRegistrations {
 #[async_trait]
 impl RegistrationDirectory for ScriptedRegistrations {
     async fn get(&self, id: &Identifier) -> Result<Option<ContextSourceRegistration>, RegistrationError> {
-        Ok(self
-            .registrations
-            .iter()
-            .chain([&self.sender])
-            .find(|registration| registration.id == *id)
-            .cloned())
+        if self.unreadable.lock().expect("the unreadable registrations are never poisoned").contains(id) {
+            return Err(RegistrationError::StoreUnavailable);
+        }
+        Ok(self.held().into_iter().chain([self.sender.clone()]).find(|registration| registration.id == *id))
     }
 
     /// Pages through the fixed list, which a scene names in identifier order.
     async fn find_all_active(&self, after: Option<&Identifier>, limit: u32) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+        self.pages_read.fetch_add(1, Ordering::SeqCst);
         Ok(self
-            .registrations
-            .iter()
+            .held()
+            .into_iter()
             .filter(|registration| after.is_none_or(|after| registration.id.as_str() > after.as_str()))
             .take(usize::try_from(limit).unwrap_or(usize::MAX))
-            .cloned()
             .collect())
     }
 }
@@ -112,7 +169,9 @@ impl RegistrationRouting for ScriptedRegistrations {
         if failing {
             return Err(RegistrationError::StoreUnavailable);
         }
-        Ok(self.registrations.clone())
+        let matching = self.held();
+        self.matched.pass().await;
+        Ok(matching)
     }
 
     async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {

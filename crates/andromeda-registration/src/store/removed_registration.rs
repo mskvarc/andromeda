@@ -10,16 +10,6 @@
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 
-/// A reduced copy of a local subscription held at a registration's context
-/// source.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ForwardedSubscriptionCopy {
-    /// The local subscription the copy reduces.
-    pub local_subscription: Identifier,
-    /// The identifier the copy carries at the context source.
-    pub remote_subscription: Identifier,
-}
-
 /// One registration a deletion or an expiry sweep removed, with the records of
 /// the copies held at its context source that went with it.
 #[derive(Debug, Clone)]
@@ -28,8 +18,12 @@ pub struct RemovedRegistration {
     /// every write of it committed before. It names the context source the
     /// copies are deleted at.
     pub registration: ContextSourceRegistration,
-    /// Every copy recorded under the registration, its record removed with it.
-    pub forwarded: Vec<ForwardedSubscriptionCopy>,
+    /// The identifier each copy the source may hold carries there: every copy
+    /// recorded under the registration, its record removed with it, every one
+    /// on its way there to take the place of another, and every one withdrawn
+    /// before. Each is owed its deletion, so its identifier is forgotten even
+    /// when nobody acts on this.
+    pub forwarded: Vec<Identifier>,
 }
 
 /// A deletion of one registration that removed it, and the revision it drew.

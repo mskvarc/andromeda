@@ -1,0 +1,18 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/withdrawal_statements.rs
+---
+INSERT INTO
+  "withdrawn_subscription_copies" (
+    "registration_id",
+    "remote_subscription_id",
+    "withdrawal_due_at"
+  )
+SELECT
+  $1,
+  $2,
+  CURRENT_TIMESTAMP + (make_interval(secs => $3))
+ON CONFLICT
+  ("remote_subscription_id") DO NOTHING
+1: String 'urn:ngsi-ld:ContextSourceRegistration:b'
+2: String 'urn:ngsi-ld:Subscription:remote'
+3: Double 60

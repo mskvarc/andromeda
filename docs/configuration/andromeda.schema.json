@@ -926,7 +926,7 @@
               "minimum": 1
             },
             "split_entities": {
-              "description": "What `splitEntities` means when a request or subscription leaves it unset.",
+              "description": "What `splitEntities` means when a request or subscription leaves it unset. After a change, the copies of subscriptions placed at context sources are updated too.",
               "oneOf": [
                 {
                   "description": "A single entity may be split across context sources, so filters are applied only after its parts are re-assembled.",

@@ -1,0 +1,31 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/terms_statements.rs
+---
+UPDATE
+  "subscription_placement_terms"
+SET
+  "last_subscription_key" = COALESCE(
+    (
+      SELECT
+        MAX("subscription_key")
+      FROM
+        "subscriptions"
+    ),
+    0
+  ),
+  "copies_owed_to" = (
+    CASE
+      WHEN (
+        EXISTS (
+          SELECT
+            1
+          FROM
+            "subscriptions"
+        )
+      ) THEN 0
+    END
+  ),
+  "copies_owed_to_registration_id" = NULL,
+  "is_split_by_default" = TRUE,
+  "is_owed_to_every_copy" = "is_owed_to_every_copy"
+  AND "copies_owed_to" IS NOT NULL

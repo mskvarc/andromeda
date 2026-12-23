@@ -5,6 +5,7 @@
 use crate::{attribute::one_or_many::OneOrMany, query::non_empty_member::NonEmptyMemberError};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
+    csr::expanded_entity_specification::ExpandedEntitySpecification,
     entity_constraint::EntityConstraint,
     identifier_axis::IdentifierAxis,
     name_stage::{Expanded, NameStage, Written},
@@ -80,6 +81,17 @@ impl<S: NameStage> EntitySelector<S> {
 }
 
 impl EntitySelector<Expanded> {
+    /// The clause 5.12 specification this selector is, by which the registrations
+    /// of the entities it selects are read.
+    #[must_use]
+    pub fn registration_specification(&self) -> ExpandedEntitySpecification<'_> {
+        ExpandedEntitySpecification {
+            entity_type: Some(&self.type_),
+            ids: self.id.as_deref().unwrap_or_default(),
+            id_pattern: self.id_pattern.as_ref(),
+        }
+    }
+
     /// This selector in the written stage, its type names spelled as the absolute IRIs they are.
     ///
     /// # Errors
@@ -164,7 +176,11 @@ where
 mod tests {
     use crate::entity_selector::{EntitySelector, selectors_select};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written, type_selection::TypeSelection};
+    use andromeda_ngsi_ld_query::{
+        entity_constraint::EntityConstraint,
+        name_stage::{Expanded, Written},
+        type_selection::TypeSelection,
+    };
     use sonic_rs::json;
 
     fn selector(wire: &sonic_rs::Value) -> EntitySelector<Written> {
@@ -327,5 +343,23 @@ mod tests {
     fn a_type_conjunction_needs_every_type_and_the_wildcard_takes_any() {
         assert!(!selects_the_entity(&json!([{"type": "(A;B)"}])));
         assert!(selects_the_entity(&json!([{"type": "*"}])));
+    }
+
+    /// Table 5.2.33-1: the registrations of the entities a selector selects are
+    /// read by its type, its identifiers and its pattern.
+    #[test]
+    fn a_selector_is_the_registration_specification_of_what_it_selects() {
+        let selector: EntitySelector<Expanded> = sonic_rs::from_value(&json!({
+            "type": "https://example.org/Vehicle",
+            "id": ["urn:ngsi-ld:Vehicle:1", "urn:ngsi-ld:Vehicle:2"],
+            "idPattern": "Vehicle"
+        }))
+        .expect("a readable selector");
+
+        let specification = selector.registration_specification();
+
+        pretty_assertions::assert_eq!(specification.entity_type, Some(&selector.type_));
+        pretty_assertions::assert_eq!(Some(specification.ids), selector.id.as_deref());
+        pretty_assertions::assert_eq!(specification.id_pattern, selector.id_pattern.as_ref());
     }
 }

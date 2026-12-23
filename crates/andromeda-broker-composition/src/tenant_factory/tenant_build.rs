@@ -37,7 +37,7 @@ use crate::{
 use andromeda_context_commit::{commit_consequence_publisher::CommitConsequencePublisher, committer::ContextCommitter};
 use andromeda_postgresql_atomic_write::{committer::PostgresAtomicCommitter, history_mode::TemporalHistoryCommitMode};
 use andromeda_postgresql_context_store::subscription_forwarding::repo::SubscriptionForwardingRepository;
-use andromeda_subscription_forwarding::{mapping::ForwardedSubscriptionRouter, receiver::ReceiverEndpoint, redirect_ledger::RedirectLedger};
+use andromeda_subscription_forwarding::{mapping::ForwardedSubscriptionRouter, placement_terms::PlacementTerms, redirect_ledger::RedirectLedger};
 use andromeda_task_runtime::{supervisor::TaskSupervisor, wake_trigger::wake_channel};
 use andromeda_tenancy::tenant_ref::TenantRef;
 use std::sync::Arc;
@@ -72,7 +72,7 @@ pub(super) async fn build_tenant_services(
     // them while the tenant is quiet.
     let obligations: Arc<dyn ObligationSource> = Arc::new(TenantObligations::new(
         &storage.background.pool,
-        config.receiver.clone(),
+        config.placement_terms.clone(),
         history_schedule(&config.temporal.storage)?,
         opening.columnstore(),
     ));
@@ -131,10 +131,10 @@ pub(super) async fn build_tenant_services(
             snapshot_preparation_slots,
         },
     )?;
-    // Before the tenant serves a request, so every companion and copy placed
-    // before a change of receiver owes the new one and none placed after it does.
-    if let Some(receiver) = &config.receiver {
-        adopt_receiver(&storage.background, receiver).await?;
+    // Before the tenant serves a request, so what was placed before a change
+    // of the terms owes an update and nothing placed after it does.
+    if let Some(terms) = &config.placement_terms {
+        adopt_terms(&storage.background, terms).await?;
     }
     let channels = TenantTaskChannels {
         signals,
@@ -200,16 +200,16 @@ fn committer(
     indexed_commits(writes, &storage.spatial, &storage.tenant)
 }
 
-/// Adopt `receiver` as the one the tenant's companions and copies name, over
-/// the background stores.
+/// Adopt `terms` as the ones the tenant's companions and copies are placed
+/// under, over the background stores.
 ///
 /// The adoption touches the redirect ledger alone and takes no lifecycle step
 /// of a subscription, so it needs nothing of the forwarding service.
 ///
 /// # Errors
 ///
-/// Returns [`TenantAssemblyError::ReceiverAdoption`] when the ledger cannot
-/// record the receiver.
-async fn adopt_receiver(background: &TenantStores, receiver: &ReceiverEndpoint) -> Result<(), TenantAssemblyError> {
-    Ok(SubscriptionForwardingRepository::new(&background.pool).adopt_receiver(receiver).await?)
+/// Returns [`TenantAssemblyError::TermsAdoption`] when the ledger cannot
+/// record the terms.
+async fn adopt_terms(background: &TenantStores, terms: &PlacementTerms) -> Result<(), TenantAssemblyError> {
+    Ok(SubscriptionForwardingRepository::new(&background.pool).adopt_terms(terms).await?)
 }

@@ -70,7 +70,7 @@ impl TryFrom<OneOrMany<EntityTypeName>> for EntityTypeSelection {
 /// `type` has cardinality 1: a source cannot register entities by identifier
 /// alone. `id` takes precedence over `idPattern` (clause 5.2.8), so an entry
 /// carrying both is matched through its `id`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityInfo {
     /// The entity type, or types, the source can provide.

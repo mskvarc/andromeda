@@ -9,6 +9,7 @@
 use crate::{RegistrationService, error::RegistrationError, store::removed_registration::DeletedRegistration};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::notification::{CsrChange, CsrChangeEvent};
+use std::sync::Arc;
 
 impl RegistrationService {
     /// Delete a registration by URI.
@@ -22,8 +23,8 @@ impl RegistrationService {
     pub async fn delete(&self, id: &Identifier) -> Result<(), RegistrationError> {
         let DeletedRegistration { revision, removed } = self.records.delete(id).await?.require_applied(id)?;
         self.census.release(1);
-        if let Some(hook) = self.removal_hook.as_deref() {
-            hook.removed(&removed).await;
+        if let Some(hook) = &self.removal_hook {
+            Arc::clone(hook).removed(removed.clone()).await; // clone: the announced change names the registration too
         }
         self.emit_csr_change(CsrChangeEvent {
             csr_id: id.clone(),
@@ -46,7 +47,7 @@ mod tests {
         registration_census::RegistrationCensus,
         removal_hook::RegistrationRemovalHook,
         service_fixture::{RecordingSink, offline_engine, service_counting, service_over},
-        store::removed_registration::{ForwardedSubscriptionCopy, RemovedRegistration},
+        store::removed_registration::RemovedRegistration,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{notification::CsrChange, registration::ContextSourceRegistration};
@@ -66,7 +67,7 @@ mod tests {
         /// The endpoint of the registration handed over.
         endpoint: String,
         /// The copies handed over.
-        forwarded: Vec<ForwardedSubscriptionCopy>,
+        forwarded: Vec<Identifier>,
     }
 
     /// A hook that logs every removal it is handed against the store's
@@ -86,25 +87,18 @@ mod tests {
     }
 
     impl RegistrationRemovalHook for RecordingHook {
-        fn removed<'life0, 'life1, 'async_trait>(&'life0 self, removed: &'life1 RemovedRegistration) -> BoxFuture<'async_trait, ()>
-        where
-            'life0: 'async_trait,
-            'life1: 'async_trait,
-        {
+        fn removed(self: Arc<Self>, removed: RemovedRegistration) -> BoxFuture<'static, ()> {
             self.removals.lock().expect("removal log").push(HandedRemoval {
                 rows_deleted: self.store.deleted().len(),
                 endpoint: removed.registration.access.endpoint.to_string(),
-                forwarded: removed.forwarded.clone(),
+                forwarded: removed.forwarded,
             });
             Box::pin(async {})
         }
     }
 
-    fn forwarded_copy() -> ForwardedSubscriptionCopy {
-        ForwardedSubscriptionCopy {
-            local_subscription: "urn:ngsi-ld:Subscription:local".parse().expect("valid URI"),
-            remote_subscription: "urn:ngsi-ld:Subscription:remote".parse().expect("valid URI"),
-        }
+    fn forwarded_copy() -> Identifier {
+        "urn:ngsi-ld:Subscription:remote".parse().expect("valid URI")
     }
 
     fn removed_registration() -> ContextSourceRegistration {

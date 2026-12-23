@@ -1,87 +1,133 @@
 //! Which companions and copies are owed an update (clauses 5.8.1.4 and
 //! 5.8.2.4), with the instant it is next due.
 //!
-//! A companion and every copy notify the receiver below this broker's
-//! advertised origin. That receiver changes when the operator advertises
-//! another origin, or when a release moves the receiver's path. A companion or
-//! copy placed before the change keeps notifying the receiver it was placed
-//! with until it is updated, so each one is owed the current receiver. A tenant
-//! adopts the current receiver before it serves a request, and when that
-//! receiver differs from the one the ledger last adopted, every companion and
-//! every settled copy is owed it from then on. A copy whose claim is still open
-//! is left out, since its placement sends the current receiver and its
-//! settlement says whether the source holds that send.
+//! A copy holds the local subscription reduced to its registration and written
+//! under the settings of the deployment ([`PlacementTerms`]), so it falls
+//! behind when any of the three changes. The debt is written with the change:
+//! the transaction that updates a subscription owes an update to its companion
+//! and to each of its copies, the one that updates a registration owes one to
+//! each copy held at its source, and the one that adopts other terms owes one
+//! to every companion and copy they concern. A copy whose placement is still
+//! claimed is owed one like any other, since what its source holds of it was
+//! written before the change.
 //!
-//! A copy whose source gave no verdict on an update of the local subscription
-//! is owed that update. Every update carries the whole reduction, so the one
-//! that settles either debt settles both.
+//! A debt names the change it stands for by its [`DebtKey`], and a later change
+//! puts a new key in its place. The key is read before the subscription and the
+//! registration an update is written from, and the source's acceptance of that
+//! update clears the debt only while it still carries that key. So whatever cuts
+//! an update off, and whichever change overtakes it, the debt stands until the
+//! source has taken a state at least as late as the change.
+//!
+//! The debts outlive the process, so a broker that stops in the middle of a
+//! backlog goes on with the rest, and adopting the same terms again owes nothing
+//! anew.
 
-use crate::{error::SubscriptionForwardingError, receiver::ReceiverEndpoint};
+use crate::{copy_members::CopyMember, error::SubscriptionForwardingError, placement_terms::PlacementTerms};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_subscription::forwarding_hook::ForwardedCopy;
+use derive_more::{From, Into};
+use enumset::EnumSet;
 use futures::future::BoxFuture;
-use std::time::Duration;
+
+/// Names the change one debt stands for. No two debts share a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, From, Into)]
+pub struct DebtKey(i64);
 
 /// What of a local subscription is owed an update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RedirectTarget {
     /// Its companion context source registration subscription.
     Companion,
-    /// Its copy at a registration's context source.
-    Copy(ForwardedCopy),
+    /// Its copy at this registration's context source.
+    CopyAt(Identifier),
 }
 
-/// A companion or copy owed an update that has fallen due.
+/// A copy whose update, or whose placement, has fallen due.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwedRedirect {
-    /// The local subscription the companion mirrors or the copy reduces.
+pub struct OwedCopy {
+    /// The local subscription the copy reduces.
     pub local: Identifier,
-    /// The companion or the copy.
-    pub target: RedirectTarget,
+    /// The registration whose context source holds the copy or is to.
+    pub registration: Identifier,
+}
+
+/// Whether a copy holds the subscription as it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyStanding {
+    /// The copy owes nothing: nothing it is written from has changed since its
+    /// source took it, or since it was sent there.
+    UpToDate,
+    /// The copy is owed an update, so its source may still decide by an earlier
+    /// state of the subscription.
+    Outdated,
+}
+
+impl CopyStanding {
+    /// The standing of a copy whose debt is `debt`.
+    #[must_use]
+    pub const fn owing(debt: Option<DebtKey>) -> CopyStanding {
+        match debt {
+            Some(_) => CopyStanding::Outdated,
+            None => CopyStanding::UpToDate,
+        }
+    }
 }
 
 /// The ledger of the companions and copies owed an update.
 pub trait RedirectLedger: Send + Sync + 'static {
-    /// Adopt `receiver` as the one this tenant's companions and copies name.
+    /// Adopt `terms` as the ones this tenant's companions and copies are placed
+    /// under.
     ///
-    /// When it differs from the receiver adopted last, or none was, every
-    /// companion and every copy whose claim is settled is owed it from now.
-    /// Adopting the receiver adopted last changes nothing.
-    fn adopt_receiver<'life0, 'life1, 'async_trait>(
+    /// Another receiver than the one adopted last, or a first adoption, owes
+    /// every companion and every copy an update from now. Another default of
+    /// `splitEntities` alone owes it to the copies of the subscriptions that
+    /// leave the member out. Adopting the terms adopted last changes nothing.
+    fn adopt_terms<'life0, 'life1, 'async_trait>(
         &'life0 self,
-        receiver: &'life1 ReceiverEndpoint,
+        terms: &'life1 PlacementTerms,
     ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Up to `limit` companions and up to `limit` copies whose update has
-    /// fallen due, the longest overdue of each first.
-    fn overdue_redirects<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<OwedRedirect>, SubscriptionForwardingError>>
+    /// Up to `limit` local subscriptions whose companion's update, or creation,
+    /// has fallen due, the longest overdue first.
+    fn overdue_companions<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<Identifier>, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         Self: 'async_trait;
 
-    /// Whether `copy` of `local` is owed an update.
-    fn owes_update<'life0, 'life1, 'life2, 'async_trait>(
+    /// Up to `limit` copies whose claim's lease has run out and up to `limit`
+    /// copies whose update has fallen due, each copy named once.
+    ///
+    /// Each kind takes the registrations in turn: the longest overdue copy of
+    /// every registration comes before the second of any, so the backlog of one
+    /// source leaves room for the others.
+    fn overdue_copies<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<OwedCopy>, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait;
+
+    /// Record that the companion of `local` took the update `debt` owed it. A
+    /// later debt stands.
+    fn companion_updated<'life0, 'life1, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
-        copy: &'life2 ForwardedCopy,
-    ) -> BoxFuture<'async_trait, Result<bool, SubscriptionForwardingError>>
+        debt: DebtKey,
+    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
-        'life2: 'async_trait,
         Self: 'async_trait;
 
-    /// Owe `copy` of `local` an update due `after` from now, whether or not it
-    /// is owed one already. A copy that is not recorded is owed nothing.
-    fn owe_update<'life0, 'life1, 'life2, 'async_trait>(
+    /// Record that the source of the copy of `local` at `registration` may hold
+    /// `members` and no others: before an update is sent, what it holds already
+    /// and what the update gives it.
+    fn record_held<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
-        copy: &'life2 ForwardedCopy,
-        after: Duration,
+        registration: &'life2 Identifier,
+        members: EnumSet<CopyMember>,
     ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
@@ -89,9 +135,26 @@ pub trait RedirectLedger: Send + Sync + 'static {
         'life2: 'async_trait,
         Self: 'async_trait;
 
-    /// Record that `target` of `local` took its update. A target that owed
-    /// nothing is left as it is.
-    fn redirected<'life0, 'life1, 'life2, 'async_trait>(
+    /// Record that the source of the copy of `local` at `registration` took the
+    /// update `debt` owed it and holds `members`. A later debt stands.
+    fn copy_updated<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        local: &'life1 Identifier,
+        registration: &'life2 Identifier,
+        debt: DebtKey,
+        members: EnumSet<CopyMember>,
+    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait;
+
+    /// Make the update `target` of `local` is owed, and the claim of its
+    /// placement, due again as
+    /// [`UPDATE_RETRY`](crate::update_retry::UPDATE_RETRY) spaces the attempts.
+    /// A target that owes nothing is left as it is.
+    fn postpone<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
         target: &'life2 RedirectTarget,
@@ -102,13 +165,15 @@ pub trait RedirectLedger: Send + Sync + 'static {
         'life2: 'async_trait,
         Self: 'async_trait;
 
-    /// Make the update of `target` of `local` due again `after` from now. A
-    /// target that owes nothing is left as it is.
-    fn postpone_redirect<'life0, 'life1, 'life2, 'async_trait>(
+    /// Leave the update `debt` owes the copy of `local` at `registration`
+    /// standing without an instant it is due at, since nothing the registration
+    /// advertises brings the copy up to date. A change of the subscription or of
+    /// the registration writes another debt, which this leaves alone.
+    fn suspend<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
-        target: &'life2 RedirectTarget,
-        after: Duration,
+        registration: &'life2 Identifier,
+        debt: DebtKey,
     ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,

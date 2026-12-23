@@ -1,0 +1,17 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/withdrawal_statements.rs
+---
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      "withdrawn_subscription_copies"
+    WHERE
+      "registration_id" = $1
+      AND (
+        "postponements" > (0)
+        OR "withdrawal_due_at" IS NULL
+      )
+  )
+1: String 'urn:ngsi-ld:ContextSourceRegistration:b'

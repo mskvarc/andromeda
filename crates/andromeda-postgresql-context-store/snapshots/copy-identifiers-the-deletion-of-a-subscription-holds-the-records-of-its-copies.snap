@@ -1,0 +1,14 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/copy_identifiers.rs
+---
+SELECT
+  "registration_id"
+FROM
+  "forwarded_subscriptions"
+WHERE
+  "local_subscription_key" = $1
+ORDER BY
+  "local_subscription_key" ASC,
+  "registration_id" ASC
+FOR UPDATE
+1: BigInt 7

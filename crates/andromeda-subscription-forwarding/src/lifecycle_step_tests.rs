@@ -52,9 +52,9 @@ fn copy_path() -> String {
 }
 
 /// Clause 5.8.2.4: a future `expiresAt` makes an expired subscription active
-/// again. The update starts after the expiry deleted the copy and before it
-/// deleted the companion, so it waits for the withdrawal to end and then
-/// provisions a companion that places the copy again.
+/// again. The update starts while the expiry deletes the companion, before it
+/// asked the source to delete the copy, so it waits for the withdrawal to end and
+/// then provisions a companion that places the copy again.
 #[tokio::test]
 async fn an_update_reviving_a_subscription_mid_withdrawal_places_its_copy_again() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
@@ -67,22 +67,19 @@ async fn an_update_reviving_a_subscription_mid_withdrawal_places_its_copy_again(
     .await;
     scene.hold_deletions();
 
-    let (expired, updated) = tokio::join!(scene.expire(), async {
+    tokio::join!(scene.expire(), async {
         scene.deletion_reached().await;
-        pretty_assertions::assert_eq!(source.deleted().await, vec![copy_path()]);
+        pretty_assertions::assert_eq!(source.deleted().await, Vec::<String>::new());
         scene.store_local(&revived());
         // The update is polled first, so it has started by the time the
         // companion's deletion is let through.
-        let (updated, ()) = tokio::join!(scene.update_to_stored(), async {
+        tokio::join!(scene.update(), async {
             yield_now().await;
             scene.release_deletions();
         });
-        updated
     });
 
-    expired.expect("the expiry is followed");
-    updated.expect("the update is followed");
-    let companion = scene.linked_companion();
+    let companion = scene.linked_companion().expect("a companion is linked");
     assert_ne!(companion, companion_subscription(), "a new companion is linked");
     assert!(scene.stores(&companion), "the new companion is stored");
     assert!(!scene.stores(&companion_subscription()), "the expired companion is deleted");
@@ -98,13 +95,13 @@ async fn an_expiry_step_after_a_reviving_update_withdraws_nothing() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await.advertising_updates();
     let scene = scene_at(&source, revived(), held_copy(), StoredCompanion::Held).await;
 
-    scene.update_to_stored().await.expect("the update is followed");
-    scene.expire().await.expect("the expiry is followed");
+    scene.update().await;
+    scene.expire().await;
 
     pretty_assertions::assert_eq!(source.deleted().await, Vec::<String>::new());
-    pretty_assertions::assert_eq!(scene.removed_mappings(), Vec::new());
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), Vec::new());
     pretty_assertions::assert_eq!(scene.deleted_subscriptions(), Vec::new());
-    pretty_assertions::assert_eq!(scene.linked_companion(), companion_subscription());
+    pretty_assertions::assert_eq!(scene.linked_companion(), Some(companion_subscription()));
     assert!(scene.stores(&companion_subscription()), "the companion stays");
 }
 
@@ -116,9 +113,9 @@ async fn an_update_whose_companion_is_missing_provisions_a_new_one_and_places_th
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
     let scene = scene_at(&source, json!({"watchedAttributes": [SPEED]}), Vec::new(), StoredCompanion::Missing).await;
 
-    scene.update_to_stored().await.expect("the update is followed");
+    scene.update().await;
 
-    let companion = scene.linked_companion();
+    let companion = scene.linked_companion().expect("a companion is linked");
     assert_ne!(companion, companion_subscription(), "a new companion is linked");
     assert!(scene.stores(&companion), "the new companion is stored");
     pretty_assertions::assert_eq!(source.placed().await.len(), 1);
@@ -131,9 +128,7 @@ async fn two_update_steps_of_one_subscription_run_one_after_the_other() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
     let scene = scene_at(&source, json!({"watchedAttributes": [SPEED]}), held_copy(), StoredCompanion::Held).await;
 
-    let (first, second) = tokio::join!(scene.update_to_stored(), scene.update_to_stored());
+    tokio::join!(scene.update(), scene.update());
 
-    first.expect("the first update is followed");
-    second.expect("the second update is followed");
     pretty_assertions::assert_eq!(scene.most_updates_at_once(), 1);
 }

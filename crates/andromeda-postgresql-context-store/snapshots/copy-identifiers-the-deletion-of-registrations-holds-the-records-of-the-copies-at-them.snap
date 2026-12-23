@@ -1,0 +1,20 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/copy_identifiers.rs
+---
+SELECT
+  "registration_id"
+FROM
+  "forwarded_subscriptions"
+WHERE
+  "registration_id" IN (
+    SELECT
+      "id"
+    FROM
+      "context_source_registrations"
+    WHERE
+      "expires_at" IS NOT NULL
+  )
+ORDER BY
+  "local_subscription_key" ASC,
+  "registration_id" ASC
+FOR UPDATE

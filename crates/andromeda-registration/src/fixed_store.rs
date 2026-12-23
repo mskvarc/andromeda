@@ -15,7 +15,7 @@ use crate::{
         registration_directory::RegistrationDirectory,
         registration_records::RegistrationRecords,
         registration_write::RegistrationWrite,
-        removed_registration::{DeletedRegistration, ForwardedSubscriptionCopy, RemovedRegistration},
+        removed_registration::{DeletedRegistration, RemovedRegistration},
     },
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -61,7 +61,7 @@ pub(crate) struct FixedStore {
     /// How a write answers every question it asks of the local Entities.
     presence: EntityPresence,
     /// The copies a deletion removes with its registration.
-    forwarded: Vec<ForwardedSubscriptionCopy>,
+    forwarded: Vec<Identifier>,
     /// The `information` of every update applied, in order.
     updated_information: Mutex<Vec<Vec<RegistrationInfo>>>,
     /// Every identifier deleted, in order.
@@ -133,7 +133,7 @@ impl FixedStore {
     }
 
     /// The same store, a deletion removing `forwarded` with its registration.
-    pub(crate) fn forwarding(mut self, forwarded: Vec<ForwardedSubscriptionCopy>) -> FixedStore {
+    pub(crate) fn forwarding(mut self, forwarded: Vec<Identifier>) -> FixedStore {
         self.forwarded = forwarded;
         self
     }

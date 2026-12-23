@@ -13,19 +13,40 @@ pub enum SubscriptionCompanions {
     /// The `subscriptions(subscription_key)` of the minted companion
     /// registration subscription.
     CompanionSubscriptionKey,
+    /// When the companion was found linked without the context sources its
+    /// subscription came through, NULL when those are recorded.
+    OriginUnknownSince,
+}
+
+/// The tenant-scoped `subscription_encountered_sources` table: the context
+/// sources the request that created a local subscription had passed through. A
+/// subscription without a row came through none.
+#[derive(Iden, Clone, Copy)]
+pub enum SubscriptionEncounteredSources {
+    /// Table name: `subscription_encountered_sources`
+    Table,
+    /// The `subscriptions(subscription_key)` of the local entity subscription.
+    LocalSubscriptionKey,
+    /// The pseudonyms or aliases the context sources go by.
+    EncounteredSources,
 }
 
 /// The tenant-scoped `subscription_companion_redirects` table, holding each
-/// companion owed the current receiver, with the instant its update is next
-/// due. A companion without a row notifies that receiver.
+/// local subscription whose companion is owed an update, or its creation, with
+/// the instant it is next due. A companion whose subscription has no row mirrors
+/// it as it stands and notifies the receiver adopted last.
 #[derive(Iden, Clone, Copy)]
 pub enum SubscriptionCompanionRedirects {
     /// Table name: `subscription_companion_redirects`
     Table,
     /// The `subscriptions(subscription_key)` of the local entity subscription
-    /// whose companion owes the update.
+    /// whose companion is owed the update.
     LocalSubscriptionKey,
-    /// When the companion's update to the current receiver is next due.
+    /// Names the change the debt stands for. A later change replaces it.
+    DebtKey,
+    /// How often the update was put off.
+    Postponements,
+    /// When the companion's update is next due.
     RedirectDueAt,
 }
 
@@ -41,50 +62,86 @@ pub enum ForwardedSubscriptions {
     RegistrationId,
     /// The identifier of the copy at the source.
     RemoteSubscriptionId,
+    /// The members the source may hold, by name, NULL when they are not known.
+    HeldMembers,
 }
 
 /// The tenant-scoped `forwarded_subscription_redirects` table, holding each
-/// copy owed an update, because it names an earlier receiver or because its
-/// source gave no verdict on an update of the local subscription, with the
-/// instant the update is next due. A copy without a row notifies the current
-/// receiver and carries the subscription as it stands.
+/// copy owed an update, because its local subscription, its registration or the
+/// placement terms changed since its source took it. The row is written in the
+/// transaction of the change and removed once the source has taken a state at
+/// least as late. A copy without a row, its placement confirmed or not, was sent
+/// as the three stand.
 #[derive(Iden, Clone, Copy)]
 pub enum ForwardedSubscriptionRedirects {
     /// Table name: `forwarded_subscription_redirects`
     Table,
     /// The `subscriptions(subscription_key)` of the local entity subscription.
     LocalSubscriptionKey,
-    /// When the copy's update is next due.
+    /// Names the change the debt stands for. A later change replaces it.
+    DebtKey,
+    /// How often the update was put off.
+    Postponements,
+    /// When the copy's update is next due, NULL while nothing the registration
+    /// advertises brings the copy up to date.
     RedirectDueAt,
     /// The registration whose source holds the copy.
     RegistrationId,
 }
 
-/// The tenant-scoped `subscription_receiver` table: the one row naming the
-/// receiver the companions and copies notify, but those owed it.
+/// The tenant-scoped `subscription_placement_terms` table: the one row holding
+/// the settings the companions and copies are placed under, but those owed an
+/// update to them.
 #[derive(Iden, Clone, Copy)]
-pub enum SubscriptionReceiver {
-    /// Table name: `subscription_receiver`
+pub enum SubscriptionPlacementTerms {
+    /// Table name: `subscription_placement_terms`
     Table,
     /// The key that keeps the table to one row.
     Singleton,
+    /// What `splitEntities` defaulted to when the terms were adopted.
+    IsSplitByDefault,
     /// The receiver adopted last.
     Receiver,
 }
 
-/// The tenant-scoped `forwarded_subscription_claims` table, holding the
-/// placement of a copy whose source has not answered yet, with the instant
-/// its lease ends. A copy without a row is settled.
+/// The tenant-scoped `forwarded_subscription_placements` table, holding the
+/// placement of a copy its source has not confirmed, with the instant its lease
+/// ends. A copy without a row is settled.
 #[derive(Iden, Clone, Copy)]
-pub enum ForwardedSubscriptionClaims {
-    /// Table name `forwarded_subscription_claims`
+pub enum ForwardedSubscriptionPlacements {
+    /// Table name `forwarded_subscription_placements`
     Table,
     /// The `subscriptions(subscription_key)` of the local entity subscription.
     LocalSubscriptionKey,
     /// The instant the lease of the placement holding the claim ends.
     LeaseUntil,
+    /// The debt the state the copy is first sent in settles, NULL when the
+    /// recorded copy is the one being placed.
+    DebtKey,
+    /// How often the placement was put off.
+    Postponements,
     /// The registration whose source the copy is placed at.
     RegistrationId,
+    /// The identifier of the copy that takes the recorded one's place, NULL
+    /// while the recorded copy is the one being placed.
+    ReplacementSubscriptionId,
+}
+
+/// The tenant-scoped `withdrawn_subscription_copies` table, holding each copy
+/// that left the mappings and that its source has not confirmed the deletion
+/// of.
+#[derive(Iden, Clone, Copy)]
+pub enum WithdrawnSubscriptionCopies {
+    /// Table name: `withdrawn_subscription_copies`
+    Table,
+    /// The identifier of the copy at the source.
+    RemoteSubscriptionId,
+    /// The registration whose source holds the copy.
+    RegistrationId,
+    /// How often the source failed to delete the copy.
+    Postponements,
+    /// When the copy's deletion is next due, NULL while its source takes none.
+    WithdrawalDueAt,
 }
 
 /// The platform `forwarded_subscription_routes` table: every minted
@@ -102,13 +159,15 @@ pub enum ForwardedSubscriptionRoutes {
 #[cfg(test)]
 mod tests {
     use crate::subscription_forwarding::{
-        ForwardedSubscriptionClaims,
+        ForwardedSubscriptionPlacements,
         ForwardedSubscriptionRedirects,
         ForwardedSubscriptionRoutes,
         ForwardedSubscriptions,
         SubscriptionCompanionRedirects,
         SubscriptionCompanions,
-        SubscriptionReceiver,
+        SubscriptionEncounteredSources,
+        SubscriptionPlacementTerms,
+        WithdrawnSubscriptionCopies,
     };
     use pretty_assertions::assert_eq;
     use sea_query::Iden;
@@ -118,6 +177,26 @@ mod tests {
         assert_eq!(SubscriptionCompanions::Table.to_string(), "subscription_companions");
         assert_eq!(SubscriptionCompanions::LocalSubscriptionKey.to_string(), "local_subscription_key");
         assert_eq!(SubscriptionCompanions::CompanionSubscriptionKey.to_string(), "companion_subscription_key");
+        assert_eq!(SubscriptionCompanions::OriginUnknownSince.to_string(), "origin_unknown_since");
+        assert_eq!(ForwardedSubscriptionPlacements::DebtKey.to_string(), "debt_key");
+        assert_eq!(SubscriptionEncounteredSources::Table.to_string(), "subscription_encountered_sources");
+        assert_eq!(SubscriptionEncounteredSources::LocalSubscriptionKey.to_string(), "local_subscription_key");
+        assert_eq!(SubscriptionEncounteredSources::EncounteredSources.to_string(), "encountered_sources");
+        assert_eq!(ForwardedSubscriptions::HeldMembers.to_string(), "held_members");
+        assert_eq!(ForwardedSubscriptionRedirects::DebtKey.to_string(), "debt_key");
+        assert_eq!(ForwardedSubscriptionRedirects::Postponements.to_string(), "postponements");
+        assert_eq!(SubscriptionCompanionRedirects::DebtKey.to_string(), "debt_key");
+        assert_eq!(SubscriptionCompanionRedirects::Postponements.to_string(), "postponements");
+        assert_eq!(ForwardedSubscriptionPlacements::Postponements.to_string(), "postponements");
+        assert_eq!(
+            ForwardedSubscriptionPlacements::ReplacementSubscriptionId.to_string(),
+            "replacement_subscription_id"
+        );
+        assert_eq!(WithdrawnSubscriptionCopies::Table.to_string(), "withdrawn_subscription_copies");
+        assert_eq!(WithdrawnSubscriptionCopies::RemoteSubscriptionId.to_string(), "remote_subscription_id");
+        assert_eq!(WithdrawnSubscriptionCopies::RegistrationId.to_string(), "registration_id");
+        assert_eq!(WithdrawnSubscriptionCopies::Postponements.to_string(), "postponements");
+        assert_eq!(WithdrawnSubscriptionCopies::WithdrawalDueAt.to_string(), "withdrawal_due_at");
         assert_eq!(ForwardedSubscriptions::Table.to_string(), "forwarded_subscriptions");
         assert_eq!(ForwardedSubscriptions::LocalSubscriptionKey.to_string(), "local_subscription_key");
         assert_eq!(ForwardedSubscriptions::RemoteSubscriptionId.to_string(), "remote_subscription_id");
@@ -128,13 +207,14 @@ mod tests {
         assert_eq!(SubscriptionCompanionRedirects::Table.to_string(), "subscription_companion_redirects");
         assert_eq!(SubscriptionCompanionRedirects::LocalSubscriptionKey.to_string(), "local_subscription_key");
         assert_eq!(SubscriptionCompanionRedirects::RedirectDueAt.to_string(), "redirect_due_at");
-        assert_eq!(SubscriptionReceiver::Table.to_string(), "subscription_receiver");
-        assert_eq!(SubscriptionReceiver::Singleton.to_string(), "singleton");
-        assert_eq!(SubscriptionReceiver::Receiver.to_string(), "receiver");
-        assert_eq!(ForwardedSubscriptionClaims::Table.to_string(), "forwarded_subscription_claims");
-        assert_eq!(ForwardedSubscriptionClaims::LocalSubscriptionKey.to_string(), "local_subscription_key");
-        assert_eq!(ForwardedSubscriptionClaims::LeaseUntil.to_string(), "lease_until");
-        assert_eq!(ForwardedSubscriptionClaims::RegistrationId.to_string(), "registration_id");
+        assert_eq!(SubscriptionPlacementTerms::Table.to_string(), "subscription_placement_terms");
+        assert_eq!(SubscriptionPlacementTerms::Singleton.to_string(), "singleton");
+        assert_eq!(SubscriptionPlacementTerms::IsSplitByDefault.to_string(), "is_split_by_default");
+        assert_eq!(SubscriptionPlacementTerms::Receiver.to_string(), "receiver");
+        assert_eq!(ForwardedSubscriptionPlacements::Table.to_string(), "forwarded_subscription_placements");
+        assert_eq!(ForwardedSubscriptionPlacements::LocalSubscriptionKey.to_string(), "local_subscription_key");
+        assert_eq!(ForwardedSubscriptionPlacements::LeaseUntil.to_string(), "lease_until");
+        assert_eq!(ForwardedSubscriptionPlacements::RegistrationId.to_string(), "registration_id");
         assert_eq!(ForwardedSubscriptionRoutes::Table.to_string(), "forwarded_subscription_routes");
         assert_eq!(ForwardedSubscriptionRoutes::MintedSubscriptionId.to_string(), "minted_subscription_id");
         assert_eq!(ForwardedSubscriptionRoutes::TenantKey.to_string(), "tenant_key");

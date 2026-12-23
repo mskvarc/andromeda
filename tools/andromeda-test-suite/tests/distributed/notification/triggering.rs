@@ -2,6 +2,7 @@
 
 mod n_ntf_trg_6800;
 mod n_ntf_trg_6802;
+mod n_ntf_trg_7593;
 mod n_ntf_trg_7600;
 mod n_ntf_trg_7601;
 mod n_ntf_trg_7602;

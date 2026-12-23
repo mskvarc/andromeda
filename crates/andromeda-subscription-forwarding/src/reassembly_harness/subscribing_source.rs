@@ -1,6 +1,5 @@
-//! A context source that answers every subscription placed at it and every
-//! update of one, accepting each unless told otherwise, and accepts every
-//! deletion of one, registered for `Vehicle` and one attribute named by a user
+//! A context source that answers every subscription placed at it, every update
+//! and every deletion of one, accepting each unless told otherwise, registered for `Vehicle` and one attribute named by a user
 //! term, which a placement of a reduced copy is read off.
 
 use crate::reassembly_harness::default_iri;
@@ -54,6 +53,18 @@ impl SubscribingSource {
     /// The source [`SubscribingSource::start`] starts, answering a placed
     /// subscription with `placement` and an update of one with `update`.
     pub(crate) async fn start_with(registration_id: &Identifier, placement: impl Respond + 'static, update: impl Respond + 'static) -> SubscribingSource {
+        SubscribingSource::start_scripted(registration_id, placement, update, ResponseTemplate::new(204)).await
+    }
+
+    /// The source [`SubscribingSource::start`] starts, answering a placed
+    /// subscription with `placement`, an update of one with `update` and a
+    /// deletion of one with `deletion`.
+    pub(crate) async fn start_scripted(
+        registration_id: &Identifier,
+        placement: impl Respond + 'static,
+        update: impl Respond + 'static,
+        deletion: impl Respond + 'static,
+    ) -> SubscribingSource {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/ngsi-ld/v1/subscriptions"))
@@ -67,7 +78,7 @@ impl SubscribingSource {
             .await;
         Mock::given(method("DELETE"))
             .and(path_regex("^/ngsi-ld/v1/subscriptions/[^/]+$"))
-            .respond_with(ResponseTemplate::new(204))
+            .respond_with(deletion)
             .mount(&server)
             .await;
         let registration = json!({
@@ -91,6 +102,28 @@ impl SubscribingSource {
         self
     }
 
+    /// The registration as the registration store keeps it, advertising
+    /// `operations` alone.
+    pub(crate) fn stored_offering(&self, operations: &[&str]) -> ContextSourceRegistration {
+        let mut registration = self.registration.clone();
+        registration["operations"] = json!(operations);
+        sonic_rs::from_value(&registration).expect("a valid registration")
+    }
+
+    /// The registration as the registration store keeps it, naming its source
+    /// by the `contextSourceAlias` `alias`.
+    pub(crate) fn stored_aliased(&self, alias: &str) -> ContextSourceRegistration {
+        let mut registration = self.registration.clone();
+        registration["contextSourceAlias"] = json!(alias);
+        sonic_rs::from_value(&registration).expect("a valid registration")
+    }
+
+    /// Where a broker at the source's address takes the notifications of the
+    /// copies it placed.
+    pub(crate) fn receiver(&self) -> String {
+        format!("{}/ngsi-ld/andromeda/v1/notifications", self.server.uri())
+    }
+
     /// The registration as the registration store keeps it, its entity type
     /// expanded.
     pub(crate) fn stored(&self) -> ContextSourceRegistration {
@@ -111,6 +144,14 @@ impl SubscribingSource {
     pub(crate) fn stored_timing_out_after(&self, timeout: Duration) -> ContextSourceRegistration {
         let mut registration = self.registration.clone();
         registration["management"] = json!({"timeout": timeout.as_millis()});
+        sonic_rs::from_value(&registration).expect("a valid registration")
+    }
+
+    /// The registration as the registration store keeps it, under the
+    /// identifier `id`, so one source stands behind several registrations.
+    pub(crate) fn stored_under(&self, id: &Identifier) -> ContextSourceRegistration {
+        let mut registration = self.registration.clone();
+        registration["id"] = json!(id.as_str());
         sonic_rs::from_value(&registration).expect("a valid registration")
     }
 

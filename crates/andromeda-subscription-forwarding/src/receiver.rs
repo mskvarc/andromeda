@@ -11,6 +11,9 @@ const API_BASE: [&str; 2] = ["ngsi-ld", "v1"];
 /// a route no NGSI-LD clause defines, so it lives in Andromeda's own namespace.
 const NOTIFICATIONS_PATH: [&str; 4] = ["ngsi-ld", "andromeda", "v1", "notifications"];
 
+/// The path a peer of release 1.0.0 takes notifications at.
+const RELEASE_1_0_0_NOTIFICATIONS_PATH: [&str; 3] = ["ngsi-ld", "v1", "notifications"];
+
 /// The URL a context source notifies this broker at (clauses 5.8.1.4 and 5.8.6).
 ///
 /// Derived once from the advertised origin: the URL has to be reachable from
@@ -22,6 +25,21 @@ impl ReceiverEndpoint {
     /// The receiver below the advertised origin.
     #[must_use]
     pub fn from_advertised(advertised: &Url) -> Option<ReceiverEndpoint> {
+        ReceiverEndpoint::below(advertised, &NOTIFICATIONS_PATH)
+    }
+
+    /// Whether `endpoint` is where the broker reached at `peer` takes the
+    /// notifications of the copies it placed, whichever release it runs. A
+    /// subscription notifying there is a copy that broker placed here.
+    #[must_use]
+    pub fn is_receiver_of(peer: &Url, endpoint: &Url) -> bool {
+        [NOTIFICATIONS_PATH.as_slice(), RELEASE_1_0_0_NOTIFICATIONS_PATH.as_slice()]
+            .into_iter()
+            .any(|path| ReceiverEndpoint::below(peer, path).is_some_and(|receiver| receiver.0 == *endpoint))
+    }
+
+    /// The receiver at `path` below the origin `advertised`.
+    fn below(advertised: &Url, path: &[&str]) -> Option<ReceiverEndpoint> {
         // An origin spelled with the NGSI-LD API base names the same broker, so
         // the base gives way to the receiver's own path rather than prefixing it.
         let spelled_with_api_base = advertised
@@ -34,7 +52,7 @@ impl ReceiverEndpoint {
             if spelled_with_api_base {
                 segments.pop().pop();
             }
-            segments.extend(&NOTIFICATIONS_PATH);
+            segments.extend(path);
         }
         url.set_query(None);
         url.set_fragment(None);
@@ -99,6 +117,25 @@ mod tests {
         let endpoint = receiver.notification_endpoint();
         pretty_assertions::assert_eq!(endpoint.uri.as_str(), "http://broker-a:1056/ngsi-ld/andromeda/v1/notifications");
         pretty_assertions::assert_eq!(endpoint.accept.map(|accept| accept.to_string()), Some("application/json".to_owned()));
+    }
+
+    /// A registration names its broker by the API base or by its origin, and the
+    /// broker may run a release that serves another receiver. An application
+    /// beside the broker is no receiver of it.
+    #[test]
+    fn a_broker_receives_notifications_below_the_endpoint_it_is_registered_at() {
+        for (endpoint, received) in [
+            ("http://broker-a:1056/ngsi-ld/andromeda/v1/notifications", true),
+            ("http://broker-a:1056/ngsi-ld/v1/notifications", true),
+            ("http://broker-a:1056/application/notify", false),
+            ("http://broker-b:1056/ngsi-ld/andromeda/v1/notifications", false),
+        ] {
+            let endpoint = Url::parse(endpoint).expect("valid URL");
+            for peer in ["http://broker-a:1056", "http://broker-a:1056/ngsi-ld/v1/"] {
+                let peer = Url::parse(peer).expect("valid URL");
+                pretty_assertions::assert_eq!(ReceiverEndpoint::is_receiver_of(&peer, &endpoint), received, "{peer} {endpoint}");
+            }
+        }
     }
 
     #[test]

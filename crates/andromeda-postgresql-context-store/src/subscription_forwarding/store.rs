@@ -1,40 +1,66 @@
 //! `SubscriptionForwardingStore` implementation over the two mapping tables
-//! and the claims of the copies whose source has not answered yet.
+//! and the claims of the copies their source has not confirmed.
 
 use crate::{
-    store_fault::{persistence_error, undecodable},
+    store_fault::persistence_error,
     subscription_forwarding::{
-        claim_statements::{lease_claim_statement, settle_claim_statement, stale_claims_statement, take_over_claim_statement},
-        redirect_statements::{companion_redirected_statement, owe_copy_statement},
-        repo::SubscriptionForwardingRepository,
+        claim_statements::{claim_replacement_statement, lease_claim_statement, settle_claim_statement, settle_claimed_debt_statement},
+        companion_link::{CompanionRow, companion_of_statement, companion_state, link_companion_statement, local_of_companion_statement, owe_linked_statement},
+        copy_identifiers::{CopySelection, identifiers_statement},
+        redirect_statements::copy_updated_statement,
+        repo::{SubscriptionForwardingRepository, committed, execute},
         statements::{
-            companion_of_statement,
-            forwarded_of_statement,
-            link_companion_statement,
-            local_of_companion_statement,
-            local_of_forwarded_statement,
+            copy_at_statement,
+            notifying_copy_statement,
+            notifying_replacement_statement,
             record_absent_copy_statement,
-            record_forwarded_statement,
-            remove_forwarded_statement,
+            settle_copy_statement,
+            standing_statement,
         },
+        stored_copy::{CopyRow, forwarded_copy, recorded_copy, uri},
+        withdrawal_statements::owe_replaced_statement,
     },
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_postgresql_pool::idle_checkout::{begin_idle, read_idle};
-use andromeda_postgresql_seaquery::{statement::Statement, transaction::TransactionStart};
+use andromeda_postgresql_pool::idle_checkout::read_idle;
+use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_subscription_forwarding::{
     error::SubscriptionForwardingError,
-    forwarded_claim::{ClaimOrigin, ForwardedClaim, HeldCopy, StaleClaim},
-    mapping::SubscriptionForwardingStore,
+    forwarded_claim::{ForwardedClaim, HeldCopy, PlacementRecord, SettledPlacement},
+    mapping::{CompanionState, NotifyingCopy, NotifyingRecord, RecordedCopy, SubscriptionForwardingStore},
+    redirect_ledger::{CopyStanding, DebtKey},
 };
 use futures::future::BoxFuture;
+use sea_query::SelectStatement;
 use std::time::Duration;
 
-/// Parse a stored identifier back into a URI.
-fn uri(raw: &str) -> Result<Identifier, SubscriptionForwardingError> {
-    raw.parse::<Identifier>()
-        .map_err(|error| SubscriptionForwardingError::from(undecodable(&error)))
+impl SubscriptionForwardingRepository {
+    /// The copy `named` routes a notification to, recorded as `record`, if there
+    /// is one.
+    async fn routed(&self, named: &SelectStatement, record: NotifyingRecord) -> Result<Option<NotifyingCopy>, SubscriptionForwardingError> {
+        let row: Option<(String, String)> = read_idle(self.pool(), |mut connection| async move {
+            named.to_query_as().fetch_optional(&mut *connection).await
+        })
+        .await
+        .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+        row.map(|(local, registration)| {
+            Ok(NotifyingCopy {
+                local: uri(&local)?,
+                sender: uri(&registration)?,
+                record,
+            })
+        })
+        .transpose()
+    }
+}
+
+/// Whether a statement that writes one row at most claimed it.
+const fn claim(rows: u64) -> ForwardedClaim {
+    match rows {
+        0 => ForwardedClaim::Declined,
+        _ => ForwardedClaim::Claimed,
+    }
 }
 
 impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
@@ -42,7 +68,7 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         &'life0 self,
         local: &'life1 Identifier,
         companion: &'life2 Identifier,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
+    ) -> BoxFuture<'async_trait, Result<Option<DebtKey>, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
@@ -50,33 +76,24 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            // One transaction, so a companion just created never keeps what
-            // the one it replaces owed the receiver.
-            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
+            // One transaction, so a companion is never linked without a debt that
+            // has the copies it calls for placed.
+            let mut transaction = self.begin().await?;
+            execute(&mut transaction, &link_companion_statement(local, companion)?).await?;
+            let debt: Option<(i64,)> = owe_linked_statement(local)?
+                .to_query_as()
+                .fetch_optional(&mut *transaction)
                 .await
                 .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            link_companion_statement(local, companion)?
-                .to_query()
-                .execute(&mut *transaction)
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            companion_redirected_statement(local)
-                .to_query()
-                .execute(&mut *transaction)
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            transaction
-                .commit()
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            Ok(())
+            committed(transaction).await?;
+            Ok(debt.map(|(debt,)| DebtKey::from(debt)))
         })
     }
 
     fn companion_of<'life0, 'life1, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<Option<Identifier>, SubscriptionForwardingError>>
+    ) -> BoxFuture<'async_trait, Result<Option<CompanionState>, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
@@ -84,12 +101,12 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
     {
         Box::pin(async move {
             let statement = &companion_of_statement(local);
-            let row: Option<(String,)> = read_idle(self.pool(), |mut connection| async move {
+            let row: Option<CompanionRow> = read_idle(self.pool(), |mut connection| async move {
                 statement.to_query_as().fetch_optional(&mut *connection).await
             })
             .await
             .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            row.map(|(companion,)| uri(&companion)).transpose()
+            row.map(companion_state).transpose()
         })
     }
 
@@ -113,153 +130,6 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         })
     }
 
-    fn claim_forwarded<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        local: &'life1 Identifier,
-        copy: &'life2 ForwardedCopy,
-        lease: Duration,
-    ) -> BoxFuture<'async_trait, Result<ForwardedClaim, SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            // One transaction, so a copy is never recorded without the claim
-            // that tells a placement under way from one that has settled.
-            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            let recorded: Option<(String,)> = record_absent_copy_statement(local, copy)?
-                .to_query_as()
-                .fetch_optional(&mut *transaction)
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            let claimed = match recorded {
-                Some((remote,)) => {
-                    lease_claim_statement(local, &copy.registration, lease)?
-                        .to_query()
-                        .execute(&mut *transaction)
-                        .await
-                        .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-                    Some((remote, ClaimOrigin::Recorded))
-                }
-                None => take_over_claim_statement(local, &copy.registration, lease)
-                    .to_query_as()
-                    .fetch_optional(&mut *transaction)
-                    .await
-                    .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?
-                    .map(|(remote,): (String,)| (remote, ClaimOrigin::TakenOver)),
-            };
-            transaction
-                .commit()
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            match claimed {
-                Some((remote, origin)) => Ok(ForwardedClaim::Claimed { remote: uri(&remote)?, origin }),
-                None => Ok(ForwardedClaim::Declined),
-            }
-        })
-    }
-
-    fn settle_forwarded<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        local: &'life1 Identifier,
-        registration: &'life2 Identifier,
-        held: HeldCopy,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            // One transaction, so a copy an earlier send left is never settled
-            // without owing the current receiver.
-            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            settle_claim_statement(local, registration)
-                .to_query()
-                .execute(&mut *transaction)
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            match held {
-                HeldCopy::AsSent => {}
-                HeldCopy::EarlierSend => {
-                    owe_copy_statement(local, registration)?
-                        .to_query()
-                        .execute(&mut *transaction)
-                        .await
-                        .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-                }
-            }
-            transaction
-                .commit()
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            Ok(())
-        })
-    }
-
-    fn stale_claims<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<StaleClaim>, SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let rows: Vec<(String, String, String)> = stale_claims_statement(limit)
-                .to_query_as()
-                .fetch_all(self.pool())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            rows.iter()
-                .map(|(local, registration, remote)| {
-                    Ok(StaleClaim {
-                        local: uri(local)?,
-                        registration: uri(registration)?,
-                        remote: uri(remote)?,
-                    })
-                })
-                .collect()
-        })
-    }
-
-    fn record_forwarded<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        local: &'life1 Identifier,
-        copy: &'life2 ForwardedCopy,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let mut transaction = begin_idle(self.pool(), &TransactionStart::default())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            record_forwarded_statement(local, copy)?
-                .to_query()
-                .execute(&mut *transaction)
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            settle_claim_statement(local, &copy.registration)
-                .to_query()
-                .execute(&mut *transaction)
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            transaction
-                .commit()
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            Ok(())
-        })
-    }
-
     fn forwarded_of<'life0, 'life1, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
@@ -270,48 +140,21 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            let statement = &forwarded_of_statement(local);
+            let statement = &identifiers_statement(CopySelection::OfSubscription(local));
             let rows: Vec<(String, String)> = read_idle(self.pool(), |mut connection| async move {
                 statement.to_query_as().fetch_all(&mut *connection).await
             })
             .await
             .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            rows.iter()
-                .map(|(registration, remote_subscription)| {
-                    Ok(ForwardedCopy {
-                        registration: uri(registration)?,
-                        remote_subscription: uri(remote_subscription)?,
-                    })
-                })
-                .collect()
+            rows.iter().map(forwarded_copy).collect()
         })
     }
 
-    fn local_of_forwarded<'life0, 'life1, 'async_trait>(
-        &'life0 self,
-        remote_subscription: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<Option<(Identifier, Identifier)>, SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let statement = &local_of_forwarded_statement(remote_subscription);
-            let row: Option<(String, String)> = read_idle(self.pool(), |mut connection| async move {
-                statement.to_query_as().fetch_optional(&mut *connection).await
-            })
-            .await
-            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            row.map(|(local, registration)| Ok((uri(&local)?, uri(&registration)?))).transpose()
-        })
-    }
-
-    fn remove_forwarded<'life0, 'life1, 'life2, 'async_trait>(
+    fn copy_at<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
-        copy: &'life2 ForwardedCopy,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
+        registration: &'life2 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Option<RecordedCopy>, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
@@ -319,12 +162,153 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            remove_forwarded_statement(local, copy)
-                .to_query()
-                .execute(self.pool())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            Ok(())
+            let statement = &copy_at_statement(local, registration);
+            let row: Option<CopyRow> = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_as().fetch_optional(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            row.map(recorded_copy).transpose()
+        })
+    }
+
+    fn notifying_copy<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        remote_subscription: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Option<NotifyingCopy>, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            match self.routed(&notifying_copy_statement(remote_subscription), NotifyingRecord::Recorded).await? {
+                Some(copy) => Ok(Some(copy)),
+                None => {
+                    self.routed(&notifying_replacement_statement(remote_subscription), NotifyingRecord::ClaimedReplacement)
+                        .await
+                }
+            }
+        })
+    }
+
+    fn standing_of<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        remote_subscription: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Option<CopyStanding>, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let statement = &standing_statement(remote_subscription);
+            let row: Option<(Option<i64>,)> = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_as().fetch_optional(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            Ok(row.map(|(debt,)| CopyStanding::owing(debt.map(DebtKey::from))))
+        })
+    }
+
+    fn claim_forwarded<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        local: &'life1 Identifier,
+        registration: &'life2 Identifier,
+        remote: &'life3 Identifier,
+        lease: Duration,
+    ) -> BoxFuture<'async_trait, Result<ForwardedClaim, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            // One transaction, so a copy is never recorded without the claim that
+            // tells a placement under way from one that has settled.
+            let mut transaction = self.begin().await?;
+            let recorded = claim(execute(&mut transaction, &record_absent_copy_statement(local, registration, remote)?).await?);
+            match recorded {
+                ForwardedClaim::Claimed => {
+                    execute(&mut transaction, &lease_claim_statement(local, registration, lease)?).await?;
+                }
+                ForwardedClaim::Declined => {}
+            }
+            committed(transaction).await?;
+            Ok(recorded)
+        })
+    }
+
+    fn claim_replacement<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        local: &'life1 Identifier,
+        registration: &'life2 Identifier,
+        replacement: &'life3 Identifier,
+        debt: DebtKey,
+        lease: Duration,
+    ) -> BoxFuture<'async_trait, Result<ForwardedClaim, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let mut transaction = self.begin().await?;
+            let claimed = claim(execute(&mut transaction, &claim_replacement_statement(local, registration, replacement, debt, lease)?).await?);
+            committed(transaction).await?;
+            Ok(claimed)
+        })
+    }
+
+    fn settle_forwarded<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        local: &'life1 Identifier,
+        registration: &'life2 Identifier,
+        settled: &'life3 SettledPlacement,
+    ) -> BoxFuture<'async_trait, Result<PlacementRecord, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let SettledPlacement { claimed, assigned, held } = settled;
+            let members = match held {
+                HeldCopy::AsSent { members, .. } => Some(*members),
+                HeldCopy::EarlierSend => None,
+            };
+            // One transaction, so a source holds one copy the mappings name and at
+            // most one owed its deletion, whatever moment the broker stops at.
+            let mut transaction = self.begin().await?;
+            let replaced = owe_replaced_statement(local, registration, claimed).map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            execute(&mut transaction, &replaced).await?;
+            let recorded = execute(&mut transaction, &settle_copy_statement(local, registration, claimed, assigned, members)).await?;
+            if recorded == 0 {
+                transaction
+                    .rollback()
+                    .await
+                    .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+                return Ok(PlacementRecord::Gone);
+            }
+            match held {
+                HeldCopy::AsSent { settles: Some(debt), .. } => {
+                    execute(&mut transaction, &copy_updated_statement(local, registration, *debt)).await?;
+                }
+                HeldCopy::AsSent { settles: None, .. } => {}
+                HeldCopy::EarlierSend => {
+                    execute(&mut transaction, &settle_claimed_debt_statement(local, registration)).await?;
+                }
+            }
+            execute(&mut transaction, &settle_claim_statement(local, registration)).await?;
+            committed(transaction).await?;
+            Ok(PlacementRecord::Settled)
         })
     }
 }

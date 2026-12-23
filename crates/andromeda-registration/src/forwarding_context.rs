@@ -50,7 +50,7 @@ mod tests {
         user_context_admission::{AdmittedContext, SubmittedContext, admit_user_context},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_model::{key_value_pair::KeyValuePair, request_body::RequestBody};
+    use andromeda_ngsi_ld_model::{key_value_pair::KeyValuePair, registration::info::RegistrationInfo, request_body::RequestBody};
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use sonic_rs::{Value, json};
     use std::{
@@ -199,7 +199,7 @@ mod tests {
             .expect_err("the context cannot be retrieved");
         let failure = json_ld_failure(error);
         assert!(failure.is_context_not_available(), "{failure}");
-        assert!(store.updated_information().is_empty());
+        pretty_assertions::assert_eq!(store.updated_information(), Vec::<Vec<RegistrationInfo>>::new());
     }
 
     /// Clause 5.5.7: the forwarding context is a user `@context`, which shall
@@ -229,7 +229,7 @@ mod tests {
             matches!(&failure, JsonLdError::ScopedUserContext { term } if term.as_str() == "speed"),
             "{failure}"
         );
-        assert!(store.updated_information().is_empty());
+        pretty_assertions::assert_eq!(store.updated_information(), Vec::<Vec<RegistrationInfo>>::new());
     }
 
     /// A stored forwarding context was admitted when it was written, so an

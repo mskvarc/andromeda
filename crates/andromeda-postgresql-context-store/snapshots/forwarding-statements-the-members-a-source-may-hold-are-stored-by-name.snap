@@ -1,0 +1,20 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/statements.rs
+---
+UPDATE
+  "forwarded_subscriptions"
+SET
+  "held_members" = $1
+WHERE
+  "local_subscription_key" IN (
+    SELECT
+      "subscription_key"
+    FROM
+      "subscriptions"
+    WHERE
+      "id" = $2
+  )
+  AND "registration_id" = $3
+1: Array ARRAY ['geoQ','throttling']
+2: String 'urn:ngsi-ld:Subscription:local'
+3: String 'urn:ngsi-ld:ContextSourceRegistration:b'

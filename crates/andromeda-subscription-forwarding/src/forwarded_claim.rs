@@ -1,6 +1,6 @@
-//! Whether a copy of a local subscription is claimed at a registration before
-//! it is sent to the registration's context source, and the claims whose
-//! placement was abandoned before the source answered.
+//! The placement of a copy of a local subscription at a registration's context
+//! source: claimed before the copy is sent, and settled by what the source
+//! answered.
 //!
 //! A source may notify under a copy as soon as it holds it, and this broker
 //! answers a notification under an identifier it does not know with 404, which
@@ -9,70 +9,86 @@
 //! copy from both sending one, since the second finds the first recorded.
 //!
 //! A claim holds a lease until the source's answer settles it. A placement cut
-//! off before that (by the request deadline, a shutdown or a crash) leaves its
-//! lease to run out, and the claim is then taken over and the copy sent again
-//! under the identifier it was recorded with. A source holding that copy
-//! already answers the second creation with `AlreadyExists`, so it never holds
-//! two. Since an earlier send of a taken-over claim may have reached the
-//! source, only the source refusing the copy as sent releases it. A send again
-//! the source answered with an error status that depends on the moment it
-//! came, or that never reached the source, leaves the claim to its lease, to
-//! be tried once more.
+//! off before that (by the request deadline, a shutdown or a crash) and one the
+//! source gave no verdict on leave the claim standing, and the copy is sent
+//! again under the identifier claimed once the lease has run out. A source
+//! holding that copy already answers the second creation with `AlreadyExists`,
+//! so it never holds two. Only a source refusing the copy as sent ends a claim
+//! without one, since a source that is not reached now may be reached later. A
+//! refusal can be decided before the source looks for the copy, as one of the
+//! credentials is, so the copy is then owed its deletion like any the source may
+//! hold.
+//!
+//! A claim is for the copy recorded at the registration, or for one that takes
+//! its place where the source takes no update of it. The recorded copy then
+//! stays recorded and goes on notifying until the source has accepted its
+//! replacement, and the change from one to the other is one change of the
+//! record. A notification under the replacement shows that its source holds it,
+//! whatever became of the answer, so it settles the claim as an acceptance does,
+//! and the source is not listened to under both.
 
+use crate::{copy_members::CopyMember, redirect_ledger::DebtKey};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use enumset::EnumSet;
 
-/// Whether a copy of a local subscription was claimed at a registration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Whether the placement of a copy was claimed at a registration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForwardedClaim {
-    /// The copy is recorded under a lease, and the placement that claimed it
-    /// sends it under `remote`.
-    Claimed {
-        /// The identifier the copy is sent under. That is the identifier
-        /// minted for the claim when it was recorded with the copy, and the
-        /// identifier recorded when it took over an abandoned claim.
-        remote: Identifier,
-        /// How the claim came to the placement.
-        origin: ClaimOrigin,
-    },
-    /// Nothing was recorded, and the placement sends nothing. A copy of the
-    /// subscription at the registration is settled or still under a lease, or
-    /// the subscription or the registration no longer exists.
+    /// The copy is recorded under a lease, and is to be sent.
+    Claimed,
+    /// Nothing was recorded, and nothing is to be sent: a copy of the
+    /// subscription is recorded at the registration already, or the
+    /// subscription, the registration or the copy to replace does not exist.
     Declined,
 }
 
-/// How a placement came to hold its claim, which tells whether an earlier
-/// send of the same copy may have reached the source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClaimOrigin {
-    /// The claim was recorded with the copy, so nothing was sent before it and
-    /// a send that never reached the source leaves nothing there.
+/// A placement whose source has not settled it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenClaim {
+    /// The recorded copy itself was not confirmed by the source.
     Recorded,
-    /// The claim was taken over from a placement whose lease ran out, whose
-    /// send may have reached the source. A send the source answers with an
-    /// error status that depends on the moment it came, or that never reaches
-    /// the source, learns nothing of it, so the claim stays to its lease.
-    TakenOver,
+    /// The copy under this identifier takes the recorded one's place once the
+    /// source has accepted it.
+    Replacement(Identifier),
 }
 
-/// Which send left the copy a settled claim names at its source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the source's answer says it holds under a claimed identifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeldCopy {
-    /// The source accepted the copy as the settling placement sent it, so the
-    /// copy names the receiver this broker serves.
-    AsSent,
-    /// The source answered that it already holds the copy, which an earlier
-    /// send left there. That send may have named a receiver this broker no
-    /// longer serves, so the copy is owed the current one.
+    /// The source accepted the copy as it was sent.
+    AsSent {
+        /// The members the copy was sent with.
+        members: EnumSet<CopyMember>,
+        /// The debt of the recorded copy when what was sent was read, `None`
+        /// when it owed nothing. What was sent settles that debt and no later
+        /// one.
+        settles: Option<DebtKey>,
+    },
+    /// The source holds what an earlier send left, by its own answer or by a
+    /// notification under it. That send was written from the state the claim
+    /// names a debt for, so it settles that debt, and one written since stays.
     EarlierSend,
 }
 
-/// A claim whose lease ran out before the source's answer settled it.
+/// A placement its source has accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StaleClaim {
-    /// The local subscription the copy reduces.
-    pub local: Identifier,
-    /// The registration whose context source the copy was sent to.
-    pub registration: Identifier,
-    /// The identifier the copy was recorded with.
-    pub remote: Identifier,
+pub struct SettledPlacement {
+    /// The identifier the copy was claimed and sent under.
+    pub claimed: Identifier,
+    /// The identifier the source holds it under, which is the one it notifies
+    /// under (clause 5.2.12).
+    pub assigned: Identifier,
+    /// What the source holds.
+    pub held: HeldCopy,
+}
+
+/// Whether the record of a copy still stood when its placement settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlacementRecord {
+    /// The copy is recorded as settled.
+    Settled,
+    /// The subscription or the registration was deleted, or the copy
+    /// withdrawn, while the copy was on its way, so the source holds a copy
+    /// nothing records.
+    Gone,
 }

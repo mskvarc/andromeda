@@ -1,0 +1,21 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_store/departure.rs
+---
+UPDATE
+  "subscriptions"
+SET
+  "status" = $1,
+  "modified_at" = $2
+WHERE
+  "subscriptions"."status" <> $3
+  AND "subscriptions"."expires_at" IS NOT NULL
+  AND "subscriptions"."expires_at" <= $4
+  AND "subscriptions"."kind" = $5
+RETURNING
+  "id",
+  "subscription_key"
+1: SmallInt 3
+2: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+3: SmallInt 3
+4: ChronoDateTimeUtc '2026-01-01 00:00:00.000000 +00:00'
+5: SmallInt 1

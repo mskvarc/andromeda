@@ -10,7 +10,7 @@ use crate::{
         database_open::TenantDatabaseAccess,
         open_record::TenantOpenRecord,
         runtime::BrokerTenantRuntime,
-        subscription_services::advertised_receiver,
+        subscription_services::placement_terms,
         tenant_build::build_tenant_services,
     },
     tenant_services::TenantServices,
@@ -37,7 +37,7 @@ use andromeda_delivery::mqtt::pool::MqttTransportPool;
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, tenant_database_name::TenantDatabaseName};
 use andromeda_postgresql_context_store::database_defaults::DatabaseDefaults;
 use andromeda_postgresql_pool::database_url::DatabaseUrl;
-use andromeda_subscription_forwarding::{mapping::ForwardedSubscriptionRouter, receiver::ReceiverEndpoint};
+use andromeda_subscription_forwarding::{mapping::ForwardedSubscriptionRouter, placement_terms::PlacementTerms};
 use andromeda_task_runtime::supervisor::TaskSupervisor;
 use andromeda_tenancy::{error::TenancyError, state_factory::TenantStateFactory, tenant_ref::TenantRef};
 use async_trait::async_trait;
@@ -74,6 +74,7 @@ mod snapshot_subscriptions;
 mod spatial;
 mod storage;
 pub(crate) mod subscription_services;
+mod subscription_steps;
 mod tasks;
 mod temporal_history;
 mod temporal_intent_task;
@@ -144,9 +145,10 @@ struct TenantFactoryConfig {
     /// The `apiRoot` clients and peers reach the broker at (clause 6.2),
     /// when `server.public_url` configures one.
     public_url: Option<Url>,
-    /// The receiver context sources notify this broker at, below that
-    /// `apiRoot`, `None` when the distributed side of subscriptions is off.
-    receiver: Option<ReceiverEndpoint>,
+    /// The terms the copies of subscriptions are placed under, their receiver
+    /// below that `apiRoot`, `None` when the distributed side of subscriptions
+    /// is off.
+    placement_terms: Option<PlacementTerms>,
     /// The default tenant's alias in effect, from which each tenant's alias
     /// in the `Via` chain follows (Table 5.2.40-1).
     source_alias: ContextSourceAlias,
@@ -171,7 +173,7 @@ impl TenantFactoryConfig {
             extensions: config.extensions,
             link_field: config.http.link_field,
             public_url: config.server.public_url.clone(),
-            receiver: advertised_receiver(&config.server),
+            placement_terms: placement_terms(&config.server, &config.federation.query),
             source_alias,
         }
     }

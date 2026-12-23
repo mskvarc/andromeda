@@ -9,7 +9,6 @@
 
 use crate::{
     change::{SubscriptionChangeSink, UpsertKind},
-    deleted_members::DeletedMembers,
     endpoint_admission::validate_endpoint,
     error::SubscriptionError,
     fields::SubscriptionWriteValues,
@@ -31,7 +30,6 @@ use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym
 use andromeda_ngsi_ld_model::{subscription::SubscriptionStatus, subscription_request::SubscriptionRequest};
 use andromeda_telemetry::subscription_ops::{self, SubscriptionOperation};
 use chrono::{DateTime, Utc};
-use futures::future::BoxFuture;
 use std::sync::Arc;
 
 /// Mint the identifier of a subscription whose client named none (clause
@@ -102,16 +100,10 @@ where
         self
     }
 
-    /// Run one hook step after the local change committed. The local
-    /// subscription is valid whatever the distributed side does, so a failing
-    /// hook is logged rather than turned into a failed request.
-    async fn run_hook<'a>(&'a self, id: &Identifier, step: impl FnOnce(&'a dyn SubscriptionForwardingHook) -> BoxFuture<'a, Result<(), SubscriptionError>>) {
-        let Some(hook) = self.forwarding_hook.as_deref() else {
-            return;
-        };
-        if let Err(error) = step(hook).await {
-            tracing::warn!(subscription = %id, %error, "subscription forwarding hook failed");
-        }
+    /// The distributed side of a change to `target`: only the live branch takes
+    /// part in distributed operations.
+    fn hook_of(&self, target: &ContextTarget) -> Option<Arc<dyn SubscriptionForwardingHook>> {
+        self.forwarding_hook.as_ref().filter(|_| target.permits_federation()).map(Arc::clone)
     }
 
     /// Create a new subscription from the body `admitted`, which
@@ -120,9 +112,9 @@ where
     ///
     /// `encountered_sources` carries the pseudonyms named in the request's
     /// `Via` chain (Table 6.3.18-2): a forwarded subscription must not spawn a
-    /// companion copy back to a context source it already passed through, so the
-    /// forwarding hook excludes their registrations. A local request supplies an
-    /// empty slice.
+    /// companion copy back to a context source it already passed through, so they
+    /// are stored with the subscription, and the forwarding hook excludes their
+    /// registrations. A local request supplies an empty slice.
     ///
     /// # Errors
     ///
@@ -132,8 +124,8 @@ where
     /// when that `@context` needs a hosted wrapper that cannot be stored
     /// (clause 5.8.1.4); [`SubscriptionError::Validation`] when the
     /// initialised body is no subscription the store can hold; and
-    /// [`SubscriptionError::Persistence`] when the store rejects the write. A
-    /// failing forwarding hook is logged rather than returned: the local
+    /// [`SubscriptionError::Persistence`] when the store rejects the write. What
+    /// becomes of the copies at the context sources is no error: the local
     /// subscription is created either way.
     pub async fn create(
         &self,
@@ -164,12 +156,11 @@ where
             let values = SubscriptionWriteValues::from_create(request, expanded)?;
             let fields = values.to_fields();
 
-            self.records.create_subscription(target, &id, &fields, status).await?;
+            self.records.create_subscription(target, &id, &fields, status, encountered_sources).await?;
             self.emit_change(self.admission.variant.make_upserted(target.clone(), id.clone(), UpsertKind::Created))
                 .await; // clone: the caller and change event each own the branch and identifier.
-            if self.forwarding_hook.is_some() && target.permits_federation() {
-                let created = self.get(target, &id).await?;
-                self.run_hook(&id, |hook| hook.created(&created, encountered_sources)).await;
+            if let Some(hook) = self.hook_of(target) {
+                hook.written(id.clone()).await; // clone: the caller is answered with the identifier
             }
             Ok(id)
         }
@@ -180,6 +171,11 @@ where
 
     /// Update an existing subscription with the given fragment, whose terms
     /// are expanded under `context`.
+    ///
+    /// `encountered_sources` carries the pseudonyms named in the request's
+    /// `Via` header, as for [`SubscriptionService::create`]. A broker that
+    /// placed its copy here names itself in every update of it, so a
+    /// subscription whose creation did not store them learns them here.
     ///
     /// The stored `jsonldContext` changes only when the fragment names one
     /// (clauses 5.8.2.4 and 5.5.8): initialising it from the applicable
@@ -195,14 +191,16 @@ where
     /// subscription under `id`; [`SubscriptionError::JsonLd`] when the request
     /// `@context` or the subscription's own `jsonldContext` cannot be resolved
     /// or the terms cannot be expanded; [`SubscriptionError::Persistence`]
-    /// when the store rejects the write. A failing forwarding hook is logged
-    /// rather than returned: the local subscription is updated either way.
+    /// when the store rejects the write. What becomes of the copies at the
+    /// context sources is no error: the local subscription is updated either
+    /// way.
     pub async fn update(
         &self,
         target: &ContextTarget,
         id: &Identifier,
         request: SubscriptionRequest,
         context: &AdmittedContext,
+        encountered_sources: &[ContextSourcePseudonym],
     ) -> Result<(), SubscriptionError> {
         let result: Result<(), SubscriptionError> = async {
             let admission = self.admission.as_ref();
@@ -225,7 +223,6 @@ where
             if request.is_empty() {
                 return Ok(());
             }
-            let deleted = DeletedMembers::of(&request, &existing);
             let existing_status = existing.lifecycle.standing.reported_status(Utc::now());
             let status = compute_updated_status(existing_status, &requested_status_change(&request));
             let restart = NotifyingRestart::of_update(
@@ -237,16 +234,18 @@ where
             validate_merged_subscription(&merged)?;
             let fields = merged.to_fields();
 
-            let updated = self.records.update_subscription(target, id, &fields, status, restart).await?;
+            let updated = self
+                .records
+                .update_subscription(target, id, &fields, status, restart, encountered_sources)
+                .await?;
             if updated == 0 {
                 return Err(SubscriptionError::not_found(id));
             }
 
             self.emit_change(self.admission.variant.make_upserted(target.clone(), id.clone(), UpsertKind::Updated))
                 .await; // clone: the change event owns the branch and identifier.
-            if self.forwarding_hook.is_some() && target.permits_federation() {
-                let merged = self.get(target, id).await?;
-                self.run_hook(id, |hook| hook.updated(&merged, &deleted)).await;
+            if let Some(hook) = self.hook_of(target) {
+                hook.written(id.clone()).await; // clone: the hook goes on after the caller is answered
             }
             Ok(())
         }
@@ -261,19 +260,20 @@ where
     ///
     /// Returns [`SubscriptionError::NotFound`] when `target` holds no
     /// subscription under `id`, and [`SubscriptionError::Persistence`] when
-    /// the store rejects the delete. A failing forwarding hook is logged
-    /// rather than returned: the local subscription is deleted either way.
+    /// the store rejects the delete. What becomes of the copies at the context
+    /// sources is no error: the local subscription is deleted either way.
     pub async fn delete(&self, target: &ContextTarget, id: &Identifier) -> Result<(), SubscriptionError> {
         let result: Result<(), SubscriptionError> = async {
             // Captured before the row goes: the store deletes the forwarding
             // mappings together with the subscription.
-            let teardown = match self.forwarding_hook.as_deref() {
-                Some(hook) if target.permits_federation() => hook
+            let hook = self.hook_of(target);
+            let teardown = match &hook {
+                Some(hook) => hook
                     .teardown_of(id)
                     .await
                     .inspect_err(|error| tracing::warn!(subscription = %id, %error, "subscription forwarding teardown could not be captured"))
                     .ok(),
-                Some(_) | None => None,
+                None => None,
             };
             let deleted = self.records.delete(target, id).await?;
             if deleted == 0 {
@@ -281,8 +281,8 @@ where
             }
 
             self.emit_change(self.admission.variant.make_deleted(target.clone(), id.clone())).await; // clone: the change event owns the branch and identifier.
-            if let Some(teardown) = &teardown {
-                self.run_hook(id, |hook| hook.deleted(id, teardown)).await;
+            if let (Some(hook), Some(teardown)) = (hook, teardown) {
+                hook.deleted(id.clone(), teardown).await; // clone: the hook goes on after the caller is answered
             }
             Ok(())
         }
@@ -293,14 +293,13 @@ where
 
     /// Transition subscriptions due at `cutoff`, publish one variant-owned
     /// deletion change for each, and withdraw what each left at the context
-    /// sources. A failing forwarding hook is logged rather than returned: the
-    /// transition stands either way.
+    /// sources. The transition stands whatever becomes of that.
     pub(crate) async fn expire_due(&self, target: &ContextTarget, cutoff: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
         let identifiers = self.records.expire_due(target, cutoff).await?;
         for identifier in &identifiers {
             self.emit_change(self.admission.variant.make_deleted(target.clone(), identifier.clone())).await; // clone: the policy outcome and change sink each own the branch and identifier.
-            if target.permits_federation() {
-                self.run_hook(identifier, |hook| hook.expired(identifier)).await;
+            if let Some(hook) = self.hook_of(target) {
+                hook.expired(identifier.clone()).await; // clone: the hook goes on after the sweep has moved on
             }
         }
         Ok(identifiers)

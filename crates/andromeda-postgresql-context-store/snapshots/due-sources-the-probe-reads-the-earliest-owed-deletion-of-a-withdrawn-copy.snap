@@ -1,0 +1,12 @@
+---
+source: crates/andromeda-postgresql-context-store/src/pending_work/due_sources.rs
+---
+SELECT
+  (
+    SELECT
+      MIN("withdrawal_due_at")
+    FROM
+      "withdrawn_subscription_copies"
+    WHERE
+      "withdrawal_due_at" IS NOT NULL
+  )

@@ -5,7 +5,7 @@ use andromeda_context_space::snapshot_key::SnapshotKeyError;
 use andromeda_json_literal::admission::JsonLiteralError;
 use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
 use andromeda_ngsi_ld_geometry::geojson::GeometryError;
-use andromeda_ngsi_ld_lexicon::{identifier::IdentifierParseError, tenant::InvalidTenantName};
+use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonymError, identifier::IdentifierParseError, tenant::InvalidTenantName};
 use andromeda_ngsi_ld_query::{filter::filter_error::FilterError, term_expander::TermExpansionError};
 use andromeda_notification::{delivery_backoff::DeliveryBackoffError, delivery_lease::LeaseTermError, error::NotificationError};
 use andromeda_postgresql_attribute_instance::stored_members::StoredInstanceError;
@@ -47,6 +47,9 @@ pub(crate) enum UpgradeTestError {
     /// A Snapshot URI the test names is not one.
     #[error("a snapshot URI could not be read")]
     Identifier(#[from] IdentifierParseError),
+    /// A context source pseudonym the test names is not one.
+    #[error("a context source pseudonym could not be read")]
+    Pseudonym(#[from] ContextSourcePseudonymError),
     /// The broker's Snapshot store refused a step.
     #[error("the snapshot store failed")]
     Snapshot(#[from] SnapshotError),

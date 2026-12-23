@@ -1,0 +1,13 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/terms_statements.rs
+---
+INSERT INTO
+  "subscription_placement_terms" ("is_split_by_default", "receiver")
+VALUES
+  (TRUE, $1)
+ON CONFLICT
+  ("singleton")
+DO UPDATE SET
+  "is_split_by_default" = "excluded"."is_split_by_default",
+  "receiver" = "excluded"."receiver"
+1: String 'http://broker-a:1056/ngsi-ld/andromeda/v1/notifications'

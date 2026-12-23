@@ -24,7 +24,10 @@ use crate::{
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription_request::SubscriptionRequest};
-use andromeda_ngsi_ld_render::version::deletion::{DeletionEncoding, DeletionSite};
+use andromeda_ngsi_ld_render::version::{
+    deletion::{DeletionEncoding, DeletionSite},
+    filter_feature::FilterFeature,
+};
 use serde::Deserialize;
 use tracing::debug;
 
@@ -96,6 +99,14 @@ impl SubscriptionForwardAdmission {
         SubscriptionForwardAdmission::of(ForwardingOperation::UpdateSubscription, registration)
     }
 
+    /// Whether `registration` advertises the deletion of subscriptions, so a
+    /// caller can tell before it places a further copy whether the one it
+    /// replaces can be deleted.
+    #[must_use]
+    pub fn of_deletion(registration: &ContextSourceRegistration) -> SubscriptionForwardAdmission {
+        SubscriptionForwardAdmission::of(ForwardingOperation::DeleteSubscription, registration)
+    }
+
     /// Whether `registration` advertises `operation` (clause 5.8.1.4, "if the
     /// Context Source Registration indicates support for ...").
     fn of(operation: ForwardingOperation, registration: &ContextSourceRegistration) -> SubscriptionForwardAdmission {
@@ -119,6 +130,18 @@ impl SubscriptionForwardAdmission {
 pub fn reads_member_deletions(registration: &ContextSourceRegistration) -> Result<bool, FederationError> {
     let conformance = context_source_info(registration)?.ngsild_conformance;
     Ok(DeletionEncoding::for_target(conformance, DeletionSite::MergedMember).is_some())
+}
+
+/// Whether the source of `registration` knows `feature` of the filters a
+/// Subscription holds, as the version it declares does or, when it declares
+/// none, the version this broker conforms to (clause 4.3.6.6).
+///
+/// # Errors
+///
+/// As [`reads_member_deletions`].
+pub fn reads_filter_feature(registration: &ContextSourceRegistration, feature: FilterFeature) -> Result<bool, FederationError> {
+    let conformance = context_source_info(registration)?.ngsild_conformance;
+    Ok(feature.is_known_to(conformance))
 }
 
 /// The identity a source answers a created subscription with, when it echoes

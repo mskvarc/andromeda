@@ -74,9 +74,9 @@ impl RegistrationExpiry {
             return Ok(RegistrationExpiryOutcome { expired: Vec::new() });
         };
         self.census.release(registrations.len());
-        if let Some(hook) = self.removal_hook.as_deref() {
+        if let Some(hook) = &self.removal_hook {
             for removed in &registrations {
-                hook.removed(removed).await;
+                Arc::clone(hook).removed(removed.clone()).await; // clone: the announced changes name the registrations too
             }
         }
         let mut expired = Vec::with_capacity(registrations.len());

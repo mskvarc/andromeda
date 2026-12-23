@@ -8,6 +8,7 @@
 
 use crate::store::removed_registration::RemovedRegistration;
 use futures::future::BoxFuture;
+use std::sync::Arc;
 
 /// Observes registrations being deleted or expired to tear down their
 /// distributed counterparts.
@@ -15,10 +16,7 @@ pub trait RegistrationRemovalHook: Send + Sync + 'static {
     /// The registration `removed` names was removed together with the records
     /// of its copies; tear down what it left standing at its context source.
     /// Every step is attempted and a failure is the hook's to report: the
-    /// registration is gone either way.
-    fn removed<'life0, 'life1, 'async_trait>(&'life0 self, removed: &'life1 RemovedRegistration) -> BoxFuture<'async_trait, ()>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait;
+    /// registration is gone either way, and whoever removed it waits for the
+    /// source only as long as the hook has it wait.
+    fn removed(self: Arc<Self>, removed: RemovedRegistration) -> BoxFuture<'static, ()>;
 }

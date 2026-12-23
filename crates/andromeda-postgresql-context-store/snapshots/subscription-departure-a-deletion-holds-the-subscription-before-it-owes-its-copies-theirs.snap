@@ -1,0 +1,13 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_store/departure.rs
+---
+SELECT
+  "subscriptions"."subscription_key"
+FROM
+  "subscriptions"
+WHERE
+  "subscriptions"."id" = $1
+  AND "subscriptions"."kind" = $2
+FOR UPDATE
+1: String 'urn:ngsi-ld:Subscription:local'
+2: SmallInt 1

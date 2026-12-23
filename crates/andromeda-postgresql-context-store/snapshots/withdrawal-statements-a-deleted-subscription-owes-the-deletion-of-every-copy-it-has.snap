@@ -1,0 +1,42 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/withdrawal_statements.rs
+---
+INSERT INTO
+  "withdrawn_subscription_copies" (
+    "registration_id",
+    "remote_subscription_id",
+    "withdrawal_due_at"
+  )
+SELECT
+  "copies"."registration_id",
+  "copies"."remote_subscription_id",
+  CURRENT_TIMESTAMP + (make_interval(secs => $1))
+FROM
+  (
+    SELECT
+      "registration_id",
+      "remote_subscription_id"
+    FROM
+      "forwarded_subscriptions"
+    WHERE
+      "local_subscription_key" = $2
+    UNION ALL
+    (
+      SELECT
+        "registration_id",
+        "replacement_subscription_id"
+      FROM
+        "forwarded_subscription_placements"
+      WHERE
+        "local_subscription_key" = $3
+        AND "replacement_subscription_id" IS NOT NULL
+    )
+  ) AS "copies"
+ON CONFLICT
+  ("remote_subscription_id") DO NOTHING
+RETURNING
+  "registration_id",
+  "remote_subscription_id"
+1: Double 60
+2: BigInt 7
+3: BigInt 7

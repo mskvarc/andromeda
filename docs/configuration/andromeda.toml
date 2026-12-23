@@ -1577,6 +1577,8 @@ denied_addresses = []
 [federation.query]
 
 # What `splitEntities` means when a request or subscription leaves it unset.
+# After a change, the copies of subscriptions placed at context sources are
+# updated too.
 #
 # One of "split", "complete".
 split_entities = "complete"

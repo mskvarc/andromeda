@@ -9,8 +9,10 @@
 //! the other holders of an entity are found.
 
 pub(crate) mod answering_source;
+pub(crate) mod detached_steps;
 pub(crate) mod forwarding_maps;
 pub(crate) mod held_entities;
+pub(crate) mod held_moment;
 pub(crate) mod inert_ports;
 pub(crate) mod recording_router;
 pub(crate) mod recording_subscriptions;
@@ -21,11 +23,12 @@ pub(crate) mod stored_forms;
 pub(crate) mod subscribing_source;
 
 use crate::{
+    copy_members::CopyMember,
     error::SubscriptionForwardingError,
-    forwarder::ForwardDecision,
     inbound::Inbound,
     reassembly_harness::{
-        forwarding_maps::{ClaimKeeping, ForwardingMaps},
+        detached_steps::DetachedSteps,
+        forwarding_maps::ForwardingMaps,
         held_entities::HeldEntities,
         inert_ports::{AcceptingEndpoints, NoLocalTypes, offline_engine},
         recording_router::RecordingRouter,
@@ -35,8 +38,15 @@ use crate::{
     },
     receiver::ReceiverEndpoint,
     service::SubscriptionForwardingService,
+    withdrawal_ledger::WithdrawalLedger,
 };
-use andromeda_configuration::schema::{federation::FederationConfig, request_limits::RequestLimitsConfig};
+use andromeda_configuration::schema::{
+    federation::{
+        FederationConfig,
+        query::{FederatedQueryConfig, SplitEntitiesDefault},
+    },
+    request_limits::RequestLimitsConfig,
+};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_delivery::{dispatch::TransportDispatcher, http::config::HttpTransportConfig, mqtt::config::MqttPoolConfig};
 use andromeda_entity::{
@@ -47,17 +57,19 @@ use andromeda_entity::{
 use andromeda_federation::{FederationService, local_source::LocalSource};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
-use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, identifier::Identifier};
-use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription::Subscription};
+use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_number::json_value::json_text::json_text;
 use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
 };
-use andromeda_registration::store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting};
+use andromeda_registration::{
+    removal_hook::RegistrationRemovalHook,
+    store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting, removed_registration::RemovedRegistration},
+};
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
-    deleted_members::DeletedMembers,
     error::SubscriptionError,
     filter_admission::SubscriptionFilterAdmission,
     forwarding_hook::{ForwardedCopy, SubscriptionForwardingHook},
@@ -65,6 +77,7 @@ use andromeda_subscription::{
     subscription_admission::SubscriptionAdmission,
 };
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
+use enumset::EnumSet;
 use sonic_rs::Value;
 use std::{sync::Arc, time::Duration};
 use url::Url;
@@ -84,6 +97,9 @@ pub(crate) fn default_iri(name: &str) -> &'static str {
     format!("{DEFAULT_CONTEXT}{name}").leak()
 }
 
+/// The patience of a scene whose requests are to see their steps end.
+const LONGER_THAN_ANY_TEST: Duration = Duration::from_secs(60);
+
 /// What one scene holds beyond the local subscription's endpoint.
 #[derive(Default)]
 pub(crate) struct SceneSpec {
@@ -101,10 +117,19 @@ pub(crate) struct SceneSpec {
     pub(crate) registration_failures: usize,
     /// The copies of the local subscription the sources hold.
     pub(crate) copies: Vec<ForwardedCopy>,
+    /// The members each of those sources holds in its copy.
+    pub(crate) held_members: EnumSet<CopyMember>,
     /// Whether the store holds the companion the mappings link.
     pub(crate) companion: StoredCompanion,
-    /// How the mappings keep the copies placements claim.
-    pub(crate) claims: ClaimKeeping,
+    /// What the deployment defaults `splitEntities` to, absent for complete
+    /// entities.
+    pub(crate) split_default: Option<SplitEntitiesDefault>,
+    /// The endpoint the local subscription notifies, absent for the one the
+    /// scene's receiver serves.
+    pub(crate) notified: Option<String>,
+    /// How long a request waits for the sources, absent for longer than any test
+    /// takes.
+    pub(crate) patience: Option<Duration>,
 }
 
 /// Whether the store holds the companion the mappings link to the local
@@ -121,14 +146,17 @@ pub(crate) enum StoredCompanion {
 /// The distributed subscription side under test and the doubles around it.
 pub(crate) struct ReassemblyScene {
     /// The service under test.
-    service: SubscriptionForwardingService,
+    service: Arc<SubscriptionForwardingService>,
+    /// What runs the steps of the service.
+    steps: Arc<DetachedSteps>,
     /// The subscription store, which counts slots claimed and outcomes recorded.
     subscriptions: Arc<RecordingSubscriptions>,
-    /// The mappings, which count how often the copies were asked for and note
-    /// every claim.
+    /// The mappings and the ledgers of what is owed.
     maps: Arc<ForwardingMaps>,
     /// The platform route, which notes every identifier routed and forgotten.
     router: Arc<RecordingRouter>,
+    /// The registrations, which a test can change or make unreadable.
+    registrations: Arc<ScriptedRegistrations>,
     /// The loopback receiver the local subscription's endpoint names.
     receiver: MockServer,
     /// The endpoint of the local subscription, which the receiver serves.
@@ -164,8 +192,9 @@ pub(crate) fn companion_subscription() -> Identifier {
 }
 
 /// A forwarding service choosing among the registrations `store` holds, with
-/// no Entity held locally and only embedded contexts resolved.
-fn federation_over(store: &Arc<ScriptedRegistrations>) -> FederationService {
+/// no Entity held locally and only embedded contexts resolved, `splitEntities`
+/// defaulting to `split_default`.
+fn federation_over(store: &Arc<ScriptedRegistrations>, split_default: SplitEntitiesDefault) -> FederationService {
     FederationService::new(
         Arc::clone(store) as Arc<dyn RegistrationDirectory>,
         Arc::clone(store) as Arc<dyn RegistrationRouting>,
@@ -176,7 +205,13 @@ fn federation_over(store: &Arc<ScriptedRegistrations>) -> FederationService {
             ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &FederationConfig {
+            query: FederatedQueryConfig {
+                split_entities: split_default,
+                ..FederatedQueryConfig::default()
+            },
+            ..FederationConfig::default()
+        },
     )
     .expect("the federation service builds")
 }
@@ -191,12 +226,15 @@ impl ReassemblyScene {
             sender_information,
             registration_failures,
             copies,
+            held_members,
             companion,
-            claims,
+            split_default,
+            notified,
+            patience,
         } = spec;
         let receiver = MockServer::start().await;
         Mock::given(method("POST")).respond_with(ResponseTemplate::new(204)).mount(&receiver).await;
-        let endpoint = format!("{}/subscriber", receiver.uri());
+        let endpoint = notified.unwrap_or_else(|| format!("{}/subscriber", receiver.uri()));
         let local = stored_subscription(&subscription_members, &endpoint);
         let stored = match companion {
             StoredCompanion::Held => vec![local, stored_companion()],
@@ -209,7 +247,7 @@ impl ReassemblyScene {
             copy_subscription(),
             companion_subscription(),
             copies,
-            claims,
+            held_members,
         ));
         let router = Arc::new(RecordingRouter::default());
         let transport = TransportDispatcher::new(HttpTransportConfig::default(), MqttPoolConfig::default()).expect("the dispatcher builds");
@@ -230,7 +268,7 @@ impl ReassemblyScene {
         );
         let held = Arc::new(HeldEntities::new(held));
         let store = Arc::new(ScriptedRegistrations::new(registrations, sender_of(&sender_information), registration_failures));
-        let federation = federation_over(&store);
+        let federation = federation_over(&store, split_default.unwrap_or(SplitEntitiesDefault::Complete));
         let entity_query = EntityQueryService::builder()
             .retrieved_entities(held.clone())
             .query_store(held)
@@ -245,6 +283,7 @@ impl ReassemblyScene {
             .language_targeting(LanguageTargeting::Specification)
             .filter_complexity(filter_complexity_limits(&RequestLimitsConfig::default()))
             .build();
+        let steps = Arc::new(DetachedSteps::new(patience.unwrap_or(LONGER_THAN_ANY_TEST)));
         let service = SubscriptionForwardingService::builder()
             .live_target(ContextTarget::Live)
             .receiver(ReceiverEndpoint::from_advertised(&Url::parse("http://broker.example:1056").expect("a valid origin")).expect("a hierarchical origin"))
@@ -254,19 +293,24 @@ impl ReassemblyScene {
             .csource_subscriptions(Arc::new(csource_subscriptions))
             .mappings(maps.clone())
             .redirects(maps.clone())
+            .withdrawals(maps.clone())
             .router(router.clone())
-            .directory(store)
+            .directory(store.clone())
+            .routing(store.clone())
             .federation(Arc::new(federation))
             .entity_query(Arc::new(entity_query))
             .transport(Arc::new(transport))
             .engine(offline_engine())
             .placement_lease(PLACEMENT_LEASE)
+            .steps(steps.clone())
             .build();
         ReassemblyScene {
-            service,
+            service: Arc::new(service),
+            steps,
             subscriptions,
             maps,
             router,
+            registrations: store,
             receiver,
             endpoint,
             returned: 0,
@@ -303,19 +347,9 @@ impl ReassemblyScene {
         self.subscriptions.successes()
     }
 
-    /// How many times the copies of the local subscription were asked for.
-    pub(crate) fn copies_asked(&self) -> usize {
-        self.maps.copies_asked()
-    }
-
     /// The subscriptions deleted from the store, companions included.
     pub(crate) fn deleted_subscriptions(&self) -> Vec<Identifier> {
         self.subscriptions.deleted()
-    }
-
-    /// The registrations whose copy mapping was removed.
-    pub(crate) fn removed_mappings(&self) -> Vec<Identifier> {
-        self.maps.removed()
     }
 
     /// The mappings, for a double that reads them while a request is in flight.
@@ -329,8 +363,13 @@ impl ReassemblyScene {
         Arc::clone(&self.router)
     }
 
+    /// The registrations the tenant holds.
+    pub(crate) fn registrations(&self) -> &ScriptedRegistrations {
+        &self.registrations
+    }
+
     /// The companion the mappings link to the local subscription.
-    pub(crate) fn linked_companion(&self) -> Identifier {
+    pub(crate) fn linked_companion(&self) -> Option<Identifier> {
         self.maps.companion()
     }
 
@@ -366,51 +405,112 @@ impl ReassemblyScene {
         self.subscriptions.most_updates_at_once()
     }
 
-    /// The local subscription as the store holds it.
-    async fn stored(&self) -> Subscription {
-        self.service
-            .lookup
-            .get(&ContextTarget::Live, &local_subscription())
-            .await
-            .expect("the store answers")
-            .expect("the local subscription is stored")
-            .subscription
+    /// Hold `registration`, and place a reduced copy of the local subscription
+    /// at its source, as a step of the subscription does at one it finds
+    /// matching with no copy there.
+    pub(crate) async fn place_at(&self, registration: &ContextSourceRegistration) -> Result<(), SubscriptionForwardingError> {
+        self.registrations.replace(registration.clone());
+        let local = local_subscription();
+        let rule = self.service.standing_rule(&local).await?.expect("the companion mirrors the subscription");
+        self.service.claim_placement(&local, registration, self.service.placement_lease).await?;
+        self.service.bring_copy(&local, &registration.id, &rule).await
     }
 
-    /// Place a reduced copy of the local subscription at `registration`'s
-    /// source the way the subscription's creation places it at a registration
-    /// that already matches.
-    pub(crate) async fn place_as_at_creation(&self, registration: &ContextSourceRegistration) -> Result<(), SubscriptionForwardingError> {
-        self.service
-            .apply_forward_decision(&self.stored().await, registration, ForwardDecision::Create, &DeletedMembers::default())
-            .await
+    /// Run `change` once the next read of a subscription has returned, as a
+    /// transaction that commits right after it.
+    pub(crate) fn after_the_next_read(&self, change: impl FnOnce() + Send + 'static) {
+        self.subscriptions.after_the_next_read(change);
     }
 
-    /// Tell the service the local subscription was created as the store
-    /// holds it, by a request that passed through no context source.
-    pub(crate) async fn create(&self) -> Result<(), SubscriptionError> {
-        SubscriptionForwardingHook::created(&self.service, &self.stored().await, &[]).await
+    /// Bring the copy at `registration` up to date by the rule the companion gave
+    /// before `change` was committed.
+    pub(crate) async fn bring_by_the_rule_before(&self, registration: &Identifier, change: impl FnOnce()) -> Result<(), SubscriptionForwardingError> {
+        let local = local_subscription();
+        let rule = self.service.standing_rule(&local).await?.expect("the companion mirrors the subscription");
+        change();
+        self.service.bring_copy(&local, registration, &rule).await
     }
 
-    /// Run one pass of the background resumption of abandoned placements.
-    pub(crate) async fn resume_stale_placements(&self) -> Result<(), SubscriptionForwardingError> {
-        self.service.resume_stale_placements().await
+    /// Delete `registration` as its deletion does: the records of the copies at
+    /// its source go with it, each is owed its own deletion, and the service is
+    /// told what was removed.
+    pub(crate) async fn remove_registration(&self, registration: &ContextSourceRegistration) -> Result<(), SubscriptionForwardingError> {
+        let withdrawn = self.maps.withdraw_copy(&local_subscription(), &registration.id).await?;
+        self.registrations.remove(&registration.id);
+        let removed = RemovedRegistration {
+            registration: registration.clone(),
+            forwarded: withdrawn.into_iter().map(|copy| copy.remote_subscription).collect(),
+        };
+        (Arc::clone(&self.service) as Arc<dyn RegistrationRemovalHook>).removed(removed).await;
+        Ok(())
+    }
+
+    /// Create the local subscription as the store holds it, by a request that
+    /// passed through no context source.
+    pub(crate) async fn create(&self) {
+        self.create_through(&[]).await;
+    }
+
+    /// Create the local subscription as the store holds it, by a request that
+    /// had passed through `encountered_sources`: what the transaction of the
+    /// creation owes is owed, and the service is told of it.
+    pub(crate) async fn create_through(&self, encountered_sources: &[ContextSourcePseudonym]) {
+        self.maps.record_creation(encountered_sources);
+        self.follow_write().await;
+    }
+
+    /// Run one pass of the background task over everything overdue.
+    pub(crate) async fn settle_overdue(&self) -> Result<(), SubscriptionForwardingError> {
+        self.service.settle_overdue().await
+    }
+
+    /// End every step under way, as the stop of the process or the unloading of
+    /// the tenant does.
+    pub(crate) async fn stop(&self) {
+        self.steps.stop().await;
     }
 
     /// Tell the service the expiry sweep transitioned the local subscription.
-    pub(crate) async fn expire(&self) -> Result<(), SubscriptionError> {
-        SubscriptionForwardingHook::expired(&self.service, &local_subscription()).await
+    pub(crate) async fn expire(&self) {
+        (Arc::clone(&self.service) as Arc<dyn SubscriptionForwardingHook>)
+            .expired(local_subscription())
+            .await;
     }
 
-    /// Tell the service the local subscription was updated to the state the
-    /// store holds, deleting no member.
-    pub(crate) async fn update_to_stored(&self) -> Result<(), SubscriptionError> {
-        self.update_deleting(&DeletedMembers::default()).await
+    /// Update the local subscription to the state the store holds: what the
+    /// transaction of the update owes is owed, and the service is told of it.
+    pub(crate) async fn update(&self) {
+        self.commit_update();
+        self.follow_write().await;
     }
 
-    /// Tell the service the local subscription was updated to the state the
-    /// store holds by an update that took `deleted` from its copies.
-    pub(crate) async fn update_deleting(&self, deleted: &DeletedMembers) -> Result<(), SubscriptionError> {
-        SubscriptionForwardingHook::updated(&self.service, &self.stored().await, deleted).await
+    /// Write what the transaction of an update of the local subscription does.
+    pub(crate) fn commit_update(&self) {
+        self.subscriptions.touch(&local_subscription());
+        self.maps.owe_subscription_update();
+    }
+
+    /// Tell the service the local subscription was written, by a transaction that
+    /// wrote its debts already.
+    pub(crate) async fn follow_write(&self) {
+        (Arc::clone(&self.service) as Arc<dyn SubscriptionForwardingHook>)
+            .written(local_subscription())
+            .await;
+    }
+
+    /// Delete the local subscription as its deletion does: what it leaves
+    /// standing is read, its row and its companion's go with what they owe, and
+    /// the service is told of it once `between` ran.
+    pub(crate) async fn delete_with(&self, between: impl Future<Output = ()>) -> Result<(), SubscriptionError> {
+        let hook = Arc::clone(&self.service) as Arc<dyn SubscriptionForwardingHook>;
+        let teardown = hook.teardown_of(&local_subscription()).await?;
+        between.await;
+        self.subscriptions.remove(&local_subscription());
+        if let Some(companion) = self.maps.companion() {
+            self.subscriptions.remove(&companion);
+        }
+        self.maps.delete_local();
+        hook.deleted(local_subscription(), teardown).await;
+        Ok(())
     }
 }

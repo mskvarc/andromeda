@@ -6,6 +6,15 @@
 //! copy forwarded to a context source. Subscription policy states those
 //! moments here and stays ignorant of registrations, forwarding and transport.
 //!
+//! Each moment names the subscription alone. The hook reads it as the store
+//! holds it when it acts, so of two updates that overtake each other the later
+//! one is what every copy ends up holding. What a hook does not finish is no
+//! matter of the moment it was told of: the store owes the companion and the
+//! copies an update in the transaction that writes the subscription, and owes
+//! the copies their deletion in the one that deletes it. The context sources the
+//! creating request had passed through are stored with the subscription, so the
+//! hook reads them there.
+//!
 //! A deletion is two moments, not one. The store removes a subscription's
 //! forwarding mappings together with the subscription itself, so what the
 //! deletion must tear down elsewhere is captured as a [`SubscriptionTeardown`]
@@ -17,10 +26,10 @@
 //! the companion and every forwarded copy then, leaving the context sources as
 //! a deletion would; a revived subscription is provisioned afresh by its update.
 
-use crate::{deleted_members::DeletedMembers, error::SubscriptionError};
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
-use andromeda_ngsi_ld_model::subscription::Subscription;
+use crate::error::SubscriptionError;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use futures::future::BoxFuture;
+use std::sync::Arc;
 
 /// A copy of a local subscription placed at one registration's context source
 /// (clause 5.8.1.4).
@@ -44,36 +53,15 @@ pub struct SubscriptionTeardown {
 
 /// Observes committed entity-subscription lifecycle changes to drive their
 /// distributed counterparts.
+///
+/// Each moment but the capture of a teardown is reported after it has
+/// committed, and the hook answers for what becomes of it: whoever reports it is
+/// told nothing, and waits for the context sources only as long as the hook has
+/// it wait.
 pub trait SubscriptionForwardingHook: Send + Sync + 'static {
-    /// A subscription was created and stored.
-    ///
-    /// `encountered_sources` are the `Via`-listed context source pseudonyms the
-    /// creating request already passed through (Table 6.3.18-2); the hook must
-    /// not forward a companion copy back to any of them.
-    fn created<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        subscription: &'life1 Subscription,
-        encountered_sources: &'life2 [ContextSourcePseudonym],
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait;
-
-    /// A subscription was updated; `subscription` is its merged state and
-    /// `deleted` the members the update took from its copies, which a copy at
-    /// a context source still holds (clauses 5.8.1.4 and 5.8.2.4).
-    fn updated<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        subscription: &'life1 Subscription,
-        deleted: &'life2 DeletedMembers,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait;
+    /// The subscription `id` was created or updated and stored (clauses 5.8.1.4
+    /// and 5.8.2.4).
+    fn written(self: Arc<Self>, id: Identifier) -> BoxFuture<'static, ()>;
 
     /// What deleting the subscription `id` must tear down, read before its row
     /// and the mappings that cascade with it are deleted.
@@ -88,22 +76,9 @@ pub trait SubscriptionForwardingHook: Send + Sync + 'static {
 
     /// The subscription `id` was deleted, and `teardown` is what it left
     /// standing elsewhere.
-    fn deleted<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        id: &'life1 Identifier,
-        teardown: &'life2 SubscriptionTeardown,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait;
+    fn deleted(self: Arc<Self>, id: Identifier, teardown: SubscriptionTeardown) -> BoxFuture<'static, ()>;
 
     /// The subscription `id` expired; its row and forwarding mappings still
     /// exist, and everything it left standing elsewhere is withdrawn.
-    fn expired<'life0, 'life1, 'async_trait>(&'life0 self, id: &'life1 Identifier) -> BoxFuture<'async_trait, Result<(), SubscriptionError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait;
+    fn expired(self: Arc<Self>, id: Identifier) -> BoxFuture<'static, ()>;
 }

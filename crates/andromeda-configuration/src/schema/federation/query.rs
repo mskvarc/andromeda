@@ -69,7 +69,9 @@ pub enum FederatedAggregation {
 pub struct FederatedQueryConfig {
     /// What `splitEntities` means when a request or subscription leaves it
     /// unset (clauses 4.3.6.7, 5.2.12, 5.8.6, 5.14.4.4): `complete` or `split`.
-    #[schemars(description = "What `splitEntities` means when a request or subscription leaves it unset.")]
+    #[schemars(
+        description = "What `splitEntities` means when a request or subscription leaves it unset. After a change, the copies of subscriptions placed at context sources are updated too."
+    )]
     pub split_entities: SplitEntitiesDefault,
     /// The most distinct entities one federated query gathers from the local
     /// store and every Context Source it walks together, an entity several

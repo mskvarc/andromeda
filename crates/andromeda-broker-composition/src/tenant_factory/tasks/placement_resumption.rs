@@ -1,6 +1,7 @@
-//! The pass that places again the subscription copies whose placement was cut
-//! off before the context source answered, and updates the companions and
-//! copies owed an update (clauses 5.8.1.4 and 5.8.2.4).
+//! The pass that places the subscription copies no context source has
+//! confirmed, updates the companions and copies owed an update, and deletes the
+//! withdrawn copies a source still holds (clauses 5.8.1.4, 5.8.2.4 and
+//! 5.8.5.4).
 
 use crate::tenant_factory::{
     assembly_invariant::AssemblyInvariant,
@@ -23,20 +24,22 @@ use andromeda_task_runtime::{
 };
 use std::{sync::Arc, time::Duration};
 
-/// How often the pass runs once an abandoned claim or an owed update is due.
-/// An abandoned copy reaches its source at most this long after its claim's
-/// lease ends, and an owed update at most this long after it falls due.
+/// How often the pass runs once a claim, an owed update or an owed deletion is
+/// due. The first starts once the tenant is loaded, since one woken for what it
+/// owes can be unloaded before a second. The next starts this long after the last
+/// one began, or once that one has ended when it took longer. A pass with a
+/// backlog goes on for most of it.
 const RESUMPTION_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Register the task that, every [`RESUMPTION_INTERVAL`] the pacer admits,
-/// places again each copy whose claim outlived its lease, then updates each
-/// companion and copy whose owed update is due.
+/// brings each companion and copy that has fallen due up to date and deletes
+/// each withdrawn copy whose deletion has.
 ///
 /// The tenant's obligation read holds the earliest end of an unsettled claim's
-/// lease and the earliest owed update, so the pacer rests the pass while
-/// neither is due and wakes a dormant tenant when one is. The task is
-/// observed, not tenant-degrading, and a claim or update a pass could not
-/// carry out stays for a later one.
+/// lease and the earliest owed update and deletion, so the pacer rests the pass
+/// while none is due and wakes a dormant tenant when one is. The task is
+/// observed, not tenant-degrading, and what a pass could not carry out stays
+/// for a later one.
 ///
 /// # Errors
 ///
@@ -47,7 +50,7 @@ pub(super) fn register_placement_resumption(
     pacer: Arc<BackgroundPacer>,
     forwarding: Arc<SubscriptionForwardingService>,
 ) -> Result<(), TenantAssemblyError> {
-    let schedule = PeriodicSchedule::new(RESUMPTION_INTERVAL, InitialExecution::AfterCadence, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
+    let schedule = PeriodicSchedule::new(RESUMPTION_INTERVAL, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
     let name = TaskName::try_from("subscription-copy-resumption").map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
@@ -61,8 +64,7 @@ pub(super) fn register_placement_resumption(
         async move {
             pacer
                 .run(Obligation::SubscriptionForwarding, async move {
-                    forwarding.resume_stale_placements().await.map_err(classify_resumption_failure)?;
-                    forwarding.redirect_overdue().await.map_err(classify_resumption_failure)
+                    forwarding.settle_overdue().await.map_err(classify_resumption_failure)
                 })
                 .await
         }
@@ -70,12 +72,10 @@ pub(super) fn register_placement_resumption(
     supervisor.register_scheduled(task).map_err(|error| AssemblyInvariant::from(error).into())
 }
 
-/// How the runtime treats a pass that could not read the abandoned claims or
-/// the owed updates. A
-/// store that failed, was saturated or was unreachable may answer the next
-/// pass, as every other store-backed task is retried, so a database error never
-/// stops the pass for good. Every other failure needs a change before a pass
-/// can succeed.
+/// How the runtime treats a pass that could not read what is due. A store that
+/// failed, was saturated or was unreachable may answer the next pass, as every
+/// other store-backed task is retried, so a database error never stops the pass
+/// for good. Every other failure needs a change before a pass can succeed.
 const fn classify_resumption_failure(error: SubscriptionForwardingError) -> TaskFailure<SubscriptionForwardingError> {
     let class = match &error {
         SubscriptionForwardingError::Persistence(_) | SubscriptionForwardingError::StoreSaturated | SubscriptionForwardingError::StoreUnavailable => {

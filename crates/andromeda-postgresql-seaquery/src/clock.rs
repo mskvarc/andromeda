@@ -14,7 +14,7 @@
 //! far that clock is from the database's, which a broker on another host
 //! always is by some amount.
 
-use crate::interval::make_interval_secs;
+use crate::{interval::make_interval_secs, literal::int_literal};
 use sea_query::{Expr, ExprTrait, Func, Iden, SimpleExpr};
 use std::time::Duration;
 
@@ -27,6 +27,11 @@ struct Now;
 #[derive(Iden, Clone, Copy)]
 #[iden = "CLOCK_TIMESTAMP"]
 struct ClockTimestamp;
+
+/// The `POWER(base, exponent)` function.
+#[derive(Iden, Clone, Copy)]
+#[iden = "POWER"]
+struct Power;
 
 /// PostgreSQL: `NOW()` - the instant the current transaction began.
 ///
@@ -65,11 +70,33 @@ pub fn span_after_transaction_start(span: Duration) -> SimpleExpr {
     after_transaction_start(Expr::val(span.as_secs_f64()))
 }
 
+/// [`after_transaction_start`] of a span that starts at `first` and doubles with
+/// each of the `doublings` the row counts, up to `ceiling`:
+/// `CURRENT_TIMESTAMP + make_interval(secs => LEAST(first * POWER(2, doublings), ceiling))`.
+///
+/// The count is read from the row the statement writes, so a retry is spaced by
+/// the attempts the row records without a round trip that reads them first.
+#[must_use]
+pub fn doubling_span_after_transaction_start(first: Duration, ceiling: Duration, doublings: SimpleExpr) -> SimpleExpr {
+    let grown = Expr::val(first.as_secs_f64()).mul(Func::cust(Power).args([int_literal(2), doublings]));
+    after_transaction_start(Func::least([grown, Expr::val(ceiling.as_secs_f64())]).into())
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::clock::{after_transaction_start, now, span_after_transaction_start, wall_clock};
+    use crate::clock::{after_transaction_start, doubling_span_after_transaction_start, now, span_after_transaction_start, wall_clock};
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query};
     use std::time::Duration;
+
+    #[test]
+    fn a_doubling_span_grows_with_the_count_the_row_holds_up_to_its_ceiling() {
+        let due = doubling_span_after_transaction_start(Duration::from_secs(60), Duration::from_secs(3_600), Expr::col(Alias::new("postponements")));
+        let sql = Query::select().expr(due).to_owned().to_string(PostgresQueryBuilder);
+        assert!(
+            sql.contains(r#"CURRENT_TIMESTAMP + (make_interval(secs => LEAST(60 * POWER(2, "postponements"), 3600)))"#),
+            "{sql}"
+        );
+    }
 
     #[test]
     fn now_renders_the_transaction_clock_call() {

@@ -1,167 +1,152 @@
-//! The mappings of a re-assembly test as the redirect ledger. Adopting a
-//! receiver other than the one adopted last owes it the companion and every
-//! copy the sources hold or a settled claim records, and the test makes a
-//! retry due at will rather than by waiting.
+//! The mappings of a re-assembly test as the redirect ledger.
 
 use crate::{
+    copy_members::CopyMember,
     error::SubscriptionForwardingError,
-    reassembly_harness::forwarding_maps::{ClaimLease, ForwardingMaps},
-    receiver::ReceiverEndpoint,
-    redirect_ledger::{OwedRedirect, RedirectLedger, RedirectTarget},
+    placement_terms::PlacementTerms,
+    reassembly_harness::forwarding_maps::{CopyRecord, ForwardingMaps, HeldDebt, due_again, key_of, taking_turns},
+    redirect_ledger::{DebtKey, OwedCopy, RedirectLedger, RedirectTarget},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use async_trait::async_trait;
-use std::time::{Duration, Instant};
+use enumset::EnumSet;
+use std::time::Instant;
 
-impl ForwardingMaps {
-    /// Whether `target` is owed an update.
-    pub(crate) fn owes(&self, target: &RedirectTarget) -> bool {
-        self.owed
-            .lock()
-            .expect("the owed redirects are never poisoned")
-            .iter()
-            .any(|(owed, _)| owed == target)
-    }
-
-    /// Whether `target` is owed an update that is not due yet.
-    pub(crate) fn owes_later(&self, target: &RedirectTarget) -> bool {
-        let now = Instant::now();
-        self.owed
-            .lock()
-            .expect("the owed redirects are never poisoned")
-            .iter()
-            .any(|(owed, due)| owed == target && *due > now)
-    }
-
-    /// Make every owed update due now, as the time it waits for would.
-    pub(crate) fn end_redirect_retries(&self) {
-        let now = Instant::now();
-        self.owed
-            .lock()
-            .expect("the owed redirects are never poisoned")
-            .iter_mut()
-            .for_each(|(_, due)| *due = now);
-    }
-
-    /// Owe `target` an update from now, unless it is owed one already.
-    pub(super) fn owe(&self, target: RedirectTarget) {
-        let mut owed = self.owed.lock().expect("the owed redirects are never poisoned");
-        if !owed.iter().any(|(held, _)| *held == target) {
-            owed.push((target, Instant::now()));
-        }
-    }
-
-    /// The copy recorded at `registration`, as a kept claim or a note records it.
-    pub(super) fn copy_at(&self, registration: &Identifier) -> Option<ForwardedCopy> {
-        let kept = self
-            .records
-            .lock()
-            .expect("the claim records are never poisoned")
-            .iter()
-            .find(|record| record.registration == *registration)
-            .map(|record| ForwardedCopy {
-                registration: record.registration.clone(),
-                remote_subscription: record.remote.clone(),
-            });
-        kept.or_else(|| {
-            self.claimed
-                .lock()
-                .expect("the claims are never poisoned")
-                .iter()
-                .rev()
-                .find(|claim| claim.registration == *registration)
-                .cloned()
-        })
-    }
-
-    /// Forget every owed update whose target `forgotten` picks.
-    pub(super) fn forget_redirects(&self, forgotten: impl Fn(&RedirectTarget) -> bool) {
-        self.owed
-            .lock()
-            .expect("the owed redirects are never poisoned")
-            .retain(|(owed, _)| !forgotten(owed));
-    }
+/// Put `debt` off once more.
+fn put_off(debt: &mut HeldDebt) {
+    debt.due = Some(due_again(debt.postponements));
+    debt.postponements += 1;
 }
 
 #[async_trait]
 impl RedirectLedger for ForwardingMaps {
-    async fn adopt_receiver(&self, receiver: &ReceiverEndpoint) -> Result<(), SubscriptionForwardingError> {
-        let mut adopted = self.adopted.lock().expect("the adopted receiver is never poisoned");
-        if adopted.as_ref() == Some(receiver) {
+    async fn adopt_terms(&self, terms: &PlacementTerms) -> Result<(), SubscriptionForwardingError> {
+        let mut rows = self.rows();
+        let last = rows.adopted.replace(terms.clone());
+        if last.as_ref() == Some(terms) {
             return Ok(());
         }
-        *adopted = Some(receiver.clone());
-        drop(adopted);
-        self.owe(RedirectTarget::Companion);
-        let held = self.copies.lock().expect("the copies are never poisoned").clone();
-        let settled: Vec<ForwardedCopy> = self
-            .records
-            .lock()
-            .expect("the claim records are never poisoned")
-            .iter()
-            .filter(|record| record.lease == ClaimLease::Settled)
-            .map(|record| ForwardedCopy {
-                registration: record.registration.clone(),
-                remote_subscription: record.remote.clone(),
-            })
-            .collect();
-        held.into_iter().chain(settled).for_each(|copy| self.owe(RedirectTarget::Copy(copy)));
-        Ok(())
-    }
-
-    async fn overdue_redirects(&self, limit: u32) -> Result<Vec<OwedRedirect>, SubscriptionForwardingError> {
         let now = Instant::now();
-        let mut due: Vec<(RedirectTarget, Instant)> = self
-            .owed
-            .lock()
-            .expect("the owed redirects are never poisoned")
+        if last.is_none_or(|last| last.receiver != terms.receiver) {
+            rows.owe_companion(now);
+        }
+        rows.owe_copies(now, |_| true);
+        drop(rows);
+        Ok(())
+    }
+
+    async fn overdue_companions(&self, _limit: u32) -> Result<Vec<Identifier>, SubscriptionForwardingError> {
+        let now = Instant::now();
+        let due = self.rows().companion_debt.as_ref().and_then(|debt| debt.due);
+        Ok(due.filter(|due| *due <= now).map(|_| self.local.clone()).into_iter().collect())
+    }
+
+    async fn overdue_copies(&self, limit: u32) -> Result<Vec<OwedCopy>, SubscriptionForwardingError> {
+        let now = Instant::now();
+        let owed = |copy: &CopyRecord, due: Instant| {
+            (
+                copy.registration.clone(),
+                due,
+                OwedCopy {
+                    local: self.local.clone(),
+                    registration: copy.registration.clone(),
+                },
+            )
+        };
+        let rows = self.rows();
+        let claimed = rows
+            .copies
             .iter()
-            .filter(|(_, due)| *due <= now)
-            .cloned()
-            .collect();
-        due.sort_by_key(|(target, due)| (matches!(target, RedirectTarget::Copy(_)), *due));
-        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-        let companions = due.iter().filter(|(target, _)| *target == RedirectTarget::Companion).take(limit);
-        let copies = due.iter().filter(|(target, _)| matches!(target, RedirectTarget::Copy(_))).take(limit);
-        Ok(companions
-            .chain(copies)
-            .map(|(target, _)| OwedRedirect {
-                local: self.local.clone(),
-                target: target.clone(),
+            .filter_map(|copy| {
+                copy.claim
+                    .as_ref()
+                    .filter(|claim| claim.lease_until <= now)
+                    .map(|claim| owed(copy, claim.lease_until))
             })
-            .collect())
+            .collect();
+        let owing = rows
+            .copies
+            .iter()
+            .filter(|copy| copy.claim.as_ref().is_none_or(|claim| claim.lease_until > now))
+            .filter_map(|copy| {
+                copy.debt
+                    .as_ref()
+                    .and_then(|debt| debt.due)
+                    .filter(|due| *due <= now)
+                    .map(|due| owed(copy, due))
+            })
+            .collect();
+        drop(rows);
+        let mut overdue = taking_turns(claimed, limit);
+        overdue.extend(taking_turns(owing, limit));
+        Ok(overdue)
     }
 
-    async fn owes_update(&self, _local: &Identifier, copy: &ForwardedCopy) -> Result<bool, SubscriptionForwardingError> {
-        Ok(self.owes(&RedirectTarget::Copy(copy.clone())))
-    }
-
-    async fn owe_update(&self, _local: &Identifier, copy: &ForwardedCopy, after: Duration) -> Result<(), SubscriptionForwardingError> {
-        let target = RedirectTarget::Copy(copy.clone());
-        let mut owed = self.owed.lock().expect("the owed redirects are never poisoned");
-        owed.retain(|(held, _)| *held != target);
-        owed.push((target, Instant::now() + after));
-        drop(owed);
+    async fn companion_updated(&self, _local: &Identifier, debt: DebtKey) -> Result<(), SubscriptionForwardingError> {
+        let mut rows = self.rows();
+        if key_of(rows.companion_debt.as_ref()) == Some(debt) {
+            rows.companion_debt = None;
+        }
+        drop(rows);
         Ok(())
     }
 
-    async fn redirected(&self, _local: &Identifier, target: &RedirectTarget) -> Result<(), SubscriptionForwardingError> {
-        self.owed
-            .lock()
-            .expect("the owed redirects are never poisoned")
-            .retain(|(owed, _)| owed != target);
+    async fn record_held(&self, _local: &Identifier, registration: &Identifier, members: EnumSet<CopyMember>) -> Result<(), SubscriptionForwardingError> {
+        if let Some(copy) = self.rows().copy_mut(registration) {
+            copy.held = members;
+        }
         Ok(())
     }
 
-    async fn postpone_redirect(&self, _local: &Identifier, target: &RedirectTarget, after: Duration) -> Result<(), SubscriptionForwardingError> {
-        let due = Instant::now() + after;
-        self.owed
-            .lock()
-            .expect("the owed redirects are never poisoned")
-            .iter_mut()
-            .filter(|(owed, _)| owed == target)
-            .for_each(|(_, owed_due)| *owed_due = due);
+    async fn copy_updated(
+        &self,
+        _local: &Identifier,
+        registration: &Identifier,
+        debt: DebtKey,
+        members: EnumSet<CopyMember>,
+    ) -> Result<(), SubscriptionForwardingError> {
+        if let Some(copy) = self.rows().copy_mut(registration) {
+            copy.held = members;
+            if key_of(copy.debt.as_ref()) == Some(debt) {
+                copy.debt = None;
+            }
+        }
+        Ok(())
+    }
+
+    async fn postpone(&self, _local: &Identifier, target: &RedirectTarget) -> Result<(), SubscriptionForwardingError> {
+        let mut rows = self.rows();
+        match target {
+            RedirectTarget::Companion => {
+                if let Some(debt) = &mut rows.companion_debt {
+                    put_off(debt);
+                }
+            }
+            RedirectTarget::CopyAt(registration) => {
+                if let Some(copy) = rows.copy_mut(registration) {
+                    if let Some(claim) = &mut copy.claim {
+                        claim.lease_until = due_again(claim.postponements);
+                        claim.postponements += 1;
+                    }
+                    if let Some(debt) = &mut copy.debt {
+                        put_off(debt);
+                    }
+                }
+            }
+        }
+        drop(rows);
+        Ok(())
+    }
+
+    async fn suspend(&self, _local: &Identifier, registration: &Identifier, debt: DebtKey) -> Result<(), SubscriptionForwardingError> {
+        if let Some(held) = self
+            .rows()
+            .copy_mut(registration)
+            .and_then(|copy| copy.debt.as_mut())
+            .filter(|held| held.key == i64::from(debt))
+        {
+            held.due = None;
+        }
         Ok(())
     }
 }

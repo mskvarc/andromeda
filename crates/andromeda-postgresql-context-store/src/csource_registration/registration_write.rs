@@ -22,7 +22,9 @@ use crate::{
         registration_store::{PostgresRegistrationStore, create_error},
     },
     store_fault::persistence_error,
+    subscription_forwarding::owed_changes::{OwingChange, owe},
 };
+use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_query::entity::compiled::CompiledEntityQuery;
@@ -48,6 +50,7 @@ use andromeda_registration::{
         written_registration::WrittenRegistration,
     },
 };
+use andromeda_subscription_forwarding::registration_change::CopyRelevance;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
@@ -66,6 +69,9 @@ pub(super) struct PostgresRegistrationWrite<'store> {
     entity_type_names: &'store dyn NameLookup<EntityTypeName>,
     /// The claim the write makes, a proxied one holding the claim lock alone.
     claim: RegistrationClaim,
+    /// The registration an update holds, as it stands before the write, `None`
+    /// for a creation.
+    held: Option<Box<ContextSourceRegistration>>,
 }
 
 impl PostgresRegistrationWrite<'_> {
@@ -85,6 +91,7 @@ impl PostgresRegistrationWrite<'_> {
             attribute_names: store.attribute_names.as_ref(),
             entity_type_names: store.entity_type_names.as_ref(),
             claim,
+            held: None,
         })
     }
 
@@ -110,6 +117,7 @@ impl PostgresRegistrationWrite<'_> {
                 .map_err(|error| persistence_error::<RegistrationError>(error))?;
             return Ok(None);
         };
+        write.held = Some(Box::new(registration.clone())); // clone: the caller resolves its update against the registration while the write keeps what it replaces
         Ok(Some(HeldRegistration {
             registration,
             write: Box::new(write),
@@ -159,7 +167,7 @@ impl RegistrationWrite for PostgresRegistrationWrite<'_> {
     }
 
     async fn update(self: Box<Self>, id: &Identifier, values: &ResolvedCsrUpdate) -> Result<RegistrationMutation<WrittenRegistration>, RegistrationError> {
-        update(self.transaction, self.attribute_names, id, values).await
+        update(self.transaction, self.attribute_names, self.held.as_deref(), id, values).await
     }
 }
 
@@ -195,11 +203,13 @@ async fn create(
     Ok(WrittenRegistration { revision, registration })
 }
 
-/// Replace a registration with a resolved value set and its information rows
-/// in `transaction` and commit it, returning the registration as written.
+/// Replace the registration `held` with a resolved value set and its
+/// information rows in `transaction` and commit it, returning the registration as
+/// written.
 async fn update(
     mut transaction: SharedTransaction,
     attribute_names: &dyn NameLookup<AttributeName>,
+    held: Option<&ContextSourceRegistration>,
     id: &Identifier,
     values: &ResolvedCsrUpdate,
 ) -> Result<RegistrationMutation<WrittenRegistration>, RegistrationError> {
@@ -223,6 +233,14 @@ async fn update(
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     let registration = written(&mut transaction, id, &information.key_names()).await?;
+    // Each copy held at the context source is reduced to what the registration
+    // matches, so the update and what it owes them commit together.
+    // One that changes nothing they are written from, such as a renewal, owes
+    // them nothing.
+    match held.map_or(CopyRelevance::Relevant, |held| CopyRelevance::of_update(held, &registration)) {
+        CopyRelevance::Relevant => owe::<RegistrationError>(&mut transaction, &ContextTarget::Live, OwingChange::RegistrationUpdated(id)).await?,
+        CopyRelevance::Irrelevant => {}
+    }
     let revision = advance_and_commit::<RegistrationError>(transaction).await?;
     Ok(RegistrationMutation::Applied(WrittenRegistration { revision, registration }))
 }

@@ -1,148 +1,380 @@
-//! The identifier mappings of a re-assembly test, with one local subscription,
-//! the copy a source holds of it, and the companion that mirrors it. A copy
-//! withdrawn is forgotten. A copy claimed, settled or recorded is noted in the
-//! order it was.
-//!
-//! How a claim is kept is the scene's choice. Noted, it is not added to the
-//! copies the sources hold, so the placements of one test are compared off the
-//! source, and only a source the scene says holds a copy declines a claim.
-//! Kept, it is a record as the store keeps one, with a lease the test ends at
-//! will rather than by waiting.
+//! The mappings and the ledgers of a re-assembly test, kept as the store keeps
+//! them: one local subscription, its companion, the copies the sources hold of
+//! it with their claims and debts, and the copies withdrawn. What time does to
+//! a lease or a debt a test does at will, and what the transaction of a change
+//! owes a test asks for.
 
 use crate::{
-    error::SubscriptionForwardingError,
-    forwarded_claim::{ClaimOrigin, ForwardedClaim, HeldCopy, StaleClaim},
-    mapping::SubscriptionForwardingStore,
-    receiver::ReceiverEndpoint,
-    redirect_ledger::RedirectTarget,
+    copy_members::CopyMember,
+    placement_terms::PlacementTerms,
+    redirect_ledger::{DebtKey, RedirectTarget},
+    update_retry::UPDATE_RETRY,
 };
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_retry::retry_number::RetryNumber;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
-use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use enumset::EnumSet;
 use std::{
-    sync::{
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    collections::HashMap,
+    mem,
+    num::NonZeroU32,
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
+/// The mappings as the subscription forwarding store.
+mod mappings;
 /// The mappings as the redirect ledger.
 mod redirects;
+/// The mappings as the withdrawal ledger.
+mod withdrawals;
 
-/// How the mappings keep the copies placements claim.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ClaimKeeping {
-    /// A claim is noted and keeps no record, so a second placement at the same
-    /// source sends again.
-    #[default]
-    Noted,
-    /// A claim keeps a record as the store does. It declines a second claim
-    /// while the record is settled or under its lease, is taken over once the
-    /// lease has run out, and is read back as stale until it settles.
-    Kept,
+/// An update owed to the companion or a copy.
+#[derive(Debug, Clone)]
+struct HeldDebt {
+    /// The key of the change it stands for.
+    key: i64,
+    /// When it is due, `None` while it is suspended.
+    due: Option<Instant>,
+    /// How often it was put off.
+    postponements: u32,
 }
 
-/// Where the lease of a kept claim stands.
+/// The placement a copy is claimed for.
+#[derive(Debug, Clone)]
+struct HeldClaim {
+    /// The copy that takes the recorded one's place, `None` when the recorded
+    /// one is the one being placed.
+    replacement: Option<Identifier>,
+    /// The debt the replacement is first sent for, `None` when the recorded copy
+    /// is the one being placed.
+    debt: Option<i64>,
+    /// When its lease ends.
+    lease_until: Instant,
+    /// How often it was put off.
+    postponements: u32,
+}
+
+/// The record of one copy.
+#[derive(Debug, Clone)]
+struct CopyRecord {
+    /// The registration whose source holds it.
+    registration: Identifier,
+    /// The identifier it carries there.
+    remote: Identifier,
+    /// The members the source may hold.
+    held: EnumSet<CopyMember>,
+    /// The update it is owed.
+    debt: Option<HeldDebt>,
+    /// Its open placement.
+    claim: Option<HeldClaim>,
+}
+
+/// A copy owed its deletion.
+#[derive(Debug, Clone)]
+struct Withdrawal {
+    /// The copy.
+    copy: ForwardedCopy,
+    /// When its deletion is due, `None` while its source takes none.
+    due: Option<Instant>,
+    /// How often it was put off.
+    postponements: u32,
+}
+
+/// What rounds a span to the nearest second.
+const HALF_A_SECOND: Duration = Duration::from_millis(500);
+
+/// Whether the store links a companion.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum CompanionLinks {
+    /// It does.
+    #[default]
+    Taken,
+    /// Every link fails.
+    Refused,
+}
+
+/// Whether the store holds the local subscription.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum LocalStanding {
+    /// It does.
+    #[default]
+    Held,
+    /// It was deleted.
+    Deleted,
+}
+
+/// Every row the store would hold.
+#[derive(Debug, Default)]
+struct Rows {
+    /// Whether the local subscription was deleted, and every row of it.
+    local: LocalStanding,
+    /// Whether a companion can be linked.
+    links: CompanionLinks,
+    /// The companion, once one is linked.
+    companion: Option<Identifier>,
+    /// The update the companion is owed, or its creation.
+    companion_debt: Option<HeldDebt>,
+    /// Since when the sources the subscription came through are not known.
+    origin_unknown_since: Option<DateTime<Utc>>,
+    /// The context sources the subscription came through.
+    encountered_sources: Vec<ContextSourcePseudonym>,
+    /// The copies.
+    copies: Vec<CopyRecord>,
+    /// The withdrawn copies.
+    withdrawals: Vec<Withdrawal>,
+    /// The terms adopted last.
+    adopted: Option<PlacementTerms>,
+    /// The last debt key given out.
+    last_key: i64,
+}
+
+impl Rows {
+    /// A debt under a key of its own, due at `due`.
+    const fn new_debt(&mut self, due: Instant) -> HeldDebt {
+        self.last_key += 1;
+        HeldDebt {
+            key: self.last_key,
+            due: Some(due),
+            postponements: 0,
+        }
+    }
+
+    /// Owe an update due at `due` to every copy `behind` picks.
+    fn owe_copies(&mut self, due: Instant, behind: impl Fn(&CopyRecord) -> bool) {
+        for index in 0..self.copies.len() {
+            if behind(&self.copies[index]) {
+                let debt = self.new_debt(due);
+                self.copies[index].debt = Some(debt);
+            }
+        }
+    }
+
+    /// Owe the companion an update, or its creation, due at `due`.
+    fn owe_companion(&mut self, due: Instant) {
+        self.companion_debt = Some(self.new_debt(due));
+    }
+
+    /// The copy recorded at `registration`.
+    fn copy_mut(&mut self, registration: &Identifier) -> Option<&mut CopyRecord> {
+        self.copies.iter_mut().find(|copy| copy.registration == *registration)
+    }
+}
+
+/// When what was put off `postponements` times before is due again.
+fn due_again(postponements: u32) -> Instant {
+    Instant::now() + UPDATE_RETRY.delay(RetryNumber::new(NonZeroU32::MIN.saturating_add(postponements)))
+}
+
+/// Where the placement of the copy at a registration stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ClaimLease {
+pub(crate) enum PlacementStanding {
+    /// No copy is recorded there.
+    Absent,
     /// The source's answer settled the copy.
     Settled,
-    /// The answer is outstanding and the lease ends at the instant held.
-    Until(Instant),
-}
-
-/// One copy of the local subscription as a kept claim records it.
-#[derive(Debug, Clone)]
-struct ClaimRecord {
-    /// The registration whose source the copy is placed at.
-    registration: Identifier,
-    /// The identifier the copy is recorded under.
-    remote: Identifier,
-    /// Where its lease stands.
-    lease: ClaimLease,
+    /// A placement is claimed there.
+    Claimed,
 }
 
 /// The mappings of one local subscription, which they name by `local`.
 pub(crate) struct ForwardingMaps {
     /// The local subscription.
     pub(crate) local: Identifier,
-    /// The registration of the source that holds a copy of it.
+    /// The registration of the source that sends the notifications.
     pub(crate) sender: Identifier,
-    /// The identifier the copy carries at that source, which its notifications
-    /// are posted under.
+    /// The identifier its notifications are posted under when no record names
+    /// another copy by it.
     pub(crate) copy: Identifier,
-    /// How a claim is kept.
-    keeping: ClaimKeeping,
-    /// The identifier of the companion subscription linked to `local`, which
-    /// a companion provisioned in place of a missing one replaces.
-    companion: Mutex<Identifier>,
-    /// The copies of `local` the sources hold, as `forwarded_of` answers them.
-    copies: Mutex<Vec<ForwardedCopy>>,
-    /// The records of the claims, held only by a scene that keeps its claims.
-    records: Mutex<Vec<ClaimRecord>>,
-    /// How many times the copies of `local` were asked for.
-    copies_asked: AtomicUsize,
-    /// The registrations whose copy mapping was removed, in the order they were.
-    removed: Mutex<Vec<Identifier>>,
-    /// The copies claimed before they were sent, under the identifier each was
-    /// sent under, in the order they were.
+    /// The rows.
+    rows: Mutex<Rows>,
+    /// The copies claimed before they were sent, in the order they were.
     claimed: Mutex<Vec<ForwardedCopy>>,
-    /// The registrations whose copy was settled, in the order they were.
-    settled: Mutex<Vec<Identifier>>,
-    /// The copies recorded under the identifier a source assigned, in the order
-    /// they were.
-    recorded: Mutex<Vec<ForwardedCopy>>,
-    /// The receiver adopted last, `None` before the first adoption.
-    adopted: Mutex<Option<ReceiverEndpoint>>,
-    /// The companion and the copies owed an update, each with the instant it
-    /// falls due.
-    owed: Mutex<Vec<(RedirectTarget, Instant)>>,
 }
 
 impl ForwardingMaps {
-    /// The mappings naming `local`, its `copy` held at `sender`'s source and its
-    /// `companion`, with `copies` placed at the sources and every claim kept as
-    /// `keeping` says.
-    pub(crate) const fn new(
+    /// The mappings naming `local`, the `copy` its notifications come under at
+    /// `sender`'s source and its `companion`, with `copies` settled at the
+    /// sources, each holding `held`.
+    pub(crate) fn new(
         local: Identifier,
         sender: Identifier,
         copy: Identifier,
         companion: Identifier,
         copies: Vec<ForwardedCopy>,
-        keeping: ClaimKeeping,
+        held: EnumSet<CopyMember>,
     ) -> ForwardingMaps {
         ForwardingMaps {
             local,
             sender,
             copy,
-            keeping,
-            companion: Mutex::new(companion),
-            copies: Mutex::new(copies),
-            records: Mutex::new(Vec::new()),
-            copies_asked: AtomicUsize::new(0),
-            removed: Mutex::new(Vec::new()),
+            rows: Mutex::new(Rows {
+                companion: Some(companion),
+                copies: copies
+                    .into_iter()
+                    .map(|copy| CopyRecord {
+                        registration: copy.registration,
+                        remote: copy.remote_subscription,
+                        held,
+                        debt: None,
+                        claim: None,
+                    })
+                    .collect(),
+                ..Rows::default()
+            }),
             claimed: Mutex::new(Vec::new()),
-            settled: Mutex::new(Vec::new()),
-            recorded: Mutex::new(Vec::new()),
-            adopted: Mutex::new(None),
-            owed: Mutex::new(Vec::new()),
         }
     }
 
+    /// The rows.
+    fn rows(&self) -> MutexGuard<'_, Rows> {
+        self.rows.lock().expect("the rows are never poisoned")
+    }
+
     /// The companion linked to the local subscription.
-    pub(crate) fn companion(&self) -> Identifier {
-        self.companion.lock().expect("the companion link is never poisoned").clone()
+    pub(crate) fn companion(&self) -> Option<Identifier> {
+        self.rows().companion.clone()
     }
 
-    /// How many times the copies of the local subscription were asked for.
-    pub(crate) fn copies_asked(&self) -> usize {
-        self.copies_asked.load(Ordering::SeqCst)
+    /// Forget the companion, as before the first one is created and once the
+    /// store has deleted it.
+    pub(crate) fn unlink_companion(&self) {
+        self.rows().companion = None;
     }
 
-    /// The registrations whose copy mapping was removed, in the order they were.
-    pub(crate) fn removed(&self) -> Vec<Identifier> {
-        self.removed.lock().expect("the removal record is never poisoned").clone()
+    /// Write what the transaction that creates the local subscription does: the
+    /// sources its request had passed through and the debt of its companion.
+    pub(crate) fn record_creation(&self, encountered_sources: &[ContextSourcePseudonym]) {
+        let due = Instant::now() + UPDATE_RETRY.first();
+        let mut rows = self.rows();
+        rows.companion = None;
+        rows.encountered_sources = encountered_sources.to_vec();
+        rows.owe_companion(due);
+    }
+
+    /// Mark the companion as an upgrade does that finds it without the sources
+    /// its subscription came through.
+    pub(crate) fn forget_origin(&self, since: DateTime<Utc>) {
+        self.rows().origin_unknown_since = Some(since);
+    }
+
+    /// Owe what the transaction of an update of the local subscription owes: an
+    /// update to its companion and to every copy.
+    pub(crate) fn owe_subscription_update(&self) {
+        let due = Instant::now() + UPDATE_RETRY.first();
+        let mut rows = self.rows();
+        rows.owe_companion(due);
+        rows.owe_copies(due, |_| true);
+    }
+
+    /// Owe what the transaction of an update of `registration` owes: an update
+    /// to every copy held at its source, and every deletion owed there
+    /// again.
+    pub(crate) fn owe_registration_update(&self, registration: &Identifier) {
+        let due = Instant::now() + UPDATE_RETRY.first();
+        let mut rows = self.rows();
+        rows.owe_copies(due, |copy| copy.registration == *registration);
+        for withdrawal in rows.withdrawals.iter_mut().filter(|withdrawal| withdrawal.copy.registration == *registration) {
+            withdrawal.due = Some(due);
+            withdrawal.postponements = 0;
+        }
+    }
+
+    /// Settle every debt, as the updates it stands for would once taken.
+    pub(crate) fn settle_debts(&self) {
+        let mut rows = self.rows();
+        rows.companion_debt = None;
+        rows.copies.iter_mut().for_each(|copy| copy.debt = None);
+    }
+
+    /// Remove the local subscription as its deletion does: every copy is owed
+    /// its own, and the mappings go.
+    pub(crate) fn delete_local(&self) {
+        let due = Instant::now() + UPDATE_RETRY.first();
+        let mut rows = self.rows();
+        let copies = mem::take(&mut rows.copies);
+        rows.withdrawals.extend(copies.iter().flat_map(identifiers_of).map(|copy| Withdrawal {
+            copy,
+            due: Some(due),
+            postponements: 0,
+        }));
+        rows.companion = None;
+        rows.companion_debt = None;
+        rows.local = LocalStanding::Deleted;
+    }
+
+    /// Make everything owed, claimed or withdrawn due now, as the time each
+    /// waits for would. A suspended update stays without an instant.
+    pub(crate) fn make_due(&self) {
+        let now = Instant::now();
+        let mut rows = self.rows();
+        for due in rows.withdrawals.iter_mut().filter_map(|withdrawal| withdrawal.due.as_mut()) {
+            *due = now;
+        }
+        if let Some(due) = rows.companion_debt.as_mut().and_then(|debt| debt.due.as_mut()) {
+            *due = now;
+        }
+        for copy in &mut rows.copies {
+            if let Some(claim) = &mut copy.claim {
+                claim.lease_until = now;
+            }
+            if let Some(due) = copy.debt.as_mut().and_then(|debt| debt.due.as_mut()) {
+                *due = now;
+            }
+        }
+    }
+
+    /// Whether `target` is owed an update.
+    pub(crate) fn owes(&self, target: &RedirectTarget) -> bool {
+        self.debt(target).is_some()
+    }
+
+    /// How long from now the update `target` is owed falls due, rounded to the
+    /// second, `None` when none is owed or it is suspended.
+    pub(crate) fn seconds_until_due(&self, target: &RedirectTarget) -> Option<u64> {
+        let due = self.debt(target)?.due?;
+        Some((due + HALF_A_SECOND).saturating_duration_since(Instant::now()).as_secs())
+    }
+
+    /// How long from now the deletion of the withdrawn copy `remote` falls due,
+    /// rounded to the second, `None` when none is owed or it is suspended.
+    pub(crate) fn seconds_until_deletion(&self, remote: &Identifier) -> Option<u64> {
+        let due = self
+            .rows()
+            .withdrawals
+            .iter()
+            .find(|withdrawal| withdrawal.copy.remote_subscription == *remote)?
+            .due?;
+        Some((due + HALF_A_SECOND).saturating_duration_since(Instant::now()).as_secs())
+    }
+
+    /// Fail every link of a companion from now on.
+    pub(crate) fn refuse_links(&self) {
+        self.rows().links = CompanionLinks::Refused;
+    }
+
+    /// The debt of `target`.
+    fn debt(&self, target: &RedirectTarget) -> Option<HeldDebt> {
+        let mut rows = self.rows();
+        match target {
+            RedirectTarget::Companion => rows.companion_debt.clone(),
+            RedirectTarget::CopyAt(registration) => rows.copy_mut(registration).and_then(|copy| copy.debt.clone()),
+        }
+    }
+
+    /// Where the placement of the copy at `registration` stands.
+    pub(crate) fn placement_at(&self, registration: &Identifier) -> PlacementStanding {
+        match self.rows().copy_mut(registration) {
+            None => PlacementStanding::Absent,
+            Some(copy) if copy.claim.is_some() => PlacementStanding::Claimed,
+            Some(_) => PlacementStanding::Settled,
+        }
+    }
+
+    /// The identifier the copy at `registration` is recorded under.
+    pub(crate) fn recorded_at(&self, registration: &Identifier) -> Option<Identifier> {
+        self.rows().copy_mut(registration).map(|copy| copy.remote.clone())
     }
 
     /// The copies claimed before they were sent, in the order they were.
@@ -150,215 +382,57 @@ impl ForwardingMaps {
         self.claimed.lock().expect("the claims are never poisoned").clone()
     }
 
-    /// The registrations whose copy was settled, in the order they were.
-    pub(crate) fn settled(&self) -> Vec<Identifier> {
-        self.settled.lock().expect("the settlements are never poisoned").clone()
-    }
-
-    /// The copies recorded under the identifier a source assigned.
-    pub(crate) fn recorded(&self) -> Vec<ForwardedCopy> {
-        self.recorded.lock().expect("the records are never poisoned").clone()
-    }
-
-    /// Where the lease of the copy kept at `registration` stands, `None` when
-    /// no copy is kept there.
-    pub(crate) fn lease_at(&self, registration: &Identifier) -> Option<ClaimLease> {
-        self.records
-            .lock()
-            .expect("the claim records are never poisoned")
+    /// The copies owed their deletion.
+    pub(crate) fn withdrawn_copies(&self) -> Vec<Identifier> {
+        self.rows()
+            .withdrawals
             .iter()
-            .find(|record| record.registration == *registration)
-            .map(|record| record.lease)
+            .map(|withdrawal| withdrawal.copy.remote_subscription.clone())
+            .collect()
     }
 
-    /// End the lease of every kept claim whose answer is outstanding, as the
-    /// time it runs for would.
-    pub(crate) fn end_claim_leases(&self) {
-        let now = Instant::now();
-        self.records
-            .lock()
-            .expect("the claim records are never poisoned")
-            .iter_mut()
-            .filter(|record| matches!(record.lease, ClaimLease::Until(_)))
-            .for_each(|record| record.lease = ClaimLease::Until(now));
-    }
-
-    /// Note `copy` as claimed under the identifier it is sent under.
-    fn note_claim(&self, copy: ForwardedCopy) {
-        self.claimed.lock().expect("the claims are never poisoned").push(copy);
-    }
-
-    /// Claim `copy` against the kept records, under a lease of `lease`.
-    fn claim_kept(&self, copy: &ForwardedCopy, lease: Duration) -> ForwardedClaim {
-        let now = Instant::now();
-        let mut records = self.records.lock().expect("the claim records are never poisoned");
-        let (remote, origin) = match records.iter_mut().find(|record| record.registration == copy.registration) {
-            None => {
-                records.push(ClaimRecord {
-                    registration: copy.registration.clone(),
-                    remote: copy.remote_subscription.clone(),
-                    lease: ClaimLease::Until(now + lease),
-                });
-                (copy.remote_subscription.clone(), ClaimOrigin::Recorded)
-            }
-            Some(record) => match record.lease {
-                ClaimLease::Until(until) if until <= now => {
-                    record.lease = ClaimLease::Until(now + lease);
-                    (record.remote.clone(), ClaimOrigin::TakenOver)
-                }
-                ClaimLease::Until(_) | ClaimLease::Settled => return ForwardedClaim::Declined,
-            },
-        };
-        drop(records);
-        self.note_claim(ForwardedCopy {
-            registration: copy.registration.clone(),
+    /// Note the claim of `remote` at `registration`.
+    fn note_claim(&self, registration: &Identifier, remote: &Identifier) {
+        self.claimed.lock().expect("the claims are never poisoned").push(ForwardedCopy {
+            registration: registration.clone(),
             remote_subscription: remote.clone(),
         });
-        ForwardedClaim::Claimed { remote, origin }
     }
 }
 
-#[async_trait]
-impl SubscriptionForwardingStore for ForwardingMaps {
-    async fn link_companion(&self, _local: &Identifier, companion: &Identifier) -> Result<(), SubscriptionForwardingError> {
-        *self.companion.lock().expect("the companion link is never poisoned") = companion.clone();
-        self.forget_redirects(|owed| *owed == RedirectTarget::Companion);
-        Ok(())
-    }
-
-    async fn companion_of(&self, local: &Identifier) -> Result<Option<Identifier>, SubscriptionForwardingError> {
-        Ok((*local == self.local).then(|| self.companion()))
-    }
-
-    async fn local_of_companion(&self, companion: &Identifier) -> Result<Option<Identifier>, SubscriptionForwardingError> {
-        Ok((*companion == self.companion()).then(|| self.local.clone()))
-    }
-
-    async fn claim_forwarded(&self, _local: &Identifier, copy: &ForwardedCopy, lease: Duration) -> Result<ForwardedClaim, SubscriptionForwardingError> {
-        let held = self
-            .copies
-            .lock()
-            .expect("the copies are never poisoned")
-            .iter()
-            .any(|held| held.registration == copy.registration);
-        if held {
-            return Ok(ForwardedClaim::Declined);
-        }
-        Ok(match self.keeping {
-            ClaimKeeping::Noted => {
-                self.note_claim(copy.clone());
-                ForwardedClaim::Claimed {
-                    remote: copy.remote_subscription.clone(),
-                    origin: ClaimOrigin::Recorded,
-                }
-            }
-            ClaimKeeping::Kept => self.claim_kept(copy, lease),
+/// Every identifier the source of `copy` may hold it under.
+fn identifiers_of(copy: &CopyRecord) -> Vec<ForwardedCopy> {
+    let replacement = copy.claim.as_ref().and_then(|claim| claim.replacement.as_ref());
+    [Some(&copy.remote), replacement]
+        .into_iter()
+        .flatten()
+        .map(|remote| ForwardedCopy {
+            registration: copy.registration.clone(),
+            remote_subscription: remote.clone(),
         })
-    }
+        .collect()
+}
 
-    async fn settle_forwarded(&self, _local: &Identifier, registration: &Identifier, held: HeldCopy) -> Result<(), SubscriptionForwardingError> {
-        self.records
-            .lock()
-            .expect("the claim records are never poisoned")
-            .iter_mut()
-            .filter(|record| record.registration == *registration)
-            .for_each(|record| record.lease = ClaimLease::Settled);
-        self.settled.lock().expect("the settlements are never poisoned").push(registration.clone());
-        match held {
-            HeldCopy::AsSent => {}
-            HeldCopy::EarlierSend => {
-                if let Some(copy) = self.copy_at(registration) {
-                    self.owe(RedirectTarget::Copy(copy));
-                }
-            }
-        }
-        Ok(())
-    }
+/// The key of `debt` as the ports name it.
+fn key_of(debt: Option<&HeldDebt>) -> Option<DebtKey> {
+    debt.map(|debt| DebtKey::from(debt.key))
+}
 
-    async fn stale_claims(&self, limit: u32) -> Result<Vec<StaleClaim>, SubscriptionForwardingError> {
-        let now = Instant::now();
-        let mut stale: Vec<(Instant, StaleClaim)> = self
-            .records
-            .lock()
-            .expect("the claim records are never poisoned")
-            .iter()
-            .filter_map(|record| match record.lease {
-                ClaimLease::Until(until) if until <= now => Some((
-                    until,
-                    StaleClaim {
-                        local: self.local.clone(),
-                        registration: record.registration.clone(),
-                        remote: record.remote.clone(),
-                    },
-                )),
-                ClaimLease::Until(_) | ClaimLease::Settled => None,
-            })
-            .collect();
-        stale.sort_by_key(|(until, _)| *until);
-        Ok(stale
-            .into_iter()
-            .take(usize::try_from(limit).unwrap_or(usize::MAX))
-            .map(|(_, claim)| claim)
-            .collect())
-    }
-
-    async fn record_forwarded(&self, _local: &Identifier, copy: &ForwardedCopy) -> Result<(), SubscriptionForwardingError> {
-        if self.keeping == ClaimKeeping::Kept {
-            let mut records = self.records.lock().expect("the claim records are never poisoned");
-            records.retain(|record| record.registration != copy.registration);
-            records.push(ClaimRecord {
-                registration: copy.registration.clone(),
-                remote: copy.remote_subscription.clone(),
-                lease: ClaimLease::Settled,
-            });
-        }
-        self.recorded.lock().expect("the records are never poisoned").push(copy.clone());
-        Ok(())
-    }
-
-    async fn forwarded_of(&self, local: &Identifier) -> Result<Vec<ForwardedCopy>, SubscriptionForwardingError> {
-        self.copies_asked.fetch_add(1, Ordering::SeqCst);
-        if *local != self.local {
-            return Ok(Vec::new());
-        }
-        let mut copies = self.copies.lock().expect("the copies are never poisoned").clone();
-        copies.extend(
-            self.records
-                .lock()
-                .expect("the claim records are never poisoned")
-                .iter()
-                .map(|record| ForwardedCopy {
-                    registration: record.registration.clone(),
-                    remote_subscription: record.remote.clone(),
-                }),
-        );
-        Ok(copies)
-    }
-
-    async fn local_of_forwarded(&self, remote_subscription: &Identifier) -> Result<Option<(Identifier, Identifier)>, SubscriptionForwardingError> {
-        if *remote_subscription == self.copy {
-            return Ok(Some((self.local.clone(), self.sender.clone())));
-        }
-        Ok(self
-            .records
-            .lock()
-            .expect("the claim records are never poisoned")
-            .iter()
-            .find(|record| record.remote == *remote_subscription)
-            .map(|record| (self.local.clone(), record.registration.clone())))
-    }
-
-    async fn remove_forwarded(&self, _local: &Identifier, copy: &ForwardedCopy) -> Result<(), SubscriptionForwardingError> {
-        self.copies.lock().expect("the copies are never poisoned").retain(|held| held != copy);
-        self.records
-            .lock()
-            .expect("the claim records are never poisoned")
-            .retain(|record| record.registration != copy.registration || record.remote != copy.remote_subscription);
-        self.forget_redirects(|owed| matches!(owed, RedirectTarget::Copy(owed) if owed == copy));
-        self.removed
-            .lock()
-            .expect("the removal record is never poisoned")
-            .push(copy.registration.clone());
-        Ok(())
-    }
+/// The rows of `overdue` in the order a pass takes them, the registrations
+/// taking turns: each row beside the registration it is at and the instant it
+/// fell due.
+fn taking_turns<T>(mut overdue: Vec<(Identifier, Instant, T)>, limit: u32) -> Vec<T> {
+    overdue.sort_by_key(|(_, due, _)| *due);
+    let mut taken: HashMap<Identifier, usize> = HashMap::new();
+    let mut ranked: Vec<(usize, Instant, T)> = overdue
+        .into_iter()
+        .map(|(registration, due, row)| {
+            let turn = taken.entry(registration).or_default();
+            *turn += 1;
+            (*turn, due, row)
+        })
+        .collect();
+    ranked.sort_by_key(|(turn, due, _)| (*turn, *due));
+    ranked.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    ranked.into_iter().map(|(_, _, row)| row).collect()
 }

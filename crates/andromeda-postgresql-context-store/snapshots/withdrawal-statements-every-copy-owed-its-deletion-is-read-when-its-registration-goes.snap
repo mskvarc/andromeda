@@ -1,0 +1,17 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/withdrawal_statements.rs
+---
+SELECT
+  "registration_id",
+  "remote_subscription_id"
+FROM
+  "withdrawn_subscription_copies"
+WHERE
+  "registration_id" IN (
+    SELECT
+      "id"
+    FROM
+      "context_source_registrations"
+    WHERE
+      "expires_at" IS NOT NULL
+  )

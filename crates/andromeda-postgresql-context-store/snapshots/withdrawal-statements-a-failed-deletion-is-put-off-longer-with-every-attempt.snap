@@ -1,0 +1,17 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/withdrawal_statements.rs
+---
+UPDATE
+  "withdrawn_subscription_copies"
+SET
+  "withdrawal_due_at" = CURRENT_TIMESTAMP + (
+    make_interval(
+      secs => LEAST($1 * POWER(2, "postponements"), $2)
+    )
+  ),
+  "postponements" = LEAST("postponements" + (1), 16)
+WHERE
+  "remote_subscription_id" = $3
+1: Double 60
+2: Double 3600
+3: String 'urn:ngsi-ld:Subscription:remote'

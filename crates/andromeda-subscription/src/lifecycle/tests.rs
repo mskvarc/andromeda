@@ -1,6 +1,5 @@
 use crate::{
     csource::CsrSubscriptionVariant,
-    deleted_members::DeletedMembers,
     endpoint_admission::SubscriptionEndpointValidator,
     endpoint_refusal::EndpointRefusal,
     entity::EntitySubscriptionVariant,
@@ -46,6 +45,7 @@ use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextRead
 use andromeda_ngsi_ld_vocabulary::NGSI_LD_CORE_CONTEXT_URL;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
+use futures::future::BoxFuture;
 use iri_rs::IriBuf;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
@@ -53,6 +53,7 @@ use std::{
     collections::HashMap,
     env,
     fs,
+    future::ready,
     num::NonZeroUsize,
     process,
     sync::{
@@ -116,6 +117,8 @@ struct WrittenSubscription {
     /// The instants of the subscription's [`NotifyingSince`] the write
     /// restarted.
     restart: NotifyingRestart,
+    /// The context sources the writing request had passed through.
+    encountered_sources: Vec<ContextSourcePseudonym>,
 }
 
 /// The order the steps happened in, shared by the store and the hook.
@@ -223,6 +226,7 @@ impl SubscriptionRecords for HeldSubscriptions {
         id: &Identifier,
         fields: &SubscriptionFields<'_>,
         status: SubscriptionStatus,
+        encountered_sources: &[ContextSourcePseudonym],
     ) -> Result<(), SubscriptionError> {
         if self.holds(id) {
             return Err(SubscriptionError::already_exists(id));
@@ -238,6 +242,7 @@ impl SubscriptionRecords for HeldSubscriptions {
                 jsonld_context: fields.jsonld_context.cloned(),
                 status,
                 restart,
+                encountered_sources: encountered_sources.to_vec(),
             }),
         );
         Ok(())
@@ -250,6 +255,7 @@ impl SubscriptionRecords for HeldSubscriptions {
         fields: &SubscriptionFields<'_>,
         status: SubscriptionStatus,
         restart: NotifyingRestart,
+        encountered_sources: &[ContextSourcePseudonym],
     ) -> Result<u64, SubscriptionError> {
         if !self.holds(id) {
             return Ok(0);
@@ -260,6 +266,7 @@ impl SubscriptionRecords for HeldSubscriptions {
                 jsonld_context: fields.jsonld_context.cloned(),
                 status,
                 restart,
+                encountered_sources: encountered_sources.to_vec(),
             }),
         );
         Ok(1)
@@ -313,29 +320,32 @@ struct RecordingHook {
     teardown: SubscriptionTeardown,
 }
 
-#[async_trait]
 impl SubscriptionForwardingHook for RecordingHook {
-    async fn created(&self, _subscription: &Subscription, _encountered_sources: &[ContextSourcePseudonym]) -> Result<(), SubscriptionError> {
-        Ok(())
+    fn written(self: Arc<Self>, _id: Identifier) -> BoxFuture<'static, ()> {
+        Box::pin(ready(()))
     }
 
-    async fn updated(&self, _subscription: &Subscription, _deleted: &DeletedMembers) -> Result<(), SubscriptionError> {
-        Ok(())
-    }
-
-    async fn teardown_of(&self, _id: &Identifier) -> Result<SubscriptionTeardown, SubscriptionError> {
+    fn teardown_of<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _id: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<SubscriptionTeardown, SubscriptionError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
         record(&self.log, LifecycleStep::TeardownCaptured);
-        Ok(self.teardown.clone())
+        Box::pin(ready(Ok(self.teardown.clone())))
     }
 
-    async fn deleted(&self, _id: &Identifier, teardown: &SubscriptionTeardown) -> Result<(), SubscriptionError> {
-        record(&self.log, LifecycleStep::TornDown(teardown.clone()));
-        Ok(())
+    fn deleted(self: Arc<Self>, _id: Identifier, teardown: SubscriptionTeardown) -> BoxFuture<'static, ()> {
+        record(&self.log, LifecycleStep::TornDown(teardown));
+        Box::pin(ready(()))
     }
 
-    async fn expired(&self, id: &Identifier) -> Result<(), SubscriptionError> {
-        record(&self.log, LifecycleStep::Withdrawn(id.clone()));
-        Ok(())
+    fn expired(self: Arc<Self>, id: Identifier) -> BoxFuture<'static, ()> {
+        record(&self.log, LifecycleStep::Withdrawn(id));
+        Box::pin(ready(()))
     }
 }
 
@@ -476,7 +486,7 @@ async fn update_stored(stored: Subscription, fragment: Value, context: &Admitted
     let service = entity_lifecycle(offline_engine(), HeldSubscriptions::new(vec![stored], log));
     let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
     service
-        .update(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:stored"), request, context)
+        .update(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:stored"), request, context, &[])
         .await
 }
 
@@ -891,6 +901,32 @@ async fn a_create_with_a_taken_identifier_is_refused_as_already_existing() {
     assert!(matches!(error, SubscriptionError::AlreadyExists { .. }), "{error:?}");
 }
 
+/// Table 6.3.18-2: a broker that placed its copy here names itself in the `Via`
+/// of each request it writes the copy with, and only the request says so.
+#[tokio::test]
+async fn an_update_stores_the_context_sources_its_request_came_through() {
+    let log = StepLog::default();
+    let service = entity_lifecycle(
+        offline_engine(),
+        HeldSubscriptions::new(vec![vehicle_subscription("urn:ngsi-ld:Subscription:stored")], &log),
+    );
+    let request = SubscriptionRequest::from_request_text(br#"{"description": "updated"}"#, ContextReading::keyword_spellings()).expect("a readable fragment");
+    let through = ["broker-a".parse::<ContextSourcePseudonym>().expect("a pseudonym")];
+
+    service
+        .update(
+            &ContextTarget::Live,
+            &uri("urn:ngsi-ld:Subscription:stored"),
+            request,
+            &AdmittedContext::core_only(),
+            &through,
+        )
+        .await
+        .expect("the update is stored");
+
+    assert_eq!(written(&log).map(|written| written.encountered_sources), Some(through.to_vec()));
+}
+
 #[tokio::test]
 async fn an_update_naming_a_scoped_jsonld_context_is_refused_and_writes_nothing() {
     let (service, log) = service_serving_a_scoped_context();
@@ -905,6 +941,7 @@ async fn an_update_naming_a_scoped_jsonld_context_is_refused_and_writes_nothing(
             &uri("urn:ngsi-ld:Subscription:stored"),
             request,
             &AdmittedContext::core_only(),
+            &[],
         )
         .await
         .expect_err("clause 5.5.7 refuses it");

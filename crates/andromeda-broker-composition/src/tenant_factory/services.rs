@@ -12,6 +12,7 @@ use crate::{
         snapshot_services::compose_snapshot_services,
         storage::TenantStorage,
         subscription_services::{DistributedSubscriptionEdge, ExpiringSubscriptions, compose_expiring_subscriptions, compose_subscription_services},
+        subscription_steps::{StepTiming, SubscriptionSteps},
         tasks::TenantSignals,
         temporal_history::TemporalPorts,
     },
@@ -73,6 +74,9 @@ pub(super) struct ConstructedServices {
     /// The subscription services the expiry sweeps delete through, over the
     /// background stores.
     pub(super) expiring_subscriptions: ExpiringSubscriptions,
+    /// The steps that reach the context sources with subscription copies, which
+    /// the runtime ends after its tasks stop.
+    pub(super) subscription_steps: SubscriptionSteps,
 }
 
 /// Broker-level collaborators handed down to every tenant's services: the atomic
@@ -151,17 +155,13 @@ pub(super) fn construct_services(
         snapshot_preparation_slots,
         snapshot_delivery_signal,
     );
-    let edge = DistributedSubscriptionEdge::resolve(config.receiver.as_ref(), subscription_router, &forwarding, &storage.tenant);
+    let edge = DistributedSubscriptionEdge::resolve(config.placement_terms.as_ref(), subscription_router, &forwarding, &storage.tenant);
     let subscription_admission = subscription_filter_admission(&config.request_limits, &config.extensions);
-    let subscriptions = compose_subscription_services(
-        storage,
-        signals,
-        dispatcher,
-        edge,
-        &entity_query,
-        subscription_admission,
+    let subscription_steps = SubscriptionSteps::new(StepTiming::new(
         config.request_limits.timeout.duration(),
-    );
+        config.federation.forwarding.request_timeout(),
+    ));
+    let subscriptions = compose_subscription_services(storage, signals, dispatcher, edge, &entity_query, subscription_admission, &subscription_steps);
     let expiring_subscriptions = compose_expiring_subscriptions(storage, signals, subscription_admission, subscriptions.forwarding.as_ref());
     let tenant_services = TenantServices {
         live_target: storage.live_target.clone(),
@@ -199,6 +199,7 @@ pub(super) fn construct_services(
         tenant_services,
         snapshot_preparation,
         expiring_subscriptions,
+        subscription_steps,
     })
 }
 

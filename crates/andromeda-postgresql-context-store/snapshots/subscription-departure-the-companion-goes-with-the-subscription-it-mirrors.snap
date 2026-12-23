@@ -1,0 +1,15 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_store/departure.rs
+---
+DELETE FROM
+  "subscriptions"
+WHERE
+  "subscriptions"."subscription_key" IN (
+    SELECT
+      "companion_subscription_key"
+    FROM
+      "subscription_companions"
+    WHERE
+      "local_subscription_key" = $1
+  )
+1: BigInt 7

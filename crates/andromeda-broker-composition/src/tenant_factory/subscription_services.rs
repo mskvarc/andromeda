@@ -3,15 +3,15 @@
 use crate::{
     creation_admission::{csource_subscription_admission, entity_subscription_admission},
     event::subscription_change_sink::{BroadcastSubscriptionChangeSink, CoherentSubscriptionChangeSink},
-    tenant_factory::{storage::TenantStorage, tasks::TenantSignals, tenant_stores::TenantStores},
+    tenant_factory::{storage::TenantStorage, subscription_steps::SubscriptionSteps, tasks::TenantSignals, tenant_stores::TenantStores},
 };
-use andromeda_configuration::schema::server::ServerConfig;
+use andromeda_configuration::schema::{federation::query::FederatedQueryConfig, server::ServerConfig};
 use andromeda_delivery::dispatch::TransportDispatcher;
 use andromeda_entity::query::EntityQueryService;
-use andromeda_federation::FederationService;
+use andromeda_federation::{FederationService, split_entities::resolve_split_entities};
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_postgresql_context_store::{subscription::repo::SubscriptionRepository, subscription_forwarding::repo::SubscriptionForwardingRepository};
-use andromeda_registration::store::registration_directory::RegistrationDirectory;
+use andromeda_registration::store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting};
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
     entity::EntitySubscriptionVariant,
@@ -22,21 +22,16 @@ use andromeda_subscription::{
 };
 use andromeda_subscription_forwarding::{
     mapping::{ForwardedSubscriptionRouter, SubscriptionForwardingStore},
+    placement_terms::PlacementTerms,
     receiver::ReceiverEndpoint,
     redirect_ledger::RedirectLedger,
+    reduced_copy::FilterCarriage,
     service::SubscriptionForwardingService,
+    step_runner::StepRunner,
+    withdrawal_ledger::WithdrawalLedger,
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
-use std::{sync::Arc, time::Duration};
-
-/// How long a copy placement holds its claim before the claim counts as
-/// abandoned, twice `request_deadline`. A placement runs inside a request, or
-/// inside the resumption pass, whose forward the configuration keeps below the
-/// request deadline, so a placement still under way never holds its claim
-/// that long.
-const fn placement_lease(request_deadline: Duration) -> Duration {
-    request_deadline.saturating_mul(2)
-}
+use std::sync::Arc;
 
 /// The subscription services one tenant answers requests with.
 pub(super) struct SubscriptionServices {
@@ -78,37 +73,43 @@ pub(super) struct DistributedSubscriptionEdge<'edge> {
 }
 
 impl<'edge> DistributedSubscriptionEdge<'edge> {
-    /// Resolve the edge from the receiver the configured `apiRoot` gives.
+    /// Resolve the edge from the terms the configured `apiRoot` gives.
     ///
     /// Without one the distributed side stays off, and the broker says so
     /// once per tenant.
     pub(super) fn resolve(
-        receiver: Option<&ReceiverEndpoint>,
+        terms: Option<&PlacementTerms>,
         router: &'edge Arc<dyn ForwardedSubscriptionRouter>,
         federation: &'edge Arc<FederationService>,
         tenant: &TenantRef,
     ) -> Option<DistributedSubscriptionEdge<'edge>> {
-        let Some(receiver) = receiver else {
+        let Some(terms) = terms else {
             tracing::info!(tenant = ?tenant, "subscription forwarding disabled: server.public_url is not set");
             return None;
         };
         Some(DistributedSubscriptionEdge {
-            receiver: receiver.clone(),
+            receiver: terms.receiver.clone(),
             router,
             federation,
         })
     }
 }
 
-/// The receiver context sources notify this broker at, below the `apiRoot`
-/// `server.public_url` configures, `None` when it configures none peers could
-/// reach, which leaves the distributed side of subscriptions off.
-pub(crate) fn advertised_receiver(server: &ServerConfig) -> Option<ReceiverEndpoint> {
-    server.public_url.as_ref().and_then(ReceiverEndpoint::from_advertised)
+/// The terms the companions and copies of every tenant are placed under: the
+/// receiver below the `apiRoot` `server.public_url` configures and the carriage
+/// the `splitEntities` default of `query` prescribes. `None` when no `apiRoot`
+/// peers could reach is configured, which leaves the distributed side of
+/// subscriptions off.
+pub(crate) fn placement_terms(server: &ServerConfig, query: &FederatedQueryConfig) -> Option<PlacementTerms> {
+    let receiver = server.public_url.as_ref().and_then(ReceiverEndpoint::from_advertised)?;
+    Some(PlacementTerms {
+        receiver,
+        default_carriage: FilterCarriage::for_split(resolve_split_entities(query.split_entities, None)),
+    })
 }
 
 /// Compose both subscription services and the distributed side joining them,
-/// whose copy placements are bounded by `request_deadline`.
+/// whose steps `steps` runs.
 pub(super) fn compose_subscription_services(
     storage: &TenantStorage,
     signals: &TenantSignals,
@@ -116,21 +117,11 @@ pub(super) fn compose_subscription_services(
     edge: Option<DistributedSubscriptionEdge<'_>>,
     entity_query: &Arc<EntityQueryService>,
     filter_admission: SubscriptionFilterAdmission,
-    request_deadline: Duration,
+    steps: &SubscriptionSteps,
 ) -> SubscriptionServices {
     let csource = csource_subscription_service(&storage.serving, signals, filter_admission);
     let repository = Arc::new(storage.serving.subscription_repository());
-    let forwarding = edge.map(|edge| {
-        compose_subscription_forwarding(
-            edge,
-            storage,
-            dispatcher,
-            entity_query,
-            &csource,
-            &repository,
-            placement_lease(request_deadline),
-        )
-    });
+    let forwarding = edge.map(|edge| compose_subscription_forwarding(edge, storage, dispatcher, entity_query, &csource, &repository, steps));
     SubscriptionServices {
         entity: entity_subscription_service(storage, &repository, &storage.serving.engine, signals, filter_admission, forwarding.as_ref()),
         csource,
@@ -197,8 +188,8 @@ fn entity_subscription_service(
     })
 }
 
-/// Compose the distributed side of subscriptions for one tenant, with copy
-/// placements holding their claims for `placement_lease`.
+/// Compose the distributed side of subscriptions for one tenant, whose steps
+/// `steps` runs.
 fn compose_subscription_forwarding(
     edge: DistributedSubscriptionEdge<'_>,
     storage: &TenantStorage,
@@ -206,7 +197,7 @@ fn compose_subscription_forwarding(
     entity_query: &Arc<EntityQueryService>,
     csource_subscriptions: &Arc<SubscriptionService<CsrSubscriptionVariant>>,
     subscriptions: &Arc<SubscriptionRepository>,
-    placement_lease: Duration,
+    steps: &SubscriptionSteps,
 ) -> Arc<SubscriptionForwardingService> {
     Arc::new(
         SubscriptionForwardingService::builder()
@@ -218,26 +209,16 @@ fn compose_subscription_forwarding(
             .csource_subscriptions(Arc::clone(csource_subscriptions))
             .mappings(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn SubscriptionForwardingStore>)
             .redirects(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn RedirectLedger>)
+            .withdrawals(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn WithdrawalLedger>)
             .router(Arc::clone(edge.router))
             .directory(Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationDirectory>)
+            .routing(Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationRouting>)
             .federation(Arc::clone(edge.federation))
             .entity_query(Arc::clone(entity_query))
             .transport(Arc::clone(dispatcher))
             .engine(storage.serving.engine.clone())
-            .placement_lease(placement_lease)
+            .placement_lease(steps.placement_lease())
+            .steps(Arc::new(steps.clone()) as Arc<dyn StepRunner>)
             .build(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::tenant_factory::subscription_services::placement_lease;
-    use std::time::Duration;
-
-    /// The lease outlasts a placement inside a request and one inside the
-    /// resumption pass, both bounded by the request deadline.
-    #[test]
-    fn a_placement_lease_is_twice_the_request_deadline() {
-        pretty_assertions::assert_eq!(placement_lease(Duration::from_secs(30)), Duration::from_secs(60));
-    }
 }

@@ -15,7 +15,7 @@ use thiserror::Error;
 /// An `idPattern` is also held to the identifier bound: the store keys a
 /// B-tree index on it, which refuses an entry that long, and clause 5.2.8 sets
 /// no length of its own.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "RegistrationInfoWire")]
 pub struct RegistrationInfo {
     /// The entities this registration covers (clause 5.2.8).

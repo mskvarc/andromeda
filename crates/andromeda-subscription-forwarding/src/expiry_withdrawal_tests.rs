@@ -7,6 +7,7 @@ use crate::reassembly_harness::{
     SceneSpec,
     companion_subscription,
     copy_subscription,
+    forwarding_maps::PlacementStanding,
     identifier,
     subscribing_source::{SPEED, SubscribingSource},
 };
@@ -44,10 +45,11 @@ async fn an_expiry_deletes_the_copies_at_the_sources_and_the_companion() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
     let scene = scene_holding_a_copy_at(&source, json!({"watchedAttributes": [SPEED], "status": "expired"})).await;
 
-    scene.expire().await.expect("the expiry is followed");
+    scene.expire().await;
 
     pretty_assertions::assert_eq!(source.deleted().await, vec![copy_path()]);
-    pretty_assertions::assert_eq!(scene.removed_mappings(), vec![identifier(SOURCE)]);
+    pretty_assertions::assert_eq!(scene.maps().placement_at(&identifier(SOURCE)), PlacementStanding::Absent);
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), Vec::new());
     pretty_assertions::assert_eq!(scene.deleted_subscriptions(), vec![companion_subscription()]);
 }
 
@@ -59,10 +61,11 @@ async fn an_update_leaving_the_subscription_expired_withdraws_it() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await;
     let scene = scene_holding_a_copy_at(&source, json!({"watchedAttributes": [SPEED], "expiresAt": "2020-06-01T00:00:00Z"})).await;
 
-    scene.update_to_stored().await.expect("the update is followed");
+    scene.update().await;
 
     pretty_assertions::assert_eq!(source.deleted().await, vec![copy_path()]);
     pretty_assertions::assert_eq!(source.placed().await, Vec::<Value>::new());
-    pretty_assertions::assert_eq!(scene.removed_mappings(), vec![identifier(SOURCE)]);
+    pretty_assertions::assert_eq!(scene.maps().placement_at(&identifier(SOURCE)), PlacementStanding::Absent);
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), Vec::new());
     pretty_assertions::assert_eq!(scene.deleted_subscriptions(), vec![companion_subscription()]);
 }

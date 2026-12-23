@@ -23,7 +23,7 @@ use crate::tenant_factory::{
     background_pool::open_background_pool,
     obligation_source::{DueObligations, ObligationReadError, read_due_obligations},
     open_record::TenantOpenRecord,
-    subscription_services::advertised_receiver,
+    subscription_services::placement_terms,
     wake_reading::WakeReading,
 };
 use andromeda_configuration::{broker_config::BrokerConfig, schema::temporal::storage::StorageDaysError};
@@ -39,7 +39,7 @@ use andromeda_postgresql_temporal_store::{
     history_work_probe::history_pending_work,
     retention_sweep::TemporalRetentionHorizonInvalid,
 };
-use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
+use andromeda_subscription_forwarding::placement_terms::PlacementTerms;
 use andromeda_temporal::storage_policy::TemporalStoragePolicy;
 use andromeda_tenancy::{
     pending_work::{PendingWork, PendingWorkError, PendingWorkProbe},
@@ -83,9 +83,9 @@ struct DormantTenantProbe {
     /// How long the probe waits for its connection before it treats the
     /// backend as saturated.
     acquire_timeout: Duration,
-    /// The receiver the distributed subscription side has context sources
-    /// notify, `None` when it does not run.
-    forwarding: Option<ReceiverEndpoint>,
+    /// The terms the distributed subscription side places its copies under,
+    /// `None` when it does not run.
+    forwarding: Option<PlacementTerms>,
     /// The horizons the history sweeps act on.
     history: HistorySchedule,
     /// The complete opens this process recorded, whose standing vouches for a
@@ -202,7 +202,7 @@ pub(crate) fn pending_work_probe(
     Ok(Arc::new(DormantTenantProbe {
         urls,
         acquire_timeout: config.database.acquire_timeout(),
-        forwarding: advertised_receiver(&config.server),
+        forwarding: placement_terms(&config.server, &config.federation.query),
         history: HistorySchedule::try_from(&TemporalStoragePolicy::try_from(&config.temporal.storage)?)?,
         open_record,
     }))

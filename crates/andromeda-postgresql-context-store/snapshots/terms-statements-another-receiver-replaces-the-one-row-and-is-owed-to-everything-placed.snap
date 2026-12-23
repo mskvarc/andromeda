@@ -1,0 +1,64 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/terms_statements.rs
+---
+INSERT INTO
+  "subscription_placement_terms" (
+    "last_subscription_key",
+    "companions_owed_to",
+    "copies_owed_to",
+    "is_split_by_default",
+    "is_owed_to_every_copy",
+    "receiver",
+    "copies_owed_to_registration_id"
+  )
+VALUES
+  (
+    COALESCE(
+      (
+        SELECT
+          MAX("subscription_key")
+        FROM
+          "subscriptions"
+      ),
+      0
+    ),
+    (
+      CASE
+        WHEN (
+          EXISTS (
+            SELECT
+              1
+            FROM
+              "subscriptions"
+          )
+        ) THEN 0
+      END
+    ),
+    (
+      CASE
+        WHEN (
+          EXISTS (
+            SELECT
+              1
+            FROM
+              "subscriptions"
+          )
+        ) THEN 0
+      END
+    ),
+    TRUE,
+    TRUE,
+    $1,
+    NULL
+  )
+ON CONFLICT
+  ("singleton")
+DO UPDATE SET
+  "last_subscription_key" = "excluded"."last_subscription_key",
+  "companions_owed_to" = "excluded"."companions_owed_to",
+  "copies_owed_to" = "excluded"."copies_owed_to",
+  "is_split_by_default" = "excluded"."is_split_by_default",
+  "is_owed_to_every_copy" = "excluded"."is_owed_to_every_copy",
+  "receiver" = "excluded"."receiver",
+  "copies_owed_to_registration_id" = "excluded"."copies_owed_to_registration_id"
+1: String 'http://broker-a:1056/ngsi-ld/andromeda/v1/notifications'

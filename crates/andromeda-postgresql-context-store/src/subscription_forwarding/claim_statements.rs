@@ -1,26 +1,32 @@
-//! The statements over `forwarded_subscription_claims`, the placements of
-//! subscription copies whose source has not answered yet.
+//! The statements over `forwarded_subscription_placements`, the placements of
+//! subscription copies their source has not confirmed.
 //!
 //! A claim row is keyed like the copy it claims and goes with it. It holds
 //! the instant the placement's lease ends, which the database clock sets, so
-//! every placement and every pass compares leases against one clock.
+//! every placement and every pass compares leases against one clock. A claim
+//! that names a replacement places another copy beside the recorded one, and
+//! settling it puts the other in the record's place.
 
-use crate::{store_fault::persistence_error, subscription_store::surrogate_key::subscription_key_of};
+use crate::{
+    store_fault::persistence_error,
+    subscription_forwarding::{
+        attempt_spacing::{due_again, one_more},
+        turn_taking::taking_turns,
+    },
+    subscription_store::surrogate_key::subscription_key_of,
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_schema::{
-    subscription_forwarding::{ForwardedSubscriptionClaims, ForwardedSubscriptions},
+    subscription_forwarding::{ForwardedSubscriptionPlacements, ForwardedSubscriptionRedirects, ForwardedSubscriptions},
     subscriptions::Subscriptions,
 };
-use andromeda_postgresql_seaquery::{clock::span_after_transaction_start, scalar_subquery::scalar_subquery};
-use andromeda_subscription_forwarding::error::SubscriptionForwardingError;
-use sea_query::{Alias, DeleteStatement, Expr, ExprTrait, InsertStatement, JoinType, Order, Query, SelectStatement, UpdateStatement};
+use andromeda_postgresql_seaquery::{clock::span_after_transaction_start, literal::int_literal, scalar_subquery::scalar_subquery};
+use andromeda_subscription_forwarding::{error::SubscriptionForwardingError, redirect_ledger::DebtKey};
+use sea_query::{Alias, DeleteStatement, Expr, ExprTrait, Iden, InsertStatement, JoinType, LockType, OnConflict, Query, SelectStatement, UpdateStatement};
 use std::time::Duration;
 
 /// The alias the stale read takes the claims under.
 const CLAIM: &str = "c";
-
-/// The alias the stale read joins the copies under.
-const COPY: &str = "f";
 
 /// The alias the stale read joins `subscriptions` under.
 const SUBSCRIPTION: &str = "s";
@@ -33,11 +39,11 @@ const SUBSCRIPTION: &str = "s";
 pub(crate) fn lease_claim_statement(local: &Identifier, registration: &Identifier, lease: Duration) -> Result<InsertStatement, SubscriptionForwardingError> {
     let mut insert = Query::insert();
     insert
-        .into_table(ForwardedSubscriptionClaims::Table)
+        .into_table(ForwardedSubscriptionPlacements::Table)
         .columns([
-            ForwardedSubscriptionClaims::LocalSubscriptionKey,
-            ForwardedSubscriptionClaims::LeaseUntil,
-            ForwardedSubscriptionClaims::RegistrationId,
+            ForwardedSubscriptionPlacements::LocalSubscriptionKey,
+            ForwardedSubscriptionPlacements::LeaseUntil,
+            ForwardedSubscriptionPlacements::RegistrationId,
         ])
         .values([
             scalar_subquery(subscription_key_of(local)),
@@ -48,170 +54,215 @@ pub(crate) fn lease_claim_statement(local: &Identifier, registration: &Identifie
     Ok(insert)
 }
 
-/// Take over the claim of the copy of `local` at `registration` when its
-/// lease has ended, starting a lease of `lease`, and return the identifier the
-/// copy was recorded with.
-///
-/// Nothing is written, and nothing returned, when the copy holds no claim
-/// (it is settled) or its claim is still under its lease.
-pub(crate) fn take_over_claim_statement(local: &Identifier, registration: &Identifier, lease: Duration) -> UpdateStatement {
-    Query::update()
-        .table(ForwardedSubscriptionClaims::Table)
-        .value(ForwardedSubscriptionClaims::LeaseUntil, span_after_transaction_start(lease))
+/// Claim the placement of `replacement`, written from the state `debt` stands
+/// for, in place of the copy of `local` recorded at `registration`, under a lease
+/// of `lease`. No row is written when
+/// no copy is recorded there or a placement is claimed there already. The copy
+/// is read under the lock the claim's reference to it takes, so one removed
+/// meanwhile is claimed no replacement for.
+pub(crate) fn claim_replacement_statement(
+    local: &Identifier,
+    registration: &Identifier,
+    replacement: &Identifier,
+    debt: DebtKey,
+    lease: Duration,
+) -> Result<InsertStatement, SubscriptionForwardingError> {
+    let replaced = Query::select()
+        .column(ForwardedSubscriptions::LocalSubscriptionKey)
+        .expr(span_after_transaction_start(lease))
+        .expr(Expr::val(i64::from(debt)))
+        .column(ForwardedSubscriptions::RegistrationId)
+        .expr(Expr::val(replacement.as_str()))
         .from(ForwardedSubscriptions::Table)
-        .and_where(
-            Expr::col((ForwardedSubscriptionClaims::Table, ForwardedSubscriptionClaims::LocalSubscriptionKey))
-                .equals((ForwardedSubscriptions::Table, ForwardedSubscriptions::LocalSubscriptionKey)),
-        )
-        .and_where(
-            Expr::col((ForwardedSubscriptionClaims::Table, ForwardedSubscriptionClaims::RegistrationId))
-                .equals((ForwardedSubscriptions::Table, ForwardedSubscriptions::RegistrationId)),
-        )
-        .and_where(Expr::col((ForwardedSubscriptionClaims::Table, ForwardedSubscriptionClaims::LocalSubscriptionKey)).in_subquery(subscription_key_of(local)))
-        .and_where(Expr::col((ForwardedSubscriptionClaims::Table, ForwardedSubscriptionClaims::RegistrationId)).eq(registration.as_str()))
-        .and_where(Expr::col((ForwardedSubscriptionClaims::Table, ForwardedSubscriptionClaims::LeaseUntil)).lt(Expr::current_timestamp()))
-        .returning(Query::returning().column((ForwardedSubscriptions::Table, ForwardedSubscriptions::RemoteSubscriptionId)))
+        .and_where(Expr::col(ForwardedSubscriptions::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
+        .and_where(Expr::col(ForwardedSubscriptions::RegistrationId).eq(registration.as_str()))
+        .lock(LockType::KeyShare)
+        .to_owned();
+    let mut insert = Query::insert();
+    insert
+        .into_table(ForwardedSubscriptionPlacements::Table)
+        .columns([
+            ForwardedSubscriptionPlacements::LocalSubscriptionKey,
+            ForwardedSubscriptionPlacements::LeaseUntil,
+            ForwardedSubscriptionPlacements::DebtKey,
+            ForwardedSubscriptionPlacements::RegistrationId,
+            ForwardedSubscriptionPlacements::ReplacementSubscriptionId,
+        ])
+        .select_from(replaced)
+        .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?
+        .on_conflict(
+            OnConflict::columns([
+                ForwardedSubscriptionPlacements::LocalSubscriptionKey,
+                ForwardedSubscriptionPlacements::RegistrationId,
+            ])
+            .do_nothing()
+            .to_owned(),
+        );
+    Ok(insert)
+}
+
+/// The claim of `claimed` as the replacement of the copy of `local` at
+/// `registration`, a select of one constant for an existence test or a filter.
+pub(crate) fn replacement_claim_select(local: &Identifier, registration: &Identifier, claimed: &Identifier) -> SelectStatement {
+    Query::select()
+        .expr(int_literal(1))
+        .from(ForwardedSubscriptionPlacements::Table)
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::RegistrationId).eq(registration.as_str()))
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::ReplacementSubscriptionId).eq(claimed.as_str()))
         .to_owned()
 }
 
-/// Settle the copy of `local` at `registration` by removing its claim.
+/// Clear the debt the copy of `local` at `registration` was first sent for, when
+/// its claim names one. A debt written since carries another key and stands.
+pub(crate) fn settle_claimed_debt_statement(local: &Identifier, registration: &Identifier) -> DeleteStatement {
+    let sent_for = Query::select()
+        .column(ForwardedSubscriptionPlacements::DebtKey)
+        .from(ForwardedSubscriptionPlacements::Table)
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::RegistrationId).eq(registration.as_str()))
+        .to_owned();
+    Query::delete()
+        .from_table(ForwardedSubscriptionRedirects::Table)
+        .and_where(Expr::col(ForwardedSubscriptionRedirects::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
+        .and_where(Expr::col(ForwardedSubscriptionRedirects::RegistrationId).eq(registration.as_str()))
+        .and_where(Expr::col(ForwardedSubscriptionRedirects::DebtKey).in_subquery(sent_for))
+        .to_owned()
+}
+
+/// End the claim of the copy of `local` at `registration`.
 pub(crate) fn settle_claim_statement(local: &Identifier, registration: &Identifier) -> DeleteStatement {
     Query::delete()
-        .from_table(ForwardedSubscriptionClaims::Table)
-        .and_where(Expr::col(ForwardedSubscriptionClaims::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
-        .and_where(Expr::col(ForwardedSubscriptionClaims::RegistrationId).eq(registration.as_str()))
+        .from_table(ForwardedSubscriptionPlacements::Table)
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::RegistrationId).eq(registration.as_str()))
         .to_owned()
 }
 
-/// The local subscription URI, registration and recorded identifier of up to
-/// `limit` claims whose lease has ended, the longest overdue first, served by
-/// `idx_forwarded_subscription_claims_claim`.
+/// Put off the placement claimed for `local` at `registration`.
+pub(crate) fn postpone_claim_statement(local: &Identifier, registration: &Identifier) -> UpdateStatement {
+    Query::update()
+        .table(ForwardedSubscriptionPlacements::Table)
+        .value(
+            ForwardedSubscriptionPlacements::LeaseUntil,
+            due_again(ForwardedSubscriptionPlacements::Postponements),
+        )
+        .value(
+            ForwardedSubscriptionPlacements::Postponements,
+            one_more(ForwardedSubscriptionPlacements::Postponements),
+        )
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::RegistrationId).eq(registration.as_str()))
+        .to_owned()
+}
+
+/// The local subscription URI and the registration of up to `limit` claims whose
+/// lease has ended, the registrations taking turns, read through
+/// `idx_forwarded_subscription_placements_claim`.
 pub(crate) fn stale_claims_statement(limit: u32) -> SelectStatement {
     let claim = Alias::new(CLAIM);
-    let copy = Alias::new(COPY);
     let subscription = Alias::new(SUBSCRIPTION);
-    Query::select()
+    let stale = Query::select()
         .column((subscription.clone(), Subscriptions::Id))
-        .column((claim.clone(), ForwardedSubscriptionClaims::RegistrationId))
-        .column((copy.clone(), ForwardedSubscriptions::RemoteSubscriptionId))
-        .from_as(ForwardedSubscriptionClaims::Table, claim.clone())
-        .join_as(
-            JoinType::InnerJoin,
-            ForwardedSubscriptions::Table,
-            copy.clone(),
-            Expr::col((copy.clone(), ForwardedSubscriptions::LocalSubscriptionKey))
-                .equals((claim.clone(), ForwardedSubscriptionClaims::LocalSubscriptionKey))
-                .and(Expr::col((copy, ForwardedSubscriptions::RegistrationId)).equals((claim.clone(), ForwardedSubscriptionClaims::RegistrationId))),
-        )
+        .column((claim.clone(), ForwardedSubscriptionPlacements::RegistrationId))
+        .from_as(ForwardedSubscriptionPlacements::Table, claim.clone())
         .join_as(
             JoinType::InnerJoin,
             Subscriptions::Table,
             subscription.clone(),
-            Expr::col((subscription, Subscriptions::SubscriptionKey)).equals((claim.clone(), ForwardedSubscriptionClaims::LocalSubscriptionKey)),
+            Expr::col((subscription, Subscriptions::SubscriptionKey)).equals((claim.clone(), ForwardedSubscriptionPlacements::LocalSubscriptionKey)),
         )
-        .and_where(Expr::col((claim.clone(), ForwardedSubscriptionClaims::LeaseUntil)).lt(Expr::current_timestamp()))
-        .order_by((claim, ForwardedSubscriptionClaims::LeaseUntil), Order::Asc)
-        .limit(u64::from(limit))
-        .to_owned()
+        .and_where(Expr::col((claim.clone(), ForwardedSubscriptionPlacements::LeaseUntil)).lt(Expr::current_timestamp()))
+        .to_owned();
+    taking_turns(
+        stale,
+        [Subscriptions::Id.to_string(), ForwardedSubscriptionPlacements::RegistrationId.to_string()],
+        (claim.clone(), ForwardedSubscriptionPlacements::RegistrationId),
+        (claim, ForwardedSubscriptionPlacements::LeaseUntil),
+        limit,
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::subscription_forwarding::claim_statements::{lease_claim_statement, settle_claim_statement, stale_claims_statement, take_over_claim_statement};
+    use crate::subscription_forwarding::claim_statements::{
+        claim_replacement_statement,
+        lease_claim_statement,
+        postpone_claim_statement,
+        settle_claim_statement,
+        settle_claimed_debt_statement,
+        stale_claims_statement,
+    };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use pretty_assertions::assert_eq;
-    use sea_query::{PostgresQueryBuilder, Value};
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_subscription_forwarding::redirect_ledger::DebtKey;
     use std::time::Duration;
 
     fn uri(raw: &str) -> Identifier {
         raw.parse().expect("a URI")
     }
 
-    /// The key lookup every statement embeds for the local subscription.
-    const LOCAL_KEY: &str = r#"(SELECT "subscription_key" FROM "subscriptions" WHERE "id" = 'urn:ngsi-ld:Subscription:local')"#;
+    fn local() -> Identifier {
+        uri("urn:ngsi-ld:Subscription:local")
+    }
+
+    fn registration() -> Identifier {
+        uri("urn:ngsi-ld:ContextSourceRegistration:b")
+    }
+
+    fn replacement() -> Identifier {
+        uri("urn:ngsi-ld:Subscription:replacement")
+    }
 
     #[test]
     fn a_claim_holds_a_lease_ending_the_lease_after_now() {
-        let sql = lease_claim_statement(
-            &uri("urn:ngsi-ld:Subscription:local"),
-            &uri("urn:ngsi-ld:ContextSourceRegistration:b"),
-            Duration::from_secs(60),
-        )
-        .expect("the claim builds")
-        .to_string(PostgresQueryBuilder);
-        assert_eq!(
-            sql,
-            format!(
-                r#"INSERT INTO "forwarded_subscription_claims" ("local_subscription_key", "lease_until", "registration_id") VALUES ({LOCAL_KEY}, CURRENT_TIMESTAMP + (make_interval(secs => 60)), 'urn:ngsi-ld:ContextSourceRegistration:b')"#
-            )
+        assert_statement_snapshot!(
+            "claim-statements-a-claim-holds-a-lease-ending-the-lease-after-now",
+            lease_claim_statement(&local(), &registration(), Duration::from_millis(1500)).expect("the claim builds")
         );
     }
 
-    /// The lease length reaches the server as a bound value.
+    /// The recorded copy is left as it is, and a placement open there already
+    /// keeps its claim.
     #[test]
-    fn the_lease_of_a_claim_is_bound_as_seconds() {
-        let (sql, values) = lease_claim_statement(
-            &uri("urn:ngsi-ld:Subscription:local"),
-            &uri("urn:ngsi-ld:ContextSourceRegistration:b"),
-            Duration::from_millis(1500),
-        )
-        .expect("the claim builds")
-        .build(PostgresQueryBuilder);
-        assert!(sql.contains("CURRENT_TIMESTAMP + (make_interval(secs => $2))"), "{sql}");
-        assert!(values.iter().any(|value| *value == Value::Double(Some(1.5))), "{values:?}");
-    }
-
-    /// Only a claim whose lease has ended is taken over, and the copy is then
-    /// sent under the identifier recorded with it. A settled copy holds no
-    /// claim, so the update finds nothing to take.
-    #[test]
-    fn only_a_claim_whose_lease_has_ended_is_taken_over_returning_the_identifier_recorded() {
-        let sql = take_over_claim_statement(
-            &uri("urn:ngsi-ld:Subscription:local"),
-            &uri("urn:ngsi-ld:ContextSourceRegistration:b"),
-            Duration::from_secs(60),
-        )
-        .to_string(PostgresQueryBuilder);
-        assert_eq!(
-            sql,
-            format!(
-                concat!(
-                    r#"UPDATE "forwarded_subscription_claims" SET "lease_until" = CURRENT_TIMESTAMP + (make_interval(secs => 60)) FROM "forwarded_subscriptions" "#,
-                    r#"WHERE "forwarded_subscription_claims"."local_subscription_key" = "forwarded_subscriptions"."local_subscription_key" "#,
-                    r#"AND "forwarded_subscription_claims"."registration_id" = "forwarded_subscriptions"."registration_id" "#,
-                    r#"AND "forwarded_subscription_claims"."local_subscription_key" IN {} "#,
-                    r#"AND "forwarded_subscription_claims"."registration_id" = 'urn:ngsi-ld:ContextSourceRegistration:b' "#,
-                    r#"AND "forwarded_subscription_claims"."lease_until" < CURRENT_TIMESTAMP "#,
-                    r#"RETURNING "forwarded_subscriptions"."remote_subscription_id""#
-                ),
-                LOCAL_KEY
-            )
+    fn a_replacement_is_claimed_beside_the_recorded_copy_unless_a_placement_is_open() {
+        assert_statement_snapshot!(
+            "claim-statements-a-replacement-is-claimed-beside-the-recorded-copy-unless-a-placement-is-open",
+            claim_replacement_statement(&local(), &registration(), &replacement(), DebtKey::from(42), Duration::from_secs(60)).expect("the claim builds")
         );
     }
 
     #[test]
     fn a_settled_copy_loses_its_claim_by_the_key_of_its_local_subscription_and_its_registration() {
-        let sql =
-            settle_claim_statement(&uri("urn:ngsi-ld:Subscription:local"), &uri("urn:ngsi-ld:ContextSourceRegistration:b")).to_string(PostgresQueryBuilder);
-        assert_eq!(
-            sql,
-            format!(
-                r#"DELETE FROM "forwarded_subscription_claims" WHERE "local_subscription_key" IN {LOCAL_KEY} AND "registration_id" = 'urn:ngsi-ld:ContextSourceRegistration:b'"#
-            )
+        assert_statement_snapshot!(
+            "claim-statements-a-settled-copy-loses-its-claim",
+            settle_claim_statement(&local(), &registration())
+        );
+    }
+
+    /// The key the claim names is the one the first send was written for, so a
+    /// change written since stays owed.
+    #[test]
+    fn a_copy_an_earlier_send_left_settles_the_debt_it_was_sent_for() {
+        assert_statement_snapshot!(
+            "claim-statements-a-copy-an-earlier-send-left-settles-the-debt-it-was-sent-for",
+            settle_claimed_debt_statement(&local(), &registration())
         );
     }
 
     #[test]
-    fn the_stale_claims_are_read_with_their_subscription_uri_and_copy_identifier_longest_overdue_first() {
-        let sql = stale_claims_statement(100).to_string(PostgresQueryBuilder);
-        assert_eq!(
-            sql,
-            concat!(
-                r#"SELECT "s"."id", "c"."registration_id", "f"."remote_subscription_id" FROM "forwarded_subscription_claims" AS "c" "#,
-                r#"INNER JOIN "forwarded_subscriptions" AS "f" ON "f"."local_subscription_key" = "c"."local_subscription_key" AND "f"."registration_id" = "c"."registration_id" "#,
-                r#"INNER JOIN "subscriptions" AS "s" ON "s"."subscription_key" = "c"."local_subscription_key" "#,
-                r#"WHERE "c"."lease_until" < CURRENT_TIMESTAMP ORDER BY "c"."lease_until" ASC LIMIT 100"#
-            )
+    fn a_postponed_placement_is_sent_again_later_with_every_attempt() {
+        assert_statement_snapshot!(
+            "claim-statements-a-postponed-placement-is-sent-again-later-with-every-attempt",
+            postpone_claim_statement(&local(), &registration())
+        );
+    }
+
+    #[test]
+    fn the_stale_claims_are_read_with_their_subscription_uri_the_registrations_taking_turns() {
+        assert_statement_snapshot!(
+            "claim-statements-the-stale-claims-are-read-with-their-subscription-uri-the-registrations-taking-turns",
+            stale_claims_statement(100)
         );
     }
 }

@@ -28,7 +28,7 @@ use andromeda_ngsi_ld_model::subscription::SubscriptionStatus;
 use andromeda_postgresql_schema::subscriptions::Subscriptions;
 use andromeda_postgresql_seaquery::{clock::now, statement::Statement};
 use andromeda_subscription::interval_schedule::{interval_duration, next_interval_due};
-use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
+use andromeda_subscription_forwarding::placement_terms::PlacementTerms;
 use chrono::{DateTime, Utc};
 use sea_query::{Expr, ExprTrait, SelectStatement};
 use sqlx::{PgPool, Row, postgres::PgRow};
@@ -65,9 +65,10 @@ pub struct ContextObligations {
     pub posted_query_expiry: Option<DateTime<Utc>>,
     /// The earliest expiry of a `"Cached"` `@context` (clause 5.13.1).
     pub cached_context_expiry: Option<DateTime<Utc>>,
-    /// The end of an unsettled copy claim's lease, an update owed the current
-    /// receiver, or now while the receiver is not the one adopted last; read
-    /// only while the distributed subscription side runs.
+    /// The end of an unsettled copy claim's lease, the instant an owed update of
+    /// a companion or copy or the deletion of a withdrawn copy is due, or now
+    /// while the terms copies are placed under are not the ones adopted last;
+    /// read only while the distributed subscription side runs.
     pub subscription_forwarding: Option<DateTime<Utc>>,
     /// The earliest grid point a periodic subscription of either kind owes a
     /// notification at (clauses 5.8.6 and 5.11.7).
@@ -103,7 +104,7 @@ impl ContextObligations {
 
 /// When each obligation of the database behind `pool` next falls due,
 /// reading the obligations of the distributed subscription side when it
-/// notifies context sources at `forwarding`.
+/// places its copies under `forwarding`.
 ///
 /// The live branch's statement, one delivery-queue read per published Snapshot
 /// branch, and the periodic-notification anchors. It serves both the wake
@@ -113,7 +114,7 @@ impl ContextObligations {
 /// # Errors
 ///
 /// Returns the classified database failure of any read.
-pub async fn context_obligations(pool: &PgPool, forwarding: Option<&ReceiverEndpoint>) -> Result<ContextObligations, ContextStoreError> {
+pub async fn context_obligations(pool: &PgPool, forwarding: Option<&PlacementTerms>) -> Result<ContextObligations, ContextStoreError> {
     let live = obligations_select(forwarding).to_query().fetch_one(pool).await?;
     let anchors: Vec<(DateTime<Utc>, f64, Option<DateTime<Utc>>)> = interval_probe_select().to_query_as().fetch_all(pool).await?;
     Ok(ContextObligations {

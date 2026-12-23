@@ -4,6 +4,8 @@ use crate::{
     mapping::{ForwardedSubscriptionRouter, SubscriptionForwardingStore},
     receiver::ReceiverEndpoint,
     redirect_ledger::RedirectLedger,
+    step_runner::StepRunner,
+    withdrawal_ledger::WithdrawalLedger,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_delivery::dispatch::TransportDispatcher;
@@ -11,7 +13,7 @@ use andromeda_entity::query::EntityQueryService;
 use andromeda_federation::FederationService;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_registration::store::registration_directory::RegistrationDirectory;
+use andromeda_registration::store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting};
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
     lifecycle::SubscriptionService,
@@ -42,11 +44,15 @@ pub struct SubscriptionForwardingService {
     pub(crate) mappings: Arc<dyn SubscriptionForwardingStore>,
     /// The companions and copies owed an update.
     pub(crate) redirects: Arc<dyn RedirectLedger>,
+    /// The copies owed their deletion at a source.
+    pub(crate) withdrawals: Arc<dyn WithdrawalLedger>,
     /// The platform-wide route from minted identifiers to tenants.
     pub(crate) router: Arc<dyn ForwardedSubscriptionRouter>,
     /// The registrations copies are placed at: one read back by identifier,
-    /// or every active one a companion selects.
+    /// or every active one.
     pub(crate) directory: Arc<dyn RegistrationDirectory>,
+    /// The registrations of the entities a subscription selects.
+    pub(crate) routing: Arc<dyn RegistrationRouting>,
     /// Forwarding to context sources.
     pub(crate) federation: Arc<FederationService>,
     /// Local entity reads for re-assembly.
@@ -55,17 +61,26 @@ pub struct SubscriptionForwardingService {
     pub(crate) transport: Arc<TransportDispatcher>,
     /// JSON-LD processing for the entities re-assembled.
     pub(crate) engine: JsonLdEngine,
-    /// How long a copy placement holds its claim before the claim counts as
-    /// abandoned and is taken over. It outlasts every placement still under
-    /// way, so a claim is never taken from a placement that may yet send.
+    /// How long a copy placement holds its claim before the background pass
+    /// takes it for abandoned and sends the copy again. It outlasts every
+    /// placement still under way.
     pub(crate) placement_lease: Duration,
-    /// One lock per local subscription whose lifecycle step is in flight.
+    /// Runs the steps a request or a notification calls for apart from it.
+    pub(crate) steps: Arc<dyn StepRunner>,
+    /// One lock per local subscription whose companion a step is bringing up to
+    /// date, or withdrawing. Such a step reads the mappings and then writes the
+    /// companion, the claims and the debts, so two of them at once would act on
+    /// what the other is changing. It reaches no context source.
     ///
-    /// The steps of one subscription (creation, update, expiry, deletion) read
-    /// the companion and copy mappings and then act on them at the sources, so
-    /// two of them running at once act on what the other is changing. A pool
-    /// entry exists only while a step holds or awaits it. One broker serves a
-    /// tenant database, so the lock is per process.
+    /// A pool entry exists only while a step holds or awaits it. One broker
+    /// serves a tenant database, so the lock is per process.
     #[builder(default = LockPool::new(), setter(skip))]
     pub(crate) lifecycle_steps: LockPool<Identifier>,
+    /// One lock per copy, named by its local subscription and its registration,
+    /// that a step is placing, updating, replacing or withdrawing.
+    ///
+    /// The deletion of a withdrawn copy takes none: the copy has left the
+    /// mappings under an identifier nothing sends again.
+    #[builder(default = LockPool::new(), setter(skip))]
+    pub(crate) copy_steps: LockPool<(Identifier, Identifier)>,
 }

@@ -110,7 +110,11 @@ mod tests {
         user_context_admission::{AdmittedContext, SubmittedContext, admit_user_context},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_model::{notification::CsrChange, registration::ContextSourceRegistration, request_body::RequestBody};
+    use andromeda_ngsi_ld_model::{
+        notification::CsrChange,
+        registration::{ContextSourceRegistration, info::RegistrationInfo},
+        request_body::RequestBody,
+    };
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
     use sonic_rs::{Value, json};
     use std::sync::Arc;
@@ -288,7 +292,7 @@ mod tests {
             .await
             .expect("the empty fragment applies");
 
-        assert!(store.updated_information().is_empty());
+        pretty_assertions::assert_eq!(store.updated_information(), Vec::<Vec<RegistrationInfo>>::new());
     }
 
     #[tokio::test]

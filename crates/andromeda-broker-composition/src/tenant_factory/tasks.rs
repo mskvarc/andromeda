@@ -23,6 +23,7 @@ pub(super) mod snapshot_preparation_start;
 pub(super) mod spatial_maintenance;
 mod subscription_cache_reconcile;
 mod table_size_gauges;
+pub(super) mod task_supervision;
 mod temporal_retention;
 mod temporal_sweep_failure;
 mod tenant_slots;
@@ -61,6 +62,7 @@ use crate::{
             snapshot::{PreparationRecovery, SnapshotStatusWake, register_snapshot_workers},
             spatial_maintenance::register_spatial_workers,
             table_size_gauges::register_table_size_gauges,
+            task_supervision::TaskSupervision,
             temporal_retention::register_temporal_retention,
         },
     },
@@ -74,7 +76,6 @@ use andromeda_postgresql_temporal_store::{history_due::HistorySchedule, repo::Te
 use andromeda_snapshot::status_delivery_signal::StatusDeliverySignal;
 use andromeda_subscription::change::{CsourceSubscriptionChange, SubscriptionChange};
 use andromeda_task_runtime::{
-    detached_work::DetachedWork,
     keyed_slots::KeyedSlots,
     supervisor::TaskSupervisor,
     wake_trigger::{DrainWakeReceiver, WakeHandle},
@@ -127,29 +128,6 @@ impl TenantSignals {
             registration,
             registration_receiver: Arc::new(Mutex::new(registration_receiver)),
             csource_subscription,
-        }
-    }
-}
-
-/// Handles needed to stop the complete tenant worker set.
-pub(super) struct TaskSupervision {
-    /// The tasks finishing the hand-off of committed changes to notification
-    /// evaluation, which the runtime waits for after its tasks stop.
-    pub(super) handoffs: Vec<DetachedWork>,
-    /// The committed changes handed to live evaluation and not yet evaluated,
-    /// which the runtime cache reads to spare a tenant with a backlog.
-    pub(super) commits: Arc<PendingCommits>,
-    /// Supervisor of the tenant's registered tasks, shut down first.
-    pub(super) task_supervisor: TaskSupervisor,
-}
-
-impl TaskSupervision {
-    /// Gather what stops the tenant's tasks with the sinks they read from.
-    fn new(task_supervisor: TaskSupervisor, entity: &QueuedEntityChangeSink, registration: &QueuedRegistrationChangeSink) -> TaskSupervision {
-        TaskSupervision {
-            handoffs: vec![entity.handoffs().clone(), registration.handoffs().clone()],
-            commits: Arc::clone(entity.commits()),
-            task_supervisor,
         }
     }
 }
@@ -326,7 +304,8 @@ pub(super) fn supervise_tasks(
             receiver: snapshot_status_receiver,
         },
     )?;
-    Ok(TaskSupervision::new(task_supervisor, &entity, &registration))
+    let subscription_steps = services.subscription_steps.clone();
+    Ok(TaskSupervision::new(task_supervisor, &entity, &registration, subscription_steps))
 }
 
 /// Register the tasks that observe the tenant's storage and keep what is

@@ -1,0 +1,17 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/companion_link.rs
+---
+SELECT
+  "s"."id",
+  "m"."origin_unknown_since",
+  "e"."encountered_sources",
+  "o"."debt_key"
+FROM
+  "subscriptions" AS "l"
+  LEFT JOIN "subscription_companions" AS "m" ON "m"."local_subscription_key" = "l"."subscription_key"
+  LEFT JOIN "subscriptions" AS "s" ON "s"."subscription_key" = "m"."companion_subscription_key"
+  LEFT JOIN "subscription_encountered_sources" AS "e" ON "e"."local_subscription_key" = "l"."subscription_key"
+  LEFT JOIN "subscription_companion_redirects" AS "o" ON "o"."local_subscription_key" = "l"."subscription_key"
+WHERE
+  "l"."id" = $1
+1: String 'urn:ngsi-ld:Subscription:local'

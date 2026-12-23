@@ -4,7 +4,7 @@
 
 use crate::{error::SubscriptionError, notifying_since::NotifyingRestart, store::SubscriptionFields};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
 use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
 use andromeda_ngsi_ld_query::page_window::PageWindow;
 use chrono::{DateTime, Utc};
@@ -31,6 +31,9 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
         'life2: 'async_trait,
         Self: 'async_trait;
     /// Delete a subscription by identifier. Returns rows affected.
+    ///
+    /// Every copy of it recorded at a context source is owed its deletion there
+    /// in the same transaction (clause 5.8.5.4).
     fn delete<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         target: &'life1 ContextTarget,
@@ -53,6 +56,9 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
         'life2: 'async_trait,
         Self: 'async_trait;
     /// Expire subscriptions at or before an explicit execution cutoff and return their identifiers.
+    ///
+    /// The companion of each is owed an update in the same transaction, which
+    /// withdraws what the subscription left at the context sources.
     fn expire_due<'life0, 'life1, 'async_trait>(
         &'life0 self,
         target: &'life1 ContextTarget,
@@ -65,12 +71,17 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
     /// Create a new subscription with the given fields and status, both
     /// instants of its [`NotifyingSince`](crate::notifying_since::NotifyingSince)
     /// the creating transaction's timestamp.
-    fn create_subscription<'life0, 'life1, 'life2, 'life3, 'life4, 'async_trait>(
+    ///
+    /// The context sources its creating request had passed through (Table
+    /// 6.3.18-2) are stored with it, and its companion is owed its creation in
+    /// the same transaction (clause 5.8.1.4), unless it is `localOnly`.
+    fn create_subscription<'life0, 'life1, 'life2, 'life3, 'life4, 'life5, 'async_trait>(
         &'life0 self,
         target: &'life1 ContextTarget,
         id: &'life2 Identifier,
         fields: &'life3 SubscriptionFields<'life4>,
         status: SubscriptionStatus,
+        encountered_sources: &'life5 [ContextSourcePseudonym],
     ) -> BoxFuture<'async_trait, Result<(), SubscriptionError>>
     where
         'life0: 'async_trait,
@@ -78,16 +89,23 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
         'life2: 'async_trait,
         'life3: 'async_trait,
         'life4: 'async_trait,
+        'life5: 'async_trait,
         Self: 'async_trait;
     /// Update an existing subscription, restarting at the update's transaction
     /// timestamp each instant `restart` names. Returns rows affected.
-    fn update_subscription<'life0, 'life1, 'life2, 'life3, 'life4, 'async_trait>(
+    ///
+    /// Its companion and every copy of it recorded at a context source are owed
+    /// the update in the same transaction (clause 5.8.2.4). The context sources
+    /// the updating request had passed through are stored with it when none are
+    /// yet.
+    fn update_subscription<'life0, 'life1, 'life2, 'life3, 'life4, 'life5, 'async_trait>(
         &'life0 self,
         target: &'life1 ContextTarget,
         id: &'life2 Identifier,
         fields: &'life3 SubscriptionFields<'life4>,
         status: SubscriptionStatus,
         restart: NotifyingRestart,
+        encountered_sources: &'life5 [ContextSourcePseudonym],
     ) -> BoxFuture<'async_trait, Result<u64, SubscriptionError>>
     where
         'life0: 'async_trait,
@@ -95,5 +113,6 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
         'life2: 'async_trait,
         'life3: 'async_trait,
         'life4: 'async_trait,
+        'life5: 'async_trait,
         Self: 'async_trait;
 }

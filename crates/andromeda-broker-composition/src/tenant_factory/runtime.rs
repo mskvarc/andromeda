@@ -6,7 +6,8 @@ use crate::{
         background_pacer::BackgroundPacer,
         due_work_check::TenantDueWork,
         periodic_due::PeriodicDue,
-        tasks::TaskSupervision,
+        subscription_steps::SubscriptionSteps,
+        tasks::task_supervision::TaskSupervision,
         tenant_pools::TenantPools,
     },
 };
@@ -29,6 +30,8 @@ pub(crate) struct BrokerTenantRuntime {
     hit_flush: Option<Arc<ContextHitFlush>>,
     /// The hand-offs of committed changes to notification evaluation.
     handoffs: Vec<DetachedWork>,
+    /// The steps reaching the context sources with subscription copies.
+    subscription_steps: SubscriptionSteps,
     /// The committed changes handed to live evaluation and not yet evaluated.
     commits: Arc<PendingCommits>,
     /// The tenant's notification transports, shut down once no task can send.
@@ -57,12 +60,14 @@ impl BrokerTenantRuntime {
     ) -> BrokerTenantRuntime {
         let TaskSupervision {
             handoffs,
+            subscription_steps,
             commits,
             task_supervisor,
         } = supervision;
         BrokerTenantRuntime {
             hit_flush,
             handoffs,
+            subscription_steps,
             commits,
             transport,
             pools,
@@ -87,6 +92,7 @@ impl BrokerTenantRuntime {
 impl TenantRuntime for BrokerTenantRuntime {
     async fn shutdown(self, bound: TeardownBound) {
         stop_supervised_tasks(&self.task_supervisor, bound).await;
+        self.subscription_steps.stop().await;
         wait_for_handoffs(&self.handoffs).await;
         info!(event = "tenant_background_tasks_stopped");
         self.transport.shutdown().await;
@@ -142,11 +148,13 @@ mod tests {
         let task_shutdown = source
             .find("stop_supervised_tasks(&self.task_supervisor, bound).await")
             .ok_or("task shutdown call missing")?;
+        let steps_end = source.find("subscription_steps.stop().await").ok_or("subscription step end missing")?;
         let handoff_wait = source.find("wait_for_handoffs(&self.handoffs).await").ok_or("hand-off wait call missing")?;
         let transport_shutdown = source.find("self.transport.shutdown().await").ok_or("transport shutdown call missing")?;
         let hits_drain = source.find("flush.drain().await").ok_or("hit drain call missing")?;
         let pool_shutdown = source.find("self.pools.close().await").ok_or("pool shutdown call missing")?;
-        assert!(task_shutdown < handoff_wait);
+        assert!(task_shutdown < steps_end);
+        assert!(steps_end < handoff_wait);
         assert!(handoff_wait < transport_shutdown);
         assert!(transport_shutdown < hits_drain);
         assert!(hits_drain < pool_shutdown);

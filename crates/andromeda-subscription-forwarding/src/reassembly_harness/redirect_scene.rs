@@ -1,20 +1,26 @@
 //! What a scene does with the companion and the copies owed the receiver the
 //! service serves.
 
-use crate::{error::SubscriptionForwardingError, reassembly_harness::ReassemblyScene};
+use crate::{error::SubscriptionForwardingError, placement_terms::PlacementTerms, reassembly_harness::ReassemblyScene, reduced_copy::FilterCarriage};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 
 impl ReassemblyScene {
-    /// Adopt the receiver the service serves, as the tenant does before it
+    /// Adopt the terms the service runs under, as the tenant does before it
     /// serves a request.
-    pub(crate) async fn adopt_receiver(&self) -> Result<(), SubscriptionForwardingError> {
-        self.service.redirects.adopt_receiver(&self.service.receiver).await
+    pub(crate) async fn adopt_terms_in_force(&self) -> Result<(), SubscriptionForwardingError> {
+        self.adopt_carriage(FilterCarriage::for_split(self.service.federation.split_entities(None)))
+            .await
     }
 
-    /// Run one pass of the background update of the companions and copies
-    /// owed the current receiver.
-    pub(crate) async fn redirect_overdue(&self) -> Result<(), SubscriptionForwardingError> {
-        self.service.redirect_overdue().await
+    /// Adopt the receiver the service serves beside `default_carriage`, as a
+    /// run of the broker under the default of `splitEntities` that prescribes
+    /// it did.
+    pub(crate) async fn adopt_carriage(&self, default_carriage: FilterCarriage) -> Result<(), SubscriptionForwardingError> {
+        let terms = PlacementTerms {
+            receiver: self.service.receiver.clone(),
+            default_carriage,
+        };
+        self.service.redirects.adopt_terms(&terms).await
     }
 
     /// The notification endpoint URIs the updates of the subscription `id`

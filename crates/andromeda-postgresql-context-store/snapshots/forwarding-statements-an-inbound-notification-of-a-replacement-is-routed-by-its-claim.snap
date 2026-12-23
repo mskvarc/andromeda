@@ -1,0 +1,21 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/statements.rs
+---
+SELECT
+  "s"."id",
+  "m"."registration_id"
+FROM
+  "forwarded_subscriptions" AS "m"
+  INNER JOIN "subscriptions" AS "s" ON "s"."subscription_key" = "m"."local_subscription_key"
+WHERE
+  EXISTS (
+    SELECT
+      1
+    FROM
+      "forwarded_subscription_placements"
+    WHERE
+      "replacement_subscription_id" = $1
+      AND "forwarded_subscription_placements"."local_subscription_key" = "m"."local_subscription_key"
+      AND "forwarded_subscription_placements"."registration_id" = "m"."registration_id"
+  )
+1: String 'urn:ngsi-ld:Subscription:replacement'

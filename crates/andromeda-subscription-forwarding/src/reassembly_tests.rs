@@ -6,10 +6,8 @@ use crate::reassembly_harness::{
     ReassemblyScene,
     SceneSpec,
     answering_source::AnsweringSource,
-    companion_subscription,
     copy_subscription,
     default_iri,
-    forwarding_maps::ClaimKeeping,
     identifier,
     sender_registration,
     subscribing_source::SubscribingSource,
@@ -440,6 +438,178 @@ async fn each_filter_is_decided_by_the_broker_the_copy_leaves_it_to() {
     }
 }
 
+/// Clause 5.8.6 leaves the filters to the source because its copy carries them
+/// (clause 5.8.1.4). A copy owed an update may carry others or none, so what
+/// it notifies has to meet the local `q` as well until its source took the
+/// update.
+#[tokio::test]
+async fn an_outdated_copy_relays_only_what_the_local_filters_admit() {
+    let q = format!("\"{}\">10", default_iri("speed"));
+    for (outdated, expected) in [
+        (false, vec!["urn:ngsi-ld:Vehicle:slow", "urn:ngsi-ld:Vehicle:fast"]),
+        (true, vec!["urn:ngsi-ld:Vehicle:fast"]),
+    ] {
+        let mut scene = ReassemblyScene::start(SceneSpec {
+            subscription_members: json!({"q": q}),
+            copies: vec![ForwardedCopy {
+                registration: sender_registration(),
+                remote_subscription: copy_subscription(),
+            }],
+            ..SceneSpec::default()
+        })
+        .await;
+        if outdated {
+            scene.adopt_terms_in_force().await.expect("the terms are adopted");
+        }
+        let data = json!([
+            compact_vehicle("urn:ngsi-ld:Vehicle:slow", &[("speed", property(&json!(5)))]),
+            compact_vehicle("urn:ngsi-ld:Vehicle:fast", &[("speed", property(&json!(40)))])
+        ]);
+
+        scene.post(&notification(&data)).await.expect("the notification is handled");
+
+        pretty_assertions::assert_eq!(ids(&relayed(&mut scene).await), expected, "outdated {outdated}");
+    }
+}
+
+/// A copy owed an update is asked by its source's earlier state of the
+/// subscription whether to notify, so what the subscription does not ask for is
+/// dropped here as far as a notification tells it: a deletion its triggers leave
+/// out, an entity that stands for a subscription to deletions alone, and an
+/// entity holding none of the watched Attributes. A copy that owes nothing is
+/// not judged again.
+#[tokio::test]
+async fn an_outdated_copy_relays_no_change_the_subscription_does_not_ask_for() {
+    let deleted = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "deletedAt": "2026-10-06T12:00:00Z"});
+    let changed = compact_vehicle("urn:ngsi-ld:Vehicle:1", &[("speed", property(&json!(40)))]);
+    let without_speed = compact_vehicle("urn:ngsi-ld:Vehicle:1", &[("speed", json!("urn:ngsi-ld:null")), ("fuel", property(&json!(12)))]);
+    let watching = |name: &str| json!({"watchedAttributes": [default_iri(name)]});
+    for (members, notified, relayed_when_outdated) in [
+        (json!({"notificationTrigger": ["entityDeleted"]}), &deleted, true),
+        (json!({"notificationTrigger": ["entityDeleted"]}), &changed, false),
+        (json!({}), &deleted, false),
+        (json!({"notificationTrigger": ["attributeDeleted"]}), &without_speed, true),
+        (json!({"notificationTrigger": ["attributeDeleted"]}), &changed, false),
+        (watching("speed"), &changed, true),
+        (watching("colour"), &changed, false),
+    ] {
+        for outdated in [false, true] {
+            let mut scene = ReassemblyScene::start(SceneSpec {
+                subscription_members: members.clone(),
+                copies: vec![ForwardedCopy {
+                    registration: sender_registration(),
+                    remote_subscription: copy_subscription(),
+                }],
+                ..SceneSpec::default()
+            })
+            .await;
+            if outdated {
+                scene.maps().owe_subscription_update();
+            }
+
+            scene.post(&notification(&json!([notified]))).await.expect("the notification is handled");
+
+            pretty_assertions::assert_eq!(
+                relayed(&mut scene).await.len(),
+                usize::from(!outdated || relayed_when_outdated),
+                "{members}, outdated {outdated}: {notified}"
+            );
+        }
+    }
+}
+
+/// Table 4.3.6.8-1 gives an Entity its Scope from 1.4, so a source of an earlier
+/// version cannot decide the `scopeQ`. Its copy is not sent one, and this broker
+/// decides it on what the source notifies, while a source that knows Scopes is
+/// left to it.
+#[tokio::test]
+async fn a_filter_the_version_of_the_sender_does_not_know_is_decided_here() {
+    for (version, relayed_ids) in [("1.3", Vec::new()), ("1.8", vec!["urn:ngsi-ld:Vehicle:1"])] {
+        let source = SubscribingSource::start(&identifier("urn:ngsi-ld:ContextSourceRegistration:older")).await;
+        let mut scene = ReassemblyScene::start(SceneSpec {
+            subscription_members: json!({"scopeQ": "/fleet"}),
+            ..SceneSpec::default()
+        })
+        .await;
+        scene.place_at(&source.stored_conforming_to(version)).await.expect("the copy is placed");
+        let placed = source.placed().await;
+        pretty_assertions::assert_eq!(placed[0].get("scopeQ").is_some(), !relayed_ids.is_empty(), "{version}: {placed:?}");
+
+        let speed = "https://example.org/terms/speed";
+        let mut posted = notification(&json!([compact_vehicle("urn:ngsi-ld:Vehicle:1", &[(speed, property(&json!(40)))])]));
+        posted["subscriptionId"] = placed[0]["id"].clone();
+        scene.post(&posted).await.expect("the notification is handled");
+
+        pretty_assertions::assert_eq!(ids(&relayed(&mut scene).await), relayed_ids, "{version}");
+    }
+}
+
+/// Clause 5.8.6 notifies the entity merged from its holders, so a source that
+/// deletes its part of a split entity has not deleted the entity while this
+/// broker or another source still holds the rest. The deletion is relayed once
+/// nobody does.
+#[tokio::test]
+async fn the_deletion_of_one_part_of_a_split_entity_is_no_deletion_of_the_entity() {
+    let vehicle = "urn:ngsi-ld:Vehicle:1";
+    let deleted = json!({"id": vehicle, "type": "Vehicle", "deletedAt": "2026-10-06T12:00:00Z"});
+    let other = AnsweringSource::start(&identifier("urn:ngsi-ld:ContextSourceRegistration:other")).await;
+    other
+        .answer(&identifier(vehicle), &compact_vehicle(vehicle, &[("colour", property(&json!("red")))]))
+        .await;
+    let held_here = || vec![held_vehicle(vehicle, &[("colour", json!("red"))])];
+    for (held, registrations, expected) in [
+        (held_here(), Vec::new(), Vec::new()),
+        (Vec::new(), vec![other.registration()], Vec::new()),
+        (Vec::new(), Vec::new(), vec![deleted.clone()]),
+    ] {
+        let mut scene = ReassemblyScene::start(SceneSpec {
+            subscription_members: json!({"splitEntities": true, "notificationTrigger": ["entityDeleted"]}),
+            sender_information: naming_speed(),
+            held,
+            registrations,
+            ..SceneSpec::default()
+        })
+        .await;
+
+        scene.post(&notification(&json!([deleted]))).await.expect("the notification is handled");
+
+        pretty_assertions::assert_eq!(relayed(&mut scene).await, expected);
+    }
+}
+
+/// A deletion reported with the Attributes the part held (clause 5.8.6,
+/// `showChanges`) tells of a change of the entity that still stands: it lost
+/// those Attributes. It is relayed with them deleted and what the other holder
+/// has, and without a `deletedAt`.
+#[tokio::test]
+async fn the_attributes_a_deleted_part_held_are_relayed_as_deleted_from_the_entity_that_stands() {
+    let vehicle = "urn:ngsi-ld:Vehicle:1";
+    let mut scene = ReassemblyScene::start(SceneSpec {
+        subscription_members: json!({
+            "splitEntities": true,
+            "notificationTrigger": ["entityDeleted"],
+            "notification": {"format": "normalized", "showChanges": true}
+        }),
+        held: vec![held_vehicle(vehicle, &[("colour", json!("red"))])],
+        ..SceneSpec::default()
+    })
+    .await;
+    let mut deleted = compact_vehicle(
+        vehicle,
+        &[("speed", json!({"type": "Property", "value": "urn:ngsi-ld:null", "previousValue": 40}))],
+    );
+    deleted["deletedAt"] = json!("2026-10-06T12:00:00Z");
+
+    scene.post(&notification(&json!([deleted]))).await.expect("the notification is handled");
+
+    let entities = relayed(&mut scene).await;
+    pretty_assertions::assert_eq!(ids(&entities), vec![vehicle]);
+    assert!(entities[0].get("deletedAt").is_none(), "{entities:?}");
+    pretty_assertions::assert_eq!(entities[0]["speed"]["value"], json!("urn:ngsi-ld:null"));
+    pretty_assertions::assert_eq!(entities[0]["speed"]["previousValue"], json!(40));
+    pretty_assertions::assert_eq!(entities[0]["colour"]["value"], json!("red"));
+}
+
 /// Clause 5.8.6: "only the deletedAt system property" reports a deleted
 /// entity, which holds nothing a `q` could be decided on and no Attribute the
 /// sender's registration names. The source decided the `q` before the
@@ -572,12 +742,9 @@ async fn a_q_over_an_attribute_the_sender_does_not_cover_is_decided_where_the_co
 #[tokio::test]
 async fn a_notification_under_a_copy_whose_registration_is_gone_relays_nothing() {
     let source = SubscribingSource::start(&identifier("urn:ngsi-ld:ContextSourceRegistration:gone")).await;
-    let mut scene = ReassemblyScene::start(SceneSpec {
-        claims: ClaimKeeping::Kept,
-        ..SceneSpec::default()
-    })
-    .await;
-    scene.place_as_at_creation(&source.stored()).await.expect("the copy is placed");
+    let mut scene = ReassemblyScene::start(SceneSpec { ..SceneSpec::default() }).await;
+    scene.place_at(&source.stored()).await.expect("the copy is placed");
+    scene.registrations().remove(&source.stored().id);
     let claimed = scene.maps().claimed();
     let copy = &claimed.first().expect("a copy was claimed").remote_subscription;
     let mut posted = notification(&json!([compact_vehicle("urn:ngsi-ld:Vehicle:1", &[("speed", property(&json!(40)))])]));
@@ -687,52 +854,4 @@ async fn a_failed_completion_keeps_the_throttling_slot() {
     scene.post(&notification(&data)).await.expect("the retry is handled");
     pretty_assertions::assert_eq!(ids(&relayed(&mut scene).await), vec![id.as_str()]);
     pretty_assertions::assert_eq!((scene.slots_claimed(), scene.deliveries_succeeded()), (1, 1));
-}
-
-/// A context source registration in the form a companion notification carries it.
-fn registration(id: &str) -> Value {
-    json!({
-        "id": id,
-        "type": "ContextSourceRegistration",
-        "information": [{"entities": [{"type": "Vehicle"}]}],
-        "endpoint": "http://source.example/",
-        "createdAt": "2024-01-01T00:00:00Z",
-        "modifiedAt": "2024-01-01T00:00:00Z"
-    })
-}
-
-/// Clause 5.8.1.4: the copies the local subscription holds are read once for a
-/// companion notification, however many registrations it names.
-#[tokio::test]
-async fn existing_copies_are_loaded_once() {
-    let registrations = [
-        "urn:ngsi-ld:ContextSourceRegistration:1",
-        "urn:ngsi-ld:ContextSourceRegistration:2",
-        "urn:ngsi-ld:ContextSourceRegistration:3",
-    ];
-    let copies = registrations
-        .iter()
-        .enumerate()
-        .map(|(index, registration)| ForwardedCopy {
-            registration: identifier(registration),
-            remote_subscription: identifier(&format!("urn:ngsi-ld:Subscription:remote-{index}")),
-        })
-        .collect();
-    let scene = ReassemblyScene::start(SceneSpec {
-        copies,
-        ..SceneSpec::default()
-    })
-    .await;
-    let companion_notification = json!({
-        "id": "urn:ngsi-ld:Notification:companion",
-        "type": "ContextSourceNotification",
-        "subscriptionId": companion_subscription().as_str(),
-        "notifiedAt": "2026-10-06T12:00:00Z",
-        "triggerReason": "newlyMatching",
-        "data": registrations.iter().map(|id| registration(id)).collect::<Vec<_>>()
-    });
-
-    scene.post(&companion_notification).await.expect("the notification is handled");
-
-    pretty_assertions::assert_eq!(scene.copies_asked(), 1);
 }

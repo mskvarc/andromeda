@@ -2,7 +2,11 @@
 //! source gives that the tests script more than once.
 
 use sonic_rs::json;
-use std::{collections::VecDeque, sync::Mutex, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use wiremock::{Request, Respond, ResponseTemplate};
 
 /// Answers each request with the next answer it holds, and every request past
@@ -31,6 +35,49 @@ impl Respond for InTurn {
             .expect("the answers are never poisoned")
             .pop_front()
             .unwrap_or_else(|| self.last.clone())
+    }
+}
+
+/// Answers each request with the answer it was last switched to.
+#[derive(Clone)]
+pub(crate) struct Switched {
+    /// The answer given now, shared by every clone.
+    current: Arc<Mutex<ResponseTemplate>>,
+}
+
+impl Switched {
+    /// `answer` until it is switched.
+    pub(crate) fn to(answer: ResponseTemplate) -> Switched {
+        Switched {
+            current: Arc::new(Mutex::new(answer)),
+        }
+    }
+
+    /// Answer every request after this with `answer`.
+    pub(crate) fn switch(&self, answer: ResponseTemplate) {
+        *self.current.lock().expect("the answer is never poisoned") = answer;
+    }
+}
+
+impl Respond for Switched {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        self.current.lock().expect("the answer is never poisoned").clone()
+    }
+}
+
+/// Answers each request with `answer`, once it ran `while_answering`: what
+/// happens elsewhere while the request is in flight.
+pub(crate) struct Meanwhile<F> {
+    /// What happens before the answer.
+    pub(crate) while_answering: F,
+    /// The answer.
+    pub(crate) answer: ResponseTemplate,
+}
+
+impl<F: Fn() + Send + Sync> Respond for Meanwhile<F> {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        (self.while_answering)();
+        self.answer.clone()
     }
 }
 

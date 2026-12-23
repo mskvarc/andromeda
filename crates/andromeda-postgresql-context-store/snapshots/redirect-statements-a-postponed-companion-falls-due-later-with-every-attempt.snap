@@ -1,0 +1,24 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/redirect_statements.rs
+---
+UPDATE
+  "subscription_companion_redirects"
+SET
+  "redirect_due_at" = CURRENT_TIMESTAMP + (
+    make_interval(
+      secs => LEAST($1 * POWER(2, "postponements"), $2)
+    )
+  ),
+  "postponements" = LEAST("postponements" + (1), 16)
+WHERE
+  "local_subscription_key" IN (
+    SELECT
+      "subscription_key"
+    FROM
+      "subscriptions"
+    WHERE
+      "id" = $3
+  )
+1: Double 60
+2: Double 3600
+3: String 'urn:ngsi-ld:Subscription:local'

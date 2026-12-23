@@ -56,7 +56,7 @@ pub(crate) async fn create(
     let service = &state.subscriptions;
     // Table 6.3.18-2: the created subscription must not forward a companion copy
     // back to any context source its request already passed through.
-    let encountered_sources: Vec<ContextSourcePseudonym> = incoming_via.iter().flat_map(Via::pseudonyms).cloned().collect();
+    let encountered_sources = pseudonyms_of(incoming_via.as_ref());
 
     let id = service
         .create(
@@ -140,12 +140,19 @@ pub(crate) async fn query(
     listing.respond(rendered, total, boundary, reach, &uri, accept.media_type())
 }
 
+/// The context sources a request passed through on its way here, as its `Via`
+/// chain names them (clause 6.3.18).
+fn pseudonyms_of(incoming_via: Option<&Via>) -> Vec<ContextSourcePseudonym> {
+    incoming_via.into_iter().flat_map(Via::pseudonyms).cloned().collect()
+}
+
 /// PATCH /ngsi-ld/v1/subscriptions/{subscription_id}: update a subscription.
 pub(crate) async fn update(
     // Clause 6.3.20: the operation defines no parameter, so any is an `InvalidRequest`.
     ValidatedQuery(EmptyParams {}): ValidatedQuery<EmptyParams>,
     ExistingTargetedTenantState { services: state, target, .. }: SubscriptionTenantState,
     OriginalUri(uri): OriginalUri,
+    IncomingVia(incoming_via): IncomingVia,
     TypedPath(SubscriptionId(subscription_id)): TypedPath<SubscriptionId>,
     JsonLd { body, context }: JsonLd<SubscriptionRequest>,
 ) -> Result<Response, ProblemResponse> {
@@ -154,7 +161,7 @@ pub(crate) async fn update(
     let service = &state.subscriptions;
 
     service
-        .update(&target, &subscription_id, request, &context)
+        .update(&target, &subscription_id, request, &context, &pseudonyms_of(incoming_via.as_ref()))
         .await
         .with_subscription_instance(&uri)?;
 

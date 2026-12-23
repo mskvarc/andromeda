@@ -8,26 +8,40 @@
 //! under a forwarded copy's identifier is re-assembled and delivered to the
 //! local subscriber under the local subscription's identifier.
 
+/// The filters a copy carries to its source, and which broker decides them.
+pub mod carried_filters;
 /// The companion context source registration subscription of a local subscription.
 pub mod companion;
+/// The members of a subscription a source may hold in its copy.
+pub mod copy_members;
 /// Placing one reduced copy, claimed before it is sent and settled by the answer.
 mod copy_placement;
 /// What placing one reduced copy records, routes and keeps.
 #[cfg(test)]
 mod copy_placement_tests;
-/// Updating the reduced copy a context source holds.
+/// Which registrations are given a copy of a subscription.
+mod copy_rule;
+/// What one step does about the copy at one registration.
+mod copy_step;
+/// Updating the reduced copy a context source holds, or replacing it.
 mod copy_update;
 /// What a copy whose source did not take an update is sent next.
 #[cfg(test)]
 mod copy_update_tests;
+/// Withdrawing copies from their context sources.
+mod copy_withdrawal;
+/// One step of a subscription across every source that is to hold a copy.
+mod distribution_step;
+/// Completing the part a source notified of an entity that may be split.
+mod entity_completion;
 /// Failures of the distributed subscription side.
 pub mod error;
 /// What an expired subscription leaves at the context sources.
 #[cfg(test)]
 mod expiry_withdrawal_tests;
-/// Whether a copy is claimed at a registration before it is sent there.
+/// The placement of a copy, claimed before it is sent and settled by the answer.
 pub mod forwarded_claim;
-/// Placing, updating and removing reduced copies at context sources.
+/// What every copy is written with, and the companion's notifications.
 pub mod forwarder;
 /// The invariants the distributed subscription side relies on.
 pub mod forwarding_invariant;
@@ -36,6 +50,8 @@ pub mod inbound;
 /// What a source whose registration starts to match is given.
 #[cfg(test)]
 mod late_placement_tests;
+/// The lifecycle of a local subscription as the distributed side follows it.
+mod lifecycle_hook;
 /// The lifecycle steps of one local subscription, run one after the other.
 #[cfg(test)]
 mod lifecycle_step_tests;
@@ -45,13 +61,18 @@ pub mod mapping;
 mod minted_subscription_id;
 /// Narrowing a re-assembled entity to what the local subscription delivers.
 mod notification_narrowing;
+/// The background pass over what subscriptions owe their context sources.
+mod overdue_updates;
+/// What a step does when a change overtakes it or the one before it ended early.
+#[cfg(test)]
+mod overtaken_step_tests;
 /// Whether a local subscription holds a companion and forwarded copies.
 mod participation;
-/// Placing again the copies whose claim was abandoned before the source answered.
-mod placement_resumption;
 /// What placing a copy again after its claim was abandoned sends and settles.
 #[cfg(test)]
 mod placement_resumption_tests;
+/// The deployment settings every companion and copy is placed under.
+pub mod placement_terms;
 /// Re-assembling an inbound notification for the local subscriber.
 pub mod reassembly;
 /// The distributed subscription side wired to in-memory doubles.
@@ -64,17 +85,16 @@ mod reassembly_tests;
 mod received_entity;
 /// The notification endpoint this broker advertises to context sources.
 pub mod receiver;
-/// Bringing the companions and copies that name an earlier receiver to the
-/// receiver this broker serves.
-mod receiver_redirect;
-/// What the redirect pass sends the companions and copies owed the current
-/// receiver.
+/// What the background pass sends the companions and copies placed under other
+/// settings.
 #[cfg(test)]
 mod receiver_redirect_tests;
-/// Which companions and copies still name a receiver this broker no longer serves.
+/// Which companions and copies are owed an update.
 pub mod redirect_ledger;
 /// Reducing a subscription to what one registration matches.
 pub mod reduced_copy;
+/// Which updates of a registration the copies at its source follow.
+pub mod registration_change;
 /// Tearing down the copies held at a removed registration's context source.
 mod registration_removal;
 /// Which entities of an inbound notification its copy keeps, and which broker
@@ -103,8 +123,18 @@ pub mod service;
 /// Which sources a subscription's context source filter places its copies at.
 #[cfg(test)]
 mod source_filter_tests;
-/// Tearing down what a local subscription left at the context sources.
-mod teardown;
+/// Running a step apart from the request or notification that called for it.
+pub mod step_runner;
+/// What becomes of a copy at a source that cannot be reached or changed.
+#[cfg(test)]
+mod unreached_source_tests;
+/// When what failed is tried again.
+pub mod update_retry;
+/// The copies owed their deletion at a source.
+pub mod withdrawal_ledger;
+/// What becomes of a withdrawn copy by the answer of its source.
+#[cfg(test)]
+mod withdrawal_tests;
 
 #[cfg(test)]
 andromeda_architecture_checks::dependency_boundary! {
@@ -130,6 +160,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-ngsi-ld-vocabulary",
         "andromeda-persistence-failure",
         "andromeda-registration",
+        "andromeda-retry",
         "andromeda-subscription",
         "andromeda-tenancy",
     ],

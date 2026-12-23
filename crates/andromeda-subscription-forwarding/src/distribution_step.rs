@@ -1,0 +1,228 @@
+//! One step of a local subscription across every context source that is to hold
+//! a copy of it (clauses 5.8.1.4 and 5.8.2.4).
+//!
+//! A step first does what only this broker's database is needed for: the
+//! companion is brought up to date, and a claim is recorded for every copy that
+//! is missing. Only then does it send anything. A step that ends while a source
+//! does not answer leaves nothing unrecorded: each copy it did not reach is
+//! claimed or owed an update. The companion's own debt ends between the two
+//! parts, so it stands for the first part alone.
+//!
+//! The first parts of one subscription run one after the other. The second
+//! reaches the sources beside each other, at most as many at once as the
+//! forwarding of one operation may, so a source that answers at once has its
+//! copy however long another one hangs.
+
+use crate::{
+    copy_rule::{CopyDemand, CopyRule},
+    error::SubscriptionForwardingError,
+    forwarded_claim::ForwardedClaim,
+    participation::stays_local,
+    service::SubscriptionForwardingService,
+};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::{entity_selector::EntitySelector, registration::ContextSourceRegistration, subscription::Subscription};
+use andromeda_ngsi_ld_query::csr::expanded_entity_specification::ExpandedEntitySpecification;
+use andromeda_registration::store::preselect::RegistrationPreselect;
+use andromeda_subscription::{compilation::compile_csource_subscription, forwarding_hook::ForwardedCopy};
+use chrono::Utc;
+use futures::{FutureExt, StreamExt, stream};
+use indexmap::IndexSet;
+use std::time::Duration;
+use tracing::{debug, warn};
+
+/// Registrations read per round trip while the copies of a subscription that
+/// selects entities by nothing are claimed.
+const REGISTRATION_PAGE: u32 = 200;
+
+/// What the database part of a step leaves to be sent.
+pub(crate) enum Distribution {
+    /// The companion mirrors the subscription, and every copy it calls for is
+    /// recorded.
+    Mirrored {
+        /// The rule the companion gives copies by.
+        rule: Box<CopyRule>,
+        /// The registrations a copy is recorded at.
+        recorded: Vec<Identifier>,
+    },
+    /// The subscription stays out of distributed operations. It has no companion
+    /// and no copy any more, and these are to be deleted at their sources.
+    Withdrawn(Vec<ForwardedCopy>),
+    /// The subscription does not exist.
+    Gone,
+}
+
+impl SubscriptionForwardingService {
+    /// Bring the companion of `local` and every copy of it up to date.
+    ///
+    /// A subscription that stays out of distributed operations has its companion
+    /// and its copies withdrawn, and one an update brings into them is given a
+    /// companion and its copies.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure to bring the companion up to date or to record
+    /// the missing copies, which leaves the companion owed. A copy that fails
+    /// does not keep the others from being brought up to date, and the first
+    /// such failure is returned.
+    pub(crate) async fn follow_subscription(&self, local: &Identifier) -> Result<(), SubscriptionForwardingError> {
+        match self.distribute(local, self.placement_lease).boxed().await? {
+            Distribution::Mirrored { rule, recorded } => self.bring_copies(local, &recorded, &rule).await,
+            Distribution::Withdrawn(copies) => {
+                self.delete_at_sources(local, &copies).await;
+                Ok(())
+            }
+            Distribution::Gone => Ok(()),
+        }
+    }
+
+    /// Bring the companion of `local` up to date and claim every missing copy
+    /// for `lease`, or withdraw both.
+    ///
+    /// # Errors
+    ///
+    /// As [`SubscriptionForwardingService::follow_subscription`], but for what
+    /// is sent, since this sends nothing.
+    pub(crate) async fn distribute(&self, local: &Identifier, lease: Duration) -> Result<Distribution, SubscriptionForwardingError> {
+        let _step = self.lifecycle_steps.async_lock(local.clone()).await;
+        // The companion's debt is read before the subscription it is written
+        // from, so an update committed in between stays owed.
+        let Some(state) = self.mappings.companion_of(local).await? else {
+            debug!(subscription = %local, "a step was asked for by a subscription that no longer exists");
+            return Ok(Distribution::Gone);
+        };
+        let Some(stored) = self.lookup.get(&self.live_target, local).await? else {
+            debug!(subscription = %local, "a step was asked for by a subscription that no longer exists");
+            return Ok(Distribution::Gone);
+        };
+        let subscription = stored.subscription;
+        if stays_local(&subscription, Utc::now()) {
+            return Ok(Distribution::Withdrawn(self.withdraw(local, &state).await?));
+        }
+        let (companion, debt) = self.mirrored(&subscription, &state).await?;
+        // Routed before the registrations are read, so one that starts to match
+        // after the read is notified to a companion whose notifications arrive.
+        self.router.register(&companion, &self.tenant).await?;
+        let compiled = compile_csource_subscription(&self.csource_subscriptions.get(&self.live_target, &companion).await?);
+        let rule = CopyRule::new(compiled, state, &subscription);
+        let mut recorded: IndexSet<Identifier> = self.mappings.forwarded_of(local).await?.into_iter().map(|copy| copy.registration).collect();
+        self.claim_every_missing(&subscription, &rule, &mut recorded, lease).await?;
+        if let Some(debt) = debt {
+            self.redirects.companion_updated(local, debt).await?;
+        }
+        Ok(Distribution::Mirrored {
+            rule: Box::new(rule),
+            recorded: recorded.into_iter().collect(),
+        })
+    }
+
+    /// The rule the companion of `local` gives copies by, `None` when it does not
+    /// mirror `local` as it stands or `local` is to have none. The step that
+    /// brings the companion up to date then sees to every copy.
+    ///
+    /// The subscription is read before the companion's debt, so a companion that
+    /// owes nothing mirrors at least what was read. A step that is bringing the
+    /// companion up to date is waited for: it read the registrations before it
+    /// clears the debt, and would miss the one a notification names meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure to read the subscription and its companion.
+    pub(crate) async fn standing_rule(&self, local: &Identifier) -> Result<Option<Box<CopyRule>>, SubscriptionForwardingError> {
+        let _step = self.lifecycle_steps.async_lock(local.clone()).await;
+        let Some(stored) = self.lookup.get(&self.live_target, local).await? else {
+            return Ok(None);
+        };
+        if stays_local(&stored.subscription, Utc::now()) {
+            return Ok(None);
+        }
+        match self.mappings.companion_of(local).await? {
+            Some(state) if state.debt.is_none() => {
+                let Some(companion) = &state.id else {
+                    return Ok(None);
+                };
+                let compiled = compile_csource_subscription(&self.csource_subscriptions.get(&self.live_target, companion).await?);
+                Ok(Some(Box::new(CopyRule::new(compiled, state, &stored.subscription))))
+            }
+            Some(_) | None => Ok(None),
+        }
+    }
+
+    /// Claim a copy of `subscription` at every registration of the tenant that
+    /// is to be given one and is not among `recorded`, adding each to it.
+    ///
+    /// The registrations of the entities the subscription selects are read by
+    /// them. One that selects entities by nothing is matched against every
+    /// registration, a page at a time.
+    async fn claim_every_missing(
+        &self,
+        subscription: &Subscription,
+        rule: &CopyRule,
+        recorded: &mut IndexSet<Identifier>,
+        lease: Duration,
+    ) -> Result<(), SubscriptionForwardingError> {
+        let selectors = subscription.selection.entities.as_deref().unwrap_or_default();
+        if !selectors.is_empty() {
+            let entities: Vec<ExpandedEntitySpecification<'_>> = selectors.iter().map(EntitySelector::registration_specification).collect();
+            let candidates = self
+                .routing
+                .find_matching(&RegistrationPreselect {
+                    entities: &entities,
+                    geo: None,
+                })
+                .await?;
+            return self.claim_missing_at(subscription, &candidates, rule, recorded, lease).await;
+        }
+        let mut after: Option<Identifier> = None;
+        loop {
+            let page = self.directory.find_all_active(after.as_ref(), REGISTRATION_PAGE).await?;
+            self.claim_missing_at(subscription, &page, rule, recorded, lease).await?;
+            if page.len() < REGISTRATION_PAGE as usize {
+                return Ok(());
+            }
+            after = page.last().map(|registration| registration.id.clone()); // clone: the cursor outlives the page it was read from
+        }
+    }
+
+    /// Claim a copy of `subscription` at each of `registrations` that is to be
+    /// given one and is not among `recorded`, adding each to it.
+    async fn claim_missing_at(
+        &self,
+        subscription: &Subscription,
+        registrations: &[ContextSourceRegistration],
+        rule: &CopyRule,
+        recorded: &mut IndexSet<Identifier>,
+        lease: Duration,
+    ) -> Result<(), SubscriptionForwardingError> {
+        for registration in registrations {
+            if rule.demand(registration) == CopyDemand::Wanted
+                && !recorded.contains(&registration.id)
+                && self.claim_placement(&subscription.id, registration, lease).await? == ForwardedClaim::Claimed
+            {
+                recorded.insert(registration.id.clone()); // clone: the registrations are only borrowed
+            }
+        }
+        Ok(())
+    }
+
+    /// Bring the copy of `local` at each of `registrations` up to date.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first failure, once every copy was tried.
+    pub(crate) async fn bring_copies(&self, local: &Identifier, registrations: &[Identifier], rule: &CopyRule) -> Result<(), SubscriptionForwardingError> {
+        let steps: Vec<_> = registrations
+            .iter()
+            .map(|registration| self.bring_copy(local, registration, rule).map(move |outcome| (registration, outcome)).boxed())
+            .collect();
+        let mut settled = stream::iter(steps).buffer_unordered(self.federation.forwarding_concurrency().get());
+        let mut outcome = Ok(());
+        while let Some((registration, brought)) = settled.next().await {
+            if let Err(error) = brought {
+                warn!(subscription = %local, %registration, %error, "a reduced subscription copy could not be brought up to date");
+                outcome = outcome.and(Err(error));
+            }
+        }
+        outcome
+    }
+}

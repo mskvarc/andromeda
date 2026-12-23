@@ -1,0 +1,45 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/withdrawal_statements.rs
+---
+INSERT INTO
+  "withdrawn_subscription_copies" (
+    "registration_id",
+    "remote_subscription_id",
+    "withdrawal_due_at"
+  )
+SELECT
+  "forwarded_subscriptions"."registration_id",
+  $1,
+  CURRENT_TIMESTAMP + (make_interval(secs => $2))
+FROM
+  "forwarded_subscriptions"
+  INNER JOIN "forwarded_subscription_placements" ON "forwarded_subscription_placements"."local_subscription_key" = "forwarded_subscriptions"."local_subscription_key"
+  AND "forwarded_subscription_placements"."registration_id" = "forwarded_subscriptions"."registration_id"
+WHERE
+  "forwarded_subscriptions"."local_subscription_key" IN (
+    SELECT
+      "subscription_key"
+    FROM
+      "subscriptions"
+    WHERE
+      "id" = $3
+  )
+  AND "forwarded_subscriptions"."registration_id" = $4
+  AND (
+    "forwarded_subscription_placements"."replacement_subscription_id" = $5
+    OR (
+      "forwarded_subscription_placements"."replacement_subscription_id" IS NULL
+      AND "forwarded_subscriptions"."remote_subscription_id" = $6
+    )
+  )
+ON CONFLICT
+  ("remote_subscription_id") DO NOTHING
+RETURNING
+  "registration_id",
+  "remote_subscription_id"
+1: String 'urn:ngsi-ld:Subscription:claimed'
+2: Double 60
+3: String 'urn:ngsi-ld:Subscription:local'
+4: String 'urn:ngsi-ld:ContextSourceRegistration:b'
+5: String 'urn:ngsi-ld:Subscription:claimed'
+6: String 'urn:ngsi-ld:Subscription:claimed'

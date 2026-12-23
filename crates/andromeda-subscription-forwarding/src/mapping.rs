@@ -9,40 +9,95 @@
 //! routed to the right tenant.
 
 use crate::{
+    copy_members::CopyMember,
     error::SubscriptionForwardingError,
-    forwarded_claim::{ForwardedClaim, HeldCopy, StaleClaim},
+    forwarded_claim::{ForwardedClaim, OpenClaim, PlacementRecord, SettledPlacement},
+    redirect_ledger::{CopyStanding, DebtKey},
 };
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_tenancy::tenant_ref::TenantRef;
+use chrono::{DateTime, Utc};
+use enumset::EnumSet;
 use futures::future::BoxFuture;
 use std::time::Duration;
+
+/// The companion of a local subscription as its records stand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionState {
+    /// The companion, `None` when none is linked.
+    pub id: Option<Identifier>,
+    /// The context sources the request that created the local subscription had
+    /// passed through (Table 6.3.18-2). None of them is given a copy, since it
+    /// would send the subscription back where it came from.
+    pub encountered_sources: Vec<ContextSourcePseudonym>,
+    /// Since when it is known that the sources the subscription came through
+    /// were not recorded, `None` when they were.
+    pub origin_unknown_since: Option<DateTime<Utc>>,
+    /// The update the companion is owed, or its creation.
+    pub debt: Option<DebtKey>,
+}
+
+/// One copy of a local subscription as its record stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedCopy {
+    /// The identifier the copy carries at its source.
+    pub remote: Identifier,
+    /// The members its source may hold.
+    pub held: EnumSet<CopyMember>,
+    /// The update the copy is owed, if any.
+    pub debt: Option<DebtKey>,
+    /// The placement no answer of the source has settled, if one is open.
+    pub claim: Option<OpenClaim>,
+}
+
+/// The copy a notification arrived under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotifyingCopy {
+    /// The local subscription the copy reduces.
+    pub local: Identifier,
+    /// The registration whose source holds the copy and sent the notification.
+    pub sender: Identifier,
+    /// How the copy is recorded.
+    pub record: NotifyingRecord,
+}
+
+/// How the copy a notification arrived under is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyingRecord {
+    /// It is the copy recorded at the registration.
+    Recorded,
+    /// It is claimed to take that copy's place, and no answer of the source has
+    /// settled the claim.
+    ClaimedReplacement,
+}
 
 /// The tenant-scoped mappings of the distributed subscription side.
 ///
 /// A store removes a subscription's mappings together with the subscription,
-/// and a registration's forwarded copies together with the registration, so
-/// forgetting either explicitly is never needed after a deletion; only a copy
-/// withdrawn while both ends still exist is removed by hand.
+/// and a registration's forwarded copies together with the registration.
 pub trait SubscriptionForwardingStore: Send + Sync + 'static {
     /// Record that `companion` is the context source registration subscription
-    /// mirroring `local`.
+    /// mirroring `local`, in place of the one it had, and owe the copies it calls
+    /// for their placement. Answers that debt, `None` when `local` owed one
+    /// already, which stands.
     fn link_companion<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
         companion: &'life2 Identifier,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
+    ) -> BoxFuture<'async_trait, Result<Option<DebtKey>, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
         'life2: 'async_trait,
         Self: 'async_trait;
 
-    /// The companion of `local`, if one was linked.
+    /// What is recorded of the companion of `local`, `None` when `local` does
+    /// not exist.
     fn companion_of<'life0, 'life1, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<Option<Identifier>, SubscriptionForwardingError>>
+    ) -> BoxFuture<'async_trait, Result<Option<CompanionState>, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
@@ -58,62 +113,8 @@ pub trait SubscriptionForwardingStore: Send + Sync + 'static {
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Record `copy` as the copy of `local` at `copy.registration` before it is
-    /// sent there, under a lease of `lease` from now.
-    ///
-    /// A copy of `local` already recorded at the registration whose lease has
-    /// run out is taken over instead. Its lease starts again and the claim
-    /// answers the identifier it was recorded with. Nothing is recorded when a
-    /// copy there is settled or still under its lease, or when either `local`
-    /// or the registration no longer exists.
-    fn claim_forwarded<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        local: &'life1 Identifier,
-        copy: &'life2 ForwardedCopy,
-        lease: Duration,
-    ) -> BoxFuture<'async_trait, Result<ForwardedClaim, SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait;
-
-    /// Settle the claimed copy of `local` at `registration`, now that its
-    /// source holds it as `held` says, so its lease no longer runs. A copy an
-    /// earlier send left is owed the current receiver from now.
-    fn settle_forwarded<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        local: &'life1 Identifier,
-        registration: &'life2 Identifier,
-        held: HeldCopy,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait;
-
-    /// Up to `limit` claims whose lease has run out before their source's
-    /// answer settled them, the longest overdue first.
-    fn stale_claims<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<StaleClaim>, SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait;
-
-    /// Record the copy of `local` its source holds at `copy.registration`,
-    /// settled, replacing the identifier the copy recorded there carried.
-    fn record_forwarded<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        local: &'life1 Identifier,
-        copy: &'life2 ForwardedCopy,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait;
-
-    /// Every copy of `local`.
+    /// Every copy of `local`, one claimed to take the place of another beside
+    /// it.
     fn forwarded_of<'life0, 'life1, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
@@ -123,27 +124,99 @@ pub trait SubscriptionForwardingStore: Send + Sync + 'static {
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// The local subscription and sending registration behind a copy's identifier.
-    fn local_of_forwarded<'life0, 'life1, 'async_trait>(
+    /// The copy of `local` at `registration`, if one is recorded.
+    fn copy_at<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        local: &'life1 Identifier,
+        registration: &'life2 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Option<RecordedCopy>, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait;
+
+    /// The copy a notification under `remote_subscription` comes from, if this
+    /// broker placed one under that identifier, or claimed one there that takes
+    /// the place of another.
+    fn notifying_copy<'life0, 'life1, 'async_trait>(
         &'life0 self,
         remote_subscription: &'life1 Identifier,
-    ) -> BoxFuture<'async_trait, Result<Option<(Identifier, Identifier)>, SubscriptionForwardingError>>
+    ) -> BoxFuture<'async_trait, Result<Option<NotifyingCopy>, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Forget `copy` of `local`. A copy placed at `copy.registration` since,
-    /// under another identifier, is kept.
-    fn remove_forwarded<'life0, 'life1, 'life2, 'async_trait>(
+    /// Whether the copy a source holds under `remote_subscription` holds its
+    /// local subscription as it stands, `None` when no such copy is recorded any
+    /// more. Read after the subscription, it says so of the state that was read.
+    fn standing_of<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        remote_subscription: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Option<CopyStanding>, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// Record `remote` as the copy of `local` at `registration` before it is
+    /// sent there, under a lease of `lease` from now.
+    ///
+    /// The claim waits for an update of `local` or of the registration that is
+    /// being committed, and one that starts later finds the copy recorded. So a
+    /// copy written from what is read after the claim is up to date, or is owed
+    /// an update. Nothing is recorded when a copy is recorded there already, or
+    /// when either `local` or the registration does not exist.
+    fn claim_forwarded<'life0, 'life1, 'life2, 'life3, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
-        copy: &'life2 ForwardedCopy,
-    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
+        registration: &'life2 Identifier,
+        remote: &'life3 Identifier,
+        lease: Duration,
+    ) -> BoxFuture<'async_trait, Result<ForwardedClaim, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
         'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait;
+
+    /// Claim the placement of `replacement`, which takes the place of the copy
+    /// of `local` recorded at `registration` and is written from the state
+    /// `debt` stands for, under a lease of `lease` from now. Nothing is recorded
+    /// when no copy is recorded there or a placement is open there already.
+    fn claim_replacement<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        local: &'life1 Identifier,
+        registration: &'life2 Identifier,
+        replacement: &'life3 Identifier,
+        debt: DebtKey,
+        lease: Duration,
+    ) -> BoxFuture<'async_trait, Result<ForwardedClaim, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait;
+
+    /// Settle the placement of `local` at `registration` its source accepted.
+    ///
+    /// In one change of the record the copy goes under the identifier its
+    /// source assigned, its claim ends, the debt it settles is cleared, and the
+    /// copy it replaces, if any, is owed its withdrawal.
+    fn settle_forwarded<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        local: &'life1 Identifier,
+        registration: &'life2 Identifier,
+        settled: &'life3 SettledPlacement,
+    ) -> BoxFuture<'async_trait, Result<PlacementRecord, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
         Self: 'async_trait;
 }
 

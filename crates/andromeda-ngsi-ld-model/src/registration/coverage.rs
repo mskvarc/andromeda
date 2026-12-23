@@ -19,7 +19,7 @@ use typed_builder::TypedBuilder;
 /// What a context source covers: the entity and attribute selectors it answers
 /// for, and the space and time its data spans (ETSI GS CIM 009 clauses 5.2.9
 /// and 5.2.10).
-#[derive(Debug, Clone, Serialize, Deserialize, TypedBuilder)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypedBuilder)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistrationCoverage {
     /// Information blocks describing what this source provides.

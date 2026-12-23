@@ -8,9 +8,9 @@
 //! preparation, pending side effects, temporal append intents, every
 //! `expiresAt` sweep, clause-5.8.6 and clause-5.11.7 periodic notifications,
 //! the clause-5.13.1 invalidation of every `"Cached"` `@context` whose
-//! expiration time has passed, and the clause 5.8.1.4 copy placements cut off
-//! before their source answered and companions and copies owed the current
-//! receiver. The probe answers the single earliest instant any of those falls
+//! expiration time has passed, and the clause 5.8.1.4 copy placements no
+//! answer settled, companions and copies owed an update and withdrawn copies
+//! owed their deletion. The probe answers the single earliest instant any of those falls
 //! due, the pacer when each falls due.
 
 use crate::{
@@ -21,7 +21,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::tenant_database_name::TenantDatabaseName;
 use andromeda_postgresql_pool::pending_work_failure::pending_work_failure;
-use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
+use andromeda_subscription_forwarding::placement_terms::PlacementTerms;
 use andromeda_tenancy::pending_work::{PendingWork, PendingWorkError};
 use std::time::SystemTime;
 
@@ -48,7 +48,7 @@ pub async fn obligations_readable(pool: &sqlx::PgPool, database: &TenantDatabase
 
 /// The earliest obligation of the database behind `pool`, as the answer the
 /// wake loop folds, reading the obligations of the distributed subscription
-/// side when it notifies context sources at `forwarding`.
+/// side when it places its copies under `forwarding`.
 ///
 /// # Errors
 ///
@@ -57,7 +57,7 @@ pub async fn obligations_readable(pool: &sqlx::PgPool, database: &TenantDatabase
 pub async fn obligation_pending_work(
     pool: &sqlx::PgPool,
     database: &TenantDatabaseName,
-    forwarding: Option<&ReceiverEndpoint>,
+    forwarding: Option<&PlacementTerms>,
 ) -> Result<PendingWork, PendingWorkError> {
     context_obligations(pool, forwarding)
         .await

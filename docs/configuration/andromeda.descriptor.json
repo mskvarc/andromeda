@@ -4686,7 +4686,7 @@
     },
     {
       "path": "federation.query.split_entities",
-      "description": "What `splitEntities` means when a request or subscription leaves it unset.",
+      "description": "What `splitEntities` means when a request or subscription leaves it unset. After a change, the copies of subscriptions placed at context sources are updated too.",
       "stability": "stable",
       "apply": "restart",
       "replica_consistent": false,

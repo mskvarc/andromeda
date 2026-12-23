@@ -5,8 +5,8 @@
 //! durable drains (notification deliveries, side effects, temporal append
 //! intents, Snapshot status notifications), the clause-5.8.6 periodic
 //! notification sweeps, the clause-5.13.1 cached-`@context` invalidation, the
-//! resumption of abandoned clause-5.8.1.4 subscription copy placements and the
-//! updates of the companions and copies owed the current receiver, the history
+//! clause-5.8.1.4 subscription copies not yet placed, up to date or deleted at
+//! their context sources, the history
 //! conversion and retention sweeps, the spatial index's background catch-up,
 //! the discovery census fold and the table-size gauges. Each runs on its own
 //! clock (a fixed cadence, or a drain's fallback timer backing off to a

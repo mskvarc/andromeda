@@ -48,6 +48,8 @@ pub mod scheduled_task;
 /// Grace periods for cooperative task shutdown.
 mod shutdown_cutoff;
 pub mod shutdown_policy;
+/// Detached work whoever started it waits for only so long, and its owner ends.
+pub mod stoppable_work;
 /// Named task supervision on a supplied Tokio execution host.
 pub mod supervisor;
 /// Observable task health.

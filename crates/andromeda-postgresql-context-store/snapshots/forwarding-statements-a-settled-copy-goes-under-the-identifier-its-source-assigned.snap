@@ -1,0 +1,46 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/statements.rs
+---
+UPDATE
+  "forwarded_subscriptions"
+SET
+  "remote_subscription_id" = $1,
+  "held_members" = $2
+WHERE
+  "local_subscription_key" IN (
+    SELECT
+      "subscription_key"
+    FROM
+      "subscriptions"
+    WHERE
+      "id" = $3
+  )
+  AND "registration_id" = $4
+  AND (
+    "remote_subscription_id" = $5
+    OR EXISTS (
+      SELECT
+        1
+      FROM
+        "forwarded_subscription_placements"
+      WHERE
+        "local_subscription_key" IN (
+          SELECT
+            "subscription_key"
+          FROM
+            "subscriptions"
+          WHERE
+            "id" = $6
+        )
+        AND "registration_id" = $7
+        AND "replacement_subscription_id" = $8
+    )
+  )
+1: String 'urn:ngsi-ld:Subscription:assigned'
+2: Array ARRAY ['q','expiresAt']
+3: String 'urn:ngsi-ld:Subscription:local'
+4: String 'urn:ngsi-ld:ContextSourceRegistration:b'
+5: String 'urn:ngsi-ld:Subscription:claimed'
+6: String 'urn:ngsi-ld:Subscription:local'
+7: String 'urn:ngsi-ld:ContextSourceRegistration:b'
+8: String 'urn:ngsi-ld:Subscription:claimed'

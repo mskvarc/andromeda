@@ -36,8 +36,6 @@ pub mod csource_cache;
 pub mod csource_matching;
 /// When a context source registration subscription is owed a notification.
 pub mod csource_notification_cadence;
-/// The members an update fragment deletes.
-pub mod deleted_members;
 /// Admitting a subscription's notification endpoint.
 pub mod endpoint_admission;
 /// Why the delivery bindings refused a notification endpoint.

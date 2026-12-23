@@ -14,7 +14,7 @@ use andromeda_postgresql_temporal_store::{
     columnstore_capability::ColumnstoreSupport,
     history_due::{HistoryDue, HistorySchedule, history_due},
 };
-use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
+use andromeda_subscription_forwarding::placement_terms::PlacementTerms;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
@@ -51,7 +51,7 @@ pub(crate) enum Obligation {
     /// A `"Cached"` `@context` expiry, served by the clause 5.13.1
     /// invalidation.
     CachedContextExpiry,
-    /// A copy placement, receiver update or receiver adoption of the
+    /// A copy placement, owed update or terms adoption of the
     /// distributed subscription side, served by the placement resumption.
     SubscriptionForwarding,
     /// A periodic subscription's grid point, served by the periodic sweeps of
@@ -215,9 +215,9 @@ impl ObligationSource for NothingOwed {
 pub(crate) struct TenantObligations {
     /// The tenant's background pool.
     pool: PgPool,
-    /// The receiver the distributed subscription side has context sources
-    /// notify, `None` when it does not run.
-    forwarding: Option<ReceiverEndpoint>,
+    /// The terms the distributed subscription side places its copies under,
+    /// `None` when it does not run.
+    forwarding: Option<PlacementTerms>,
     /// The horizons the history sweeps act on.
     history: HistorySchedule,
     /// The columnstore support of the tenant's edition.
@@ -226,9 +226,9 @@ pub(crate) struct TenantObligations {
 
 impl TenantObligations {
     /// Read obligations over `pool`, those of the distributed subscription
-    /// side among them when it notifies context sources at `forwarding`, and
+    /// side among them when it places its copies under `forwarding`, and
     /// the history's under `history` on an edition of `columnstore` support.
-    pub(crate) fn new(pool: &PgPool, forwarding: Option<ReceiverEndpoint>, history: HistorySchedule, columnstore: ColumnstoreSupport) -> TenantObligations {
+    pub(crate) fn new(pool: &PgPool, forwarding: Option<PlacementTerms>, history: HistorySchedule, columnstore: ColumnstoreSupport) -> TenantObligations {
         TenantObligations {
             pool: pool.clone(),
             forwarding,
@@ -247,7 +247,7 @@ impl ObligationSource for TenantObligations {
 
 /// When each obligation of the tenant database behind `pool` falls due: the
 /// context store's, those of the distributed subscription side among them when
-/// it notifies context sources at `forwarding`, and the history's under
+/// it places its copies under `forwarding`, and the history's under
 /// `history` on an edition of `columnstore` support.
 ///
 /// # Errors
@@ -255,7 +255,7 @@ impl ObligationSource for TenantObligations {
 /// Returns [`ObligationReadError`] when either store's read fails.
 pub(crate) async fn read_due_obligations(
     pool: &PgPool,
-    forwarding: Option<&ReceiverEndpoint>,
+    forwarding: Option<&PlacementTerms>,
     history: HistorySchedule,
     columnstore: ColumnstoreSupport,
 ) -> Result<DueObligations, ObligationReadError> {

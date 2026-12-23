@@ -14,23 +14,25 @@ use crate::{
     notification_delivery::branches::is_reaped_relation,
     store_fault::persistence_error,
     subscription::repo::SubscriptionRepository,
+    subscription_forwarding::owed_changes::{OwingChange, owe},
     subscription_store::{
         csource_statements::{csource_create, csource_update},
         delivery_state::{outcome_statement, record_interval_tick_statement, state_insert},
+        departure,
         entity_statements::{entity_create, entity_update},
         failure::create_error,
         interned_attributes::intern_attribute_lists,
-        mapper::{row_from_pg, row_to_stored_subscription, rows_to_stored_subscriptions, stored_subscription_uri},
+        mapper::{row_from_pg, row_to_stored_subscription, rows_to_stored_subscriptions},
         periodic_due::{due_interval_select, interval_anchors_select},
         projection::{count_of_kind, listing_page, one_of, projected_select},
         slot_claim::{SlotClaimRow, SlotClaimStatement, slot_claim_statement},
-        status_code::{status_is, status_is_not, stored_status},
+        status_code::status_is,
         stored_kind::{StoredKind, of_kind},
         write_commit::{commit_csource_write, commit_entity_write},
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
 use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
 use andromeda_ngsi_ld_query::page_window::PageWindow;
 use andromeda_postgresql_branch::table_of;
@@ -55,7 +57,7 @@ use andromeda_subscription::{
     },
     stored_subscription::StoredSubscription,
 };
-use sea_query::{Expr, ExprTrait, Iden, Query};
+use sea_query::{Expr, Iden, Query};
 use sqlx::Row;
 
 /// Whether `error` is a statement against a Snapshot branch that was reaped
@@ -147,16 +149,7 @@ macro_rules! impl_subscription_store {
             }
 
             async fn delete(&self, target: &ContextTarget, id: &Identifier) -> Result<u64, SubscriptionError> {
-                let statement = Query::delete()
-                    .from_table(table_of(target, Subscriptions::Table))
-                    .cond_where(one_of(id, $kind))
-                    .to_owned();
-                let result = statement
-                    .to_query()
-                    .execute(&self.pool)
-                    .await
-                    .map_err(|error| persistence_error::<SubscriptionError>(error))?;
-                Ok(result.rows_affected())
+                departure::delete(&self.pool, target, id, $kind).await
             }
 
             async fn exists(&self, target: &ContextTarget, id: &Identifier) -> Result<bool, SubscriptionError> {
@@ -175,28 +168,7 @@ macro_rules! impl_subscription_store {
             }
 
             async fn expire_due(&self, target: &ContextTarget, cutoff: chrono::DateTime<chrono::Utc>) -> Result<Vec<Identifier>, SubscriptionError> {
-                let statement = Query::update()
-                    .table(table_of(target, Subscriptions::Table))
-                    .value(Subscriptions::Status, stored_status(SubscriptionStatus::Expired).code())
-                    .value(Subscriptions::ModifiedAt, Expr::val(cutoff))
-                    .and_where(status_is_not(SubscriptionStatus::Expired))
-                    .and_where(Expr::col((Subscriptions::Table, Subscriptions::ExpiresAt)).is_not_null())
-                    .and_where(Expr::col((Subscriptions::Table, Subscriptions::ExpiresAt)).lte(cutoff))
-                    .and_where(of_kind($kind))
-                    .returning(Query::returning().column(Subscriptions::Id))
-                    .to_owned();
-                let rows = statement
-                    .to_query()
-                    .fetch_all(&self.pool)
-                    .await
-                    .map_err(|error| persistence_error::<SubscriptionError>(error))?;
-                rows.iter()
-                    .map(|row| {
-                        row.try_get::<String, _>("id")
-                            .map_err(|error| persistence_error::<SubscriptionError>(error))
-                            .and_then(|raw| stored_subscription_uri(&raw).map_err(|error| persistence_error::<SubscriptionError>(error)))
-                    })
-                    .collect()
+                departure::expire_due(&self.pool, target, cutoff, $kind).await
             }
 
             /// The subscription row, its delivery-state row and the dictionary
@@ -209,6 +181,7 @@ macro_rules! impl_subscription_store {
                 id: &Identifier,
                 fields: &SubscriptionFields<'_>,
                 status: SubscriptionStatus,
+                encountered_sources: &[ContextSourcePseudonym],
             ) -> Result<(), SubscriptionError> {
                 let mut transaction = $begin(&self.$writes, &TransactionStart::default())
                     .await
@@ -227,6 +200,16 @@ macro_rules! impl_subscription_store {
                     .execute(&mut *transaction)
                     .await
                     .map_err(|error| persistence_error::<SubscriptionError>(error))?;
+                // The creation and what it owes commit together, so no moment leaves
+                // a subscription without a companion that the database does not
+                // name.
+                match $kind {
+                    StoredKind::Entity => {
+                        let created = OwingChange::SubscriptionCreated(subscription_key, encountered_sources);
+                        owe::<SubscriptionError>(&mut transaction, target, created).await?;
+                    }
+                    StoredKind::Csource => {}
+                }
                 $commit(transaction, target, subscription_key).await?;
                 tracing::info!("Created {} subscription: {}", $kind.code().label(), id);
                 Ok(())
@@ -239,6 +222,7 @@ macro_rules! impl_subscription_store {
                 fields: &SubscriptionFields<'_>,
                 status: SubscriptionStatus,
                 restart: NotifyingRestart,
+                encountered_sources: &[ContextSourcePseudonym],
             ) -> Result<u64, SubscriptionError> {
                 let mut transaction = $begin(&self.$writes, &TransactionStart::default())
                     .await
@@ -261,6 +245,15 @@ macro_rules! impl_subscription_store {
                 let subscription_key: i64 = updated
                     .try_get("subscription_key")
                     .map_err(|error| persistence_error::<SubscriptionError>(error))?;
+                // The update and what it owes the copies commit together, so no
+                // moment leaves a copy behind that the database does not name.
+                match $kind {
+                    StoredKind::Entity => {
+                        let updated = OwingChange::SubscriptionUpdated(subscription_key, encountered_sources);
+                        owe::<SubscriptionError>(&mut transaction, target, updated).await?;
+                    }
+                    StoredKind::Csource => {}
+                }
                 $commit(transaction, target, subscription_key).await?;
                 Ok(1)
             }
