@@ -1,9 +1,13 @@
-//! A malformed `aggrGroupBy` value.
+//! Why an `aggrGroupBy` value is refused.
 
-use crate::{filter::filter_error::FilterError, temporal::grouping::bucket_term::BucketTerm};
+use crate::{
+    filter::{filter_error::FilterError, value_path::ValuePath},
+    name_stage::Written,
+    temporal::grouping::bucket_term::BucketTerm,
+};
 use thiserror::Error;
 
-/// A malformed `aggrGroupBy` value.
+/// An `aggrGroupBy` value the broker cannot group by.
 #[derive(Debug, Error)]
 pub enum GroupingError {
     /// The whole parameter was empty or blank.
@@ -15,6 +19,19 @@ pub enum GroupingError {
     /// A grouping key was not a well-formed clause 4.9 `ValuePath`.
     #[error("invalid aggrGroupBy key: {0}")]
     Key(#[source] FilterError),
+    /// A grouping key names a target language the broker does not admit.
+    #[error("key '{key}': {source}")]
+    KeyNotAdmitted {
+        /// The key, as the client wrote it.
+        key: Box<ValuePath<Written>>,
+        /// Why the language is not admitted.
+        #[source]
+        source: FilterError,
+    },
+    /// A grouping key ends on `instanceId`, the identifier of the one instance
+    /// that holds it, which no Query Term reads either.
+    #[error("key '{0}' ends on 'instanceId', which names no group")]
+    InstanceIdKey(Box<ValuePath<Written>>),
     /// A bucket modifier used an unknown token.
     #[error("invalid aggrGroupBy bucket: {0}")]
     InvalidBucket(#[source] strum::ParseError),

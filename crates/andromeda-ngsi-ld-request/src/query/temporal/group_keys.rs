@@ -11,7 +11,7 @@
 
 use crate::query::temporal::TemporalQueryParameters;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_query::{name_stage::Written, temporal::grouping::aggregation_grouping::AggregationGrouping};
+use andromeda_ngsi_ld_query::temporal::grouping::aggregation_grouping::AggregationGrouping;
 
 impl TemporalQueryParameters {
     /// The attributes `aggrGroupBy` keys by the value in effect of, each once,
@@ -21,7 +21,7 @@ impl TemporalQueryParameters {
         if !self.parse_format().is_ok_and(|format| format.is_grouped()) {
             return Vec::new();
         }
-        let Some(Ok(grouping)) = self.aggr_group_by.as_deref().map(str::parse::<AggregationGrouping<Written>>) else {
+        let Some(Ok(grouping)) = self.aggr_group_by.as_deref().map(str::parse::<AggregationGrouping>) else {
             return Vec::new();
         };
         let mut attributes: Vec<AttributeName> = Vec::new();

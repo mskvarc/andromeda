@@ -227,8 +227,16 @@ pub fn exists_in_positional_tree(tree: SimpleExpr, levels: &[Alias], parent: &dy
 #[must_use]
 pub fn first_in_positional_tree(tree: SimpleExpr, levels: &[Alias], parent: &dyn Iden, filter: Condition) -> SimpleExpr {
     let last = levels.last().map_or_default(|level| quoted_name(level));
-    let sql = format!("(SELECT {last} FROM {} WHERE $2 LIMIT 1)", positional_tree_source(levels, parent));
-    Expr::cust_with_exprs(sql, [tree, filter.into()])
+    first_read_in_positional_tree(tree, levels, parent, filter, Expr::cust(last))
+}
+
+/// `read` of the first element [`first_in_positional_tree`] finds, whose
+/// fields it reads under the alias of the last level; `NULL` when there is
+/// none.
+#[must_use]
+pub fn first_read_in_positional_tree(tree: SimpleExpr, levels: &[Alias], parent: &dyn Iden, filter: Condition, read: SimpleExpr) -> SimpleExpr {
+    let sql = format!("(SELECT $3 FROM {} WHERE $2 LIMIT 1)", positional_tree_source(levels, parent));
+    Expr::cust_with_exprs(sql, [tree, filter.into(), read])
 }
 
 /// One field of a composite value: `(value)."field"`.

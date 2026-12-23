@@ -24,6 +24,9 @@
 //!   aggregated together and no key is answered twice. Beside the text it keys
 //!   on what that is answered as ([`crate::group_key_form`]), so the reader
 //!   refuses a value no one text stands for and compacts a vocabulary term.
+//!   The instance in effect is chosen first and the path of the key applied to
+//!   it second ([`PathTarget`]): one holding nothing at the path is keyed
+//!   `@none`, whatever an older one holds there.
 
 use crate::{
     aggregation_group::PromotedGroupFacets,
@@ -31,17 +34,14 @@ use crate::{
     group_key_form::{GroupKeyForm, value_key_form},
     group_key_text::{or_absent_key, value_key_text},
 };
-use andromeda_ngsi_ld_query::{
-    name_stage::Expanded,
-    temporal::grouping::{
-        aggregation_grouping::AggregationGrouping,
-        bucket_term::{BucketKind, BucketTerm},
-        entity_member::EntityMember,
-        group_key::GroupKey,
-    },
+use andromeda_ngsi_ld_query::temporal::grouping::{
+    bucket_term::{BucketKind, BucketTerm},
+    compiled_grouping::{CompiledGroupKey, CompiledGrouping},
+    entity_member::EntityMember,
 };
 use andromeda_postgresql_query::{
     history_source::{HistoryBranch, HistoryOf, attribute_rows::attribute_rows},
+    q_predicate::{path_target::PathTarget, resolved_filter::ResolvedTerm},
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::temporal::AttributeHistory;
@@ -50,20 +50,21 @@ use andromeda_postgresql_seaquery::{
     literal::false_literal,
 };
 use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, tombstone::carries_a_value};
-use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, SimpleExpr};
 
 /// Which facets an `aggrGroupBy` promotes to group keys, for the mixed-group
 /// guard, computed from the grouping alone so the SQL builder and the reader
 /// agree without one depending on the other.
 #[must_use]
-pub fn promoted_facets(grouping: &AggregationGrouping<Expanded>) -> PromotedGroupFacets {
+pub fn promoted_facets(grouping: &CompiledGrouping) -> PromotedGroupFacets {
     let mut promoted = PromotedGroupFacets::default();
-    for term in grouping.terms() {
-        match &term.key {
-            GroupKey::Member(EntityMember::UnitCode) => promoted.units = true,
-            GroupKey::Member(EntityMember::Type) => promoted.families = true,
-            GroupKey::Member(EntityMember::DatasetId | EntityMember::Id | EntityMember::Scope) | GroupKey::Path(_) => {}
+    for key in grouping.keys() {
+        match key {
+            CompiledGroupKey::Member(EntityMember::UnitCode) => promoted.units = true,
+            CompiledGroupKey::Member(EntityMember::Type) => promoted.families = true,
+            CompiledGroupKey::Member(EntityMember::DatasetId | EntityMember::Id | EntityMember::Scope)
+            | CompiledGroupKey::Bucket(_)
+            | CompiledGroupKey::Value(_) => {}
         }
     }
     promoted
@@ -122,32 +123,32 @@ const fn bucket_field(bucket: BucketTerm) -> &'static str {
 /// column (`datasetId`, `id`, `scope`) returns none.
 pub fn apply_grouping(
     select: &mut SelectStatement,
-    grouping: &AggregationGrouping<Expanded>,
+    grouping: &CompiledGrouping,
     axis: AttributeHistory,
     branch: &HistoryBranch,
     of: &HistoryOf,
     names: &QueryNames,
 ) -> Vec<SimpleExpr> {
-    let mut keys = Vec::with_capacity(grouping.terms().len());
-    for (index, term) in grouping.terms().iter().enumerate() {
-        match (&term.key, term.bucket) {
-            (GroupKey::Member(EntityMember::DatasetId | EntityMember::Id | EntityMember::Scope), _) => {
+    let mut keys = Vec::with_capacity(grouping.keys().len());
+    for (index, key) in grouping.keys().iter().enumerate() {
+        match key {
+            CompiledGroupKey::Member(EntityMember::DatasetId | EntityMember::Id | EntityMember::Scope) => {
                 // datasetId already keys the group; id and scope are per-entity
                 // constants. None adds a key column; the reader supplies the value.
             }
-            (GroupKey::Member(EntityMember::UnitCode), _) => keys.push(Expr::col((Ah, AttributeHistory::UnitCodeId))),
-            (GroupKey::Member(EntityMember::Type), _) => keys.push(Expr::col((Ah, AttributeHistory::AttributeKind))),
-            (GroupKey::Path(_), Some(bucket)) => {
+            CompiledGroupKey::Member(EntityMember::UnitCode) => keys.push(Expr::col((Ah, AttributeHistory::UnitCodeId))),
+            CompiledGroupKey::Member(EntityMember::Type) => keys.push(Expr::col((Ah, AttributeHistory::AttributeKind))),
+            CompiledGroupKey::Bucket(bucket) => {
                 let axis_value = Expr::col((Ah, axis));
                 let expr = match bucket.kind() {
-                    BucketKind::Calendar => date_trunc(bucket_field(bucket), axis_value),
-                    BucketKind::Cyclic => date_part(bucket_field(bucket), axis_value),
+                    BucketKind::Calendar => date_trunc(bucket_field(*bucket), axis_value),
+                    BucketKind::Cyclic => date_part(bucket_field(*bucket), axis_value),
                 };
                 select.expr_as(expr.clone(), group_key_alias(index));
                 keys.push(expr);
             }
-            (GroupKey::Path(path), None) => {
-                project_value_in_effect(select, index, names.attributes.get_str(path.attribute.as_str()), axis, branch, of);
+            CompiledGroupKey::Value(key) => {
+                project_value_in_effect(select, index, ResolvedTerm::of(&key.reading, names).as_ref(), axis, branch, of);
                 let key = or_absent_key(Expr::col((value_key_alias(index), group_key_alias(index))));
                 select.expr_as(key.clone(), group_key_alias(index));
                 keys.push(key);
@@ -165,30 +166,128 @@ pub fn apply_grouping(
 /// Reads the history of the aggregated entity, which `of` names: the instance
 /// of the key attribute whose axis value is the greatest one not after the
 /// aggregated row's axis value (clause 4.8; the "in effect at t" rule). A
-/// tombstone carries no value, so it is excluded. The key attribute is the
-/// dictionary key its name resolved to.
-/// The key and its form are SQL `NULL` at an instant that finds no instance.
+/// tombstone carries no value, so it is excluded. `path` is the path of the key
+/// with its names resolved, `None` when one of them was never recorded.
+/// The key and its form are SQL `NULL` at an instant that finds no instance, and
+/// where the instance holds nothing at the path.
 fn project_value_in_effect(
     select: &mut SelectStatement,
     index: usize,
-    attribute: Option<AttributeNameKey>,
+    path: Option<&ResolvedTerm<'_>>,
     axis: AttributeHistory,
     branch: &HistoryBranch,
     of: &HistoryOf,
 ) {
     let history = value_key_history_alias(index);
-    // An attribute the dictionary never keyed was never written, so no value
-    // of it is in effect anywhere.
-    let of_attribute = attribute.map_or_else(false_literal, |key| Expr::col((history.clone(), HistoryGrain::AttributeNameKey)).eq(key.get()));
-    let mut lateral = Query::select();
+    let target = path.and_then(PathTarget::below_the_row);
+    let row = if target.is_some() { PathTarget::row_alias() } else { history.clone() };
+    // A name the dictionary never keyed was never written, so nothing is in
+    // effect at the path anywhere.
+    let of_attribute = path.map_or_else(false_literal, |path| {
+        Expr::col((row.clone(), HistoryGrain::AttributeNameKey)).eq(path.attribute().get())
+    });
+    let mut in_effect = Query::select();
+    in_effect
+        .from(attribute_rows(branch, of, row.clone()))
+        .and_where(of_attribute)
+        .and_where(carries_a_value(row.clone()))
+        .and_where(Expr::col((row.clone(), axis)).lte(Expr::col((Ah, axis))))
+        .order_by((row, axis), Order::Desc)
+        .limit(1);
+    let mut lateral = match target {
+        Some(target) => Query::select().from_subquery(target.read_from(in_effect), history.clone()).to_owned(),
+        None => in_effect,
+    };
     lateral
         .expr_as(value_key_text(history.clone()), group_key_alias(index))
-        .expr_as(value_key_form(history.clone()), group_key_form_alias(index))
-        .from(attribute_rows(branch, of, history.clone()))
-        .and_where(of_attribute)
-        .and_where(carries_a_value(history.clone()))
-        .and_where(Expr::col((history.clone(), axis)).lte(Expr::col((Ah, axis))))
-        .order_by((history, axis), Order::Desc)
-        .limit(1);
+        .expr_as(value_key_form(history), group_key_form_alias(index));
     select.join_lateral(JoinType::LeftJoin, lateral.take(), value_key_alias(index), SimpleExpr::from(true));
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{aggregation_grouping::apply_grouping, alias::Ah};
+    use andromeda_ngsi_ld_query::{
+        filter::{language_matching::LanguageMatching, value_path::ValuePath},
+        name_stage::Written,
+        temporal::grouping::compiled_grouping::{CompiledGroupKey, CompiledGrouping, ValueKey},
+    };
+    use andromeda_postgresql_query::{
+        history_source::{HistoryBranch, HistoryOf},
+        query_names::QueryNames,
+    };
+    use andromeda_postgresql_schema::temporal::AttributeHistory;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
+    use sea_query::{Alias, Expr, Query, SelectStatement};
+
+    /// Rows grouped by the values at `paths` of the history of one Entity, over
+    /// a dictionary holding `address`, `city` and `speed`.
+    fn grouped_by(paths: &[&str]) -> SelectStatement {
+        let keys = paths.iter().map(|path| {
+            let written: ValuePath<Written> = path.parse().expect("a value path");
+            let expanded = written.clone().into_expanded().expect("absolute names");
+            CompiledGroupKey::Value(Box::new(ValueKey::new(written, &expanded, LanguageMatching::TagEquality).expect("a key")))
+        });
+        let names = QueryNames {
+            attributes: ResolvedNames::from_pairs(
+                [("address", 15), ("city", 16), ("speed", 7)]
+                    .map(|(name, key)| (format!("https://example.com/{name}").parse().expect("valid name"), AttributeNameKey::from(key))),
+            ),
+            ..QueryNames::default()
+        };
+        let mut select = Query::select();
+        select.from_as(Alias::new("rows"), Ah);
+        let group_by = apply_grouping(
+            &mut select,
+            &CompiledGrouping::new(keys.collect()),
+            AttributeHistory::ObservedAt,
+            &HistoryBranch::live_recorded(),
+            &HistoryOf::Entity(Expr::val("urn:ngsi-ld:Van:1")),
+            &names,
+        );
+        select.add_group_by(group_by);
+        select
+    }
+
+    #[test]
+    fn a_bare_attribute_is_keyed_by_the_instance_in_effect_itself() {
+        assert_statement_snapshot!(
+            "aggregation-grouping-a-bare-attribute-is-keyed-by-the-instance-in-effect-itself",
+            grouped_by(&["\"https://example.com/address\""])
+        );
+    }
+
+    /// The limit stays on the instance in effect, below the path: an older
+    /// instance holding the member keys nothing.
+    #[test]
+    fn a_path_is_applied_to_the_one_instance_in_effect() {
+        assert_statement_snapshot!(
+            "aggregation-grouping-a-path-is-applied-to-the-one-instance-in-effect",
+            grouped_by(&["\"https://example.com/speed\".\"https://uri.etsi.org/ngsi-ld/observedAt\""])
+        );
+    }
+
+    /// Two paths of one attribute are two levels, each read and projected under
+    /// names of its own.
+    #[test]
+    fn two_paths_of_one_attribute_are_two_keys() {
+        assert_statement_snapshot!(
+            "aggregation-grouping-two-paths-of-one-attribute-are-two-keys",
+            grouped_by(&[
+                "\"https://example.com/address\"[city]",
+                "\"https://example.com/address\".\"https://example.com/city\""
+            ])
+        );
+    }
+
+    /// A sub-attribute no write ever named is in effect nowhere, whatever its
+    /// attribute holds.
+    #[test]
+    fn a_path_naming_an_unrecorded_sub_attribute_finds_no_instance() {
+        assert_statement_snapshot!(
+            "aggregation-grouping-a-path-naming-an-unrecorded-sub-attribute-finds-no-instance",
+            grouped_by(&["\"https://example.com/address\".\"https://example.com/never\""])
+        );
+    }
 }

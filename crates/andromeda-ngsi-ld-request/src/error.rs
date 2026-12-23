@@ -186,7 +186,8 @@ pub enum ParameterError {
     /// parameter.
     #[error("aggrGroupBy requires format=groupedValues (or options=groupedValues)")]
     AggrGroupByWithoutGroupedValues,
-    /// `aggrGroupBy` did not parse as the extension grouping grammar.
+    /// `aggrGroupBy` did not parse as the extension grouping grammar, or holds a
+    /// key the broker reads no value at.
     #[error("invalid aggrGroupBy: {0}")]
     AggrGroupByInvalid(#[source] GroupingError),
     /// An `aggrGroupBy` key named an attribute that is also an aggregation

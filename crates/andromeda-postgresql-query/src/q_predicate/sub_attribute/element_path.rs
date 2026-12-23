@@ -24,7 +24,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName};
 use andromeda_postgresql_schema::current::SubAttribute;
-use andromeda_postgresql_seaquery::unnest::{exists_in_positional_tree, first_in_positional_tree};
+use andromeda_postgresql_seaquery::unnest::{exists_in_positional_tree, first_in_positional_tree, first_read_in_positional_tree};
 use andromeda_postgresql_stored_form::expiry::unexpired;
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames, sub_attribute_key::path_hash::PathHash};
 use sea_query::{Alias, Condition, Expr as SeaExpr, ExprTrait, SimpleExpr};
@@ -126,6 +126,23 @@ impl<'c> ElementPath<'c> {
                 self.chain_filter(Condition::all()),
             )
         })
+    }
+
+    /// `read`, an expression over [`ElementPath::holder`], as an expression over
+    /// the row: of the first element at the end of the chain, `NULL` where the
+    /// row has none, and of the row itself for a path with no chain.
+    #[must_use]
+    pub fn read_of_first(&self, read: SimpleExpr) -> SimpleExpr {
+        if self.chain.is_empty() {
+            return read;
+        }
+        first_read_in_positional_tree(
+            self.row.sub_attributes(),
+            &self.aliases(),
+            &SubAttribute::Parent,
+            self.chain_filter(Condition::all()),
+            read,
+        )
     }
 
     /// The alias of each level of the chain.

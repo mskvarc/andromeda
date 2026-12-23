@@ -1,0 +1,151 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/path_target.rs
+---
+SELECT
+  6 AS "attribute_kind",
+  5 AS "value_kind",
+  NULL::numeric AS "value_number",
+  NULL::text AS "value_string",
+  NULL::boolean AS "value_boolean",
+  NULL::text AS "value_geometry",
+  "reached"."target" AS "value_object",
+  NULL::timestamptz AS "value_date_time",
+  NULL::text AS "value_uri"
+FROM
+  (
+    SELECT
+      (
+        SELECT
+          (
+            CASE
+              WHEN (
+                "l0"."attribute_kind" IN (1, 2, 4, 5, 6, 7, 8)
+                AND (NOT "l0"."attribute_kind" = (6))
+              ) THEN COALESCE(
+                (
+                  SELECT
+                    (
+                      CASE
+                        WHEN (jsonb_array_length("member"."member") = (1)) THEN COALESCE(
+                          ("member"."member" -> (0)) -> ('@value'),
+                          "member"."member"
+                        )
+                        ELSE "member"."member"
+                      END
+                    )
+                  FROM
+                    (
+                      SELECT
+                        "member"."member" AS "member"
+                      FROM
+                        jsonb_path_query(
+                          sub_attribute_value_object(
+                            "l0"."value_kind",
+                            "l0"."value_object",
+                            "l0"."value_proof"
+                          ),
+                          'strict $."name" ? (@.size() == 1)[0]."short"',
+                          '{}',
+                          TRUE
+                        ) AS "member"
+                    ) AS "member"
+                ),
+                (
+                  SELECT
+                    "member"."member"
+                  FROM
+                    (
+                      SELECT
+                        "member"."member" AS "member"
+                      FROM
+                        jsonb_path_query(
+                          (
+                            CASE
+                              WHEN (
+                                sub_attribute_value_object(
+                                  "l0"."value_kind",
+                                  "l0"."value_object",
+                                  "l0"."value_proof"
+                                ) @> ('{"@type": "@json"}'::jsonb)
+                              ) THEN sub_attribute_value_object(
+                                "l0"."value_kind",
+                                "l0"."value_object",
+                                "l0"."value_proof"
+                              ) -> ('@value')
+                            END
+                          ),
+                          'strict $."name"."short"',
+                          '{}',
+                          TRUE
+                        ) AS "member"
+                    ) AS "member"
+                )
+              )
+              WHEN ("l0"."attribute_kind" = (6)) THEN COALESCE(
+                (
+                  SELECT
+                    "member"."member"
+                  FROM
+                    (
+                      SELECT
+                        "member"."member" AS "member"
+                      FROM
+                        jsonb_path_query(
+                          sub_attribute_value_object(
+                            "l0"."value_kind",
+                            "l0"."value_object",
+                            "l0"."value_proof"
+                          ),
+                          'strict $."name"."short"',
+                          '{}',
+                          TRUE
+                        ) AS "member"
+                    ) AS "member"
+                )
+              )
+              WHEN ("l0"."attribute_kind" IN (3)) THEN COALESCE(
+                (
+                  SELECT
+                    (
+                      CASE
+                        WHEN (jsonb_array_length("member"."member") = (1)) THEN COALESCE(
+                          ("member"."member" -> (0)) -> ('@value'),
+                          "member"."member"
+                        )
+                        ELSE "member"."member"
+                      END
+                    )
+                  FROM
+                    (
+                      SELECT
+                        "member"."member" AS "member"
+                      FROM
+                        jsonb_path_query(
+                          "l0"."value_geometry_members",
+                          'strict $."name" ? (@.size() == 1)[0]."short"',
+                          '{}',
+                          TRUE
+                        ) AS "member"
+                    ) AS "member"
+                )
+              )
+            END
+          )
+        FROM
+          UNNEST("qh"."sub_attributes") AS "l0"
+        WHERE
+          "l0"."parent" = $1
+          AND "l0"."attribute_name_key" = $2
+          AND TRUE
+        LIMIT
+          1
+      ) AS "target"
+    FROM
+      "in_effect" AS "qh"
+    LIMIT
+      1
+  ) AS "reached"
+WHERE
+  "reached"."target" IS NOT NULL
+1: BigInt 0
+2: Int 16

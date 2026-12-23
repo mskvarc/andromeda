@@ -398,12 +398,17 @@ mod tests {
     };
     use andromeda_ngsi_ld_query::{
         entity_selection::EntitySelection,
-        name_stage::{Expanded, Written},
+        filter::{language_matching::LanguageMatching, value_path::ValuePath},
+        name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
         temporal::{
             aggregation_period::AggregationPeriod,
             compiled::CompiledTemporalQuery,
-            grouping::{aggregation_grouping::AggregationGrouping, group_key::GroupKey, grouping_term::GroupingTerm},
+            grouping::{
+                aggregation_grouping::AggregationGrouping,
+                compiled_grouping::{CompiledGroupKey, CompiledGrouping, ValueKey},
+                group_key::GroupKey,
+            },
             instance_selection::InstanceSelection,
             representation::Representation,
             window::{TemporalWindow, TimeInterval},
@@ -437,19 +442,24 @@ mod tests {
     }
 
     /// The grouping `aggr_group_by` writes, its attributes under the example namespace.
-    fn expanded_grouping(aggr_group_by: &str) -> AggregationGrouping<Expanded> {
-        let written = aggr_group_by.parse::<AggregationGrouping<Written>>().expect("a well-formed grouping");
+    fn compiled_grouping(aggr_group_by: &str) -> CompiledGrouping {
+        let written = aggr_group_by.parse::<AggregationGrouping>().expect("a well-formed grouping");
         let iri = |name: &AttributeName| AttributeIri::try_from(EXAMPLE_NAMESPACE.term_iri(name.as_str()).expect("resolves")).expect("within the bound");
-        AggregationGrouping(
+        let value_key = |written: ValuePath<Written>| {
+            let path = written
+                .clone()
+                .into_expanded_by(&|name| Ok::<_, TermExpansionError>(iri(name)))
+                .expect("expands");
+            ValueKey::new(written, &path, LanguageMatching::TagEquality).expect("a key")
+        };
+        CompiledGrouping::new(
             written
                 .0
                 .into_iter()
-                .map(|term| GroupingTerm {
-                    key: match term.key {
-                        GroupKey::Member(member) => GroupKey::Member(member),
-                        GroupKey::Path(path) => GroupKey::Path(path.into_expanded_by(&|name| Ok::<_, TermExpansionError>(iri(name))).expect("expands")),
-                    },
-                    bucket: term.bucket,
+                .map(|term| match (term.key, term.bucket) {
+                    (GroupKey::Member(member), _) => CompiledGroupKey::Member(member),
+                    (GroupKey::Path(_), Some(bucket)) => CompiledGroupKey::Bucket(bucket),
+                    (GroupKey::Path(path), None) => CompiledGroupKey::Value(Box::new(value_key(path))),
                 })
                 .collect(),
         )
@@ -465,7 +475,7 @@ mod tests {
                     .format(TemporalFormat::GroupedValues)
                     .aggr_methods(methods)
                     .aggr_period_duration(period.and_then(|raw| AggregationPeriod::of_parameter(raw).expect("valid period")))
-                    .grouping(Some(expanded_grouping(aggr_group_by)))
+                    .grouping(Some(compiled_grouping(aggr_group_by)))
                     .sys_attrs(SysAttrsInclusion::Strip)
                     .build(),
             )

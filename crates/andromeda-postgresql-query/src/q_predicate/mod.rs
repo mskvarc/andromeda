@@ -108,6 +108,12 @@
 //! same comparisons and the same complement, with no probe and no name
 //! dictionary.
 //!
+//! # Targets read out
+//!
+//! An aggregate grouped by a path needs the target itself, not a test of it.
+//! [`path_target`] reads it from the lookups the tests read, so a group and a
+//! filter reach the same target.
+//!
 //! # Multi-instance semantics
 //!
 //! `EXISTS` matches when *any* row for the attribute satisfies the predicate.
@@ -140,8 +146,10 @@ pub mod language_map;
 pub mod language_term;
 #[cfg(test)]
 mod lowered_filter;
+pub mod member_jsonpath;
 pub mod ordering_term;
 pub mod own_value_arms;
+pub mod path_target;
 pub mod pattern_term;
 pub mod projection;
 pub mod projection_probe;

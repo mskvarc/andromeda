@@ -1,0 +1,48 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/path_target.rs
+---
+SELECT
+  ("reached"."target")."attribute_kind" AS "attribute_kind",
+  ("reached"."target")."value_kind" AS "value_kind",
+  ("reached"."target")."value_number" AS "value_number",
+  ("reached"."target")."value_string" AS "value_string",
+  ("reached"."target")."value_boolean" AS "value_boolean",
+  ("reached"."target")."value_geometry" AS "value_geometry",
+  sub_attribute_value_object(
+    ("reached"."target")."value_kind",
+    ("reached"."target")."value_object",
+    ("reached"."target")."value_proof"
+  ) AS "value_object",
+  ("reached"."target")."value_date_time" AS "value_date_time",
+  ("reached"."target")."value_uri" AS "value_uri"
+FROM
+  (
+    SELECT
+      (
+        SELECT
+          "l1"
+        FROM
+          UNNEST("qh"."sub_attributes")
+        WITH
+        ORDINALITY AS "l0"
+        JOIN UNNEST("qh"."sub_attributes") AS "l1" ON "l1"."parent" = "l0"."ordinality"
+        WHERE
+          "l0"."parent" = $1
+          AND (
+            "l0"."attribute_name_key" = $2
+            AND "l1"."attribute_name_key" = $3
+          )
+          AND TRUE
+        LIMIT
+          1
+      ) AS "target"
+    FROM
+      "in_effect" AS "qh"
+    LIMIT
+      1
+  ) AS "reached"
+WHERE
+  (("reached"."target")."attribute_kind") IS NOT NULL
+1: BigInt 0
+2: Int 16
+3: Int 17

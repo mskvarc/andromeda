@@ -7,7 +7,10 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::{
     filter::compiled_filter::CompiledFilter,
     projection::returned_attributes::ReturnedAttributes,
-    temporal::{compiled::CompiledTemporalQuery, grouping::aggregation_grouping::AggregationGrouping},
+    temporal::{
+        compiled::CompiledTemporalQuery,
+        grouping::compiled_grouping::{CompiledGrouping, ValueKey},
+    },
 };
 use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_query::{
@@ -27,6 +30,7 @@ use andromeda_temporal::error::TemporalError;
 use iri_rs::IriBuf;
 use sea_query::Iden;
 use sqlx::{PgConnection, Row, postgres::PgRow};
+use std::iter;
 
 /// One row of the stream census read: the attribute, a type holding it and
 /// how many streams it holds.
@@ -43,15 +47,10 @@ fn census_holder(row: &PgRow) -> Result<(AttributeNameKey, HolderType), Temporal
     ))
 }
 
-/// The attributes `aggrGroupBy` keys the aggregates of `compiled` by the value
-/// in effect of.
-pub(crate) fn value_key_attributes(compiled: &CompiledTemporalQuery) -> impl Iterator<Item = &str> {
-    compiled
-        .representation
-        .grouping
-        .iter()
-        .flat_map(AggregationGrouping::value_keys)
-        .map(|path| path.attribute.as_str())
+/// The keys `aggrGroupBy` groups the aggregates of `compiled` by a value in
+/// effect with.
+pub(crate) fn value_keys(compiled: &CompiledTemporalQuery) -> impl Iterator<Item = &ValueKey> {
+    compiled.representation.grouping.iter().flat_map(CompiledGrouping::value_keys)
 }
 
 /// The attribute names a compiled query's statement reads by key.
@@ -59,9 +58,10 @@ fn query_attribute_names(compiled: &CompiledTemporalQuery) -> Vec<AttributeName>
     // Clause 5.7.4.3 confines a temporal ordering to the `id` member, which is
     // a column of the temporal catalogue and names no attribute, so there is no
     // ordering term to resolve. The `attrs` selection, the `pick`/`omit`
-    // projection and the attributes an `aggrGroupBy` keys by resolve with the
-    // filters, so a statement narrows the history it reads by key inside the
-    // source rather than by name above it.
+    // projection and the attributes an `aggrGroupBy` keys by, with the
+    // sub-attributes on their paths, resolve with the filters, so a statement
+    // narrows the history it reads by key inside the source rather than by name
+    // above it.
     projected_attribute_names(
         compiled
             .instances
@@ -70,7 +70,10 @@ fn query_attribute_names(compiled: &CompiledTemporalQuery) -> Vec<AttributeName>
             .chain(ReturnedAttributes::of(&compiled.projection, &[]).into_names())
             .map(IriBuf::as_str)
             .chain(compiled.entities.projected_members.names())
-            .chain(value_key_attributes(compiled)),
+            .chain(value_keys(compiled).flat_map(|key| {
+                let on_the_path = key.reading.sub_attributes().iter().map(AttributeName::as_str);
+                iter::once(key.reading.attribute().as_str()).chain(on_the_path)
+            })),
         compiled.entities.q.as_ref().map(CompiledFilter::reading),
         compiled.entities.geo.as_ref(),
         &[],

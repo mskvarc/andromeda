@@ -19,6 +19,7 @@
 //! bucket is only accepted on a temporal key (a clause 4.8 temporal property).
 pub mod aggregation_grouping;
 pub mod bucket_term;
+pub mod compiled_grouping;
 pub mod entity_member;
 pub mod group_key;
 pub mod grouping_error;

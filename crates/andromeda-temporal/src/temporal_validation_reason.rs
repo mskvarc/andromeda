@@ -20,7 +20,7 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_model::temporal::aggregation_row::GroupKeyValue;
 use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
-use andromeda_ngsi_ld_query::ordering::icu_collation::IcuCollation;
+use andromeda_ngsi_ld_query::{filter::value_path::ValuePath, name_stage::Written, ordering::icu_collation::IcuCollation};
 use thiserror::Error;
 
 /// Why a temporal request or representation is invalid.
@@ -79,14 +79,14 @@ pub enum TemporalValidationReason {
         /// How its instances disagree.
         conflict: AggregationConflict,
     },
-    /// An attribute `aggrGroupBy` names held, while an aggregated instance was
+    /// What an `aggrGroupBy` key names held, while an aggregated instance was
     /// recorded, a value no one JSON member name stands for.
     #[error(
-        "the value of '{attribute}' cannot name a group: 'aggrGroupBy' takes one string, number, boolean, date, time, URI or vocabulary term, and no geometry, object, list or languageMap"
+        "the value of '{key}' cannot name a group: 'aggrGroupBy' takes one string, number, boolean, date, time, URI or vocabulary term, and no geometry, object, list or languageMap"
     )]
     StructuredGroupKey {
-        /// The key attribute, by its expanded name.
-        attribute: AttributeName,
+        /// The key, as the client wrote it.
+        key: Box<ValuePath<Written>>,
     },
     /// A vocabulary term and another value key two groups of one period and are
     /// both answered under one name, although each has aggregates of its own.

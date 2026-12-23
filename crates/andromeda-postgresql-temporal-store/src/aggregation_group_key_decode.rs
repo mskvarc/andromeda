@@ -5,9 +5,10 @@
 use crate::{aggregation_row_decode::projected_column, error::TemporalStoreError, stored_aggregation_error::StoredAggregationError};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, time::rendering::instant_text};
 use andromeda_ngsi_ld_model::temporal::aggregation_row::GroupKeyValue;
-use andromeda_ngsi_ld_query::{
-    name_stage::Expanded,
-    temporal::grouping::{aggregation_grouping::AggregationGrouping, bucket_term::BucketKind, entity_member::EntityMember, group_key::GroupKey},
+use andromeda_ngsi_ld_query::temporal::grouping::{
+    bucket_term::BucketKind,
+    compiled_grouping::{CompiledGroupKey, CompiledGrouping},
+    entity_member::EntityMember,
 };
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::NULL_URI};
 use andromeda_postgresql_temporal_query::{
@@ -29,35 +30,35 @@ use sqlx::{Row, postgres::PgRow};
 /// unit is not uniform or a column reads as nothing the statement projects.
 pub(crate) fn decode_group_keys(
     row: &PgRow,
-    grouping: &AggregationGrouping<Expanded>,
+    grouping: &CompiledGrouping,
     entity_id: &Identifier,
     dataset_id: Option<&Identifier>,
     attribute_type: AttributeType,
     units: ObservedUnits,
 ) -> Result<Vec<GroupKeyValue>, TemporalStoreError> {
-    let mut keys = Vec::with_capacity(grouping.terms().len());
-    for (index, term) in grouping.terms().iter().enumerate() {
-        let value = match (&term.key, term.bucket) {
-            (GroupKey::Member(EntityMember::DatasetId), _) => optional_value(dataset_id.map(ToString::to_string)),
-            (GroupKey::Member(EntityMember::Id), _) => GroupKeyValue::Value(entity_id.to_string()),
-            (GroupKey::Member(EntityMember::Type), _) => GroupKeyValue::Value(attribute_type.to_string()),
-            (GroupKey::Member(EntityMember::UnitCode), _) => unit_group_value(units)?,
+    let mut keys = Vec::with_capacity(grouping.keys().len());
+    for (index, key) in grouping.keys().iter().enumerate() {
+        let value = match key {
+            CompiledGroupKey::Member(EntityMember::DatasetId) => optional_value(dataset_id.map(ToString::to_string)),
+            CompiledGroupKey::Member(EntityMember::Id) => GroupKeyValue::Value(entity_id.to_string()),
+            CompiledGroupKey::Member(EntityMember::Type) => GroupKeyValue::Value(attribute_type.to_string()),
+            CompiledGroupKey::Member(EntityMember::UnitCode) => unit_group_value(units)?,
             // The scope is a per-entity constant that no key column projects; it
             // becomes distinguishing only under a cross-entity resource.
-            (GroupKey::Member(EntityMember::Scope), _) => GroupKeyValue::Absent,
-            (GroupKey::Path(_), Some(bucket)) => match bucket.kind() {
+            CompiledGroupKey::Member(EntityMember::Scope) => GroupKeyValue::Absent,
+            CompiledGroupKey::Bucket(bucket) => match bucket.kind() {
                 BucketKind::Calendar => optional_value(projected_column::<DateTime<Utc>>(row, &group_key_column(index))?.map(instant_text)),
                 // A cyclic field (`date_part`) is a whole number (hour 0-23,
                 // day-of-week 0-6, month 1-12) that renders as its integer.
                 BucketKind::Cyclic => optional_value(projected_column::<f64>(row, &group_key_column(index))?.map(|field| format!("{field}"))),
             },
-            (GroupKey::Path(path), None) => {
+            CompiledGroupKey::Value(key) => {
                 let text = projected_column::<String>(row, &group_key_column(index))?;
                 match key_form(row.try_get(group_key_form_column(index).as_str())?)? {
                     GroupKeyForm::Text => value_in_effect(text),
                     GroupKeyForm::Term => vocabulary_term(text)?,
                     // clone: the refusal outlives the query it names the key of
-                    GroupKeyForm::Structured => return Err(TemporalStoreError::StructuredGroupKey(path.attribute.clone().into())),
+                    GroupKeyForm::Structured => return Err(TemporalStoreError::StructuredGroupKey(Box::new(key.written.clone()))),
                 }
             }
         };

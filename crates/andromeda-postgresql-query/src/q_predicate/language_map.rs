@@ -26,12 +26,14 @@ use crate::q_predicate::{
 use andromeda_ngsi_ld_query::filter::{language_matching::LanguageMatching, target_language::LanguageSelector};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use andromeda_postgresql_seaquery::{
+    aggregate::count_all,
     cast::cast,
     collation::{PostgresCollation, collate},
-    jsonb::jsonb_array_elements,
+    jsonb::{jsonb_agg, jsonb_array_elements},
     literal::{int_literal, text_literal},
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
+    scalar_subquery::scalar_subquery,
     spliced_case::spliced_case,
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, value_placement::ValueField};
@@ -92,6 +94,24 @@ impl LanguageMap {
     #[must_use]
     pub fn some_string(&self, selection: LanguageSelection<'_>, test: impl FnOnce(SimpleExpr) -> SimpleExpr) -> SimpleExpr {
         SeaExpr::exists(self.entries(selection, Some(test(entry_text(keyword::VALUE)))))
+    }
+
+    /// The strings of the map under `selection` as JSON: the one there is, the
+    /// array of several, and SQL `NULL` for none.
+    ///
+    /// Clause 4.9 makes "the Value associated to the matching key-value pair"
+    /// the target value, and a language holding several strings is an array of
+    /// them.
+    #[must_use]
+    pub fn value(&self, selection: LanguageSelection<'_>) -> SimpleExpr {
+        let strings = || jsonb_agg(SeaExpr::col((Alias::new(ENTRY), Alias::new(ENTRY_VALUE))).json_get(text_literal(keyword::VALUE)));
+        let mut scan = self.entries(selection, None);
+        scan.clear_selects().expr(
+            CaseStatement::new()
+                .case(count_all().eq(int_literal(1)), strings().json_get(int_literal(0)))
+                .finally(strings()),
+        );
+        scalar_subquery(scan)
     }
 
     /// The entries under `selection`, narrowed by `test` when there is one.
@@ -222,6 +242,15 @@ mod tests {
         let filtering = render(column_map().holds(LanguageSelection::TargetLanguage(target.selector(), LanguageMatching::ExtendedFiltering)));
         assert_statement_snapshot!("language-map-both-comparisons-collate-the-stored-tag-under-the-byte-order-1", equality);
         assert_statement_snapshot!("language-map-both-comparisons-collate-the-stored-tag-under-the-byte-order-2", filtering);
+    }
+
+    /// A language holding one string is that String, one holding several the
+    /// array of them.
+    #[test]
+    fn the_value_under_a_language_is_its_string_or_the_array_of_its_strings() {
+        let target = language("en");
+        let statement = render(column_map().value(LanguageSelection::TargetLanguage(target.selector(), LanguageMatching::TagEquality)));
+        assert_statement_snapshot!("language-map-the-value-under-a-language-is-its-string-or-the-array-of-its-strings", statement);
     }
 
     /// With no target language every entry is a candidate, the `@none` one

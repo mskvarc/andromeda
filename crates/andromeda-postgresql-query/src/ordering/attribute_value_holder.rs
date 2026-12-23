@@ -11,11 +11,12 @@ use crate::{
     },
     q_predicate::{
         extended_filter_pattern::{CaseFolding, exact_tag_pattern, extended_filter_pattern},
+        member_jsonpath::{expanded_jsonpath, literal_jsonpath},
         sub_attribute::{
             element_path::ElementPath,
             member_field::{single_type_name, type_name, unit_code_text},
         },
-        value_object_member::{expanded_jsonpath, is_json_property, literal_jsonpath},
+        value_object_member::is_json_property,
     },
 };
 use andromeda_ngsi_ld_query::{

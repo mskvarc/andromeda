@@ -1,0 +1,72 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/aggregation_grouping.rs
+---
+SELECT
+  COALESCE("gk0"."group_key_0", '@none') AS "group_key_0",
+  COALESCE("gk0"."group_key_form_0", 0) AS "group_key_form_0"
+FROM
+  "rows" AS "ah"
+  LEFT JOIN LATERAL (
+    SELECT
+      COALESCE(
+        (
+          CASE
+            WHEN ("ahk0"."value_kind" = (9)) THEN regexp_replace("ahk0"."value_string", E'(\\.000000|000)Z$', 'Z')
+          END
+        ),
+        regexp_replace(
+          regexp_replace(
+            to_char(
+              "ahk0"."value_date_time" AT TIME ZONE ('UTC'),
+              'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC'
+            ),
+            '^0001(.*)BC$',
+            E'0000\\1AD'
+          ),
+          E'(\\.000000|000)?ZAD$',
+          'Z'
+        ),
+        COALESCE(
+          "ahk0"."value_number"::text,
+          "ahk0"."value_string"::text,
+          "ahk0"."value_boolean"::text,
+          "ahk0"."value_geometry"::text,
+          COALESCE(
+            (
+              CASE
+                WHEN ("ahk0"."attribute_kind" = (5)) THEN (
+                  CASE
+                    WHEN (jsonb_array_length("ahk0"."value_object") > (1)) THEN to_jsonb(
+                      ARRAY (
+                        SELECT
+                          "ahk0"."value_object" -> "position"
+                        FROM
+                          generate_series(
+                            0,
+                            jsonb_array_length("ahk0"."value_object") - (1)
+                          ) AS "position"
+                        ORDER BY
+                          (
+                            ("ahk0"."value_object" -> "position") ->> ('@language')
+                          ) COLLATE "C" ASC,
+                          "position" ASC
+                      )
+                    )
+                  END
+                )
+              END
+            ),
+            COALESCE(
+              (
+                CASE
+                  WHEN (
+                    "ahk0"."attribute_kind" = (1)
+                    AND ("ahk0"."value_object" ->> ('@type')) = ('@json')
+                  ) THEN "ahk0"."value_object" -> ('@value')
+                END
+              ),
+              "ahk0"."value_object"
+            )
+          ) #>> ('{}'), "ahk0"."value_date_time"::text, "ahk0"."value_uri"::text), 'urn:ngsi-ld:null') AS "group_key_0", (CASE WHEN ("ahk0"."value_geometry" IS NOT NULL OR jsonb_typeof(COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) = ('object') OR jsonb_typeof(COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) = ('array')) THEN 2 WHEN ("ahk0"."attribute_kind" = (4)) THEN 1 ELSE 0 END) AS "group_key_form_0" FROM (SELECT 1 AS "attribute_kind", 6 AS "value_kind", NULL::numeric AS "value_number", NULL::text AS "value_string", NULL::boolean AS "value_boolean", NULL::text AS "value_geometry", NULL::jsonb AS "value_object", "reached"."target" AS "value_date_time", NULL::text AS "value_uri" FROM (SELECT "qh"."observed_at" AS "target" FROM (SELECT "re"."id" AS "entity_id", "rs"."attribute_name_key" AS "attribute_name_key", "rs"."dataset_key" AS "dataset_key", "rh"."recorded_at", "rh"."write_id", "rh"."write_ordinal", "rh"."attribute_kind", "rh"."value_kind", "rh"."observed_at", "rh"."created_at", "rh"."modified_at", "rh"."deleted_at", "rh"."value_date_time", "rh"."expires_at", "rh"."generated_instance_id", "rh"."value_type_key", "rh"."value_datatype_key", "rh"."unit_code_id", "rh"."value_boolean", "rh"."verbatim_instance_id", "rh"."value_number", "rh"."value_string", "rh"."value_language", "rh"."value_geometry", "rh"."value_geometry_valid", "rh"."value_geometry_reach", "rh"."value_geometry_members", "rh"."value_object", "rh"."value_uri", "rh"."object_type_keys", "rh"."sub_attributes" FROM "attribute_history" AS "rh" JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key" JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key" WHERE "re"."id" = $1) AS "qh" WHERE "qh"."attribute_name_key" = $2 AND "qh"."value_kind" <> (0) AND "qh"."observed_at" <= "ah"."observed_at" ORDER BY "qh"."observed_at" DESC LIMIT 1) AS "reached" WHERE "reached"."target" IS NOT NULL) AS "ahk0") AS "gk0" ON TRUE GROUP BY COALESCE("gk0"."group_key_0", '@none'), COALESCE("gk0"."group_key_form_0", 0)
+1: String 'urn:ngsi-ld:Van:1'
+2: Int 7

@@ -6,7 +6,7 @@ use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 /// standard format none.
 pub(crate) fn grouping_depth(compiled: &CompiledTemporalQuery) -> usize {
     if compiled.representation.format.is_grouped() {
-        compiled.representation.grouping.as_ref().map_or(0, |grouping| grouping.terms().len())
+        compiled.representation.grouping.as_ref().map_or(0, |grouping| grouping.keys().len())
     } else {
         0
     }

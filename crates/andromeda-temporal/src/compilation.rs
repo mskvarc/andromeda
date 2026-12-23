@@ -11,10 +11,10 @@ use andromeda_ngsi_ld_query::{
         compiled_filter::CompiledFilter,
         expansion::expand_value_path,
         json_key_attributes::JsonKeyAttributes,
+        language_matching::LanguageMatching,
         nested_names::NestedNames,
     },
     geo::{compilation as geo_compile, compiled_geo_query::CompiledGeoQuery},
-    name_stage::{Expanded, Written},
     projection::{
         attrs_selection::{AttrsAdmission, expand_attrs_admitted},
         expanded_projection::ExpandedProjection,
@@ -25,7 +25,11 @@ use andromeda_ngsi_ld_query::{
     temporal::{
         aggregation_period::AggregationPeriod,
         compiled::CompiledTemporalQuery,
-        grouping::{aggregation_grouping::AggregationGrouping, group_key::GroupKey, grouping_term::GroupingTerm},
+        grouping::{
+            aggregation_grouping::AggregationGrouping,
+            compiled_grouping::{CompiledGroupKey, CompiledGrouping, ValueKey},
+            group_key::GroupKey,
+        },
         instance_page::InstancePage,
         instance_selection::InstanceSelection,
         ordering::TemporalEntityOrdering,
@@ -43,8 +47,8 @@ use std::num::NonZeroU32;
 
 impl TemporalService {
     /// Expand and compile admitted temporal query parameters as `reading` reads
-    /// them: their terms expanded under its JSON-LD context and the `q` target
-    /// languages matched under its level.
+    /// them: their terms expanded under its JSON-LD context and the target
+    /// languages of `q` and `aggrGroupBy` matched under its level.
     ///
     /// # Errors
     ///
@@ -90,7 +94,7 @@ impl TemporalService {
 
         let format = params.parse_format()?;
         let page = compile_instance_page(params.last_n, format, params.aggr_period_duration, self.limits.instance_limits);
-        let grouping = compile_grouping(params, format, &opt_ins.json_keys, &expander).await?;
+        let grouping = compile_grouping(params, format, &opt_ins.json_keys, language_targeting.matching(), &expander).await?;
 
         Ok(CompiledTemporalQuery::builder()
             .entities(
@@ -209,7 +213,7 @@ const fn compile_instance_page(
 /// Compile the clause 4.5.19 response shape: output format, aggregation
 /// methods and period, the extension grouping, and whether system attributes
 /// survive.
-fn compile_representation(params: &TemporalQueryParameters, format: TemporalFormat, grouping: Option<AggregationGrouping<Expanded>>) -> Representation {
+fn compile_representation(params: &TemporalQueryParameters, format: TemporalFormat, grouping: Option<CompiledGrouping>) -> Representation {
     // Tables 6.18.3.2-1 and 6.19.3.1-1 apply the aggregation parameters to
     // aggregated values only; a winning non-aggregated format ignores them
     // even when `options` names `aggregatedValues`.
@@ -229,36 +233,41 @@ fn compile_representation(params: &TemporalQueryParameters, format: TemporalForm
 /// Value-path keys are expanded against the request context so they match the
 /// stored attribute IRIs, exactly as `attrs` and `q` are, and the members under
 /// an attribute the request declared in `jsonKeys` stay literal object keys as
-/// in `q`; member and bucket keys carry no term to expand.
+/// in `q`; member and bucket keys carry no term to expand. A target language
+/// selects languageMap keys by `matching`, as one of `q` does.
 ///
 /// # Errors
 ///
 /// Returns [`TemporalError::Request`] carrying
 /// [`ParameterError::AggrGroupByInvalid`] when `aggrGroupBy` is not a well-formed
 /// grouping (the request seam validated it already, so this is the re-parse the
-/// compiled query is built from), and [`TemporalError::Query`] when a value-path
-/// key cannot be expanded.
+/// compiled query is built from) or a key ends on a member that names no group,
+/// and [`TemporalError::Query`] when a value-path key cannot be expanded.
 async fn compile_grouping(
     params: &TemporalQueryParameters,
     format: TemporalFormat,
     json_keys: &JsonKeyAttributes,
+    matching: LanguageMatching,
     expander: &impl TermExpander,
-) -> Result<Option<AggregationGrouping<Expanded>>, TemporalError> {
+) -> Result<Option<CompiledGrouping>, TemporalError> {
     let (true, Some(raw)) = (format.is_grouped(), params.aggr_group_by.as_deref()) else {
         return Ok(None);
     };
-    let grouping = raw
-        .parse::<AggregationGrouping<Written>>()
-        .map_err(|error| TemporalError::Request(ParameterError::AggrGroupByInvalid(error)))?;
-    let mut expanded_terms = Vec::with_capacity(grouping.terms().len());
+    let refused = |error| TemporalError::Request(ParameterError::AggrGroupByInvalid(error));
+    let grouping = raw.parse::<AggregationGrouping>().map_err(refused)?;
+    let mut keys = Vec::with_capacity(grouping.terms().len());
     for term in grouping.0 {
-        let key = match term.key {
-            GroupKey::Member(member) => GroupKey::Member(member),
-            GroupKey::Path(path) => GroupKey::Path(expand_value_path(path, NestedNames::Terms(json_keys), expander).await?),
-        };
-        expanded_terms.push(GroupingTerm { key, bucket: term.bucket });
+        keys.push(match (term.key, term.bucket) {
+            (GroupKey::Member(member), _) => CompiledGroupKey::Member(member),
+            (GroupKey::Path(_), Some(bucket)) => CompiledGroupKey::Bucket(bucket),
+            (GroupKey::Path(written), None) => {
+                // clone: expansion rewrites the path it is given, and a refusal names the written one
+                let path = expand_value_path(written.clone(), NestedNames::Terms(json_keys), expander).await?;
+                CompiledGroupKey::Value(Box::new(ValueKey::new(written, &path, matching).map_err(refused)?))
+            }
+        });
     }
-    Ok(Some(AggregationGrouping(expanded_terms)))
+    Ok(Some(CompiledGrouping::new(keys)))
 }
 
 /// Expand `pick` / `omit` into a compiled clause 4.21 [`ExpandedProjection`].
@@ -276,6 +285,7 @@ pub(crate) async fn compile_projection(params: &TemporalQueryParameters, expande
 mod tests {
     use crate::{
         compilation::{compile_grouping, compile_instance_page, compile_representation},
+        error::TemporalError,
         instance_limits::TemporalInstanceLimits,
         query_reading::QueryReading,
         stub_broker::{StubBroker, admitted, service},
@@ -283,41 +293,44 @@ mod tests {
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine, term_expansion::ContextualExpander};
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, temporal_format::TemporalFormat};
     use andromeda_ngsi_ld_query::{
-        filter::{expansion::expand_json_keys, language_targeting::LanguageTargeting},
+        filter::{expansion::expand_json_keys, language_matching::LanguageMatching, language_targeting::LanguageTargeting, reading::terminal::Terminal},
         projection::attrs_selection::AttrsAdmission,
         query_identity::{IdentifierScope, QueryIdentity},
-        temporal::{aggregation_period::AggregationPeriod, grouping::group_key::GroupKey, instance_page::InstancePage, period_budget::PeriodBudget},
+        temporal::{
+            aggregation_period::AggregationPeriod,
+            grouping::{compiled_grouping::CompiledGrouping, grouping_error::GroupingError},
+            instance_page::InstancePage,
+            period_budget::PeriodBudget,
+        },
     };
-    use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use andromeda_ngsi_ld_request::{error::ParameterError, query::temporal::TemporalQueryParameters};
     use std::num::{NonZeroU32, NonZeroU64};
 
-    /// The member names `aggrGroupBy=parkingTickets[value]` addresses once
-    /// compiled under the core context, with `jsonKeys` naming `declared`.
-    async fn grouped_members(declared: &str) -> Vec<String> {
+    /// `aggrGroupBy=<raw>` compiled under the core context, with `jsonKeys`
+    /// naming `declared`.
+    async fn grouping(raw: &str, declared: &str) -> Result<CompiledGrouping, TemporalError> {
         let engine = JsonLdEngine::builder().allow_remote(false).build().expect("build engine");
         let context = engine.prepare_term_context(&ContextSpec::core_only());
         let expander = ContextualExpander::new(&engine, &context);
         let params = TemporalQueryParameters {
-            aggr_group_by: Some("parkingTickets[value]".to_owned()),
+            aggr_group_by: Some(raw.to_owned()),
             json_keys: Some(vec![declared.parse().expect("valid attribute name")]),
             ..TemporalQueryParameters::default()
         };
         let json_keys = expand_json_keys(params.json_keys.as_deref(), &expander).await.expect("jsonKeys expands");
-        let grouping = compile_grouping(&params, TemporalFormat::GroupedValues, &json_keys, &expander)
-            .await
-            .expect("the grouping compiles")
-            .expect("a grouped read groups");
-        let path = grouping
-            .terms()
-            .first()
-            .and_then(|term| if let GroupKey::Path(path) = &term.key { Some(path) } else { None })
-            .expect("the term groups by a value path");
-        path.members()
-            .expect("the path addresses a member")
-            .addressed
-            .iter()
-            .map(|name| name.as_str().to_owned())
-            .collect()
+        let compiled = compile_grouping(&params, TemporalFormat::GroupedValues, &json_keys, LanguageMatching::TagEquality, &expander).await?;
+        Ok(compiled.expect("a grouped read groups"))
+    }
+
+    /// The member names `aggrGroupBy=parkingTickets[value]` addresses once
+    /// compiled under the core context, with `jsonKeys` naming `declared`.
+    async fn grouped_members(declared: &str) -> Vec<String> {
+        let grouping = grouping("parkingTickets[value]", declared).await.expect("the grouping compiles");
+        let key = grouping.value_keys().next().expect("the term groups by a value path");
+        let (Terminal::ByFamily { members, .. } | Terminal::Members(members)) = key.reading.terminal() else {
+            panic!("the path addresses a member: {key:?}");
+        };
+        members.addressed.iter().map(|name| name.as_str().to_owned()).collect()
     }
 
     /// The identity record of a temporal query naming `attrs`, compiled as
@@ -364,6 +377,17 @@ mod tests {
     #[tokio::test]
     async fn a_grouping_member_under_an_undeclared_attribute_expands() {
         pretty_assertions::assert_eq!(grouped_members("other").await, vec!["https://uri.etsi.org/ngsi-ld/hasValue"]);
+    }
+
+    /// An identifier each instance has for itself names no group, and the
+    /// refusal names the key as the client wrote it.
+    #[tokio::test]
+    async fn a_key_ending_on_the_instance_id_is_refused_by_the_name_it_was_written_as() {
+        let error = grouping("zone,speed.instanceId", "other").await.expect_err("no key");
+        assert!(
+            matches!(&error, TemporalError::Request(ParameterError::AggrGroupByInvalid(GroupingError::InstanceIdKey(key))) if key.to_string() == "speed.instanceId"),
+            "{error:?}"
+        );
     }
 
     /// Tables 6.18.3.2-1 and 6.19.3.1-1: a winning non-aggregated format leaves

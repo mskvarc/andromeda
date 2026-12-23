@@ -36,11 +36,12 @@ use crate::q_predicate::{
     instance_row::InstanceRow,
     json_literal_target::{declared_json_literal, literal_target},
     json_value_term::{JsonTarget, json_passes, json_string},
+    member_jsonpath::{expanded_member_jsonpath, literal_member_jsonpath},
     value_column::ValueColumn,
     verdict_condition::{ComplementTarget, array_rule_condition, verdict_condition},
 };
 use andromeda_ngsi_ld_geometry::{coordinate_notation::COORDINATE_DECIMALS, geometry_member::GeometryMember};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
+use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_query::filter::{
     reading::{
         array_target::ArrayTarget,
@@ -61,9 +62,10 @@ use andromeda_postgresql_seaquery::{
     pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
     postgis::st_as_geojson,
+    scalar_subquery::scalar_subquery,
 };
 use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, attribute_kind_code::stored_attribute_kind, value_placement::ValueField};
-use sea_query::{Alias, Condition, Expr as SeaExpr, ExprTrait, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, CaseStatement, Condition, Expr as SeaExpr, ExprTrait, Func, Query, SelectStatement, SimpleExpr};
 
 /// The alias the member a path reaches is read under, which is also the name
 /// of its one column.
@@ -123,6 +125,22 @@ impl MemberShape {
         }
     }
 
+    /// What the member, read under this shape, holds as JSON: the value of its
+    /// one literal, else the member as it is, an array or an Object.
+    fn value(self, member: SimpleExpr) -> SimpleExpr {
+        match self {
+            // clone: the test, the literal and the member as it is read one member
+            MemberShape::ValueNodes => CaseStatement::new()
+                .case(
+                    self.holds_scalar(member.clone()),
+                    Func::coalesce([self.scalar(member.clone()).value, member.clone()]),
+                )
+                .finally(member)
+                .into(),
+            MemberShape::JsonLiteral => member,
+        }
+    }
+
     /// The source of the one row the member is read in, absent when the path
     /// reaches no member.
     fn member_source(self, object: SimpleExpr, members: &MemberPath) -> SelectStatement {
@@ -147,67 +165,106 @@ fn value_node_target(node: SimpleExpr) -> JsonTarget {
     }
 }
 
-/// A Query Term against the member `members` addresses in the value of
-/// `row`.
+/// Where an instance of some families holds the member a path addresses.
+struct FamilyReadings {
+    /// Whether the instance is of one of the families.
+    of_the_families: Condition,
+    /// The one row each reading takes the member from, and the shape it takes
+    /// it in; none where no path reaches a member.
+    readings: Vec<(SelectStatement, MemberShape)>,
+}
+
+/// Where the value of `row` holds the member `members` addresses, by the
+/// family of the instance.
 ///
 /// The expanded reading, the JSON-literal readings and the geometry reading
-/// are disjoined, so at most one of them reaches a member: a `JsonProperty`'s
+/// stand beside each other, and at most one reaches a member: a `JsonProperty`'s
 /// value is its JSON literal, never expanded member nodes, so only a
 /// `JsonProperty` is read as its literal and only a family reading its
 /// value's members other than a `JsonProperty` is read as expanded nodes or
 /// through a value object declaring `@json`, which keys no member by a name a
 /// path can write, and only a family whose members are its geometry's reads
-/// the geometry, as [`geometry_term`] does. A path written in the keys the
-/// client chose (`jsonKeys`)
-/// reaches a `JsonProperty`'s members by those keys, and an expanded member is
-/// always an array of value nodes, which no member of a JSON literal need be.
-pub(crate) fn member_term(test: &Test, members: &MemberPath, row: InstanceRow) -> Condition {
-    let object = row.value(ValueColumn::Field(ValueField::Object));
-    let expanded = reading_term(test, MemberShape::ValueNodes.member_source(object.clone(), members), MemberShape::ValueNodes); // clone: every reading walks the one value
-    let declared = reading_term(
-        test,
-        MemberShape::JsonLiteral.member_source(declared_json_literal(object.clone()), members), // clone: every reading walks the one value
-        MemberShape::JsonLiteral,
-    );
-    let literal = reading_term(test, MemberShape::JsonLiteral.member_source(object, members), MemberShape::JsonLiteral);
-    let geometry = geometry_term(test, members, row);
-    Condition::any()
-        .add(
-            Condition::all()
+/// the geometry, as [`geometry_reading`] does. A path written in the keys the
+/// client chose (`jsonKeys`) reaches a `JsonProperty`'s members by those keys,
+/// and an expanded member is always an array of value nodes, which no member of
+/// a JSON literal need be.
+fn readings_by_family(members: &MemberPath, row: InstanceRow) -> [FamilyReadings; 3] {
+    let object = || row.value(ValueColumn::Field(ValueField::Object));
+    let expanded = MemberShape::ValueNodes.member_source(object(), members);
+    let declared = MemberShape::JsonLiteral.member_source(declared_json_literal(object()), members);
+    let literal = MemberShape::JsonLiteral.member_source(object(), members);
+    [
+        FamilyReadings {
+            of_the_families: Condition::all()
                 .add(reads_members_from(MemberSource::Value, row.attribute_family()))
-                .add(is_json_property(row.attribute_family()).not())
-                .add(Condition::any().add(expanded).add(declared)),
-        )
-        .add(Condition::all().add(is_json_property(row.attribute_family())).add(literal))
-        .add(
-            Condition::all()
-                .add(reads_members_from(MemberSource::Geometry, row.attribute_family()))
-                .add(geometry),
-        )
+                .add(is_json_property(row.attribute_family()).not()),
+            readings: vec![(expanded, MemberShape::ValueNodes), (declared, MemberShape::JsonLiteral)],
+        },
+        FamilyReadings {
+            of_the_families: Condition::all().add(is_json_property(row.attribute_family())),
+            readings: vec![(literal, MemberShape::JsonLiteral)],
+        },
+        FamilyReadings {
+            of_the_families: Condition::all().add(reads_members_from(MemberSource::Geometry, row.attribute_family())),
+            readings: geometry_reading(members, row).into_iter().collect(),
+        },
+    ]
 }
 
-/// A Query Term against the member of the `GeoJSON` geometry object of the
-/// geometry `row` holds that `members` reaches ([`GeometryPath`]).
+/// A Query Term against the member `members` addresses in the value of
+/// `row`: the readings of its family, disjoined.
+pub(crate) fn member_term(test: &Test, members: &MemberPath, row: InstanceRow) -> Condition {
+    readings_by_family(members, row)
+        .into_iter()
+        .fold(Condition::any(), |any, FamilyReadings { of_the_families, readings }| {
+            let passes = if readings.is_empty() {
+                Condition::all().add(false_literal())
+            } else {
+                readings
+                    .into_iter()
+                    .fold(Condition::any(), |any, (source, shape)| any.add(reading_term(test, source, shape)))
+            };
+            any.add(of_the_families.add(passes))
+        })
+}
+
+/// What the value of `row` holds at the member `members` addresses, as JSON:
+/// the value of a member holding one literal, an array or an Object for one
+/// holding anything else, and SQL `NULL` where the path reaches no member.
+pub(crate) fn member_value(members: &MemberPath, row: InstanceRow) -> SimpleExpr {
+    readings_by_family(members, row)
+        .into_iter()
+        .filter(|family| !family.readings.is_empty())
+        .fold(CaseStatement::new(), |case, FamilyReadings { of_the_families, readings }| {
+            let held = readings.into_iter().map(|(source, shape)| {
+                scalar_subquery(
+                    Query::select()
+                        .expr(shape.value(reached_member()))
+                        .from_subquery(source, Alias::new(MEMBER))
+                        .to_owned(),
+                )
+            });
+            case.case(of_the_families, Func::coalesce(held))
+        })
+        .into()
+}
+
+/// Where the `GeoJSON` geometry object of the geometry `row` holds has the
+/// member `members` reaches ([`GeometryPath`]); `None` where it has none.
 ///
 /// `type` and `coordinates` are read from the object `PostGIS` writes the
 /// positions out as, the `bbox` from the list stored beside them, and a
 /// foreign member from the members stored beside them, which hold it as an
 /// expanded structured value holds a member. A `geometries` member belongs to
 /// a `GeometryCollection`, which no `GeoProperty` holds (clause 4.7.1).
-fn geometry_term(test: &Test, members: &MemberPath, row: InstanceRow) -> SimpleExpr {
+fn geometry_reading(members: &MemberPath, row: InstanceRow) -> Option<(SelectStatement, MemberShape)> {
     match GeometryPath::of(members) {
-        GeometryPath::Described(GeometryMember::Type | GeometryMember::Coordinates) => reading_term(
-            test,
-            MemberShape::JsonLiteral.member_source(geometry_object(row), members),
-            MemberShape::JsonLiteral,
-        ),
-        GeometryPath::Described(GeometryMember::Bbox) => reading_term(test, bbox_source(row), MemberShape::JsonLiteral),
-        GeometryPath::Foreign(_) => reading_term(
-            test,
-            MemberShape::ValueNodes.member_source(row.geometry_members(), members),
-            MemberShape::ValueNodes,
-        ),
-        GeometryPath::Described(GeometryMember::Geometries) | GeometryPath::Nothing => false_literal(),
+        GeometryPath::Described(GeometryMember::Type | GeometryMember::Coordinates) => {
+            Some((MemberShape::JsonLiteral.member_source(geometry_object(row), members), MemberShape::JsonLiteral))
+        }
+        GeometryPath::Described(GeometryMember::Bbox) => Some((bbox_source(row), MemberShape::JsonLiteral)),
+        GeometryPath::Foreign(_) => Some((MemberShape::ValueNodes.member_source(row.geometry_members(), members), MemberShape::ValueNodes)),
+        GeometryPath::Described(GeometryMember::Geometries) | GeometryPath::Nothing => None,
     }
 }
 
@@ -305,71 +362,12 @@ pub fn is_json_property(family: SimpleExpr) -> SimpleExpr {
     SeaExpr::expr(family).eq(int_literal(i64::from(AttributeKind::JsonProperty.code())))
 }
 
-/// The `strict` jsonpath reaching the values of the member an expanded
-/// structured value holds under the expanded member names, through a member
-/// holding exactly one value at every step before the last:
-/// `strict $."<m1>" ? (@.size() == 1)[0]."<m2>"`.
-fn expanded_member_jsonpath(members: &[AttributeName]) -> String {
-    let mut jsonpath = String::from("strict $");
-    for (position, member) in members.iter().enumerate() {
-        if position > 0 {
-            jsonpath.push_str(" ? (@.size() == 1)[0]");
-        }
-        jsonpath.push_str(".\"");
-        jsonpath.push_str(&escape_jsonpath_key(member.as_str()));
-        jsonpath.push('"');
-    }
-    jsonpath
-}
-
-/// The `strict` jsonpath reaching the member of a JSON literal under the names
-/// as the client wrote them, through objects only: `strict $."<m1>"."<m2>"`.
-fn literal_member_jsonpath(members: &[AttributeName]) -> String {
-    format!("strict {}", literal_jsonpath(members))
-}
-
-/// The jsonpath reaching each value node an expanded structured value holds
-/// under the expanded member names: `$."<m1>"[*]."<m2>"[*]`.
-#[must_use]
-pub fn expanded_jsonpath(members: &[AttributeName]) -> String {
-    let mut jsonpath = String::from("$");
-    for member in members {
-        jsonpath.push_str(".\"");
-        jsonpath.push_str(&escape_jsonpath_key(member.as_str()));
-        jsonpath.push_str("\"[*]");
-    }
-    jsonpath
-}
-
-/// The jsonpath reaching a member of a JSON literal under the names as the
-/// client wrote them: `$."<m1>"."<m2>"`.
-#[must_use]
-pub fn literal_jsonpath(members: &[AttributeName]) -> String {
-    let mut jsonpath = String::from("$");
-    for member in members {
-        jsonpath.push_str(".\"");
-        jsonpath.push_str(&escape_jsonpath_key(member.as_str()));
-        jsonpath.push('"');
-    }
-    jsonpath
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::q_predicate::{
-        instance_row::InstanceRow,
-        lowered_filter::term_of,
-        value_object_member::{expanded_jsonpath, expanded_member_jsonpath, literal_jsonpath, literal_member_jsonpath, member_term},
-    };
-    use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+    use crate::q_predicate::{instance_row::InstanceRow, lowered_filter::term_of, value_object_member::member_term};
     use andromeda_ngsi_ld_query::filter::reading::terminal::Terminal;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use pretty_assertions::assert_eq;
     use sea_query::{Query, SelectStatement};
-
-    fn name(value: &str) -> AttributeName {
-        value.parse().expect("valid attribute name")
-    }
 
     /// The statement the one member term of `q` compiles to over `row`.
     fn member_sql(q: &str, row: InstanceRow) -> SelectStatement {
@@ -378,40 +376,6 @@ mod tests {
             panic!("a member path");
         };
         Query::select().cond_where(member_term(term.test(), members, row)).to_owned()
-    }
-
-    /// Expansion turns the members of a structured value into IRI-keyed nodes,
-    /// so each member hop steps over the values of the member before it.
-    #[test]
-    fn an_expanded_member_is_hopped_before_its_value_is_selected() {
-        assert_eq!(
-            expanded_jsonpath(&[name("https://example.com/city"), name("https://example.com/name")]),
-            r#"$."https://example.com/city"[*]."https://example.com/name"[*]"#
-        );
-    }
-
-    #[test]
-    fn a_json_literal_member_is_reached_by_its_written_names() {
-        assert_eq!(literal_jsonpath(&[name("value"), name("total")]), r#"$."value"."total""#);
-    }
-
-    /// A member expression over an array addresses no member, so every step
-    /// before the last descends only through a member holding one value.
-    #[test]
-    fn an_expanded_member_path_steps_only_through_a_member_holding_one_value() {
-        assert_eq!(
-            expanded_member_jsonpath(&[name("https://example.com/city")]),
-            r#"strict $."https://example.com/city""#
-        );
-        assert_eq!(
-            expanded_member_jsonpath(&[name("https://example.com/a"), name("https://example.com/b"), name("https://example.com/c")]),
-            r#"strict $."https://example.com/a" ? (@.size() == 1)[0]."https://example.com/b" ? (@.size() == 1)[0]."https://example.com/c""#
-        );
-    }
-
-    #[test]
-    fn a_json_literal_member_path_steps_through_objects_only() {
-        assert_eq!(literal_member_jsonpath(&[name("value"), name("total")]), r#"strict $."value"."total""#);
     }
 
     /// Clause 4.9 evaluates `address[city]` as a `MemberExpression` of the

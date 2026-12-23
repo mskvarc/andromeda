@@ -61,7 +61,7 @@ pub fn member_condition(member: InstanceMetadata, holder: InstanceRow, test: &Te
 }
 
 /// How a stored instance holds one member, as the expression reading it.
-enum StoredMember {
+pub(crate) enum StoredMember {
     /// A clause 4.8 or clause 4.22 instant, a `DateTime` target value.
     Instant(SimpleExpr),
     /// The `cefact-units` identity of a `unitCode`, a String (clause 4.5.2)
@@ -80,7 +80,7 @@ enum StoredMember {
 
 impl StoredMember {
     /// How the instance `holder` holds `member`.
-    fn of(member: InstanceMetadata, holder: InstanceRow) -> StoredMember {
+    pub(crate) fn of(member: InstanceMetadata, holder: InstanceRow) -> StoredMember {
         match member {
             InstanceMetadata::ObservedAt => {
                 StoredMember::Instant(holder.field(CurrentAttributes::ObservedAt, AttributeHistory::ObservedAt, SubAttribute::ObservedAt))

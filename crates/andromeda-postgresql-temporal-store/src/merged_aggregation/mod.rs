@@ -34,12 +34,15 @@ use crate::{
         staging_tables,
         temporary_schema,
     },
-    query_names_resolution::value_key_attributes,
+    query_names_resolution::value_keys,
     reader::neutral_attribute_shape,
     repo::TemporalRepository,
     stored_attribute_shape::StoredAttributeShape,
     stored_catalog_error::StoredCatalogError,
-    temporal_entry_record::{TemporalEntryRecord, TemporalIntentRecord, answered_entry::AnsweredReading},
+    temporal_entry_record::{
+        TemporalIntentRecord,
+        answered_entry::{AnsweredInstance, AnsweredReading},
+    },
     temporal_store_invariant::TemporalStoreInvariant,
 };
 use andromeda_context_commit::write_record::WriteRecord;
@@ -102,8 +105,8 @@ impl TemporalRepository {
         if let Some(copied) = self.copied_history(&mut tx, local, compiled).await? {
             self.copy_local_part(&mut tx, target, &branch, (entity_id, entity_types), copied).await?;
         }
-        let reading = AnsweredReading::of(&compiled.representation.aggr_methods);
-        self.stage_answered(&mut tx, entity_id, entity_types, answered, reading).await?;
+        let reading = AnsweredReading::of(&compiled.representation.aggr_methods, value_keys(compiled));
+        self.stage_answered(&mut tx, entity_id, entity_types, answered, &reading).await?;
         // An attribute only a source holds may be interned by this very
         // transaction, where no other connection sees its key yet.
         let names = self.resolve_query_names_on(&mut tx, compiled).await?;
@@ -149,7 +152,7 @@ impl TemporalRepository {
             (KeyInstances::BeforeTheWindow, Some(start)) => Some((compiled.window.timeproperty, start)),
         };
         let names = self.resolve_query_names_on(tx, compiled).await?;
-        let attributes = names.attributes.keys_of(value_key_attributes(compiled));
+        let attributes = names.attributes.keys_of(value_keys(compiled).map(|key| key.reading.attribute().as_str()));
         Ok((!attributes.is_empty()).then_some(CopiedHistory::Keys { attributes, before }))
     }
 
@@ -188,15 +191,16 @@ impl TemporalRepository {
         entity_id: &Identifier,
         entity_types: &[EntityTypeName],
         answered: &[TemporalHistoryRow],
-        reading: AnsweredReading,
+        reading: &AnsweredReading<'_>,
     ) -> Result<(), TemporalStoreError> {
         let answered = distinct_instances(answered);
         if answered.is_empty() {
             return Ok(());
         }
+        let instances: Vec<AnsweredInstance<'_>> = answered.iter().map(|row| reading.read(row)).collect();
         let mut mentioned = MentionedNames::default();
-        for row in &answered {
-            reading.mention(row, &mut mentioned);
+        for instance in &instances {
+            instance.mention(&mut mentioned);
         }
         let keys = resolve_mentioned(&mut *tx, mentioned, self.entity_type_names.as_ref(), self.attribute_names.as_ref()).await?;
         let entity_key = self.staged_entity(tx, entity_id, entity_types).await?;
@@ -220,9 +224,9 @@ impl TemporalRepository {
                 .execute(&mut *tx)
                 .await?;
         }
-        let entries = answered
+        let entries = instances
             .iter()
-            .map(|row| TemporalEntryRecord::answered(row, reading, &keys))
+            .map(|instance| instance.record(&keys))
             .collect::<Result<Vec<_>, TemporalStoreError>>()?;
         let staged = WriteRecord::mint(Utc::now());
         let intents = [TemporalIntentRecord::reaching(String::from(entity_id.as_str()), Vec::new(), 0, entries)];

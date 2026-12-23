@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
     filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, filter_error::FilterError, language_targeting::LanguageTargeting},
     query_error::QueryError,
-    temporal::window::TimeInterval,
+    temporal::{grouping::grouping_error::GroupingError, window::TimeInterval},
 };
 use std::num::NonZeroUsize;
 
@@ -102,6 +102,22 @@ fn a_language_tag_target_is_admitted_only_at_the_language_tags_level() {
         matches!(refused, ParameterError::Query(QueryError::Filter(FilterError::LanguageTagNotAdmitted(_)))),
         "{refused:?}"
     );
+}
+
+/// The paths of `aggrGroupBy` are the paths of `q`, so a target language is
+/// admitted at the same level in both.
+#[test]
+fn a_language_tag_in_a_group_key_is_admitted_only_at_the_language_tags_level() {
+    let query = format!("type=Vehicle&{WINDOW}&format=groupedValues&aggrMethods=avg&aggrGroupBy=zone,label%5Ben-GB%5D");
+    for operation in [TemporalQueryOperation::Retrieve, TemporalQueryOperation::Query] {
+        admitted(operation, TemporalJoin::Spec, &query, broker(LanguageTargeting::LanguageTags)).expect("the language-tags level admits a tag");
+        let refused =
+            admitted(operation, TemporalJoin::Spec, &query, broker(LanguageTargeting::Specification)).expect_err("the specification level refuses a tag");
+        assert!(
+            matches!(&refused, ParameterError::AggrGroupByInvalid(GroupingError::KeyNotAdmitted { key, .. }) if key.to_string() == "label[en-GB]"),
+            "{operation:?}: {refused:?}"
+        );
+    }
 }
 
 /// Clauses 5.7.3.4, 5.7.4.4 and 5.14.5.4: a temporal operation retrieves

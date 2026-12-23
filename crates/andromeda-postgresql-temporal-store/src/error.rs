@@ -14,8 +14,9 @@ use crate::{
     temporal_store_invariant::TemporalStoreInvariant,
 };
 use andromeda_context_commit::{submission_refusal::SubmissionRefusal, write_id::WriteId, write_ordinal::WriteOrdinalOutOfRange};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::date_time::NgsiLdDateTimeError};
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTimeError};
 use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
+use andromeda_ngsi_ld_query::{filter::value_path::ValuePath, name_stage::Written};
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_collation::provisioned_collations::CollationProvisioningError;
 use andromeda_postgresql_encoding::ewkb::EwkbError;
@@ -101,10 +102,10 @@ pub enum TemporalStoreError {
     /// The requested aggregate would have spanned inputs that do not share a meaning.
     #[error("temporal store aggregation: {0}")]
     MixedAggregationGroup(#[from] MixedAggregationGroup),
-    /// The value of an attribute that keys the groups of an aggregate is a
+    /// The value a path that keys the groups of an aggregate ends on is a
     /// geometry, an object or several values, which no one text stands for.
     #[error("temporal store aggregation: a value of {0} keys a group and is no single value")]
-    StructuredGroupKey(AttributeName),
+    StructuredGroupKey(Box<ValuePath<Written>>),
     /// A concurrent transaction claimed an `instanceId` this one was staking.
     #[error("temporal store instance claim: {0}")]
     InstanceClaimRace(#[from] InstanceClaimRace),
@@ -213,7 +214,7 @@ impl From<TemporalStoreError> for TemporalError {
             // several of them is refused as client input.
             TemporalStoreError::MixedAggregationGroup(mixed) => TemporalError::Validation(mixed_aggregation(mixed)),
             // So is which value an attribute held while the instances were recorded.
-            TemporalStoreError::StructuredGroupKey(attribute) => TemporalError::Validation(TemporalValidationReason::StructuredGroupKey { attribute }),
+            TemporalStoreError::StructuredGroupKey(key) => TemporalError::Validation(TemporalValidationReason::StructuredGroupKey { key }),
             // Clause 5.7.4.4: "if a preferred collation setting is present and
             // it does not conform to a valid ICU collation (see IETF RFC 6067)
             // then an error of type BadRequestData shall be raised". Whether
@@ -277,6 +278,7 @@ mod tests {
     use crate::error::TemporalStoreError;
     use andromeda_context_commit::submission_refusal::SubmissionRefusal;
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
+    use andromeda_ngsi_ld_query::{filter::value_path::ValuePath, name_stage::Written};
     use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
     use andromeda_postgresql_name_dictionary::name_lookup::NameLookupError;
     use andromeda_postgresql_pool::fake_database_error::FakeDatabaseError;
@@ -330,13 +332,13 @@ mod tests {
     /// selects, so a value that names none is refused as the request's.
     #[test]
     fn a_value_that_names_no_group_refuses_the_request() {
-        let zone: AttributeName = "https://example.com/zone".parse().expect("an attribute name");
+        let zone: Box<ValuePath<Written>> = Box::new("zone[area]".parse().expect("a value path"));
         let error = TemporalStoreError::StructuredGroupKey(zone.clone());
         pretty_assertions::assert_eq!(error.failure_class(), None);
         let refused = TemporalError::from(error);
         assert!(refused.refuses_the_aggregate() && refused.refuses_the_read(), "{refused:?}");
         assert!(
-            matches!(&refused, TemporalError::Validation(TemporalValidationReason::StructuredGroupKey { attribute }) if *attribute == zone),
+            matches!(&refused, TemporalError::Validation(TemporalValidationReason::StructuredGroupKey { key }) if *key == zone),
             "{refused:?}"
         );
     }

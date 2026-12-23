@@ -1,8 +1,8 @@
 //! A whole `aggrGroupBy` value: its grouping terms, outermost first.
 
 use crate::{
-    filter::value_path::ValuePath,
-    name_stage::{NameStage, Written},
+    filter::{language_targeting::LanguageTargeting, value_path::ValuePath},
+    name_stage::Written,
     query_text::unquoted_delimiter::split_unquoted,
     temporal::grouping::{group_key::GroupKey, grouping_error::GroupingError, grouping_term::GroupingTerm},
 };
@@ -10,26 +10,42 @@ use std::str::FromStr;
 
 /// A parsed `aggrGroupBy` value: one or more nested grouping terms, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AggregationGrouping<S: NameStage>(pub Vec<GroupingTerm<S>>);
+pub struct AggregationGrouping(pub Vec<GroupingTerm>);
 
-impl<S: NameStage> AggregationGrouping<S> {
+impl AggregationGrouping {
     /// The grouping terms, outermost first.
     #[must_use]
-    pub fn terms(&self) -> &[GroupingTerm<S>] {
+    pub fn terms(&self) -> &[GroupingTerm] {
         &self.0
     }
 
     /// The paths of the terms that key on the value in effect of an attribute,
     /// outermost first. A bucketed path keys on the time axis instead.
-    pub fn value_keys(&self) -> impl Iterator<Item = &ValuePath<S>> {
+    pub fn value_keys(&self) -> impl Iterator<Item = &ValuePath<Written>> {
         self.0.iter().filter_map(|term| match (&term.key, term.bucket) {
             (GroupKey::Path(path), None) => Some(path),
             (GroupKey::Path(_), Some(_)) | (GroupKey::Member(_), _) => None,
         })
     }
+
+    /// Admit the target languages the paths name under `level`, as the `q` of
+    /// the request is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GroupingError::KeyNotAdmitted`] for a full language tag or an
+    /// extended range below the level that admits it.
+    pub fn admit(&self, level: LanguageTargeting) -> Result<(), GroupingError> {
+        self.value_keys().try_for_each(|path| {
+            level.admit_path(path).map_err(|source| GroupingError::KeyNotAdmitted {
+                key: Box::new(path.clone()), // clone: the refusal outlives the grouping it names a key of
+                source,
+            })
+        })
+    }
 }
 
-impl FromStr for AggregationGrouping<Written> {
+impl FromStr for AggregationGrouping {
     type Err = GroupingError;
 
     /// Parse a whole `aggrGroupBy` value.
@@ -43,14 +59,12 @@ impl FromStr for AggregationGrouping<Written> {
     /// Returns [`GroupingError`] when the value is empty, has an empty
     /// term, names an unknown bucket, buckets a non-temporal key, or carries a
     /// malformed key path.
-    fn from_str(raw: &str) -> Result<AggregationGrouping<Written>, GroupingError> {
+    fn from_str(raw: &str) -> Result<AggregationGrouping, GroupingError> {
         let raw = raw.trim();
         if raw.is_empty() {
             return Err(GroupingError::Empty);
         }
-        let terms = split_unquoted(raw, ',')
-            .map(str::parse::<GroupingTerm<Written>>)
-            .collect::<Result<Vec<_>, _>>()?;
+        let terms = split_unquoted(raw, ',').map(str::parse::<GroupingTerm>).collect::<Result<Vec<_>, _>>()?;
         Ok(AggregationGrouping(terms))
     }
 }
@@ -58,7 +72,7 @@ impl FromStr for AggregationGrouping<Written> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        name_stage::Written,
+        filter::{filter_error::FilterError, language_targeting::LanguageTargeting},
         temporal::grouping::{
             aggregation_grouping::AggregationGrouping,
             bucket_term::BucketTerm,
@@ -68,8 +82,8 @@ mod tests {
         },
     };
 
-    fn parse(raw: &str) -> AggregationGrouping<Written> {
-        raw.parse::<AggregationGrouping<Written>>().expect("a well-formed aggrGroupBy value")
+    fn parse(raw: &str) -> AggregationGrouping {
+        raw.parse::<AggregationGrouping>().expect("a well-formed aggrGroupBy value")
     }
 
     #[test]
@@ -122,32 +136,56 @@ mod tests {
 
     #[test]
     fn an_unknown_bucket_token_is_rejected() {
-        let error = "speed;bogus".parse::<AggregationGrouping<Written>>().expect_err("bogus is no bucket");
+        let error = "speed;bogus".parse::<AggregationGrouping>().expect_err("bogus is no bucket");
         assert!(matches!(error, GroupingError::InvalidBucket(_)), "got {error:?}");
     }
 
     #[test]
     fn a_bucket_on_a_non_temporal_key_is_rejected() {
-        let error = "speed;month".parse::<AggregationGrouping<Written>>().expect_err("speed is not temporal");
+        let error = "speed;month".parse::<AggregationGrouping>().expect_err("speed is not temporal");
         assert!(matches!(error, GroupingError::BucketOnNonTemporalKey(_)), "got {error:?}");
-        let error = "datasetId;month"
-            .parse::<AggregationGrouping<Written>>()
-            .expect_err("datasetId is not temporal");
+        let error = "datasetId;month".parse::<AggregationGrouping>().expect_err("datasetId is not temporal");
         assert!(matches!(error, GroupingError::BucketOnNonTemporalKey(_)), "got {error:?}");
     }
 
     #[test]
     fn empty_and_trailing_comma_values_are_rejected() {
-        assert!(matches!("".parse::<AggregationGrouping<Written>>(), Err(GroupingError::Empty)));
-        assert!(matches!("   ".parse::<AggregationGrouping<Written>>(), Err(GroupingError::Empty)));
-        assert!(matches!("zone,".parse::<AggregationGrouping<Written>>(), Err(GroupingError::EmptyTerm)));
-        assert!(matches!(",zone".parse::<AggregationGrouping<Written>>(), Err(GroupingError::EmptyTerm)));
-        assert!(matches!("zone,,type".parse::<AggregationGrouping<Written>>(), Err(GroupingError::EmptyTerm)));
+        assert!(matches!("".parse::<AggregationGrouping>(), Err(GroupingError::Empty)));
+        assert!(matches!("   ".parse::<AggregationGrouping>(), Err(GroupingError::Empty)));
+        assert!(matches!("zone,".parse::<AggregationGrouping>(), Err(GroupingError::EmptyTerm)));
+        assert!(matches!(",zone".parse::<AggregationGrouping>(), Err(GroupingError::EmptyTerm)));
+        assert!(matches!("zone,,type".parse::<AggregationGrouping>(), Err(GroupingError::EmptyTerm)));
     }
 
     #[test]
     fn a_cyclic_and_a_calendar_bucket_are_distinguished() {
         assert_eq!(parse("observedAt;hourOfDay").terms()[0].bucket, Some(BucketTerm::HourOfDay));
         assert_eq!(parse("observedAt;day").terms()[0].bucket, Some(BucketTerm::Day));
+    }
+
+    /// A key names a target language at the level a `q` may name it at, and a
+    /// refusal names the key.
+    #[test]
+    fn a_target_language_is_admitted_at_the_level_q_admits_it_at() {
+        let every = [
+            LanguageTargeting::Specification,
+            LanguageTargeting::LanguageTags,
+            LanguageTargeting::LanguageRanges,
+        ];
+        for (raw, admitting) in [
+            ("label[en]", 3),
+            ("address[city]", 3),
+            ("label[*]", 3),
+            ("label[en-GB]", 2),
+            ("label[de-*-DE]", 1),
+        ] {
+            let admitted = every.into_iter().filter(|level| parse(raw).admit(*level).is_ok()).count();
+            assert_eq!(admitted, admitting, "{raw}");
+        }
+        let error = parse("zone,label[en-GB]").admit(LanguageTargeting::Specification).expect_err("a full tag");
+        assert!(
+            matches!(&error, GroupingError::KeyNotAdmitted { key, source: FilterError::LanguageTagNotAdmitted(_) } if key.to_string() == "label[en-GB]"),
+            "{error:?}"
+        );
     }
 }

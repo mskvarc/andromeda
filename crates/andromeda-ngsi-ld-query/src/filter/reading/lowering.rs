@@ -131,6 +131,21 @@ impl TermReading {
         }
     }
 
+    /// The reading of the Query Term that holds `path` alone, which asks for its
+    /// target element, a target language selecting languageMap keys by
+    /// `matching`.
+    #[must_use]
+    pub fn of_path(path: &ValuePath<Expanded>, matching: LanguageMatching) -> TermReading {
+        let (sub_attributes, terminal) = local_reading(path, matching);
+        TermReading {
+            hops: Vec::new(),
+            attribute: path.attribute.clone(), // clone: the reading outlives the path it is taken of
+            sub_attributes,
+            terminal,
+            test: Test::Exists,
+        }
+    }
+
     /// The term ending on the instance member its last sub-attribute names by
     /// the member's core `@context` term, when the path ends there; the term
     /// as it is otherwise.

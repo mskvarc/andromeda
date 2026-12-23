@@ -1,0 +1,18 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/language_map.rs
+---
+SELECT
+  (
+    SELECT
+      (
+        CASE
+          WHEN ((COUNT(*)) = (1)) THEN jsonb_agg("ls"."value" -> ('@value')) -> (0)
+          ELSE jsonb_agg("ls"."value" -> ('@value'))
+        END
+      )
+    FROM
+      jsonb_array_elements("map") AS "ls"
+    WHERE
+      LOWER(("ls"."value" ->> ('@language')) COLLATE "C") = LOWER(($1::text) COLLATE "C")
+  )
+1: String 'en'

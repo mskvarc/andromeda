@@ -58,6 +58,11 @@ struct JsonbBuildArray;
 #[iden = "jsonb_build_object"]
 struct JsonbBuildObject;
 
+/// The `jsonb_agg(value)` aggregate.
+#[derive(Iden, Clone, Copy)]
+#[iden = "jsonb_agg"]
+struct JsonbAgg;
+
 /// The `jsonb_object_agg(key, value)` aggregate.
 #[derive(Iden, Clone, Copy)]
 #[iden = "jsonb_object_agg"]
@@ -186,6 +191,13 @@ pub fn jsonb_build_object<Members: IntoIterator<Item = SimpleExpr>>(members: Mem
     Func::cust(JsonbBuildObject).args(members).into()
 }
 
+/// JSONB: `jsonb_agg(value)` - the array of `value` over the rows of the group,
+/// NULL for a group of none.
+#[must_use]
+pub fn jsonb_agg(value: SimpleExpr) -> SimpleExpr {
+    Func::cust(JsonbAgg).args([value]).into()
+}
+
 /// JSONB: `jsonb_object_agg(key, value)` - the object that maps the `key` of
 /// every row of the group to its `value`.
 #[must_use]
@@ -268,6 +280,7 @@ pub fn escape_jsonpath_key(key: &str) -> String {
 mod tests {
     use crate::jsonb::{
         escape_jsonpath_key,
+        jsonb_agg,
         jsonb_key_exists,
         jsonb_object_agg,
         jsonb_path_exists,
@@ -299,6 +312,8 @@ mod tests {
 
     #[test]
     fn an_object_aggregate_pairs_a_key_expression_with_a_value_expression() {
+        let array = Query::select().expr(jsonb_agg(Expr::col(Alias::new("form")))).to_string(PostgresQueryBuilder);
+        assert_eq!(array, r#"SELECT jsonb_agg("form")"#);
         let expr = jsonb_object_agg(Expr::col(Alias::new("pattern")), Expr::col(Alias::new("form")));
         let sql = Query::select().expr(expr).to_owned().to_string(PostgresQueryBuilder);
         assert_eq!(sql, r#"SELECT jsonb_object_agg("pattern", "form")"#);

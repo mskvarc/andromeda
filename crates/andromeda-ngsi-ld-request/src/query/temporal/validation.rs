@@ -18,8 +18,10 @@ use andromeda_linked_retrieval::{
 };
 use andromeda_ngsi_ld_lexicon::{temporal_format::TemporalFormat, time_prop::TimeProp};
 use andromeda_ngsi_ld_query::{
-    filter::compilation::{FilterAdmission, admit_q_filter},
-    name_stage::Written,
+    filter::{
+        compilation::{FilterAdmission, admit_q_filter},
+        language_targeting::LanguageTargeting,
+    },
     projection::exclusivity::{Presence, ProjectionSelectors, check_projection_exclusivity},
     query_error::QueryError,
     temporal::{
@@ -228,7 +230,7 @@ impl TemporalQueryParameters {
         // interval, so the request seam builds it rather than re-deriving it.
         self.window().map_err(ParameterError::Query)?;
         self.validate_aggregation()?;
-        self.validate_grouping()?;
+        self.validate_grouping(admission.language_targeting)?;
         Ok(AdmittedTemporalRequest::admitted(self, filter))
     }
 
@@ -287,7 +289,8 @@ impl TemporalQueryParameters {
         }
     }
 
-    /// Validate the `aggrGroupBy` grouping extension parameter.
+    /// Validate the `aggrGroupBy` grouping extension parameter, its target
+    /// languages under `level`, as those of `q` are.
     ///
     /// The parameter is inert unless present, so a broker with the extension
     /// disabled (where the HTTP gate has already refused a non-empty value)
@@ -298,17 +301,19 @@ impl TemporalQueryParameters {
     /// Returns [`ParameterError::AggrGroupByWithoutGroupedValues`] when grouping
     /// is asked for outside the grouped format,
     /// [`ParameterError::AggrGroupByInvalid`] when the value is not a well-formed
-    /// grouping, [`ParameterError::LastNWithGrouping`] when it is combined with
+    /// grouping or names a target language `level` does not admit,
+    /// [`ParameterError::LastNWithGrouping`] when it is combined with
     /// `lastN`, and [`ParameterError::AggrGroupByOnAggregatedAttribute`] when a
     /// key names an attribute the request also aggregates.
-    fn validate_grouping(&self) -> Result<(), ParameterError> {
+    fn validate_grouping(&self, level: LanguageTargeting) -> Result<(), ParameterError> {
         let Some(raw) = self.aggr_group_by.as_deref() else {
             return Ok(());
         };
         if !self.parse_format()?.is_grouped() {
             return Err(ParameterError::AggrGroupByWithoutGroupedValues);
         }
-        let grouping = raw.parse::<AggregationGrouping<Written>>().map_err(ParameterError::AggrGroupByInvalid)?;
+        let grouping = raw.parse::<AggregationGrouping>().map_err(ParameterError::AggrGroupByInvalid)?;
+        grouping.admit(level).map_err(ParameterError::AggrGroupByInvalid)?;
         if self.last_n.is_some() {
             return Err(ParameterError::LastNWithGrouping);
         }

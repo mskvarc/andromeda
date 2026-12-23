@@ -1,0 +1,24 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/path_target.rs
+---
+SELECT
+  1 AS "attribute_kind",
+  6 AS "value_kind",
+  NULL::numeric AS "value_number",
+  NULL::text AS "value_string",
+  NULL::boolean AS "value_boolean",
+  NULL::text AS "value_geometry",
+  NULL::jsonb AS "value_object",
+  "reached"."target" AS "value_date_time",
+  NULL::text AS "value_uri"
+FROM
+  (
+    SELECT
+      "qh"."modified_at" AS "target"
+    FROM
+      "in_effect" AS "qh"
+    LIMIT
+      1
+  ) AS "reached"
+WHERE
+  "reached"."target" IS NOT NULL

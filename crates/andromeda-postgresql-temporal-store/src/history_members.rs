@@ -65,33 +65,6 @@ pub fn mention(metadata: &ObservationMetadata, mentioned: &mut MentionedNames) {
 }
 
 impl HistoryMembers {
-    /// The members a row stores of the unit `metadata` declares alone, for a
-    /// row whose other members are never keyed.
-    #[must_use]
-    pub fn unit_alone(metadata: Option<&ObservationMetadata>) -> HistoryMembers {
-        HistoryMembers {
-            unit_code: metadata.and_then(|metadata| metadata.members().unit_code),
-            ..HistoryMembers::default()
-        }
-    }
-
-    /// The members a row stores of what `metadata` says of the value alone: its
-    /// unit, and its `valueType` held as its key in `keys`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`HistoryMembersError::UnresolvedType`] when the `valueType` has
-    /// no key in `keys`.
-    pub fn of_the_value(metadata: Option<&ObservationMetadata>, keys: &NameKeys) -> Result<HistoryMembers, HistoryMembersError> {
-        Ok(HistoryMembers {
-            value_type_key: metadata
-                .and_then(|metadata| metadata.members().value_type.as_ref())
-                .map(|reference| type_key(reference, keys))
-                .transpose()?,
-            ..HistoryMembers::unit_alone(metadata)
-        })
-    }
-
     /// The members a row stores of `metadata`, every name held as its key in
     /// `keys`.
     ///
@@ -362,22 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn an_observation_without_metadata_stores_no_element() {
-        let stored = HistoryMembers::unit_alone(None);
-        pretty_assertions::assert_eq!(stored, HistoryMembers::default());
-        assert!(stored.metadata(&KeyNames::default()).expect("nothing to assemble").is_none());
-    }
-
-    /// A row whose other members are never keyed keeps the unit alone.
-    #[test]
-    fn the_unit_alone_is_the_unit_and_nothing_else() {
-        let written = metadata(
-            ex("speed"),
-            "Property",
-            &json!({ngsi("hasValue"): [{"@value": 1}], ngsi("unitCode"): [{"@value": "KMH"}], ngsi("hasValueType"): [{"@id": ex("Speed")}]}),
-        );
-        let stored = HistoryMembers::unit_alone(Some(&written));
-        assert!(stored.unit_code.is_some());
-        pretty_assertions::assert_eq!(stored.value_type_key, None);
+    fn a_row_that_stores_no_member_has_no_metadata() {
+        assert!(HistoryMembers::default().metadata(&KeyNames::default()).expect("nothing to assemble").is_none());
     }
 }

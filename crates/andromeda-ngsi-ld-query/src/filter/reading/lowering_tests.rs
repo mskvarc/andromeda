@@ -389,3 +389,22 @@ fn a_text_operand_in_its_normal_form_or_no_uri_is_one_text() {
         }
     );
 }
+
+/// A path read alone is the Query Term that holds nothing but the path.
+#[test]
+fn a_path_reads_alone_as_its_existence_term_does() {
+    for q in [
+        "a",
+        "a[*]",
+        "a.b",
+        "a[city]",
+        "a.b[c.d]",
+        "a[en-GB]",
+        "a.\"https://uri.etsi.org/ngsi-ld/observedAt\"",
+    ] {
+        let Filter::Term(alone) = expanded(q) else {
+            panic!("{q} is one term");
+        };
+        assert_eq!(TermReading::of_path(alone.path().terminal(), LanguageMatching::TagEquality), term(q), "{q}");
+    }
+}
