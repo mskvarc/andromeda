@@ -17,6 +17,7 @@
 
 use crate::{error::SnapshotError, executor::instance_walk::WalkRefusal};
 use andromeda_context_commit::error::CommitError;
+use andromeda_entity::error::EntityError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_problem_details::{
     error_type::NgsiLdErrorType,
@@ -58,6 +59,13 @@ pub(super) enum ExecutionFailure<'error> {
     ReadResults {
         /// The failure encoding a captured state.
         cause: &'error CommitError,
+    },
+    /// The entities the branch holds of an earlier query could not be read
+    /// back.
+    #[error("failed to read the entities the Snapshot holds: {cause}")]
+    ReadHeldEntities {
+        /// The failure reading them.
+        cause: &'error EntityError,
     },
     /// The branch could not store the captured entities.
     #[error("failed to store results: {cause}")]
@@ -111,6 +119,7 @@ impl ExecutionFailure<'_> {
             | ExecutionFailure::UnreadableEntity { .. }
             | ExecutionFailure::UncapturableSourceEntity { .. }
             | ExecutionFailure::ReadResults { .. }
+            | ExecutionFailure::ReadHeldEntities { .. }
             | ExecutionFailure::StoreResults { .. }
             | ExecutionFailure::PredatedResults { .. }
             | ExecutionFailure::LocalWalkRefused(WalkRefusal::Stalled { .. } | WalkRefusal::Unpositioned)
@@ -133,6 +142,7 @@ mod tests {
         snapshot_invariant::SnapshotInvariant,
     };
     use andromeda_context_commit::error::CommitError;
+    use andromeda_entity::error::EntityError;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use andromeda_ngsi_ld_representation::attribute_nesting::{AttributeNestingExceeded, AttributeNestingLimit};
@@ -192,6 +202,7 @@ mod tests {
             limit: AttributeNestingLimit::new(NonZeroUsize::MIN),
         };
         let commit = CommitError::Persistence(PersistenceFailure::StatementRejected);
+        let entity = EntityError::Persistence(PersistenceFailure::StatementRejected);
         let temporal = TemporalError::Persistence(PersistenceFailure::StatementRejected);
         let preparation = SnapshotError::from(SnapshotInvariant::QuotaWithoutEvictable);
         for failure in [
@@ -199,6 +210,7 @@ mod tests {
             ExecutionFailure::UnreadableEntity { id: &identifier },
             ExecutionFailure::UncapturableSourceEntity { cause: &nesting },
             ExecutionFailure::ReadResults { cause: &commit },
+            ExecutionFailure::ReadHeldEntities { cause: &entity },
             ExecutionFailure::StoreResults { cause: &commit },
             ExecutionFailure::PredatedResults { count: 2 },
             ExecutionFailure::OffsetOverflow,

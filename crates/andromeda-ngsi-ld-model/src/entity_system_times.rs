@@ -54,4 +54,17 @@ impl EntitySystemTimes {
             deleted_at: self.deleted_at.or(other.deleted_at),
         }
     }
+
+    /// The times of one entity that `other` was retrieved with too, whichever
+    /// was retrieved first: it was entered at the earlier `createdAt`, and last
+    /// modified at the later `modifiedAt` (clause 4.8). A time only one of them
+    /// has is taken as it is.
+    #[must_use]
+    pub fn spanning(self, other: EntitySystemTimes) -> EntitySystemTimes {
+        EntitySystemTimes {
+            created_at: self.created_at.into_iter().chain(other.created_at).min(),
+            modified_at: self.modified_at.max(other.modified_at),
+            deleted_at: self.deleted_at.max(other.deleted_at),
+        }
+    }
 }

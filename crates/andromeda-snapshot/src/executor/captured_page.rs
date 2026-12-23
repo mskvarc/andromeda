@@ -72,6 +72,9 @@ pub(crate) struct CapturedEntity {
     /// Its own clause 4.8 times, the instant of the capture for one its holders
     /// left out.
     pub(crate) system_times: EntitySystemTimes,
+    /// The state the branch holds of it already, which this one takes the place
+    /// of; `None` for an entity the branch doesn't hold.
+    pub(crate) replaces: Option<Arc<EntityState>>,
 }
 
 impl CandidateEntity {
@@ -224,6 +227,7 @@ fn branch_states(
             Ok(CapturedEntity {
                 state: Arc::new(state),
                 system_times: candidate.system_times,
+                replaces: None,
             })
         })
         .collect()

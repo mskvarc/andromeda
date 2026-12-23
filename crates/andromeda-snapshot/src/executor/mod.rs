@@ -43,6 +43,8 @@ mod last_n_tally;
 mod lease_renewal;
 /// Reading one local page of a snapshot entity capture.
 mod local_page;
+/// The entities the entity queries of a Snapshot stored in its branch.
+mod materialized_entities;
 /// The `lastN` of a captured query over the merged entities.
 mod merged_last_n;
 /// What a page of a snapshot temporal capture stores of its entities once every part of them is together.
@@ -56,6 +58,8 @@ mod page_outcome;
 mod pending_sources;
 /// How one Snapshot query's capture ended, beside what it left in the staging branch.
 mod query_capture;
+/// Settling the entities several queries of a Snapshot retrieved.
+mod retrieved_again;
 /// What the `attrs` list of a captured split query selects by, beside the datasets the query names.
 mod selecting_answers;
 /// The stretch of the time axis one page of a temporal capture settles.
@@ -101,6 +105,7 @@ use crate::{
     store::{SnapshotPreparationJob, preparation_jobs::PreparationJobs, snapshot_lifetime::SnapshotLifetime},
 };
 use andromeda_context_commit::{committer::ContextCommitter, lease_holder::LeaseHolder};
+use andromeda_entity::port::entity_snapshot_reader::EntitySnapshotReader;
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -120,6 +125,9 @@ pub struct SnapshotExecutor {
     jobs: Arc<dyn PreparationJobs>,
     /// Commits the captured entities and history into the Snapshot's branch.
     writes: Arc<dyn ContextCommitter>,
+    /// Reads back the entities an earlier query of the Snapshot left in its
+    /// branch.
+    held_entities: Arc<dyn EntitySnapshotReader>,
     /// Entities read per local page and per forwarded source page.
     capture_page_size: u32,
     /// The deepest nesting an attribute a Context Source answered may have to
@@ -136,6 +144,7 @@ impl SnapshotExecutor {
         sources: SnapshotCaptureSources,
         jobs: Arc<dyn PreparationJobs>,
         writes: Arc<dyn ContextCommitter>,
+        held_entities: Arc<dyn EntitySnapshotReader>,
         capture_page_size: usize,
         attribute_nesting: AttributeNestingLimit,
         lease: Duration,
@@ -144,6 +153,7 @@ impl SnapshotExecutor {
             sources,
             jobs,
             writes,
+            held_entities,
             capture_page_size: u32::try_from(capture_page_size).unwrap_or(u32::MAX),
             attribute_nesting,
             lease,
@@ -265,6 +275,7 @@ impl SnapshotPreparation {
         jobs: Arc<dyn PreparationJobs>,
         lifetime: Arc<dyn SnapshotLifetime>,
         writes: Arc<dyn ContextCommitter>,
+        held_entities: Arc<dyn EntitySnapshotReader>,
         config: SnapshotPreparationConfig,
     ) -> SnapshotPreparation {
         SnapshotPreparation {
@@ -272,6 +283,7 @@ impl SnapshotPreparation {
                 sources,
                 Arc::clone(&jobs),
                 writes,
+                held_entities,
                 config.capture_page_size,
                 config.attribute_nesting,
                 config.lease_duration,

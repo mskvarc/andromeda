@@ -1,4 +1,4 @@
-//! A Snapshot of temporal queries over Rooms, and the numbers it holds of one Attribute, read as the ones a live query
+//! A Snapshot of queries over Rooms, and the numbers it holds of one Attribute, read as the ones a live query
 //! answers are, for a test whose subject is which instances a Snapshot stored (clauses 5.7.4.4 and 5.16.1.4).
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
 use googletest::prelude::*;
 use ngsi_ld::{
     client::Temporal,
-    model::{EntityId, EntityTypeName, Output, Value, evolution::TemporalEntity},
+    model::{EntityId, EntityTypeName, Input, Output, Value, evolution::TemporalEntity},
     query::temporal_query::TemporalQuery,
     snapshot::{QueryDocument, SettledStatus, Snapshot, SnapshotId, SnapshotStatus, TemporalEvolutionQuery},
 };
@@ -30,9 +30,28 @@ pub async fn capture(
     namespace: &Namespace,
     queries: impl IntoIterator<Item = QueryDocument<TemporalEvolutionQuery>>,
 ) -> Result<SnapshotId> {
-    let id = format!("urn:ngsi-ld:Snapshot:{namespace}-1").parse::<SnapshotId>()?;
-    let snapshot = Snapshot::builder().id(id.clone()).temporal_queries(queries).build()?;
-    broker.snapshots().create(&snapshot).send().await?;
+    let id = snapshot_id(namespace)?;
+    settle(broker, id.clone(), &Snapshot::builder().id(id).temporal_queries(queries).build()?).await
+}
+
+/// Creates the Snapshot 1 of `namespace` with the entity `queries` at `broker`, and waits until it settles as a success.
+///
+/// # Errors
+///
+/// Returns the failure of creating it, or of the last read when it never settles so.
+pub async fn capture_current(broker: &BrokerClient, namespace: &Namespace, queries: impl IntoIterator<Item = QueryDocument>) -> Result<SnapshotId> {
+    let id = snapshot_id(namespace)?;
+    settle(broker, id.clone(), &Snapshot::builder().id(id).queries(queries).build()?).await
+}
+
+/// The identifier of the Snapshot 1 of `namespace`.
+fn snapshot_id(namespace: &Namespace) -> Result<SnapshotId> {
+    Ok(format!("urn:ngsi-ld:Snapshot:{namespace}-1").parse()?)
+}
+
+/// Creates `snapshot`, named `id`, at `broker`, and waits until it settles as a success.
+async fn settle(broker: &BrokerClient, id: SnapshotId, snapshot: &Snapshot<Input>) -> Result<SnapshotId> {
+    broker.snapshots().create(snapshot).send().await?;
     await_status(broker, &id, SnapshotStatus::Settled(SettledStatus::Success)).await?;
     Ok(id)
 }

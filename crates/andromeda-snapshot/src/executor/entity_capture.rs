@@ -20,7 +20,9 @@
 //! into the Snapshot's branch as stored. An entity a source also answered for,
 //! or one only a source holds, is written as the merge left it. Each keeps the
 //! system times it was retrieved with (clause 4.8), and the capture instant
-//! stands for one its holders left out.
+//! stands for one its holders left out. An entity an earlier query of the
+//! Snapshot stored is settled with what the branch holds of it, so that the
+//! branch holds what every query retrieved.
 //!
 //! The entity limit the sources were walked under holds for the whole capture
 //! once a source answered an entity: Query Entities then refuses a merged
@@ -46,6 +48,7 @@ use crate::{
         entity_source_walk::WalkedSources,
         execution::entity_query_failure,
         forwarded_capture::ForwardedCapture,
+        materialized_entities::MaterializedEntities,
         page_outcome::PageOutcome,
         pending_sources::PendingSources,
         query_capture::{QueryCapture, Staging},
@@ -79,7 +82,6 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_request::query::entity::operation::EntityQueryOperation;
 use chrono::Utc;
-use std::collections::HashSet;
 use tracing::warn;
 
 /// One snapshot entity query, as every page of its capture writes it.
@@ -96,13 +98,14 @@ struct EntityCapture<'q> {
     forwarded: ForwardedCapture,
 }
 
-/// The identifiers a capture has written, for the query and across the
-/// Snapshot.
+/// What a capture has written, for the query and across the Snapshot.
 struct CaptureLedger<'a> {
-    /// Every entity this query captured.
-    captured: HashSet<Identifier>,
+    /// How many entities this query captured. No page repeats one: the local
+    /// pages follow the identifiers, and a source entity a local page holds is
+    /// captured there alone.
+    captured: usize,
     /// Every entity any query of the Snapshot has materialized so far.
-    materialized: &'a mut HashSet<Identifier>,
+    materialized: &'a mut MaterializedEntities,
     /// Whether this query wrote into the staging branch.
     staging: Staging,
 }
@@ -121,10 +124,10 @@ impl SnapshotExecutor {
         query: Query,
         index: usize,
         context: &ContextSpec,
-        materialized_entities: &mut HashSet<Identifier>,
+        materialized_entities: &mut MaterializedEntities,
     ) -> Result<QueryCapture, SnapshotError> {
         let mut ledger = CaptureLedger {
-            captured: HashSet::new(),
+            captured: 0,
             materialized: materialized_entities,
             staging: Staging::Untouched,
         };
@@ -256,7 +259,7 @@ impl SnapshotExecutor {
         if let Some(failure) = self.capture_unclaimed(&capture, pending, ledger).await? {
             return Ok(failure);
         }
-        Ok(answered_detail(ledger.captured.len(), &shortfall))
+        Ok(answered_detail(ledger.captured, &shortfall))
     }
 
     /// Capture the source entities no local page held, merged across
@@ -305,32 +308,41 @@ impl SnapshotExecutor {
         }
     }
 
-    /// Persist one page of captured entities, skipping those an earlier query of
-    /// the Snapshot already materialized, and answering the failure recorded
-    /// for the query when the page could not be written.
+    /// Persist one page of captured entities, those an earlier query of the
+    /// Snapshot materialized settled with what the branch holds of them, and
+    /// answering the failure recorded for the query when the page could not be
+    /// written.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transient store failure reading the branch or writing the page
+    /// met.
     async fn capture_page(
         &self,
         capture: &EntityCapture<'_>,
         entities: Vec<CapturedEntity>,
         ledger: &mut CaptureLedger<'_>,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        // clone: the ledger keeps every captured identifier once the entities move into the branch write
-        let identifiers = entities.iter().map(|entity| entity.state.id().clone()).collect::<Vec<_>>();
-        let fresh = entities
-            .into_iter()
-            .filter(|entity| !ledger.materialized.contains(entity.state.id()))
-            .collect::<Vec<_>>();
-        if !fresh.is_empty() {
+        let captured = entities.len();
+        let (fresh, again): (Vec<CapturedEntity>, Vec<CapturedEntity>) = entities.into_iter().partition(|entity| !ledger.materialized.holds(entity.state.id()));
+        let mut settled = fresh;
+        match self.settle_with_branch(capture.branch, again, ledger.materialized).await? {
+            PageOutcome::Entities(again) => settled.extend(again),
+            PageOutcome::Ended(detail) => return Ok(Some(detail)),
+        }
+        if !settled.is_empty() {
             ledger.staging = Staging::Written;
         }
-        let detail = self.persist_current_results(capture.branch, capture.snapshot_id, capture.index, fresh).await?;
+        // clone: the ledger keeps the identifiers once the entities move into the branch write
+        let stored = settled.iter().map(|entity| (entity.state.id().clone(), entity.system_times)).collect();
+        let detail = self
+            .persist_current_results(capture.branch, capture.snapshot_id, capture.index, settled)
+            .await?;
         if detail.result_status == ExecutionResultStatus::Failure {
             return Ok(Some(detail));
         }
-        for identifier in identifiers {
-            ledger.materialized.insert(identifier.clone());
-            ledger.captured.insert(identifier);
-        }
+        ledger.materialized.store(stored);
+        ledger.captured += captured;
         Ok(None)
     }
 }

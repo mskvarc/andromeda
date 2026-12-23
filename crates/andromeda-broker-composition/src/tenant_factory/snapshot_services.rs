@@ -31,6 +31,7 @@ pub(super) fn compose_snapshot_services(
         Arc::clone(&ports.preparation_jobs),
         Arc::clone(&ports.lifetime),
         Arc::clone(writes),
+        Arc::clone(&storage.serving.entity_ports.snapshots),
         SnapshotPreparationConfig {
             capture_page_size: snapshot.preparation.page_size.get(),
             max_per_pass: snapshot.preparation.max_concurrent.get(),

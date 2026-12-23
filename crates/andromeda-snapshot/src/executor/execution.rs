@@ -93,15 +93,20 @@ impl SnapshotExecutor {
     }
 }
 
-/// The branch writes inserting each of `entities` as it was captured.
+/// The branch writes storing each of `entities` as it was captured, in place of
+/// what the branch holds of it.
 fn capture_writes(entities: &[&CapturedEntity]) -> Result<Vec<AtomicWrite>, CommitError> {
     entities
         .iter()
-        .map(|CapturedEntity { state, system_times }| {
+        .map(|CapturedEntity { state, system_times, replaces }| {
             let entity_id = Arc::new(state.id().clone()); // clone: the write owns its entity identity beside the state it records
+            let mutation = match replaces {
+                Some(held) => EntityMutation::Update(EntityRecord::replacing(held, Arc::clone(state))?),
+                None => EntityMutation::Insert(EntityRecord::from_state(Arc::clone(state))?),
+            };
             Ok(AtomicWrite::builder()
                 .entity_id(entity_id)
-                .entity(EntityMutation::Insert(EntityRecord::from_state(Arc::clone(state))?))
+                .entity(mutation)
                 .dating(EntityDating::Captured(*system_times))
                 .build())
         })
