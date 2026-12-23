@@ -238,9 +238,9 @@ pub(crate) async fn get(
             params.geometry_property.as_ref(),
             params.dataset_id.as_deref().unwrap_or_default(),
         ));
-    // The `lang` stays in the parameters, which every source the retrieval is
-    // forwarded to reads it from (clause 5.7.1.4 forwards the request); the
-    // header's preference renders the response only when it names none.
+    // Clause 5.7.1.5 converts the Attributes the operation returns, so the
+    // merged entity is written under the filter here and no source is asked to
+    // apply it.
     let language = params.lang.as_ref().or(protocol.language_filter.as_ref());
     retrieval_response(answer, rendering, language, ceiling, warnings, entity_map_uri, &uri)
 }

@@ -11,9 +11,10 @@
 //! plan; this walk only spells what the plan's cursor answers.
 //!
 //! An entity that already carries nested entities (a Context Source answered
-//! with them) has them written in the same representation, as they were
-//! carried. A nested entity is Entity data in the same payload, so the clause
-//! 4.3.6.8 version fallback the carrying entity is written under reaches it.
+//! with them) has them written in the same representation. A nested entity is
+//! Entity data in the same payload, so the clause 4.15 language filter and the
+//! clause 4.3.6.8 version fallback the carrying entity is written under reach
+//! it.
 
 use crate::{
     entity_body::{
@@ -188,8 +189,7 @@ pub(crate) fn list_as_relationship_entities<'a>(
     resolved.or_else(|| list_relationship.entity_list.as_ref().map(|carried| carried_entities(carried, format, walk)))
 }
 
-/// Entities a Relationship already carries, written in `format` as they were
-/// carried.
+/// Entities a Relationship already carries, written in `format` under `walk`.
 fn carried_entities<'a>(carried: &'a OneOrMany<Entity>, format: ResponseFormat, walk: MemberWalk<'a>) -> NestedEntities<'a> {
     match carried {
         OneOrMany::One(entity) => NestedEntities::One(Box::new(carried_entity(entity, format, walk))),
@@ -197,12 +197,12 @@ fn carried_entities<'a>(carried: &'a OneOrMany<Entity>, format: ResponseFormat, 
     }
 }
 
-/// One entity a Relationship already carries, written in `format`.
+/// One entity a Relationship already carries, written in `format` under `walk`.
 const fn carried_entity<'a>(entity: &'a Entity, format: ResponseFormat, walk: MemberWalk<'a>) -> LinkedEntity<'a> {
     LinkedEntity::Entity(TypedEntity {
         entity,
         format,
-        walk: MemberWalk::new(None, walk.fallback),
+        walk: MemberWalk::new(walk.language_filter, walk.fallback),
         projection: None,
         identifier: IdentifierMember::Written,
         context: None,

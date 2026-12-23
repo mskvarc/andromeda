@@ -16,6 +16,12 @@
 //! under split entities so they can be applied once to the aggregated result,
 //! and beside one of them the `datasetId`s, which those clauses keep the
 //! instances of afterwards.
+//! The clause 4.15 language filter never travels. It chooses the language the
+//! returned Attributes are written in (clauses 5.7.1.5 and 5.7.2.5), and this
+//! broker writes them all once the answers are merged. A source applying it
+//! would answer a `LanguageProperty` as the text of one language, which leaves
+//! the filters, the group keys and the aggregates taken here another value than
+//! the one recorded.
 //! A query's Linked Entities are walked by this broker once the sources have
 //! answered (clause 4.5.23), so its `join` travels only beside a `q` that
 //! crosses a Relationship, which a source cannot read without one.
@@ -33,7 +39,6 @@ use crate::{
     source_walk::SOURCE_PAGE_SIZE,
     split_entities::SplitEntities,
 };
-use andromeda_http_headers::language::LanguageFilter;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
     registration::{ContextSourceRegistration, dataset_overlap::DatasetOverlap, info::RegistrationInfo},
@@ -197,11 +202,6 @@ impl ForwardedQuery {
         self.push_optional(ForwardedParameter::DatasetId, dataset_ids_parameter(datasets));
     }
 
-    /// Write the client's clause 4.15 language filter, when it gave one.
-    fn push_lang(&mut self, lang: Option<&LanguageFilter>) {
-        self.push_optional(ForwardedParameter::Lang, lang.map(ToString::to_string));
-    }
-
     /// Ask the source for its system-generated attributes, whatever the client
     /// asked for.
     ///
@@ -309,7 +309,6 @@ impl RegistrationForwarding<'_, '_> {
                 }
                 query.push_csf(params.csf.as_ref(), self.names).await?;
                 query.push_dataset_ids(self.datasets);
-                query.push_lang(params.lang.as_ref());
                 query.push_system_attributes();
             }
             ClientQuery::EntityRetrieve { id, params } => {
@@ -332,7 +331,6 @@ impl RegistrationForwarding<'_, '_> {
                     return Ok(None);
                 }
                 query.push_dataset_ids(self.datasets);
-                query.push_lang(params.lang.as_ref());
                 query.push_system_attributes();
                 query.push_traversal(params.join.map(|join| join.to_string()), params.join_level, params.contained_by.as_deref());
             }
@@ -362,7 +360,6 @@ impl RegistrationForwarding<'_, '_> {
                 }
                 query.push_csf(params.csf.as_ref(), self.names).await?;
                 query.push_dataset_ids(self.datasets);
-                query.push_lang(params.lang.as_ref());
                 query.push_temporal_parameters(params, self.answer);
             }
             ClientQuery::TemporalRetrieve { id, params, traversal } => {
@@ -377,7 +374,6 @@ impl RegistrationForwarding<'_, '_> {
                     return Ok(None);
                 }
                 query.push_dataset_ids(self.datasets);
-                query.push_lang(params.lang.as_ref());
                 query.push_temporal_parameters(params, self.answer);
                 // Clause 4.5.23: only a continuation asks its holder to walk
                 // Linked Entities; a client's own retrieval has them walked
@@ -711,7 +707,7 @@ mod tests {
     async fn complete_entities_forward_the_value_geo_scope_and_source_filters() {
         let block = registration(&json!([{"entities": [{"type": VEHICLE}]}]));
         let query = entity_query(
-            "type=Vehicle&q=speed%3E50&georel=near%3BmaxDistance%3D%3D1000&geometry=Point&coordinates=%5B8.0%2C44.0%5D&geoproperty=location&scopeQ=%2FMadrid&attrs=speed&csf=mode%3D%3D%22inclusive%22&lang=en&options=sysAttrs",
+            "type=Vehicle&q=speed%3E50&georel=near%3BmaxDistance%3D%3D1000&geometry=Point&coordinates=%5B8.0%2C44.0%5D&geoproperty=location&scopeQ=%2FMadrid&attrs=speed&csf=mode%3D%3D%22inclusive%22&options=sysAttrs",
         );
         let forwarded = narrow(ClientQuery::EntityQuery(&query), &block, SplitEntities::Complete).await;
         pretty_assertions::assert_eq!(forwarded.len(), 1);
@@ -724,7 +720,6 @@ mod tests {
         pretty_assertions::assert_eq!(forwarded.value_of(ForwardedParameter::ScopeQ), Some("/Madrid"));
         pretty_assertions::assert_eq!(forwarded.value_of(ForwardedParameter::Attrs), Some("speed"));
         pretty_assertions::assert_eq!(forwarded.value_of(ForwardedParameter::Csf), Some("mode==\"inclusive\""));
-        pretty_assertions::assert_eq!(forwarded.value_of(ForwardedParameter::Lang), Some("en"));
         pretty_assertions::assert_eq!(forwarded.value_of(ForwardedParameter::Options), Some("sysAttrs"));
     }
 
@@ -756,6 +751,29 @@ mod tests {
         for forwarded in [queried, split, retrieved] {
             pretty_assertions::assert_eq!(forwarded.len(), 1);
             pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::Options), Some("sysAttrs"));
+        }
+    }
+
+    /// Clauses 5.7.1.5 and 5.7.2.5 convert the Attributes an operation returns,
+    /// which this broker writes, so a source is asked for the language map in
+    /// every read, split or not.
+    #[tokio::test]
+    async fn no_forwarded_read_carries_the_language_filter() {
+        let block = registration(&json!([{"entities": [{"id": VEHICLE_X, "type": VEHICLE}]}]));
+        let id = uri(VEHICLE_X);
+        let query = entity_query("type=Vehicle&lang=nl");
+        let retrieval: GetEntityParams = serde_urlencoded::from_str("lang=nl").expect("valid retrieve parameters");
+        let temporal = temporal_query("type=Vehicle&lang=nl&timerel=after&timeAt=2024-01-01T00:00:00Z");
+        for client in [
+            ClientQuery::EntityQuery(&query),
+            ClientQuery::EntityRetrieve { id: &id, params: &retrieval },
+            ClientQuery::TemporalQuery(&temporal),
+            temporal_retrieve(&id, &temporal, TemporalTraversal::WalkedHere),
+        ] {
+            for split in [SplitEntities::Complete, SplitEntities::Split] {
+                let forwarded = strings(&narrow(client, &block, split).await);
+                assert!(!forwarded.is_empty() && forwarded.iter().all(|query| !query.contains("lang")), "{forwarded:?}");
+            }
         }
     }
 
@@ -1044,17 +1062,17 @@ mod tests {
     }
 
     /// Clause 4.3.6.1: the block's attribute constraint narrows the client's
-    /// `attrs`, and the dataset, language and window members Table 6.19.3.1-1
-    /// defines travel unchanged.
+    /// `attrs`, and the dataset and window members Table 6.19.3.1-1 defines
+    /// travel unchanged.
     #[tokio::test]
-    async fn a_temporal_retrieval_forwards_the_block_attribute_dataset_lang_and_window() {
+    async fn a_temporal_retrieval_forwards_the_block_attribute_dataset_and_window() {
         let block = registration(&json!([{"entities": [{"id": VEHICLE_X, "type": VEHICLE}], "propertyNames": [SPEED]}]));
         let id = uri(VEHICLE_X);
-        let params = temporal_query("attrs=speed,fuel&datasetId=urn:ngsi-ld:ds:1&lang=en&timerel=after&timeAt=2024-01-01T00:00:00Z&lastN=2&options=sysAttrs");
+        let params = temporal_query("attrs=speed,fuel&datasetId=urn:ngsi-ld:ds:1&timerel=after&timeAt=2024-01-01T00:00:00Z&lastN=2&options=sysAttrs");
         let forwarded = narrow(temporal_retrieve(&id, &params, TemporalTraversal::WalkedHere), &block, SplitEntities::Complete).await;
         pretty_assertions::assert_eq!(
             strings(&forwarded),
-            vec!["attrs=speed&datasetId=urn%3Angsi-ld%3Ads%3A1&lang=en&timerel=after&timeAt=2024-01-01T00%3A00%3A00Z&lastN=2&options=sysAttrs".to_string()]
+            vec!["attrs=speed&datasetId=urn%3Angsi-ld%3Ads%3A1&timerel=after&timeAt=2024-01-01T00%3A00%3A00Z&lastN=2&options=sysAttrs".to_string()]
         );
     }
 

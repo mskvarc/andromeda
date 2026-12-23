@@ -17,7 +17,6 @@ use crate::{
     forwarded_parameter::ForwardedParameter,
     forwarded_query::ForwardedQuery,
 };
-use andromeda_http_headers::language::LanguageFilter;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{entity_selector::EntitySelector, query::body::Query};
 use andromeda_ngsi_ld_query::{
@@ -53,9 +52,9 @@ pub(crate) struct BatchQuery {
 /// Returns [`FederationError::Query`] when a narrowed type selection, id
 /// pattern, `q`, `scopeQ`, `csf` or `datasetId` does not parse, and
 /// [`FederationError::Internal`] when a narrowed name, identifier, geo-query,
-/// language filter, `join` or `joinLevel` does not read back, or when the query
-/// carries a parameter the batch binding has no place for, none of which the
-/// narrowing produces.
+/// `join` or `joinLevel` does not read back, or when the query carries a
+/// parameter the batch binding has no place for, none of which the narrowing
+/// produces.
 pub(crate) fn batch_query(query: &ForwardedQuery) -> Result<Option<BatchQuery>, FederationError> {
     let mut gathered = Gathered::default();
     for (parameter, value) in query.parameters() {
@@ -83,8 +82,6 @@ struct Gathered<'q> {
     csf: Option<Filter<Written>>,
     /// The `datasetId` member.
     dataset_id: Option<Vec<DatasetSelector>>,
-    /// The `lang` member.
-    lang: Option<LanguageFilter>,
     /// The `join` member, written beside a `q` that crosses a Relationship.
     join: Option<JoinMode>,
     /// The `joinLevel` member.
@@ -136,7 +133,6 @@ impl<'q> Gathered<'q> {
                         .map_err(QueryError::from)?,
                 );
             }
-            ForwardedParameter::Lang => self.lang = Some(value.parse::<LanguageFilter>().map_err(FederationInvariant::ForwardedLanguageFilter)?),
             ForwardedParameter::Join => self.join = Some(value.parse::<JoinMode>().map_err(FederationInvariant::ForwardedJoin)?),
             ForwardedParameter::JoinLevel => self.join_level = Some(value.parse::<NonZeroU32>().map_err(FederationInvariant::ForwardedJoinLevel)?),
             ForwardedParameter::Format
@@ -181,7 +177,6 @@ impl<'q> Gathered<'q> {
             .scope_q(self.scope_q)
             .csf(self.csf)
             .dataset_id(self.dataset_id)
-            .lang(self.lang)
             .join(self.join)
             .join_level(self.join_level)
             .build();
@@ -444,13 +439,12 @@ mod tests {
 
     /// Clause 5.7.2.4 forwards the client's filters when split entities do not
     /// apply, and Table 5.2.23-1 has a member for each; clauses 6.3.10 and
-    /// 6.3.11 carry the page and `sysAttrs` as URI parameters. The ranked
-    /// language filter travels whole (clause 4.15).
+    /// 6.3.11 carry the page and `sysAttrs` as URI parameters.
     #[tokio::test]
     async fn a_complete_query_carries_every_filter_as_a_query_member() {
         let batch = batched(
             &registration(&vehicles()),
-            "type=Vehicle&q=speed%3E50&georel=near%3BmaxDistance%3D%3D1000&geometry=Point&coordinates=%5B8.0%2C44.0%5D&geoproperty=location&scopeQ=%2FMadrid&attrs=speed&csf=mode%3D%3D%22inclusive%22&lang=fr-CH%2Cfr%3Bq%3D0.9&options=sysAttrs",
+            "type=Vehicle&q=speed%3E50&georel=near%3BmaxDistance%3D%3D1000&geometry=Point&coordinates=%5B8.0%2C44.0%5D&geoproperty=location&scopeQ=%2FMadrid&attrs=speed&csf=mode%3D%3D%22inclusive%22&options=sysAttrs",
             SplitEntities::Complete,
             None,
         )
@@ -468,19 +462,17 @@ mod tests {
         pretty_assertions::assert_eq!(value["scopeQ"], "/Madrid");
         pretty_assertions::assert_eq!(value["attrs"], json!(["speed"]));
         pretty_assertions::assert_eq!(value["csf"], "mode==\"inclusive\"");
-        pretty_assertions::assert_eq!(value["lang"], "fr-CH,fr;q=0.9");
         pretty_assertions::assert_eq!(batch.parameters, format!("limit={SOURCE_PAGE_SIZE}&options=sysAttrs"));
     }
 
     /// Clause 5.7.2.4: under split entities the filters wait for the
     /// aggregation and the batch binding leaves out what the GET binding
-    /// leaves out, while the context source filter and the language filter
-    /// still travel.
+    /// leaves out, while the context source filter still travels.
     #[tokio::test]
-    async fn a_split_query_leaves_out_the_filters_and_keeps_csf_and_lang() {
+    async fn a_split_query_leaves_out_the_filters_and_keeps_csf() {
         let batch = batched(
             &registration(&vehicles()),
-            "type=Vehicle&q=speed%3E50&georel=near%3BmaxDistance%3D%3D1000&geometry=Point&coordinates=%5B8.0%2C44.0%5D&scopeQ=%2FMadrid&attrs=speed&csf=mode%3D%3D%22inclusive%22&lang=en",
+            "type=Vehicle&q=speed%3E50&georel=near%3BmaxDistance%3D%3D1000&geometry=Point&coordinates=%5B8.0%2C44.0%5D&scopeQ=%2FMadrid&attrs=speed&csf=mode%3D%3D%22inclusive%22",
             SplitEntities::Split,
             None,
         )
@@ -490,7 +482,7 @@ mod tests {
             sonic_rs::to_string(&batch.body)
                 .and_then(|text| sonic_rs::from_str::<Value>(&text))
                 .expect("the query writes"),
-            json!({"type": "Query", "entities": [{"type": "Vehicle"}], "csf": "mode==\"inclusive\"", "lang": "en"})
+            json!({"type": "Query", "entities": [{"type": "Vehicle"}], "csf": "mode==\"inclusive\""})
         );
     }
 

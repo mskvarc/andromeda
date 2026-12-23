@@ -67,7 +67,6 @@ const fn is_kept_by_a_creation(parameter: ForwardedParameter) -> bool {
         | ForwardedParameter::ScopeQ
         | ForwardedParameter::Csf
         | ForwardedParameter::DatasetId
-        | ForwardedParameter::Lang
         | ForwardedParameter::Timerel
         | ForwardedParameter::TimeAt
         | ForwardedParameter::EndTimeAt
@@ -122,7 +121,6 @@ mod tests {
             (ForwardedParameter::ScopeQ, "/Madrid"),
             (ForwardedParameter::Csf, "tier==\"gold\""),
             (ForwardedParameter::DatasetId, "@none"),
-            (ForwardedParameter::Lang, "fr,en;q=0.5"),
             (ForwardedParameter::Options, "sysAttrs"),
         ]);
         let lifetime: Iso8601Duration = "PT1H".parse().expect("a valid duration");
@@ -130,7 +128,7 @@ mod tests {
             narrowed
                 .into_entity_map_creation(CreationMembers::builder().lifetime(Some(&lifetime)).build())
                 .to_query_string(),
-            "id=urn%3Angsi-ld%3AVehicle%3A1&type=Vehicle&attrs=speed&q=speed%3E10&scopeQ=%2FMadrid&csf=tier%3D%3D%22gold%22&datasetId=%40none&lang=fr%2Cen%3Bq%3D0.5&entityMapLifetime=PT1H"
+            "id=urn%3Angsi-ld%3AVehicle%3A1&type=Vehicle&attrs=speed&q=speed%3E10&scopeQ=%2FMadrid&csf=tier%3D%3D%22gold%22&datasetId=%40none&entityMapLifetime=PT1H"
         );
     }
 

@@ -2,6 +2,7 @@
 
 mod n_snp_cre_6400;
 mod n_snp_cre_6401;
+mod n_snp_cre_7561;
 mod n_snp_cre_8150;
 mod n_snp_cre_8151;
 mod n_snp_cre_8152;

@@ -1,11 +1,13 @@
 //! A forwarded batch query carries the client filters.
 
 use andromeda_test_suite::{
+    body_json::json_absent,
     body_pattern::BodyPattern,
     broker,
     cleanup::Cleanup,
     context_source::ContextSource,
     forwarded_operation::expect_forwarded,
+    forwarded_query::query_values,
     identity_matcher::has_id,
     namespace::Namespace,
     source_answer,
@@ -33,11 +35,11 @@ use ngsi_ld::{
 /// Pins: Query Entities by GET with `type`, `q`, a geoquery, `scopeQ`, `csf`, a ranked `lang`, `attrs`,
 /// `options=sysAttrs` and `splitEntities=false` over an inclusive source advertising only `queryBatch` and one
 /// advertising only `queryEntity` reaches the first as a POST whose Query body holds `q`, `geoQ`, `scopeQ`, `csf`,
-/// `lang` and `attrs` equal to the parameters the second got, with `options=sysAttrs` in its URI, and answers the
-/// Entities of both
-/// Clause: 5.7.2.4, 6.23.1, 6.23.3.1, Table 5.2.23-1, 6.3.11
+/// and `attrs` equal to the parameters the second got, with `options=sysAttrs` in its URI, neither with a `lang`, and
+/// answers the Entities of both
+/// Clause: 5.7.2.4, 5.7.2.5, 6.23.1, 6.23.3.1, Table 5.2.23-1, 6.3.11
 /// Recorded: both bindings carry the same filters, since clause 5.7.2.4 forwards them whichever operation the
-/// registration advertises
+/// registration advertises. The language filter converts what is returned (clause 5.7.2.5), which this broker writes
 #[gtest]
 #[tokio::test]
 async fn n_fed_qry_9030_a_forwarded_batch_query_carries_the_client_filters() -> Result<()> {
@@ -109,7 +111,7 @@ async fn n_fed_qry_9030_a_forwarded_batch_query_carries_the_client_filters() -> 
         .geo_q(geo_query.clone())
         .scope_q(scope_query.clone())
         .csf(source_filter.clone())
-        .lang(lang.clone())
+        .lang(lang)
         .attrs(attrs.clone())
         .system_attributes(SystemAttributes::Include)
         .split_entities(EntitySplitting::Whole)
@@ -125,7 +127,6 @@ async fn n_fed_qry_9030_a_forwarded_batch_query_carries_the_client_filters() -> 
             .geo_q(&geo_query)
             .scope_q(&scope_query)
             .csf(&source_filter)
-            .lang(&lang)
             .attrs(&attrs)
             .system_attributes(SystemAttributes::Include)
             .method(method)
@@ -139,6 +140,7 @@ async fn n_fed_qry_9030_a_forwarded_batch_query_carries_the_client_filters() -> 
         expect_forwarded(source.api_root("b")?, &forwarded(QueryMethod::Post), Strictness::Partial, &posted),
         ok(anything())
     );
+    expect_that!(posted, each(json_absent("$.lang")));
     let got = source
         .received_matching(&SourceRequest::new(Method::GET, "/g/ngsi-ld/v1/entities").query_containing("type", &vehicle_type))
         .await?;
@@ -146,5 +148,8 @@ async fn n_fed_qry_9030_a_forwarded_batch_query_carries_the_client_filters() -> 
         expect_forwarded(source.api_root("g")?, &forwarded(QueryMethod::Get), Strictness::Partial, &got),
         ok(anything())
     );
+    for request in &got {
+        expect_that!(query_values(request, "lang"), is_empty());
+    }
     Ok(())
 }

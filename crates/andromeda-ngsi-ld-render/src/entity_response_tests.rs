@@ -639,6 +639,34 @@ fn a_lang_filter_negotiates_language_properties() {
     assert!(text.contains("Grand Place") && !text.contains("Grote Markt"), "{text}");
 }
 
+/// Clause 5.7.1.5 converts "any of the returned Attributes", and a Linked
+/// Entity a source nested is returned with the entity naming it.
+#[test]
+fn a_lang_filter_negotiates_a_nested_linked_entity() {
+    let building: Entity = sonic_rs::from_value(&json!({
+        "id": "urn:ngsi-ld:Building:joined",
+        "type": "Building",
+        "owner": {
+            "type": "Relationship",
+            "object": "urn:ngsi-ld:Person:1",
+            "entity": {
+                "id": "urn:ngsi-ld:Person:1",
+                "type": "Person",
+                "title": {"type": "LanguageProperty", "languageMap": {"en": "Ms", "nl": "Mevrouw"}}
+            }
+        }
+    }))
+    .expect("an entity");
+    let carrier = (ResponseMediaType::Json, ResponseContext::Absent);
+    let filter = LanguageFilter::parse("nl").expect("a filter");
+    let writing = Writing {
+        language_filter: Some(&filter),
+        ..Writing::of(&carrier, ResponseFormat::Normalized)
+    };
+    let (body, _) = writing.single(&building);
+    pretty_assertions::assert_eq!(body["owner"]["entity"]["title"], json!({"type": "Property", "value": "Mevrouw", "lang": "nl"}));
+}
+
 /// Clause 4.5.16.1: a `GeoJSON` Feature takes the geometry of the property the
 /// request named.
 #[test]

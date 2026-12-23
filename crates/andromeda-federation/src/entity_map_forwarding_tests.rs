@@ -145,8 +145,10 @@ async fn a_registration_asked_once_for_each_covering_block_links_none_of_the_map
 }
 
 /// Clause 5.14.4.4: under split entities the query, the Scope query and the
-/// client's Attributes stay behind, while the context source filter, the
-/// language filter and the suggested lifetime travel.
+/// client's Attributes stay behind, while the context source filter and the
+/// suggested lifetime travel. The language filter converts what the client is
+/// answered, which no query under the map asks of a source, so the source's
+/// map is created without it.
 #[tokio::test]
 async fn a_split_creation_leaves_the_filters_behind() {
     let source = source_creating_maps("/ngsi-ld/v1/entityMaps").await;
@@ -160,7 +162,7 @@ async fn a_split_creation_leaves_the_filters_behind() {
     create(&service, EntityMapQuery::Entities(&query)).await;
     pretty_assertions::assert_eq!(
         asked(&source).await,
-        vec!["type=Vehicle&csf=tier%3D%3D%22gold%22&lang=fr&entityMapLifetime=PT1H".to_owned()]
+        vec!["type=Vehicle&csf=tier%3D%3D%22gold%22&entityMapLifetime=PT1H".to_owned()]
     );
 }
 

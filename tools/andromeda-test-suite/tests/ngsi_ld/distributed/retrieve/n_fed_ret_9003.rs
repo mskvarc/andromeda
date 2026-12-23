@@ -1,4 +1,4 @@
-//! A forwarded retrieval carries the client's `lang`.
+//! A forwarded retrieval leaves the client's `lang` to the broker that answers it.
 
 use andromeda_test_suite::{
     attribute_matcher::property,
@@ -6,28 +6,28 @@ use andromeda_test_suite::{
     cleanup::Cleanup,
     context_source::ContextSource,
     entity_matcher::has_attribute,
-    forwarded_operation::expect_forwarded,
+    forwarded_query::query_values,
     namespace::Namespace,
     source_answer,
 };
 use googletest::prelude::*;
 use http::Method;
 use ngsi_ld::{
-    http::{headers::Accept, operation::RetrieveEntity},
-    model::{Entity, LanguageMap, LanguageProperty, Lossless, NgsiLdMediaType},
+    http::headers::Accept,
+    model::{Entity, LanguageMap, LanguageProperty, NgsiLdMediaType},
     query::language_filter::LanguageFilter,
     registration::{CSourceRegistration, DistributedOperation, EntityInfo, RegistrationInfo, RegistrationMode},
-    scripted::Strictness,
 };
 
 /// Pins: over an inclusive source advertising `retrieveEntity` for the type, Retrieve Entity with `lang` ranking
-/// `de` above `en` reaches the source with that `lang`, and the source's `LanguageProperty` is answered as the
+/// `de` above `en` reaches the source without a `lang`, and the source's `LanguageProperty` is answered as the
 /// Property of its German entry
-/// Clause: 5.7.1.4, 4.15
-/// Recorded: clause 5.7.1.4 forwards the request, and `lang` is no filter a forward leaves behind
+/// Clause: 5.7.1.4, 5.7.1.5, 4.15
+/// Recorded: clause 5.7.1.5 converts the Attributes that are returned, which the broker answering the client writes from
+/// the merged Entity, so a source is asked for the whole `LanguageProperty`
 #[gtest]
 #[tokio::test]
-async fn n_fed_ret_9003_a_forwarded_retrieval_carries_the_client_lang() -> Result<()> {
+async fn n_fed_ret_9003_a_forwarded_retrieval_leaves_the_client_lang_here() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let source = ContextSource::start().await?;
@@ -59,12 +59,12 @@ async fn n_fed_ret_9003_a_forwarded_retrieval_carries_the_client_lang() -> Resul
         .with_accept(Accept::new(NgsiLdMediaType::Json))
         .entities()
         .retrieve(&vehicle_id)
-        .lang(lang.clone())
+        .lang(lang)
         .send()
         .await?;
     expect_that!(retrieved.body(), has_attribute("name", property().value("Turm").lang("de")));
     let asked = source.received_on(Method::GET, &path).await?;
-    let forwarded = RetrieveEntity::builder().id(&vehicle_id).lang(&lang).format(Lossless::Normalized).build();
-    expect_that!(expect_forwarded(source.api_root("r")?, &forwarded, Strictness::Partial, &asked), ok(anything()));
+    expect_that!(asked, len(eq(1)));
+    expect_that!(asked.first().map(|request| query_values(request, "lang")), some(is_empty()));
     Ok(())
 }

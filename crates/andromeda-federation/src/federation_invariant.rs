@@ -1,7 +1,7 @@
 //! None of these is the client's doing: each is a property of a registration the broker admitted or of the broker's own configuration, so a broken one is answered `InternalError`.
 
 use crate::forwarded_parameter::ForwardedParameter;
-use andromeda_http_headers::{language::LanguageFilterError, received_protocol::ReceivedProtocolError};
+use andromeda_http_headers::received_protocol::ReceivedProtocolError;
 use andromeda_ngsi_ld_lexicon::{
     identifier::{Identifier, IdentifierParseError},
     reference::NgsiLdReferenceError,
@@ -47,10 +47,6 @@ pub enum FederationInvariant {
     /// but not all three, which the narrowing writes together.
     #[error("a forwarded query writes only part of a geo-query")]
     PartialForwardedGeoQuery,
-    /// The `lang` a forwarded query writes does not read back as a clause 4.15
-    /// language filter, although the narrowing wrote it from a parsed one.
-    #[error("the lang of a forwarded query does not read back as a language filter: {0}")]
-    ForwardedLanguageFilter(#[source] LanguageFilterError),
     /// The `join` a forwarded query writes does not read back as a clause
     /// 4.5.23 retrieval, although the narrowing wrote it from one.
     #[error("the join of a forwarded query does not read back as a Linked Entity retrieval: {0}")]

@@ -58,8 +58,6 @@ pub enum ForwardedParameter {
     Csf,
     /// The `datasetId` selection.
     DatasetId,
-    /// The clause 4.15 language filter.
-    Lang,
     /// The representation.
     Format,
     /// The representation options.
@@ -113,7 +111,6 @@ impl ForwardedParameter {
             | ForwardedParameter::Coordinates
             | ForwardedParameter::ScopeQ
             | ForwardedParameter::DatasetId
-            | ForwardedParameter::Lang
             | ForwardedParameter::Format
             | ForwardedParameter::Options
             | ForwardedParameter::Timerel
