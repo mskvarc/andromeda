@@ -114,6 +114,15 @@ impl SubscribingSource {
         sonic_rs::from_value(&registration).expect("a valid registration")
     }
 
+    /// The registration as the registration store keeps it, declaring the
+    /// `ngsildConformance` `version` in its `contextSourceInfo` (clause
+    /// 4.3.6.6).
+    pub(crate) fn stored_conforming_to(&self, version: &str) -> ContextSourceRegistration {
+        let mut registration = self.registration.clone();
+        registration["contextSourceInfo"] = json!([{"key": "ngsildConformance", "value": version}]);
+        sonic_rs::from_value(&registration).expect("a valid registration")
+    }
+
     /// The registration with its endpoint moved to the discard port of the
     /// loopback address, where nothing listens, so a forward to it is refused
     /// before any request is written.

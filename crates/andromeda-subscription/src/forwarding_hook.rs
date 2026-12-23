@@ -62,8 +62,8 @@ pub trait SubscriptionForwardingHook: Send + Sync + 'static {
         Self: 'async_trait;
 
     /// A subscription was updated; `subscription` is its merged state and
-    /// `deleted` the members the update removed, which a copy at a context
-    /// source still holds (clause 5.8.2.4).
+    /// `deleted` the members the update took from its copies, which a copy at
+    /// a context source still holds (clauses 5.8.1.4 and 5.8.2.4).
     fn updated<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         subscription: &'life1 Subscription,

@@ -95,7 +95,7 @@ async fn an_update_reviving_a_subscription_mid_withdrawal_places_its_copy_again(
 /// withdraw.
 #[tokio::test]
 async fn an_expiry_step_after_a_reviving_update_withdraws_nothing() {
-    let source = SubscribingSource::start(&identifier(SOURCE)).await;
+    let source = SubscribingSource::start(&identifier(SOURCE)).await.advertising_updates();
     let scene = scene_at(&source, revived(), held_copy(), StoredCompanion::Held).await;
 
     scene.update_to_stored().await.expect("the update is followed");

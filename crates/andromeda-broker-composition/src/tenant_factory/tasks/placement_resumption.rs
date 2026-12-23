@@ -1,6 +1,6 @@
 //! The pass that places again the subscription copies whose placement was cut
 //! off before the context source answered, and updates the companions and
-//! copies that owe the receiver this broker serves (clause 5.8.1.4).
+//! copies owed an update (clauses 5.8.1.4 and 5.8.2.4).
 
 use crate::tenant_factory::{
     assembly_invariant::AssemblyInvariant,
@@ -30,7 +30,7 @@ const RESUMPTION_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Register the task that, every [`RESUMPTION_INTERVAL`] the pacer admits,
 /// places again each copy whose claim outlived its lease, then updates each
-/// companion and copy whose update to the current receiver is due.
+/// companion and copy whose owed update is due.
 ///
 /// The tenant's obligation read holds the earliest end of an unsettled claim's
 /// lease and the earliest owed update, so the pacer rests the pass while

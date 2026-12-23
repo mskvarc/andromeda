@@ -133,11 +133,12 @@ pub trait SubscriptionForwardingStore: Send + Sync + 'static {
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Forget the copy of `local` at `registration`.
+    /// Forget `copy` of `local`. A copy placed at `copy.registration` since,
+    /// under another identifier, is kept.
     fn remove_forwarded<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
-        registration: &'life2 Identifier,
+        copy: &'life2 ForwardedCopy,
     ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,

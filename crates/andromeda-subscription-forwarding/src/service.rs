@@ -40,7 +40,7 @@ pub struct SubscriptionForwardingService {
     pub(crate) csource_subscriptions: Arc<SubscriptionService<CsrSubscriptionVariant>>,
     /// The tenant-scoped identifier mappings.
     pub(crate) mappings: Arc<dyn SubscriptionForwardingStore>,
-    /// The companions and copies owed the current receiver.
+    /// The companions and copies owed an update.
     pub(crate) redirects: Arc<dyn RedirectLedger>,
     /// The platform-wide route from minted identifiers to tenants.
     pub(crate) router: Arc<dyn ForwardedSubscriptionRouter>,

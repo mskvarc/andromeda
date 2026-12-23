@@ -220,12 +220,12 @@ where
 
             let expanded = admission.variant.expand_terms(&request, context, admitted_q.as_ref()).await?;
 
-            let deleted = DeletedMembers::of(&request);
             let existing = self.get(target, id).await?;
             // Nothing is modified, so `modifiedAt` stays and no change is announced (clause 4.8).
             if request.is_empty() {
                 return Ok(());
             }
+            let deleted = DeletedMembers::of(&request, &existing);
             let existing_status = existing.lifecycle.standing.reported_status(Utc::now());
             let status = compute_updated_status(existing_status, &requested_status_change(&request));
             let restart = NotifyingRestart::of_update(

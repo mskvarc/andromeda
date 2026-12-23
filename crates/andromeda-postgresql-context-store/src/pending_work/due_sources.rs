@@ -181,8 +181,8 @@ pub(crate) fn obligations_select(forwarding: Option<&ReceiverEndpoint>) -> Selec
 /// The obligations of the distributed subscription side, which notifies
 /// context sources at `receiver`: a copy placement cut off before its source
 /// answered is placed again once its claim's lease ends, a companion or copy
-/// owed the current receiver is updated when its update falls due, and a
-/// receiver other than the one adopted last is adopted at once.
+/// owed an update is sent it when it falls due, and a receiver other than the
+/// one adopted last is adopted at once.
 fn forwarding_due(receiver: &ReceiverEndpoint) -> [SimpleExpr; 4] {
     [
         earliest_min(ForwardedSubscriptionClaims::Table, ForwardedSubscriptionClaims::LeaseUntil),

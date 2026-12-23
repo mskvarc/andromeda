@@ -1,11 +1,10 @@
 //! The statements over the receiver the companions and copies notify, and the
-//! companions and copies owed the current one.
+//! companions and copies owed an update.
 //!
-//! A companion owes the current receiver while
-//! `subscription_companion_redirects` holds a row for it, a copy while
-//! `forwarded_subscription_redirects` holds one, and each row holds the instant
-//! its update is next due on the database clock, which every pass and every
-//! obligation read compares against.
+//! A companion is owed one while `subscription_companion_redirects` holds a row
+//! for it, a copy while `forwarded_subscription_redirects` holds one, and each
+//! row holds the instant the update is next due on the database clock, which
+//! every pass and every obligation read compares against.
 
 use crate::{store_fault::persistence_error, subscription_store::surrogate_key::subscription_key_of};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -20,7 +19,11 @@ use andromeda_postgresql_schema::{
     },
     subscriptions::Subscriptions,
 };
-use andromeda_postgresql_seaquery::clock::{now, span_after_transaction_start};
+use andromeda_postgresql_seaquery::{
+    clock::{now, span_after_transaction_start},
+    literal::int_literal,
+};
+use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_subscription_forwarding::{error::SubscriptionForwardingError, receiver::ReceiverEndpoint};
 use sea_query::{Alias, DeleteStatement, Expr, ExprTrait, InsertStatement, JoinType, LockType, OnConflict, Order, Query, SelectStatement, UpdateStatement};
 use std::time::Duration;
@@ -79,6 +82,34 @@ pub(crate) fn owe_companions_statement() -> Result<InsertStatement, Subscription
     Ok(insert)
 }
 
+/// Record each copy `owing` selects, by the key of its local subscription, the
+/// instant its update is due and its registration, as owed that update;
+/// `owed_already` says what becomes of a copy that is owed one.
+fn owe_copies(owing: SelectStatement, owed_already: impl FnOnce(&mut OnConflict)) -> Result<InsertStatement, SubscriptionForwardingError> {
+    let mut conflict = OnConflict::columns([
+        ForwardedSubscriptionRedirects::LocalSubscriptionKey,
+        ForwardedSubscriptionRedirects::RegistrationId,
+    ]);
+    owed_already(&mut conflict);
+    let mut insert = Query::insert();
+    insert
+        .into_table(ForwardedSubscriptionRedirects::Table)
+        .columns([
+            ForwardedSubscriptionRedirects::LocalSubscriptionKey,
+            ForwardedSubscriptionRedirects::RedirectDueAt,
+            ForwardedSubscriptionRedirects::RegistrationId,
+        ])
+        .select_from(owing)
+        .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?
+        .on_conflict(conflict);
+    Ok(insert)
+}
+
+/// Leaves the update a copy is owed already due when it is.
+fn keep_owed(conflict: &mut OnConflict) {
+    conflict.do_nothing();
+}
+
 /// Owe the current receiver from now to every copy whose claim is settled and
 /// that owes nothing.
 pub(crate) fn owe_settled_copies_statement() -> Result<InsertStatement, SubscriptionForwardingError> {
@@ -101,25 +132,7 @@ pub(crate) fn owe_settled_copies_statement() -> Result<InsertStatement, Subscrip
         .from(ForwardedSubscriptions::Table)
         .and_where(Expr::exists(claim).not())
         .to_owned();
-    let mut insert = Query::insert();
-    insert
-        .into_table(ForwardedSubscriptionRedirects::Table)
-        .columns([
-            ForwardedSubscriptionRedirects::LocalSubscriptionKey,
-            ForwardedSubscriptionRedirects::RedirectDueAt,
-            ForwardedSubscriptionRedirects::RegistrationId,
-        ])
-        .select_from(settled)
-        .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?
-        .on_conflict(
-            OnConflict::columns([
-                ForwardedSubscriptionRedirects::LocalSubscriptionKey,
-                ForwardedSubscriptionRedirects::RegistrationId,
-            ])
-            .do_nothing()
-            .to_owned(),
-        );
-    Ok(insert)
+    owe_copies(settled, keep_owed)
 }
 
 /// Owe the current receiver from now to the copy of `local` at
@@ -136,25 +149,35 @@ pub(crate) fn owe_copy_statement(local: &Identifier, registration: &Identifier) 
         .and_where(Expr::col(ForwardedSubscriptions::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
         .and_where(Expr::col(ForwardedSubscriptions::RegistrationId).eq(registration.as_str()))
         .to_owned();
-    let mut insert = Query::insert();
-    insert
-        .into_table(ForwardedSubscriptionRedirects::Table)
-        .columns([
-            ForwardedSubscriptionRedirects::LocalSubscriptionKey,
-            ForwardedSubscriptionRedirects::RedirectDueAt,
-            ForwardedSubscriptionRedirects::RegistrationId,
-        ])
-        .select_from(copy)
-        .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?
-        .on_conflict(
-            OnConflict::columns([
-                ForwardedSubscriptionRedirects::LocalSubscriptionKey,
-                ForwardedSubscriptionRedirects::RegistrationId,
-            ])
-            .do_nothing()
-            .to_owned(),
-        );
-    Ok(insert)
+    owe_copies(copy, keep_owed)
+}
+
+/// Owe `copy` of `local` an update due `after` from now, in place of the one it
+/// is owed already. A copy recorded under another identifier is owed nothing.
+pub(crate) fn owe_update_statement(local: &Identifier, copy: &ForwardedCopy, after: Duration) -> Result<InsertStatement, SubscriptionForwardingError> {
+    let owing = Query::select()
+        .column(ForwardedSubscriptions::LocalSubscriptionKey)
+        .expr(span_after_transaction_start(after))
+        .column(ForwardedSubscriptions::RegistrationId)
+        .from(ForwardedSubscriptions::Table)
+        .and_where(Expr::col(ForwardedSubscriptions::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
+        .and_where(Expr::col(ForwardedSubscriptions::RegistrationId).eq(copy.registration.as_str()))
+        .and_where(Expr::col(ForwardedSubscriptions::RemoteSubscriptionId).eq(copy.remote_subscription.as_str()))
+        .to_owned();
+    owe_copies(owing, |conflict| {
+        conflict.update_column(ForwardedSubscriptionRedirects::RedirectDueAt);
+    })
+}
+
+/// Whether the copy of `local` at `registration` is owed an update.
+pub(crate) fn copy_owed_statement(local: &Identifier, registration: &Identifier) -> SelectStatement {
+    let owed = Query::select()
+        .expr(int_literal(1))
+        .from(ForwardedSubscriptionRedirects::Table)
+        .and_where(Expr::col(ForwardedSubscriptionRedirects::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
+        .and_where(Expr::col(ForwardedSubscriptionRedirects::RegistrationId).eq(registration.as_str()))
+        .to_owned();
+    Query::select().expr(Expr::exists(owed)).to_owned()
 }
 
 /// The URI of up to `limit` local subscriptions whose companion's update is
@@ -252,17 +275,21 @@ mod tests {
     use crate::subscription_forwarding::redirect_statements::{
         adopted_receiver_statement,
         companion_redirected_statement,
+        copy_owed_statement,
         copy_redirected_statement,
         overdue_companions_statement,
         overdue_copies_statement,
         owe_companions_statement,
         owe_copy_statement,
         owe_settled_copies_statement,
+        owe_update_statement,
         postpone_companion_statement,
         postpone_copy_statement,
         record_receiver_statement,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_subscription::forwarding_hook::ForwardedCopy;
     use andromeda_subscription_forwarding::receiver::ReceiverEndpoint;
     use pretty_assertions::assert_eq;
     use sea_query::PostgresQueryBuilder;
@@ -344,6 +371,28 @@ mod tests {
                 ),
                 LOCAL_KEY
             )
+        );
+    }
+
+    /// A retry already owed moves to the new instant, and a copy placed since
+    /// under another identifier is owed nothing.
+    #[test]
+    fn a_copy_whose_update_got_no_verdict_is_owed_it_the_span_after_the_transaction_began() {
+        let copy = ForwardedCopy {
+            registration: uri("urn:ngsi-ld:ContextSourceRegistration:b"),
+            remote_subscription: uri("urn:ngsi-ld:Subscription:remote"),
+        };
+        assert_statement_snapshot!(
+            "redirect-statements-a-copy-whose-update-got-no-verdict-is-owed-it-the-span-after-the-transaction-began",
+            owe_update_statement(&uri("urn:ngsi-ld:Subscription:local"), &copy, Duration::from_secs(60)).expect("the statement builds")
+        );
+    }
+
+    #[test]
+    fn a_copy_is_owed_an_update_while_its_row_stands() {
+        assert_statement_snapshot!(
+            "redirect-statements-a-copy-is-owed-an-update-while-its-row-stands",
+            copy_owed_statement(&uri("urn:ngsi-ld:Subscription:local"), &uri("urn:ngsi-ld:ContextSourceRegistration:b"))
         );
     }
 

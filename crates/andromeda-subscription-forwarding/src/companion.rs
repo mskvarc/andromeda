@@ -463,7 +463,7 @@ mod tests {
 
     /// Clause 5.8.1.4: after an update, a source whose registration still
     /// matches is updated, one that no longer matches is relieved of its copy,
-    /// and an auxiliary source never holds one.
+    /// and so is one whose registration became auxiliary.
     #[test]
     fn an_update_updates_matching_copies_and_deletes_the_rest() {
         let subscription = local_subscription(&json!({"entities": [{"type": "https://example.org/Device"}]}));
@@ -486,7 +486,12 @@ mod tests {
         );
 
         let auxiliary = SubscriptionForwardingService::decision_after_update(&compiled, &registration("https://example.org/Device", "auxiliary"), &copy());
-        pretty_assertions::assert_eq!(auxiliary, ForwardDecision::Nothing);
+        pretty_assertions::assert_eq!(
+            auxiliary,
+            ForwardDecision::Delete {
+                remote: copy().remote_subscription
+            }
+        );
     }
 
     /// Table 5.2.12-1 and clause 5.11.2.4: a companion holding the

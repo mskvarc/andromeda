@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use std::time::{Duration, Instant};
 
 impl ForwardingMaps {
-    /// Whether `target` is owed the current receiver.
+    /// Whether `target` is owed an update.
     pub(crate) fn owes(&self, target: &RedirectTarget) -> bool {
         self.owed
             .lock()
@@ -24,8 +24,7 @@ impl ForwardingMaps {
             .any(|(owed, _)| owed == target)
     }
 
-    /// Whether `target` is owed the current receiver with its update not due
-    /// yet.
+    /// Whether `target` is owed an update that is not due yet.
     pub(crate) fn owes_later(&self, target: &RedirectTarget) -> bool {
         let now = Instant::now();
         self.owed
@@ -45,7 +44,7 @@ impl ForwardingMaps {
             .for_each(|(_, due)| *due = now);
     }
 
-    /// Owe `target` the current receiver from now, unless it is owed already.
+    /// Owe `target` an update from now, unless it is owed one already.
     pub(super) fn owe(&self, target: RedirectTarget) {
         let mut owed = self.owed.lock().expect("the owed redirects are never poisoned");
         if !owed.iter().any(|(held, _)| *held == target) {
@@ -132,6 +131,19 @@ impl RedirectLedger for ForwardingMaps {
                 target: target.clone(),
             })
             .collect())
+    }
+
+    async fn owes_update(&self, _local: &Identifier, copy: &ForwardedCopy) -> Result<bool, SubscriptionForwardingError> {
+        Ok(self.owes(&RedirectTarget::Copy(copy.clone())))
+    }
+
+    async fn owe_update(&self, _local: &Identifier, copy: &ForwardedCopy, after: Duration) -> Result<(), SubscriptionForwardingError> {
+        let target = RedirectTarget::Copy(copy.clone());
+        let mut owed = self.owed.lock().expect("the owed redirects are never poisoned");
+        owed.retain(|(held, _)| *held != target);
+        owed.push((target, Instant::now() + after));
+        drop(owed);
+        Ok(())
     }
 
     async fn redirected(&self, _local: &Identifier, target: &RedirectTarget) -> Result<(), SubscriptionForwardingError> {

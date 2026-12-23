@@ -86,7 +86,7 @@ impl SubscriptionForwardingService {
         }
         match mappings {
             CopyMappings::StillRecorded => {
-                if let Err(error) = self.mappings.remove_forwarded(local, &copy.registration).await {
+                if let Err(error) = self.mappings.remove_forwarded(local, copy).await {
                     warn!(subscription = %local, registration = %copy.registration, %error, "forwarded subscription copy mapping could not be removed");
                 }
             }

@@ -95,8 +95,8 @@ pub(crate) struct ForwardingMaps {
     recorded: Mutex<Vec<ForwardedCopy>>,
     /// The receiver adopted last, `None` before the first adoption.
     adopted: Mutex<Option<ReceiverEndpoint>>,
-    /// The companion and the copies owed the current receiver, each with the
-    /// instant its update falls due.
+    /// The companion and the copies owed an update, each with the instant it
+    /// falls due.
     owed: Mutex<Vec<(RedirectTarget, Instant)>>,
 }
 
@@ -348,17 +348,17 @@ impl SubscriptionForwardingStore for ForwardingMaps {
             .map(|record| (self.local.clone(), record.registration.clone())))
     }
 
-    async fn remove_forwarded(&self, _local: &Identifier, registration: &Identifier) -> Result<(), SubscriptionForwardingError> {
-        self.copies
-            .lock()
-            .expect("the copies are never poisoned")
-            .retain(|copy| copy.registration != *registration);
+    async fn remove_forwarded(&self, _local: &Identifier, copy: &ForwardedCopy) -> Result<(), SubscriptionForwardingError> {
+        self.copies.lock().expect("the copies are never poisoned").retain(|held| held != copy);
         self.records
             .lock()
             .expect("the claim records are never poisoned")
-            .retain(|record| record.registration != *registration);
-        self.forget_redirects(|owed| matches!(owed, RedirectTarget::Copy(copy) if copy.registration == *registration));
-        self.removed.lock().expect("the removal record is never poisoned").push(registration.clone());
+            .retain(|record| record.registration != copy.registration || record.remote != copy.remote_subscription);
+        self.forget_redirects(|owed| matches!(owed, RedirectTarget::Copy(owed) if owed == copy));
+        self.removed
+            .lock()
+            .expect("the removal record is never poisoned")
+            .push(copy.registration.clone());
         Ok(())
     }
 }

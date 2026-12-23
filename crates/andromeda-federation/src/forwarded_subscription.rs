@@ -4,9 +4,8 @@
 //! The copy a source receives is the typed [`SubscriptionRequest`] the broker
 //! reduced, so every name it carries is a typed value and is respelled as one:
 //! the entity selectors' types, `watchedAttributes`, `notification.attributes`,
-//! `q` and the geoquery's `geoproperty`. Every other member holds no name and
-//! is unchanged; the reduced copy carries neither `jsonKeys` nor
-//! `expandValues`.
+//! `q` with its `jsonKeys` and the geoquery's `geoproperty`. Every other member
+//! holds no name and is unchanged; the reduced copy carries no `expandValues`.
 
 use crate::{error::FederationError, forwarded_names::ForwardedNames};
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
@@ -36,7 +35,11 @@ impl ForwardedNames<'_> {
             notification.attributes = Some(self.attributes(attributes).await?);
         }
         if let Some(expression) = respelled.q.as_set() {
-            respelled.q = Clearable::Set(self.q(expression, None).await?);
+            let json_keys = respelled.json_keys.as_set().map(Vec::as_slice);
+            respelled.q = Clearable::Set(self.q(expression, json_keys).await?);
+        }
+        if let Some(json_keys) = respelled.json_keys.as_set() {
+            respelled.json_keys = Clearable::Set(self.attributes(json_keys).await?);
         }
         if let Clearable::Set(geo) = &mut respelled.geo_q
             && let Some(property) = geo.geoproperty.as_ref()
@@ -150,6 +153,26 @@ mod tests {
             forwarded_q(&inbound, &naming, Rewording::Reword, q).await,
             json!(r#""https://example.org/address"[town]=="Berlin""#)
         );
+    }
+
+    /// Table 5.2.12-1 `jsonKeys` with clause 4.9 EXAMPLE 11: a member of a path into an attribute `jsonKeys` names is a raw
+    /// JSON key, which no context rewrites, while the attribute is spelled in the forwarding context in both members.
+    #[tokio::test]
+    async fn the_members_of_a_json_keys_attribute_stay_literal() {
+        let engine = JsonLdEngine::builder().allow_remote(false).build().expect("engine builds");
+        let inbound = context(&json!({"city": "https://schema.example/city"}));
+        let naming = context(&json!({"town": "https://schema.example/city", "load": "https://example.org/payload"}));
+        let resolver = TermResolver::new(&engine, &inbound);
+        let names = ForwardedNames::prepare(&engine, &resolver, &naming, Rewording::Reword)
+            .await
+            .expect("the forwarding context processes");
+        let request: SubscriptionRequest =
+            sonic_rs::from_value(&json!({"q": r#""https://example.org/payload"[city]=="Berlin""#, "jsonKeys": "https://example.org/payload"}))
+                .expect("a request");
+        let respelled = sonic_rs::to_string(&names.subscription(&request).await.expect("rewords"))
+            .and_then(|text| sonic_rs::from_str::<sonic_rs::Value>(&text))
+            .expect("the request writes");
+        pretty_assertions::assert_eq!(respelled, json!({"q": r#"load[city]=="Berlin""#, "jsonKeys": "load"}));
     }
 
     /// Clause 4.9: a member that reads as a `LanguageProperty` target language stays the tag in both paths.

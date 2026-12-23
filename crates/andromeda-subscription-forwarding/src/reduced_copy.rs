@@ -8,10 +8,13 @@
 //! the notification member never travel with it: this broker narrows the
 //! entities it re-assembles before delivering them (clause 5.8.6), and a
 //! source that had already narrowed its part would leave nothing to
-//! re-assemble from. The filters `q`, `geoQ` and `scopeQ` go only when
-//! entities may be split, because only then can they not be decided at one
-//! source. The `q` and the `csf` are spelled in the terms of the `@context` the
-//! copy is written under, from the expanded filter the subscription stores: a
+//! re-assemble from. The filters `q`, `geoQ` and `scopeQ` travel with it unless
+//! entities may be split, because only then can no one source decide them, and
+//! the `jsonKeys` that says how the members of the `q` are read travels with
+//! the `q`. The values `expandValues` names are expanded in the `q` the
+//! subscription stores, so the copy carries no `expandValues`. The `q` and the
+//! `csf` are spelled in the terms of the `@context` the copy is written under,
+//! from the expanded filter the subscription stores: a
 //! context source expands them with that `@context`, so each name reaches the
 //! IRI this broker matches, and a member that reads as a language tag stays the
 //! tag. The context source filter `csf` goes as the subscription holds it
@@ -208,6 +211,7 @@ impl ReducedSubscription {
                 time_interval: Clearable::from_option(subscription.delivery.time_interval),
                 q: Clearable::from_option(q),
                 geo_q: Clearable::from_option(terms.geo_q.filter(|_| keeps_filters)),
+                json_keys: Clearable::from_option(terms.json_keys.filter(|_| keeps_filters)),
                 scope_q: Clearable::from_option(subscription.filters.scope_q.as_ref().filter(|_| keeps_filters).cloned()),
                 csf: Clearable::from_option(csf),
                 dataset_id: Clearable::from_option(copy_dataset_ids(subscription, registration)),
@@ -225,9 +229,11 @@ impl ReducedSubscription {
     /// (clauses 5.5.8 and 5.8.1.4, the copy being an update of the original
     /// reduced to what the registration matches).
     ///
-    /// A member the copy never carries is not sent as a Null: the notification
-    /// members always, and `q`, `geoQ` and `scopeQ` when `carriage` strips
-    /// them. The members the registration narrows, `entities`,
+    /// The notification members the copy never carries are not sent as a Null.
+    /// `q`, `geoQ`, `scopeQ` and `jsonKeys` are, when `carriage` strips them and
+    /// `deleted` says that the copy may hold them from before entities could be
+    /// split (clause 5.8.1.4, "shall be removed from the updated
+    /// Subscription"). The members the registration narrows, `entities`,
     /// `watchedAttributes` and `datasetId`, are always sent, as the NGSI-LD
     /// Null when the copy names none: they follow the registration as well as
     /// the subscription, so a registration that stops naming entities,
@@ -257,8 +263,14 @@ impl ReducedSubscription {
                 fragment.q = deleting(fragment.q, DeletableMember::Q, deleted);
                 fragment.geo_q = deleting(fragment.geo_q, DeletableMember::GeoQ, deleted);
                 fragment.scope_q = deleting(fragment.scope_q, DeletableMember::ScopeQ, deleted);
+                fragment.json_keys = deleting(fragment.json_keys, DeletableMember::JsonKeys, deleted);
             }
-            FilterCarriage::Strip => {}
+            FilterCarriage::Strip => {
+                fragment.q = stripping(DeletableMember::Q, deleted);
+                fragment.geo_q = stripping(DeletableMember::GeoQ, deleted);
+                fragment.scope_q = stripping(DeletableMember::ScopeQ, deleted);
+                fragment.json_keys = stripping(DeletableMember::JsonKeys, deleted);
+            }
         }
         match (&fragment.entities, &fragment.watched_attributes) {
             (Clearable::Set(_), _) | (_, Clearable::Set(_)) => {
@@ -278,6 +290,17 @@ fn deleting<T>(member: Clearable<T>, kind: DeletableMember, deleted: &DeletedMem
     match member {
         Clearable::Absent if deleted.contains(kind) => Clearable::NgsiLdNull,
         other @ (Clearable::Absent | Clearable::NgsiLdNull | Clearable::Set(_)) => other,
+    }
+}
+
+/// A filter split entities take from the copy as the fragment sends it: the
+/// NGSI-LD Null, which deletes it at the source (clause 5.5.8), when the copy
+/// may hold it from before entities could be split, else nothing.
+fn stripping<T>(kind: DeletableMember, deleted: &DeletedMembers) -> Clearable<T> {
+    if deleted.held_across_split(kind) {
+        Clearable::NgsiLdNull
+    } else {
+        Clearable::Absent
     }
 }
 
@@ -866,7 +889,7 @@ mod tests {
     /// `information`, with the members `update` deleted.
     fn fragment_under(information: &Value, local: &Subscription, update: &Value, carriage: FilterCarriage) -> Value {
         let registration = registration(information);
-        let deleted = DeletedMembers::of(&sonic_rs::from_value(update).expect("a readable fragment"));
+        let deleted = DeletedMembers::of(&sonic_rs::from_value(update).expect("a readable fragment"), local);
         written(
             &reduced(local, &registration, &receiver(), &minted(), carriage)
                 .expect("the subscription is reducible")
@@ -906,8 +929,9 @@ mod tests {
         assert!(fragment.get("notification").is_some());
     }
 
-    /// Clause 5.8.1.4: a copy under split entities never carries `q`, so its
-    /// deletion is not sent; the notification members are never sent either.
+    /// Clause 5.8.1.4: a copy placed under split entities carries no `q`, so
+    /// its deletion is not sent; the notification members are never sent
+    /// either.
     #[test]
     fn a_deleted_member_the_copy_never_carries_is_not_sent() {
         let mut local = subscription();
@@ -918,6 +942,53 @@ mod tests {
         pretty_assertions::assert_eq!(stripped["notification"].get("attributes"), None);
         let kept = fragment_after(&local, &json!({"q": "urn:ngsi-ld:null"}), FilterCarriage::Keep);
         pretty_assertions::assert_eq!(kept["q"], json!("urn:ngsi-ld:null"));
+    }
+
+    /// Clause 5.8.1.4: once an update lets entities be split, "the members q,
+    /// geoQ and scopeQ shall be removed", and a copy placed before it holds
+    /// them, so the fragment deletes each one the subscription held and names
+    /// none it did not. An update that forbids the split sends them again.
+    #[test]
+    fn an_update_that_splits_entities_deletes_the_filters_of_the_copy() {
+        let mut local = subscription();
+        local.filters.scope_q = Some("/fleet".parse().expect("a scope query"));
+        local.delivery.split_entities = Some(false);
+        let split = fragment_after(&local, &json!({"splitEntities": true}), FilterCarriage::Strip);
+        pretty_assertions::assert_eq!(split["q"], json!("urn:ngsi-ld:null"));
+        pretty_assertions::assert_eq!(split["scopeQ"], json!("urn:ngsi-ld:null"));
+        assert!(split.get("geoQ").is_none() && split.get("jsonKeys").is_none(), "{split}");
+
+        local.delivery.split_entities = Some(true);
+        let still_split = fragment_after(&local, &json!({"splitEntities": true}), FilterCarriage::Strip);
+        assert!(still_split.get("q").is_none() && still_split.get("scopeQ").is_none(), "{still_split}");
+        let complete = fragment_after(&local, &json!({"splitEntities": false}), FilterCarriage::Keep);
+        pretty_assertions::assert_eq!(complete["q"], json!(EXPANDED_Q));
+        pretty_assertions::assert_eq!(complete["scopeQ"], json!("/fleet"));
+    }
+
+    /// Table 5.2.12-1 `jsonKeys` with clause 4.9 EXAMPLE 11: the members of a
+    /// `q` path into the attributes it names are raw JSON keys, which the
+    /// source knows only when the copy names the attributes too. Without the
+    /// `q` it says nothing, so split entities take it from the copy as well.
+    #[test]
+    fn the_json_keys_travel_with_the_q_they_qualify() {
+        let mut local = subscription_with_q(r#""https://example.org/payload"[city]=="Berlin""#);
+        local.filters.json_keys = Some(vec!["https://example.org/payload".parse().expect("an attribute IRI")]);
+        let registration = registration(&json!([{"entities": [{"type": VEHICLE}]}]));
+        let copy = |carriage| {
+            written(
+                &reduced(&local, &registration, &receiver(), &minted(), carriage)
+                    .expect("the subscription is reducible")
+                    .request,
+            )
+        };
+        pretty_assertions::assert_eq!(copy(FilterCarriage::Keep)["q"], json!(r#""https://example.org/payload"[city]=="Berlin""#));
+        pretty_assertions::assert_eq!(copy(FilterCarriage::Keep)["jsonKeys"], json!("https://example.org/payload"));
+        assert!(copy(FilterCarriage::Strip).get("jsonKeys").is_none());
+
+        local.filters.json_keys = None;
+        let deleted = fragment_after(&local, &json!({"jsonKeys": "urn:ngsi-ld:null"}), FilterCarriage::Keep);
+        pretty_assertions::assert_eq!(deleted["jsonKeys"], json!("urn:ngsi-ld:null"));
     }
 
     /// Clause 5.2.12: deleting `entities` is forwarded while the copy still

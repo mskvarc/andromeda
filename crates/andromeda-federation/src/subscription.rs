@@ -15,6 +15,7 @@ use crate::{
     forwarding_url::forwarding_url,
     operation::ForwardingOperation,
     outcome::{ForwardedWriteOutcome, TransportFailure},
+    registration_payload::context_source_info,
     remote_answer::RemoteAnswer,
     request::TriggeringRequest,
     subscription_forward_failure::SubscriptionForwardFailure,
@@ -23,6 +24,7 @@ use crate::{
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription_request::SubscriptionRequest};
+use andromeda_ngsi_ld_render::version::deletion::{DeletionEncoding, DeletionSite};
 use serde::Deserialize;
 use tracing::debug;
 
@@ -103,6 +105,20 @@ impl SubscriptionForwardAdmission {
             SubscriptionForwardAdmission::NotAdvertised
         }
     }
+}
+
+/// Whether the source of `registration` reads the deletion of a Subscription
+/// member, as the version it declares does or, when it declares none, the
+/// version this broker conforms to (clause 4.3.6.6). An update sent to a source
+/// that reads none goes out without its deletions.
+///
+/// # Errors
+///
+/// Returns [`FederationError::Internal`] when the registration's admitted
+/// `contextSourceInfo` does not read as admitted.
+pub fn reads_member_deletions(registration: &ContextSourceRegistration) -> Result<bool, FederationError> {
+    let conformance = context_source_info(registration)?.ngsild_conformance;
+    Ok(DeletionEncoding::for_target(conformance, DeletionSite::MergedMember).is_some())
 }
 
 /// The identity a source answers a created subscription with, when it echoes
@@ -231,7 +247,7 @@ mod tests {
     use crate::{
         answer_body::AnswerBody,
         outcome::ForwardedWriteOutcome,
-        subscription::{ForwardedSubscription, SubscriptionForwardAdmission},
+        subscription::{ForwardedSubscription, SubscriptionForwardAdmission, reads_member_deletions},
     };
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use sonic_rs::json;
@@ -249,6 +265,18 @@ mod tests {
             "modifiedAt": "2024-01-01T00:00:00Z"
         }))
         .expect("valid registration")
+    }
+
+    /// V1.5.1 clause 5.5.4 refuses any null member value and its clause 5.5.8
+    /// deletes nothing, so a 1.5 source alone reads no deletion.
+    #[test]
+    fn only_a_1_5_source_reads_no_member_deletion() {
+        for (conformance, reads) in [(None, true), (Some("1.4"), true), (Some("1.5"), false), (Some("1.6"), true)] {
+            let mut registration = registration_advertising(&["updateSubscription"]);
+            registration.access.context_source_info =
+                conformance.map(|version| vec![sonic_rs::from_value(&json!({"key": "ngsildConformance", "value": version})).expect("a key-value pair")]);
+            pretty_assertions::assert_eq!(reads_member_deletions(&registration).ok(), Some(reads), "{conformance:?}");
+        }
     }
 
     /// Clause 5.8.1.4: a copy is updated only at a source whose registration

@@ -205,12 +205,13 @@ pub(crate) fn local_of_forwarded_statement(remote_subscription: &Identifier) -> 
         .to_owned()
 }
 
-/// Forget the copy of `local` at `registration`.
-pub(crate) fn remove_forwarded_statement(local: &Identifier, registration: &Identifier) -> DeleteStatement {
+/// Forget `copy` of `local`, unless its registration holds another copy since.
+pub(crate) fn remove_forwarded_statement(local: &Identifier, copy: &ForwardedCopy) -> DeleteStatement {
     Query::delete()
         .from_table(ForwardedSubscriptions::Table)
         .and_where(Expr::col(ForwardedSubscriptions::LocalSubscriptionKey).in_subquery(subscription_key_of(local)))
-        .and_where(Expr::col(ForwardedSubscriptions::RegistrationId).eq(registration.as_str()))
+        .and_where(Expr::col(ForwardedSubscriptions::RegistrationId).eq(copy.registration.as_str()))
+        .and_where(Expr::col(ForwardedSubscriptions::RemoteSubscriptionId).eq(copy.remote_subscription.as_str()))
         .to_owned()
 }
 
@@ -362,15 +363,18 @@ mod tests {
         );
     }
 
+    /// The identifier at the source is part of the match, so a copy placed
+    /// since in place of the withdrawn one stays recorded.
     #[test]
-    fn a_withdrawn_copy_is_deleted_by_the_key_of_its_local_subscription_and_its_registration() {
-        let sql =
-            remove_forwarded_statement(&uri("urn:ngsi-ld:Subscription:local"), &uri("urn:ngsi-ld:ContextSourceRegistration:b")).to_string(PostgresQueryBuilder);
-        assert_eq!(
-            sql,
-            format!(
-                r#"DELETE FROM "forwarded_subscriptions" WHERE "local_subscription_key" IN {} AND "registration_id" = 'urn:ngsi-ld:ContextSourceRegistration:b'"#,
-                key_of("local")
+    fn a_withdrawn_copy_is_deleted_by_the_identifier_it_was_withdrawn_under() {
+        assert_statement_snapshot!(
+            "forwarding-statements-a-withdrawn-copy-is-deleted-by-the-identifier-it-was-withdrawn-under",
+            remove_forwarded_statement(
+                &uri("urn:ngsi-ld:Subscription:local"),
+                &ForwardedCopy {
+                    registration: uri("urn:ngsi-ld:ContextSourceRegistration:b"),
+                    remote_subscription: uri("urn:ngsi-ld:Subscription:remote"),
+                }
             )
         );
     }

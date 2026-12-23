@@ -310,7 +310,7 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
     fn remove_forwarded<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
-        registration: &'life2 Identifier,
+        copy: &'life2 ForwardedCopy,
     ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
@@ -319,7 +319,7 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            remove_forwarded_statement(local, registration)
+            remove_forwarded_statement(local, copy)
                 .to_query()
                 .execute(self.pool())
                 .await

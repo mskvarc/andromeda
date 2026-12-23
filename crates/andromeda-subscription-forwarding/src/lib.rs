@@ -17,6 +17,9 @@ mod copy_placement;
 mod copy_placement_tests;
 /// Updating the reduced copy a context source holds.
 mod copy_update;
+/// What a copy whose source did not take an update is sent next.
+#[cfg(test)]
+mod copy_update_tests;
 /// Failures of the distributed subscription side.
 pub mod error;
 /// What an expired subscription leaves at the context sources.

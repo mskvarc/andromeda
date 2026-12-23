@@ -405,6 +405,12 @@ impl ReassemblyScene {
     /// Tell the service the local subscription was updated to the state the
     /// store holds, deleting no member.
     pub(crate) async fn update_to_stored(&self) -> Result<(), SubscriptionError> {
-        SubscriptionForwardingHook::updated(&self.service, &self.stored().await, &DeletedMembers::default()).await
+        self.update_deleting(&DeletedMembers::default()).await
+    }
+
+    /// Tell the service the local subscription was updated to the state the
+    /// store holds by an update that took `deleted` from its copies.
+    pub(crate) async fn update_deleting(&self, deleted: &DeletedMembers) -> Result<(), SubscriptionError> {
+        SubscriptionForwardingHook::updated(&self.service, &self.stored().await, deleted).await
     }
 }

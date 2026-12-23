@@ -6,7 +6,7 @@ use crate::{
     error::SubscriptionForwardingError,
     forwarded_claim::{ClaimOrigin, ForwardedClaim, HeldCopy},
     minted_subscription_id::mint_subscription_id,
-    reduced_copy::{FilterCarriage, ReducedSubscription},
+    reduced_copy::ReducedSubscription,
     service::SubscriptionForwardingService,
 };
 use andromeda_federation::{
@@ -15,8 +15,6 @@ use andromeda_federation::{
     subscription::{SubscriptionForward, SubscriptionForwardAdmission},
     subscription_forward_failure::SubscriptionForwardFailure,
 };
-use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_compaction::name_compaction::NameCompaction;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription::Subscription};
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
@@ -65,9 +63,8 @@ fn untouched_claim(origin: ClaimOrigin, failure: &SubscriptionForwardFailure) ->
 }
 
 impl SubscriptionForwardingService {
-    /// Place a reduced copy of `subscription` at `registration`'s source, with
-    /// its filters carried as `carriage` and its terms written under `context`,
-    /// the `names` of which spell its `q` and `csf`.
+    /// Place a reduced copy of `subscription` at `registration`'s source, in
+    /// the form every copy of it is written in.
     ///
     /// The copy is claimed under a lease and its identifier routed before it is
     /// sent, so a notification the source sends under it the moment it holds it
@@ -89,19 +86,15 @@ impl SubscriptionForwardingService {
     /// # Errors
     ///
     /// Propagates the mapping-store and router failures, and the failure to
-    /// mint an identifier.
-    pub(crate) async fn place_copy(
-        &self,
-        subscription: &Subscription,
-        registration: &ContextSourceRegistration,
-        carriage: FilterCarriage,
-        context: &ContextSpec,
-        names: &NameCompaction,
-    ) -> Result<(), SubscriptionForwardingError> {
+    /// mint an identifier, to process the subscription's `@context` and to
+    /// reduce the subscription.
+    pub(crate) async fn place_copy(&self, subscription: &Subscription, registration: &ContextSourceRegistration) -> Result<(), SubscriptionForwardingError> {
         if SubscriptionForwardAdmission::of_creation(registration) == SubscriptionForwardAdmission::NotAdvertised {
             debug!(subscription = %subscription.id, registration = %registration.id, "registration does not advertise createSubscription");
             return Ok(());
         }
+        let form = self.copy_form(subscription);
+        let names = self.names_of(&form.context).await?;
         let candidate = ForwardedCopy {
             registration: registration.id.clone(),
             remote_subscription: mint_subscription_id()?,
@@ -116,13 +109,19 @@ impl SubscriptionForwardingService {
         self.router.register(&remote, &self.tenant).await?;
         // Boxed, since the copy is held across the forward and the request is a wide value.
         let copy = Box::new(
-            ReducedSubscription::reduce(subscription, registration, &self.receiver, &remote, carriage, names)
+            ReducedSubscription::reduce(subscription, registration, &self.receiver, &remote, form.carriage, &names)
                 .await?
                 .request,
         );
         let forwarded = self
             .federation
-            .forward_subscription(registration, SubscriptionForward::Create { body: &copy, context })
+            .forward_subscription(
+                registration,
+                SubscriptionForward::Create {
+                    body: &copy,
+                    context: &form.context,
+                },
+            )
             .await;
         let Some(failure) = forwarded.failure() else {
             return self.settle_held(&subscription.id, registration, &remote, &forwarded.assigned_id(&remote)).await;
@@ -140,7 +139,11 @@ impl SubscriptionForwardingService {
                 UntouchedClaim::Release => {
                     warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy was not accepted by the source");
                     self.router.unregister(&remote).await?;
-                    self.mappings.remove_forwarded(&subscription.id, &registration.id).await
+                    let refused = ForwardedCopy {
+                        registration: candidate.registration,
+                        remote_subscription: remote,
+                    };
+                    self.mappings.remove_forwarded(&subscription.id, &refused).await
                 }
                 UntouchedClaim::KeepToLease => {
                     warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy sent again got no verdict from the source and stays claimed, since an earlier send may have left it there; it is sent again once its lease runs out");

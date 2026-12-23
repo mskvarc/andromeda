@@ -44,15 +44,17 @@ pub enum ForwardedSubscriptions {
 }
 
 /// The tenant-scoped `forwarded_subscription_redirects` table, holding each
-/// settled copy owed the current receiver, with the instant its update is next
-/// due. A copy without a row notifies that receiver.
+/// copy owed an update, because it names an earlier receiver or because its
+/// source gave no verdict on an update of the local subscription, with the
+/// instant the update is next due. A copy without a row notifies the current
+/// receiver and carries the subscription as it stands.
 #[derive(Iden, Clone, Copy)]
 pub enum ForwardedSubscriptionRedirects {
     /// Table name: `forwarded_subscription_redirects`
     Table,
     /// The `subscriptions(subscription_key)` of the local entity subscription.
     LocalSubscriptionKey,
-    /// When the copy's update to the current receiver is next due.
+    /// When the copy's update is next due.
     RedirectDueAt,
     /// The registration whose source holds the copy.
     RegistrationId,

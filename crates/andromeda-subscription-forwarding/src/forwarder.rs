@@ -3,7 +3,6 @@
 //! (clause 5.8.1.4, `localOnly=false`).
 
 use crate::{
-    copy_update::CopyUpdate,
     error::SubscriptionForwardingError,
     inbound::InboundCsourceNotification,
     participation::stays_local,
@@ -20,7 +19,7 @@ use andromeda_ngsi_ld_model::{
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
     subscription::Subscription,
 };
-use andromeda_subscription::deleted_members::DeletedMembers;
+use andromeda_subscription::{deleted_members::DeletedMembers, forwarding_hook::ForwardedCopy};
 use chrono::Utc;
 use tracing::{debug, warn};
 
@@ -50,18 +49,19 @@ pub(crate) enum ForwardDecision {
         /// The identifier of the copy at the source.
         remote: Identifier,
     },
-    /// Nothing to do: an auxiliary registration, or a change to a source
-    /// holding no copy.
+    /// Nothing to do: an auxiliary registration whose source holds no copy, or
+    /// a change to a source holding none.
     Nothing,
 }
 
 /// Decide what a trigger reason calls for, given whether a copy already exists
 /// at the registration's source (clause 5.8.1.4).
 pub(crate) fn decide(trigger: CsrTriggerReason, mode: ForwardingMode, existing: Option<Identifier>) -> ForwardDecision {
-    // Clause 5.8.1.4 names exclusive, redirect and inclusive registrations;
-    // an auxiliary source never receives a subscription.
+    // Clause 5.8.1.4 names exclusive, redirect and inclusive registrations, so
+    // an auxiliary source never receives a subscription, and one whose
+    // registration became auxiliary is relieved of the copy it holds.
     if mode == ForwardingMode::Auxiliary {
-        return ForwardDecision::Nothing;
+        return existing.map_or(ForwardDecision::Nothing, |remote| ForwardDecision::Delete { remote });
     }
     match (trigger, existing) {
         // A registration that changed into matching is, for this broker, newly matching.
@@ -116,34 +116,69 @@ impl SubscriptionForwardingService {
         decision: ForwardDecision,
         deleted: &DeletedMembers,
     ) -> Result<(), SubscriptionForwardingError> {
-        let form = self.copy_form(subscription);
+        let held = |remote| ForwardedCopy {
+            registration: registration.id.clone(), // clone: a copy owns the registration it names
+            remote_subscription: remote,
+        };
         match decision {
-            ForwardDecision::Create => {
-                let names = self.names_of(&form.context).await?;
-                self.place_copy(subscription, registration, form.carriage, &form.context, &names).await?;
-            }
-            ForwardDecision::Update { remote } => match self.update_copy(subscription, registration, &remote, &form, deleted).await? {
-                CopyUpdate::Taken | CopyUpdate::NotAdvertised => {}
-                CopyUpdate::Refused(failure) | CopyUpdate::Withheld(failure) => {
-                    warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy could not be updated at the source");
-                }
-            },
-            ForwardDecision::Delete { remote } => {
-                let forwarded = self
-                    .federation
-                    .forward_subscription(registration, SubscriptionForward::Delete { remote_id: &remote })
-                    .await;
-                if forwarded.admission == SubscriptionForwardAdmission::Forwarded
-                    && let Some(failure) = forwarded.failure()
-                {
-                    warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy could not be deleted at the source");
-                }
-                self.mappings.remove_forwarded(&subscription.id, &registration.id).await?;
-                self.router.unregister(&remote).await?;
-            }
-            ForwardDecision::Nothing => {}
+            ForwardDecision::Create => self.place_copy(subscription, registration).await,
+            ForwardDecision::Update { remote } => self.follow_copy(subscription, registration, &held(remote), deleted).await,
+            ForwardDecision::Delete { remote } => self.withdraw_copy(&subscription.id, registration, &held(remote)).await,
+            ForwardDecision::Nothing => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Delete `copy` of `local` at `registration`'s source, and forget its
+    /// mapping and its route. A copy the source could not delete is forgotten
+    /// too, and the notifications it still sends are refused.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the mapping-store and router failures.
+    pub(crate) async fn withdraw_copy(
+        &self,
+        local: &Identifier,
+        registration: &ContextSourceRegistration,
+        copy: &ForwardedCopy,
+    ) -> Result<(), SubscriptionForwardingError> {
+        let forwarded = self
+            .federation
+            .forward_subscription(
+                registration,
+                SubscriptionForward::Delete {
+                    remote_id: &copy.remote_subscription,
+                },
+            )
+            .await;
+        if forwarded.admission == SubscriptionForwardAdmission::Forwarded
+            && let Some(failure) = forwarded.failure()
+        {
+            warn!(subscription = %local, registration = %registration.id, %failure, "reduced subscription copy could not be deleted at the source");
+        }
+        self.mappings.remove_forwarded(local, copy).await?;
+        self.router.unregister(&copy.remote_subscription).await
+    }
+
+    /// Withdraw `copy` of `subscription` from `registration`'s source and place
+    /// it again, as for a registration found matching with no copy there: as
+    /// the subscription stands, notifying the current receiver, under an
+    /// identifier minted for it.
+    ///
+    /// # Errors
+    ///
+    /// As [`SubscriptionForwardingService::withdraw_copy`] and
+    /// [`SubscriptionForwardingService::place_copy`].
+    pub(crate) async fn place_again(
+        &self,
+        subscription: &Subscription,
+        registration: &ContextSourceRegistration,
+        copy: &ForwardedCopy,
+    ) -> Result<(), SubscriptionForwardingError> {
+        self.withdraw_copy(&subscription.id, registration, copy).await?;
+        match decide(CsrTriggerReason::NewlyMatching, registration.access.mode.unwrap_or_default(), None) {
+            ForwardDecision::Create => self.place_copy(subscription, registration).await,
+            ForwardDecision::Update { .. } | ForwardDecision::Delete { .. } | ForwardDecision::Nothing => Ok(()),
+        }
     }
 
     /// Handle a notification of a companion subscription: every registration it
@@ -241,10 +276,17 @@ mod tests {
         }
     }
 
+    /// Clause 5.8.1.4 has a copy at exclusive, redirect and inclusive sources
+    /// alone, so an auxiliary source is given none and one that holds a copy,
+    /// its registration having become auxiliary, is relieved of it.
     #[test]
-    fn an_auxiliary_registration_never_receives_a_subscription() {
+    fn an_auxiliary_registration_never_keeps_a_subscription() {
         for trigger in [CsrTriggerReason::NewlyMatching, CsrTriggerReason::Updated, CsrTriggerReason::NoLongerMatching] {
-            pretty_assertions::assert_eq!(decide(trigger, ForwardingMode::Auxiliary, Some(remote())), ForwardDecision::Nothing);
+            pretty_assertions::assert_eq!(decide(trigger, ForwardingMode::Auxiliary, None), ForwardDecision::Nothing);
+            pretty_assertions::assert_eq!(
+                decide(trigger, ForwardingMode::Auxiliary, Some(remote())),
+                ForwardDecision::Delete { remote: remote() }
+            );
         }
     }
 }
