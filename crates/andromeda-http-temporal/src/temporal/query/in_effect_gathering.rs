@@ -82,6 +82,14 @@ impl<'r> GatheringRequest<'r> {
             },
         }
     }
+
+    /// The same gathering for `params`.
+    pub(crate) const fn asking(self, params: &'r AdmittedTemporalRequest) -> GatheringRequest<'r> {
+        GatheringRequest {
+            query: InEffectRequest { params, ..self.query },
+            ..self
+        }
+    }
 }
 
 /// Gather the Scope every part holds in force when the window opens, of every

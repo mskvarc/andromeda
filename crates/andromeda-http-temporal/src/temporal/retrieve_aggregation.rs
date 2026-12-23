@@ -8,15 +8,16 @@ use crate::temporal::{
     TemporalQueryParameters,
     aggregate_gap::AggregateGap,
     answer_period::SourceAggregates,
-    collect_temporal_warnings,
-    judging_methods::JudgingMethods,
+    complete_history::HistoryCompleteness,
     query::{
         hub_aggregation::render_merged_instances,
         keyed_local_parts::{KeyedRendering, with_streams_past_the_page},
     },
     retrieve_local_part::{LocalHistory, RetrievedLocalPart},
     retrieved_anchor::{AnchoredParts, laid_from},
+    retrieved_answers::{GatheredParts, RetrievedParts},
     retrieved_keys::RetrievedKeys,
+    whole_range_cut::WholeRangeCut,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity_map::contribution::SourceContribution;
@@ -170,8 +171,13 @@ impl RetrievalRound<'_> {
         failing: &[Identifier],
     ) -> Result<AssembledHistory, ProblemResponse> {
         let local_part = local.membership();
-        let (parts, gathering_warnings) = self.gather_parts(aggregation, local_part, answered).await?;
-        warnings.extend(gathering_warnings);
+        let GatheredParts {
+            parts,
+            completeness,
+            cut,
+            warnings: gathering,
+        } = self.gather_parts(aggregation, local_part, answered, range).await?;
+        warnings.extend(gathering);
         let RetrievedKeys {
             keys,
             documents,
@@ -192,6 +198,7 @@ impl RetrievalRound<'_> {
                 regrouped
             }
             RetrievedParts::Merged(answered) => {
+                let local = self.over_the_page(local, cut.as_ref()).await?;
                 let local = local.decided_alone().with_instance(self.instance)?;
                 computed_there = SourceAggregates::of(&answered, |_| local_part == LocalPart::Included);
                 // Clause 5.7.3.4 knows no split entities, so a source applied the whole retrieval.
@@ -232,6 +239,8 @@ impl RetrievalRound<'_> {
         };
         Ok(AssembledHistory {
             history,
+            completeness,
+            cut,
             computed_there,
             warnings,
             contributions,
@@ -373,6 +382,10 @@ impl RetrievalRound<'_> {
 pub(crate) struct AssembledHistory {
     /// The history; `None` when no part holds the entity.
     pub(crate) history: Option<TemporalHistory>,
+    /// How far into the window it is complete.
+    pub(super) completeness: HistoryCompleteness,
+    /// The part of the window its aggregates are of, where that is not all of it.
+    pub(super) cut: Option<WholeRangeCut>,
     /// The aggregates in it that a source computed.
     pub(super) computed_there: SourceAggregates,
     /// The clause 6.3.17 warnings of a second round, and of the parts that could not be aggregated.

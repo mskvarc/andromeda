@@ -82,7 +82,7 @@ fn closed(
     counted: &[ForwardedTemporalEntities],
 ) -> (Vec<Identifier>, Vec<Option<Hours>>) {
     let aggregates = SourceAggregates::of(&whole_range(), sources, |_| false);
-    let mut period = AnswerPeriod::of(interval, &answer, &aggregates, &HashMap::new());
+    let mut period = AnswerPeriod::of((interval, None), &answer, &aggregates, &HashMap::new());
     let asked = period
         .open()
         .map_or_default(|open| open.counting(&TemporalQueryParameters::default()).id.unwrap_or_default());
@@ -155,11 +155,16 @@ fn only_the_open_aggregates_are_asked_about() {
         answered(9, vec![aggregated(3, &["brand"], Some((0, 20)))]),
     ];
     let known_ends = HashMap::new();
-    let known = AnswerPeriod::of(AFTER(), &answer, &SourceAggregates::of(&whole_range(), &sources, |_| false), &known_ends);
+    let known = AnswerPeriod::of(
+        (AFTER(), None),
+        &answer,
+        &SourceAggregates::of(&whole_range(), &sources, |_| false),
+        &known_ends,
+    );
     assert!(known.open().is_none(), "the answer of registration 8 ends later than what is open");
 
     let short = &answer[..2];
-    let period = AnswerPeriod::of(AFTER(), short, &SourceAggregates::of(&whole_range(), &sources, |_| false), &known_ends);
+    let period = AnswerPeriod::of((AFTER(), None), short, &SourceAggregates::of(&whole_range(), &sources, |_| false), &known_ends);
     let open = period.open().expect("nothing says where vehicle 2 ends");
     let counting = open.counting(&TemporalQueryParameters::default());
     let names = |names: &[&str]| -> Vec<AttributeName> { names.iter().map(|name| name.parse().expect("a valid name")).collect() };
@@ -169,12 +174,12 @@ fn only_the_open_aggregates_are_asked_about() {
 
     let here = SourceAggregates::of(&whole_range(), &sources, |entity_id| *entity_id == id(2));
     assert!(
-        AnswerPeriod::of(AFTER(), short, &here, &known_ends).open().is_none(),
+        AnswerPeriod::of((AFTER(), None), short, &here, &known_ends).open().is_none(),
         "vehicle 2 is aggregated here"
     );
     let ends = HashMap::from([(id(2), at(12))]);
     let mut told = answer[..2].to_vec();
-    let period = AnswerPeriod::of(AFTER(), &told, &SourceAggregates::of(&whole_range(), &sources, |_| false), &ends);
+    let period = AnswerPeriod::of((AFTER(), None), &told, &SourceAggregates::of(&whole_range(), &sources, |_| false), &ends);
     assert!(period.open().is_none(), "the latest instance says it");
     period.close(&mut told);
     assert_eq!(hours(&told), vec![Some((0, 12)); 2]);
@@ -245,7 +250,7 @@ fn a_source_does_not_say_where_the_others_start_once_last_n_shortened_one_of_its
         (&whole_range(), BEFORE(), false),
     ] {
         let aggregates = SourceAggregates::of(params, &sources, here);
-        let period = AnswerPeriod::of(interval, &answer, &aggregates, &HashMap::new());
+        let period = AnswerPeriod::of((interval, None), &answer, &aggregates, &HashMap::new());
         assert_eq!(period.open().is_some(), asked, "{interval:?} {:?}", params.last_n);
     }
 }

@@ -15,6 +15,7 @@ use crate::temporal::{
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
     },
+    whole_range_cut::WholeRangeCut,
 };
 use andromeda_federation::{outcome::ForwardedTemporalEntities, source_reach::SourceReach, split_entities::SplitEntities};
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
@@ -83,7 +84,8 @@ impl SourcePeriods {
     }
 
     /// Close the aggregates of `answer`, the page `request` is answered with
-    /// from a read over `interval`, to the one period they share, and answer the
+    /// from a read over `interval` or, as `cut` says, over a part of it, to the one
+    /// period they share, and answer the
     /// clause 6.3.17 warnings of asking for it. Only the sources of aggregates
     /// that nothing tells the place of are asked to count what the page shows of
     /// them, in one request each unless the identifiers of the page fill several.
@@ -97,7 +99,7 @@ impl SourcePeriods {
         service: &TemporalService,
         sources: TemporalForwarding<'_>,
         request: GatheringRequest<'_>,
-        interval: TimeInterval,
+        (interval, cut): (TimeInterval, Option<&WholeRangeCut>),
         answer: &mut [TemporalHistory],
     ) -> Result<Vec<NgsiLdWarning>, ProblemResponse> {
         let query = request.query;
@@ -111,7 +113,7 @@ impl SourcePeriods {
                 .with_instance(query.instance)?,
             None => HashMap::new(),
         };
-        let period = AnswerPeriod::of(interval, answer, &self.aggregates, &ends);
+        let period = AnswerPeriod::of((interval, cut), answer, &self.aggregates, &ends);
         let failing = [self.failing, self.latest.failing].concat();
         period.close_asking(query.params, &failing, &QueriedSources { sources, request }, answer).await
     }

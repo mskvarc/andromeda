@@ -54,8 +54,8 @@ use std::collections::HashSet;
 /// How complete the history a federated temporal read answers with is.
 #[derive(Debug)]
 pub(crate) enum HistoryCompleteness {
-    /// No context source contributed, so the local read's own range, if it
-    /// cut the history short, is the response's.
+    /// No context source contributed or stopped short, so the local read's own
+    /// range, if it cut the history short, is the response's.
     Local(Option<TemporalRange>),
     /// Context sources contributed, and every contributor answered in full.
     Complete,
@@ -106,7 +106,7 @@ impl HistoryCompleteness {
         local: Option<TemporalRange>,
         sources: &[ForwardedTemporalEntities],
     ) -> Result<HistoryCompleteness, TemporalError> {
-        if sources.iter().all(|source| source.entities.is_empty()) {
+        if sources.iter().all(|source| source.entities.is_empty() && !source.says_where_it_stops()) {
             return Ok(HistoryCompleteness::Local(local));
         }
         // Clause 6.3.10: "backwards" with `lastN`, "forwards" without it.
@@ -209,7 +209,9 @@ impl HistoryCompleteness {
     /// the sources whose stop had to be taken inclusively.
     ///
     /// The bound is settled here, against the histories it trims: an
-    /// aggregated merge takes every stop inclusively, an exclusive stop that
+    /// aggregated merge takes every stop inclusively, unless it is where the
+    /// window opens, which ends no period and leaves the merge whole. An exclusive
+    /// stop that
     /// would leave no instance is taken inclusively unless there is none at it
     /// and the page advances without one, and the fewest instances it admits of
     /// any stream are counted before anything is left out.
@@ -217,8 +219,14 @@ impl HistoryCompleteness {
         let HistoryCompleteness::UpTo(bound) = self else {
             return Vec::new();
         };
+        let form = MergedForm::of(entities);
+        if form == MergedForm::Periods && bound.is_where_the_window_opens() {
+            let warnings = bound.cut_short.iter().map(history_cut_short).collect();
+            *self = HistoryCompleteness::Complete;
+            return warnings;
+        }
         let mut warnings = Vec::new();
-        match (MergedForm::of(entities), bound.stop.side) {
+        match (form, bound.stop.side) {
             (MergedForm::Periods, StopSide::Exclusive) => bound.stop.side = StopSide::Inclusive,
             (MergedForm::Instances, StopSide::Exclusive) if !bound.admits_any(entities, timeproperty) => {
                 let exclusive = bound.stop;

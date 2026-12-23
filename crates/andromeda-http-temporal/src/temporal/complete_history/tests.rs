@@ -624,3 +624,31 @@ async fn a_page_under_last_n_owes_every_instance_of_an_attribute_it_does_not_nam
         assert_eq!(next.and_then(|next| next.last_n).map(NonZeroU32::get), owed, "{past:?}");
     }
 }
+
+/// Clause 6.3.10: a source that answers a part of the window and holds nothing in it
+/// has said so of that part alone. The page ends there, and the client reads on.
+#[tokio::test]
+async fn a_source_that_stops_short_without_an_entity_ends_the_page() {
+    let mut empty = source(&[range("2020-01-01T00:00:00Z", "2020-01-01T02:00:00Z")]).await;
+    empty.entities.clear();
+    let mut completeness = HistoryCompleteness::of(&params(None), None, slice::from_ref(&empty)).expect("a readable window");
+    completeness.trim(&mut [], TimeProp::Observed);
+    let reported = completeness.range(&[], TimeProp::Observed).expect("a partial page");
+    assert_eq!(reported.next.map(|next| next.interval), Some(TimeInterval::After(at("2020-01-01T02:00:00Z"))));
+    empty.partial_pages = vec![PartialPage::Unranged];
+    let completeness = HistoryCompleteness::of(&params(None), None, &[empty]).expect("a readable window");
+    assert!(matches!(completeness, HistoryCompleteness::Local(None)));
+}
+
+/// A source that stops where the window opens ends no period, and the next page
+/// would open there again. The aggregates of the others stand, and it is named.
+#[tokio::test]
+async fn a_stop_where_the_window_opens_leaves_the_aggregates_whole() {
+    let stop = [source(&[range("2020-01-01T00:00:00Z", "2020-01-01T00:00:00Z")]).await];
+    let mut completeness = HistoryCompleteness::of(&params(None), None, &stop).expect("a readable window");
+    let mut page = aggregated_page();
+    let warnings = completeness.trim(&mut page, TimeProp::Observed);
+    assert_eq!(warnings.len(), 1);
+    assert!(completeness.range(&page, TimeProp::Observed).is_none());
+    assert!(page[0].instant_span(TimeProp::Observed).is_some());
+}

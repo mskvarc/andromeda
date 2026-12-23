@@ -90,6 +90,15 @@ impl HistoryBound {
         })
     }
 
+    /// Whether the bound lies where the window is first read, so that no period of
+    /// it is complete.
+    pub(super) fn is_where_the_window_opens(&self) -> bool {
+        match self.direction {
+            PageDirection::Forward => self.interval.opening().is_some_and(|opening| self.stop.at <= *opening),
+            PageDirection::Backward { .. } => self.interval.closing().is_some_and(|closing| self.stop.at >= *closing),
+        }
+    }
+
     /// Whether the bound admits any instance of `entities`.
     pub(super) fn admits_any(&self, entities: &[TemporalHistory], timeproperty: TimeProp) -> bool {
         instant_span(entities, timeproperty).is_some_and(|(least, most)| match self.direction {

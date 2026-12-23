@@ -52,12 +52,16 @@ mod admission;
 mod answered_page;
 /// A page answered whole, merged with what the context sources contributed.
 mod assembled_page;
+/// Computing again the whole-range aggregates that reach past the end of a page.
+mod cut_aggregates;
 /// What the context sources first answer, and what it leaves open.
 mod first_answers;
 /// A followed pointer of a POST query, resolved to the held query.
 pub(crate) mod followed_query;
 /// Asking the registered context sources for their part of the history.
 pub(crate) mod forwarding;
+/// The entities of a distributed query aggregated at this broker, taking their place in the merge.
+mod hub_aggregates;
 /// Aggregating here the entities a distributed aggregated query meets in more than one part.
 pub(crate) mod hub_aggregation;
 /// Gathering the Scope every part holds in force when a split query's window opens.
@@ -81,7 +85,7 @@ pub(crate) mod page;
 /// Which entities the page of an aggregated query holds, before the ones this broker aggregates are aggregated.
 mod page_entities;
 /// Where the page several answers make together ends.
-mod page_stop;
+pub(crate) mod page_stop;
 /// The query-string binding, and the request both bindings hand the operation.
 pub(crate) mod request;
 /// The `EntityMap` the query runs under.

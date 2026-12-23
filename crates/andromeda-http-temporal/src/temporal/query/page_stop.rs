@@ -7,14 +7,14 @@
 use crate::temporal::TemporalQueryParameters;
 use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
-use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
+use andromeda_ngsi_ld_model::temporal::{period_bounds::PeriodBounds, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
 use chrono::{DateTime, Utc};
 
 /// The end of the page several answers make together, the nearest instant one
 /// of them stopped short at (clause 6.3.10).
 #[derive(Debug, Clone, Copy)]
-pub(super) struct PageStop {
+pub(crate) struct PageStop {
     /// The instant.
     at: DateTime<Utc>,
     /// The direction the page is read in.
@@ -26,7 +26,7 @@ pub(super) struct PageStop {
 impl PageStop {
     /// Where the page of `params` ends that `answers` make; `None` where each
     /// answered the whole window or named no end.
-    pub(super) fn of<'a>(answers: impl IntoIterator<Item = &'a ForwardedTemporalEntities>, params: &TemporalQueryParameters) -> Option<PageStop> {
+    pub(crate) fn of<'a>(answers: impl IntoIterator<Item = &'a ForwardedTemporalEntities>, params: &TemporalQueryParameters) -> Option<PageStop> {
         let direction = params.last_n.map_or(PageDirection::Forward, |requested| PageDirection::Backward { requested });
         let ends = answers.into_iter().filter_map(|answer| answer.nearest_range_end(direction));
         let at = ends.reduce(|left, right| direction.nearer(left, right))?;
@@ -35,6 +35,35 @@ impl PageStop {
             direction,
             timeproperty: params.timeproperty_or_default(),
         })
+    }
+
+    /// The part of `interval` up to the end of the page, which is the boundary of
+    /// a period; `None` where the page holds all of it, or none.
+    pub(crate) fn part_of(self, interval: TimeInterval) -> Option<TimeInterval> {
+        let opens_before = interval.opening().is_none_or(|opening| *opening < self.at);
+        let closes_after = interval.closing().is_none_or(|closing| self.at < *closing);
+        if !(opens_before && closes_after) {
+            return None;
+        }
+        match self.direction {
+            PageDirection::Forward => interval.preceding(self.at),
+            PageDirection::Backward { .. } => Some(interval.resumed_at(self.at)),
+        }
+    }
+
+    /// Whether `answer` stopped short at the end of the page.
+    pub(crate) fn is_of(self, answer: &ForwardedTemporalEntities) -> bool {
+        answer.nearest_range_end(self.direction) == Some(self.at)
+    }
+
+    /// Whether an aggregate of the period `span` may hold an instance past the end
+    /// of the page. The instant a page read forwards ends at is on the next one,
+    /// and one read backwards holds it (clause 6.3.10).
+    pub(crate) fn is_passed_by(self, span: PeriodBounds) -> bool {
+        match self.direction {
+            PageDirection::Forward => span.end >= self.at,
+            PageDirection::Backward { .. } => span.start < self.at,
+        }
     }
 
     /// Whether an instance placed at `instant` lies past the end of the page.

@@ -19,7 +19,7 @@
 //! of a source at the side the query leaves open to the past, so an answer that
 //! holds one tells nothing of where the others start.
 
-use crate::temporal::{ProblemResponse, collect_temporal_warnings};
+use crate::temporal::{ProblemResponse, collect_temporal_warnings, whole_range_cut::WholeRangeCut};
 use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
@@ -208,17 +208,21 @@ impl AnswerPeriod {
     /// some of whose aggregates are those of `sources`. `ends` says where the
     /// Attributes shown of an entity end, when anything told it.
     ///
-    /// Where a source stopped short of the window, `answer` is of what all of
-    /// them reach, and no bound of the query is where it ends. It is closed to
-    /// the periods reported.
+    /// Where a source stopped short of the window, `answer` is of the part of it
+    /// `cut` says. Where nothing says it, no bound of the query is where the answer
+    /// ends, and it is closed to the periods reported.
     pub(super) fn of(
-        interval: TimeInterval,
+        (interval, cut): (TimeInterval, Option<&WholeRangeCut>),
         answer: &[TemporalHistory],
         sources: &SourceAggregates,
         ends: &HashMap<Identifier, DateTime<Utc>>,
     ) -> AnswerPeriod {
         let mut period = AnswerPeriod {
-            interval: if sources.stops_short { TimeInterval::Unbounded } else { interval },
+            interval: if sources.stops_short {
+                cut.map_or(TimeInterval::Unbounded, WholeRangeCut::interval)
+            } else {
+                interval
+            },
             known: None,
             open: OpenAggregates::default(),
         };

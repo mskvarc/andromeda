@@ -6,10 +6,13 @@ use crate::temporal::{
     ProblemResponse,
     ResultInstanceExt,
     aggregate_gap::AggregateGap,
+    answer_period::is_of_the_whole_range,
     collect_temporal_warnings,
+    complete_history::HistoryCompleteness,
     judging_methods::JudgingMethods,
     query::forwarding::forwarding_outcome,
     retrieve_aggregation::{RetrievalAggregation, RetrievalRound},
+    whole_range_cut::WholeRangeCut,
 };
 use andromeda_federation::{
     aggregation_gathering::AggregationGathering,
@@ -24,7 +27,7 @@ use andromeda_federation::{
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
-use andromeda_temporal::merged_parts::LocalPart;
+use andromeda_temporal::{merged_parts::LocalPart, service::TemporalRange};
 
 impl RetrievalRound<'_> {
     /// Ask every matching source for its part of the history: the instances of the window when `aggregation` gathers every instance in this round, the representation the client asked for otherwise, with the methods [`JudgingMethods`] adds.
@@ -90,7 +93,7 @@ impl RetrievalRound<'_> {
         forwarding_outcome(forwarded, self.instance)
     }
 
-    /// How the parts of the retrieved entity are put together, given what the sources answered the first round with. Under [`AggregationGathering::OverlapsAgain`] the sources that answered a part are asked for its instances, unless they answered with all of them, once more than one part holds the entity, or the one that does was not aggregated by its holder or left a requested Attribute unjudged. The clause 6.3.17 warnings of that round come back beside the parts.
+    /// How the parts of the retrieved entity are put together, given what the sources answered the first round with. `range` is the one of the page the local part was read on, when that stops short of the window. Under [`AggregationGathering::OverlapsAgain`] the sources that answered a part are asked for its instances, unless they answered with all of them, once more than one part holds the entity, or the one that does was not aggregated by its holder or left a requested Attribute unjudged.
     ///
     /// # Errors
     ///
@@ -100,7 +103,8 @@ impl RetrievalRound<'_> {
         aggregation: RetrievalAggregation,
         local: LocalPart,
         mut answered: Vec<ForwardedTemporalEntities>,
-    ) -> Result<(RetrievedParts, Vec<NgsiLdWarning>), ProblemResponse> {
+        range: Option<TemporalRange>,
+    ) -> Result<GatheredParts, ProblemResponse> {
         let answering = answered.iter().filter(|source| !source.entities.is_empty()).count();
         let held_parts = answering + usize::from(local == LocalPart::Included);
         let unjudged = match self.gap() {
@@ -112,11 +116,25 @@ impl RetrievalRound<'_> {
                 .with_instance(self.instance)?,
         };
         self.judging_methods().leave_out_of(&mut answered);
+        // Clause 6.3.10: a source that cut its history short bounds the merged
+        // page as the local cut does, so the response's range is the merge's.
+        let completeness = |answered: &[ForwardedTemporalEntities]| HistoryCompleteness::of(self.params, range, answered).with_instance(self.instance);
+        let as_answered = |answered: Vec<ForwardedTemporalEntities>, warnings| -> Result<GatheredParts, ProblemResponse> {
+            Ok(GatheredParts {
+                completeness: completeness(&answered)?,
+                cut: WholeRangeCut::of(self.params, &answered),
+                parts: RetrievedParts::Merged(answered),
+                warnings,
+            })
+        };
         let unaggregated = answered.iter().flat_map(|source| &source.entities).any(|entity| entity.instances().is_some());
         match aggregation {
-            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) if answering > 0 => {
-                Ok((RetrievedParts::AggregatedHere(instance_documents(answered, self.request.entity_id)), Vec::new()))
-            }
+            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) if answering > 0 => Ok(GatheredParts {
+                completeness: completeness(&answered)?,
+                cut: None,
+                parts: RetrievedParts::AggregatedHere(instance_documents(answered, self.request.entity_id)),
+                warnings: Vec::new(),
+            }),
             RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) if held_parts > 1 || unaggregated || !unjudged.is_empty() => {
                 let asked = without_all_their_instances(&answered);
                 let regathered = if asked.is_empty() {
@@ -125,6 +143,9 @@ impl RetrievalRound<'_> {
                     self.instances(SourceReach::Among(&asked)).await?.results
                 };
                 let warnings = collect_temporal_warnings(&regathered);
+                // The one period of a whole range is complete once its instances are,
+                // wherever a source stopped its aggregates.
+                let completeness = completeness(if is_of_the_whole_range(self.params) { &regathered } else { &answered })?;
                 let mut parts = instance_documents(regathered, self.request.entity_id);
                 for answer in &mut answered {
                     if !answer.registration_id.as_ref().is_some_and(|registration| asked.contains(registration)) {
@@ -137,15 +158,32 @@ impl RetrievalRound<'_> {
                     }
                 }
                 if parts.is_empty() {
-                    return Ok((RetrievedParts::Merged(answered), warnings));
+                    return as_answered(answered, warnings);
                 }
-                Ok((RetrievedParts::AggregatedHere(parts), warnings))
+                Ok(GatheredParts {
+                    completeness,
+                    cut: None,
+                    parts: RetrievedParts::AggregatedHere(parts),
+                    warnings,
+                })
             }
             RetrievalAggregation::AsAnswered | RetrievalAggregation::AtHub(AggregationGathering::EveryInstance | AggregationGathering::OverlapsAgain) => {
-                Ok((RetrievedParts::Merged(answered), Vec::new()))
+                as_answered(answered, Vec::new())
             }
         }
     }
+}
+
+/// The parts gathered of a retrieved entity.
+pub(super) struct GatheredParts {
+    /// The parts.
+    pub(super) parts: RetrievedParts,
+    /// How far into the window they are complete.
+    pub(super) completeness: HistoryCompleteness,
+    /// The part of the window the aggregates of a source are of that stopped short of it.
+    pub(super) cut: Option<WholeRangeCut>,
+    /// The clause 6.3.17 warnings of gathering them.
+    pub(super) warnings: Vec<NgsiLdWarning>,
 }
 
 /// What the parts of a retrieved entity are put together as.
@@ -211,6 +249,7 @@ mod tests {
         test_history::{held_aggregates, held_history},
     };
     use andromeda_federation::{
+        linked_pages::LinkedPages,
         outcome::{ForwardReadOutcome, ForwardedTemporalEntities, MatchedSources},
         partial_page::PartialPage,
     };
@@ -279,6 +318,7 @@ mod tests {
                 refusing: named(refusing),
                 failing: named(failing),
                 asked: Vec::new(),
+                linked: LinkedPages::default(),
             },
         }
     }

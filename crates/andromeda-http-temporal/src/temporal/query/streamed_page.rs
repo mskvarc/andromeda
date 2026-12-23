@@ -28,7 +28,7 @@ use crate::{
     temporal_answer::start_temporal_page,
 };
 use andromeda_entity_map::reuse::EntityMapUse;
-use andromeda_federation::entity_result::temporal_contributions_of;
+use andromeda_federation::{entity_result::temporal_contributions_of, outcome::ForwardedTemporalEntities};
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_http_response::unreadable_entity_warning::{UnreadableEntity, with_unreadable_entity_warnings};
 use andromeda_linked_retrieval::join::RetrievingJoin;
@@ -39,7 +39,7 @@ use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use andromeda_temporal::streamed_page::StreamedTemporalPage;
 
 /// Whether this broker answers the page alone: no source returned an Entity
-/// (clause 5.5.9), none contributed to a split query (clause 5.7.4.4), and no
+/// (clause 5.5.9) or stopped short of the window (clause 6.3.10), none contributed to a split query (clause 5.7.4.4), and no
 /// clause 4.5.23 join walks from the page, so nothing is merged into it.
 pub(super) fn answers_alone(
     forwarded: Option<&ForwardedHistory>,
@@ -47,7 +47,7 @@ pub(super) fn answers_alone(
     contributed: &ContributedEntities,
     params: &TemporalQueryParameters,
 ) -> bool {
-    !forwarded.is_some_and(ForwardedHistory::holds_remote_entities)
+    !forwarded.is_some_and(|history| history.holds_remote_entities() || history.sources.iter().any(ForwardedTemporalEntities::says_where_it_stops))
         && in_effect.is_none()
         && contributed.is_empty()
         && RetrievingJoin::from_mode(params.join).is_none()

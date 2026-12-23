@@ -19,7 +19,6 @@ use crate::{
         ResultInstanceExt,
         TemporalQueryParameters,
         collect_temporal_warnings,
-        complete_history::HistoryCompleteness,
         local_map_entities::LocalHistoryEntities,
         retrieve_aggregation::{RetrievalAggregation, RetrievalRound},
         retrieved_rest::stopping_short,
@@ -204,12 +203,11 @@ pub(crate) async fn distributed_retrieval(
         gathered: &gathered,
         instance,
     };
-    let asked_for = aggregation;
-    let (mut forwarded, aggregation) = round.first(asked_for).await?;
+    let mut forwarded = Box::pin(round.first(aggregation)).await?;
     if let Some(status) = forwarded.sources.single_source_status {
         return Err(single_source_declined(status, instance));
     }
-    round.refuse_unrecorded(asked_for, &mut forwarded).await?;
+    Box::pin(round.refuse_unrecorded(aggregation, &mut forwarded)).await?;
     let forwarded = forwarded;
     let mut warnings = collect_temporal_warnings(&forwarded.results);
     // Capture which registration returned which entity, and with which map,
@@ -229,13 +227,11 @@ pub(crate) async fn distributed_retrieval(
     let failing = &sources.failing;
     let mut parts = Box::pin(round.anchored(aggregation, local, forwarded.results, &sources)).await?;
     let local_projection = parts.local.projection.take();
-    // Clause 6.3.10: a source that cut its history short bounds the merged
-    // page as the local cut does, so the response's range is the merge's.
-    let mut completeness = HistoryCompleteness::of(params, parts.local.range, &parts.answered).map_err(|error| temporal_problem(&error, instance))?;
     let stopping = stopping_short(&parts.answered);
     let assembled = Box::pin(round.put_together(aggregation, parts, window, &failing)).await?;
     warnings.extend(assembled.warnings);
     contributions.extend(assembled.contributions);
+    let mut completeness = assembled.completeness;
 
     // The local read compiled the request's projection already; a history only
     // a source holds still answers under it.
@@ -260,7 +256,7 @@ pub(crate) async fn distributed_retrieval(
             warnings.extend(completeness.trim(&mut page, window.timeproperty));
             let rest = round.count_in_the_rest(&mut completeness, &stopping, &projection, &page);
             warnings.extend(Box::pin(rest).await?);
-            let closing = round.close_to_one_period(&assembled.computed_there, window.interval, &failing, &mut page);
+            let closing = round.close_to_one_period(&assembled.computed_there, (window.interval, assembled.cut.as_ref()), &failing, &mut page);
             warnings.extend(Box::pin(closing).await?);
             let range = completeness.range(&page, window.timeproperty);
             let [history] = page;

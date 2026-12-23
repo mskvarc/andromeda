@@ -31,6 +31,7 @@ use crate::temporal::{
         key_instances::GatheredKeys,
         merged_history::{MergedTemporalHistory, RemoteParts, merge_forwarded_history},
     },
+    whole_range_cut::WholeRangeCut,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{aggregation_gathering::AggregationGathering, split_entities::SplitEntities, temporal_result::emptied_at_a_source};
@@ -184,7 +185,7 @@ async fn render_contributions(
             part.answered.push(answer.clone());
         }
     }
-    render_merged_instances(service, request.target, request.params, request.reading(), parts, narrowing, instance)
+    render_merged_instances(service, request.target, merge.over_the_page(), request.reading(), parts, narrowing, instance)
         .await
         .map(Some)
 }
@@ -276,6 +277,15 @@ pub(crate) struct ContributionMerge<'r> {
     pub(crate) contributed: &'r ContributedEntities,
     /// The entities the local read selected a part of.
     pub(crate) held_here: &'r HashSet<Identifier>,
+    /// The part of the window the page is of, where it is not all of it.
+    pub(crate) cut: Option<&'r WholeRangeCut>,
+}
+
+impl<'r> ContributionMerge<'r> {
+    /// The query the entities put together from their parts are aggregated under.
+    pub(crate) fn over_the_page(&self) -> &'r AdmittedTemporalRequest {
+        self.cut.map_or(self.params, WholeRangeCut::params)
+    }
 }
 
 /// Fold what the sources answered into the local entities, the filters

@@ -99,6 +99,8 @@ mod retrieve_forwarding;
 mod retrieve_local_part;
 /// Laying the periods of a distributed retrieval without a window from one instant.
 mod retrieved_anchor;
+/// What the sources of a distributed retrieval answer, and the parts of the entity gathered from it.
+mod retrieved_answers;
 /// The keys a grouped retrieval groups by, and what the context sources hold of them.
 mod retrieved_keys;
 /// Closing the aggregates of a distributed retrieval to one period.
@@ -111,6 +113,8 @@ mod scope_histories;
 mod unrecorded_refusal;
 /// Temporal update attribute instance handling.
 pub(crate) mod update_attribute_instance;
+/// The page of whole-range aggregates where a source stops short of the range.
+mod whole_range_cut;
 
 #[cfg(test)]
 mod tests {

@@ -6,6 +6,7 @@ use crate::temporal::{
     answer_period::{AnswerPeriod, CountingSources, SourceAggregates, is_of_the_whole_range},
     query::forwarding::forwarding_outcome,
     retrieve_aggregation::RetrievalRound,
+    whole_range_cut::WholeRangeCut,
 };
 use andromeda_federation::{
     forwarded_query::client_query::{ClientQuery, TemporalTraversal},
@@ -22,7 +23,7 @@ use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
 use std::collections::HashMap;
 
 impl RetrievalRound<'_> {
-    /// Close the aggregates of `answer`, the entity as the response to a read over `interval` holds it, to the one period they share, those of `sources` among them, and answer the clause 6.3.17 warnings of asking for it. A source is asked, once, to count what the answer shows of it where it aggregated Attributes that `pick` or `omit` left out, or names no period, but not one of `failing`, which gave the retrieval no answer.
+    /// Close the aggregates of `answer`, the entity as the response to a read over `interval`, or the part of it `cut` says, holds it, to the one period they share, those of `sources` among them, and answer the clause 6.3.17 warnings of asking for it. A source is asked, once, to count what the answer shows of it where it aggregated Attributes that `pick` or `omit` left out, or names no period, but not one of `failing`, which gave the retrieval no answer.
     ///
     /// # Errors
     ///
@@ -30,14 +31,14 @@ impl RetrievalRound<'_> {
     pub(crate) async fn close_to_one_period(
         self,
         sources: &SourceAggregates,
-        interval: TimeInterval,
+        (interval, cut): (TimeInterval, Option<&WholeRangeCut>),
         failing: &[Identifier],
         answer: &mut [TemporalHistory],
     ) -> Result<Vec<NgsiLdWarning>, ProblemResponse> {
         if !is_of_the_whole_range(self.params) {
             return Ok(Vec::new());
         }
-        AnswerPeriod::of(interval, answer, sources, &HashMap::new())
+        AnswerPeriod::of((interval, cut), answer, sources, &HashMap::new())
             .close_asking(self.params, failing, &self, answer)
             .await
     }

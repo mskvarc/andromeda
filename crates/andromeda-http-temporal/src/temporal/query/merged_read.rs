@@ -38,6 +38,7 @@ use crate::temporal::{
         undecided_parts::join_listed_past_the_cut,
         unread_entities,
     },
+    whole_range_cut::WholeRangeCut,
 };
 use andromeda_federation::{aggregation_gathering::AggregationGathering, split_entities::SplitEntities, temporal_result::listed_by_an_answer};
 use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
@@ -93,7 +94,7 @@ impl MergedRead<'_> {
     pub(super) async fn page(
         self,
         local_result: TemporalQueryResult,
-        answers: (Option<ForwardedHistory>, Option<InEffectGathering>),
+        mut answers: (Option<ForwardedHistory>, Option<InEffectGathering>),
     ) -> Result<(Vec<TemporalHistory>, ExpandedProjection, PageOutline), ProblemResponse> {
         let query = self.gathering.query;
         let (params, instance) = (query.params, query.instance);
@@ -101,9 +102,15 @@ impl MergedRead<'_> {
         let local_total = local_match_count(local_result.total_count).with_instance(instance)?;
         let answered = answers.0.as_ref().map_or(&[][..], |history| history.sources.as_slice());
         let completeness = HistoryCompleteness::of(params, local_result.range, answered).with_instance(instance)?;
-        let local_parts = LocalParts::new(local_result.entities, local_result.refused, local_result.rendered_merged, local_result.range);
+        let cut = WholeRangeCut::of(params, answered);
+        let cut = cut.as_ref();
+        let mut local_parts = LocalParts::new(local_result.entities, local_result.refused, local_result.rendered_merged, local_result.range);
         // clone: the local parts move into the merge that reads which entities they are
         let held_here: HashSet<Identifier> = local_parts.held().cloned().collect();
+        let passing = cut.map_or_default(|cut| cut.clear(&mut local_parts.entities));
+        if let (Some(cut), Some(history)) = (cut, &mut answers.0) {
+            Box::pin(self.ask_over_the_page(cut, &held_here, history)).await?;
+        }
         let merge = ContributionMerge {
             target: self.gathering.target,
             params,
@@ -113,6 +120,7 @@ impl MergedRead<'_> {
             shape: self.shape,
             contributed: self.contributed,
             held_here: &held_here,
+            cut,
         };
         let local = (local_parts, &local_result.projection, self.local.merged);
         let (mut merged, source_periods, missing) = Box::pin(reduced_merge(self.service, self.sources, self.gathering, merge, local, answers)).await?;
@@ -134,8 +142,12 @@ impl MergedRead<'_> {
             unread,
         );
         entities.retain(|entity| entity.id().is_none_or(|entity_id| !missing.contains(entity_id)));
+        if let Some(cut) = cut {
+            let unreadable = Box::pin(self.aggregate_over_the_page(cut, &passing, &local_result.projection, &mut entities)).await?;
+            merged.warnings.extend(unreadable);
+        }
         let window = params.window().map_err(TemporalError::from).with_instance(instance)?;
-        let asking = Box::pin(source_periods.close(self.service, self.sources, self.gathering, window.interval, &mut entities)).await?;
+        let asking = Box::pin(source_periods.close(self.service, self.sources, self.gathering, (window.interval, cut), &mut entities)).await?;
         merged.warnings.extend(asking);
         let entities = entities;
         let outline = PageOutline {
@@ -182,11 +194,12 @@ async fn reduced_merge(
         join_listed_past_the_cut(service, sources, gathering, merge.shape, merge.held_here, history).await?;
     }
     let selected = selected_entities(service, merge, forwarded.as_ref(), instance).await?;
-    let mut keys = gather_key_instances(service, sources, gathering, merge.held_here, forwarded.as_ref()).await?;
+    let on_the_page = gathering.asking(merge.over_the_page());
+    let mut keys = gather_key_instances(service, sources, on_the_page, merge.held_here, forwarded.as_ref()).await?;
     let regrouping = if keys.keys.is_some() {
         let answered: HashSet<&Identifier> = answered_parts(forwarded.as_ref()).filter_map(TemporalHistory::id).collect();
         let elsewhere = |entity_id: &Identifier| answered.contains(entity_id) || merge.contributed.contains(entity_id);
-        regroup_local_parts(service, gathering, &mut local, &mut keys, elsewhere).await?
+        regroup_local_parts(service, on_the_page, &mut local, &mut keys, elsewhere).await?
     } else {
         Vec::new()
     };
@@ -207,10 +220,10 @@ async fn reduced_merge(
             | ContributionShape::AsAnswered,
         ) => None,
     };
-    let hub_aggregates = aggregate_at_hub(
+    let mut hub_aggregates = aggregate_at_hub(
         service,
         sources,
-        gathering,
+        on_the_page,
         (merge.shape, page.as_ref()),
         &mut local,
         forwarded.as_ref(),
@@ -223,6 +236,9 @@ async fn reduced_merge(
         })
     });
     let mut merged = merge_with_contributions(service, merge, local.entities, (forwarded, in_effect), &mut keys, instance).await?;
+    if merge.cut.is_some() {
+        hub_aggregates.name_what_is_past_the_page(&merged);
+    }
     hub_aggregates.replace_in(&mut merged);
     merged.warnings.extend(keys.warnings);
     merged.warnings.extend(regrouping);

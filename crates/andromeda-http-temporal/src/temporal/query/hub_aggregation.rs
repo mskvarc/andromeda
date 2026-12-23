@@ -30,10 +30,10 @@ use crate::temporal::{
     collect_temporal_warnings,
     query::{
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
+        hub_aggregates::HubAggregates,
         in_effect_gathering::{GatheringRequest, instance_documents},
         key_instances::GatheredKeys,
         local_parts::LocalParts,
-        merged_history::MergedTemporalHistory,
         split_contribution::ContributionShape,
         unaggregated_parts::unaggregated_entities,
     },
@@ -59,59 +59,6 @@ use andromeda_temporal::{
 };
 use axum::http::Uri;
 use std::collections::HashSet;
-
-/// The entities aggregated at this broker, which replace whatever the merge
-/// made of their holders' parts.
-#[derive(Default)]
-pub(crate) struct HubAggregates {
-    /// The identifiers of the entities aggregated here.
-    ids: HashSet<Identifier>,
-    /// The identifiers of the entities a source holds and did not aggregate.
-    unaggregated: HashSet<Identifier>,
-    /// Their aggregated representations.
-    entities: Vec<TemporalHistory>,
-    /// The clause 6.3.17 warnings of the second round, and the entities that
-    /// could not be aggregated.
-    warnings: Vec<NgsiLdWarning>,
-}
-
-impl HubAggregates {
-    /// Whether the entity `entity_id` is aggregated here.
-    pub(super) fn holds(&self, entity_id: &Identifier) -> bool {
-        self.ids.contains(entity_id)
-    }
-
-    /// Put the entities aggregated here in place of what the merge made of
-    /// them. The instances that only told of an unaggregated entity are no
-    /// aggregate, so one that could not be aggregated here either leaves,
-    /// unless a source gave an aggregate of it.
-    pub(crate) fn replace_in(self, merged: &mut MergedTemporalHistory) {
-        let HubAggregates {
-            ids,
-            unaggregated,
-            entities,
-            warnings,
-        } = self;
-        merged.entities.retain(|entity| {
-            entity.id().is_none_or(|id| {
-                let aggregated = match entity {
-                    TemporalHistory::Instances(_) => false,
-                    TemporalHistory::Aggregates(aggregates) => !aggregates.is_empty(),
-                };
-                !ids.contains(id) && (aggregated || !unaggregated.contains(id))
-            })
-        });
-        // The default order of clause 4.23, which no other is asked for in a
-        // query not limited to the local scope: a page the store cut keeps it.
-        if !entities.is_empty() {
-            merged.entities.extend(entities);
-            merged
-                .entities
-                .sort_by(|left, right| left.id().map(Identifier::as_str).cmp(&right.id().map(Identifier::as_str)));
-        }
-        merged.warnings.extend(warnings);
-    }
-}
 
 /// Aggregate here the entities the gathering of `shape` selects (every entity
 /// a source answered, or only those held in more than one part), taking them
@@ -289,7 +236,7 @@ fn of_named_datasets<'h>(latest: &'h [TemporalHistory], params: &TemporalQueryPa
 /// those its aggregates leave a requested Attribute of unjudged, or say nothing
 /// of although the source did not stop short of the instance of a dataset
 /// `params` names that shows it.
-fn entities_asked_again(local: &HashSet<Identifier>, answered: &ForwardedHistory, params: &TemporalQueryParameters) -> Vec<Identifier> {
+pub(super) fn entities_asked_again(local: &HashSet<Identifier>, answered: &ForwardedHistory, params: &TemporalQueryParameters) -> Vec<Identifier> {
     let mut asked = overlapping_entities(local, &answered.sources);
     let cut = entities_cut_short(&answered.sources);
     let shown_apart = of_named_datasets(&answered.past_the_cut, params)
