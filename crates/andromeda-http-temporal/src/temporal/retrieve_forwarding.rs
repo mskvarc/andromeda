@@ -237,12 +237,9 @@ pub(crate) async fn distributed_retrieval(
     // page as the local cut does, so the response's range is the merge's.
     let mut completeness = HistoryCompleteness::of(params, range, &forwarded.results).map_err(|error| temporal_problem(&error, instance))?;
     let local_history = LocalHistory { part: local_entity, range };
-    let assembled = round
-        .put_together(aggregation, local_history, forwarded.results, window, &forwarded.sources.failing)
-        .await?;
+    let assembled = Box::pin(round.put_together(aggregation, local_history, forwarded.results, window, &forwarded.sources.failing)).await?;
     warnings.extend(assembled.warnings);
     contributions.extend(assembled.contributions);
-    let entity_map_uri = record_retrieve_map(entity_maps, map_use, contributions, local_id, instance).await?;
 
     // The local read compiled the request's projection already; a history only
     // a source holds still answers under it.
@@ -253,27 +250,10 @@ pub(crate) async fn distributed_retrieval(
             .await
             .map_err(|error| temporal_problem(&error, instance))?,
     };
-    let merged = match assembled.history {
-        Some(history) => {
-            let mut reduced = vec![history];
-            service
-                .project_histories(&mut reduced, &projection, context)
-                .await
-                .map_err(|error| temporal_problem(&error, instance))?;
-            // Clause 5.7.3.5: an entity reduced to no member is no evolution.
-            reduced
-                .pop()
-                .ok_or_else(|| TemporalNotFoundReason::ProjectionLeftNothing { entity: id.clone() })
-        }
-        // Clause 5.7.3.4: ResourceNotFound when the target Entity's history is
-        // held neither locally nor by any source a matching registration
-        // forwarded to. A registration that matched but whose sources returned
-        // no history leaves nothing to answer with. The broker does not
-        // invent a temporal representation from the registration's id and type,
-        // and clause 6.3.17 does not treat a source's empty answer as abnormal.
-        None => Err(TemporalNotFoundReason::Entity { id: id.clone() }),
-    };
-    let (history, range) = match merged {
+    let merged = reduced_history(service, assembled.history, id, &projection, context)
+        .await
+        .map_err(|error| temporal_problem(&error, instance))?;
+    let answered = match merged {
         Ok(mut history) => {
             // Clause 5.7.3.4: `lastN` bounds the instances of the merged
             // history, so it is applied once more over the aggregation.
@@ -282,10 +262,17 @@ pub(crate) async fn distributed_retrieval(
             }
             let mut page = [history];
             warnings.extend(completeness.trim(&mut page, window.timeproperty));
+            let closing = round.close_to_one_period(&assembled.computed_there, window.interval, &failing, &mut page);
+            warnings.extend(Box::pin(closing).await?);
             let range = completeness.range(&page, window.timeproperty);
             let [history] = page;
-            (history, range)
+            Ok((history, range))
         }
+        Err(reason) => Err(reason),
+    };
+    let entity_map_uri = record_retrieve_map(entity_maps, map_use, contributions, local_id, instance).await?;
+    let (history, range) = match answered {
+        Ok(answered) => answered,
         Err(reason) => return Err(temporal_problem(&TemporalError::NotFound(reason), instance).with_warnings(warnings)),
     };
     Ok(RetrievedHistory {
@@ -295,6 +282,39 @@ pub(crate) async fn distributed_retrieval(
         projection,
         entity_map_uri,
     })
+}
+
+/// What `projection` leaves of `history`, the entity `id` put together from every
+/// part, or why there is no evolution to answer with.
+///
+/// Clause 5.7.3.4: `ResourceNotFound` when the target Entity's history is held
+/// neither locally nor by any source a matching registration forwarded to. A
+/// registration that matched but whose sources returned no history leaves
+/// nothing to answer with. The broker does not invent a temporal representation
+/// from the registration's id and type, and clause 6.3.17 does not treat a
+/// source's empty answer as abnormal. Clause 5.7.3.5: an entity reduced to no
+/// member is no evolution either.
+///
+/// # Errors
+///
+/// Returns [`TemporalError::Query`] when the name of an aggregated Attribute
+/// does not expand through `context`.
+async fn reduced_history(
+    service: &TemporalService,
+    history: Option<TemporalHistory>,
+    id: &Identifier,
+    projection: &ExpandedProjection,
+    context: &ContextSpec,
+) -> Result<Result<TemporalHistory, TemporalNotFoundReason>, TemporalError> {
+    let Some(history) = history else {
+        return Ok(Err(TemporalNotFoundReason::Entity { id: id.clone() })); // clone: the refusal names the entity
+    };
+    let mut reduced = vec![history];
+    service.project_histories(&mut reduced, projection, context).await?;
+    // clone: the refusal names the entity
+    Ok(reduced
+        .pop()
+        .ok_or_else(|| TemporalNotFoundReason::ProjectionLeftNothing { entity: id.clone() }))
 }
 
 /// Record the Entity Map the retrieval ran under and return its location.

@@ -14,12 +14,11 @@
 //! Entity, so each stream reports its own extreme and the response closes them
 //! all to the widest.
 //!
-//! The response closes in stages: the rows of one read within it, the entities
-//! across the reads that make up one response (the entities read locally and the
-//! ones rendered over merged instances), and those beside the ones a Context
-//! Source aggregated, once it is known where they end.
+//! A response of one read closes its rows here. One made of several reads and of
+//! what Context Sources answered closes them all once, when the page is known.
 
 use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, period_bounds::PeriodBounds};
+use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
 
 /// The start and end every whole-range period of one response reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,11 +29,13 @@ pub struct WholeRange {
 }
 
 impl WholeRange {
-    /// The whole range of a response made of the whole-range `periods`.
+    /// The whole range of a response to a query over `interval` whose
+    /// aggregates are of `periods`: a side the interval bounds is that bound,
+    /// whatever a Context Source reports there.
     #[must_use]
-    pub fn of_periods(periods: impl IntoIterator<Item = PeriodBounds>) -> WholeRange {
+    pub fn over(interval: TimeInterval, periods: impl IntoIterator<Item = PeriodBounds>) -> WholeRange {
         WholeRange {
-            range: PeriodBounds::widest(periods),
+            range: PeriodBounds::widest(periods).map(|widest| widest.bounded_by(interval)),
         }
     }
 
@@ -45,15 +46,9 @@ impl WholeRange {
     /// extreme is the response's.
     #[must_use]
     pub fn of_response<'a>(rows: impl IntoIterator<Item = &'a TemporalAggregationRow>) -> WholeRange {
-        WholeRange::of_periods(rows.into_iter().map(|row| row.period))
-    }
-
-    /// The whole range of a response whose whole-range periods are those the
-    /// `entities` were aggregated over, a period no method obtained a value for
-    /// among them; an entity holding no period adds nothing.
-    #[must_use]
-    pub fn of_entities<'a>(entities: impl IntoIterator<Item = &'a AggregatedTemporalEntity>) -> WholeRange {
-        WholeRange::of_periods(entities.into_iter().filter_map(AggregatedTemporalEntity::period_span))
+        WholeRange {
+            range: PeriodBounds::widest(rows.into_iter().map(|row| row.period)),
+        }
     }
 
     /// Report the response's whole range on `row`.
@@ -80,6 +75,7 @@ mod tests {
         entity_type::EntityTypeValue,
         temporal::{StreamExtent, aggregated_entity::AggregatedTemporalEntity, aggregation_row::TemporalAggregationRow, period_bounds::PeriodBounds},
     };
+    use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
     use chrono::{DateTime, Utc};
 
     fn at(raw: &str) -> DateTime<Utc> {
@@ -158,29 +154,38 @@ mod tests {
         )
     }
 
-    /// Two entities of one response, one ending at 10:00 and one at 11:00,
-    /// close to the later end and the least recent start.
+    /// Two entities of one response, one from 01:00 to 10:00 and one from
+    /// 02:00 to 11:00, close to the least recent start and the latest end, but
+    /// on a side the query bounds.
     #[test]
-    fn entities_close_to_the_widest_span_they_hold() {
-        let mut early = entity_of(&[whole("speed", "2024-01-01T00:00:00Z", "2024-01-01T10:00:00Z")]);
-        let mut late = entity_of(&[whole("speed", "2024-01-01T01:00:00Z", "2024-01-01T11:00:00Z")]);
-        let empty = entity_of(&[]);
-        let range = WholeRange::of_entities([&early, &late, &empty]);
-        range.close_entity(&mut early);
-        range.close_entity(&mut late);
-        let span = Some(PeriodBounds {
-            start: at("2024-01-01T00:00:00Z"),
-            end: at("2024-01-01T11:00:00Z"),
-        });
-        pretty_assertions::assert_eq!(early.period_span(), span);
-        pretty_assertions::assert_eq!(late.period_span(), span);
+    fn entities_close_to_the_widest_period_within_the_bounds_of_the_query() {
+        let periods = [
+            ("2024-01-01T01:00:00Z", "2024-01-01T10:00:00Z"),
+            ("2024-01-01T02:00:00Z", "2024-01-01T11:00:00Z"),
+        ];
+        for (interval, start, end) in [
+            (TimeInterval::Unbounded, "2024-01-01T01:00:00Z", "2024-01-01T11:00:00Z"),
+            (TimeInterval::After(at("2024-01-01T00:00:00Z")), "2024-01-01T00:00:00Z", "2024-01-01T11:00:00Z"),
+            (TimeInterval::Before(at("2024-01-02T00:00:00Z")), "2024-01-01T01:00:00Z", "2024-01-02T00:00:00Z"),
+        ] {
+            let mut entities = periods.map(|(start, end)| entity_of(&[whole("speed", start, end)]));
+            let range = WholeRange::over(interval, entities.iter().filter_map(AggregatedTemporalEntity::period_span));
+            for entity in &mut entities {
+                range.close_entity(entity);
+            }
+            let span = Some(PeriodBounds {
+                start: at(start),
+                end: at(end),
+            });
+            pretty_assertions::assert_eq!(entities.map(|entity| entity.period_span()), [span; 2], "{interval:?}");
+        }
     }
 
     /// An entity holding no period names no range and is left as it is.
     #[test]
     fn an_entity_without_a_period_is_skipped() {
         let mut empty = entity_of(&[]);
-        let range = WholeRange::of_entities([&empty]);
+        let range = WholeRange::over(TimeInterval::Unbounded, empty.period_span());
         range.close_entity(&mut empty);
         pretty_assertions::assert_eq!(empty.period_span(), None);
     }

@@ -23,12 +23,12 @@ pub(crate) fn negotiated_entry<'a>(language_map: &'a LanguageMap, filter: &Langu
 }
 
 /// The entry the same filter selects of `language_map`, the map a property held
-/// before a change that answers it in `answered`: what the property was
-/// answered with then.
+/// before a change that answers it in `answered`.
 ///
 /// The filter's ranking decides as it does for the current map. Among the
 /// entries it ranks alike, which clause 4.15 lets the broker choose from, the
-/// one in `answered` comes first, so the two texts compare wherever they can.
+/// one in `answered` comes first, so the two texts compare wherever they can. It
+/// may be another than the property was answered with before the change.
 pub(crate) fn previous_entry<'a>(language_map: &'a LanguageMap, filter: &LanguageFilter, answered: Option<&LanguageMapKey>) -> Option<NegotiatedEntry<'a>> {
     let mut available = language_entries(language_map);
     // The sort is stable: the other entries keep the order of the map.

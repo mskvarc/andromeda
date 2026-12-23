@@ -35,7 +35,6 @@ use andromeda_ngsi_ld_query::{
     projection::{attrs_selection::AttrsAdmission, returned_attributes::ReturnedAttributes},
     temporal::{compiled::CompiledTemporalQuery, emptied_entity::EmptiedEntity, source_answers::SourceAnswers, window::TemporalWindow},
 };
-use andromeda_ngsi_ld_render::temporal::whole_range::WholeRange;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 
 /// The aggregated representations of the contributed entities, and the
@@ -79,6 +78,10 @@ impl TemporalService {
     ///
     /// The request's terms and `q` target languages are read as `reading`
     /// says.
+    ///
+    /// These entities are a part of a response, so the whole-range period of
+    /// each is the one of its own instants, which the response closes to the one
+    /// range of all it holds (clause 4.5.19.1).
     ///
     /// # Errors
     ///
@@ -176,14 +179,6 @@ impl TemporalService {
             let selected = !aggregated.is_empty() || (emptied == EmptiedEntity::Answered && held);
             if selected {
                 aggregated_entities.push((entity_id, entity_types, aggregated));
-            }
-        }
-        // Clause 4.5.19.1: an absent period is one whole range for every stream
-        // these entities answer with.
-        if compiled.representation.aggr_period_duration.is_none() {
-            let range = WholeRange::of_response(aggregated_entities.iter().flat_map(|(_, _, rows)| rows.iter()));
-            for row in aggregated_entities.iter_mut().flat_map(|(_, _, rows)| rows.iter_mut()) {
-                range.close(row);
             }
         }
         rendering

@@ -25,7 +25,7 @@ type Case<'c> = (Parameters<'c>, &'c str, Parameters<'c>, usize, &'c [u32], &'c 
 /// humidity at 17:00 it holds, Query Temporal Evolution as `aggregatedValues` avg from 00:00 on answers Room 1 with a
 /// temperature over the period from 00:00 to 12:00 under attrs=temperature, with and without `splitEntities`, and both Rooms
 /// under pick=id,type,temperature. With Room 3, whose temperature at 14:00 broker A holds, both temperatures end at 14:00,
-/// on either page of limit=1. Between 00:00 and 18:00 the period ends at 18:00
+/// and under limit=1 each at the last one of its page. Between 00:00 and 18:00 the period ends at 18:00
 /// Clause: 4.5.19.1, 5.7.4.4, 5.7.4.5
 /// Recorded: an absent `aggrPeriodDuration` spans the time range of the query, and Andromeda reads an end the query leaves
 /// open as the most recent instant the answer holds. A source of a split query isn't told `attrs`, and none is told `pick`
@@ -67,7 +67,7 @@ async fn n_fed_tmp_7529_a_whole_range_period_ends_on_the_last_instance_the_answe
         (&WINDOW, &there, &[pick, split], 2, &[21], "2026-11-06T12:00:00Z"),
         (&WINDOW, &there, &[pick, complete], 2, &[21], "2026-11-06T12:00:00Z"),
         (&WINDOW, &everywhere, &[attrs, split], 2, &[21, 24], "2026-11-06T14:00:00Z"),
-        (&WINDOW, &everywhere, &[attrs, split, first[0]], 1, &[21], "2026-11-06T14:00:00Z"),
+        (&WINDOW, &everywhere, &[attrs, split, first[0]], 1, &[21], "2026-11-06T12:00:00Z"),
         (&WINDOW, &everywhere, &[attrs, split, second[0], second[1]], 1, &[24], "2026-11-06T14:00:00Z"),
         (&between, &there, &[attrs, split], 1, &[21], "2026-11-06T18:00:00Z"),
         (&between, &everywhere, &[attrs, split], 2, &[21, 24], "2026-11-06T18:00:00Z"),

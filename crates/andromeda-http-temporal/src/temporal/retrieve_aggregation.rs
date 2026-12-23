@@ -6,7 +6,10 @@ use crate::temporal::{
     ProblemResponse,
     ResultInstanceExt,
     TemporalQueryParameters,
+    aggregate_gap::AggregateGap,
     answer_period::SourceAggregates,
+    collect_temporal_warnings,
+    judging_methods::JudgingMethods,
     query::{
         hub_aggregation::render_merged_instances,
         keyed_local_parts::{KeyedRendering, with_streams_past_the_page},
@@ -105,6 +108,7 @@ impl RetrievalRound<'_> {
             (RetrievedParts::Merged(_), LocalPart::Included) | (RetrievedParts::AggregatedHere(_), _) => Box::pin(self.key_instances(failing)).await?,
         };
         warnings.extend(asking);
+        let mut computed_there = SourceAggregates::default();
         let history = match parts {
             RetrievedParts::Merged(_) if !documents.is_empty() => {
                 let (regrouped, regrouping_warnings) = self.regroup(local, range, documents).await?;
@@ -113,9 +117,12 @@ impl RetrievalRound<'_> {
             }
             RetrievedParts::Merged(answered) => {
                 let local = local.decided_alone().with_instance(self.instance)?;
-                // Clause 5.7.3.4 knows no split entities, so a source applied the whole retrieval.
-                let emptied = emptied_at_a_source(self.params, SplitEntities::Complete);
-                merge_temporal_retrieve_results(local, answered, window, emptied)
+                computed_there = SourceAggregates::of(self.params, &answered, |_| local_part == LocalPart::Included);
+                // Clause 5.7.3.4 knows no split entities, so a source is told all of the retrieval but its `pick` and `omit`.
+                let narrowing = SourceNarrowing::of(self.params, SplitEntities::Complete)
+                    .map_err(TemporalError::from)
+                    .with_instance(self.instance)?;
+                merge_temporal_retrieve_results(local, answered, narrowing)
             }
             RetrievedParts::AggregatedHere(answered) => {
                 let local_part = match (local_part, keys) {
@@ -143,6 +150,7 @@ impl RetrievalRound<'_> {
         };
         Ok(AssembledHistory {
             history,
+            computed_there,
             warnings,
             contributions,
         })
@@ -207,6 +215,8 @@ impl RetrievalRound<'_> {
 pub(crate) struct AssembledHistory {
     /// The history; `None` when no part holds the entity.
     pub(crate) history: Option<TemporalHistory>,
+    /// The aggregates in it that a source computed.
+    pub(super) computed_there: SourceAggregates,
     /// The clause 6.3.17 warnings of a second round, and of the parts that could not be aggregated.
     pub(crate) warnings: Vec<NgsiLdWarning>,
     /// What the sources asked for the keys of its aggregates contributed.

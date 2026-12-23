@@ -67,6 +67,8 @@ pub mod admitted;
 pub mod admitted_delete;
 /// Conversion of the canonical clause-5.2.23 body into these parameters.
 pub mod body_conversion;
+/// The query for the range the instances of some Attributes of another lie in.
+pub mod counting_in_window;
 /// Reusing the query machinery to resolve a delete-by-query's entity set.
 pub mod delete_conversion;
 /// The parameters of the temporal history delete-by-query extension.

@@ -9,7 +9,7 @@ use crate::temporal::{
     ProblemResponse,
     TemporalQueryParameters,
     aggregate_gap::AggregateGap,
-    query::admission::AdmittedQuery,
+    query::{admission::AdmittedQuery, source_periods::LatestAnswers},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity_map::reuse::EntityMapUse;
@@ -32,7 +32,6 @@ use andromeda_federation::{
 use andromeda_http_response::declined_representation::single_source_declined;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_temporal::latest_instants::LatestInstants;
 use axum::http::{HeaderMap, Uri};
 use std::collections::HashSet;
 use tracing::warn;
@@ -181,9 +180,9 @@ pub(crate) struct ForwardedHistory {
     /// doesn't show: one past the cut of its aggregates, or one of a dataset its
     /// source left out.
     pub(crate) past_the_cut: Vec<TemporalHistory>,
-    /// Where the aggregates end, as the latest instances say; `None` where they
-    /// weren't asked for or the end isn't open.
-    pub(crate) latest_instants: Option<LatestInstants>,
+    /// What asking for the latest instances said of the aggregates; `None`
+    /// where they weren't asked for.
+    pub(crate) latest_instants: Option<LatestAnswers>,
 }
 
 impl ForwardedHistory {

@@ -135,7 +135,8 @@ async fn the_latest_instances_that_are_dropped_say_where_the_aggregates_end() {
             &params,
         );
         pretty_assertions::assert_eq!(unaggregated_entities(&history.sources).count(), 0, "{timerel}");
-        pretty_assertions::assert_eq!(history.latest_instants.is_some(), said, "{timerel}");
+        let latest = history.latest_instants.expect("the latest instances were asked for");
+        pretty_assertions::assert_eq!(latest.ends.is_some(), said, "{timerel}");
     }
 }
 

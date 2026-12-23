@@ -27,10 +27,10 @@ use crate::temporal::{
     TemporalQueryParameters,
     aggregate_gap::AggregateGap,
     query::{
-        answer_period::ends_of_sources,
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
         page_stop::PageStop,
+        source_periods::LatestAnswers,
         split_contribution::ContributionShape,
         undecided_parts::undecided_entities,
     },
@@ -169,7 +169,7 @@ fn asked_for_their_latest<'h>(
 /// The entities the sources aggregated leave their latest instances, once those
 /// have said where the aggregates end.
 fn join_latest(history: &mut ForwardedHistory, latest: ForwardedHistory, params: &TemporalQueryParameters) {
-    history.latest_instants = ends_of_sources(params, history, &latest);
+    history.latest_instants = Some(LatestAnswers::of(params, history, &latest));
     let ForwardedHistory {
         sources: latest,
         refusing: still_refusing,

@@ -12,7 +12,7 @@ use crate::{dataset_narrowing::named_instances, error::TemporalError, service::T
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::document::{instance_document::InstanceDocument, written_value::ValueSlot};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
-use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use chrono::{DateTime, Utc};
@@ -70,8 +70,9 @@ fn aggregated_instant(instance: &InstanceDocument, timeproperty: TimeProp) -> Op
 
 impl TemporalService {
     /// The instant the Attributes of each of `aggregated` end at, the most
-    /// recent `latest` knows of any of them; `None` when it doesn't know one of
-    /// them. `context` is the request context, whose names the aggregates carry.
+    /// recent `latest` knows of any of them; none for an entity it doesn't know
+    /// one of. `context` is the request context, whose names the aggregates
+    /// carry.
     ///
     /// # Errors
     ///
@@ -82,26 +83,23 @@ impl TemporalService {
         aggregated: &[&TemporalHistory],
         latest: &LatestInstants,
         context: &ContextSpec,
-    ) -> Result<Option<HashMap<Identifier, DateTime<Utc>>>, TemporalError> {
+    ) -> Result<HashMap<Identifier, DateTime<Utc>>, TemporalError> {
         let index = self.aggregated_index(aggregated.iter().copied(), context).await?;
-        let mut ends: HashMap<Identifier, DateTime<Utc>> = HashMap::new();
-        for history in aggregated {
-            let entity = match history {
-                TemporalHistory::Aggregates(entity) => entity,
-                TemporalHistory::Instances(_) => continue,
-            };
-            for name in entity.attrs.keys() {
-                let known = index
-                    .expanded(name.as_str())
-                    .and_then(|attribute| latest.instant(&entity.id, attribute.as_str()));
-                let Some(instant) = known else {
-                    return Ok(None);
-                };
-                // clone: the ends outlive the entities they are of
-                ends.entry(entity.id.clone()).and_modify(|end| *end = instant.max(*end)).or_insert(instant);
-            }
-        }
-        Ok(Some(ends))
+        let end_of = |entity: &AggregatedTemporalEntity| {
+            let instants: Option<Vec<DateTime<Utc>>> = entity
+                .attrs
+                .keys()
+                .map(|name| latest.instant(&entity.id, index.expanded(name.as_str())?.as_str()))
+                .collect();
+            instants?.into_iter().max()
+        };
+        Ok(aggregated
+            .iter()
+            .filter_map(|history| match history {
+                TemporalHistory::Aggregates(entity) => Some((entity.id.clone(), end_of(entity)?)), // clone: the ends outlive the entities they are of
+                TemporalHistory::Instances(_) => None,
+            })
+            .collect())
     }
 }
 
@@ -134,8 +132,8 @@ mod tests {
         let ends = service(StubBroker::new([]))
             .ends_of_aggregates(&[&aggregates(names)], &latest, &context())
             .await
-            .expect("every name expands")?;
-        Some(ends[&uri("urn:ngsi-ld:Vehicle:1")].hour())
+            .expect("every name expands");
+        ends.get(&uri("urn:ngsi-ld:Vehicle:1")).map(Timelike::hour)
     }
 
     fn observed(hour: u32, dataset: Option<&str>) -> Value {

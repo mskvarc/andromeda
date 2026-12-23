@@ -483,7 +483,9 @@ async fn a_bare_entity_is_listed_by_the_source_that_applied_the_list() {
 /// Clause 6.3.10 limits the time range of a partial answer and not the entities
 /// it is of, so a source told the list names in one an entity whose listed
 /// instances lie past the stop. A source of a split query is not told the list,
-/// and what it names bare may hold other attributes alone.
+/// and what it names bare may hold other attributes alone. An answer that doesn't
+/// say where it stops leaves the response none to go on from, so what it names bare
+/// is nothing the client could read on for.
 #[tokio::test]
 async fn a_bare_entity_of_a_partial_answer_is_listed_by_the_source_told_the_list() {
     let answered = || async {
@@ -494,12 +496,18 @@ async fn a_bare_entity_of_a_partial_answer_is_listed_by_the_source_told_the_list
     };
     let params: TemporalQueryParameters = serde_urlencoded::from_str("attrs=speed").expect("a valid temporal query");
     let whole = forwarded(ForwardingMode::Inclusive, answered().await);
+    let range = "DateTime 2024-01-01T00:00:00Z-2024-01-10T00:00:00Z/*".parse().expect("a content range");
     let partial = ForwardedTemporalEntities {
+        partial_pages: vec![PartialPage::Ranged(range)],
+        ..forwarded(ForwardingMode::Inclusive, answered().await)
+    };
+    let endless = ForwardedTemporalEntities {
         partial_pages: vec![PartialPage::Unranged],
         ..forwarded(ForwardingMode::Inclusive, answered().await)
     };
     for (answer, split, expected) in [
         (&whole, SplitEntities::Complete, Vec::new()),
+        (&endless, SplitEntities::Complete, Vec::new()),
         (&partial, SplitEntities::Complete, vec!["urn:bare"]),
         (&partial, SplitEntities::Split, Vec::new()),
     ] {

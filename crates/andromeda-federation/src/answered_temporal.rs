@@ -5,6 +5,7 @@
 use crate::{
     FederationService,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
+    partial_page::says_where_it_stops,
     received_temporal_answer::ReceivedTemporalAnswer,
     source_answer_failure::SourceAnswerFailure,
     temporal_answer_reading::ReadTemporalEntity,
@@ -100,8 +101,8 @@ impl FederationService {
         }
         warnings.extend(registration_id.as_ref().and_then(|registration| dropped.warning(registration)));
         let mut entities: Vec<TemporalHistory> = gathered.into_values().collect();
-        if partial_pages.is_empty() {
-            // An attribute without an instance continues past the cut of a page, and this answer has none.
+        if !says_where_it_stops(&partial_pages) {
+            // An attribute without an instance continues past the instant a page was cut at, and this answer names none.
             entities.iter_mut().for_each(TemporalHistory::forget_emptied);
         }
         ForwardedTemporalEntities {

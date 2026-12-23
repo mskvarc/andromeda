@@ -15,13 +15,7 @@
 
 use crate::temporal::{
     ProblemResponse,
-    query::{
-        hub_aggregation::render_merged_instances,
-        in_effect_gathering::GatheringRequest,
-        key_instances::GatheredKeys,
-        local_parts::LocalParts,
-        whole_range_join::close_hub_aggregates,
-    },
+    query::{hub_aggregation::render_merged_instances, in_effect_gathering::GatheringRequest, key_instances::GatheredKeys, local_parts::LocalParts},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
@@ -90,8 +84,7 @@ pub(super) async fn regroup_local_parts(
         range: local.range,
         instance: query.instance,
     };
-    let (mut regrouped, warnings) = rendering.render(on_the_page, unread).await?;
-    close_hub_aggregates(query.params, &mut local.entities, &mut regrouped);
+    let (regrouped, warnings) = rendering.render(on_the_page, unread).await?;
     put_in_place(&mut local.entities, regrouped);
     Ok(warnings)
 }

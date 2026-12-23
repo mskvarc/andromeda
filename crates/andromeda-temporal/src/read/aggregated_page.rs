@@ -6,7 +6,9 @@
 //! before any is rendered: the cut is the earliest period boundary any stream
 //! of any of them was cut at, and the whole-range period an absent
 //! `aggrPeriodDuration` asks for reads the same for every stream of the
-//! response (clause 4.5.19.1). On a grid of whole months the cut ends on a
+//! response (clause 4.5.19.1). Where a Context Source answered the query too,
+//! these entities are not all of the response, and each keeps the range of its
+//! own instants for the merge to close. On a grid of whole months the cut ends on a
 //! boundary that lays the grid from the anchor, so a continuation opening there
 //! lays the same grid. A grid mixing months with days or time has no such
 //! boundary: its pages are served whole, and refused when they exceed the page
@@ -29,7 +31,7 @@ use crate::{
 use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, name_compaction::NameCompaction};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{aggregation_row::TemporalAggregationRow, temporal_history::TemporalHistory};
-use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, period_grid::PeriodGrid};
+use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, period_grid::PeriodGrid, source_answers::SourceAnswers};
 use andromeda_ngsi_ld_render::temporal::{page_cut::PageCut, period_cut::period_time_range, whole_range::WholeRange};
 use chrono::{DateTime, Utc};
 use std::{
@@ -139,7 +141,8 @@ fn aggregation_page(entity_id: Identifier, answer: Option<Result<TemporalAggrega
 
 /// Cut every page of a response at the one period boundary any stream of any
 /// of them was cut at, and report the whole-range period every stream of the
-/// response shares; the cut, or `None` when the response is complete.
+/// response shares, unless a Context Source answered a part of it; the cut, or
+/// `None` when the response is complete.
 ///
 /// A grid mixing months with days or time has no boundary a continuation could
 /// lay its grid from, so its pages are never cut: they are served whole and
@@ -175,7 +178,7 @@ pub(crate) fn settle_aggregation_pages(compiled: &CompiledTemporalQuery, pages: 
             page.rows.retain(|row| cut.keeps_period(row));
         }
     }
-    if compiled.representation.aggr_period_duration.is_none() {
+    if period.is_none() && compiled.contributed.source_answers() == SourceAnswers::Absent {
         let range = WholeRange::of_response(pages.iter().flat_map(|page| page.rows.iter()));
         for row in pages.iter_mut().flat_map(|page| page.rows.iter_mut()) {
             range.close(row);
@@ -317,6 +320,7 @@ mod tests {
         temporal::{
             aggregation_period::AggregationPeriod,
             compiled::CompiledTemporalQuery,
+            contributed_entities::ContributedEntities,
             instance_page::InstancePage,
             instance_selection::InstanceSelection,
             period_budget::PeriodBudget,
@@ -419,6 +423,29 @@ mod tests {
         "2021-01-31T00:00:00Z",
         "2021-02-28T00:00:00Z",
     ];
+
+    /// Clause 4.5.19.1: the range belongs to the response. Entities that are
+    /// all of it share one. Beside those of a source each keeps its own, which
+    /// the merge closes once it is known which of them the page holds.
+    #[test]
+    fn a_whole_range_is_closed_here_only_when_no_source_answered() {
+        let start = at("2024-01-01T00:00:00Z");
+        let ends = [at("2024-01-01T10:00:00Z"), at("2024-01-01T14:00:00Z")];
+        let mut compiled = aggregated("PT0S", TimeInterval::After(start));
+        for (contributed, closed) in [
+            (ContributedEntities::default(), [ends[1]; 2]),
+            (
+                ContributedEntities::none_beside(["urn:ngsi-ld:Vehicle:3".parse().expect("a valid identifier")]),
+                ends,
+            ),
+        ] {
+            compiled.contributed = contributed;
+            let mut pages = [("urn:ngsi-ld:Vehicle:1", ends[0]), ("urn:ngsi-ld:Vehicle:2", ends[1])]
+                .map(|(vehicle, end)| page(vehicle, vec![period(start, end, StreamExtent::Whole)]));
+            assert!(settle_aggregation_pages(&compiled, &mut pages).expect("settles").is_none());
+            pretty_assertions::assert_eq!(pages.map(|page| page.rows[0].period.end), closed);
+        }
+    }
 
     /// A grid from the 31st of a month is a month-end grid, so every boundary
     /// is a month end and the page cut on 28 February lays the same grid again.

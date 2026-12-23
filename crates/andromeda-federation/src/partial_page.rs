@@ -34,6 +34,11 @@ impl PartialPage {
     }
 }
 
+/// Whether any of `pages` names the instant it was cut at.
+pub(crate) fn says_where_it_stops(pages: &[PartialPage]) -> bool {
+    pages.iter().any(PartialPage::is_ranged)
+}
+
 /// The instant any of `pages` was cut at that is reached least far in
 /// `direction`: the earliest forwards, the latest backwards, where clause
 /// 6.3.10 makes a range end the least recent instant of a page. Every page has

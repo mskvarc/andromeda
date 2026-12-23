@@ -47,8 +47,6 @@ use axum::http::Uri;
 
 /// Admitting a decoded query before it runs.
 mod admission;
-/// The one whole-range period of an answer holding the aggregates of sources asked for more than it holds.
-mod answer_period;
 /// Answering the query with its rendered page, whichever way the page was read.
 mod answered_page;
 /// A page answered whole, merged with what the context sources contributed.
@@ -89,6 +87,8 @@ mod request_entity_map;
 mod response;
 /// The latest listed instances the sources are asked for to select the entities by alone.
 mod selecting_instances;
+/// Closing the aggregates a query answers with to one period, those its sources computed among them.
+mod source_periods;
 /// The entities a source contributed to a split query, and the filters decided over them.
 mod split_contribution;
 /// A page this broker answers alone, written one Entity at a time.
@@ -99,8 +99,6 @@ mod unaggregated_parts;
 mod undecided_parts;
 /// What a page says of the entities whose history stored here does not read back.
 mod unread_here;
-/// Closing the hub-computed aggregates of one response to the same whole-range period.
-mod whole_range_join;
 /// The query as the client wrote it, compiled once when a cursor or an Entity Map reads it.
 mod written_query;
 

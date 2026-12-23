@@ -63,6 +63,8 @@ fn local_temporal_outcome<T>(result: Result<T, TemporalError>, forwarded: &[Forw
 pub(crate) mod add_attributes;
 /// What a source's own aggregates leave open about its part of a history.
 mod aggregate_gap;
+/// The one whole-range period of a distributed aggregated answer.
+mod answer_period;
 /// How far the merged history of a federated temporal read is complete
 /// (clause 6.3.10).
 mod complete_history;
@@ -99,6 +101,8 @@ mod retrieved_anchor;
 mod retrieved_answers;
 /// The keys a grouped retrieval groups by, and what the context sources hold of them.
 mod retrieved_keys;
+/// Closing the aggregates of a distributed retrieval to one period.
+mod retrieved_period;
 /// The Scope histories the context sources answered a request for them with.
 mod scope_histories;
 /// Temporal update attribute instance handling.

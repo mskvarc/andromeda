@@ -71,9 +71,20 @@ pub fn emptied_at_a_source(params: &TemporalQueryParameters, split: SplitEntitie
 
 /// What an entity stands for that `answer` names and gives no data of, its
 /// source having been asked a query under which `emptied` is what one of a whole
-/// answer stands for.
-const fn emptied_in(answer: &ForwardedTemporalEntities, emptied: EmptiedEntity) -> EmptiedEntity {
-    if answer.stops_short() { EmptiedEntity::Answered } else { emptied }
+/// answer stands for. One of an answer that says where it stops has its data past
+/// there, on another page of the response (clause 6.3.10).
+fn emptied_in(answer: &ForwardedTemporalEntities, emptied: EmptiedEntity) -> EmptiedEntity {
+    if answer.says_where_it_stops() { EmptiedEntity::Answered } else { emptied }
+}
+
+/// What an entity without data that is `emptied` in the answer of a source asked
+/// under `split` says of the `attrs` list: a source told the list named it for the
+/// list selects it, and the sources of a split query are not told it.
+const fn selected_there(split: SplitEntities, emptied: EmptiedEntity) -> EmptiedEntity {
+    match split {
+        SplitEntities::Split => EmptiedEntity::LeftOut,
+        SplitEntities::Complete => emptied,
+    }
 }
 
 /// The entities of `answered`, what the sources asked for `params` under
@@ -85,11 +96,7 @@ pub fn listed_without_data<'h>(
     params: &TemporalQueryParameters,
     split: SplitEntities,
 ) -> impl Iterator<Item = &'h Identifier> {
-    let emptied = match split {
-        SplitEntities::Split => EmptiedEntity::LeftOut,
-        SplitEntities::Complete => emptied_at_a_source(params, split),
-    };
-    without_data(answered, emptied)
+    without_data(answered, selected_there(split, emptied_at_a_source(params, split)))
 }
 
 /// The entities of `answer` that hold no data and the `attrs` list selects all
@@ -100,11 +107,7 @@ pub fn listed_by_an_answer<'h>(
     params: &TemporalQueryParameters,
     split: SplitEntities,
 ) -> impl Iterator<Item = &'h Identifier> {
-    let emptied = match split {
-        SplitEntities::Split => EmptiedEntity::LeftOut,
-        SplitEntities::Complete => emptied_in(answer, emptied_at_a_source(params, split)),
-    };
-    without_data(&answer.entities, emptied)
+    without_data(&answer.entities, selected_there(split, emptied_in(answer, emptied_at_a_source(params, split))))
 }
 
 /// The entities of `answered` that hold no data, where `emptied` has them in the

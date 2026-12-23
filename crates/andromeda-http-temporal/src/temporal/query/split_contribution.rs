@@ -30,7 +30,6 @@ use crate::temporal::{
         in_effect_gathering::{InEffectGathering, instance_documents},
         key_instances::GatheredKeys,
         merged_history::{MergedTemporalHistory, RemoteParts, merge_forwarded_history},
-        whole_range_join::close_hub_aggregates,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -310,9 +309,8 @@ pub(crate) async fn merge_with_contributions(
         }
         merged.warnings.extend(with_linked_resolution_warnings(Vec::new(), &settlement.incomplete));
     }
-    if let Some((mut entities, warnings)) = rendered {
+    if let Some((entities, warnings)) = rendered {
         merged.entities.retain(|local| !entities.iter().any(|entity| entity.id() == local.id()));
-        close_hub_aggregates(merge.params, &mut merged.entities, &mut entities);
         merged.entities.extend(entities);
         merged.warnings.extend(warnings);
     }

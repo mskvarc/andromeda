@@ -3,7 +3,8 @@
 use crate::{
     answer_body::AnswerBody,
     error::FederationError,
-    partial_page::{PartialPage, nearest_range_end},
+    linked_pages::LinkedPages,
+    partial_page::{PartialPage, nearest_range_end, says_where_it_stops},
     remote_effect::RemoteEffect,
     source_continuation::SourceContinuation,
     source_read_warning::SourceReadWarning,
@@ -225,6 +226,13 @@ impl ForwardedTemporalEntities {
     #[must_use]
     pub const fn stops_short(&self) -> bool {
         !self.partial_pages.is_empty()
+    }
+
+    /// Whether a page the source cut short says where, so that what it holds past
+    /// that instant is asked for from there on.
+    #[must_use]
+    pub fn says_where_it_stops(&self) -> bool {
+        says_where_it_stops(&self.partial_pages)
     }
 
     /// The instant a page of the answer was cut at that is reached least far

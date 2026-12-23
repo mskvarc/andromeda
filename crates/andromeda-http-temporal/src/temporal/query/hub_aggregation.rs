@@ -33,7 +33,6 @@ use crate::temporal::{
         merged_history::MergedTemporalHistory,
         split_contribution::ContributionShape,
         unaggregated_parts::unaggregated_entities,
-        whole_range_join::close_hub_aggregates,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -113,8 +112,7 @@ impl HubAggregates {
 
 /// Aggregate here the entities the gathering of `shape` selects (every entity
 /// a source answered, or only those held in more than one part), taking them
-/// out of `local` and closing the remaining local aggregates and the new ones
-/// to one whole-range period (clause 4.5.19.1).
+/// out of `local`.
 ///
 /// Nothing is aggregated here when the shape renders as answered or over the
 /// split filters, or when no source answered. A local part `local` refuses is
@@ -179,11 +177,10 @@ pub(crate) async fn aggregate_at_hub(
         context: query.context,
         language_targeting: query.language_targeting,
     };
-    let (mut entities, rendering_warnings) =
+    let (entities, rendering_warnings) =
         render_merged_instances(service, target, query.params, reading, parts, InstanceNarrowing::ByEachHolder, query.instance).await?;
     warnings.extend(rendering_warnings);
     local.entities.retain(|entity| entity.id().is_none_or(|id| !merged.contains(id)));
-    close_hub_aggregates(query.params, &mut local.entities, &mut entities);
     Ok(HubAggregates {
         ids: merged,
         unaggregated,
