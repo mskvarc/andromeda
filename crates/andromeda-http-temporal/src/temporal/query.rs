@@ -85,6 +85,8 @@ pub(crate) mod request;
 mod request_entity_map;
 /// Rendering the collection the query answers with.
 mod response;
+/// The latest listed instances the sources are asked for to select the entities by alone.
+mod selecting_instances;
 /// The entities a source contributed to a split query, and the filters decided over them.
 mod split_contribution;
 /// A page this broker answers alone, written one Entity at a time.

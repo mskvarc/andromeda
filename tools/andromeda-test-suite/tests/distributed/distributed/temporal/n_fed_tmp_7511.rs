@@ -1,4 +1,4 @@
-//! A source of a split query is asked for the instances of every dataset.
+//! A source of a split query with a filter is asked for the instances of every dataset.
 
 use andromeda_test_suite::{
     broker,
@@ -15,14 +15,14 @@ use googletest::prelude::*;
 use http::{Method, StatusCode};
 use ngsi_ld::model::{Input, evolution::TemporalEntity};
 
-/// Pins: Query Temporal Evolution naming the `datasetId` a forwards it to a source without `splitEntities`, and none with
-/// it, in the normalized representation and as `aggregatedValues`
+/// Pins: Query Temporal Evolution with q=humidity==40 naming the `datasetId` a forwards it to a source without
+/// `splitEntities`, and none with it, in the normalized representation and as `aggregatedValues`
 /// Clause: 5.7.4.4
 /// Recorded: a split query's filters read the instances of every dataset of the aggregated entity, so a source asked for
 /// one dataset would hide the rest from them
 #[gtest]
 #[tokio::test]
-async fn n_fed_tmp_7511_a_source_of_a_split_query_is_asked_for_every_dataset() -> Result<()> {
+async fn n_fed_tmp_7511_a_source_of_a_filtered_split_query_is_asked_for_every_dataset() -> Result<()> {
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let source = ContextSource::start().await?;
@@ -42,7 +42,12 @@ async fn n_fed_tmp_7511_a_source_of_a_split_query_is_asked_for_every_dataset() -
     let naming = SourceRequest::new(Method::GET, path).query("datasetId", &dataset);
     let silent = SourceRequest::new(Method::GET, path).without_query("datasetId");
     let mut selecting = WINDOW.to_vec();
-    selecting.extend([("type", room.entity_type.as_str()), ("attrs", "temperature"), ("datasetId", &dataset)]);
+    selecting.extend([
+        ("type", room.entity_type.as_str()),
+        ("attrs", "temperature"),
+        ("q", "humidity==40"),
+        ("datasetId", &dataset),
+    ]);
     for representation in [vec![], vec![("format", "aggregatedValues"), ("aggrMethods", "totalCount")]] {
         for (split, others) in [("true", &naming), ("false", &silent)] {
             let before = source.received_matching(others).await?.len();

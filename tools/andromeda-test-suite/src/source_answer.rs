@@ -4,7 +4,7 @@
 use http::{
     HeaderValue,
     StatusCode,
-    header::{CONTENT_TYPE, LINK},
+    header::{CONTENT_RANGE, CONTENT_TYPE, LINK},
 };
 use iri_rs::IriRefBuf;
 use ngsi_ld::{
@@ -45,8 +45,20 @@ pub fn entity(entity: &Entity<Output>) -> ResponseTemplate {
 /// ones a client builds.
 #[must_use]
 pub fn temporal_entities(entities: &[TemporalEntity<Input>]) -> ResponseTemplate {
+    json(StatusCode::OK, temporal_entities_body(entities))
+}
+
+/// 206 Partial Content holding `entities` as [`temporal_entities`] does, from a source that stopped short of the window
+/// where `range`, its `Content-Range` (clause 6.3.10), ends.
+#[must_use]
+pub fn partial_temporal_entities(entities: &[TemporalEntity<Input>], range: HeaderValue) -> ResponseTemplate {
+    json(StatusCode::PARTIAL_CONTENT, temporal_entities_body(entities)).insert_header(CONTENT_RANGE, range)
+}
+
+/// `entities` in normalized temporal representation, as one JSON array.
+fn temporal_entities_body(entities: &[TemporalEntity<Input>]) -> String {
     let items: Vec<String> = entities.iter().map(|entity| entity.render(Lossless::Normalized).to_string()).collect();
-    json(StatusCode::OK, format!("[{}]", items.join(",")))
+    format!("[{}]", items.join(","))
 }
 
 /// 200 OK holding the temporal evolution `entity` in normalized temporal representation, as a source answers

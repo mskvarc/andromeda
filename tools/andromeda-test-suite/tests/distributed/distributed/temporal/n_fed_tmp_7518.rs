@@ -22,11 +22,11 @@ type Asked<'r> = (Option<&'r str>, Option<&'r str>);
 type Case<'r> = (&'r [(&'r str, &'r str)], &'r [Asked<'r>]);
 
 /// Pins: Query Temporal Evolution under `splitEntities` naming the `datasetId` a and no filter sends a source one request
-/// naming it, normalized, with lastN=2 and as `aggregatedValues`; with attrs=temperature beside lastN=2 it sends one
-/// naming the `datasetId` and lastN=2 and one naming no `datasetId` and lastN=1
+/// naming it, normalized, with lastN=2 and as `aggregatedValues`; with attrs=temperature beside each of them it sends
+/// that request and one naming no `datasetId` and lastN=1
 /// Clause: 5.7.4.4, 5.12
 /// Recorded: the filters and the Attributes of the query read every dataset of the aggregated entities, and the instances
-/// of the named ones are kept afterwards (step S8). Without either the source keeps them itself, as it does the last two
+/// of the named ones are kept afterwards (step S8). Without a filter the source keeps them itself, as it does the last two
 /// of them; the Attributes select by the latest instance of any dataset, which is asked for apart
 #[gtest]
 #[tokio::test]
@@ -50,11 +50,17 @@ async fn n_fed_tmp_7518_a_source_keeps_the_datasets_nothing_else_reads() -> Resu
     let mut selecting = WINDOW.to_vec();
     selecting.extend([("type", room.entity_type.as_str()), ("datasetId", &dataset), ("splitEntities", "true")]);
     let named = Some(dataset.as_str());
-    let cases: [Case<'_>; 4] = [
+    let selection = (None, Some("1"));
+    let cases: [Case<'_>; 6] = [
         (&[], &[(named, None)]),
         (&[("lastN", "2")], &[(named, Some("2"))]),
         (&[("format", "aggregatedValues"), ("aggrMethods", "totalCount")], &[(named, None)]),
-        (&[("attrs", "temperature"), ("lastN", "2")], &[(named, Some("2")), (None, Some("1"))]),
+        (&[("attrs", "temperature")], &[(named, None), selection]),
+        (&[("attrs", "temperature"), ("lastN", "2")], &[(named, Some("2")), selection]),
+        (
+            &[("attrs", "temperature"), ("format", "aggregatedValues"), ("aggrMethods", "totalCount")],
+            &[(named, None), selection],
+        ),
     ];
     let mut before = 0;
     for (parameters, expected) in cases {

@@ -8,43 +8,50 @@
 //! entities missing from its aggregates join its answer with those instances.
 //! They count as held by the source from there on, and this broker asks for
 //! their whole history and aggregates it itself.
+//!
+//! Sources that keep the datasets a query names are asked the same of every
+//! dataset, for the `attrs` list to select by: one request finds what they did
+//! not aggregate and what the list reads beside their aggregates.
 
 use crate::temporal::{
-    ContextSpec,
     ProblemResponse,
-    TemporalQueryParameters,
     aggregate_gap::AggregateGap,
     query::{
+        dataset_keeping::DatasetKeeping,
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
+        in_effect_gathering::GatheringRequest,
         split_contribution::ContributionShape,
+        undecided_parts::undecided_entities,
     },
 };
-use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{aggregation_gathering::AggregationGathering, outcome::ForwardedTemporalEntities, source_reach::SourceReach};
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use axum::http::Uri;
+use andromeda_temporal::service::TemporalService;
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 
-/// `answered`, what the sources answered `params` with under `shape`, joined by
-/// the entities they hold and did not aggregate, each with its latest
-/// instances. A source found to hold them is no longer refusing.
+/// `answered`, what the sources answered the query of `request` with under
+/// `shape`, joined by the entities they hold and did not aggregate, each with
+/// its latest instances. A source found to hold them is no longer refusing.
 ///
 /// Nothing more is asked unless the sources were asked for their aggregates
-/// and those leave a gap, and then only of the sources that left it.
+/// and those leave a gap, and then only of the sources that left it, or of
+/// every one where `keeping` has the `attrs` list select by the same instances.
+///
+/// An entity that joins from an answer cut short, which names no listed
+/// attribute of it, is undecided (clause 6.3.10).
 ///
 /// # Errors
 ///
-/// The failures of [`forward_temporal_history`].
-pub(crate) async fn with_unaggregated_parts(
+/// The failures of [`forward_temporal_history`], and the classified failure of
+/// expanding a name of the `attrs` list.
+pub(super) async fn with_unaggregated_parts(
+    service: &TemporalService,
     sources: TemporalForwarding<'_>,
-    shape: ContributionShape,
-    target: &ContextTarget,
-    params: &TemporalQueryParameters,
-    context: &ContextSpec,
-    instance: &Uri,
+    request: GatheringRequest<'_>,
+    (shape, keeping): (ContributionShape, DatasetKeeping),
     answered: Option<ForwardedHistory>,
 ) -> Result<Option<ForwardedHistory>, ProblemResponse> {
     let ContributionShape::HubAggregated(AggregationGathering::OverlapsAgain) = shape else {
@@ -53,7 +60,8 @@ pub(crate) async fn with_unaggregated_parts(
     let Some(mut history) = answered else {
         return Ok(None);
     };
-    let Some(asked) = asked_for_their_latest(AggregateGap::of(params, sources.split), &history) else {
+    let GatheringRequest { target, query } = request;
+    let Some(asked) = asked_for_their_latest(AggregateGap::of(query.params, sources.split), keeping, &history) else {
         return Ok(Some(history));
     };
     let sources = TemporalForwarding {
@@ -61,23 +69,36 @@ pub(crate) async fn with_unaggregated_parts(
         round: ForwardingRound::FollowUp { asked },
         ..sources
     };
-    let latest = forward_temporal_history(sources, QueryScope::Distributed, target, &params.latest_in_window(), context, instance).await?;
+    let latest = query.params.latest_in_window();
+    let latest = forward_temporal_history(sources, QueryScope::Distributed, target, &latest, query.context, query.instance).await?;
     if let Some(latest) = latest {
+        // The latest instances are of every dataset, so an answer is silent of an attribute only past its cut.
+        let open = undecided_entities(service, (sources.split, DatasetKeeping::Sources), request, &latest).await?;
         join_latest(&mut history, latest);
+        let joined = unaggregated_entities(&history.sources).filter(|entity_id| open.contains(*entity_id));
+        history.undecided.extend(joined.cloned()); // clone: the set outlives the answers it is read from
     }
     Ok(Some(history))
 }
 
-/// The registrations of `history` whose aggregates leave `gap`, or `None` when
-/// none does.
+/// The registrations of `history` whose aggregates leave `gap`, or whose
+/// instances of every dataset select as `keeping` says; `None` when there is no
+/// such registration.
 ///
 /// A source told every Attribute the client asks for judged them all: it
-/// refused, and is asked, or it answered, and its answer stands.
-fn asked_for_their_latest(gap: AggregateGap, history: &ForwardedHistory) -> Option<SourceReach<'_>> {
-    match gap {
-        AggregateGap::Closed => None,
-        AggregateGap::Refusal => (!history.refusing.is_empty()).then_some(SourceReach::Among(&history.refusing)),
-        AggregateGap::Omission => history
+/// refused, and is asked, or it answered, and its answer stands. A registration
+/// that lists none of the named datasets was not asked for its aggregates, so
+/// where the instances select, those that answered are not all there are.
+fn asked_for_their_latest(gap: AggregateGap, keeping: DatasetKeeping, history: &ForwardedHistory) -> Option<SourceReach<'_>> {
+    match (keeping, gap) {
+        (DatasetKeeping::SourcesBesideSelection, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => {
+            Some(SourceReach::Excluding(&history.failing))
+        }
+        (DatasetKeeping::Sources | DatasetKeeping::Merge, AggregateGap::Closed) => None,
+        (DatasetKeeping::Sources | DatasetKeeping::Merge, AggregateGap::Refusal) => {
+            (!history.refusing.is_empty()).then_some(SourceReach::Among(&history.refusing))
+        }
+        (DatasetKeeping::Sources | DatasetKeeping::Merge, AggregateGap::Omission) => history
             .sources
             .iter()
             .filter_map(|source| source.registration_id.as_ref())
@@ -207,7 +228,7 @@ fn times_held<'a>(answers: impl IntoIterator<Item = &'a ForwardedTemporalEntitie
 
 /// The entities of `sources` held as instances where aggregates were asked for:
 /// the ones their source did not aggregate.
-pub(crate) fn unaggregated_entities(sources: &[ForwardedTemporalEntities]) -> impl Iterator<Item = &Identifier> {
+pub(super) fn unaggregated_entities(sources: &[ForwardedTemporalEntities]) -> impl Iterator<Item = &Identifier> {
     sources.iter().flat_map(|source| source.entities.iter()).filter_map(|entity| match entity {
         TemporalHistory::Instances(document) => document.id(),
         TemporalHistory::Aggregates(_) => None,

@@ -18,7 +18,6 @@ use crate::temporal::{
         dataset_keeping::DatasetKeeping,
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
-        split_contribution::ContributionShape,
     },
 };
 use andromeda_entity_map::contribution::SourceContribution;
@@ -95,8 +94,7 @@ impl GatheredKeys {
 
 /// Ask the sources for the key instances of every entity the query of
 /// `request` may answer: those `held_here` names, and those they answered it
-/// with in `history` as `shape` says. Nothing is asked when no attribute keys
-/// its aggregates.
+/// with in `history`. Nothing is asked when no attribute keys its aggregates.
 ///
 /// # Errors
 ///
@@ -106,7 +104,6 @@ pub(crate) async fn gather_key_instances(
     service: &TemporalService,
     sources: TemporalForwarding<'_>,
     request: GatheringRequest<'_>,
-    shape: ContributionShape,
     held_here: &HashSet<Identifier>,
     history: Option<&ForwardedHistory>,
 ) -> Result<GatheredKeys, ProblemResponse> {
@@ -136,7 +133,7 @@ pub(crate) async fn gather_key_instances(
         },
         ..sources
     };
-    let keeping = DatasetKeeping::of(query.params, sources.split, shape);
+    let keeping = DatasetKeeping::of(query.params, sources.split);
     if asked_apart(sources.split, keeping, query.params) {
         let inside = query.params.key_instances_in_window(&keys.attributes, named());
         let answered = forward_temporal_history(

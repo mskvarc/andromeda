@@ -2,6 +2,7 @@ use crate::{
     temporal::{
         aggregate_gap::AggregateGap,
         query::{
+            dataset_keeping::DatasetKeeping,
             forwarding::ForwardedHistory,
             unaggregated_parts::{asked_for_their_latest, join_latest, unaggregated_entities},
         },
@@ -249,6 +250,8 @@ async fn the_entities_of_a_source_that_left_no_entry_join_the_history() {
 /// A source told every Attribute the client asks for judged them all, so only
 /// the one that refused is asked for its latest instances; one told too few
 /// may have left an entity out of its answer, so every one that answered is.
+/// Where the instances also select by the datasets their sources leave out, one
+/// that was not asked for its aggregates may hold them alone.
 #[tokio::test]
 async fn only_the_sources_that_left_the_gap_are_asked_again() {
     let mut history = history(
@@ -259,17 +262,25 @@ async fn only_the_sources_that_left_the_gap_are_asked_again() {
         &["refusing"],
     );
     history.failing = vec![registration("failing")];
-    let asked = |gap: AggregateGap| -> Vec<&str> {
-        asked_for_their_latest(gap, &history).map_or_default(|reach| {
-            ["answering", "refusing", "failing"]
+    let asked = |gap: AggregateGap, keeping: DatasetKeeping| -> Vec<&str> {
+        asked_for_their_latest(gap, keeping, &history).map_or_default(|reach| {
+            ["answering", "refusing", "failing", "silent"]
                 .into_iter()
                 .filter(|name| reach.admits(&registration(name)))
                 .collect()
         })
     };
-    pretty_assertions::assert_eq!(asked(AggregateGap::Closed), Vec::<&str>::new());
-    pretty_assertions::assert_eq!(asked(AggregateGap::Refusal), vec!["refusing"]);
-    pretty_assertions::assert_eq!(asked(AggregateGap::Omission), vec!["answering", "refusing"]);
+    pretty_assertions::assert_eq!(asked(AggregateGap::Closed, DatasetKeeping::Sources), Vec::<&str>::new());
+    pretty_assertions::assert_eq!(asked(AggregateGap::Refusal, DatasetKeeping::Sources), vec!["refusing"]);
+    let every_other = vec!["answering", "refusing", "silent"];
+    pretty_assertions::assert_eq!(asked(AggregateGap::Omission, DatasetKeeping::Sources), every_other);
+    pretty_assertions::assert_eq!(asked(AggregateGap::Omission, DatasetKeeping::SourcesBesideSelection), every_other);
     history.refusing.clear();
-    pretty_assertions::assert_eq!(asked_for_their_latest(AggregateGap::Refusal, &history), None);
+    pretty_assertions::assert_eq!(asked_for_their_latest(AggregateGap::Refusal, DatasetKeeping::Sources, &history), None);
+    history.sources.clear();
+    pretty_assertions::assert_eq!(asked_for_their_latest(AggregateGap::Omission, DatasetKeeping::Sources, &history), None);
+    assert!(
+        asked_for_their_latest(AggregateGap::Omission, DatasetKeeping::SourcesBesideSelection, &history)
+            .is_some_and(|reach| reach.admits(&registration("silent")) && !reach.admits(&registration("failing")))
+    );
 }

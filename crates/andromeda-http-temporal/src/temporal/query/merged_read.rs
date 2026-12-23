@@ -172,7 +172,7 @@ async fn reduced_merge(
         join_listed_past_the_cut(service, sources, gathering, merge.shape, merge.held_here, history).await?;
     }
     let selected = selected_entities(service, merge, forwarded.as_ref(), instance).await?;
-    let mut keys = gather_key_instances(service, sources, gathering, merge.shape, merge.held_here, forwarded.as_ref()).await?;
+    let mut keys = gather_key_instances(service, sources, gathering, merge.held_here, forwarded.as_ref()).await?;
     let regrouping = if keys.keys.is_some() {
         let answered: HashSet<&Identifier> = answered_parts(forwarded.as_ref()).filter_map(TemporalHistory::id).collect();
         let elsewhere = |entity_id: &Identifier| answered.contains(entity_id) || merge.contributed.contains(entity_id);

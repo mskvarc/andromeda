@@ -68,7 +68,7 @@ pub(super) async fn undecided_entities(
 }
 
 /// Whether `source` stopped short of the end of the window.
-const fn is_partial(source: &ForwardedTemporalEntities) -> bool {
+pub(super) const fn is_partial(source: &ForwardedTemporalEntities) -> bool {
     !source.partial_pages.is_empty()
 }
 
@@ -99,7 +99,7 @@ pub(super) async fn join_listed_past_the_cut(
         ContributionShape::AsAnswered => {}
         ContributionShape::GatheredWhole(_) | ContributionShape::HubAggregated(_) => return Ok(()),
     }
-    let keeping = DatasetKeeping::of(request.query.params, sources.split, shape);
+    let keeping = DatasetKeeping::of(request.query.params, sources.split);
     match keeping {
         DatasetKeeping::Sources | DatasetKeeping::Merge => {}
         DatasetKeeping::SourcesBesideSelection => return Ok(()),
@@ -202,10 +202,10 @@ async fn listed_instances(
     Ok(answers)
 }
 
-/// Keep of what the sources hold past the cut of their aggregates only the
-/// entities with an attribute the request's `attrs` lists. The ones still
-/// undecided, whose latest instances a source cut short as well, are asked for
-/// their listed attributes alone.
+/// Keep of the instances asked for beside the aggregates of `history` only the
+/// attributes the request's `attrs` lists, and the entities with one. The ones
+/// still undecided, whose latest instances a source cut short as well, are asked
+/// for their listed attributes alone.
 ///
 /// # Errors
 ///
@@ -238,8 +238,8 @@ pub(super) async fn settle_past_the_cut(
     Ok(())
 }
 
-/// Keep of `parts` only the ones of entities one of them holds a listed
-/// attribute of.
+/// Reduce `parts` to the attributes the request lists, and leave out one that
+/// holds none of them.
 ///
 /// # Errors
 ///
@@ -249,10 +249,8 @@ async fn keep_listed(service: &TemporalService, request: GatheringRequest<'_>, p
         return Ok(());
     }
     let query = request.query;
-    let listed = service
-        .selected_by_a_part(&*parts, query.params, query.context)
+    service
+        .select_by_attributes(parts, query.params, query.context, &HashSet::new())
         .await
-        .with_instance(query.instance)?;
-    parts.retain(|part| part.id().is_some_and(|entity_id| listed.contains(entity_id)));
-    Ok(())
+        .with_instance(query.instance)
 }

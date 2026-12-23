@@ -13,9 +13,9 @@
 //! `stddev` is (Tables 4.5.19.1-1 and 4.5.19.1-2) and has a value there, so it
 //! is read in the place of the deviation.
 //!
-//! A source of a split query answers the aggregates of every dataset. Step S8 of
-//! clause 5.7.4.4 leaves out those of the datasets the query does not name
-//! before anything is aggregated, so they judge nothing.
+//! Step S8 of clause 5.7.4.4 leaves out the instances of the datasets the query
+//! does not name before anything is aggregated, so an aggregate a source answers
+//! of one of them judges nothing.
 
 use crate::{aggregation_eligibility::counting_only, error::TemporalError, service::TemporalService};
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};

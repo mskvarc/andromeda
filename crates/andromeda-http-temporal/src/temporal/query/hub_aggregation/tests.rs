@@ -1,14 +1,26 @@
 use crate::{
-    temporal::query::{
-        forwarding::ForwardedHistory,
-        hub_aggregation::{HubAggregates, asked_documents, entities_asked_again, overlapping_entities, parts_by_entity, with_local_parts},
-        key_instances::GatheredKeys,
-        merged_history::MergedTemporalHistory,
+    temporal::{
+        TemporalQueryParameters,
+        query::{
+            forwarding::ForwardedHistory,
+            hub_aggregation::{
+                HubAggregates,
+                asked_documents,
+                entities_asked_again,
+                overlapping_entities,
+                parts_by_entity,
+                parts_past_the_cut,
+                with_local_parts,
+            },
+            key_instances::GatheredKeys,
+            merged_history::MergedTemporalHistory,
+        },
     },
     test_history::{held_aggregates, held_history},
 };
 use andromeda_federation::{
     outcome::ForwardedTemporalEntities,
+    partial_page::PartialPage,
     result_budget::{ResultBudget, ResultLimits},
 };
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
@@ -130,9 +142,52 @@ async fn an_entity_its_source_did_not_aggregate_or_judge_is_asked_again_beside_t
         past_the_cut: Vec::new(),
     };
     pretty_assertions::assert_eq!(
-        entities_asked_again(&local, &answered),
+        entities_asked_again(&local, &answered, &TemporalQueryParameters::default()),
         [1, 3, 4, 5].map(|number| id(&format!("urn:ngsi-ld:Vehicle:{number}")))
     );
+}
+
+/// The latest instance that selects an entity its aggregates say nothing of
+/// lies past the cut of the source that stopped short (vehicle 1), and is
+/// history its source did not aggregate where that one did not (vehicle 3),
+/// whatever another source did. One of a dataset the query does not name
+/// (vehicle 2) is neither: step S8 of clause 5.7.4.4 leaves it out.
+#[tokio::test]
+async fn an_instance_of_a_named_dataset_alone_is_aggregated_past_a_cut_or_asked_for() {
+    let params: TemporalQueryParameters = serde_urlencoded::from_str("attrs=speed&datasetId=urn:ngsi-ld:Dataset:a").expect("a valid temporal query");
+    let vehicles = |numbers: &[u32]| -> Vec<Identifier> { numbers.iter().map(|number| id(&format!("urn:ngsi-ld:Vehicle:{number}"))).collect() };
+    for (partial_pages, past_the_cut, asked_again) in [(vec![PartialPage::Unranged], vec![1], vec![3]), (Vec::new(), vec![], vec![1, 3])] {
+        let mut selecting = vec![vehicle(2, &[1]).await];
+        for number in [1, 3] {
+            let named = held_history(json!({
+                "id": format!("urn:ngsi-ld:Vehicle:{number}"),
+                "type": "Vehicle",
+                "speed": [{"type": "Property", "value": 1, "observedAt": "2024-01-01T00:00:00Z", "datasetId": "urn:ngsi-ld:Dataset:a"}],
+            }));
+            selecting.push(named.await);
+        }
+        let answered = ForwardedHistory {
+            sources: vec![
+                ForwardedTemporalEntities {
+                    partial_pages,
+                    ..answered(vec![aggregated_vehicle(1), aggregated_vehicle(2)])
+                },
+                answered(vec![aggregated_vehicle(3)]),
+            ],
+            budget: ResultBudget::new(ResultLimits {
+                distinct_entities: NonZeroU32::MIN,
+                source_rows: NonZeroU32::MIN,
+            }),
+            refusing: Vec::new(),
+            failing: Vec::new(),
+            unjudged: Vec::new(),
+            undecided: HashSet::new(),
+            past_the_cut: selecting,
+        };
+        let parts = parts_past_the_cut(&answered, &params, |_| false);
+        pretty_assertions::assert_eq!(parts.into_iter().map(|(entity_id, _)| entity_id).collect::<Vec<_>>(), vehicles(&past_the_cut));
+        pretty_assertions::assert_eq!(entities_asked_again(&HashSet::new(), &answered, &params), vehicles(&asked_again));
+    }
 }
 
 /// The instances that told of an unaggregated entity are no aggregate: the

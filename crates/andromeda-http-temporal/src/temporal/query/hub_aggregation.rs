@@ -17,7 +17,8 @@
 //! short of an Attribute the query lists is aggregated over the latest instance
 //! that showed the Attribute, which lies past the page: the response names the
 //! Attribute as the store names one of an entity held here, and the next page
-//! holds its values.
+//! holds its values. One the list selects by an instance of a dataset the query
+//! does not name has nothing to aggregate.
 
 use crate::temporal::{
     ProblemResponse,
@@ -32,6 +33,7 @@ use crate::temporal::{
         merged_history::MergedTemporalHistory,
         split_contribution::ContributionShape,
         unaggregated_parts::unaggregated_entities,
+        undecided_parts::is_partial,
         whole_range_join::close_hub_aggregates,
     },
 };
@@ -45,8 +47,9 @@ use andromeda_federation::{
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
-use andromeda_temporal::{merged_parts::EntityParts, query_reading::QueryReading, service::TemporalService};
+use andromeda_temporal::{dataset_narrowing::holds_a_selected_dataset, merged_parts::EntityParts, query_reading::QueryReading, service::TemporalService};
 use axum::http::Uri;
 use std::collections::HashSet;
 
@@ -131,11 +134,13 @@ pub(crate) async fn aggregate_at_hub(
             parts_by_entity(instance_documents(&history.sources).cloned()),
             Vec::new(),
         ),
-        AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(&held, history)).await?,
+        AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(&held, history, request.query.params)).await?,
     };
     // clone: the set outlives the parts, which the ones past the cut join
     let mut merged: HashSet<Identifier> = parts.iter().map(|(entity_id, _)| entity_id.clone()).collect();
-    let past_the_cut = parts_past_the_cut(history, |entity_id| held.contains(entity_id) || merged.contains(entity_id));
+    let past_the_cut = parts_past_the_cut(history, request.query.params, |entity_id| {
+        held.contains(entity_id) || merged.contains(entity_id)
+    });
     merged.extend(past_the_cut.iter().map(|(entity_id, _)| entity_id.clone()));
     parts.extend(past_the_cut);
     let (parts, merged) = (parts, merged);
@@ -218,21 +223,53 @@ fn with_local_parts(read: &HashSet<Identifier>, parts: Vec<(Identifier, Vec<Temp
 }
 
 /// The latest instances of each entity of `history` that holds a listed
-/// attribute past the cut of its aggregates, but of those `merged` says are
-/// aggregated over more, or selected by what is held here.
-fn parts_past_the_cut(history: &ForwardedHistory, merged: impl Fn(&Identifier) -> bool) -> Vec<(Identifier, Vec<TemporalDocument>)> {
+/// attribute, of a dataset `params` names, past the cut of its aggregates, but
+/// of those `merged` says are aggregated over more, or selected by what is held
+/// here. An entity whose source did not stop short has none.
+fn parts_past_the_cut(
+    history: &ForwardedHistory,
+    params: &TemporalQueryParameters,
+    merged: impl Fn(&Identifier) -> bool,
+) -> Vec<(Identifier, Vec<TemporalDocument>)> {
+    let cut = entities_cut_short(&history.sources);
+    let latest = of_named_datasets(&history.past_the_cut, params)
+        .filter(|document| document.id().is_some_and(|entity_id| cut.contains(entity_id) && !merged(entity_id)));
     // clone: the sources' answers stay with the history the entities are selected from
-    let latest = history.past_the_cut.iter().filter_map(TemporalHistory::instances).cloned();
-    parts_by_entity(latest.filter(|document| document.id().is_some_and(|entity_id| !merged(entity_id))))
+    parts_by_entity(latest.cloned())
+}
+
+/// The entities of `sources` an answer that stopped short of the window holds.
+fn entities_cut_short(sources: &[ForwardedTemporalEntities]) -> HashSet<&Identifier> {
+    sources
+        .iter()
+        .filter(|source| is_partial(source))
+        .flat_map(|source| source.entities.iter().filter_map(TemporalHistory::id))
+        .collect()
+}
+
+/// The documents of `latest` that hold an instance of a dataset `params` names,
+/// or every one when it names none.
+fn of_named_datasets<'h>(latest: &'h [TemporalHistory], params: &TemporalQueryParameters) -> impl Iterator<Item = &'h TemporalDocument> {
+    let datasets = DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default());
+    latest
+        .iter()
+        .filter_map(TemporalHistory::instances)
+        .filter(move |document| holds_a_selected_dataset(document, &datasets))
 }
 
 /// The entities whose instances the sources are asked for in a second round:
 /// those more than one part answered, those a source did not aggregate, and
-/// those its aggregates leave a requested Attribute of unjudged.
-fn entities_asked_again(local: &HashSet<Identifier>, answered: &ForwardedHistory) -> Vec<Identifier> {
+/// those its aggregates leave a requested Attribute of unjudged, or say nothing
+/// of although the source did not stop short of the instance of a dataset
+/// `params` names that shows it.
+fn entities_asked_again(local: &HashSet<Identifier>, answered: &ForwardedHistory, params: &TemporalQueryParameters) -> Vec<Identifier> {
     let mut asked = overlapping_entities(local, &answered.sources);
+    let cut = entities_cut_short(&answered.sources);
+    let shown_apart = of_named_datasets(&answered.past_the_cut, params)
+        .filter_map(TemporalDocument::id)
+        .filter(|entity_id| !cut.contains(*entity_id));
     // clone: the second round's query owns the identifiers it names
-    asked.extend(unaggregated_entities(&answered.sources).chain(&answered.unjudged).cloned());
+    asked.extend(unaggregated_entities(&answered.sources).chain(&answered.unjudged).chain(shown_apart).cloned());
     asked.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
     asked.dedup();
     asked

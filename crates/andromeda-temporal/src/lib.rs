@@ -91,6 +91,8 @@ pub mod result_bound;
 /// Whether one scope entry is an event or an assertion of the Scope in force.
 pub mod scope_entry_kind;
 pub mod scope_observation;
+/// The instances a source answers only for the `attrs` list to select its entity by.
+mod selecting_instances;
 pub mod service;
 /// The bounds one temporal service applies to what a request may ask of it.
 pub mod service_limits;

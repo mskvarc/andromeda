@@ -2,16 +2,17 @@
 //! (clause 5.7.4.4 step S8).
 //!
 //! The store keeps the instances of the named datasets of the history this
-//! broker holds. A split query with a filter or an `attrs` list is forwarded
-//! without them, since those read the instances of every dataset of a merged
-//! entity, so what the sources answered is narrowed here, once the filters and
-//! the list selected the entities. "Remove all Attributes without remaining
+//! broker holds. The filters and the `attrs` list of a split query read the
+//! instances of every dataset of a merged entity, so the sources answer some of
+//! the others: every one of them for a filter, the latest of each listed
+//! attribute for the list. What they answered is narrowed here, once the filters
+//! and the list selected the entities. "Remove all Attributes without remaining
 //! Attribute instances" reads no Entity, so one left without any stays.
 //!
-//! An aggregate is of the instances of one dataset, so a source's aggregates of
-//! the others are left out whole.
+//! An aggregate is of the instances of one dataset, so an aggregate a source
+//! answered of another is left out whole.
 
-use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_ngsi_ld_render::temporal::entity::is_scope_attribute;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
@@ -36,15 +37,27 @@ pub fn narrow_to_datasets(histories: &mut [TemporalHistory], params: &TemporalQu
     }
 }
 
+/// Whether step S8 leaves `document` an instance of an Attribute under
+/// `datasets`, the ones the query names. A query that names none leaves every
+/// document as it is, one without an instance included.
+#[must_use]
+pub fn holds_a_selected_dataset(document: &TemporalDocument, datasets: &DatasetFilter) -> bool {
+    *datasets == DatasetFilter::Unfiltered
+        || document
+            .instances()
+            .any(|(name, instance)| !is_scope_attribute(name) && datasets.selects(instance.dataset_id()))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
         answered_fixture::answered,
-        dataset_narrowing::narrow_to_datasets,
+        dataset_narrowing::{holds_a_selected_dataset, narrow_to_datasets},
         gathered_fixture::{BRAND, SCOPE, SPEED, held_names},
     };
     use andromeda_json_literal::raw_json::RawJson;
     use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory};
+    use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
@@ -82,6 +95,9 @@ mod tests {
         ] {
             let params: TemporalQueryParameters = serde_urlencoded::from_str(named).expect("a valid temporal query");
             let mut histories = [vehicle().await];
+            let datasets = DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default());
+            let left = histories[0].instances().is_some_and(|document| holds_a_selected_dataset(document, &datasets));
+            assert_eq!(left, attributes != [SCOPE], "{named}");
             narrow_to_datasets(&mut histories, &params);
             assert_eq!(held_names(&histories), [attributes], "{named}");
             assert_eq!(histories[0].instance_count(), instances, "{named}");
