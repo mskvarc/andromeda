@@ -39,6 +39,12 @@ impl SettledStretch {
         }
     }
 
+    /// Whether the whole window is settled, so that no later pass reads the rest
+    /// of it.
+    pub(super) const fn is_whole(self) -> bool {
+        self.since.is_none()
+    }
+
     /// The part of `window` settled.
     pub(super) fn of(self, window: TimeInterval) -> TimeInterval {
         match self.since {

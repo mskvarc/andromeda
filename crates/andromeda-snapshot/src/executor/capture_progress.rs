@@ -1,7 +1,7 @@
 //! How far the capture of one snapshot temporal query is, across its passes
 //! over the Context Sources (clauses 5.7.4.4 and 5.16.1.4).
 
-use crate::executor::{merged_last_n::MergedLastN, source_parts::SourceParts, source_pass::SourcePass};
+use crate::executor::{merged_last_n::MergedLastN, source_parts::SourceParts, source_pass::SourcePass, stored_versions::StoredVersions};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use std::collections::HashSet;
 
@@ -21,6 +21,8 @@ pub(super) struct CaptureProgress {
     /// without one, and for one no source contributed an entity to, whose
     /// entities this broker's own read holds to it.
     pub(super) last_n: Option<MergedLastN>,
+    /// The versions stored of the instances a later page may hold in another one.
+    pub(super) versions: StoredVersions,
     /// The entities whose part held here every later pass reads a stretch of,
     /// each once.
     pub(super) read_on: Vec<Identifier>,

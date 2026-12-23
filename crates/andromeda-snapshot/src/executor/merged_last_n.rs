@@ -5,7 +5,8 @@
 //! Entities holds every entity of a collection a source answered an entity of to
 //! it. The pages of a capture settle an entity from its most recent instance on,
 //! so each keeps what the more recent ones left room for, and nothing stored is
-//! taken back.
+//! taken back. An instance a more recent page stored in another version is not
+//! among those a page brings here, so it counts once.
 
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_document::{TemporalDocument, last_instances::KeptInstances};

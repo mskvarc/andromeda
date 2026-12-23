@@ -10,6 +10,11 @@
 //! lists keep (clause 5.7.4.5), and one left no member is not captured. An entity
 //! a filter leaves no instance is captured without one, as the query answers it.
 //! `lastN` is last: it counts the instances every other step left.
+//!
+//! The parts of an entity can take several pages, which hold two versions of an
+//! instance apart. One an earlier page stored is the same instance (clause
+//! 4.5.5.3): it is stored again only in a more current version, and counts once
+//! towards `lastN`, where the pages met it first.
 
 use crate::{
     error::SnapshotError,
@@ -18,6 +23,7 @@ use crate::{
         execution_failure::ExecutionFailure,
         merged_last_n::MergedLastN,
         status::failure_detail,
+        stored_versions::{LaterVersions, StoredVersions},
         temporal_capture::TemporalCapture,
         temporal_failure::{TemporalStep, temporal_failure},
     },
@@ -53,6 +59,18 @@ pub(super) struct PageSelection<'p> {
     pub(super) projection: &'p ExpandedProjection,
 }
 
+/// What the pages before this one stored of its entities, and what the ones after
+/// it have to know of this one.
+pub(super) struct OtherPages<'p> {
+    /// The `lastN` of a query a source contributed to, and how much of it is
+    /// used up; `None` for every other query.
+    pub(super) last_n: Option<&'p mut MergedLastN>,
+    /// The versions stored so far.
+    pub(super) versions: &'p mut StoredVersions,
+    /// The entities whose versions this page stores are remembered.
+    pub(super) later: LaterVersions<'p>,
+}
+
 /// What came of reducing a page to what it stores.
 pub(super) enum ReducedPage {
     /// The evolutions to store.
@@ -62,8 +80,7 @@ pub(super) enum ReducedPage {
 }
 
 /// The evolutions a page of `pass` stores: `parts` merged, and reduced to what
-/// the query of `capture` keeps of them, `last_n` holding what is left to the
-/// `lastN` of a query a source contributed to.
+/// the query of `capture` keeps of them beside what `others` stored.
 ///
 /// # Errors
 ///
@@ -75,7 +92,7 @@ pub(super) async fn reduced_page(
     pass: CapturePass<'_>,
     parts: PageParts,
     selection: PageSelection<'_>,
-    last_n: Option<&mut MergedLastN>,
+    others: OtherPages<'_>,
 ) -> Result<ReducedPage, SnapshotError> {
     let mut merged = merge_temporal_query_results(
         parts.held_here,
@@ -101,9 +118,14 @@ pub(super) async fn reduced_page(
         Ok(documents) => documents,
         Err(failure) => return Ok(ReducedPage::Ended(failure)),
     };
-    if let Some(last_n) = last_n {
-        last_n.cut(&mut documents);
+    let replacing = others.versions.settle(&mut documents);
+    match others.last_n {
+        Some(last_n) => last_n.cut(&mut documents),
+        // A later page of what is held here names no type the first did not.
+        None => documents.retain(|document| document.instance_count() > 0 || !others.versions.hold(document.id())),
     }
+    documents.extend(replacing);
+    others.versions.remember(&documents, others.later);
     Ok(ReducedPage::Stored(documents))
 }
 

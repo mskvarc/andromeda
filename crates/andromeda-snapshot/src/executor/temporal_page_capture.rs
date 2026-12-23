@@ -15,6 +15,13 @@
 //! bounds what is read, and the merged entity is held to it last. Its instances
 //! settle from the most recent end: a page stores those of the stretch every
 //! holder was read for, and leaves the older ones to the next.
+//!
+//! Two holders can have one instance in two versions, which different pages then
+//! hold. Under `lastN` every version stored is remembered while a page may
+//! follow, no more than `lastN` of each Attribute of an entity. Without `lastN` the first page
+//! of what is held here stores everything the sources answered of the entities,
+//! and only its versions are remembered, for the other pages of the same pass:
+//! those of every page would be the whole history.
 
 use crate::{
     error::SnapshotError,
@@ -24,8 +31,9 @@ use crate::{
         captured_pass::CapturePass,
         execution_failure::ExecutionFailure,
         instance_walk::{InstanceWalk, WalkProgress},
-        merged_page::{PageParts, PageSelection, ReducedPage, reduced_page},
+        merged_page::{OtherPages, PageParts, PageSelection, ReducedPage, reduced_page},
         status::{failure_detail, success_detail},
+        stored_versions::LaterVersions,
         temporal_capture::{TemporalCapture, capture_refused},
         temporal_failure::{TemporalStep, temporal_failure},
     },
@@ -48,6 +56,7 @@ use andromeda_temporal::{
     query_reading::QueryReading,
     service::{TemporalQueryResult, TemporalRange},
 };
+use std::collections::HashSet;
 use thiserror::Error;
 use tracing::{error, warn};
 
@@ -123,6 +132,8 @@ impl SnapshotExecutor {
         };
         // clone: the identifiers outlive the parts, which the pages of the walk take
         selected.extend(listed_without_data(progress.parts.of(&entity_ids), capture.params, capture.split).cloned());
+        // clone: the later pages still tell which entities a source answered
+        let mut shared: HashSet<Identifier> = progress.parts.of(&entity_ids).filter_map(TemporalHistory::id).cloned().collect();
         loop {
             narrowed.set_interval(walk.interval());
             let (mut local, range, projection) = match &held_here {
@@ -166,7 +177,16 @@ impl SnapshotExecutor {
                 selected: &selected,
                 projection: &projection,
             };
-            let documents = match reduced_page(&self.sources.temporal, capture, pass, parts, selection, progress.last_n.as_mut()).await? {
+            let others = OtherPages {
+                last_n: progress.last_n.as_mut(),
+                versions: &mut progress.versions,
+                later: match walked {
+                    WalkProgress::Resumed | WalkProgress::Complete if !pass.settled.is_whole() => LaterVersions::OfEvery,
+                    WalkProgress::Resumed => LaterVersions::Of(&shared),
+                    WalkProgress::Complete => LaterVersions::OfNone,
+                },
+            };
+            let documents = match reduced_page(&self.sources.temporal, capture, pass, parts, selection, others).await? {
                 ReducedPage::Stored(documents) => documents,
                 ReducedPage::Ended(failure) => return Ok(Some(failure)),
             };
@@ -176,12 +196,21 @@ impl SnapshotExecutor {
             if detail.result_status == ExecutionResultStatus::Failure {
                 return Ok(Some(detail));
             }
+            if progress.last_n.is_none() {
+                // Everything a source answered is stored with the first page, and
+                // this broker holds no instance in two versions.
+                shared.clear();
+            }
             match walked {
-                WalkProgress::Complete => return Ok(None),
-                WalkProgress::Resumed if progress.last_n.is_some() && settled == pass.settled => return Ok(None),
+                WalkProgress::Complete => break,
+                WalkProgress::Resumed if progress.last_n.is_some() && settled == pass.settled => break,
                 WalkProgress::Resumed => {}
             }
         }
+        if pass.settled.is_whole() {
+            progress.versions.forget(&entity_ids);
+        }
+        Ok(None)
     }
 
     /// One page of the instances of the local entities `narrowed` lists, and

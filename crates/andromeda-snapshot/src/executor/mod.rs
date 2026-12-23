@@ -62,6 +62,8 @@ mod split_verdict;
 /// Capturing every query into the staging branch, starting over without one that failed after staging.
 mod staged_capture;
 mod status;
+/// The versions a capture stored of the instances a later page may hold in another one.
+mod stored_versions;
 /// Capturing the whole answer of one snapshot temporal query.
 mod temporal_capture;
 /// A temporal service over a store that only judges a split query's filters.
