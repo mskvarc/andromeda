@@ -2,7 +2,8 @@
 
 use crate::{error::TemporalError, instance_limits::TemporalInstanceLimits, query_reading::QueryReading, service::TemporalService};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::term_lookup::PreparedTermContext, term_expansion::ContextualExpander};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, temporal_format::TemporalFormat};
+use andromeda_ngsi_ld_entity::member_role::MemberRole;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, temporal_format::TemporalFormat, time_prop::TimeProp};
 use andromeda_ngsi_ld_query::{
     entity_constraint_expansion::expand_entity_constraints,
     entity_selection::{ConsideredEntities, EntitySelection},
@@ -13,8 +14,10 @@ use andromeda_ngsi_ld_query::{
         json_key_attributes::JsonKeyAttributes,
         language_matching::LanguageMatching,
         nested_names::NestedNames,
+        value_path::ValuePath,
     },
     geo::{compilation as geo_compile, compiled_geo_query::CompiledGeoQuery},
+    name_stage::{Expanded, Written},
     projection::{
         attrs_selection::{AttrsAdmission, expand_attrs_admitted},
         expanded_projection::ExpandedProjection,
@@ -28,6 +31,7 @@ use andromeda_ngsi_ld_query::{
         grouping::{
             aggregation_grouping::AggregationGrouping,
             compiled_grouping::{CompiledGroupKey, CompiledGrouping, ValueKey},
+            grouping_error::GroupingError,
             grouping_term::GroupingTerm,
         },
         instance_page::InstancePage,
@@ -241,8 +245,8 @@ fn compile_representation(params: &TemporalQueryParameters, format: TemporalForm
 /// Returns [`TemporalError::Request`] carrying
 /// [`ParameterError::AggrGroupByInvalid`] when `aggrGroupBy` is not a well-formed
 /// grouping (the request seam validated it already, so this is the re-parse the
-/// compiled query is built from) or a key ends on a member that names no group,
-/// and [`TemporalError::Query`] when a value-path key cannot be expanded.
+/// compiled query is built from), a key starts at a member that is no attribute
+/// or a key ends on a member that names no group, and [`TemporalError::Query`] when a value-path key cannot be expanded.
 async fn compile_grouping(
     params: &TemporalQueryParameters,
     format: TemporalFormat,
@@ -263,11 +267,49 @@ async fn compile_grouping(
             GroupingTerm::Value(written) => {
                 // clone: expansion rewrites the path it is given, and a refusal names the written one
                 let path = expand_value_path(written.clone(), NestedNames::Terms(json_keys), expander).await?;
+                let written = starting_at_an_attribute(written, &path).map_err(refused)?;
                 CompiledGroupKey::Value(Box::new(ValueKey::new(written, &path, matching).map_err(refused)?))
             }
         });
     }
     Ok(Some(CompiledGrouping::new(keys)))
+}
+
+/// `written`, a key the request `@context` expands to `path`, when it starts at
+/// an attribute.
+///
+/// Expansion alone tells what an IRI or an alias of the `@context` names. The
+/// members NGSI-LD defines are none of them attributes (clause 4.5.1), so no
+/// entity holds a value under such a key.
+///
+/// # Errors
+///
+/// Returns [`GroupingError::TimeKeyWithoutBucket`] for a Temporal Property on
+/// its own, and [`GroupingError::ReservedKey`] for any other path starting at a
+/// member NGSI-LD defines.
+fn starting_at_an_attribute(written: ValuePath<Written>, path: &ValuePath<Expanded>) -> Result<ValuePath<Written>, GroupingError> {
+    let timeproperty = match MemberRole::of(path.attribute.as_str()) {
+        MemberRole::Attribute => return Ok(written),
+        MemberRole::ObservedAt => Some(TimeProp::Observed),
+        MemberRole::CreatedAt => Some(TimeProp::Created),
+        MemberRole::ModifiedAt => Some(TimeProp::Modified),
+        MemberRole::DeletedAt => Some(TimeProp::Deleted),
+        MemberRole::Scope
+        | MemberRole::ExpiresAt
+        | MemberRole::Carrier(_)
+        | MemberRole::DatasetId
+        | MemberRole::InstanceId
+        | MemberRole::UnitCode
+        | MemberRole::ValueType
+        | MemberRole::ObjectType
+        | MemberRole::Seal(_)
+        | MemberRole::OutputOnly => None,
+    };
+    let key = Box::new(written);
+    Err(match timeproperty.filter(|_| path.is_simple()) {
+        Some(timeproperty) => GroupingError::TimeKeyWithoutBucket { key, timeproperty },
+        None => GroupingError::ReservedKey(key),
+    })
 }
 
 /// Expand `pick` / `omit` into a compiled clause 4.21 [`ExpandedProjection`].
@@ -291,7 +333,7 @@ mod tests {
         stub_broker::{StubBroker, admitted, service},
     };
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine, term_expansion::ContextualExpander};
-    use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, temporal_format::TemporalFormat};
+    use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, temporal_format::TemporalFormat, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
         filter::{expansion::expand_json_keys, language_matching::LanguageMatching, language_targeting::LanguageTargeting, reading::terminal::Terminal},
         projection::attrs_selection::AttrsAdmission,
@@ -388,6 +430,31 @@ mod tests {
             matches!(&error, TemporalError::Request(ParameterError::AggrGroupByInvalid(GroupingError::InstanceIdKey(key))) if key.to_string() == "speed.instanceId"),
             "{error:?}"
         );
+    }
+
+    /// Clause 4.5.1: a member the Core `@context` defines is no attribute,
+    /// however the key spells it, so a Temporal Property asks for its bucket and
+    /// any other is refused as what it is. Below an attribute it stays a member.
+    #[tokio::test]
+    async fn a_key_starting_at_a_member_ngsi_ld_defines_is_refused_however_it_is_spelled() {
+        for (raw, named) in [
+            ("\"https://uri.etsi.org/ngsi-ld/observedAt\"", TimeProp::Observed),
+            ("\"https://uri.etsi.org/ngsi-ld/deletedAt\"", TimeProp::Deleted),
+        ] {
+            let error = grouping(raw, "other").await.expect_err("no attribute");
+            assert!(
+                matches!(&error, TemporalError::Request(ParameterError::AggrGroupByInvalid(GroupingError::TimeKeyWithoutBucket { key, timeproperty })) if *timeproperty == named && key.to_string() == raw),
+                "{raw}: {error:?}"
+            );
+        }
+        for raw in ["expiresAt", "instanceId", "value", "datasetId.zone", "observedAt.zone", "observedAt[zone]"] {
+            let error = grouping(raw, "other").await.expect_err("no attribute");
+            assert!(
+                matches!(&error, TemporalError::Request(ParameterError::AggrGroupByInvalid(GroupingError::ReservedKey(key))) if key.to_string() == raw),
+                "{raw}: {error:?}"
+            );
+        }
+        assert!(grouping("zone.observedAt", "other").await.is_ok());
     }
 
     /// Tables 6.18.3.2-1 and 6.19.3.1-1: a winning non-aggregated format leaves

@@ -26,6 +26,12 @@ impl FromStr for GroupingTerm {
 
     /// Parse one comma-delimited grouping term, whose bucket follows the first
     /// `;` outside a quoted name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GroupingError`] when the term is empty, names an unknown
+    /// bucket, puts one on another key than a Temporal Property or none on such
+    /// a key, or carries a malformed key path.
     fn from_str(text: &str) -> Result<GroupingTerm, GroupingError> {
         let text = text.trim();
         if text.is_empty() {
@@ -39,13 +45,16 @@ impl FromStr for GroupingTerm {
             None => (text, None),
         };
         let key = key_text.parse::<GroupKey>().map_err(GroupingError::Key)?;
-        match (bucket, key.temporal_property()) {
-            (Some(term), Some(timeproperty)) => Ok(GroupingTerm::Bucket(TimeBucket { timeproperty, term })),
-            (Some(term), None) => Err(GroupingError::BucketOnNonTemporalKey(term)),
-            (None, Some(_) | None) => Ok(match key {
-                GroupKey::Member(member) => GroupingTerm::Member(member),
-                GroupKey::Path(path) => GroupingTerm::Value(path),
+        let timeproperty = key.temporal_property();
+        match (key, timeproperty, bucket) {
+            (GroupKey::Member(_) | GroupKey::Path(_), Some(timeproperty), Some(term)) => Ok(GroupingTerm::Bucket(TimeBucket { timeproperty, term })),
+            (GroupKey::Member(_) | GroupKey::Path(_), None, Some(term)) => Err(GroupingError::BucketOnNonTemporalKey(term)),
+            (GroupKey::Path(path), Some(timeproperty), None) => Err(GroupingError::TimeKeyWithoutBucket {
+                key: Box::new(path),
+                timeproperty,
             }),
+            (GroupKey::Path(path), None, None) => Ok(GroupingTerm::Value(path)),
+            (GroupKey::Member(member), Some(_) | None, None) => Ok(GroupingTerm::Member(member)),
         }
     }
 }

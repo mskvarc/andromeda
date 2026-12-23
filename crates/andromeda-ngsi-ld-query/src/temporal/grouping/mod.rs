@@ -16,8 +16,8 @@
 //!
 //! where `,` reads as "then": each further term nests one level deeper inside
 //! the previous term's groups, and `;` attaches a per-key bucket modifier. A
-//! bucket is only accepted on a temporal key (a clause 4.8 temporal property), and
-//! it holds the instants of that property.
+//! bucket is only accepted on a temporal key (a clause 4.8 temporal property),
+//! which is accepted with one alone, and it holds the instants of that property.
 pub mod aggregation_grouping;
 pub mod bucket_term;
 pub mod compiled_grouping;

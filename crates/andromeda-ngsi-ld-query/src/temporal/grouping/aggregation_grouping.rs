@@ -57,8 +57,8 @@ impl FromStr for AggregationGrouping {
     /// # Errors
     ///
     /// Returns [`GroupingError`] when the value is empty, has an empty
-    /// term, names an unknown bucket, buckets a non-temporal key, or carries a
-    /// malformed key path.
+    /// term, names an unknown bucket, buckets a non-temporal key, names a
+    /// Temporal Property without a bucket, or carries a malformed key path.
     fn from_str(raw: &str) -> Result<AggregationGrouping, GroupingError> {
         let raw = raw.trim();
         if raw.is_empty() {
@@ -116,6 +116,29 @@ mod tests {
         ] {
             assert_eq!(parse(raw).terms(), [term], "{raw}");
         }
+    }
+
+    /// Clause 4.5.1 bars the name of a Temporal Property as an Attribute name,
+    /// so one names a group with a bucket alone, on its own and beside other
+    /// terms. Below an attribute it names a member of that attribute.
+    #[test]
+    fn a_temporal_property_without_a_bucket_is_refused_by_its_name() {
+        for (raw, named) in [
+            ("observedAt", TimeProp::Observed),
+            ("\"observedAt\"", TimeProp::Observed),
+            ("createdAt", TimeProp::Created),
+            ("modifiedAt", TimeProp::Modified),
+            ("deletedAt", TimeProp::Deleted),
+            ("unitCode,observedAt", TimeProp::Observed),
+            ("createdAt,observedAt;month", TimeProp::Created),
+        ] {
+            let error = raw.parse::<AggregationGrouping>().expect_err("a time key takes a bucket");
+            assert!(
+                matches!(&error, GroupingError::TimeKeyWithoutBucket { key, timeproperty } if *timeproperty == named && key.attribute.as_str() == named.to_string()),
+                "{raw}: {error:?}"
+            );
+        }
+        assert!(matches!(parse("address.observedAt").terms(), [GroupingTerm::Value(_)]));
     }
 
     #[test]

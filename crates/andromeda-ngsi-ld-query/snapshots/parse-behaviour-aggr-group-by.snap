@@ -710,15 +710,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 " id"
   accepted AggregationGrouping([Member(Id)])
 "unitCode\t,createdAt\t, deletedAt"
-  accepted AggregationGrouping([Member(UnitCode), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "unitC\tde\t,createdAt\t, deletedAt"
   refused Key(UnexpectedCharacter { character: 'd', position: 6 })
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character 'd' at position 6"
 "unitCode\t,createdAt\t, delete{At"
-  refused Key(UnexpectedCharacter { character: '{', position: 6 })
-  variant Key/UnexpectedCharacter
-  detail "invalid aggrGroupBy key: q expression: unexpected character '{' at position 6"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "\tdeletedAt;month , deletedAt;\tdayOfWeek "
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: Month }), Bucket(TimeBucket { timeproperty: Deleted, term: DayOfWeek })])
 "\tdeletedAt;month9 , deletedAt;\tdayOfWeek "
@@ -750,13 +752,19 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Week
   detail "aggrGroupBy bucket 'week' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "\tdeletedAt, speed.x_1.brandName[*] , deletedAt;monthOfYear "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("speed"), sub_attributes: [AttributeName("x_1"), AttributeName("brandName")], trailing: Some(AllLanguages) }), Bucket(TimeBucket { timeproperty: Deleted, term: MonthOfYear })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdeetedAt, speed.x_1.brandName[*] , deletedAt;monthOfYear "
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deetedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("speed"), sub_attributes: [AttributeName("x_1"), AttributeName("brandName")], trailing: Some(AllLanguages) }), Bucket(TimeBucket { timeproperty: Deleted, term: MonthOfYear })])
 "\tdeletedAt, speedx_1.brandName[*] , deletedAt;monthOfYear "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("speedx_1"), sub_attributes: [AttributeName("brandName")], trailing: Some(AllLanguages) }), Bucket(TimeBucket { timeproperty: Deleted, term: MonthOfYear })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "deletedAt;monthOfYear ,createdAt;\thourOfDay\t, deletedAt\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: MonthOfYear }), Bucket(TimeBucket { timeproperty: Created, term: HourOfDay }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "deletedAt;monthOfYar ,createdAt;\thourOfDay\t, deletedAt\t"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -814,7 +822,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character ']' at position 5"
 " deletedAt\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " deleted+At\t"
   refused Key(UnexpectedCharacter { character: '+', position: 7 })
   variant Key/UnexpectedCharacter
@@ -828,9 +838,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "deletedAt,;\tyear\t"
-  refused Key(Expected { expected: AttributeName, found: EndOfInput, position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found end of input at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " deletedAt;dayOfWeek"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: DayOfWeek })])
 " delete,At;dayOfWeek"
@@ -842,7 +852,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character 't' at position 4"
 "\tcreatedAt\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "+createdAt\t"
   refused Key(Expected { expected: AttributeName, found: Character('+'), position: 0 })
   variant Key/Expected
@@ -902,7 +914,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "\tmodifiedAt;\tmonthOfYear"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: MonthOfYear })])
 "\tdeletedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdelet*edAt"
   refused Key(UnexpectedCharacter { character: '*', position: 5 })
   variant Key/UnexpectedCharacter
@@ -922,13 +936,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/InvalidAttributeName/Invalid
   detail "invalid aggrGroupBy key: invalid attribute name: a name must be a term, a compact IRI or an absolute IRI"
 " modifiedAt;\tweek , observedAt, id"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Week }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Member(Id)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " modifiedAt;\tweek ,ZobservedAt, id"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Week }), Value(ValuePath { attribute: AttributeName("ZobservedAt"), sub_attributes: [], trailing: None }), Member(Id)])
 " modifiedAt;\tweek , observedA9, id"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Week }), Value(ValuePath { attribute: AttributeName("observedA9"), sub_attributes: [], trailing: None }), Member(Id)])
 "\tmodifiedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "\tmodifi~dAt "
   refused Key(UnexpectedCharacter { character: '~', position: 6 })
   variant Key/UnexpectedCharacter
@@ -966,7 +984,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Year
   detail "aggrGroupBy bucket 'year' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 " speed[b.en],unitCode,deletedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("speed"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("b"), AttributeName("en")], written: [AttributeName("b"), AttributeName("en")] })) }), Member(UnitCode), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " speed[b.en],unitCode,deletdAt"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("speed"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("b"), AttributeName("en")], written: [AttributeName("b"), AttributeName("en")] })) }), Member(UnitCode), Value(ValuePath { attribute: AttributeName("deletdAt"), sub_attributes: [], trailing: None })])
 "< speed[b.en],unitCode,deletedAt"
@@ -984,7 +1004,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tobservedAt;\tdayOfWeek\t, observedAt[b.en], deletedAt "
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: DayOfWeek }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("b"), AttributeName("en")], written: [AttributeName("b"), AttributeName("en")] })) }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tobservedAt;\tdayOfWeek\t, obse(rvedAt[b.en], deletedAt "
   refused Key(UnexpectedCharacter { character: '(', position: 4 })
   variant Key/UnexpectedCharacter
@@ -1008,7 +1030,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 " \"ex:q\".\"urn:x:(a,b)\".\"urn:x:(a,b\"[zip.city] ,\tmodifiedAt;month "
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("ex:q"), sub_attributes: [AttributeName("urn:x:(a,b)"), AttributeName("urn:x:(a,b")], trailing: Some(Members(MemberPath { addressed: [AttributeName("zip"), AttributeName("city")], written: [AttributeName("zip"), AttributeName("city")] })) }), Bucket(TimeBucket { timeproperty: Modified, term: Month })])
 "\tdeletedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdel+tedAt "
   refused Key(UnexpectedCharacter { character: '+', position: 3 })
   variant Key/UnexpectedCharacter
@@ -1024,7 +1048,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 " \"urn::a;b\"\t,\tmodifiedAt;dayOfWeek,unitCode\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("urn::a;b"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: DayOfWeek }), Member(UnitCode)])
 "deletedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "deleedAt "
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deleedAt"), sub_attributes: [], trailing: None })])
 "%eletedAt "
@@ -1078,15 +1104,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/Expected
   detail "invalid aggrGroupBy key: q expression: expected attribute name, found '~' at position 0"
 " modifiedAt,deletedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " modifie\"dAt,deletedAt "
   refused Key(UnexpectedCharacter { character: '"', position: 7 })
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '\"' at position 7"
 " modifiedAt,deletedAt< "
-  refused Key(UnexpectedCharacter { character: '<', position: 9 })
-  variant Key/UnexpectedCharacter
-  detail "invalid aggrGroupBy key: q expression: unexpected character '<' at position 9"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "deletedAt;year,\t\"urn:x:(a,b)\".observedAt[zip]\t"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: Year }), Value(ValuePath { attribute: AttributeName("urn:x:(a,b)"), sub_attributes: [AttributeName("observedAt")], trailing: Some(Members(MemberPath { addressed: [AttributeName("zip")], written: [AttributeName("zip")] })) })])
 "deletedAt;year,\t\"ur n:x:(a,b)\".observedAt[zip]\t"
@@ -1132,7 +1160,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 " a.\"ex:q\".brandName[zip.city], modifiedAt\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [AttributeName("ex:q"), AttributeName("brandName")], trailing: Some(Members(MemberPath { addressed: [AttributeName("zip"), AttributeName("city")], written: [AttributeName("zip"), AttributeName("city")] })) }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " a.\"ex:q\".brandName[zip.city], modif*iedAt\t"
   refused Key(UnexpectedCharacter { character: '*', position: 5 })
   variant Key/UnexpectedCharacter
@@ -1170,29 +1200,41 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Hour
   detail "aggrGroupBy bucket 'hour' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "\tdeletedAt\t,scope "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Member(Scope)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdeletedAt\t,scope"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Member(Scope)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\td{letedAt\t,scope "
   refused Key(UnexpectedCharacter { character: '{', position: 1 })
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '{' at position 1"
 " modifiedAt;hour ,\"urn:x:a;b\".x_1.\"urn:x:a;b\"[*]\t,createdAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Hour }), Value(ValuePath { attribute: AttributeName("urn:x:a;b"), sub_attributes: [AttributeName("x_1"), AttributeName("urn:x:a;b")], trailing: Some(AllLanguages) }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " modifiedAt;hour ,\"u.n:x:a;b\".x_1.\"urn:x:a;b\"[*]\t,createdAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Hour }), Value(ValuePath { attribute: AttributeName("u.n:x:a;b"), sub_attributes: [AttributeName("x_1"), AttributeName("urn:x:a;b")], trailing: Some(AllLanguages) }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " modifiedAt;hour ,\"urn:x:a;b\".x_1.\"urn:xa:a;b\"[*]\t,createdAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Hour }), Value(ValuePath { attribute: AttributeName("urn:x:a;b"), sub_attributes: [AttributeName("x_1"), AttributeName("urn:xa:a;b")], trailing: Some(AllLanguages) }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " modifiedAt , observedAt; week,\tmodifiedAt;\tweek\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Observed, term: Week }), Bucket(TimeBucket { timeproperty: Modified, term: Week })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " modifiedAt , observdAt; week,\tmodifiedAt;\tweek\t"
-  refused BucketOnNonTemporalKey(Week)
-  variant BucketOnNonTemporalKey/Week
-  detail "aggrGroupBy bucket 'week' is on a key that is not a temporal property: a bucket applies only to a temporal property"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " modifiedAt , observedAt; week,\tmodifiedAt;\tweek\tZ"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "\tscope"
   accepted AggregationGrouping([Member(Scope)])
 "\tcope"
@@ -1246,13 +1288,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tdatasetId ,\tdeletedAt;hourOfDay\t, deletedAt"
-  accepted AggregationGrouping([Member(DatasetId), Bucket(TimeBucket { timeproperty: Deleted, term: HourOfDay }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdatasetId ,\tdeleteAt;hourOfDay\t, deletedAt"
   refused BucketOnNonTemporalKey(HourOfDay)
   variant BucketOnNonTemporalKey/HourOfDay
   detail "aggrGroupBy bucket 'hourOfDay' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "\tatasetId ,\tdeletedAt;hourOfDay\t, deletedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("atasetId"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: HourOfDay }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " observedAt;\tweek\t, modifiedAt;\tdayOfWeek"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: Week }), Bucket(TimeBucket { timeproperty: Modified, term: DayOfWeek })])
 " observedAt;\tweek\t, modifiedAt;\tdayOfWe)ek"
@@ -1272,13 +1318,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/Expected
   detail "invalid aggrGroupBy key: q expression: expected attribute name, found '9' at position 0"
 "\tobservedAt;month\t,\tcreatedAt,\tmodifiedAt;dayOfWeek\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: Month }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: DayOfWeek })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "\tobservedAt;month\t,\tcreatedAt,modifiedAt;dayOfWeek\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: Month }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: DayOfWeek })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "\tobservedAt;month\t,\tcreatedAt,/\tmodifiedAt;dayOfWeek\t"
-  refused Key(Expected { expected: AttributeName, found: Character('/'), position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found '/' at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "\t\"https://example.com/a.b=c!d~e\".\"urn:x:(a,b)\".\"urn:x:(a,b)\"[*] ,\"https://example.com/q\".\"https://example.com/a.b=c!d~e\".\"https://example.com/q\"[zip] ,\"https://example.com/a.b=c!d~e\".a.\"urn:x:(a,b)\"[*]"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("https://example.com/a.b=c!d~e"), sub_attributes: [AttributeName("urn:x:(a,b)"), AttributeName("urn:x:(a,b)")], trailing: Some(AllLanguages) }), Value(ValuePath { attribute: AttributeName("https://example.com/q"), sub_attributes: [AttributeName("https://example.com/a.b=c!d~e"), AttributeName("https://example.com/q")], trailing: Some(Members(MemberPath { addressed: [AttributeName("zip")], written: [AttributeName("zip")] })) }), Value(ValuePath { attribute: AttributeName("https://example.com/a.b=c!d~e"), sub_attributes: [AttributeName("a"), AttributeName("urn:x:(a,b)")], trailing: Some(AllLanguages) })])
 "\t\"https://example.com/a.b=c!d~e\".\"urn:{:(a,b)\".\"urn:x:(a,b)\"[*] ,\"https://example.com/q\".\"https://example.com/a.b=c!d~e\".\"https://example.com/q\"[zip] ,\"https://example.com/a.b=c!d~e\".a.\"urn:x:(a,b)\"[*]"
@@ -1364,11 +1414,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Day
   detail "aggrGroupBy bucket 'day' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "\tdeletedAt ,\tmodifiedAt;monthOfYear\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: MonthOfYear })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdeletedAt ,\tmodifiedAt;monthOfZYear\t"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdeetedAt ,\tmodifiedAt;monthOfYear\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deetedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: MonthOfYear })])
 "\tobservedAt.a ,observedAt; dayOfWeek\t"
@@ -1392,13 +1444,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/Expected
   detail "invalid aggrGroupBy key: q expression: expected attribute name, found '.' at position 0"
 "speed , createdAt\t,modifiedAt; year\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("speed"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "s{eed , createdAt\t,modifiedAt; year\t"
   refused Key(UnexpectedCharacter { character: '{', position: 1 })
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '{' at position 1"
 "speed ,createdAt\t,modifiedAt; year\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("speed"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " observedAt;dayOfWeek ,\tmodifiedAt;monthOfYear\t"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: DayOfWeek }), Bucket(TimeBucket { timeproperty: Modified, term: MonthOfYear })])
 " observedAt;dayOfWeek ,\tmodifi dAt;monthOfYear\t"
@@ -1470,23 +1526,29 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 " typZ"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("typZ"), sub_attributes: [], trailing: None })])
 "createdAt\t,\tcreatedAt\t,modifiedAt;year "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "createdAt\t,\tcreatedAt\t,modfiedAt;year "
-  refused BucketOnNonTemporalKey(Year)
-  variant BucketOnNonTemporalKey/Year
-  detail "aggrGroupBy bucket 'year' is on a key that is not a temporal property: a bucket applies only to a temporal property"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "createdAt\t,\tcreatedAt\t,mod#fiedAt;year "
-  refused Key(InvalidAttributeName(Invalid))
-  variant Key/InvalidAttributeName/Invalid
-  detail "invalid aggrGroupBy key: invalid attribute name: a name must be a term, a compact IRI or an absolute IRI"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " scope, deletedAt,\tdeletedAt;hour "
-  accepted AggregationGrouping([Member(Scope), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: Hour })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " scpe, deletedAt,\tdeletedAt;hour "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("scpe"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: Hour })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " scope, deletedAt,\tde/etedAt;hour "
-  refused Key(InvalidAttributeName(Invalid))
-  variant Key/InvalidAttributeName/Invalid
-  detail "invalid aggrGroupBy key: invalid attribute name: a name must be a term, a compact IRI or an absolute IRI"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "observedAt;dayOfWeek,\tobservedAt;\tday,\tcreatedAt; hour\t"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: DayOfWeek }), Bucket(TimeBucket { timeproperty: Observed, term: Day }), Bucket(TimeBucket { timeproperty: Created, term: Hour })])
 "observedt;dayOfWeek,\tobservedAt;\tday,\tcreatedAt; hour\t"
@@ -1508,7 +1570,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/MonthOfYear
   detail "aggrGroupBy bucket 'monthOfYear' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "observedAt;\thourOfDay, observedAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: HourOfDay }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt;\thorOfDay, observedAt"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -1548,9 +1612,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Month
   detail "aggrGroupBy bucket 'month' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 " observedAt\t,deletedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt\t,deletedA"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedA"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " obs;ervedAt\t,deletedAt"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -1590,17 +1658,21 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 " brandName, x_1.observedAt[city] , \"e::q\".speed\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("brandName"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("x_1"), sub_attributes: [AttributeName("observedAt")], trailing: Some(Members(MemberPath { addressed: [AttributeName("city")], written: [AttributeName("city")] })) }), Value(ValuePath { attribute: AttributeName("e::q"), sub_attributes: [AttributeName("speed")], trailing: None })])
 "\tmodifiedAt,\tmodifiedAt\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "\t=modifiedAt,\tmodifiedAt\t"
   refused Key(Expected { expected: AttributeName, found: Character('='), position: 0 })
   variant Key/Expected
   detail "invalid aggrGroupBy key: q expression: expected attribute name, found '=' at position 0"
 "\tmodifiedAt,\tmodif(iedAt\t"
-  refused Key(UnexpectedCharacter { character: '(', position: 5 })
-  variant Key/UnexpectedCharacter
-  detail "invalid aggrGroupBy key: q expression: unexpected character '(' at position 5"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " scope\t, observedAt\t"
-  accepted AggregationGrouping([Member(Scope), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "#scope\t, observedAt\t"
   refused Key(Expected { expected: AttributeName, found: Character('#'), position: 0 })
   variant Key/Expected
@@ -1636,7 +1708,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/HourOfDay
   detail "aggrGroupBy bucket 'hourOfDay' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "createdAt\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "created[t\t"
   refused Key(Expected { expected: Punctuation(CloseBracket), found: EndOfInput, position: 9 })
   variant Key/Expected
@@ -1644,9 +1718,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "reatedAt\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("reatedAt"), sub_attributes: [], trailing: None })])
 "createdAt\t, modifiedAt;week , createdAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Week }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "createdA\t, modifiedAt;week , createdAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdA"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Week }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "create;dAt\t, modifiedAt;week , createdAt"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -1710,11 +1788,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "\"urn:x:[a;b\" "
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("urn:x:[a;b"), sub_attributes: [], trailing: None })])
 "createdAt,\tmodifiedAt;month ,\tbrandName\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Month }), Value(ValuePath { attribute: AttributeName("brandName"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "createdAt,\tmodifiedAt;month ,\tbran,dName\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Month }), Value(ValuePath { attribute: AttributeName("bran"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("dName"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "createdAt;hourOfDay ,createdAt;\tweek,\tcreatedAt\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: HourOfDay }), Bucket(TimeBucket { timeproperty: Created, term: Week }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "createdAt;hourfDay ,createdAt;\tweek,\tcreatedAt\t"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -1734,7 +1818,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Year
   detail "aggrGroupBy bucket 'year' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 " observedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observeZAt "
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observeZAt"), sub_attributes: [], trailing: None })])
 " bservedAt "
@@ -1768,17 +1854,21 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "createdAt\t,\tcreatedAt; monthOfYear\t, deletedAt; month\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Created, term: MonthOfYear }), Bucket(TimeBucket { timeproperty: Deleted, term: Month })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "createdAt\t,\tcr=eatedAt; monthOfYear\t, deletedAt; month\t"
-  refused Key(UnexpectedCharacter { character: '=', position: 2 })
-  variant Key/UnexpectedCharacter
-  detail "invalid aggrGroupBy key: q expression: unexpected character '=' at position 2"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "createdAt\t,\tcreatedAt; monthOfYear\t, deletedt; month\t"
-  refused BucketOnNonTemporalKey(Month)
-  variant BucketOnNonTemporalKey/Month
-  detail "aggrGroupBy bucket 'month' is on a key that is not a temporal property: a bucket applies only to a temporal property"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "\tunitCode , observedAt\t"
-  accepted AggregationGrouping([Member(UnitCode), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tunitCode , obserZedAt\t"
   accepted AggregationGrouping([Member(UnitCode), Value(ValuePath { attribute: AttributeName("obserZedAt"), sub_attributes: [], trailing: None })])
 "\tunit<ode , observedAt\t"
@@ -1812,7 +1902,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "deletedAt; monthOfYear ,deletedAt\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: MonthOfYear }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "deletedAt; monthOfYea( ,deletedAt\t"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -1852,7 +1944,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 " observedAt;day , modifiedAt; hour, createdAt\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: Day }), Bucket(TimeBucket { timeproperty: Modified, term: Hour }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " observedAt;day , modifiedAt; our, createdAt\t"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -1912,7 +2006,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tdatasetId, modifiedAt "
-  accepted AggregationGrouping([Member(DatasetId), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "\tdatasetId, modifiedA "
   accepted AggregationGrouping([Member(DatasetId), Value(ValuePath { attribute: AttributeName("modifiedA"), sub_attributes: [], trailing: None })])
 "\tdatasetId, modifie@dAt "
@@ -1920,7 +2016,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '@' at position 7"
 "deletedAt\t,datasetId\t, createdAt;\tmonth"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Member(DatasetId), Bucket(TimeBucket { timeproperty: Created, term: Month })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "delet+edAt\t,datasetId\t, createdAt;\tmonth"
   refused Key(UnexpectedCharacter { character: '+', position: 5 })
   variant Key/UnexpectedCharacter
@@ -1930,7 +2028,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '~' at position 8"
 "\tcreatedAt; hourOfDay, id\t, observedAt\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: HourOfDay }), Member(Id), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tcreatedAt; h]ourOfDay, id\t, observedAt\t"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -2022,13 +2122,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tdeletedAt; year , deletedAt ,\"https://example.com/a.b=c!d~e\".observedAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: Year }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("https://example.com/a.b=c!d~e"), sub_attributes: [AttributeName("observedAt")], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdeletedAt; year :, deletedAt ,\"https://example.com/a.b=c!d~e\".observedAt"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tdeletedAt; year , deletedAt ,\"https://exa;ple.com/a.b=c!d~e\".observedAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: Year }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("https://exa;ple.com/a.b=c!d~e"), sub_attributes: [AttributeName("observedAt")], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdeletedAt; year\t,\t\"https://example.com/a.b=c!d~e\""
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: Year }), Value(ValuePath { attribute: AttributeName("https://example.com/a.b=c!d~e"), sub_attributes: [], trailing: None })])
 "\tdel+etedAt; year\t,\t\"https://example.com/a.b=c!d~e\""
@@ -2038,11 +2142,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "\tdeletedAt; year\t,\t\"https://example.com/a.b=~c!d~e\""
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: Year }), Value(ValuePath { attribute: AttributeName("https://example.com/a.b=~c!d~e"), sub_attributes: [], trailing: None })])
 "\tdeletedAt\t,observedAt;hour ,\tid\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Observed, term: Hour }), Member(Id)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdeletedAt\t,observedAt;ho9r ,\tid\t"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdeleted*At\t,observedAt;hour ,\tid\t"
   refused Key(UnexpectedCharacter { character: '*', position: 7 })
   variant Key/UnexpectedCharacter
@@ -2072,17 +2178,21 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "\"https://example.com/q\".\"https://example.com/a.b=c!d~e\".obse:rvedAt\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("https://example.com/q"), sub_attributes: [AttributeName("https://example.com/a.b=c!d~e"), AttributeName("obse:rvedAt")], trailing: None })])
 " modifiedAt; day, createdAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Day }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " modifiedAt; day, createAt"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Day }), Value(ValuePath { attribute: AttributeName("createAt"), sub_attributes: [], trailing: None })])
 " modifiedAt; day, c,eatedAt"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Day }), Value(ValuePath { attribute: AttributeName("c"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("eatedAt"), sub_attributes: [], trailing: None })])
 " createdAt, createdAt;\tyear ,deletedAt; dayOfWeek"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Created, term: Year }), Bucket(TimeBucket { timeproperty: Deleted, term: DayOfWeek })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " createdAt, createdAt;\tyear ,de\\letedAt; dayOfWeek"
-  refused Key(UnexpectedCharacter { character: '\\', position: 2 })
-  variant Key/UnexpectedCharacter
-  detail "invalid aggrGroupBy key: q expression: unexpected character '\\' at position 2"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " ceatedAt, createdAt;\tyear ,deletedAt; dayOfWeek"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("ceatedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Created, term: Year }), Bucket(TimeBucket { timeproperty: Deleted, term: DayOfWeek })])
 "deletedAt;week ,\tid\t"
@@ -2102,7 +2212,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 " createdAt;  hourOfDay\t"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: HourOfDay })])
 "createdAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "crea\"tedAt"
   refused Key(UnexpectedCharacter { character: '"', position: 4 })
   variant Key/UnexpectedCharacter
@@ -2188,9 +2300,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnterminatedString
   detail "invalid aggrGroupBy key: q expression: unterminated string literal"
 "modifiedAt;hourOfDay, observedAt "
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: HourOfDay }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "modifiedAthourOfDay, observedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifiedAthourOfDay"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "modifiedAt;hourOfD\"ay, observedAt "
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -2230,17 +2346,21 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "i ,observedAt;\tmonthOfYear\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("i"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Observed, term: MonthOfYear })])
 "deletedAt; dayOfWeek, deletedAt,\tobservedAt; hour"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: DayOfWeek }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Observed, term: Hour })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "deletedAt; dayOfWeek, del(etedAt,\tobservedAt; hour"
   refused Key(UnexpectedCharacter { character: '(', position: 3 })
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '(' at position 3"
 "deletedAt; dayOfWeek, deletedAt,\tobservedAt;< hour"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "observedAt;hourOfDay,createdAt ,\tdeletedAt;monthOfYear "
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: HourOfDay }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: MonthOfYear })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "observedAt;hou0rOfDay,createdAt ,\tdeletedAt;monthOfYear "
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -2286,23 +2406,33 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Week
   detail "aggrGroupBy bucket 'week' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "\tcreatedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "\tcreated.At "
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("created"), sub_attributes: [AttributeName("At")], trailing: None })])
 "\tcreateAt "
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createAt"), sub_attributes: [], trailing: None })])
 "\tobservedAt ,deletedAt , deletedAt;\tyear "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAt,deletedAt , deletedAt;\tyear "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobserveAt ,deletedAt , deletedAt;\tyear "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observeAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "datasetId,deletedAt,\tbrandName.\"urn:x:a;b\".\"urn:x:a;b\" "
-  accepted AggregationGrouping([Member(DatasetId), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("brandName"), sub_attributes: [AttributeName("urn:x:a;b"), AttributeName("urn:x:a;b")], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "datasetId,deletedAt,\tbrandName.;\"urn:x:a;b\".\"urn:x:a;b\" "
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "datasetId,d;letedAt,\tbrandName.\"urn:x:a;b\".\"urn:x:a;b\" "
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -2318,7 +2448,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tmodifiedAt;month ,\tcreatedAt "
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Month }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "\tmodifiedA*t;month ,\tcreatedAt "
   refused Key(UnexpectedCharacter { character: '*', position: 9 })
   variant Key/UnexpectedCharacter
@@ -2372,7 +2504,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tobservedAt[*]\t,observedAt\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: Some(AllLanguages) }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAt[*;]\t,observedAt\t"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -2382,7 +2516,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/InvalidAttributeName/Invalid
   detail "invalid aggrGroupBy key: invalid attribute name: a name must be a term, a compact IRI or an absolute IRI"
 "datasetId ,observedAt;dayOfWeek, deletedAt\t"
-  accepted AggregationGrouping([Member(DatasetId), Bucket(TimeBucket { timeproperty: Observed, term: DayOfWeek }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "datasetId ,observeAt;dayOfWeek, deletedAt\t"
   refused BucketOnNonTemporalKey(DayOfWeek)
   variant BucketOnNonTemporalKey/DayOfWeek
@@ -2392,7 +2528,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '}' at position 9"
 "type ,\tmodifiedAt\t"
-  accepted AggregationGrouping([Member(Type), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "type ,\tmodifi/edAt\t"
   refused Key(InvalidAttributeName(Invalid))
   variant Key/InvalidAttributeName/Invalid
@@ -2402,15 +2540,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/Expected
   detail "invalid aggrGroupBy key: q expression: expected attribute name, found end of input at position 5"
 " observedAt\t, modifiedAt;\tday\t,\tcreatedAt; hourOfDay"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Day }), Bucket(TimeBucket { timeproperty: Created, term: HourOfDay })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt\t, modifiedAt;\tday\t,\tcreatedAt; hour\\OfDay"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt\t, -modifiedAt;\tday\t,\tcreatedAt; hourOfDay"
-  refused Key(Expected { expected: AttributeName, found: Character('-'), position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found '-' at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\t\"urn:x:a;b\".speed.speed[city.city],\ta.brandName,\tmodifiedAt;dayOfWeek\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("urn:x:a;b"), sub_attributes: [AttributeName("speed"), AttributeName("speed")], trailing: Some(Members(MemberPath { addressed: [AttributeName("city"), AttributeName("city")], written: [AttributeName("city"), AttributeName("city")] })) }), Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [AttributeName("brandName")], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: DayOfWeek })])
 "\t\"urn:x:a;b\".speedspeed[city.city],\ta.brandName,\tmodifiedAt;dayOfWeek\t"
@@ -2420,11 +2560,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnterminatedString
   detail "invalid aggrGroupBy key: q expression: unterminated string literal"
 " modifiedAt, deletedAt; month,modifiedAt;year\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: Month }), Bucket(TimeBucket { timeproperty: Modified, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " modifiedAt, deletedAt; month,modifiedAt;year+\t"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " modifidAt, deletedAt; month,modifiedAt;year\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifidAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: Month }), Bucket(TimeBucket { timeproperty: Modified, term: Year })])
 "observedAt;month, createdAt;\tdayOfWeek ,\tcreatedAt;\tyear"
@@ -2454,7 +2596,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/Expected
   detail "invalid aggrGroupBy key: q expression: expected ], found '(' at position 14"
 " deletedAt;\thour, deletedAt;day , createdAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: Hour }), Bucket(TimeBucket { timeproperty: Deleted, term: Day }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " deletedAt;\thour, deletedAt;day ,; createdAt"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -2474,23 +2618,29 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tobservedAt,deletedAt;\tmonthOfYear ,\tdeletedAt;year\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: MonthOfYear }), Bucket(TimeBucket { timeproperty: Deleted, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAtdeletedAt;\tmonthOfYear ,\tdeletedAt;year\t"
   refused BucketOnNonTemporalKey(MonthOfYear)
   variant BucketOnNonTemporalKey/MonthOfYear
   detail "aggrGroupBy bucket 'monthOfYear' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "\tobservedAt,deletedAt;\tmonthOfYear ,\tdeletedAt;year"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: MonthOfYear }), Bucket(TimeBucket { timeproperty: Deleted, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " deletedAt, deletedAt; dayOfWeek\t,\tobservedAt;\tyear "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: DayOfWeek }), Bucket(TimeBucket { timeproperty: Observed, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " deletedAt, deletedAt; dayOfWeea\t,\tobservedAt;\tyear "
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " deletedAt, deletedAt; dayOfWek\t,\tobservedAt;\tyear "
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " unitCode\t"
   accepted AggregationGrouping([Member(UnitCode)])
 " uniCode\t"
@@ -2500,11 +2650,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/Expected
   detail "invalid aggrGroupBy key: q expression: expected attribute name, found ')' at position 0"
 " id,observedAt ,type\t"
-  accepted AggregationGrouping([Member(Id), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Member(Type)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " id,observedAt ,type"
-  accepted AggregationGrouping([Member(Id), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Member(Type)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " id,observedAt ,tye\t"
-  accepted AggregationGrouping([Member(Id), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("tye"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAt;week,observedAt;\thour "
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: Week }), Bucket(TimeBucket { timeproperty: Observed, term: Hour })])
 "\tobservedAt;/eek,observedAt;\thour "
@@ -2530,13 +2686,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 " a[zip.zip], modifiedAt\t,observedAt; year"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("zip"), AttributeName("zip")], written: [AttributeName("zip"), AttributeName("zip")] })) }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Observed, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " a[zip.zip], modifiedAt\t,obs\\rvedAt; year"
-  refused Key(UnexpectedCharacter { character: '\\', position: 3 })
-  variant Key/UnexpectedCharacter
-  detail "invalid aggrGroupBy key: q expression: unexpected character '\\' at position 3"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " a[zip.ézip], modifiedAt\t,observedAt; year"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("zip"), AttributeName("ézip")], written: [AttributeName("zip"), AttributeName("ézip")] })) }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Observed, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "createdAt; year , type "
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: Year }), Member(Type)])
 "created:At; year , type "
@@ -2548,15 +2708,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Year
   detail "aggrGroupBy bucket 'year' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 " deletedAt,\tdeletedAt;week"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Deleted, term: Week })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " deletedAt,\tdeletedAt];week"
-  refused Key(UnexpectedCharacter { character: ']', position: 9 })
-  variant Key/UnexpectedCharacter
-  detail "invalid aggrGroupBy key: q expression: unexpected character ']' at position 9"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " deletedAt,\tdeletedAt;wee"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tscope,\tmodifiedAt;\tmonthOfYear\t"
   accepted AggregationGrouping([Member(Scope), Bucket(TimeBucket { timeproperty: Modified, term: MonthOfYear })])
 "\tscope,\\\tmodifiedAt;\tmonthOfYear\t"
@@ -2578,13 +2740,19 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 " \"urn:x:(a,b)\".\"urn:x:a;b\"[en] , observedAt\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("urn:x:(a,b)"), sub_attributes: [AttributeName("urn:x:a;b")], trailing: Some(Members(MemberPath { addressed: [AttributeName("en")], written: [AttributeName("en")] })) }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " \"urn:x:(a,b)\".\"aurn:x:a;b\"[en] , observedAt\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("urn:x:(a,b)"), sub_attributes: [AttributeName("aurn:x:a;b")], trailing: Some(Members(MemberPath { addressed: [AttributeName("en")], written: [AttributeName("en")] })) }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " \"urn:x:(a,b)\".\"urn:x:a;b\"[en] , oservedAt\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("urn:x:(a,b)"), sub_attributes: [AttributeName("urn:x:a;b")], trailing: Some(Members(MemberPath { addressed: [AttributeName("en")], written: [AttributeName("en")] })) }), Value(ValuePath { attribute: AttributeName("oservedAt"), sub_attributes: [], trailing: None })])
 "deletedAt;week\t,\tobservedAt;month\t,\tcreatedAt\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: Week }), Bucket(TimeBucket { timeproperty: Observed, term: Month }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "deletedAt;week\t,\tobservedAt;month:,\tcreatedAt\t"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -2594,15 +2762,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Week
   detail "aggrGroupBy bucket 'week' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "\tobservedAt, createdAt;\tdayOfWeek"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Created, term: DayOfWeek })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAt, createdAt#\tdayOfWeek"
-  refused Key(InvalidAttributeName(Invalid))
-  variant Key/InvalidAttributeName/Invalid
-  detail "invalid aggrGroupBy key: invalid attribute name: a name must be a term, a compact IRI or an absolute IRI"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAt, cretedAt;\tdayOfWeek"
-  refused BucketOnNonTemporalKey(DayOfWeek)
-  variant BucketOnNonTemporalKey/DayOfWeek
-  detail "aggrGroupBy bucket 'dayOfWeek' is on a key that is not a temporal property: a bucket applies only to a temporal property"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "createdAt;\tmonth"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: Month })])
 "createdAt;\tmont"
@@ -2614,13 +2784,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '!' at position 1"
 " observedAt,\"urn:x:a;b\".\"https://example.com/q\".observedAt ,\t\"https://example.com/q\"[en.zip]"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("urn:x:a;b"), sub_attributes: [AttributeName("https://example.com/q"), AttributeName("observedAt")], trailing: None }), Value(ValuePath { attribute: AttributeName("https://example.com/q"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("en"), AttributeName("zip")], written: [AttributeName("en"), AttributeName("zip")] })) })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt,\"urn:x:a;b\".\"https://example.com/q\".observedAt ,\t\"https://example.com/q\"[en.zi.p]"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("urn:x:a;b"), sub_attributes: [AttributeName("https://example.com/q"), AttributeName("observedAt")], trailing: None }), Value(ValuePath { attribute: AttributeName("https://example.com/q"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("en"), AttributeName("zi"), AttributeName("p")], written: [AttributeName("en"), AttributeName("zi"), AttributeName("p")] })) })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt,\"u|n:x:a;b\".\"https://example.com/q\".observedAt ,\t\"https://example.com/q\"[en.zip]"
-  refused Key(InvalidAttributeName(Invalid))
-  variant Key/InvalidAttributeName/Invalid
-  detail "invalid aggrGroupBy key: invalid attribute name: a name must be a term, a compact IRI or an absolute IRI"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt; hourOfDay "
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: HourOfDay })])
 " ob9servedAt; hourOfDay "
@@ -2628,9 +2802,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/HourOfDay
   detail "aggrGroupBy bucket 'hourOfDay' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 " observedAt,; hourOfDay "
-  refused Key(Expected { expected: AttributeName, found: EndOfInput, position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found end of input at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAt.speed"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [AttributeName("speed")], trailing: None })])
 "\to]bservedAt.speed"
@@ -2640,21 +2814,25 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "\tobervedAt.speed"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("obervedAt"), sub_attributes: [AttributeName("speed")], trailing: None })])
 " modifiedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " modifedAt "
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifedAt"), sub_attributes: [], trailing: None })])
 " modifiedA "
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifiedA"), sub_attributes: [], trailing: None })])
 "observedAt,scope ,\tdeletedAt;\tday"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Member(Scope), Bucket(TimeBucket { timeproperty: Deleted, term: Day })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,scope ,~\tdeletedAt;\tday"
-  refused Key(Expected { expected: AttributeName, found: Character('~'), position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found '~' at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,scope ,\tde,letedAt;\tday"
-  refused BucketOnNonTemporalKey(Day)
-  variant BucketOnNonTemporalKey/Day
-  detail "aggrGroupBy bucket 'day' is on a key that is not a temporal property: a bucket applies only to a temporal property"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt; day\t"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: Day })])
 " obsrvedAt; day\t"
@@ -2738,15 +2916,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '}' at position 3"
 " createdAt, modifiedAt;\tweek"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Week })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " createdAt, odifiedAt;\tweek"
-  refused BucketOnNonTemporalKey(Week)
-  variant BucketOnNonTemporalKey/Week
-  detail "aggrGroupBy bucket 'week' is on a key that is not a temporal property: a bucket applies only to a temporal property"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " createdAt, modifie]dAt;\tweek"
-  refused Key(UnexpectedCharacter { character: ']', position: 7 })
-  variant Key/UnexpectedCharacter
-  detail "invalid aggrGroupBy key: q expression: unexpected character ']' at position 7"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " modifiedAt; week\t,observedAt.\"https://example.com/q\""
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Week }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [AttributeName("https://example.com/q")], trailing: None })])
 " modifiedAt; week\t,observe,dAt.\"https://example.com/q\""
@@ -2776,25 +2956,29 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 " unitCod"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("unitCod"), sub_attributes: [], trailing: None })])
 "modifiedAt , modifiedAt; year"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "modifiedAt , modifiedAt; ye(r"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "modifiedAt ,.modifiedAt; year"
-  refused Key(Expected { expected: AttributeName, found: Character('.'), position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found '.' at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " deletedAt;\thourOfDay\t,deletedAt , createdAt; monthOfYear "
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: HourOfDay }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Created, term: MonthOfYear })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " deletedAt;\thourOfDay\t,deletedAt , createdAt; %onthOfYear "
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " deletedAt;\thourOfDay\t,deletedAt , createédAt; monthOfYear "
-  refused BucketOnNonTemporalKey(MonthOfYear)
-  variant BucketOnNonTemporalKey/MonthOfYear
-  detail "aggrGroupBy bucket 'monthOfYear' is on a key that is not a temporal property: a bucket applies only to a temporal property"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " observedAt;dayOfWeek\t,modifiedAt;day\t"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: DayOfWeek }), Bucket(TimeBucket { timeproperty: Modified, term: Day })])
 " observedAt;daayOfWeek\t,modifiedAt;day\t"
@@ -2816,7 +3000,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '+' at position 9"
 "createdAt;week,\tmodifiedAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: Week }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "createdAt;week,\tmodi.iedAt"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: Week }), Value(ValuePath { attribute: AttributeName("modi"), sub_attributes: [AttributeName("iedAt")], trailing: None })])
 "createdA;week,\tmodifiedAt"
@@ -2832,7 +3018,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tobservedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "=observedAt"
   refused Key(Expected { expected: AttributeName, found: Character('='), position: 0 })
   variant Key/Expected
@@ -2840,15 +3028,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "\tobservedA.t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedA"), sub_attributes: [AttributeName("t")], trailing: None })])
 " createdAt; year\t, createdAt , modifiedAt;week "
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: Year }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Week })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " createdAt; year\t, cr>atedAt , modifiedAt;week "
   refused Key(UnexpectedCharacter { character: '>', position: 2 })
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '>' at position 2"
 " createdAt; year\t, createdAt , modifieAt;week "
-  refused BucketOnNonTemporalKey(Week)
-  variant BucketOnNonTemporalKey/Week
-  detail "aggrGroupBy bucket 'week' is on a key that is not a temporal property: a bucket applies only to a temporal property"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "\tcreatedAt;\tdayOfWeek\t"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: DayOfWeek })])
 "\tcr\teatedAt;\tdayOfWeek\t"
@@ -2860,9 +3050,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 " a.x_1.speed[b.b] , modifiedAt\t,\tunitCode"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [AttributeName("x_1"), AttributeName("speed")], trailing: Some(Members(MemberPath { addressed: [AttributeName("b"), AttributeName("b")], written: [AttributeName("b"), AttributeName("b")] })) }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Member(UnitCode)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " a.x_1.speed[b.b], modifiedAt\t,\tunitCode"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [AttributeName("x_1"), AttributeName("speed")], trailing: Some(Members(MemberPath { addressed: [AttributeName("b"), AttributeName("b")], written: [AttributeName("b"), AttributeName("b")] })) }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Member(UnitCode)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " a.x_1.speed[b*.b] , modifiedAt\t,\tunitCode"
   refused Key(Expected { expected: Punctuation(CloseBracket), found: Character('*'), position: 13 })
   variant Key/Expected
@@ -2896,9 +3090,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/Expected
   detail "invalid aggrGroupBy key: q expression: expected attribute name, found '<' at position 0"
 "\tcreatedAt; year\t, observedAt,createdAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: Year }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tcreatedAt; year\t, \tbservedAt,createdAt"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: Year }), Value(ValuePath { attribute: AttributeName("bservedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 "\tcreateAt; year\t, observedAt,createdAt"
   refused BucketOnNonTemporalKey(Year)
   variant BucketOnNonTemporalKey/Year
@@ -2988,9 +3186,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Day
   detail "aggrGroupBy bucket 'day' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 "\tdatasetId\t,\tdeletedAt, modifiedAt"
-  accepted AggregationGrouping([Member(DatasetId), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdatastId\t,\tdeletedAt, modifiedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("datastId"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdatasetId\t,\tde-etedAt, modifiedAt"
   refused Key(InvalidAttributeName(Invalid))
   variant Key/InvalidAttributeName/Invalid
@@ -3006,7 +3208,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character ')' at position 2"
 "\tid\t,\tdeletedAt\t"
-  accepted AggregationGrouping([Member(Id), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tid\t,\tdelete#dAt\t"
   refused Key(InvalidAttributeName(Invalid))
   variant Key/InvalidAttributeName/Invalid
@@ -3042,7 +3246,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/Expected
   detail "invalid aggrGroupBy key: q expression: expected attribute name, found '_' at position 32"
 "\tmodifiedAt;month,modifiedAt,deletedAt\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Month }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 "\tmodifiedAt;onth,modifiedAt,deletedAt\t"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -3060,7 +3266,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "modifiedAt; year ,brandName.a[en]"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Modified, term: Year }), Value(ValuePath { attribute: AttributeName("brandName"), sub_attributes: [AttributeName("a")], trailing: Some(Members(MemberPath { addressed: [AttributeName("en")], written: [AttributeName("en")] })) })])
 "\tdeletedAt;\tday\t, deletedAt\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: Day }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tdelZtedAt;\tday\t, deletedAt\t"
   refused BucketOnNonTemporalKey(Day)
   variant BucketOnNonTemporalKey/Day
@@ -3136,7 +3344,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '\"' at position 5"
 "\tcreatedAt;month\t, modifiedAt;\tdayOfWeek , deletedAt "
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: Month }), Bucket(TimeBucket { timeproperty: Modified, term: DayOfWeek }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 "\tcreatedAt;month\t, modifiedAt;\tdayOfWeek ,/deletedAt "
   refused Key(Expected { expected: AttributeName, found: Character('/'), position: 0 })
   variant Key/Expected
@@ -3184,7 +3394,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '~' at position 1"
 "\tdeletedAt; monthOfYear ,\tunitCode, observedAt "
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Deleted, term: MonthOfYear }), Member(UnitCode), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tdeletedAt; monthOfYear ,\tunitCode, observed;t "
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -3204,7 +3416,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant BucketOnNonTemporalKey/Year
   detail "aggrGroupBy bucket 'year' is on a key that is not a temporal property: a bucket applies only to a temporal property"
 " createdAt\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("createdAt"), sub_attributes: [], trailing: None }, timeproperty: Created }
+  variant TimeKeyWithoutBucket
+  detail "key 'createdAt' is a temporal property and takes a bucket, as in 'createdAt;month'"
 " c>reatedAt\t"
   refused Key(UnexpectedCharacter { character: '>', position: 1 })
   variant Key/UnexpectedCharacter
@@ -3224,9 +3438,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '\"' at position 9"
 " x_1.\"https://example.com/a.b=c!d~e\"[en.city]\t,\tmodifiedAt ,\tobservedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("x_1"), sub_attributes: [AttributeName("https://example.com/a.b=c!d~e")], trailing: Some(Members(MemberPath { addressed: [AttributeName("en"), AttributeName("city")], written: [AttributeName("en"), AttributeName("city")] })) }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " x_1.\"https://example.com/a.b0c!d~e\"[en.city]\t,\tmodifiedAt ,\tobservedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("x_1"), sub_attributes: [AttributeName("https://example.com/a.b0c!d~e")], trailing: Some(Members(MemberPath { addressed: [AttributeName("en"), AttributeName("city")], written: [AttributeName("en"), AttributeName("city")] })) }), Value(ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("modifiedAt"), sub_attributes: [], trailing: None }, timeproperty: Modified }
+  variant TimeKeyWithoutBucket
+  detail "key 'modifiedAt' is a temporal property and takes a bucket, as in 'modifiedAt;month'"
 " x_1.\"https://example.com/a.b=c!d~e\"[en.city]\t,\tmodifi%dAt ,\tobservedAt "
   refused Key(UnexpectedCharacter { character: '%', position: 6 })
   variant Key/UnexpectedCharacter
@@ -3268,11 +3486,13 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tobservedAt; monthOfYear,observedAt,modifiedAt; year\t"
-  accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: MonthOfYear }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Year })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAt; monthOfYear,observedAt,modifi<edAt; year\t"
-  refused Key(UnexpectedCharacter { character: '<', position: 6 })
-  variant Key/UnexpectedCharacter
-  detail "invalid aggrGroupBy key: q expression: unexpected character '<' at position 6"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAt; monthOfYear,observedt,modifiedAt; year\t"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Observed, term: MonthOfYear }), Value(ValuePath { attribute: AttributeName("observedt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Year })])
 "\tcreatedAt;\tday\t, modifiedAt;month "
@@ -3312,21 +3532,27 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "\tobservedAt\t,modifiedAt;\tmonth\t, brandName.x_1.x_1[city.b]\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Month }), Value(ValuePath { attribute: AttributeName("brandName"), sub_attributes: [AttributeName("x_1"), AttributeName("x_1")], trailing: Some(Members(MemberPath { addressed: [AttributeName("city"), AttributeName("b")], written: [AttributeName("city"), AttributeName("b")] })) })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\tobservedAt\t,modifiedAt;\tmonth\t, brandNme.x_1.x_1[city.b]\t"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Month }), Value(ValuePath { attribute: AttributeName("brandNme"), sub_attributes: [AttributeName("x_1"), AttributeName("x_1")], trailing: Some(Members(MemberPath { addressed: [AttributeName("city"), AttributeName("b")], written: [AttributeName("city"), AttributeName("b")] })) })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "\toZservedAt\t,modifiedAt;\tmonth\t, brandName.x_1.x_1[city.b]\t"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("oZservedAt"), sub_attributes: [], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Month }), Value(ValuePath { attribute: AttributeName("brandName"), sub_attributes: [AttributeName("x_1"), AttributeName("x_1")], trailing: Some(Members(MemberPath { addressed: [AttributeName("city"), AttributeName("b")], written: [AttributeName("city"), AttributeName("b")] })) })])
 " observedAt\t,\t\"https://example.com/q\".observedAt\t,modifiedAt; week "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("https://example.com/q"), sub_attributes: [AttributeName("observedAt")], trailing: None }), Bucket(TimeBucket { timeproperty: Modified, term: Week })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt\t,@\t\"https://example.com/q\".observedAt\t,modifiedAt; week "
-  refused Key(Expected { expected: AttributeName, found: Character('@'), position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found '@' at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt\t,\t\"https://example.com/q\".observedAt\t,modifiedAt; week 0"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " createdAt; dayOfWeek\t,\tdeletedAt;month"
   accepted AggregationGrouping([Bucket(TimeBucket { timeproperty: Created, term: DayOfWeek }), Bucket(TimeBucket { timeproperty: Deleted, term: Month })])
 " createdAt; dyOfWeek\t,\tdeletedAt;month"
@@ -3348,7 +3574,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character ']' at position 6"
 " \"https://example.com/q\"\t,deletedAt,type"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("https://example.com/q"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }), Member(Type)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("deletedAt"), sub_attributes: [], trailing: None }, timeproperty: Deleted }
+  variant TimeKeyWithoutBucket
+  detail "key 'deletedAt' is a temporal property and takes a bucket, as in 'deletedAt;month'"
 " a\"https://example.com/q\"\t,deletedAt,type"
   refused Key(UnexpectedCharacter { character: '"', position: 1 })
   variant Key/UnexpectedCharacter
@@ -3380,7 +3608,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant InvalidBucket/VariantNotFound
   detail "invalid aggrGroupBy bucket: Matching variant not found"
 "observedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "[b]"
   refused Key(Expected { expected: AttributeName, found: Character('['), position: 0 })
   variant Key/Expected
@@ -3410,15 +3640,17 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "observedAt[b]"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("b")], written: [AttributeName("b")] })) })])
 "observedAt,"
-  refused EmptyTerm
-  variant EmptyTerm
-  detail "aggrGroupBy has an empty grouping term"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAtmonth"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAtmonth"), sub_attributes: [], trailing: None })])
 "observedAtid"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAtid"), sub_attributes: [], trailing: None })])
 "observedAt "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt{"
   refused Key(UnexpectedCharacter { character: '{', position: 10 })
   variant Key/UnexpectedCharacter
@@ -3654,7 +3886,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '{' at position 2"
 " observedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " a"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None })])
 " ."
@@ -3846,37 +4080,45 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '{' at position 13"
 "observedAt,observedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,a"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,."
-  refused Key(Expected { expected: AttributeName, found: Character('.'), position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found '.' at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,[b]"
-  refused Key(Expected { expected: AttributeName, found: Character('['), position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found '[' at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,,"
-  refused EmptyTerm
-  variant EmptyTerm
-  detail "aggrGroupBy has an empty grouping term"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,;"
-  refused InvalidBucket(VariantNotFound)
-  variant InvalidBucket/VariantNotFound
-  detail "invalid aggrGroupBy bucket: Matching variant not found"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,month"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("month"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,id"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }), Member(Id)])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt, "
-  refused EmptyTerm
-  variant EmptyTerm
-  detail "aggrGroupBy has an empty grouping term"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt,{"
-  refused Key(Expected { expected: AttributeName, found: Character('{'), position: 0 })
-  variant Key/Expected
-  detail "invalid aggrGroupBy key: q expression: expected attribute name, found '{' at position 0"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt;observedAt"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -3984,9 +4226,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 "observedAt [b]"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("b")], written: [AttributeName("b")] })) })])
 "observedAt ,"
-  refused EmptyTerm
-  variant EmptyTerm
-  detail "aggrGroupBy has an empty grouping term"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt ;"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -4000,7 +4242,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character 'i' at position 11"
 "observedAt  "
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "observedAt {"
   refused Key(UnexpectedCharacter { character: '{', position: 11 })
   variant Key/UnexpectedCharacter
@@ -4172,7 +4416,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '{' at position 4"
 "a,observedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "a,a"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None })])
 "a,."
@@ -6102,7 +6348,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '{' at position 8"
 "month,observedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("month"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "month,a"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("month"), sub_attributes: [], trailing: None }), Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None })])
 "month,."
@@ -6432,7 +6680,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '{' at position 5"
 "id,observedAt"
-  accepted AggregationGrouping([Member(Id), Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "id,a"
   accepted AggregationGrouping([Member(Id), Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None })])
 "id,."
@@ -6646,9 +6896,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
 " observedAt[b]"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: Some(Members(MemberPath { addressed: [AttributeName("b")], written: [AttributeName("b")] })) })])
 " observedAt,"
-  refused EmptyTerm
-  variant EmptyTerm
-  detail "aggrGroupBy has an empty grouping term"
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 " observedAt;"
   refused InvalidBucket(VariantNotFound)
   variant InvalidBucket/VariantNotFound
@@ -6904,7 +7154,9 @@ source: crates/andromeda-ngsi-ld-query/src/parse_behaviour_tests/mod.rs
   variant Key/UnexpectedCharacter
   detail "invalid aggrGroupBy key: q expression: unexpected character '{' at position 2"
 "  observedAt"
-  accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None })])
+  refused TimeKeyWithoutBucket { key: ValuePath { attribute: AttributeName("observedAt"), sub_attributes: [], trailing: None }, timeproperty: Observed }
+  variant TimeKeyWithoutBucket
+  detail "key 'observedAt' is a temporal property and takes a bucket, as in 'observedAt;month'"
 "  a"
   accepted AggregationGrouping([Value(ValuePath { attribute: AttributeName("a"), sub_attributes: [], trailing: None })])
 "  [b]"

@@ -5,6 +5,7 @@ use crate::{
     name_stage::Written,
     temporal::grouping::bucket_term::BucketTerm,
 };
+use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
 use thiserror::Error;
 
 /// An `aggrGroupBy` value the broker cannot group by.
@@ -32,6 +33,24 @@ pub enum GroupingError {
     /// that holds it, which no Query Term reads either.
     #[error("key '{0}' ends on 'instanceId', which names no group")]
     InstanceIdKey(Box<ValuePath<Written>>),
+    /// A grouping key is a clause 4.8 Temporal Property without a bucket.
+    ///
+    /// Clause 4.5.1 bars its name as an Attribute name, so nothing holds a value
+    /// in effect under it, and a group for each instant would be the history
+    /// itself.
+    #[error("key '{key}' is a temporal property and takes a bucket, as in '{timeproperty};month'")]
+    TimeKeyWithoutBucket {
+        /// The key, as the client wrote it.
+        key: Box<ValuePath<Written>>,
+        /// The Temporal Property it names.
+        timeproperty: TimeProp,
+    },
+    /// A grouping key starts at a member NGSI-LD defines for itself.
+    ///
+    /// Clause 4.5.1 bars the terms the Core `@context` defines as non-reified
+    /// Properties as Attribute names, so nothing holds a value under the key.
+    #[error("key '{0}' starts at a member the NGSI-LD core @context defines for itself, which is no attribute")]
+    ReservedKey(Box<ValuePath<Written>>),
     /// A bucket modifier used an unknown token.
     #[error("invalid aggrGroupBy bucket: {0}")]
     InvalidBucket(#[source] strum::ParseError),
