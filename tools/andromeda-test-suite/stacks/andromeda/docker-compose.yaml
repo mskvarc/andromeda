@@ -287,7 +287,8 @@ services:
   # own: a configured apiRoot outranks the request's origin, forwarded scheme included. Collections page by offset
   # unless a client opts into a cursor walk with an empty cursor. It runs the language-ranges level of
   # q_target_languages, which reads a q target language as an RFC 4647 extended range; the front broker keeps the
-  # clause 4.9 grammar.
+  # clause 4.9 grammar. It groups temporal aggregations up to the default group bound, which holds a page of periods; the
+  # front broker's bound of 3 does not.
   broker-edge:
     extends:
       <<: *template
@@ -306,6 +307,7 @@ services:
       ANDROMEDA__EXTENSIONS__CURSOR_PAGINATION__FRESH_REQUESTS: "offset"
       ANDROMEDA__EXTENSIONS__Q_TARGET_LANGUAGES__MODE: "enabled"
       ANDROMEDA__EXTENSIONS__Q_TARGET_LANGUAGES__LEVEL: "language-ranges"
+      ANDROMEDA__EXTENSIONS__TEMPORAL_AGGREGATION_GROUPING__MODE: "enabled"
       ANDROMEDA__FEDERATION__QUERY__AGGREGATION: "instances"
 
   # Terminates TLS in front of the edge broker, the clause 6.2 model where a proxy meets the requirement for a

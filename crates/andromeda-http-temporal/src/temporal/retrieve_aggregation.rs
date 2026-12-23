@@ -10,10 +10,16 @@ use crate::temporal::{
     collect_temporal_warnings,
     judging_methods::JudgingMethods,
     merge_temporal_retrieve_results,
-    query::{forwarding::forwarding_outcome, hub_aggregation::render_merged_instances},
+    query::{
+        forwarding::forwarding_outcome,
+        hub_aggregation::render_merged_instances,
+        keyed_local_parts::{KeyedRendering, with_streams_past_the_page},
+    },
     retrieve_local_part::RetrievedLocalPart,
+    retrieved_keys::RetrievedKeys,
 };
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_entity_map::contribution::SourceContribution;
 use andromeda_federation::{
     FederationService,
     aggregation_gathering::AggregationGathering,
@@ -23,7 +29,6 @@ use andromeda_federation::{
     query_forwarding_error::QueryForwardingError,
     refused_aggregate::RefusedAggregate,
     request::ForwardRetrieveRequest,
-    source_reach::SourceReach,
     split_entities::SplitEntities,
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
@@ -34,8 +39,7 @@ use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalReques
 use andromeda_temporal::{
     merged_parts::{EntityParts, LocalPart},
     query_reading::QueryReading,
-    service::TemporalService,
-    value_keys::ValueKeys,
+    service::{TemporalRange, TemporalService},
 };
 use axum::http::Uri;
 
@@ -142,51 +146,7 @@ impl RetrievalRound<'_> {
         forwarding_outcome(forwarded, self.instance)
     }
 
-    /// The instances the sources hold of the attributes the aggregates are keyed by the value of, but those of `failing`, which gave no first answer; none without such a key. The sources are asked for them apart: a source that holds the key alone answers a retrieval naming other Attributes 404, and no source answers the value in effect when the window opens.
-    ///
-    /// # Errors
-    ///
-    /// The clause 4.12 `TooManyResults` refusal when the sources answer with more instances than one request gathers, the classified failure of a forwarding this broker's own store failed, and that of expanding a key or a projection term.
-    pub(crate) async fn key_instances(self, failing: &[Identifier]) -> Result<RetrievedKeys, ProblemResponse> {
-        let keys = self.service.value_keys(self.params, self.request.context).await.with_instance(self.instance)?;
-        let Some(keys) = keys else {
-            return Ok(RetrievedKeys::default());
-        };
-        let entities = || vec![self.request.entity_id.clone()]; // clone: each query owns the identifier it names
-        let inside = asked_apart(self.params).then(|| self.params.key_instances_in_window(&keys.attributes, entities()));
-        let before = self.params.key_instances_before_window(&keys.attributes, entities());
-        let asked = |params| ForwardRetrieveRequest {
-            client_query: ClientQuery::TemporalRetrieve {
-                id: self.request.entity_id,
-                params,
-                traversal: TemporalTraversal::WalkedHere,
-            },
-            reach: SourceReach::Excluding(failing),
-            entity_map: self.request.entity_map.unnamed(),
-            ..self.request
-        };
-        let mut answered = Vec::new();
-        if let Some(inside) = &inside {
-            let budget = InstanceBudget::new(self.forwarding.max_query_instances());
-            let forwarded = self.forwarding.forward_temporal_retrieve_history(self.target, asked(inside), &budget).await;
-            answered.extend(forwarding_outcome(forwarded, self.instance)?.results);
-        }
-        if let Some(before) = &before {
-            let forwarded = self
-                .forwarding
-                .forward_temporal_retrieve(self.target, asked(before), RefusedAggregate::Reported)
-                .await
-                .map_err(QueryForwardingError::Federation);
-            answered.extend(forwarding_outcome(forwarded, self.instance)?.results);
-        }
-        Ok(RetrievedKeys {
-            keys: Some(keys),
-            warnings: collect_temporal_warnings(&answered),
-            documents: instance_documents(answered, self.request.entity_id),
-        })
-    }
-
-    /// The entity's history put together from `local`, its local part, and `answered`, what the sources answered the first round with, each part narrowed to `window`; `None` when no part holds it. The parts are aggregated here once more than one holds the entity and the aggregated representation is asked for, and merged as answered otherwise. Beside the history come the clause 6.3.17 warnings of a second round and of the parts that could not be aggregated.
+    /// The entity's history put together from `local`, its local part, and `answered`, what the sources answered the first round with, each part narrowed to `window`. The parts are aggregated here once more than one holds the entity and the aggregated representation is asked for, and merged as answered otherwise. A local part no source holds a part beside is aggregated again over the periods of its page once a source holds the keys of its groups.
     ///
     /// # Errors
     ///
@@ -194,47 +154,108 @@ impl RetrievalRound<'_> {
     pub(crate) async fn put_together(
         self,
         aggregation: RetrievalAggregation,
-        local: RetrievedLocalPart,
+        LocalHistory { part: local, range }: LocalHistory,
         answered: Vec<ForwardedTemporalEntities>,
         window: TemporalWindow,
         failing: &[Identifier],
-    ) -> Result<(Option<TemporalHistory>, Vec<NgsiLdWarning>), ProblemResponse> {
+    ) -> Result<AssembledHistory, ProblemResponse> {
         let local_part = local.membership();
-        let (mut parts, mut warnings) = self.gather_parts(aggregation, local_part, answered).await?;
-        let keys = match (&parts, local_part) {
-            (RetrievedParts::Merged(_), LocalPart::Excluded | LocalPart::KeysAlone(_)) => RetrievedKeys::default(),
-            (RetrievedParts::Merged(_), LocalPart::Included) | (RetrievedParts::AggregatedHere(_), _) => self.key_instances(failing).await?,
-        };
+        let (parts, mut warnings) = self.gather_parts(aggregation, local_part, answered).await?;
         let RetrievedKeys {
             keys,
             documents,
             warnings: asking,
-        } = keys;
-        warnings.extend(asking);
-        if !documents.is_empty() && matches!(parts, RetrievedParts::Merged(_)) {
-            parts = RetrievedParts::AggregatedHere(Vec::new());
-        }
-        let parts = parts;
-        let local_part = match (local_part, keys) {
-            (LocalPart::Excluded, Some(keys)) => LocalPart::KeysAlone(keys.of_an_unselected_part),
-            (local_part, _) => local_part,
+            contributions,
+        } = match (&parts, local_part) {
+            (RetrievedParts::Merged(_), LocalPart::Excluded | LocalPart::KeysAlone(_)) => RetrievedKeys::default(),
+            (RetrievedParts::Merged(_), LocalPart::Included) | (RetrievedParts::AggregatedHere(_), _) => self.key_instances(failing).await?,
         };
+        warnings.extend(asking);
         let history = match parts {
+            RetrievedParts::Merged(_) if !documents.is_empty() => {
+                let (regrouped, regrouping_warnings) = self.regroup(local, range, documents).await?;
+                warnings.extend(regrouping_warnings);
+                regrouped
+            }
             RetrievedParts::Merged(answered) => {
                 let local = local.decided_alone().with_instance(self.instance)?;
                 merge_temporal_retrieve_results(local, answered, window)
             }
             RetrievedParts::AggregatedHere(answered) => {
-                let (aggregated, aggregation_warnings) = self.aggregate_here(local_part, answered, documents).await?;
+                let local_part = match (local_part, keys) {
+                    (LocalPart::Excluded, Some(keys)) => LocalPart::KeysAlone(keys.of_an_unselected_part),
+                    (local_part, _) => local_part,
+                };
+                let parts = vec![self.parts(local_part, answered, documents)];
+                let (aggregated, aggregation_warnings) =
+                    render_merged_instances(self.service, self.target, self.params, self.reading(), parts, self.instance).await?;
                 warnings.extend(aggregation_warnings);
-                match aggregated {
+                match aggregated.into_iter().next() {
                     Some(history) => Some(history),
                     // A local part holding nothing in the window still answers, as the merge would have it.
                     None => local.decided_alone().with_instance(self.instance)?,
                 }
             }
         };
+        Ok(AssembledHistory {
+            history,
+            warnings,
+            contributions,
+        })
+    }
+
+    /// The local part of the entity, read on the page of `range`, grouped again by the key instances `keys` as well as by the ones held here.
+    ///
+    /// # Errors
+    ///
+    /// The failures of [`KeyedRendering::render`], and the refusal of a part that no key lets aggregate.
+    async fn regroup(
+        self,
+        local: RetrievedLocalPart,
+        range: Option<TemporalRange>,
+        keys: Vec<TemporalDocument>,
+    ) -> Result<(Option<TemporalHistory>, Vec<NgsiLdWarning>), ProblemResponse> {
+        let rendering = KeyedRendering {
+            service: self.service,
+            target: self.target,
+            params: self.params,
+            reading: self.reading(),
+            range,
+            instance: self.instance,
+        };
+        let parts = vec![self.parts(LocalPart::Included, Vec::new(), keys)];
+        let (on_the_page, unread) = match &local {
+            RetrievedLocalPart::Refused(_) => (Vec::new(), parts),
+            RetrievedLocalPart::Held(_) | RetrievedLocalPart::Absent => (parts, Vec::new()),
+        };
+        let (regrouped, warnings) = rendering.render(on_the_page, unread).await?;
+        let history = match (local, regrouped.into_iter().next()) {
+            (RetrievedLocalPart::Held(mut held), Some(regrouped)) => {
+                with_streams_past_the_page(&mut held, regrouped);
+                Some(*held)
+            }
+            (RetrievedLocalPart::Absent | RetrievedLocalPart::Refused(_), Some(regrouped)) => Some(regrouped),
+            (local, None) => local.decided_alone().with_instance(self.instance)?,
+        };
         Ok((history, warnings))
+    }
+
+    /// The parts the retrieved entity is aggregated over: `answered` and, as `local` says, its local instances, grouped by `keys` as well as by the keys held here.
+    fn parts(self, local: LocalPart, answered: Vec<TemporalDocument>, keys: Vec<TemporalDocument>) -> EntityParts {
+        EntityParts {
+            entity_id: self.request.entity_id.clone(),
+            local,
+            answered,
+            keys,
+        }
+    }
+
+    /// How the retrieval's text is read.
+    const fn reading(&self) -> QueryReading<'_> {
+        QueryReading {
+            context: self.request.context,
+            language_targeting: self.service.language_targeting(),
+        }
     }
 
     /// How the parts of the retrieved entity are put together, given what the sources answered the first round with. Under [`AggregationGathering::OverlapsAgain`] the instances are asked in a second round, whose clause 6.3.17 warnings come back beside the parts, once more than one part holds the entity or the aggregates of the one that does leave a requested Attribute unjudged.
@@ -277,47 +298,24 @@ impl RetrievalRound<'_> {
             }
         }
     }
-
-    /// The entity aggregated over `answered` and, when `local` includes it, its local instances, grouped by `keys` as well as by the keys held here; `None` when no part holds an instance of the window.
-    ///
-    /// # Errors
-    ///
-    /// The classified failure of compiling the retrieval, of an aggregation that exceeds its bound, or of one over instances that disagree in unit, family or value shape or that hold a requested Attribute a method is not defined for.
-    async fn aggregate_here(
-        self,
-        local: LocalPart,
-        answered: Vec<TemporalDocument>,
-        keys: Vec<TemporalDocument>,
-    ) -> Result<(Option<TemporalHistory>, Vec<NgsiLdWarning>), ProblemResponse> {
-        let reading = QueryReading {
-            context: self.request.context,
-            language_targeting: self.service.language_targeting(),
-        };
-        let parts = vec![EntityParts {
-            entity_id: self.request.entity_id.clone(),
-            local,
-            answered,
-            keys,
-        }];
-        let (entities, warnings) = render_merged_instances(self.service, self.target, self.params, reading, parts, self.instance).await?;
-        Ok((entities.into_iter().next(), warnings))
-    }
 }
 
-/// Whether the key instances of the window are asked for beside the first answers: the sources answer a retrieval `params` narrows without the ones `attrs`, the filters and the `datasetId`s leave out.
-fn asked_apart(params: &TemporalQueryParameters) -> bool {
-    params.attrs.is_some() || params.narrows_merged_instances()
+/// A retrieved entity put together from its parts.
+pub(crate) struct AssembledHistory {
+    /// The history; `None` when no part holds the entity.
+    pub(crate) history: Option<TemporalHistory>,
+    /// The clause 6.3.17 warnings of a second round, and of the parts that could not be aggregated.
+    pub(crate) warnings: Vec<NgsiLdWarning>,
+    /// What the sources asked for the keys of its aggregates contributed.
+    pub(crate) contributions: Vec<SourceContribution>,
 }
 
-/// The value keys of a retrieval, and what the sources hold of them.
-#[derive(Default)]
-pub(crate) struct RetrievedKeys {
-    /// The keys; `None` when no attribute keys the aggregates.
-    keys: Option<ValueKeys>,
-    /// The instances the sources answered of them.
-    documents: Vec<TemporalDocument>,
-    /// The clause 6.3.17 warnings of asking for them.
-    warnings: Vec<NgsiLdWarning>,
+/// What this broker holds of the retrieved entity.
+pub(crate) struct LocalHistory {
+    /// The part.
+    pub(crate) part: RetrievedLocalPart,
+    /// The range of the page it was read on, when that stops short of the window (clause 6.3.10).
+    pub(crate) range: Option<TemporalRange>,
 }
 
 /// What the parts of a retrieved entity are put together as.
@@ -330,7 +328,7 @@ enum RetrievedParts {
 
 /// Every document of `entity_id` that `sources` answered with instances, taken from them; an aggregate holds no
 /// instance, and a document of another entity is no part of the one retrieved, so both are left out.
-fn instance_documents(sources: Vec<ForwardedTemporalEntities>, entity_id: &Identifier) -> Vec<TemporalDocument> {
+pub(super) fn instance_documents(sources: Vec<ForwardedTemporalEntities>, entity_id: &Identifier) -> Vec<TemporalDocument> {
     sources
         .into_iter()
         .flat_map(|source| source.entities)

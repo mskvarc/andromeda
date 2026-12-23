@@ -7,6 +7,13 @@
 //! every dataset; the `datasetId`s keep theirs afterwards (S8), and clause
 //! 5.7.4.5 reduces the members last. `lastN`, the page and the count read what
 //! is left.
+//!
+//! What a merged entity holds is not always what selected it. A page may be cut
+//! before the first instance of a listed attribute, and the `datasetId`s leave
+//! out the instances of the others, so the parts say which entities the list
+//! selects. An entity gathered whole to decide a filter is cut by no page and
+//! holds every instance the filter kept: without a `datasetId` one the filter
+//! left no listed attribute of is not selected, as the store decides it.
 
 use crate::temporal::{
     ProblemResponse,
@@ -19,12 +26,14 @@ use crate::temporal::{
         hub_aggregation::aggregate_at_hub,
         in_effect_gathering::{GatheringRequest, InEffectGathering},
         key_instances::gather_key_instances,
+        keyed_local_parts::regroup_local_parts,
         local_match_count,
         local_parts::LocalParts,
         merged_history::MergedTemporalHistory,
         merged_page::{CutPage, MergedPageCut, cut_merged_page},
         page::LocalRead,
         split_contribution::{ContributionMerge, ContributionShape, merge_with_contributions},
+        undecided_parts::join_listed_past_the_cut,
         unread_entities,
     },
 };
@@ -43,6 +52,7 @@ use andromeda_temporal::{
     error::TemporalError,
     service::{TemporalQueryResult, TemporalService},
 };
+use axum::http::Uri;
 use std::collections::HashSet;
 
 /// How the parts of a query's entities are read, and how the page is cut from
@@ -88,7 +98,7 @@ impl MergedRead<'_> {
         let local_total = local_match_count(local_result.total_count).with_instance(instance)?;
         let answered = answers.0.as_ref().map_or(&[][..], |history| history.sources.as_slice());
         let completeness = HistoryCompleteness::of(params, local_result.range, answered).with_instance(instance)?;
-        let local_parts = LocalParts::new(local_result.entities, local_result.refused, local_result.rendered_merged);
+        let local_parts = LocalParts::new(local_result.entities, local_result.refused, local_result.rendered_merged, local_result.range);
         // clone: the local parts move into the merge that reads which entities they are
         let held_here: HashSet<Identifier> = local_parts.held().cloned().collect();
         let merge = ContributionMerge {
@@ -146,8 +156,8 @@ impl MergedRead<'_> {
 ///
 /// # Errors
 ///
-/// The failures of asking for the instances the aggregates are keyed by, of
-/// aggregating an entity here, of merging what the sources
+/// The failures of asking for the instances the aggregates are keyed by and for
+/// those that show a listed attribute past a cut, of aggregating an entity here, of merging what the sources
 /// answered, and of expanding a name of `attrs` or of an aggregated Attribute.
 async fn reduced_merge(
     service: &TemporalService,
@@ -155,20 +165,27 @@ async fn reduced_merge(
     gathering: GatheringRequest<'_>,
     merge: ContributionMerge<'_>,
     (mut local, projection): (LocalParts, &ExpandedProjection),
-    (forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
+    (mut forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
 ) -> Result<MergedTemporalHistory, ProblemResponse> {
     let instance = gathering.query.instance;
-    let answered = forwarded.iter().flat_map(|history| &history.sources).flat_map(|source| &source.entities);
-    let mut selected = service
-        .selected_by_a_part(answered, merge.params, merge.context)
-        .await
-        .with_instance(instance)?;
-    selected.extend(merge.held_here.iter().cloned()); // clone: the entities held here outlive the merge that reads them
-    let selected = selected;
-    let mut keys = gather_key_instances(service, sources, gathering, merge.held_here, forwarded.as_ref()).await?;
+    if let Some(history) = &mut forwarded {
+        join_listed_past_the_cut(service, sources, gathering, merge.shape, merge.held_here, history).await?;
+    }
+    let selected = selected_entities(service, merge, forwarded.as_ref(), instance).await?;
+    let mut keys = gather_key_instances(service, sources, gathering, merge.shape, merge.held_here, forwarded.as_ref()).await?;
+    let regrouping = if keys.keys.is_some() {
+        let answered: HashSet<&Identifier> = answered_parts(forwarded.as_ref()).filter_map(TemporalHistory::id).collect();
+        let elsewhere = |entity_id: &Identifier| answered.contains(entity_id) || merge.contributed.contains(entity_id);
+        regroup_local_parts(service, gathering, &mut local, &mut keys, elsewhere).await?
+    } else {
+        Vec::new()
+    };
     let hub_aggregates = aggregate_at_hub(service, sources, gathering, merge.shape, &mut local, forwarded.as_ref(), &mut keys).await?;
-    let mut merged = merge_with_contributions(service, merge, local.entities, (forwarded, in_effect), keys, instance).await?;
+    let mut merged = merge_with_contributions(service, merge, local.entities, (forwarded, in_effect), &mut keys, instance).await?;
     hub_aggregates.replace_in(&mut merged);
+    merged.warnings.extend(keys.warnings);
+    merged.warnings.extend(regrouping);
+    merged.contributions.extend(keys.contributions);
     service
         .select_by_attributes(&mut merged.entities, merge.params, merge.context, &selected)
         .await
@@ -179,6 +196,43 @@ async fn reduced_merge(
         .await
         .with_instance(instance)?;
     Ok(merged)
+}
+
+/// The entities the request's `attrs` selects whatever the merge leaves of
+/// them: the ones the store selected, and the ones a part of which names a
+/// listed attribute. Where the entities a source contributed to were gathered
+/// whole and no `datasetId` narrows them, what they hold once the filters are
+/// decided selects them instead.
+///
+/// # Errors
+///
+/// The classified failure of expanding a name of `attrs` or of an aggregated
+/// Attribute.
+async fn selected_entities(
+    service: &TemporalService,
+    merge: ContributionMerge<'_>,
+    forwarded: Option<&ForwardedHistory>,
+    instance: &Uri,
+) -> Result<HashSet<Identifier>, ProblemResponse> {
+    match merge.shape {
+        ContributionShape::GatheredWhole(_) if !merge.params.names_datasets() => {
+            let decided_here = merge.held_here.iter().filter(|entity_id| !merge.contributed.contains(entity_id));
+            return Ok(decided_here.cloned().collect()); // clone: the entities held here outlive the merge that reads them
+        }
+        ContributionShape::GatheredWhole(_) | ContributionShape::AsAnswered | ContributionShape::HubAggregated(_) => {}
+    }
+    let past_the_cut = forwarded.into_iter().flat_map(|history| &history.past_the_cut);
+    let mut selected = service
+        .selected_by_a_part(answered_parts(forwarded).chain(past_the_cut), merge.params, merge.context)
+        .await
+        .with_instance(instance)?;
+    selected.extend(merge.held_here.iter().cloned()); // clone: the entities held here outlive the merge that reads them
+    Ok(selected)
+}
+
+/// Every part of an entity a source answered the query with.
+fn answered_parts(forwarded: Option<&ForwardedHistory>) -> impl Iterator<Item = &TemporalHistory> {
+    forwarded.into_iter().flat_map(|history| &history.sources).flat_map(|source| &source.entities)
 }
 
 /// Leave out of the merged history the instances past the bound it is

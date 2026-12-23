@@ -51,6 +51,8 @@ mod admission;
 mod answered_page;
 /// A page answered whole, merged with what the context sources contributed.
 mod assembled_page;
+/// Who keeps the instances of the datasets the query names.
+mod dataset_keeping;
 /// What the context sources first answer, and what it leaves open.
 mod first_answers;
 /// A followed pointer of a POST query, resolved to the held query.
@@ -61,8 +63,12 @@ pub(crate) mod forwarding;
 pub(crate) mod hub_aggregation;
 /// Gathering the Scope every part holds in force when a split query's window opens.
 mod in_effect_gathering;
+/// Asking the sources for the Scope in force when the window opens.
+mod in_effect_probes;
 /// The instances the sources hold of the attributes a grouped query keys its aggregates by.
 mod key_instances;
+/// Grouping again the entities held here alone whose value keys a source holds.
+pub(crate) mod keyed_local_parts;
 /// The parts this broker holds of the entities of an aggregated query.
 mod local_parts;
 /// Folding what those sources returned into the locally read history.
@@ -85,7 +91,7 @@ mod split_contribution;
 mod streamed_page;
 /// Finding the entities a source holds without having aggregated them.
 mod unaggregated_parts;
-/// Deciding by its whole history an entity a partial answer says too little of.
+/// Deciding whether an entity a partial answer says too little of holds a listed attribute.
 mod undecided_parts;
 /// What a page says of the entities whose history stored here does not read back.
 mod unread_here;

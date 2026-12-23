@@ -21,11 +21,14 @@
 //!   greatest not after the aggregated row's (the "in effect at t" rule). It
 //!   keys on the text its group is answered under ([`crate::group_key_text`]),
 //!   `@none` where no value is in effect, so the values of one key are
-//!   aggregated together and no key is answered twice.
+//!   aggregated together and no key is answered twice. Beside the text it keys
+//!   on what that is answered as ([`crate::group_key_form`]), so the reader
+//!   refuses a value no one text stands for and compacts a vocabulary term.
 
 use crate::{
     aggregation_group::PromotedGroupFacets,
     alias::Ah,
+    group_key_form::{GroupKeyForm, value_key_form},
     group_key_text::{or_absent_key, value_key_text},
 };
 use andromeda_ngsi_ld_query::{
@@ -48,7 +51,7 @@ use andromeda_postgresql_seaquery::{
 };
 use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, tombstone::carries_a_value};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, SimpleExpr};
 
 /// Which facets an `aggrGroupBy` promotes to group keys, for the mixed-group
 /// guard, computed from the grouping alone so the SQL builder and the reader
@@ -72,9 +75,21 @@ pub fn group_key_column(index: usize) -> String {
     format!("group_key_{index}")
 }
 
+/// The projected column name the form of the value key of grouping term `index`
+/// is read back under.
+#[must_use]
+pub fn group_key_form_column(index: usize) -> String {
+    format!("group_key_form_{index}")
+}
+
 /// The projected alias for grouping term `index`.
 fn group_key_alias(index: usize) -> Alias {
     Alias::new(group_key_column(index))
+}
+
+/// The projected alias for the form of the value key of grouping term `index`.
+fn group_key_form_alias(index: usize) -> Alias {
+    Alias::new(group_key_form_column(index))
 }
 
 /// The lateral-join alias a value-in-effect key of term `index` is read under.
@@ -136,6 +151,9 @@ pub fn apply_grouping(
                 let key = or_absent_key(Expr::col((value_key_alias(index), group_key_alias(index))));
                 select.expr_as(key.clone(), group_key_alias(index));
                 keys.push(key);
+                let form: SimpleExpr = Func::coalesce([Expr::col((value_key_alias(index), group_key_form_alias(index))), GroupKeyForm::Text.literal()]).into();
+                select.expr_as(form.clone(), group_key_form_alias(index));
+                keys.push(form);
             }
         }
     }
@@ -149,7 +167,7 @@ pub fn apply_grouping(
 /// aggregated row's axis value (clause 4.8; the "in effect at t" rule). A
 /// tombstone carries no value, so it is excluded. The key attribute is the
 /// dictionary key its name resolved to.
-/// The key is SQL `NULL` at an instant that finds no instance.
+/// The key and its form are SQL `NULL` at an instant that finds no instance.
 fn project_value_in_effect(
     select: &mut SelectStatement,
     index: usize,
@@ -165,6 +183,7 @@ fn project_value_in_effect(
     let mut lateral = Query::select();
     lateral
         .expr_as(value_key_text(history.clone()), group_key_alias(index))
+        .expr_as(value_key_form(history.clone()), group_key_form_alias(index))
         .from(attribute_rows(branch, of, history.clone()))
         .and_where(of_attribute)
         .and_where(carries_a_value(history.clone()))

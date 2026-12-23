@@ -5,6 +5,7 @@ pub mod body_conversion;
 pub mod operation;
 pub mod parameters;
 pub mod purge;
+pub mod split_query;
 
 mod validation;
 

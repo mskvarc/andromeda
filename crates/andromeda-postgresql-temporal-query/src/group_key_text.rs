@@ -9,7 +9,9 @@
 //!
 //! A `Time` and a `DateTime` are stored in another form than the broker serves
 //! them in, so each is spelled here as it is served everywhere else, and a
-//! String holding that spelling joins its group.
+//! String holding that spelling joins its group. The term of a `VocabProperty`
+//! is keyed by its IRI, which only the request context shortens, apart from a
+//! String of that text ([`crate::group_key_form`]).
 
 use crate::value_text::value_text;
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::NULL_URI};

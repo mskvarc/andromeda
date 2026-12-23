@@ -31,7 +31,10 @@ use crate::{
         temporal_failure::{TemporalStep, temporal_failure},
     },
 };
-use andromeda_federation::{outcome::ForwardedTemporalEntities, temporal_result::merge_temporal_query_results};
+use andromeda_federation::{
+    outcome::ForwardedTemporalEntities,
+    temporal_result::{DatalessEntity, merge_temporal_query_results},
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     snapshot::{ExecutionResultDetails, ExecutionResultStatus},
@@ -125,6 +128,7 @@ impl SnapshotExecutor {
                     local,
                     forwarded,
                     TemporalWindow::builder().interval(walk.interval()).timeproperty(timeproperty).build(),
+                    DatalessEntity::of(pass.params),
                 ),
                 None => local,
             };

@@ -194,6 +194,7 @@ pub(crate) fn history(error: TemporalStoreError) -> AttemptFailure {
         | TemporalStoreError::ScopeHasNoAttributeRow
         | TemporalStoreError::TimestampPrecision(_)
         | TemporalStoreError::MixedAggregationGroup(_)
+        | TemporalStoreError::StructuredGroupKey(_)
         | TemporalStoreError::InstanceClaimRace(_)
         | TemporalStoreError::WriteRecordMismatch { .. }
         | TemporalStoreError::ColumnstoreSettingsDrift { .. }) => AttemptFailure::Failed(temporal_store(other)),

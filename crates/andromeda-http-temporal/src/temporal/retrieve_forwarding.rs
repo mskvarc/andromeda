@@ -21,7 +21,7 @@ use crate::{
         collect_temporal_warnings,
         complete_history::HistoryCompleteness,
         local_map_entities::LocalHistoryEntities,
-        retrieve_aggregation::{RetrievalAggregation, RetrievalRound},
+        retrieve_aggregation::{LocalHistory, RetrievalAggregation, RetrievalRound},
         retrieve_local_part::RetrievedLocalPart,
     },
 };
@@ -208,7 +208,7 @@ pub(crate) async fn distributed_retrieval(
     let mut warnings = collect_temporal_warnings(&forwarded.results);
     // Capture which registration returned which entity, and with which map,
     // before the merge (clauses 5.2.39 and 5.5.14).
-    let contributions: Vec<SourceContribution> = temporal_contributions_of(&forwarded.results).collect();
+    let mut contributions: Vec<SourceContribution> = temporal_contributions_of(&forwarded.results).collect();
 
     let had_remote_history = forwarded.results.iter().any(|result| !result.entities.is_empty());
     let source_answers = if had_remote_history { SourceAnswers::Held } else { SourceAnswers::Absent };
@@ -220,7 +220,7 @@ pub(crate) async fn distributed_retrieval(
     let (local_entity, range, local_projection) = match local_result {
         Ok(result) => (RetrievedLocalPart::Held(Box::new(result.history)), result.range, Some(result.projection)),
         Err(ref error) if error.is_not_found() => (RetrievedLocalPart::Absent, None, None),
-        Err(error) if (had_remote_history || !params.value_key_attributes().is_empty()) && error.is_mixed_aggregation() => {
+        Err(error) if (had_remote_history || !params.value_key_attributes().is_empty()) && error.refuses_the_aggregate() => {
             (RetrievedLocalPart::Refused(error), None, None)
         }
         Err(error) => return Err(temporal_problem(&error, instance)),
@@ -231,10 +231,12 @@ pub(crate) async fn distributed_retrieval(
     // Clause 6.3.10: a source that cut its history short bounds the merged
     // page as the local cut does, so the response's range is the merge's.
     let mut completeness = HistoryCompleteness::of(params, range, &forwarded.results).map_err(|error| temporal_problem(&error, instance))?;
-    let (merged, assembly_warnings) = round
-        .put_together(aggregation, local_entity, forwarded.results, window, &forwarded.sources.failing)
+    let local_history = LocalHistory { part: local_entity, range };
+    let assembled = round
+        .put_together(aggregation, local_history, forwarded.results, window, &forwarded.sources.failing)
         .await?;
-    warnings.extend(assembly_warnings);
+    warnings.extend(assembled.warnings);
+    contributions.extend(assembled.contributions);
     let entity_map_uri = record_retrieve_map(entity_maps, map_use, contributions, local_id, instance).await?;
 
     // The local read compiled the request's projection already; a history only
@@ -246,7 +248,7 @@ pub(crate) async fn distributed_retrieval(
             .await
             .map_err(|error| temporal_problem(&error, instance))?,
     };
-    let merged = match merged {
+    let merged = match assembled.history {
         Some(history) => {
             let mut reduced = vec![history];
             service

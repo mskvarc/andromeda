@@ -12,13 +12,22 @@
 use crate::temporal::{
     ProblemResponse,
     ResultInstanceExt,
+    TemporalQueryParameters,
     collect_temporal_warnings,
     query::{
+        dataset_keeping::DatasetKeeping,
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
+        split_contribution::ContributionShape,
     },
 };
-use andromeda_federation::{outcome::ForwardedTemporalEntities, source_reach::SourceReach, split_entities::SplitEntities};
+use andromeda_entity_map::contribution::SourceContribution;
+use andromeda_federation::{
+    entity_result::temporal_contributions_of,
+    outcome::ForwardedTemporalEntities,
+    source_reach::SourceReach,
+    split_entities::SplitEntities,
+};
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
@@ -39,17 +48,16 @@ pub(crate) struct GatheredKeys {
     documents: HashMap<Identifier, Vec<TemporalDocument>>,
     /// The clause 6.3.17 warnings of the rounds that asked for them.
     pub(crate) warnings: Vec<NgsiLdWarning>,
+    /// Which registration answered which of the instances, for the Entity Map
+    /// of the read (clause 5.2.39): a query under that map reaches the sources
+    /// it lists alone, and groups by what those hold.
+    pub(crate) contributions: Vec<SourceContribution>,
 }
 
 impl GatheredKeys {
-    /// The entities of `held_here` a source holds a key instance of and no
-    /// other part, as `answered` says.
-    pub(crate) fn keying_the_local_part_alone(&self, held_here: &HashSet<Identifier>, answered: impl Fn(&Identifier) -> bool) -> Vec<Identifier> {
-        self.documents
-            .keys()
-            .filter(|entity_id| held_here.contains(*entity_id) && !answered(entity_id))
-            .cloned() // clone: the list outlives the documents taken of each entity
-            .collect()
+    /// The entities a source holds a key instance of.
+    pub(crate) fn keyed(&self) -> impl Iterator<Item = &Identifier> {
+        self.documents.keys()
     }
 
     /// The parts of `entity_id` the aggregation reads: the documents `answered`
@@ -64,21 +72,21 @@ impl GatheredKeys {
         }
     }
 
-    /// Whether a source holds a key instance of `entity_id`.
-    pub(crate) fn key(&self, entity_id: &Identifier) -> bool {
-        self.documents.contains_key(entity_id)
-    }
-
     /// Keep the instances `sources` answered of the entities of `asked_for`.
-    fn gather(&mut self, sources: Vec<ForwardedTemporalEntities>, asked_for: &[Identifier]) {
+    fn gather(&mut self, mut sources: Vec<ForwardedTemporalEntities>, asked_for: &HashSet<Identifier>) {
+        for source in &mut sources {
+            source.entities.retain(|entity| entity.id().is_some_and(|id| asked_for.contains(id)));
+        }
         self.warnings.extend(collect_temporal_warnings(&sources));
+        self.contributions
+            .extend(temporal_contributions_of(&sources).filter(|contribution| !contribution.entity_ids.is_empty()));
         let documents = sources
             .into_iter()
             .flat_map(|source| source.entities)
             .filter_map(TemporalHistory::into_instances);
         for document in documents {
             // clone: the identifier cannot stay borrowed from the document it gathers
-            if let Some(entity_id) = document.id().filter(|entity_id| asked_for.contains(entity_id)).cloned() {
+            if let Some(entity_id) = document.id().cloned() {
                 self.documents.entry(entity_id).or_default().push(document);
             }
         }
@@ -87,7 +95,8 @@ impl GatheredKeys {
 
 /// Ask the sources for the key instances of every entity the query of
 /// `request` may answer: those `held_here` names, and those they answered it
-/// with in `history`. Nothing is asked when no attribute keys its aggregates.
+/// with in `history` as `shape` says. Nothing is asked when no attribute keys
+/// its aggregates.
 ///
 /// # Errors
 ///
@@ -97,6 +106,7 @@ pub(crate) async fn gather_key_instances(
     service: &TemporalService,
     sources: TemporalForwarding<'_>,
     request: GatheringRequest<'_>,
+    shape: ContributionShape,
     held_here: &HashSet<Identifier>,
     history: Option<&ForwardedHistory>,
 ) -> Result<GatheredKeys, ProblemResponse> {
@@ -112,12 +122,12 @@ pub(crate) async fn gather_key_instances(
         return Ok(gathered);
     };
     let answered = history.sources.iter().flat_map(|source| &source.entities).filter_map(TemporalHistory::id);
-    let distinct: HashSet<&Identifier> = held_here.iter().chain(answered).collect();
-    if distinct.is_empty() {
+    // clone: the queries own the identifiers they name
+    let entities: HashSet<Identifier> = held_here.iter().chain(answered).cloned().collect();
+    if entities.is_empty() {
         return Ok(gathered);
     }
-    // clone: the queries own the identifiers they name
-    let entities: Vec<Identifier> = distinct.into_iter().cloned().collect();
+    let named = || entities.iter().cloned().collect();
     let asked = |reach: HistoryReach| TemporalForwarding {
         split: SplitEntities::Complete,
         reach,
@@ -126,9 +136,9 @@ pub(crate) async fn gather_key_instances(
         },
         ..sources
     };
-    if asked_apart(sources.split, request) {
-        // clone: each round's query owns the identifiers it names
-        let inside = query.params.key_instances_in_window(&keys.attributes, entities.clone());
+    let keeping = DatasetKeeping::of(query.params, sources.split, shape);
+    if asked_apart(sources.split, keeping, query.params) {
+        let inside = query.params.key_instances_in_window(&keys.attributes, named());
         let answered = forward_temporal_history(
             asked(HistoryReach::Complete),
             QueryScope::Distributed,
@@ -141,8 +151,7 @@ pub(crate) async fn gather_key_instances(
         let answered = answered.map_or_default(|answered| answered.sources);
         gathered.gather(of_admitted_parts(answered, &keys, history), &entities);
     }
-    // clone: the entities still say which answers of the round are taken
-    if let Some(before) = query.params.key_instances_before_window(&keys.attributes, entities.clone()) {
+    if let Some(before) = query.params.key_instances_before_window(&keys.attributes, named()) {
         let answered = forward_temporal_history(
             asked(HistoryReach::AsAnswered),
             QueryScope::Distributed,
@@ -158,14 +167,14 @@ pub(crate) async fn gather_key_instances(
 }
 
 /// Whether the key instances of the window are asked for beside the query's own
-/// answers: under `splitEntities` a source answers it with every instance it
-/// holds in the window, and otherwise with the ones `attrs`, the filters and
-/// the `datasetId`s leave.
-fn asked_apart(split: SplitEntities, request: GatheringRequest<'_>) -> bool {
-    let params = request.query.params;
+/// answers, which hold every instance their sources have in the window but the
+/// ones `attrs`, the filters and the `datasetId`s left out there. Under
+/// `splitEntities` a source is told the `datasetId`s at most, where `keeping`
+/// has it keep them.
+fn asked_apart(split: SplitEntities, keeping: DatasetKeeping, params: &TemporalQueryParameters) -> bool {
     match split {
-        SplitEntities::Split => false,
-        SplitEntities::Complete => params.attrs.is_some() || params.narrows_merged_instances(),
+        SplitEntities::Split => params.names_datasets() && keeping != DatasetKeeping::Merge,
+        SplitEntities::Complete => params.leaves_out_instances(),
     }
 }
 
@@ -200,15 +209,20 @@ fn of_admitted_parts(mut answered: Vec<ForwardedTemporalEntities>, keys: &ValueK
 #[cfg(test)]
 mod tests {
     use crate::{
-        temporal::query::{
-            forwarding::ForwardedHistory,
-            key_instances::{GatheredKeys, of_admitted_parts},
+        temporal::{
+            TemporalQueryParameters,
+            query::{
+                dataset_keeping::DatasetKeeping,
+                forwarding::ForwardedHistory,
+                key_instances::{GatheredKeys, asked_apart, of_admitted_parts},
+            },
         },
         test_history::held_history,
     };
     use andromeda_federation::{
         outcome::ForwardedTemporalEntities,
         result_budget::{ResultBudget, ResultLimits},
+        split_entities::SplitEntities,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
@@ -244,6 +258,30 @@ mod tests {
         }
     }
 
+    /// A source told less than the whole query answers the instances of the keys
+    /// with the others; one that narrowed its answer did not.
+    #[test]
+    fn the_keys_are_asked_for_apart_where_the_answers_leave_instances_out() {
+        for (raw, keeping, split, complete) in [
+            ("type=Truck", DatasetKeeping::Sources, false, false),
+            ("type=Truck&attrs=speed", DatasetKeeping::Sources, false, true),
+            ("type=Truck&q=speed%3E1", DatasetKeeping::Sources, false, true),
+            ("type=Truck&datasetId=@none", DatasetKeeping::Sources, true, true),
+            ("type=Truck&attrs=speed&datasetId=@none", DatasetKeeping::SourcesBesideSelection, true, true),
+            ("type=Truck&q=speed%3E1&datasetId=@none", DatasetKeeping::Merge, false, true),
+        ] {
+            let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+            pretty_assertions::assert_eq!(
+                (
+                    asked_apart(SplitEntities::Split, keeping, &params),
+                    asked_apart(SplitEntities::Complete, DatasetKeeping::Sources, &params)
+                ),
+                (split, complete),
+                "{raw}"
+            );
+        }
+    }
+
     /// A part its source left out of the answer to the query keys the others
     /// unless the response would show its instances.
     #[tokio::test]
@@ -257,6 +295,8 @@ mod tests {
             refusing: Vec::new(),
             failing: Vec::new(),
             unjudged: Vec::new(),
+            undecided: HashSet::new(),
+            past_the_cut: Vec::new(),
         };
         for (of_an_unselected_part, kept) in [(KeyInstances::Every, vec![1, 2, 1]), (KeyInstances::BeforeTheWindow, vec![1])] {
             let keys = ValueKeys {
@@ -270,16 +310,27 @@ mod tests {
     }
 
     /// A source may answer an entity it was not asked for; only those asked for
-    /// are keyed by what it holds.
+    /// are keyed by what it holds, and named in the Entity Map as its.
     #[tokio::test]
     async fn only_the_entities_asked_for_are_keyed() {
         let mut gathered = GatheredKeys::default();
-        gathered.gather(vec![answered("b", &[1, 2]).await, answered("c", &[1]).await], &[truck(1)]);
-        assert!(gathered.key(&truck(1)) && !gathered.key(&truck(2)));
         let held = HashSet::from([truck(1)]);
-        pretty_assertions::assert_eq!(gathered.keying_the_local_part_alone(&held, |_| false), vec![truck(1)]);
-        pretty_assertions::assert_eq!(gathered.keying_the_local_part_alone(&held, |_| true), Vec::new());
+        gathered.gather(vec![answered("b", &[1, 2]).await, answered("c", &[1]).await, answered("d", &[2]).await], &held);
+        pretty_assertions::assert_eq!(gathered.keyed().collect::<Vec<_>>(), vec![&truck(1)]);
+        let contributed: Vec<(&str, &[Identifier])> = gathered
+            .contributions
+            .iter()
+            .map(|contribution| (contribution.registration.as_str(), contribution.entity_ids.as_slice()))
+            .collect();
+        pretty_assertions::assert_eq!(
+            contributed,
+            vec![
+                ("urn:ngsi-ld:ContextSourceRegistration:b", held.iter().cloned().collect::<Vec<_>>().as_slice()),
+                ("urn:ngsi-ld:ContextSourceRegistration:c", held.iter().cloned().collect::<Vec<_>>().as_slice()),
+            ]
+        );
         let parts = gathered.parts_of(truck(1), Vec::new(), &held);
         pretty_assertions::assert_eq!((parts.local, parts.keys.len()), (LocalPart::Included, 2));
+        pretty_assertions::assert_eq!(gathered.keyed().count(), 0);
     }
 }

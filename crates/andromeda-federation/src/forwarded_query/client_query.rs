@@ -137,19 +137,24 @@ impl ClientQuery<'_> {
     /// asks their sources for.
     ///
     /// Clauses 5.7.2.4 and 5.7.4.4 keep the instances of the named datasets
-    /// once the filters are decided, and under [`SplitEntities::Split`] those
-    /// are decided over the merged entities. A source asked for the named
-    /// datasets alone would hide from them what it holds in another one, so a
-    /// split query names none and no registration is passed over for the
-    /// `datasetId`s it lists. A retrieval has no filter to hide an instance
-    /// from (clauses 5.7.1.4 and 5.7.3.4), whatever `split` says.
+    /// once the filters and the Attribute list are applied, and under
+    /// [`SplitEntities::Split`] those are applied to the merged entities. A
+    /// source asked for the named datasets alone would hide from them what it
+    /// holds in another one, so a split query carrying one of them names none
+    /// and no registration is passed over for the `datasetId`s it lists.
+    /// Without any of them nothing reads the instances of another dataset, and
+    /// a registration listing none of the named ones has nothing to answer
+    /// (clause 5.12). Nor has a retrieval a filter to hide an instance from
+    /// (clauses 5.7.1.4 and 5.7.3.4), whatever `split` says.
     #[must_use]
     pub fn forwarded_dataset_ids(&self, split: SplitEntities) -> Option<&[DatasetSelector]> {
-        match (self, split) {
-            (ClientQuery::EntityQuery(_) | ClientQuery::TemporalQuery(_), SplitEntities::Split) => None,
+        let decided_over_every_dataset = match (self, split) {
+            (ClientQuery::EntityQuery(params), SplitEntities::Split) => params.selects_over_every_dataset(),
+            (ClientQuery::TemporalQuery(params), SplitEntities::Split) => params.selects_over_every_dataset(),
             (ClientQuery::EntityQuery(_) | ClientQuery::TemporalQuery(_), SplitEntities::Complete)
-            | (ClientQuery::EntityRetrieve { .. } | ClientQuery::TemporalRetrieve { .. }, SplitEntities::Split | SplitEntities::Complete) => self.dataset_ids(),
-        }
+            | (ClientQuery::EntityRetrieve { .. } | ClientQuery::TemporalRetrieve { .. }, SplitEntities::Split | SplitEntities::Complete) => false,
+        };
+        if decided_over_every_dataset { None } else { self.dataset_ids() }
     }
 
     /// The Scope query the client wrote, if the operation takes one: a

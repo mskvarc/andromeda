@@ -33,6 +33,7 @@ pub(super) const fn classify_sweep_failure(error: TemporalStoreError) -> TaskFai
         | TemporalStoreError::HistoryMembers(_)
         | TemporalStoreError::Invariant(_)
         | TemporalStoreError::MixedAggregationGroup(_)
+        | TemporalStoreError::StructuredGroupKey(_)
         | TemporalStoreError::WriteRecordMismatch { .. }
         | TemporalStoreError::ColumnstoreSettingsDrift { .. }
         // A sweep only removes or converts stored history and records no

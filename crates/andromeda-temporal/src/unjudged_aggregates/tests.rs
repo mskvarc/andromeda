@@ -84,6 +84,28 @@ async fn a_period_counted_and_not_averaged_leaves_its_entity_unjudged() {
     );
 }
 
+/// Step S8 of clause 5.7.4.4 leaves out the instances of the datasets a query
+/// does not name before anything is aggregated, so an aggregate of another
+/// dataset without a value leaves nothing unjudged.
+#[tokio::test]
+async fn an_aggregate_of_a_dataset_the_query_does_not_name_leaves_nothing_unjudged() {
+    let answered = [room(
+        1,
+        &json!([
+            {"type": "Property", "avg": [[3, EIGHT, NINE]], "totalCount": [[1, EIGHT, NINE]]},
+            {"type": "Property", "datasetId": "urn:ngsi-ld:Dataset:x", "avg": [], "totalCount": [[1, EIGHT, NINE]]},
+        ]),
+    )];
+    for (named, found) in [("@none", false), ("urn:ngsi-ld:Dataset:x", true), ("urn:ngsi-ld:Dataset:x,@none", true)] {
+        let expected = if found { vec![uri("urn:ngsi-ld:Room:1")] } else { Vec::new() };
+        assert_eq!(
+            unjudged(&format!("aggrMethods=avg&attrs=name&datasetId={named}"), &answered).await,
+            expected,
+            "{named}"
+        );
+    }
+}
+
 /// The deviation of a single number has no value (Table 4.5.19.1-1 defines it
 /// all the same), and the sum of its square has one, so the deviation leaves
 /// nothing unjudged where the sum of squares counts every period.

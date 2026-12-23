@@ -3,7 +3,7 @@
 
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_temporal::{error::TemporalError, refused_part::RefusedPart};
+use andromeda_temporal::{error::TemporalError, refused_part::RefusedPart, service::TemporalRange};
 
 /// What the local read of a query answered.
 pub(crate) struct LocalParts {
@@ -14,16 +14,25 @@ pub(crate) struct LocalParts {
     /// The entities it selected and left to be rendered from their merged
     /// instances.
     rendered_merged: Vec<Identifier>,
+    /// The range of the page it rendered them on, when that stops short of the
+    /// window (clause 6.3.10).
+    pub(crate) range: Option<TemporalRange>,
 }
 
 impl LocalParts {
-    /// The rendered `entities`, the `refused` ones and the ones
-    /// `rendered_merged` of one local read.
-    pub(crate) const fn new(entities: Vec<TemporalHistory>, refused: Vec<RefusedPart>, rendered_merged: Vec<Identifier>) -> LocalParts {
+    /// The rendered `entities` on the page `range` reports, the `refused` ones
+    /// and the ones `rendered_merged` of one local read.
+    pub(crate) const fn new(
+        entities: Vec<TemporalHistory>,
+        refused: Vec<RefusedPart>,
+        rendered_merged: Vec<Identifier>,
+        range: Option<TemporalRange>,
+    ) -> LocalParts {
         LocalParts {
             entities,
             refused,
             rendered_merged,
+            range,
         }
     }
 
@@ -92,6 +101,7 @@ mod tests {
                 }),
             }],
             vec![vehicle(3)],
+            None,
         )
     }
 
@@ -105,7 +115,7 @@ mod tests {
     #[test]
     fn a_refused_part_refuses_the_query_unless_another_part_joins_it() {
         let error = local().settle_refused(|_| false).expect_err("vehicle 2 is held here alone");
-        assert!(error.is_mixed_aggregation(), "{error:?}");
+        assert!(error.refuses_the_aggregate(), "{error:?}");
         let mut joined = local();
         joined
             .settle_refused(|entity_id| *entity_id == vehicle(2))

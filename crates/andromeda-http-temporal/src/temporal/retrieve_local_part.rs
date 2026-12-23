@@ -67,7 +67,7 @@ mod tests {
         };
         pretty_assertions::assert_eq!(refused().membership(), LocalPart::Included);
         let error = refused().decided_alone().expect_err("the part cannot be aggregated on its own");
-        assert!(error.is_mixed_aggregation(), "{error:?}");
+        assert!(error.refuses_the_aggregate(), "{error:?}");
     }
 
     #[test]

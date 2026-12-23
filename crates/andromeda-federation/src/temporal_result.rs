@@ -15,7 +15,10 @@
 //! source's entity left with no data at all joins nothing: "if the time
 //! series, for all the concerned Attributes of an Entity, does not include
 //! data corresponding to the temporal query interval, then such Entity [...]
-//! shall not appear in the final result set".
+//! shall not appear in the final result set". An entity a source answered
+//! without any instance to a query naming `datasetId`s does join: step S8 of
+//! clause 5.7.4.4 leaves an entity whose data in the interval is of other
+//! datasets in the result set, and only removes its attributes.
 
 use crate::outcome::ForwardedTemporalEntities;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -24,6 +27,7 @@ use andromeda_ngsi_ld_model::{
     temporal::{temporal_document::MergeMode, temporal_history::TemporalHistory},
 };
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
+use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use indexmap::IndexMap;
 
 /// How a holder's history joins the one gathered: an auxiliary holder
@@ -43,22 +47,48 @@ fn supplements_last(received: &mut [ForwardedTemporalEntities]) {
     received.sort_by_key(|answer| matches!(merge_mode(answer.mode), MergeMode::Auxiliary));
 }
 
+/// What an entity a source answers a temporal query with, and gives no data of,
+/// stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatalessEntity {
+    /// An entity with nothing in the interval, which is in no result set.
+    Unselected,
+    /// An entity whose data in the interval is of datasets the query does not
+    /// name, which stays in the result set without it.
+    Selected,
+}
+
+impl DatalessEntity {
+    /// What a source answering `params` means by one.
+    #[must_use]
+    pub fn of(params: &TemporalQueryParameters) -> DatalessEntity {
+        if params.names_datasets() {
+            DatalessEntity::Selected
+        } else {
+            DatalessEntity::Unselected
+        }
+    }
+}
+
 /// Narrow a source's `entity` to `window`, and say whether it still joins:
-/// without a temporal query it always does, under one only while it holds
-/// data in the window.
-fn in_window(entity: &mut TemporalHistory, window: TemporalWindow) -> bool {
+/// without a temporal query it always does, under one while it holds data in
+/// the window, or came without any and `dataless` keeps it.
+fn in_window(entity: &mut TemporalHistory, window: TemporalWindow, dataless: DatalessEntity) -> bool {
+    let kept_without_data = dataless == DatalessEntity::Selected && !entity.holds_data();
     entity.retain_window(window);
-    !window.interval.is_bounded() || entity.holds_data()
+    !window.interval.is_bounded() || entity.holds_data() || kept_without_data
 }
 
 /// Merge local and forwarded temporal query entities by entity identifier,
 /// each source's part narrowed to `window`, the instances of each ordered by
-/// its time property.
+/// its time property. An entity a source gave no data of joins as `dataless`
+/// says.
 #[must_use]
 pub fn merge_temporal_query_results(
     local_entities: Vec<TemporalHistory>,
     mut remote_results: Vec<ForwardedTemporalEntities>,
     window: TemporalWindow,
+    dataless: DatalessEntity,
 ) -> Vec<TemporalHistory> {
     if remote_results.is_empty() {
         return local_entities;
@@ -76,7 +106,7 @@ pub fn merge_temporal_query_results(
     for forwarded in remote_results {
         let mode = merge_mode(forwarded.mode);
         for mut remote_entity in forwarded.entities {
-            if !in_window(&mut remote_entity, window) {
+            if !in_window(&mut remote_entity, window, dataless) {
                 continue;
             }
             let Some(remote_id) = remote_entity.id().cloned() else {
@@ -110,7 +140,7 @@ pub fn merge_temporal_retrieve_results(
     for forwarded in remote_results {
         let mode = merge_mode(forwarded.mode);
         for mut remote_entity in forwarded.entities {
-            if !in_window(&mut remote_entity, window) {
+            if !in_window(&mut remote_entity, window, DatalessEntity::Unselected) {
                 continue;
             }
             match &mut result {

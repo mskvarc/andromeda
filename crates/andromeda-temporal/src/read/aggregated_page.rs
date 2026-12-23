@@ -14,6 +14,7 @@
 
 use crate::{
     error::TemporalError,
+    group_naming::with_named_terms,
     grouping_depth::grouping_depth,
     port::{history_reader::TemporalAggregationOutcome, read_scope::TemporalReadScope},
     read::{
@@ -254,7 +255,8 @@ pub(crate) struct AggregationRendering<'r> {
 ///
 /// Returns [`TemporalError::TooManyResults`] when a grouped aggregation
 /// produced more distinct groups than the broker's bound: one per row,
-/// mirroring the delete-by-query bound.
+/// mirroring the delete-by-query bound; and [`TemporalError::Validation`] when
+/// two values name one group of a period.
 pub(crate) fn render_aggregation_page(
     page: EntityAggregationPage,
     entity_types: &[EntityTypeName],
@@ -270,6 +272,7 @@ pub(crate) fn render_aggregation_page(
     let presence = page.presence();
     let time_range = period_time_range(&page.rows);
     let EntityAggregationPage { entity_id, rows, .. } = page;
+    let rows = with_named_terms(rows, rendering.names)?;
     let aggregates = aggregated_entity(
         entity_id,
         entity_types,

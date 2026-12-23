@@ -91,13 +91,28 @@ fn asked_for_their_latest(gap: AggregateGap, history: &ForwardedHistory) -> Opti
 ///
 /// What a refusing registration answered is replaced, its refusal included,
 /// unless it refused its latest instances too. Every other registration gains
-/// the entities it did not aggregate, and the warnings it had not given.
+/// the entities it did not aggregate, and the warnings it had not given. The
+/// instances of the undecided entities are kept apart, whose aggregates stand,
+/// and an answer cut short leaves them undecided.
 fn join_latest(history: &mut ForwardedHistory, latest: ForwardedHistory) {
     let ForwardedHistory {
         sources: latest,
         refusing: still_refusing,
         ..
     } = latest;
+    if !history.undecided.is_empty() {
+        let undecided = &history.undecided;
+        // clone: an entity its source did not aggregate joins the answer with the same instances
+        history.past_the_cut = latest
+            .iter()
+            .flat_map(|source| &source.entities)
+            .filter(|entity| entity.id().is_some_and(|entity_id| undecided.contains(entity_id)))
+            .cloned()
+            .collect();
+        if latest.iter().all(|source| source.partial_pages.is_empty()) {
+            history.undecided.clear();
+        }
+    }
     let recovered: Vec<Identifier> = history.refusing.extract_if(.., |registration| !still_refusing.contains(registration)).collect();
     history
         .sources
@@ -114,7 +129,7 @@ fn join_latest(history: &mut ForwardedHistory, latest: ForwardedHistory) {
 /// `answers` gathered by the registration each came from, without the map and
 /// the ranges of the request they answered, which is not the client's (clauses
 /// 5.5.14 and 6.3.10).
-fn by_registration(answers: Vec<ForwardedTemporalEntities>) -> IndexMap<Identifier, Vec<ForwardedTemporalEntities>> {
+pub(crate) fn by_registration(answers: Vec<ForwardedTemporalEntities>) -> IndexMap<Identifier, Vec<ForwardedTemporalEntities>> {
     let mut gathered: IndexMap<Identifier, Vec<ForwardedTemporalEntities>> = IndexMap::new();
     for answer in answers {
         // clone: the answer keeps naming the registration it is gathered under
@@ -127,14 +142,6 @@ fn by_registration(answers: Vec<ForwardedTemporalEntities>) -> IndexMap<Identifi
         }
     }
     gathered
-}
-
-/// Put the entities `held_whole` names of what the sources answered in `whole`
-/// in the place of what they had answered of them in `history`.
-pub(crate) fn join_whole(history: &mut ForwardedHistory, whole: ForwardedHistory, held_whole: &HashSet<Identifier>) {
-    for (registration, answers) in by_registration(whole.sources) {
-        put_in_place(&mut history.sources, &registration, answers, held_whole);
-    }
 }
 
 /// Add to the answers of `registration` in `sources` the entities its latest

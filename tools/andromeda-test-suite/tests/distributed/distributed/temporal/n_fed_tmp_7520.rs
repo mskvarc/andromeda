@@ -1,0 +1,73 @@
+//! An entity the filter of a split query leaves no listed instance of is not selected.
+
+use andromeda_test_suite::{
+    body_json::{json_count, json_equals},
+    broker,
+    broker_role::BrokerRole,
+    cleanup::Cleanup,
+    namespace::Namespace,
+    peer_role::PeerRole,
+    raw_temporal,
+    room_readings::{Reading, Room, WINDOW},
+    shared_averages::rooms_at,
+};
+use googletest::prelude::*;
+use http::StatusCode;
+use std::slice;
+
+/// Pins: over Room 1, whose temperatures 10 and 50 and humidity broker B holds, Room 2, whose same temperatures broker A
+/// and humidity broker B hold, and Room 3, whose temperatures 25 and 50 broker B holds, Query Temporal Evolution under
+/// `splitEntities` with attrs=temperature and q=temperature>20;temperature<30 answers and counts Room 3 alone, with the
+/// 25, as `temporalValues`, under lastN=1 and as `aggregatedValues` avg, and the same without `splitEntities`
+/// Clause: 5.7.4.4, 5.7.4.3, 4.9
+/// Recorded: each condition holds for a temperature of Rooms 1 and 2 and none meets both, so the instances which meet the
+/// query are none of the listed Attribute
+#[gtest]
+#[tokio::test]
+async fn n_fed_tmp_7520_an_entity_left_no_listed_instance_by_the_filter_is_not_answered() -> Result<()> {
+    let namespace = Namespace::fresh();
+    let broker = broker::front()?;
+    let broker_b = broker::client(BrokerRole::B)?;
+    let outside = [Reading::new("temperature", 10, 8), Reading::new("temperature", 50, 9)];
+    let humidity = Reading::new("humidity", 40, 8);
+    let rooms = [Room::of(&namespace, 1)?, Room::of(&namespace, 2)?, Room::of(&namespace, 3)?];
+    rooms[0].hold(&broker_b, &[outside.as_slice(), slice::from_ref(&humidity)].concat()).await?;
+    rooms[1].hold(&broker, &outside).await?;
+    rooms[1].hold(&broker_b, &[humidity]).await?;
+    rooms[2]
+        .hold(&broker_b, &[Reading::new("temperature", 25, 8), Reading::new("temperature", 50, 9)])
+        .await?;
+    broker
+        .registrations()
+        .register(&rooms_at(&namespace, broker::peer(PeerRole::B)?, None)?)
+        .send()
+        .await?;
+    // Registrations are deleted when the test ends: a forward to one left behind fails at its endpoint, and the
+    // cooldown that opens there holds back a later test's registration naming the same endpoint.
+    let _registration_cleanup = Cleanup::of(&broker).registration(&namespace.registration_id(1)?);
+    let mut selecting = WINDOW.to_vec();
+    selecting.extend([
+        ("type", rooms[2].entity_type.as_str()),
+        ("attrs", "temperature"),
+        ("q", "temperature>20;temperature<30"),
+        ("count", "true"),
+    ]);
+    let representations: [(&[(&str, &str)], &str); 3] = [
+        (&[("format", "temporalValues")], "values"),
+        (&[("format", "temporalValues"), ("lastN", "1")], "values"),
+        (&[("format", "aggregatedValues"), ("aggrMethods", "avg")], "avg"),
+    ];
+    for (representation, member) in representations {
+        for split in ["true", "false"] {
+            let asking = [selecting.as_slice(), representation, &[("splitEntities", split)]].concat();
+            let answer = raw_temporal::query(&broker, &asking).await?;
+            expect_that!(answer.status(), eq(StatusCode::OK), "{asking:?}");
+            expect_that!(answer.headers().get("ngsild-results-count"), some(eq("1")), "{asking:?}");
+            expect_that!(answer.body(), json_count("$", 1), "{asking:?}");
+            expect_that!(answer.body(), json_equals("$[0].id", rooms[2].id.to_string()), "{asking:?}");
+            expect_that!(answer.body(), json_count(&format!("$[0].temperature.{member}"), 1), "{asking:?}");
+            expect_that!(answer.body(), json_equals(&format!("$[0].temperature.{member}[0][0]"), 25), "{asking:?}");
+        }
+    }
+    Ok(())
+}

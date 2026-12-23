@@ -14,7 +14,7 @@ use crate::{
     temporal_store_invariant::TemporalStoreInvariant,
 };
 use andromeda_context_commit::{submission_refusal::SubmissionRefusal, write_id::WriteId, write_ordinal::WriteOrdinalOutOfRange};
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTimeError};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::date_time::NgsiLdDateTimeError};
 use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_collation::provisioned_collations::CollationProvisioningError;
@@ -101,6 +101,10 @@ pub enum TemporalStoreError {
     /// The requested aggregate would have spanned inputs that do not share a meaning.
     #[error("temporal store aggregation: {0}")]
     MixedAggregationGroup(#[from] MixedAggregationGroup),
+    /// The value of an attribute that keys the groups of an aggregate is a
+    /// geometry, an object or several values, which no one text stands for.
+    #[error("temporal store aggregation: a value of {0} keys a group and is no single value")]
+    StructuredGroupKey(AttributeName),
     /// A concurrent transaction claimed an `instanceId` this one was staking.
     #[error("temporal store instance claim: {0}")]
     InstanceClaimRace(#[from] InstanceClaimRace),
@@ -179,6 +183,7 @@ impl TemporalStoreError {
             | TemporalStoreError::Refused(_)
             | TemporalStoreError::TimestampPrecision(_)
             | TemporalStoreError::MixedAggregationGroup(_)
+            | TemporalStoreError::StructuredGroupKey(_)
             | TemporalStoreError::Collation(CollationProvisioningError::NotAnIcuCollation { .. }) => None,
         }
     }
@@ -207,6 +212,8 @@ impl From<TemporalStoreError> for TemporalError {
             // carry is a property of the request, so an aggregate spanning
             // several of them is refused as client input.
             TemporalStoreError::MixedAggregationGroup(mixed) => TemporalError::Validation(mixed_aggregation(mixed)),
+            // So is which value an attribute held while the instances were recorded.
+            TemporalStoreError::StructuredGroupKey(attribute) => TemporalError::Validation(TemporalValidationReason::StructuredGroupKey { attribute }),
             // Clause 5.7.4.4: "if a preferred collation setting is present and
             // it does not conform to a valid ICU collation (see IETF RFC 6067)
             // then an error of type BadRequestData shall be raised". Whether
@@ -317,6 +324,21 @@ mod tests {
             TemporalError::from(error),
             TemporalError::Validation(TemporalValidationReason::UnusablePattern)
         ));
+    }
+
+    /// Which value keyed a group is a property of the stored history the request
+    /// selects, so a value that names none is refused as the request's.
+    #[test]
+    fn a_value_that_names_no_group_refuses_the_request() {
+        let zone: AttributeName = "https://example.com/zone".parse().expect("an attribute name");
+        let error = TemporalStoreError::StructuredGroupKey(zone.clone());
+        pretty_assertions::assert_eq!(error.failure_class(), None);
+        let refused = TemporalError::from(error);
+        assert!(refused.refuses_the_aggregate() && refused.refuses_the_read(), "{refused:?}");
+        assert!(
+            matches!(&refused, TemporalError::Validation(TemporalValidationReason::StructuredGroupKey { attribute }) if *attribute == zone),
+            "{refused:?}"
+        );
     }
 
     #[test]

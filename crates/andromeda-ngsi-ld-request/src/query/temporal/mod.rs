@@ -88,6 +88,8 @@ pub mod operation;
 pub mod post_parameters;
 /// The parameters of the single-entity temporal retrieval.
 pub mod retrieve_parameters;
+/// What a split query leaves to its merged entities.
+pub mod split_query;
 /// What a temporal query has to satisfy before it runs.
 pub mod validation;
 
@@ -321,21 +323,6 @@ impl TemporalQueryParameters {
     pub const fn set_interval(&mut self, interval: TimeInterval) {
         (self.timerel, self.time_at, self.end_time_at) = interval.parts();
     }
-
-    /// Whether the query carries a step clause 5.7.4.4 applies to the merged
-    /// instances of an Entity under `splitEntities`: a values filter, a geoquery
-    /// or a Scope query (sets S5 to S7), or the `datasetId`s it keeps the
-    /// instances of afterwards (S8).
-    ///
-    /// Without one, set S8 is S4 and the parts are merged as they were
-    /// answered. `lastN` counts the instances these steps leave, so no part of
-    /// an Entity can be held to it before they are applied. The Attribute list
-    /// selects and reduces the merged Entities without narrowing any instance,
-    /// so it is not one of them.
-    #[must_use]
-    pub fn narrows_merged_instances(&self) -> bool {
-        self.q.is_some() || self.geo.0.is_some() || self.scope_q.is_some() || self.dataset_id.as_deref().is_some_and(|named| !named.is_empty())
-    }
 }
 
 #[cfg(test)]
@@ -399,23 +386,6 @@ mod tests {
             (params.timerel, params.time_at, params.end_time_at),
             (Some(TimeRel::Between), Some(from), Some(to))
         );
-    }
-
-    /// Clause 5.7.4.4: "If no values filter query is provided, then S5 is
-    /// equal to S4", and likewise for the geoquery and the Scope query, and
-    /// step S8 narrows only when the query names a `datasetId`.
-    #[test]
-    fn only_a_filter_or_a_dataset_is_decided_after_the_merge() {
-        assert!(!params_from_query("type=Vehicle&attrs=speed&timerel=after&timeAt=2024-01-01T00:00:00Z").narrows_merged_instances());
-        for filtered in [
-            "q=speed%3E50",
-            "georel=near%3BmaxDistance%3D%3D3000&geometry=Point&coordinates=%5B-3.7%2C40.4%5D",
-            "scopeQ=/Madrid",
-            "datasetId=urn:ngsi-ld:Dataset:a",
-            "datasetId=@none",
-        ] {
-            assert!(params_from_query(filtered).narrows_merged_instances(), "{filtered}");
-        }
     }
 
     #[test]

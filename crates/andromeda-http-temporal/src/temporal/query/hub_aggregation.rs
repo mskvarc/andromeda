@@ -13,7 +13,11 @@
 //! round, or only the entities more than one part answered, their instances
 //! asked in a second round. The second round also asks for the entities a
 //! source holds and did not aggregate, and for those whose aggregates say too
-//! little of a requested Attribute to judge it.
+//! little of a requested Attribute to judge it. An entity whose aggregates stop
+//! short of an Attribute the query lists is aggregated over the latest instance
+//! that showed the Attribute, which lies past the page: the response names the
+//! Attribute as the store names one of an entity held here, and the next page
+//! holds its values.
 
 use crate::temporal::{
     ProblemResponse,
@@ -32,7 +36,12 @@ use crate::temporal::{
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_federation::{aggregation_gathering::AggregationGathering, outcome::ForwardedTemporalEntities, source_reach::SourceReach};
+use andromeda_federation::{
+    aggregation_gathering::AggregationGathering,
+    outcome::ForwardedTemporalEntities,
+    source_reach::SourceReach,
+    split_entities::SplitEntities,
+};
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
@@ -93,8 +102,7 @@ impl HubAggregates {
 /// Nothing is aggregated here when the shape renders as answered or over the
 /// split filters, or when no source answered. A local part `local` refuses is
 /// aggregated here once a source holds another part of its entity, and refuses
-/// the query otherwise. An entity `keys` names a key instance of is held in
-/// more than one part whatever the sources answered of it.
+/// the query otherwise.
 ///
 /// # Errors
 ///
@@ -112,7 +120,7 @@ pub(crate) async fn aggregate_at_hub(
     keys: &mut GatheredKeys,
 ) -> Result<HubAggregates, ProblemResponse> {
     let (ContributionShape::HubAggregated(gathering), Some(history)) = (shape, forwarded) else {
-        local.settle_refused(|entity_id| keys.key(entity_id)).with_instance(request.query.instance)?;
+        local.settle_refused(|_| false).with_instance(request.query.instance)?;
         return Ok(HubAggregates::default());
     };
     // clone: the set outlives the refused parts it is read from
@@ -125,17 +133,19 @@ pub(crate) async fn aggregate_at_hub(
         ),
         AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(&held, history)).await?,
     };
-    let keyed_alone = keys.keying_the_local_part_alone(&held, |entity_id| parts.iter().any(|(merged, _)| merged == entity_id));
-    parts.extend(keyed_alone.into_iter().map(|entity_id| (entity_id, Vec::new())));
-    warnings.append(&mut keys.warnings);
-    let parts = parts;
+    // clone: the set outlives the parts, which the ones past the cut join
+    let mut merged: HashSet<Identifier> = parts.iter().map(|(entity_id, _)| entity_id.clone()).collect();
+    let past_the_cut = parts_past_the_cut(history, |entity_id| held.contains(entity_id) || merged.contains(entity_id));
+    merged.extend(past_the_cut.iter().map(|(entity_id, _)| entity_id.clone()));
+    parts.extend(past_the_cut);
+    let (parts, merged) = (parts, merged);
     // clone: the set outlives the answers it is read from
     let unaggregated: HashSet<Identifier> = match gathering {
         AggregationGathering::EveryInstance => HashSet::new(),
         AggregationGathering::OverlapsAgain => unaggregated_entities(&history.sources).cloned().collect(),
     };
     local
-        .settle_refused(|entity_id| parts.iter().any(|(merged, _)| merged == entity_id))
+        .settle_refused(|entity_id| merged.contains(entity_id))
         .with_instance(request.query.instance)?;
     if parts.is_empty() {
         return Ok(HubAggregates {
@@ -145,7 +155,6 @@ pub(crate) async fn aggregate_at_hub(
         });
     }
     let parts = with_local_parts(&held, parts, keys);
-    let ids: HashSet<Identifier> = parts.iter().map(|part| part.entity_id.clone()).collect(); // clone: the set outlives the parts the rendering consumes
     let GatheringRequest { target, query } = request;
     let reading = QueryReading {
         context: query.context,
@@ -153,10 +162,10 @@ pub(crate) async fn aggregate_at_hub(
     };
     let (mut entities, rendering_warnings) = render_merged_instances(service, target, query.params, reading, parts, query.instance).await?;
     warnings.extend(rendering_warnings);
-    local.entities.retain(|entity| entity.id().is_none_or(|id| !ids.contains(id)));
+    local.entities.retain(|entity| entity.id().is_none_or(|id| !merged.contains(id)));
     close_hub_aggregates(query.params, &mut local.entities, &mut entities);
     Ok(HubAggregates {
-        ids,
+        ids: merged,
         unaggregated,
         entities,
         warnings,
@@ -199,13 +208,22 @@ pub(crate) async fn render_merged_instances(
 /// the value, geo and scope filters before the merge, the sets S2 to S4 of clause 5.7.4.4, so an entity it left out
 /// failed them locally and its local instances are no part of the entity merged into S4. With split entities this
 /// broker aggregates only a query carrying none of those filters, so the read left out no local part holding an
-/// instance of the window. The read is never cut to a page: a distributed query reads past its result budget only to
-/// be refused.
+/// instance of the window. The read held to an element page by the client's `limit` is one no source answered an entity
+/// to, which merges none; any other reads every entity, up to a result budget that refuses the query past it.
 fn with_local_parts(read: &HashSet<Identifier>, parts: Vec<(Identifier, Vec<TemporalDocument>)>, keys: &mut GatheredKeys) -> Vec<EntityParts> {
     parts
         .into_iter()
         .map(|(entity_id, answered)| keys.parts_of(entity_id, answered, read))
         .collect()
+}
+
+/// The latest instances of each entity of `history` that holds a listed
+/// attribute past the cut of its aggregates, but of those `merged` says are
+/// aggregated over more, or selected by what is held here.
+fn parts_past_the_cut(history: &ForwardedHistory, merged: impl Fn(&Identifier) -> bool) -> Vec<(Identifier, Vec<TemporalDocument>)> {
+    // clone: the sources' answers stay with the history the entities are selected from
+    let latest = history.past_the_cut.iter().filter_map(TemporalHistory::instances).cloned();
+    parts_by_entity(latest.filter(|document| document.id().is_some_and(|entity_id| !merged(entity_id))))
 }
 
 /// The entities whose instances the sources are asked for in a second round:
@@ -242,9 +260,14 @@ fn overlapping_entities(local: &HashSet<Identifier>, sources: &[ForwardedTempora
         .collect()
 }
 
-/// Ask the sources again for every instance of the window of `asked_again`,
-/// and the clause 6.3.17 warnings of that round. The registrations of `failed`,
+/// Ask the sources again for every instance of the window of `asked_again`, and
+/// the clause 6.3.17 warnings of that round. The registrations of `failed`,
 /// whose source already gave no answer, are not asked.
+///
+/// The entities are selected by now, so a split query, which is forwarded
+/// without its `attrs` in any case, is asked without them for the instances of
+/// the datasets it names alone. Any other keeps the list, which its sources
+/// apply.
 ///
 /// # Errors
 ///
@@ -260,7 +283,10 @@ async fn regather(
     }
     let GatheringRequest { target, query } = request;
     // clone: the second round asks the client's query of the overlapping entities alone
-    let mut params = TemporalQueryParameters::clone(query.params);
+    let mut params = match sources.split {
+        SplitEntities::Split if query.params.names_datasets() => query.params.without_attribute_list(),
+        SplitEntities::Split | SplitEntities::Complete => TemporalQueryParameters::clone(query.params),
+    };
     params.select_only(asked_again);
     let params = params;
     let sources = TemporalForwarding {
@@ -275,14 +301,14 @@ async fn regather(
         return Ok((Vec::new(), Vec::new()));
     };
     let warnings = collect_temporal_warnings(&answered.sources);
-    let documents = asked_documents(answered.sources, params.id.as_deref().unwrap_or_default());
+    let documents = asked_documents(answered.sources, params.id.iter().flatten().collect());
     Ok((parts_by_entity(documents), warnings))
 }
 
 /// The instance documents `sources` answered of the entities of `asked_for`. A source may answer entities it was not
 /// asked for; only the entities asked again are aggregated here, so nothing joins the response the
 /// client's own query did not select.
-fn asked_documents(sources: Vec<ForwardedTemporalEntities>, asked_for: &[Identifier]) -> impl Iterator<Item = TemporalDocument> {
+fn asked_documents(sources: Vec<ForwardedTemporalEntities>, asked_for: HashSet<&Identifier>) -> impl Iterator<Item = TemporalDocument> {
     sources
         .into_iter()
         .flat_map(|source| source.entities)
@@ -290,7 +316,7 @@ fn asked_documents(sources: Vec<ForwardedTemporalEntities>, asked_for: &[Identif
             TemporalHistory::Instances(document) => Some(document),
             TemporalHistory::Aggregates(_) => None,
         })
-        .filter(|document| document.id().is_some_and(|entity_id| asked_for.contains(entity_id)))
+        .filter(move |document| document.id().is_some_and(|entity_id| asked_for.contains(entity_id)))
 }
 
 /// The instance documents of `documents` gathered by the entity they belong

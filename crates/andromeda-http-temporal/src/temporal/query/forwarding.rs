@@ -20,7 +20,6 @@ use andromeda_failure_classification::{
 use andromeda_federation::{
     FederationService,
     expanded_registration_filters::ExpandedRegistrationFilters,
-    in_effect_probe::InEffectReading,
     instance_budget::InstanceBudget,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
@@ -32,9 +31,9 @@ use andromeda_federation::{
 };
 use andromeda_http_response::declined_representation::single_source_declined;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_query::filter::language_targeting::LanguageTargeting;
-use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
+use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use axum::http::{HeaderMap, Uri};
+use std::collections::HashSet;
 use tracing::warn;
 
 /// How far a temporal query reaches (clause 5.5.13 `local`).
@@ -163,9 +162,16 @@ pub(crate) struct ForwardedHistory {
     /// The registrations whose source gave no answer that can be read.
     pub(crate) failing: Vec<Identifier>,
     /// The entities whose aggregates say too little of a requested Attribute
-    /// to judge it, or of the entity to select it; empty where none was looked
-    /// for.
+    /// to judge it; empty where none was looked for.
     pub(crate) unjudged: Vec<Identifier>,
+    /// The entities whose aggregates stop short of the window and name none of
+    /// the Attributes that would select them, until their latest instances say
+    /// whether one lies past the cut.
+    pub(crate) undecided: HashSet<Identifier>,
+    /// The latest instances that select an entity by a listed Attribute its
+    /// answer doesn't show: one past the cut of its aggregates, or one of a
+    /// dataset its source left out.
+    pub(crate) past_the_cut: Vec<TemporalHistory>,
 }
 
 impl ForwardedHistory {
@@ -276,6 +282,8 @@ pub(crate) async fn forward_temporal_history(
             refusing: outcome.sources.refusing,
             failing: outcome.sources.failing,
             unjudged: Vec::new(),
+            undecided: HashSet::new(),
+            past_the_cut: Vec::new(),
         })),
     }
 }
@@ -314,85 +322,6 @@ pub(crate) fn forwarding_outcome(
             Ok(ForwardReadOutcome::empty())
         }
     }
-}
-
-/// Ask every matching context source, once per reading of `readings`, for the
-/// Scope the query's scope filter reads in force when its window opens
-/// (clauses 4.18 and 5.7.4.4).
-///
-/// Each probe walks every page of every source's answer under a budget of
-/// its own, the size of the window query's (clause 4.12), and a source that
-/// cannot be reached contributes a clause 6.3.17 warning, as for the window.
-///
-/// # Errors
-///
-/// The clause 4.12 `TooManyResults` refusal when a probe's answers exceed its
-/// budget, and
-/// the classified failure of a forwarding this broker's own store failed.
-pub(crate) async fn forward_in_effect_probes(
-    sources: TemporalForwarding<'_>,
-    target: &ContextTarget,
-    request: InEffectRequest<'_>,
-    readings: &[InEffectReading],
-) -> Result<Vec<ForwardedTemporalEntities>, ProblemResponse> {
-    let TemporalForwarding {
-        forwarding,
-        triggering,
-        split,
-        map_use,
-        filters,
-        reach: _,
-        round: _,
-    } = sources;
-    // The probes forward the client's `q` as written, which each source reads
-    // as its own configuration does; the negotiated level decides this
-    // broker's reading alone.
-    let InEffectRequest {
-        params,
-        context,
-        language_targeting: _,
-        instance,
-    } = request;
-    let mut answers = Vec::new();
-    for reading in readings {
-        let budget = ResultBudget::new(forwarding.result_limits());
-        let forwarded = forwarding
-            .forward_in_effect_probe(
-                target,
-                ForwardTemporalQueryRequest {
-                    client_query: params,
-                    split,
-                    context,
-                    operation: ForwardingOperation::QueryTemporalEntity,
-                    triggering,
-                    csf: filters.csf(),
-                    geo: filters.geo(),
-                    mode_filter: CsrModeFilter::All,
-                    reach: SourceReach::Every,
-                    entity_map: EntityMapInUse::from(map_use),
-                    paging: SourcePaging::Walk(&budget),
-                    refused: RefusedAggregate::Reported,
-                },
-                *reading,
-            )
-            .await;
-        answers.extend(forwarding_outcome(forwarded, instance)?.results);
-    }
-    Ok(answers)
-}
-
-/// The query the in-effect probes are derived from.
-#[derive(Clone, Copy)]
-pub(crate) struct InEffectRequest<'r> {
-    /// The client's query.
-    pub(crate) params: &'r AdmittedTemporalRequest,
-    /// The request context.
-    pub(crate) context: &'r ContextSpec,
-    /// What the query's target languages may be and how they select
-    /// languageMap keys.
-    pub(crate) language_targeting: LanguageTargeting,
-    /// The request URI a failure names.
-    pub(crate) instance: &'r Uri,
 }
 
 #[cfg(test)]

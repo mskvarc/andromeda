@@ -8,9 +8,10 @@ use andromeda_ngsi_ld_query::scope::scope_query::ScopeQuery;
 ///
 /// Under [`SplitEntities::Split`] no single source can be assumed to hold a
 /// whole entity, so the filters that read attributes (`q`, the geoquery, the
-/// scope query and the attribute list) and the `datasetId`s of a query, whose
-/// filters read the instances of every dataset, are removed before forwarding
-/// and applied once to the aggregated entities; under
+/// scope query and the attribute list) are removed before forwarding and
+/// applied once to the aggregated entities. The `datasetId`s of a query with
+/// one of them are kept back too, since the filters read the instances of every
+/// dataset, and travel where nothing here reads the others. Under
 /// [`SplitEntities::Complete`] every source holds complete entities and the
 /// filters travel with the forwarded request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

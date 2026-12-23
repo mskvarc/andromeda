@@ -7,6 +7,7 @@
 //! cannot be read at all is a `sqlx` decode failure and is reported as one,
 //! naming the column itself.
 
+use andromeda_ngsi_ld_lexicon::reference::NgsiLdReferenceError;
 use andromeda_ngsi_ld_number::{JsonNumber, JsonNumberError};
 use andromeda_postgresql_stored_values::registry::UnknownCompactCode;
 use strum::{Display, IntoStaticStr};
@@ -107,6 +108,15 @@ pub enum StoredAggregationError {
     /// uniform, which the `GROUP BY` on that unit rules out.
     #[error("a unitCode grouping key produced a non-uniform unit span")]
     NonUniformGroupUnit,
+    /// A value key reports a form the statement projects for no value.
+    #[error("the form of a value grouping key is {code}, which stands for none")]
+    GroupKeyForm {
+        /// The number read.
+        code: i32,
+    },
+    /// The vocabulary term keying a group is not a name.
+    #[error("the vocabulary term keying a group is not a name: {0}")]
+    GroupKeyTerm(#[from] NgsiLdReferenceError),
 }
 
 #[cfg(test)]

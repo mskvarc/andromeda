@@ -2,14 +2,14 @@
 //! (clause 5.7.4.4 step S8).
 //!
 //! The store keeps the instances of the named datasets of the history this
-//! broker holds. A split query is forwarded without them, since the filters it
-//! applies to a merged entity read the instances of every dataset, so the
-//! instances the sources answered are narrowed here, once the filters and the
-//! `attrs` list selected the entities. "Remove all Attributes without remaining
+//! broker holds. A split query with a filter or an `attrs` list is forwarded
+//! without them, since those read the instances of every dataset of a merged
+//! entity, so what the sources answered is narrowed here, once the filters and
+//! the list selected the entities. "Remove all Attributes without remaining
 //! Attribute instances" reads no Entity, so one left without any stays.
 //!
-//! An aggregated evolution is aggregated over the narrowed instances alone and
-//! holds no other.
+//! An aggregate is of the instances of one dataset, so a source's aggregates of
+//! the others are left out whole.
 
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
@@ -31,7 +31,7 @@ pub fn narrow_to_datasets(histories: &mut [TemporalHistory], params: &TemporalQu
             TemporalHistory::Instances(document) => {
                 document.narrow_instances(|name, instance| is_scope_attribute(name) || filter.selects(instance.dataset_id()));
             }
-            TemporalHistory::Aggregates(_) => {}
+            TemporalHistory::Aggregates(entity) => entity.retain_datasets(|dataset_id| filter.selects(dataset_id)),
         }
     }
 }
@@ -43,7 +43,8 @@ mod tests {
         dataset_narrowing::narrow_to_datasets,
         gathered_fixture::{BRAND, SCOPE, SPEED, held_names},
     };
-    use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+    use andromeda_json_literal::raw_json::RawJson;
+    use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory};
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
@@ -84,6 +85,45 @@ mod tests {
             narrow_to_datasets(&mut histories, &params);
             assert_eq!(held_names(&histories), [attributes], "{named}");
             assert_eq!(histories[0].instance_count(), instances, "{named}");
+        }
+    }
+
+    /// An aggregate is of one dataset, so it stays or goes whole, and the entity
+    /// stays whatever is left of it.
+    #[test]
+    fn the_aggregates_of_the_named_datasets_stay_and_so_does_the_entity() {
+        let average = |dataset: Option<&str>| {
+            let mut attribute = json!({"type": "Property", "avg": [[1, AT, "2024-01-01T01:00:00Z"]]});
+            if let Some(dataset) = dataset {
+                attribute["datasetId"] = json!(dataset);
+            }
+            attribute
+        };
+        for (named, speeds, brand) in [
+            ("", 2, true),
+            ("datasetId=urn:ngsi-ld:Dataset:a", 1, false),
+            ("datasetId=@none", 1, true),
+            ("datasetId=urn:ngsi-ld:Dataset:b", 0, false),
+        ] {
+            let params: TemporalQueryParameters = serde_urlencoded::from_str(named).expect("a valid temporal query");
+            let raw = RawJson::validated(
+                json!({
+                    "id": "urn:ngsi-ld:Vehicle:1",
+                    "type": "Vehicle",
+                    "speed": [average(None), average(Some("urn:ngsi-ld:Dataset:a"))],
+                    "brand": average(None),
+                })
+                .to_string(),
+            )
+            .expect("raw JSON");
+            let entity = AggregatedTemporalEntity::from_node(raw.piece()).expect("an aggregated entity");
+            let mut histories = [TemporalHistory::Aggregates(entity)];
+            narrow_to_datasets(&mut histories, &params);
+            let TemporalHistory::Aggregates(entity) = &histories[0] else {
+                panic!("an aggregated entity");
+            };
+            assert_eq!(entity.attrs.get("speed").map_or(0, Vec::len), speeds, "{named}");
+            assert_eq!(entity.attrs.contains_key("brand"), brand, "{named}");
         }
     }
 }

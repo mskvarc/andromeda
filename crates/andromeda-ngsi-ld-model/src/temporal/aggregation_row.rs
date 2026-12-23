@@ -2,7 +2,13 @@
 //! backend reads it, and the typed values the period reports.
 
 use crate::temporal::{StreamExtent, period_bounds::PeriodBounds};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier::Identifier, time::time_of_day::NgsiLdTime};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    attribute_type::AttributeType,
+    identifier::Identifier,
+    reference::NgsiLdReference,
+    time::time_of_day::NgsiLdTime,
+};
 use andromeda_ngsi_ld_number::JsonNumber;
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::NULL_URI};
 use chrono::{DateTime, Utc};
@@ -46,9 +52,10 @@ pub enum AggregationAverage {
 /// extension).
 ///
 /// A grouped aggregation nests its triples under one map key per grouping term.
-/// The three shapes are the map keys of the grouping extension: `@none` for a row whose
+/// The shapes are the map keys of the grouping extension: `@none` for a row whose
 /// key was absent, `urn:ngsi-ld:null` for an explicit NGSI-LD Null value key,
-/// and the rendered value otherwise. The value is carried as text because it is
+/// the term of a `VocabProperty` value, which the request context names, and the
+/// rendered value otherwise. The value is carried as text because it is
 /// a JSON object key, which is unstructured by construction.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GroupKeyValue {
@@ -56,6 +63,9 @@ pub enum GroupKeyValue {
     Absent,
     /// The key was an explicit NGSI-LD Null value.
     Null,
+    /// The key was a vocabulary term, by its expanded name, until the request
+    /// context names it.
+    Term(NgsiLdReference),
     /// The rendered group value used as the nesting map key.
     Value(String),
 }
@@ -67,6 +77,7 @@ impl GroupKeyValue {
         match self {
             GroupKeyValue::Absent => keyword::NONE,
             GroupKeyValue::Null => NULL_URI.as_str(),
+            GroupKeyValue::Term(term) => term.as_str(),
             GroupKeyValue::Value(value) => value,
         }
     }

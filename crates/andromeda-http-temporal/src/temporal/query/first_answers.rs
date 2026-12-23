@@ -4,8 +4,9 @@
 //! A source that answers its aggregates may say too little of a requested
 //! Attribute to judge it, and may leave an entity out or refuse, and one that
 //! answers part of the window may say too little of an entity to select it. The
-//! entities whose aggregates say too little are noted here, and the others are
-//! asked for, before the local read is decided over what the sources hold.
+//! entities whose aggregates say too little are noted here, and the latest
+//! instances of the others are asked for, before the local read is decided over
+//! what the sources hold.
 
 use crate::temporal::{
     ProblemResponse,
@@ -13,15 +14,17 @@ use crate::temporal::{
     aggregate_gap::AggregateGap,
     judging_methods::JudgingMethods,
     query::{
+        dataset_keeping::{DatasetKeeping, join_selecting_instances},
         forwarding::{ForwardedHistory, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
         split_contribution::ContributionShape,
         unaggregated_parts::with_unaggregated_parts,
-        undecided_parts::{undecided_entities, with_undecided_parts_whole},
+        undecided_parts::{settle_past_the_cut, undecided_entities},
     },
 };
 use andromeda_federation::aggregation_gathering::AggregationGathering;
 use andromeda_temporal::service::TemporalService;
+use std::borrow::Cow;
 
 /// Ask the sources for the query of `request` as `shape` says, unless it stays
 /// in this broker as `scope` says.
@@ -38,10 +41,11 @@ pub(crate) async fn first_answers(
     request: GatheringRequest<'_>,
 ) -> Result<Option<ForwardedHistory>, ProblemResponse> {
     let GatheringRequest { target, query } = request;
+    let keeping = DatasetKeeping::of(query.params, sources.split, shape);
     let answered = match shape {
         ContributionShape::HubAggregated(AggregationGathering::OverlapsAgain) => {
             let judging = JudgingMethods::of(query.params, sources.split);
-            let asked = judging.asked(query.params);
+            let asked = keeping.asked(judging.asked(query.params));
             let answered = forward_temporal_history(sources, scope, target, &asked, query.context, query.instance).await?;
             match answered {
                 Some(mut history) => {
@@ -55,24 +59,25 @@ pub(crate) async fn first_answers(
                                 .with_instance(query.instance)?
                         }
                     };
-                    let undecided = undecided_entities(service, sources.split, request, &history).await?;
-                    history.unjudged.extend(undecided);
+                    history.undecided = undecided_entities(service, (sources.split, keeping), request, &history).await?;
                     judging.leave_out_of(&mut history.sources);
                     Some(history)
                 }
                 None => None,
             }
         }
-        ContributionShape::AsAnswered => {
-            let answered = forward_temporal_history(sources, scope, target, query.params, query.context, query.instance).await?;
-            match answered {
-                Some(history) => Some(with_undecided_parts_whole(service, sources, request, history).await?),
-                None => None,
+        ContributionShape::AsAnswered | ContributionShape::GatheredWhole(_) | ContributionShape::HubAggregated(AggregationGathering::EveryInstance) => {
+            let asked = keeping.asked(Cow::Borrowed(query.params));
+            let mut answered = forward_temporal_history(sources, scope, target, &asked, query.context, query.instance).await?;
+            if let (Some(history), DatasetKeeping::SourcesBesideSelection) = (&mut answered, keeping) {
+                Box::pin(join_selecting_instances(service, sources, request, history)).await?;
             }
-        }
-        ContributionShape::GatheredWhole(_) | ContributionShape::HubAggregated(AggregationGathering::EveryInstance) => {
-            forward_temporal_history(sources, scope, target, query.params, query.context, query.instance).await?
+            answered
         }
     };
-    with_unaggregated_parts(sources, shape, target, query.params, query.context, query.instance, answered).await
+    let mut answered = with_unaggregated_parts(sources, shape, target, query.params, query.context, query.instance, answered).await?;
+    if let Some(history) = &mut answered {
+        settle_past_the_cut(service, sources, request, history).await?;
+    }
+    Ok(answered)
 }

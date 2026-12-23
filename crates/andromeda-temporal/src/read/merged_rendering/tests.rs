@@ -39,7 +39,7 @@ use andromeda_ngsi_ld_request::{
     representation_parameter::WrittenValue,
 };
 use pretty_assertions::assert_eq;
-use sonic_rs::json;
+use sonic_rs::{Value, json};
 use std::sync::Arc;
 
 const SPEED: &str = "https://example.com/speed";
@@ -57,12 +57,17 @@ async fn answered(value: i64) -> TemporalDocument {
 /// The history a source typing the entity `entity_type` answered it with: one
 /// `speed` of `value` observed at `at`.
 async fn answered_as(entity_type: &str, value: i64, at: &str) -> TemporalDocument {
-    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("build engine");
-    let answer = json!({
+    document(json!({
         "id": "urn:ngsi-ld:T:A",
         "type": entity_type,
         "speed": [{"type": "Property", "value": value, "observedAt": at}]
-    });
+    }))
+    .await
+}
+
+/// The history a source answered as `answer`.
+async fn document(answer: Value) -> TemporalDocument {
+    let engine = JsonLdEngine::builder().allow_remote(false).build().expect("build engine");
     let ReceivedEntities(mut elements) = ReceivedEntities::from_slice(answer.to_string().as_bytes()).expect("an answer");
     let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
         panic!("the answer is a temporal entity");
@@ -295,6 +300,35 @@ async fn an_entity_no_part_holds_in_the_window_is_not_rendered() {
     assert!(rendering.entities.is_empty(), "{rendering:?}");
 }
 
+/// Step S8 of clause 5.7.4.4 keeps an entity whose data is of other datasets
+/// than the query names: a source that applied it answers the entity bare.
+#[tokio::test]
+async fn a_bare_entity_is_rendered_for_the_query_that_names_datasets() {
+    for (datasets, rendered) in [(None, 0), (Some("@none"), 1)] {
+        let mut params = TemporalQueryParameters::clone(&aggregated_query());
+        params.dataset_id = datasets.map(|dataset| vec![dataset.parse().expect("a datasetId")]);
+        let bare = document(json!({"id": "urn:ngsi-ld:T:A", "type": "Basin"})).await;
+        let rendering = service_over(Arc::new(StubBroker::new([])), None)
+            .render_merged_aggregations(
+                &live_target(),
+                &admitted(params),
+                QueryReading {
+                    context: &context(),
+                    language_targeting: LanguageTargeting::Specification,
+                },
+                vec![EntityParts {
+                    entity_id: uri("urn:ngsi-ld:T:A"),
+                    local: LocalPart::Excluded,
+                    answered: vec![bare],
+                    keys: Vec::new(),
+                }],
+            )
+            .await
+            .expect("the merged aggregation renders");
+        assert_eq!(rendering.entities.len(), rendered, "{rendering:?}");
+    }
+}
+
 /// Clause 5.7.4.5 reduces an entity after clause 5.7.4.4 selected it: one whose
 /// projection keeps none of its Attributes answers with the `id` and `type` it
 /// keeps, as long as the window selects an instance some part holds.
@@ -371,7 +405,7 @@ async fn an_entity_whose_merged_instances_mix_units_refuses_the_request() {
     else {
         panic!("the merged aggregation is refused");
     };
-    assert!(refused.is_mixed_aggregation(), "{refused:?}");
+    assert!(refused.refuses_the_aggregate(), "{refused:?}");
 }
 
 /// The shape of a Property whose value is of `kind`.
@@ -479,7 +513,7 @@ async fn a_requested_attribute_is_judged_before_the_values_of_a_period_are() {
     let Err(mixed) = rendered_by(mixing(), &aggregated_query()).await else {
         panic!("the request is refused");
     };
-    assert!(mixed.is_mixed_aggregation(), "{mixed:?}");
+    assert!(mixed.refuses_the_aggregate(), "{mixed:?}");
 }
 
 /// An Attribute one part holds and another does not is judged by the part that

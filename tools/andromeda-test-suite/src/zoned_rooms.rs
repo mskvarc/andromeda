@@ -88,6 +88,27 @@ pub async fn answer(source: &ContextSource, room: &Room, named: &str, relation: 
     Ok(())
 }
 
+/// Has `source` answer Retrieve and Query of `room` with `attributes` when the request names the one Attribute zone over
+/// the time relation `relation` of `instant`.
+///
+/// # Errors
+///
+/// Returns an error when the source does not serve.
+pub async fn answer_zone(source: &ContextSource, room: &Room, (relation, instant): (&str, &str), attributes: &str) -> Result<()> {
+    let held = evolution(room, attributes);
+    let asking = |path: &str| {
+        SourceRequest::new(Method::GET, path)
+            .query("attrs", "zone")
+            .query("timerel", relation)
+            .query("timeAt", instant)
+    };
+    source.answer_when(asking(&format!("{SOURCE_PATH}/{}", room.id)), json(&held)).await?;
+    source
+        .answer_when(asking(SOURCE_PATH).query("id", &room.id), json(&format!("[{held}]")))
+        .await?;
+    Ok(())
+}
+
 /// Requires Retrieve and Query of `room` after `opening` as `groupedValues` avg, naming attrs=speed and aggrGroupBy=zone,
 /// to answer the average speed of exactly `zones` and no `zone`.
 ///

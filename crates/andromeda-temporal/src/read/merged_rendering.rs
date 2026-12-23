@@ -14,6 +14,7 @@ use crate::{
     aggregation_eligibility::ensure_aggregation_eligible,
     answered_history::answered_history,
     error::TemporalError,
+    group_naming::with_named_terms,
     grouping_depth::grouping_depth,
     merged_parts::{EntityParts, LocalPart},
     port::{history_reader::MergedAggregationOutcome, read_scope::ScopeReach},
@@ -27,10 +28,10 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, entity_compactor::EntityCompactor};
 use andromeda_ngsi_ld_entity::entity_types::distinct_types;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::temporal::{aggregation_row::TemporalAggregationRow, temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::{
     projection::attrs_selection::AttrsAdmission,
-    temporal::{source_answers::SourceAnswers, window::TemporalWindow},
+    temporal::{compiled::CompiledTemporalQuery, source_answers::SourceAnswers, window::TemporalWindow},
 };
 use andromeda_ngsi_ld_render::temporal::whole_range::WholeRange;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
@@ -76,7 +77,8 @@ impl TemporalService {
     /// value shape within a period a requested method cannot combine, or one
     /// of them holds a requested attribute in a shape a method is not defined
     /// for: clause 5.7.4.4 judges the aggregated entity, so instances of
-    /// different parts refuse the request as instances of one part do. An
+    /// different parts refuse the request as instances of one part do. A value
+    /// that names no group, or the group of another, refuses it too. An
     /// attribute no part holds refuses nothing. Any other failure of one
     /// entity or one part is a warning.
     pub async fn render_merged_aggregations(
@@ -113,8 +115,12 @@ impl TemporalService {
         {
             let mut rows = Vec::new();
             let mut named: Vec<EntityTypeName> = local_types.remove(&entity_id).unwrap_or_default();
+            let mut held_elsewhere = false;
             for answer in answered {
-                let joins = holds_data_in(&answer, compiled.window);
+                // A source that keeps the named datasets itself answers an
+                // entity whose data is of others without any (step S8).
+                let joins = holds_data_in(&answer, compiled.window) || (params.names_datasets() && answer.instance_count() == 0);
+                held_elsewhere |= joins;
                 match answered_history(answer, recorded_at) {
                     Ok(history) => {
                         rows.extend(history.rows);
@@ -129,7 +135,7 @@ impl TemporalService {
             // An entity `datasetId` or the projection left no instance to
             // aggregate still answers when the window selects history of it. One
             // selected here that no part names a type of was deleted since.
-            let held = (local == LocalPart::Included && !entity_types.is_empty()) || lies_in_window(&rows, compiled.window);
+            let held = (local == LocalPart::Included && !entity_types.is_empty()) || held_elsewhere;
             for answer in keys {
                 match answered_history(answer, recorded_at) {
                     Ok(history) => rows.extend(history.rows),
@@ -175,21 +181,41 @@ impl TemporalService {
                 range.close(row);
             }
         }
-        for (entity_id, entity_types, aggregated) in aggregated_entities {
-            match compactor.names().await {
-                Ok(names) => rendering.entities.push(TemporalHistory::Aggregates(aggregated_entity(
-                    entity_id,
-                    &entity_types,
-                    &aggregated,
-                    &compiled.representation.aggr_methods,
-                    grouping_depth(&compiled),
-                    names,
-                ))),
-                Err(error) => rendering.warnings.push(unreadable(&entity_id, TemporalError::from(error))),
-            }
-        }
+        write_entities(aggregated_entities, &compiled, &compactor, &mut rendering).await?;
         Ok(rendering)
     }
+}
+
+/// Write each of `aggregated`, an entity with its types and the rows aggregated
+/// of it, into `rendering` under the names of the request context.
+///
+/// # Errors
+///
+/// Returns [`TemporalError::Validation`] when two values name one group of a
+/// period. An entity whose names do not resolve is a warning.
+async fn write_entities(
+    aggregated: Vec<(Identifier, Vec<EntityTypeName>, Vec<TemporalAggregationRow>)>,
+    compiled: &CompiledTemporalQuery,
+    compactor: &EntityCompactor<'_>,
+    rendering: &mut MergedRendering,
+) -> Result<(), TemporalError> {
+    for (entity_id, entity_types, rows) in aggregated {
+        match compactor.names().await {
+            Ok(names) => {
+                let rows = with_named_terms(rows, names)?;
+                rendering.entities.push(TemporalHistory::Aggregates(aggregated_entity(
+                    entity_id,
+                    &entity_types,
+                    &rows,
+                    &compiled.representation.aggr_methods,
+                    grouping_depth(compiled),
+                    names,
+                )));
+            }
+            Err(error) => rendering.warnings.push(unreadable(&entity_id, TemporalError::from(error))),
+        }
+    }
+    Ok(())
 }
 
 /// Whether the part `answer` is in the entity a read of `window` merges:
@@ -198,13 +224,6 @@ impl TemporalService {
 /// interval every part is in it.
 fn holds_data_in(answer: &TemporalDocument, window: TemporalWindow) -> bool {
     !window.interval.is_bounded() || answer.instances().any(|(_, instance)| instance.lies_within(window))
-}
-
-/// Whether any of the answered `rows` lies in `window` on its time property.
-fn lies_in_window(rows: &[TemporalHistoryRow], window: TemporalWindow) -> bool {
-    rows.iter()
-        .filter_map(|row| row.time_axis(window.timeproperty))
-        .any(|instant| window.interval.holds(instant))
 }
 
 /// The warning of an entity, or a part of it, that could not be rendered.

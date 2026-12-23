@@ -46,7 +46,6 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
-    error::TemporalError,
     local_in_effect::LocalInEffect,
     merged_parts::EntityParts,
     query_reading::QueryReading,
@@ -62,10 +61,10 @@ pub(crate) enum ContributionShape {
     /// The sources answer in the representation the client asked for, and
     /// their answers are merged with the local one.
     AsAnswered,
-    /// The query is split and carries a filter or a `datasetId`, which clause
-    /// 5.7.4.4 applies after the merge: every part of a contributed entity is gathered whole, the
-    /// sources answering every instance of the window and the local read
-    /// reading all of it, and the filters, the narrowing of the instances,
+    /// The query is split and carries a filter, which clause 5.7.4.4 applies
+    /// after the merge: every part of a contributed entity is gathered
+    /// whole, the sources answering every instance of the window and the local
+    /// read reading all of it, and the filters, the narrowing of the instances,
     /// `lastN` and the page are decided here over the merged instances, which
     /// the entity is rendered from as the representation says.
     GatheredWhole(GatheredRepresentation),
@@ -99,8 +98,8 @@ impl ContributionShape {
             gathering
         };
         match filtering {
-            SplitEntities::Split if params.narrows_merged_instances() && aggregated => ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates),
-            SplitEntities::Split if params.narrows_merged_instances() => ContributionShape::GatheredWhole(GatheredRepresentation::Instances),
+            SplitEntities::Split if params.filters_merged_entities() && aggregated => ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates),
+            SplitEntities::Split if params.filters_merged_entities() => ContributionShape::GatheredWhole(GatheredRepresentation::Instances),
             SplitEntities::Split | SplitEntities::Complete if aggregated => ContributionShape::HubAggregated(gathering),
             SplitEntities::Split | SplitEntities::Complete => ContributionShape::AsAnswered,
         }
@@ -139,10 +138,9 @@ impl ContributionShape {
 }
 
 /// Render every contributed entity the filters kept with the aggregates of
-/// its merged instances, when the shape asks for it; `None` otherwise. The
-/// local part of one is among them when the local read selected it. So is every
-/// entity `keys` holds a key instance of that no source contributed to, since
-/// the store grouped its aggregates without it.
+/// its merged instances, grouped by what `keys` holds of it too, when the shape
+/// asks for it; `None` otherwise. The local part of one is among them when the
+/// local read selected it.
 ///
 /// # Errors
 ///
@@ -154,18 +152,16 @@ async fn render_contributions(
     request: SettledRequest<'_>,
     merge: ContributionMerge<'_>,
     settlement: Option<&SplitSettlement>,
-    mut keys: GatheredKeys,
+    keys: &mut GatheredKeys,
     instance: &Uri,
 ) -> Result<Option<(Vec<TemporalHistory>, Vec<NgsiLdWarning>)>, ProblemResponse> {
     let (ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates), Some(history)) = (merge.shape, request.forwarded) else {
         return Ok(None);
     };
-    let keyed_alone = keys.keying_the_local_part_alone(merge.held_here, |entity_id| merge.contributed.contains(entity_id));
     let retained = settlement.into_iter().flat_map(|settlement| &settlement.retained);
     // clone: the settlement still says which entities it retained once they are rendered
     let mut parts: Vec<EntityParts> = retained
         .cloned()
-        .chain(keyed_alone)
         .map(|entity_id| keys.parts_of(entity_id, Vec::new(), merge.held_here))
         .collect();
     if parts.is_empty() {
@@ -180,9 +176,9 @@ async fn render_contributions(
             part.answered.push(answer.clone());
         }
     }
-    let (entities, mut warnings) = render_merged_instances(service, request.target, request.params, request.reading(), parts, instance).await?;
-    warnings.append(&mut keys.warnings);
-    Ok(Some((entities, warnings)))
+    render_merged_instances(service, request.target, request.params, request.reading(), parts, instance)
+        .await
+        .map(Some)
 }
 
 /// What settling and rendering the contributed entities reads of the request.
@@ -231,7 +227,7 @@ pub(crate) fn contributed_entities(
         return ContributedEntities::default();
     };
     match filtering {
-        SplitEntities::Split if params.narrows_merged_instances() => {
+        SplitEntities::Split if params.filters_merged_entities() => {
             let probed = in_effect
                 .into_iter()
                 .flat_map(|gathering| gathering.sources.iter())
@@ -284,7 +280,7 @@ pub(crate) async fn merge_with_contributions(
     merge: ContributionMerge<'_>,
     local_entities: Vec<TemporalHistory>,
     (forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
-    keys: GatheredKeys,
+    keys: &mut GatheredKeys,
     instance: &Uri,
 ) -> Result<MergedTemporalHistory, ProblemResponse> {
     let settled = SettledRequest {
@@ -297,8 +293,7 @@ pub(crate) async fn merge_with_contributions(
     };
     let settlement = settle_contributions(service, settled, merge.contributed, instance).await?;
     let rendered = render_contributions(service, settled, merge, settlement.as_ref(), keys, instance).await?;
-    let window = merge.params.window().map_err(TemporalError::from).with_instance(instance)?;
-    let mut merged = merge_forwarded_history(local_entities, forwarded, merge.filtering, merge.shape.remote_parts(), window, instance)?;
+    let mut merged = merge_forwarded_history(local_entities, forwarded, merge.filtering, merge.shape.remote_parts(), merge.params, instance)?;
     if let Some(settlement) = settlement {
         retain_settled(&mut merged.entities, merge.contributed, &settlement);
         if let Some(narrowing) = &settlement.narrowing {
@@ -375,7 +370,7 @@ mod tests {
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use andromeda_temporal::{local_in_effect::LocalInEffect, split_settlement::SplitSettlement};
     use sonic_rs::json;
-    use std::num::NonZeroU32;
+    use std::{collections::HashSet, num::NonZeroU32};
 
     fn id(raw: &str) -> Identifier {
         raw.parse().expect("a valid identifier")
@@ -433,6 +428,8 @@ mod tests {
             refusing: Vec::new(),
             failing: Vec::new(),
             unjudged: Vec::new(),
+            undecided: HashSet::new(),
+            past_the_cut: Vec::new(),
         };
         let gathering = InEffectGathering {
             sources: vec![answered_by_source(vec![history("urn:ngsi-ld:Vehicle:2").await])],
@@ -495,9 +492,9 @@ mod tests {
 
     /// Clause 5.7.4.4 counts `lastN` and the page over the instances that
     /// meet the query and geoquery restrictions, so a split query carrying
-    /// `q` or a geo-query gathers every part whole, in any representation, and
-    /// so does one naming a `datasetId`, whose instances step S8 keeps after the
-    /// filters. One carrying none of them merges the parts as answered.
+    /// `q` or a geo-query gathers every part whole, in any representation. One
+    /// carrying neither merges the parts as answered, whatever `attrs` and the
+    /// `datasetId`s leave of them.
     #[test]
     fn a_split_query_carrying_a_filter_gathers_every_part_whole() {
         let window = "timerel=between&timeAt=2020-08-01T12:00:00Z&endTimeAt=2020-08-01T13:00:00Z&lastN=2";
@@ -510,15 +507,8 @@ mod tests {
                 format!("{window}&georel=near%3BmaxDistance%3D%3D2000&geometry=Point&coordinates=%5B4.5%2C52.5%5D"),
                 ContributionShape::GatheredWhole(GatheredRepresentation::Instances),
             ),
-            (
-                format!("{window}&datasetId=urn:ngsi-ld:Dataset:a"),
-                ContributionShape::GatheredWhole(GatheredRepresentation::Instances),
-            ),
-            (
-                format!("{window}&format=aggregatedValues&aggrMethods=totalCount&datasetId=@none"),
-                ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates),
-            ),
             (window.to_owned(), ContributionShape::AsAnswered),
+            (format!("{window}&attrs=speed&datasetId=urn:ngsi-ld:Dataset:a"), ContributionShape::AsAnswered),
             (
                 format!("{window}&format=aggregatedValues&aggrMethods=totalCount&q=speed%3E1"),
                 ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates),

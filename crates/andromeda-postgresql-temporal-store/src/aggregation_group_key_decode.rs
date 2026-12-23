@@ -1,6 +1,6 @@
 //! Decoding one grouped aggregation row's group-key values (the `aggrGroupBy` extension).
 //!
-//! Each grouping term contributes one [`GroupKeyValue`], in order. Most keys derive from data the row already carries, so only the bucket and value-in-effect keys read a projected `group_key_N` column. A value-in-effect key is the text its group is answered under, so the texts `@none` and `urn:ngsi-ld:null` are the absent key and the NGSI-LD Null whatever put them there.
+//! Each grouping term contributes one [`GroupKeyValue`], in order. Most keys derive from data the row already carries, so only the bucket and value-in-effect keys read a projected `group_key_N` column. A value-in-effect key is the text its group is answered under, so the texts `@none` and `urn:ngsi-ld:null` are the absent key and the NGSI-LD Null whatever put them there. The term of a `VocabProperty` is the exception: it is read as its IRI, which the request context names.
 
 use crate::{aggregation_row_decode::projected_column, error::TemporalStoreError, stored_aggregation_error::StoredAggregationError};
 use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, time::rendering::instant_text};
@@ -10,17 +10,23 @@ use andromeda_ngsi_ld_query::{
     temporal::grouping::{aggregation_grouping::AggregationGrouping, bucket_term::BucketKind, entity_member::EntityMember, group_key::GroupKey},
 };
 use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::NULL_URI};
-use andromeda_postgresql_temporal_query::{aggregation_group::ObservedUnits, aggregation_grouping::group_key_column};
+use andromeda_postgresql_temporal_query::{
+    aggregation_group::ObservedUnits,
+    aggregation_grouping::{group_key_column, group_key_form_column},
+    group_key_form::GroupKeyForm,
+};
 use chrono::{DateTime, Utc};
-use sqlx::postgres::PgRow;
+use sqlx::{Row, postgres::PgRow};
 
 /// Decode the ordered group-key values of one grouped aggregation row.
 ///
 /// # Errors
 ///
-/// Returns [`TemporalStoreError::Database`] when a projected group-key column is
-/// present but unreadable, and [`TemporalStoreError::StoredAggregation`] when a
-/// promoted `unitCode` group's unit is not uniform.
+/// Returns [`TemporalStoreError::StructuredGroupKey`] when no one text stands
+/// for a value in effect, [`TemporalStoreError::Database`] when a projected
+/// group-key column is present but unreadable, and
+/// [`TemporalStoreError::StoredAggregation`] when a promoted `unitCode` group's
+/// unit is not uniform or a column reads as nothing the statement projects.
 pub(crate) fn decode_group_keys(
     row: &PgRow,
     grouping: &AggregationGrouping<Expanded>,
@@ -45,7 +51,15 @@ pub(crate) fn decode_group_keys(
                 // day-of-week 0-6, month 1-12) that renders as its integer.
                 BucketKind::Cyclic => optional_value(projected_column::<f64>(row, &group_key_column(index))?.map(|field| format!("{field}"))),
             },
-            (GroupKey::Path(_), None) => value_in_effect(projected_column::<String>(row, &group_key_column(index))?),
+            (GroupKey::Path(path), None) => {
+                let text = projected_column::<String>(row, &group_key_column(index))?;
+                match key_form(row.try_get(group_key_form_column(index).as_str())?)? {
+                    GroupKeyForm::Text => value_in_effect(text),
+                    GroupKeyForm::Term => vocabulary_term(text)?,
+                    // clone: the refusal outlives the query it names the key of
+                    GroupKeyForm::Structured => return Err(TemporalStoreError::StructuredGroupKey(path.attribute.clone().into())),
+                }
+            }
         };
         keys.push(value);
     }
@@ -73,6 +87,25 @@ fn value_in_effect(text: Option<String>) -> GroupKeyValue {
     }
 }
 
+/// What a value key of the form `code` is answered as.
+///
+/// # Errors
+///
+/// Returns [`StoredAggregationError::GroupKeyForm`] when `code` stands for no
+/// form.
+fn key_form(code: i32) -> Result<GroupKeyForm, StoredAggregationError> {
+    GroupKeyForm::of_code(code).ok_or(StoredAggregationError::GroupKeyForm { code })
+}
+
+/// The key of the vocabulary term whose IRI a value-in-effect column holds.
+///
+/// # Errors
+///
+/// Returns [`StoredAggregationError::GroupKeyTerm`] when `text` is no name.
+fn vocabulary_term(text: Option<String>) -> Result<GroupKeyValue, StoredAggregationError> {
+    text.map_or(Ok(GroupKeyValue::Absent), |text| Ok(GroupKeyValue::Term(text.parse()?)))
+}
+
 /// Render a promoted `unitCode` group's uniform unit as its UN/CEFACT code.
 ///
 /// The `GROUP BY` makes the unit uniform within each group, so the span is
@@ -90,7 +123,7 @@ fn unit_group_value(units: ObservedUnits) -> Result<GroupKeyValue, TemporalStore
 
 #[cfg(test)]
 mod tests {
-    use crate::aggregation_group_key_decode::value_in_effect;
+    use crate::aggregation_group_key_decode::{value_in_effect, vocabulary_term};
     use andromeda_ngsi_ld_model::temporal::aggregation_row::GroupKeyValue;
     use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::NULL_URI};
     use pretty_assertions::assert_eq;
@@ -102,5 +135,17 @@ mod tests {
         assert_eq!(value_in_effect(Some(keyword::NONE.to_owned())), GroupKeyValue::Absent);
         assert_eq!(value_in_effect(Some(NULL_URI.as_str().to_owned())), GroupKeyValue::Null);
         assert_eq!(value_in_effect(Some("north".to_owned())), GroupKeyValue::Value("north".to_owned()));
+    }
+
+    /// A term is read as its IRI even where that is a reserved text of a
+    /// String, and as nothing but a name.
+    #[test]
+    fn a_vocabulary_term_is_keyed_by_its_name() {
+        let iri = "https://example.com/vocab/north";
+        assert_eq!(
+            vocabulary_term(Some(iri.to_owned())).expect("a name"),
+            GroupKeyValue::Term(iri.parse().expect("a name"))
+        );
+        assert!(vocabulary_term(Some("not a name".to_owned())).is_err());
     }
 }

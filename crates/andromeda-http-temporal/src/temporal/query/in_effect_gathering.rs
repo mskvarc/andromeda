@@ -15,7 +15,10 @@
 use crate::temporal::{
     ProblemResponse,
     ResultInstanceExt,
-    query::forwarding::{ForwardedHistory, InEffectRequest, TemporalForwarding, forward_in_effect_probes},
+    query::{
+        forwarding::{ForwardedHistory, TemporalForwarding},
+        in_effect_probes::{InEffectRequest, forward_in_effect_probes},
+    },
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{in_effect_probe::InEffectReading, outcome::ForwardedTemporalEntities, split_entities::SplitEntities};

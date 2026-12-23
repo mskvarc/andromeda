@@ -72,6 +72,17 @@ impl NameCompaction {
         self.compact_name(iri)
     }
 
+    /// The term the context spells an expanded `VocabProperty` value with, or
+    /// the value itself, as every read of that value writes it: a coercing term
+    /// names an Attribute and no value.
+    #[must_use]
+    pub fn compact_vocabulary_term(&self, iri: &str) -> Arc<str> {
+        IriBuf::new(iri.to_owned())
+            .ok()
+            .and_then(|parsed| self.vocabulary_position_term(&Id::iri(parsed), iri))
+            .unwrap_or_else(|| Arc::from(iri))
+    }
+
     /// The short name of `iri`, remembered for the request.
     fn compact_name(&self, iri: &str) -> Arc<str> {
         if !is_full_iri(iri) {

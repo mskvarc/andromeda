@@ -254,7 +254,7 @@ fn settle_unread_aggregates(
     for page in read {
         match page {
             Ok(page) => pages.push(page),
-            Err(UnreadEntity { entity_id, error }) if refusals == Refusals::LeftToTheMerge && error.is_mixed_aggregation() => {
+            Err(UnreadEntity { entity_id, error }) if refusals == Refusals::LeftToTheMerge && error.refuses_the_aggregate() => {
                 refused.push(RefusedPart { entity_id, error: *error });
             }
             Err(UnreadEntity { entity_id, error }) => {

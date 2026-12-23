@@ -12,12 +12,19 @@
 //! attribute is eligible. `sumsq` is defined for exactly the data types
 //! `stddev` is (Tables 4.5.19.1-1 and 4.5.19.1-2) and has a value there, so it
 //! is read in the place of the deviation.
+//!
+//! A source of a split query answers the aggregates of every dataset. Step S8 of
+//! clause 5.7.4.4 leaves out those of the datasets the query does not name
+//! before anything is aggregated, so they judge nothing.
 
 use crate::{aggregation_eligibility::counting_only, error::TemporalError, service::TemporalService};
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedAttribute, temporal_history::TemporalHistory};
-use andromeda_ngsi_ld_query::projection::{attribute_iri_index::AttributeIriIndex, attrs_selection::AttrsAdmission, returned_attributes::ReturnedAttributes};
+use andromeda_ngsi_ld_query::{
+    dataset_selector::DatasetFilter,
+    projection::{attribute_iri_index::AttributeIriIndex, attrs_selection::AttrsAdmission, returned_attributes::ReturnedAttributes},
+};
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 
 impl TemporalService {
@@ -47,6 +54,7 @@ impl TemporalService {
             .filter(|method| !counting_only(*method))
             .map(judged_by)
             .collect();
+        let datasets = DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default());
         let lacking: Vec<(&Identifier, &AttributeName)> = answered
             .into_iter()
             .filter_map(|history| match history {
@@ -54,7 +62,7 @@ impl TemporalService {
                 TemporalHistory::Instances(_) => None,
             })
             .flat_map(|entity| entity.attrs.iter().map(|(name, instances)| (&entity.id, name, instances)))
-            .filter(|(_, _, instances)| lack_a_value(instances, &methods))
+            .filter(|(_, _, instances)| lack_a_value(instances, &methods, &datasets))
             .map(|(id, name, _)| (id, name))
             .collect();
         if lacking.is_empty() {
@@ -92,9 +100,12 @@ const fn judged_by(method: AggrMethod) -> AggrMethod {
 }
 
 /// Whether one of `methods` obtained no value for a period of one of the
-/// `instances` of an attribute.
-fn lack_a_value(instances: &[AggregatedAttribute], methods: &[AggrMethod]) -> bool {
-    instances.iter().any(|instance| methods.iter().any(|method| instance.lacks_value_of(*method)))
+/// `instances` of an attribute that `datasets` selects.
+fn lack_a_value(instances: &[AggregatedAttribute], methods: &[AggrMethod], datasets: &DatasetFilter) -> bool {
+    instances
+        .iter()
+        .filter(|instance| datasets.selects(instance.dataset_id.as_ref()))
+        .any(|instance| methods.iter().any(|method| instance.lacks_value_of(*method)))
 }
 
 #[cfg(test)]

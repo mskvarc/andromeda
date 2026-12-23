@@ -126,6 +126,8 @@ async fn an_entity_its_source_did_not_aggregate_or_judge_is_asked_again_beside_t
         refusing: Vec::new(),
         failing: Vec::new(),
         unjudged: vec![id("urn:ngsi-ld:Vehicle:5"), id("urn:ngsi-ld:Vehicle:1")],
+        undecided: HashSet::new(),
+        past_the_cut: Vec::new(),
     };
     pretty_assertions::assert_eq!(
         entities_asked_again(&local, &answered),
@@ -233,7 +235,8 @@ async fn only_an_entity_the_local_read_returned_joins_its_local_part() {
 #[tokio::test]
 async fn only_the_entities_asked_again_are_taken_from_the_second_round() {
     let sources = vec![answered(vec![vehicle(1, &[1, 2]).await, vehicle(2, &[3]).await])];
-    let taken: Vec<String> = asked_documents(sources, &[id("urn:ngsi-ld:Vehicle:2")])
+    let asked_for = id("urn:ngsi-ld:Vehicle:2");
+    let taken: Vec<String> = asked_documents(sources, HashSet::from([&asked_for]))
         .filter_map(|document| document.id().map(ToString::to_string))
         .collect();
     pretty_assertions::assert_eq!(taken, vec![String::from("urn:ngsi-ld:Vehicle:2")]);

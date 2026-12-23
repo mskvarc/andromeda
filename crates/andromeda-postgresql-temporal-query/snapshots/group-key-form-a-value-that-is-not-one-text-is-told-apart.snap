@@ -1,0 +1,39 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/group_key_form.rs
+---
+SELECT
+  (
+    CASE
+      WHEN (
+        "ahk0"."value_geometry" IS NOT NULL
+        OR jsonb_typeof(
+          COALESCE(
+            (
+              CASE
+                WHEN (
+                  "ahk0"."attribute_kind" = (1)
+                  AND ("ahk0"."value_object" ->> ('@type')) = ('@json')
+                ) THEN "ahk0"."value_object" -> ('@value')
+              END
+            ),
+            "ahk0"."value_object"
+          )
+        ) = ('object')
+        OR jsonb_typeof(
+          COALESCE(
+            (
+              CASE
+                WHEN (
+                  "ahk0"."attribute_kind" = (1)
+                  AND ("ahk0"."value_object" ->> ('@type')) = ('@json')
+                ) THEN "ahk0"."value_object" -> ('@value')
+              END
+            ),
+            "ahk0"."value_object"
+          )
+        ) = ('array')
+      ) THEN 2
+      WHEN ("ahk0"."attribute_kind" = (4)) THEN 1
+      ELSE 0
+    END
+  )

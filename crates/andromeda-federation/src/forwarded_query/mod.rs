@@ -14,8 +14,8 @@
 //! the same ones. The rest of the client's parameters travel unchanged, except
 //! the filters that read attributes, which clauses 5.7.2.4 and 5.7.4.4 remove
 //! under split entities so they can be applied once to the aggregated result,
-//! and with them the `datasetId`s those clauses keep the instances of
-//! afterwards.
+//! and beside one of them the `datasetId`s, which those clauses keep the
+//! instances of afterwards.
 //! A query's Linked Entities are walked by this broker once the sources have
 //! answered (clause 4.5.23), so its `join` travels only beside a `q` that
 //! crosses a Relationship, which a source cannot read without one.
@@ -1386,25 +1386,43 @@ mod tests {
         }
     }
 
-    /// Clauses 5.7.2.4 and 5.7.4.4: the filters of a split query read every
-    /// instance of the merged entity, and the `datasetId`s are kept only then,
-    /// so a source is asked for all it may provide, and one whose registration
-    /// lists other `datasetId`s is asked too. A retrieval has no filter, so it
-    /// names them whatever the deployment's `splitEntities` is.
+    /// Clauses 5.7.2.4 and 5.7.4.4: the filters and the Attribute list of a
+    /// split query read every instance of the merged entity, and the
+    /// `datasetId`s are kept only then, so a source is asked for all it may
+    /// provide, and one whose registration lists other `datasetId`s is asked
+    /// too. Without either the source keeps the named ones itself, and a
+    /// registration listing others does not match (clause 5.12). A retrieval has
+    /// no filter, so it names them whatever the deployment's `splitEntities` is.
     #[tokio::test]
-    async fn a_split_query_asks_a_source_for_the_instances_of_every_dataset() {
+    async fn a_split_query_that_reads_every_dataset_asks_a_source_for_the_instances_of_every_one() {
         let vehicles = json!([{"entities": [{"id": VEHICLE_X, "type": VEHICLE}]}]);
         let unlisted = registration(&vehicles);
         let listing_a = registration_listing(&vehicles, &["urn:ngsi-ld:Dataset:a"]);
         let id = uri(VEHICLE_X);
-        let entities = entity_query("type=Vehicle&q=speed>50&datasetId=urn:ngsi-ld:Dataset:b");
-        let temporal = temporal_query("type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00Z&datasetId=urn:ngsi-ld:Dataset:b");
-        for client in [ClientQuery::EntityQuery(&entities), ClientQuery::TemporalQuery(&temporal)] {
-            for (source, named) in [(&unlisted, None), (&listing_a, Some("urn:ngsi-ld:Dataset:a"))] {
-                let [query] = <[ForwardedQuery; 1]>::try_from(narrow(client, source, SplitEntities::Split).await).expect("one block, one query");
-                pretty_assertions::assert_eq!(query.value_of(ForwardedParameter::DatasetId), named, "{client:?}");
+        let selecting = "type=Vehicle&datasetId=urn:ngsi-ld:Dataset:b";
+        let window = "timerel=after&timeAt=2024-01-01T00:00:00Z";
+        let asked = async |client: ClientQuery<'_>, source: &ContextSourceRegistration| -> Vec<Option<String>> {
+            narrow(client, source, SplitEntities::Split)
+                .await
+                .iter()
+                .map(|query| query.value_of(ForwardedParameter::DatasetId).map(ToOwned::to_owned))
+                .collect()
+        };
+        let (named_a, named_b) = (Some("urn:ngsi-ld:Dataset:a".to_owned()), Some("urn:ngsi-ld:Dataset:b".to_owned()));
+        for (filter, of_unlisted, of_listing_a) in [
+            ("&q=speed>50", vec![None], vec![named_a.clone()]),
+            ("&attrs=speed", vec![None], vec![named_a]),
+            ("", vec![named_b.clone()], vec![]),
+            ("&pick=speed", vec![named_b], vec![]),
+        ] {
+            let entities = entity_query(&format!("{selecting}{filter}"));
+            let temporal = temporal_query(&format!("{selecting}{filter}&{window}"));
+            for client in [ClientQuery::EntityQuery(&entities), ClientQuery::TemporalQuery(&temporal)] {
+                pretty_assertions::assert_eq!(asked(client, &unlisted).await, of_unlisted, "{filter}: {client:?}");
+                pretty_assertions::assert_eq!(asked(client, &listing_a).await, of_listing_a, "{filter}: {client:?}");
             }
         }
+        let temporal = temporal_query(&format!("{selecting}&q=speed>50&{window}"));
         let retrieval = temporal_retrieve(&id, &temporal, TemporalTraversal::WalkedHere);
         pretty_assertions::assert_eq!(
             narrow(retrieval, &unlisted, SplitEntities::Split)

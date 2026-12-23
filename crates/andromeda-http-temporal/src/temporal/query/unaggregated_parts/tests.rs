@@ -10,13 +10,14 @@ use crate::{
 };
 use andromeda_federation::{
     outcome::ForwardedTemporalEntities,
+    partial_page::PartialPage,
     result_budget::{ResultBudget, ResultLimits},
 };
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
 use sonic_rs::json;
-use std::num::NonZeroU32;
+use std::{collections::HashSet, num::NonZeroU32};
 
 fn id(raw: &str) -> Identifier {
     raw.parse().expect("a valid identifier")
@@ -70,6 +71,8 @@ fn history(sources: Vec<ForwardedTemporalEntities>, refusing: &[&str]) -> Forwar
         }),
         failing: Vec::new(),
         unjudged: Vec::new(),
+        undecided: HashSet::new(),
+        past_the_cut: Vec::new(),
         refusing: refusing.iter().map(|name| registration(name)).collect(),
     }
 }
@@ -104,6 +107,31 @@ async fn an_entity_the_source_left_out_joins_its_answer_and_an_aggregated_one_st
     );
     pretty_assertions::assert_eq!(held(&history), vec![(registration("b").to_string(), vehicles(&[1, 2]), 0)]);
     pretty_assertions::assert_eq!(unaggregated_entities(&history.sources).collect::<Vec<_>>(), vec![&id("urn:ngsi-ld:Vehicle:2")]);
+}
+
+/// The latest instances of an undecided entity are kept apart from its
+/// aggregates. They decide it, unless their source cut that answer short too
+/// (clause 6.3.10).
+#[tokio::test]
+async fn the_latest_instances_of_an_undecided_entity_decide_it_when_they_are_whole() {
+    for (partial_pages, undecided) in [
+        (Vec::new(), HashSet::new()),
+        (vec![PartialPage::Unranged], HashSet::from([id("urn:ngsi-ld:Vehicle:1")])),
+    ] {
+        let mut history = history(vec![answered("b", vec![aggregates(1), aggregates(2)], Vec::new())], &[]);
+        history.undecided = HashSet::from([id("urn:ngsi-ld:Vehicle:1")]);
+        let answer = ForwardedTemporalEntities {
+            partial_pages,
+            ..answered("b", vec![latest(1).await, latest(2).await], Vec::new())
+        };
+        join_latest(&mut history, self::history(vec![answer], &[]));
+        pretty_assertions::assert_eq!(history.undecided, undecided);
+        pretty_assertions::assert_eq!(
+            history.past_the_cut.iter().filter_map(TemporalHistory::id).collect::<Vec<_>>(),
+            vec![&id("urn:ngsi-ld:Vehicle:1")]
+        );
+        pretty_assertions::assert_eq!(unaggregated_entities(&history.sources).count(), 0);
+    }
 }
 
 /// A registration sent one read per information block answers in several

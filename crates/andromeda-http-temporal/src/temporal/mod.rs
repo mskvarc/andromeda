@@ -94,6 +94,8 @@ mod retrieve_aggregation;
 mod retrieve_forwarding;
 /// What this broker holds of the entity a distributed retrieval names.
 mod retrieve_local_part;
+/// The keys a grouped retrieval groups by, and what the context sources hold of them.
+mod retrieved_keys;
 /// Temporal update attribute instance handling.
 pub(crate) mod update_attribute_instance;
 

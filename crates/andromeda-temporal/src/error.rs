@@ -326,14 +326,23 @@ impl TemporalError {
         matches!(
             self,
             TemporalError::TooManyResults { .. } | TemporalError::Request(ParameterError::AggregationIneligible { .. })
-        ) || self.is_mixed_aggregation()
+        ) || self.refuses_the_aggregate()
     }
 
-    /// Whether this failure refuses an aggregate over instances that disagree
-    /// in unit, family or value shape within one period.
+    /// Whether this failure refuses the aggregates of one part of an entity,
+    /// which another part of it may still make: over instances that disagree in
+    /// unit, family or value shape within one period, or grouped by a value that
+    /// names no group or the group of another one.
     #[must_use]
-    pub const fn is_mixed_aggregation(&self) -> bool {
-        matches!(self, TemporalError::Validation(TemporalValidationReason::MixedAggregation { .. }))
+    pub const fn refuses_the_aggregate(&self) -> bool {
+        matches!(
+            self,
+            TemporalError::Validation(
+                TemporalValidationReason::MixedAggregation { .. }
+                    | TemporalValidationReason::StructuredGroupKey { .. }
+                    | TemporalValidationReason::AmbiguousGroupKey { .. }
+            )
+        )
     }
 
     /// Whether this failure deliberately reports a missing temporal resource.

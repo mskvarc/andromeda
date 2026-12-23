@@ -4,6 +4,8 @@
 use crate::temporal::{
     ForwardingMode,
     ProblemResponse,
+    ResultInstanceExt,
+    TemporalQueryParameters,
     collect_temporal_warnings,
     query::forwarding::{ForwardedHistory, too_many_results},
 };
@@ -12,11 +14,11 @@ use andromeda_federation::{
     entity_result::temporal_contributions_of,
     outcome::ForwardedTemporalEntities,
     split_entities::SplitEntities,
-    temporal_result::merge_temporal_query_results,
+    temporal_result::{DatalessEntity, merge_temporal_query_results},
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
+use andromeda_temporal::error::TemporalError;
 use axum::http::Uri;
 
 /// Whether the entities the sources answered with join the local ones.
@@ -47,13 +49,14 @@ pub(crate) struct MergedTemporalHistory {
 /// entity the broker also holds, so its contribution joins the aggregation
 /// instead of only filling gaps.
 ///
-/// What each source answered is narrowed to the request's `window` as it
+/// What each source answered is narrowed to the window of `params` as it
 /// joins, and the instances of each merged entity are ordered by its time
 /// property.
 ///
 /// # Errors
 ///
-/// The clause 4.12 `TooManyResults` refusal when the sources contributed and
+/// The classified failure of a window that cannot be read back, which
+/// validation has already ruled out, and the clause 4.12 `TooManyResults` refusal when the sources contributed and
 /// the merged collection exceeds the budget they were walked under: the local
 /// rows were read one past it, so a larger collection is refused rather than
 /// paged from a truncation.
@@ -62,7 +65,7 @@ pub(crate) fn merge_forwarded_history(
     forwarded: Option<ForwardedHistory>,
     filtering: SplitEntities,
     remote: RemoteParts,
-    window: TemporalWindow,
+    params: &TemporalQueryParameters,
     instance: &Uri,
 ) -> Result<MergedTemporalHistory, ProblemResponse> {
     let Some(history) = forwarded else {
@@ -79,6 +82,8 @@ pub(crate) fn merge_forwarded_history(
         refusing: _,
         failing: _,
         unjudged: _,
+        undecided: _,
+        past_the_cut: _,
     } = history;
     let warnings = collect_temporal_warnings(&sources);
     let contributions: Vec<SourceContribution> = temporal_contributions_of(&sources).collect();
@@ -95,7 +100,10 @@ pub(crate) fn merge_forwarded_history(
         SplitEntities::Complete => sources,
     };
     let entities = match remote {
-        RemoteParts::Merged => merge_temporal_query_results(local_entities, sources, window),
+        RemoteParts::Merged => {
+            let window = params.window().map_err(TemporalError::from).with_instance(instance)?;
+            merge_temporal_query_results(local_entities, sources, window, DatalessEntity::of(params))
+        }
         RemoteParts::RenderedApart => local_entities,
     };
     if contributed {

@@ -1,0 +1,87 @@
+//! What clause 5.7.4.4 leaves of a temporal query to its merged entities when
+//! they may be split over several holders.
+//!
+//! The values filter, the geoquery, the Scope query and the Attribute list are
+//! applied to the merged entities (sets S5 to S7), over the instances of every
+//! dataset, and the `datasetId`s keep theirs only then (S8). A query with none
+//! of the four has S7 equal to S4: each holder then keeps the instances of the
+//! named datasets of its own part, and no step reads what it leaves out.
+
+use crate::query::temporal::TemporalQueryParameters;
+
+impl TemporalQueryParameters {
+    /// Whether the query carries a values filter, a geoquery or a Scope query,
+    /// each of which decides an entity over its merged instances.
+    #[must_use]
+    pub const fn filters_merged_entities(&self) -> bool {
+        self.q.is_some() || self.geo.0.is_some() || self.scope_q.is_some()
+    }
+
+    /// Whether a step applied to the merged entities reads the instances of
+    /// every dataset: a filter, or the Attribute list, which an instance of any
+    /// dataset selects an entity by.
+    #[must_use]
+    pub fn selects_over_every_dataset(&self) -> bool {
+        self.filters_merged_entities() || self.attrs.as_deref().is_some_and(|names| !names.is_empty())
+    }
+
+    /// Whether the query names the datasets whose instances it answers.
+    #[must_use]
+    pub fn names_datasets(&self) -> bool {
+        self.dataset_id.as_deref().is_some_and(|named| !named.is_empty())
+    }
+
+    /// Whether a source that applies the whole query to its own part leaves
+    /// instances of the window out of its answer.
+    #[must_use]
+    pub fn leaves_out_instances(&self) -> bool {
+        self.names_datasets() || self.selects_over_every_dataset()
+    }
+
+    /// This query without its Attribute list: what a source is asked in its
+    /// place when the list selects by instances asked for apart.
+    #[must_use]
+    pub fn without_attribute_list(&self) -> TemporalQueryParameters {
+        // clone: the client's query still selects and reduces the merged entities
+        let mut asked = self.clone();
+        asked.attrs = None;
+        asked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::query::temporal::TemporalQueryParameters;
+    use pretty_assertions::assert_eq;
+
+    fn query(raw: &str) -> TemporalQueryParameters {
+        serde_urlencoded::from_str(raw).expect("a valid temporal query")
+    }
+
+    /// Clause 5.7.4.4: "If no values filter query is provided, then S5 is
+    /// equal to S4", and likewise for the geoquery and the Scope query, and
+    /// step S8 keeps instances of the entities they leave.
+    #[test]
+    fn a_filter_or_an_attribute_list_reads_the_instances_of_every_dataset() {
+        for (raw, filters, every_dataset) in [
+            ("type=Vehicle", false, false),
+            ("q=speed%3E50", true, true),
+            ("georel=near%3BmaxDistance%3D%3D3000&geometry=Point&coordinates=%5B-3.7%2C40.4%5D", true, true),
+            ("scopeQ=/Madrid", true, true),
+            ("attrs=speed&lastN=2", false, true),
+            ("datasetId=urn:ngsi-ld:Dataset:a&lastN=2", false, false),
+            ("datasetId=@none&attrs=speed", false, true),
+        ] {
+            let params = query(raw);
+            assert_eq!(
+                (params.filters_merged_entities(), params.selects_over_every_dataset()),
+                (filters, every_dataset),
+                "{raw}"
+            );
+            assert!(params.without_attribute_list().attrs.is_none(), "{raw}");
+        }
+        assert!(query("datasetId=@none").names_datasets() && !query("attrs=speed").names_datasets());
+        assert!(query("datasetId=@none").leaves_out_instances() && query("attrs=speed").leaves_out_instances());
+        assert!(!query("type=Vehicle").leaves_out_instances());
+    }
+}

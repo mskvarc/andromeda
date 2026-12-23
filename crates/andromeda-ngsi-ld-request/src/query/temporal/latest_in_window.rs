@@ -25,6 +25,16 @@ impl TemporalQueryParameters {
         latest.last_n = Some(NonZeroU32::MIN);
         latest
     }
+
+    /// This query asking for the latest instance of each Attribute it lists,
+    /// whatever its dataset: which of the entities it selects hold one in its
+    /// window.
+    #[must_use]
+    pub fn latest_listed_in_window(&self) -> TemporalQueryParameters {
+        let mut latest = self.latest_in_window();
+        latest.dataset_id = None;
+        latest
+    }
 }
 
 #[cfg(test)]
@@ -59,5 +69,15 @@ mod tests {
         pretty_assertions::assert_eq!(latest.q, client.q);
         assert!(latest.id_pattern.is_some());
         pretty_assertions::assert_eq!((latest.timerel, latest.time_at), (client.timerel, client.time_at));
+    }
+
+    /// Clause 5.7.4.4: an instance of a listed Attribute selects its Entity
+    /// whatever its dataset, and the `datasetId`s keep theirs afterwards.
+    #[test]
+    fn the_latest_listed_instances_are_asked_for_in_every_dataset() {
+        let client = query("type=Room&attrs=level&datasetId=@none&timerel=after&timeAt=2026-11-06T00:00:00Z&format=temporalValues&lastN=5");
+        let latest = client.latest_listed_in_window();
+        pretty_assertions::assert_eq!(latest.attrs, client.attrs);
+        pretty_assertions::assert_eq!((latest.dataset_id, latest.last_n), (None, NonZeroU32::new(1)));
     }
 }

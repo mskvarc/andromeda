@@ -245,6 +245,15 @@ impl AggregatedTemporalEntity {
         self.attrs.retain(|name, _| keep(name));
     }
 
+    /// Keep only the aggregates of the datasets `keep` admits, `None` standing
+    /// for the default instance, and no attribute left without one.
+    pub fn retain_datasets(&mut self, keep: impl Fn(Option<&Identifier>) -> bool) {
+        self.attrs.retain(|_, instances| {
+            instances.retain(|instance| keep(instance.dataset_id.as_ref()));
+            !instances.is_empty()
+        });
+    }
+
     /// Keep only the periods both of whose bounds `keep` admits: the periods
     /// lying wholly on the admitted side of a bound.
     pub fn retain_periods(&mut self, keep: impl Fn(DateTime<Utc>) -> bool) {
