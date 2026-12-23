@@ -74,6 +74,9 @@ pub mod redirect_ledger;
 pub mod reduced_copy;
 /// Tearing down the copies held at a removed registration's context source.
 mod registration_removal;
+/// Which entities of an inbound notification its copy keeps, and which broker
+/// decides it.
+mod relay_admission;
 /// Relaying one notified entity as the inbound side does, for the tests.
 #[cfg(test)]
 mod relay_fixture;

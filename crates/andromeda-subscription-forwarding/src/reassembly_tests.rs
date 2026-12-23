@@ -384,6 +384,84 @@ async fn filters_run_on_the_merged_state() {
     }
 }
 
+/// Clause 5.8.6: without split entities the notification is copied as it
+/// arrived, so a `q` whose hop the source followed to an entity it holds is
+/// not decided again. Neither an entity this broker does not hold nor one it
+/// holds with another value takes the relayed entity out of the copy.
+#[tokio::test]
+async fn a_hop_the_source_followed_is_not_followed_again_in_this_broker_store() {
+    let leader = "urn:ngsi-ld:Vehicle:leader";
+    let q = format!("\"{}\"{{\"{}\"}}>30", default_iri("follows"), default_iri("speed"));
+    for held in [Vec::new(), vec![held_vehicle(leader, &[("speed", json!(20))])]] {
+        let mut scene = ReassemblyScene::start(SceneSpec {
+            subscription_members: json!({"splitEntities": false, "q": q}),
+            held,
+            ..SceneSpec::default()
+        })
+        .await;
+        let data = json!([compact_vehicle(
+            "urn:ngsi-ld:Vehicle:1",
+            &[("follows", json!({"type": "Relationship", "object": leader})), ("fuel", property(&json!(79)))]
+        )]);
+
+        scene.post(&notification(&data)).await.expect("the notification is handled");
+
+        pretty_assertions::assert_eq!(ids(&relayed(&mut scene).await), vec!["urn:ngsi-ld:Vehicle:1"]);
+    }
+}
+
+/// Clauses 5.8.1.4 and 5.8.6: `q`, `geoQ` and `scopeQ` stay in the copy
+/// without split entities and the source decides them, whatever the entity it
+/// notified holds. The `datasetId` of the copy leaves an instance out, and a
+/// deletion the value it removed. With split entities the copy carries none
+/// of the three, and this broker decides each on the completed entity.
+#[tokio::test]
+async fn each_filter_is_decided_by_the_broker_the_copy_leaves_it_to() {
+    let point = json!({"geometry": "Point", "coordinates": [4, 52], "georel": "near;maxDistance==100", "geoproperty": default_iri("place")});
+    let speed_above_ten = format!("\"{}\">10", default_iri("speed"));
+    for filter in [json!({"q": speed_above_ten}), json!({"geoQ": point}), json!({"scopeQ": "/fleet"})] {
+        for (split, expected) in [(false, vec!["urn:ngsi-ld:Vehicle:1"]), (true, Vec::new())] {
+            let mut members = filter.clone();
+            members["splitEntities"] = json!(split);
+            let mut scene = ReassemblyScene::start(SceneSpec {
+                subscription_members: members,
+                ..SceneSpec::default()
+            })
+            .await;
+            let data = json!([compact_vehicle(
+                "urn:ngsi-ld:Vehicle:1",
+                &[("speed", json!("urn:ngsi-ld:null")), ("fuel", property(&json!(12)))]
+            )]);
+
+            scene.post(&notification(&data)).await.expect("the notification is handled");
+
+            pretty_assertions::assert_eq!(ids(&relayed(&mut scene).await), expected, "{filter} with splitEntities {split}");
+        }
+    }
+}
+
+/// Clause 5.8.6: "only the deletedAt system property" reports a deleted
+/// entity, which holds nothing a `q` could be decided on and no Attribute the
+/// sender's registration names. The source decided the `q` before the
+/// deletion, so the deletion is relayed as it was reported.
+#[tokio::test]
+async fn the_deletion_of_an_entity_the_source_matched_is_relayed() {
+    let q = format!("\"{}\">10", default_iri("speed"));
+    for sender_information in [Value::default(), naming_speed()] {
+        let mut scene = ReassemblyScene::start(SceneSpec {
+            subscription_members: json!({"splitEntities": false, "q": q, "notificationTrigger": ["entityDeleted"]}),
+            sender_information,
+            ..SceneSpec::default()
+        })
+        .await;
+        let deleted = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "deletedAt": "2026-10-06T12:00:00Z"});
+
+        scene.post(&notification(&json!([deleted]))).await.expect("the notification is handled");
+
+        pretty_assertions::assert_eq!(relayed(&mut scene).await, vec![deleted]);
+    }
+}
+
 /// Clause 5.12 takes a local `idPattern` and a registered one as matching, and
 /// the copy then carries the registered pattern alone, so the local selectors
 /// decide each relayed entity as they decide a local change.
@@ -459,10 +537,9 @@ async fn an_entity_its_sender_registration_covers_nothing_of_is_not_relayed() {
 }
 
 /// Clause 5.8.1.4 keeps `q` in the copy only without split entities, where the
-/// source decides it on the entity it holds, so the local subscription admits
-/// that entity before it is narrowed to what the registration covers. With
-/// split entities the `q` is decided on the completed entity, which holds
-/// only what each registration covers (clause 5.8.6).
+/// source decides it on the entity it holds, whatever of that the registration
+/// covers. With split entities the `q` is decided on the completed entity,
+/// which holds only what each registration covers (clause 5.8.6).
 #[tokio::test]
 async fn a_q_over_an_attribute_the_sender_does_not_cover_is_decided_where_the_copy_carries_it() {
     let q = format!("\"{}\">10", default_iri("fuel"));

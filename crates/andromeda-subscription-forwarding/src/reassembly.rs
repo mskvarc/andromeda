@@ -3,15 +3,16 @@
 //! A notification arriving under a forwarded copy's identifier is copied for
 //! the local subscription. Each entity in its `data` is read into the model
 //! under the context it was written in and reduced to the Attributes the
-//! registration of its sender covers (clause 4.3.6.1); when entities may be
-//! split, it is completed on the model from this broker's own copy and from
-//! every other registered source that holds it (never the sender, which
-//! already supplied its part) and the entities that fail the local
-//! subscription's filters are dropped. Whatever remains is written the way a
-//! notification of the local subscription writes a local entity, with the
-//! previous values the sender reported when the local subscription asks for
-//! them (`showChanges`), and delivered to the local endpoint under the local
-//! subscription's identifier.
+//! registration of its sender covers (clause 4.3.6.1). Unless entities may be
+//! split, the sender has decided the filters of the local subscription and
+//! the entity is relayed as the sender matched it. When they may be split, the
+//! entity is completed on the model from this broker's own copy and from every
+//! other registered source that holds it (never the sender, which already
+//! supplied its part), and this broker drops the entities that fail those
+//! filters. Whatever remains is written the way a notification of the local
+//! subscription writes a local entity, with the previous values the sender
+//! reported when the local subscription asks for them (`showChanges`), and
+//! delivered to the local endpoint under the local subscription's identifier.
 
 use crate::{
     error::SubscriptionForwardingError,
@@ -19,6 +20,7 @@ use crate::{
     inbound::{InboundData, InboundNotification},
     notification_narrowing::narrow_entity,
     received_entity::{NotifiedPart, read_notified},
+    relay_admission::is_selected,
     relayed_entities::RelayedEntities,
     sender_coverage::covered_part,
     service::SubscriptionForwardingService,
@@ -38,12 +40,11 @@ use andromeda_federation::{
 };
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
-use andromeda_ngsi_ld_entity::{document::EntityDocument, queried::linked_states::LinkedStates};
+use andromeda_ngsi_ld_entity::document::EntityDocument;
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, received_state::ReceivedDocument};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     entity::Entity,
-    entity_selector::selectors_select,
     received::{ContextualEntity, ReceivedElement},
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
 };
@@ -54,7 +55,6 @@ use andromeda_ngsi_ld_request::entity::GetEntityParams;
 use andromeda_subscription::{
     compilation::compile_subscription,
     compiled::CompiledSubscription,
-    matching::matches_entity_filters,
     notification_slot::{NotificationOutcome, NotificationSlot, NotificationSlotGate},
     outcome_tally::OutcomeTally,
 };
@@ -127,52 +127,24 @@ impl SubscriptionForwardingService {
         Ok(Some(NotifiedPart::completed(merged, deletions, previous)))
     }
 
-    /// Whether the local subscription's selectors and filters admit `document`,
-    /// the entities a `rel{…}` hop crosses into read from this broker's store
-    /// (clause 4.9).
-    ///
-    /// The selectors decide as they do for a local change: where a local
-    /// `idPattern` and the registration's overlap, the copy carries the
-    /// registration's pattern alone (clause 5.12 takes two patterns as
-    /// matching), so the source may notify an entity the local pattern does not
-    /// select.
-    async fn admits(&self, compiled: &CompiledSubscription, document: &EntityDocument) -> Result<bool, SubscriptionForwardingError> {
-        if !document.id().is_some_and(|id| selectors_select(&compiled.selectors, document.types(), id)) {
-            return Ok(false);
-        }
-        let filters: Vec<_> = compiled.hopping_filters().collect();
-        let linked = if filters.is_empty() {
-            LinkedStates::new()
-        } else {
-            self.entity_query
-                .linked_filter_states(&self.live_target, &[document], &filters, Utc::now())
-                .await?
-        };
-        Ok(matches_entity_filters(compiled, document, &linked))
-    }
-
     /// What of one notified entity is relayed: the part its sender's
     /// registration covers (clause 4.3.6.1), and only when the local
     /// subscription admits it (clause 5.8.6).
     ///
-    /// When entities may be split, the covered part is completed from this
-    /// broker and every other holder, and the local filters decide on the
-    /// completed entity. Otherwise the copy carried the filters, which the
-    /// source decided on the entity as it holds it, so the local subscription
-    /// admits that entity before it is narrowed to what the registration
-    /// covers.
+    /// Without split entities the source decided the filters on the entity as
+    /// it holds it, so only the selectors are decided here, on what it notified
+    /// before that is narrowed to what the registration covers. With split
+    /// entities the covered part is completed from this broker and every other
+    /// holder, and both are decided on the completed entity.
     async fn relayed_document(
         &self,
         part: ReceivedDocument,
         reading: &ReassemblyReading<'_, '_>,
     ) -> Result<Option<ReceivedDocument>, SubscriptionForwardingError> {
         match reading.completion {
-            SplitEntities::Complete => {
-                if !self.admits(reading.compiled, &part.document).await? {
-                    return Ok(None);
-                }
-                Ok(covered_part(part, reading.sender))
-            }
+            SplitEntities::Complete => Ok(is_selected(reading.compiled, &part.document)
+                .then(|| covered_part(part, reading.sender))
+                .flatten()),
             SplitEntities::Split => {
                 let Some(part) = covered_part(part, reading.sender) else {
                     return Ok(None);
@@ -180,7 +152,8 @@ impl SubscriptionForwardingService {
                 let Some(completed) = self.reassemble_entity(part, &reading.sender.id, reading.local_context).await? else {
                     return Ok(None);
                 };
-                Ok(self.admits(reading.compiled, &completed.document).await?.then_some(completed))
+                let admitted = is_selected(reading.compiled, &completed.document) && self.meets_filters(reading.compiled, &completed.document).await?;
+                Ok(admitted.then_some(completed))
             }
         }
     }
@@ -188,7 +161,7 @@ impl SubscriptionForwardingService {
     /// Every entity of an inbound notification re-assembled for the local
     /// subscription, in the local subscription's terms; an entity that cannot
     /// be read, that its sender's registration covers nothing of, or that the
-    /// local filters drop, leaves the copy (clause 5.8.6).
+    /// local subscription does not admit, leaves the copy (clause 5.8.6).
     async fn reassembled_entities(
         &self,
         received: &[ReceivedElement<ContextualEntity>],
@@ -384,7 +357,7 @@ struct ReassemblyReading<'r, 'c> {
     sender: &'r ContextSourceRegistration,
     /// Whether the entities are completed from their other holders.
     completion: SplitEntities,
-    /// The local subscription, whose filters decide what the copy carries.
+    /// The local subscription, which decides what the copy carries.
     compiled: &'r CompiledSubscription,
     /// The notification's context, its entities read under it.
     inbound: &'r EntityExpansion<'c>,
