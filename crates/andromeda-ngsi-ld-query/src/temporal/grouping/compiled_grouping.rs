@@ -9,7 +9,7 @@ use crate::{
         value_path::ValuePath,
     },
     name_stage::{Expanded, Written},
-    temporal::grouping::{bucket_term::BucketTerm, entity_member::EntityMember, grouping_error::GroupingError},
+    temporal::grouping::{entity_member::EntityMember, grouping_error::GroupingError, time_bucket::TimeBucket},
 };
 
 /// The keys of a grouping, outermost first.
@@ -21,9 +21,9 @@ pub struct CompiledGrouping(Vec<CompiledGroupKey>);
 pub enum CompiledGroupKey {
     /// A structural entity or instance member.
     Member(EntityMember),
-    /// The bucket the aggregated instant falls in on the time axis of the
-    /// query.
-    Bucket(BucketTerm),
+    /// The bucket the aggregated instance falls in by the instant it carries on
+    /// the Temporal Property the term names.
+    Bucket(TimeBucket),
     /// The value a path ends on in the instance of its attribute in effect at
     /// the aggregated instant.
     Value(Box<ValueKey>),
@@ -89,8 +89,10 @@ mod tests {
             compiled_grouping::{CompiledGroupKey, CompiledGrouping, ValueKey},
             entity_member::EntityMember,
             grouping_error::GroupingError,
+            time_bucket::TimeBucket,
         },
     };
+    use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
     use pretty_assertions::assert_eq;
 
     /// The key written as `written`, whose names expand to those of `expanded`.
@@ -132,7 +134,10 @@ mod tests {
         let grouping = CompiledGrouping::new(vec![
             CompiledGroupKey::Member(EntityMember::UnitCode),
             CompiledGroupKey::Value(Box::new(key("address[city]", CITY).expect("a key"))),
-            CompiledGroupKey::Bucket(BucketTerm::Month),
+            CompiledGroupKey::Bucket(TimeBucket {
+                timeproperty: TimeProp::Observed,
+                term: BucketTerm::Month,
+            }),
             CompiledGroupKey::Value(Box::new(key("address[street]", &street).expect("a key"))),
         ]);
         let written: Vec<String> = grouping.value_keys().map(|key| key.written.to_string()).collect();

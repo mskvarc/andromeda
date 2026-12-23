@@ -46,7 +46,9 @@ pub(crate) fn decode_group_keys(
             // The scope is a per-entity constant that no key column projects; it
             // becomes distinguishing only under a cross-entity resource.
             CompiledGroupKey::Member(EntityMember::Scope) => GroupKeyValue::Absent,
-            CompiledGroupKey::Bucket(bucket) => match bucket.kind() {
+            // A row carrying no instant on the Temporal Property the bucket names
+            // is keyed NULL, the absent key.
+            CompiledGroupKey::Bucket(bucket) => match bucket.term.kind() {
                 BucketKind::Calendar => optional_value(projected_column::<DateTime<Utc>>(row, &group_key_column(index))?.map(instant_text)),
                 // A cyclic field (`date_part`) is a whole number (hour 0-23,
                 // day-of-week 0-6, month 1-12) that renders as its integer.

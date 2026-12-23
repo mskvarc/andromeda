@@ -407,7 +407,7 @@ mod tests {
             grouping::{
                 aggregation_grouping::AggregationGrouping,
                 compiled_grouping::{CompiledGroupKey, CompiledGrouping, ValueKey},
-                group_key::GroupKey,
+                grouping_term::GroupingTerm,
             },
             instance_selection::InstanceSelection,
             representation::Representation,
@@ -456,10 +456,10 @@ mod tests {
             written
                 .0
                 .into_iter()
-                .map(|term| match (term.key, term.bucket) {
-                    (GroupKey::Member(member), _) => CompiledGroupKey::Member(member),
-                    (GroupKey::Path(_), Some(bucket)) => CompiledGroupKey::Bucket(bucket),
-                    (GroupKey::Path(path), None) => CompiledGroupKey::Value(Box::new(value_key(path))),
+                .map(|term| match term {
+                    GroupingTerm::Member(member) => CompiledGroupKey::Member(member),
+                    GroupingTerm::Bucket(bucket) => CompiledGroupKey::Bucket(bucket),
+                    GroupingTerm::Value(path) => CompiledGroupKey::Value(Box::new(value_key(path))),
                 })
                 .collect(),
         )
@@ -810,6 +810,16 @@ mod tests {
     fn a_cyclic_bucket_extracts_the_axis_field_in_the_group_by() {
         let statement = statement_of(&grouped(vec![AggrMethod::Avg], None, "observedAt;hourOfDay"));
         assert_statement_snapshot!("aggregation-a-cyclic-bucket-extracts-the-axis-field-in-the-group-by", statement);
+    }
+
+    /// A bucket reads the instant of the Temporal Property its key names, beside
+    /// periods and a window on the axis of the query.
+    #[test]
+    fn a_bucket_reads_the_temporal_property_its_key_names() {
+        let calendar = statement_of(&grouped(vec![AggrMethod::Max], None, "createdAt;year"));
+        assert_statement_snapshot!("aggregation-a-bucket-reads-the-temporal-property-its-key-names-1", calendar);
+        let cyclic = statement_of(&grouped(vec![AggrMethod::Max], Some("PT1H"), "modifiedAt;hourOfDay,deletedAt;day"));
+        assert_statement_snapshot!("aggregation-a-bucket-reads-the-temporal-property-its-key-names-2", cyclic);
     }
 
     /// A value-in-effect key correlates the attribute's value at each instant

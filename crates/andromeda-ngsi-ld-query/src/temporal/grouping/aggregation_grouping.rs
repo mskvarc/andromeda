@@ -4,7 +4,7 @@ use crate::{
     filter::{language_targeting::LanguageTargeting, value_path::ValuePath},
     name_stage::Written,
     query_text::unquoted_delimiter::split_unquoted,
-    temporal::grouping::{group_key::GroupKey, grouping_error::GroupingError, grouping_term::GroupingTerm},
+    temporal::grouping::{grouping_error::GroupingError, grouping_term::GroupingTerm},
 };
 use std::str::FromStr;
 
@@ -20,11 +20,11 @@ impl AggregationGrouping {
     }
 
     /// The paths of the terms that key on the value in effect of an attribute,
-    /// outermost first. A bucketed path keys on the time axis instead.
+    /// outermost first.
     pub fn value_keys(&self) -> impl Iterator<Item = &ValuePath<Written>> {
-        self.0.iter().filter_map(|term| match (&term.key, term.bucket) {
-            (GroupKey::Path(path), None) => Some(path),
-            (GroupKey::Path(_), Some(_)) | (GroupKey::Member(_), _) => None,
+        self.0.iter().filter_map(|term| match term {
+            GroupingTerm::Value(path) => Some(path),
+            GroupingTerm::Member(_) | GroupingTerm::Bucket(_) => None,
         })
     }
 
@@ -77,10 +77,12 @@ mod tests {
             aggregation_grouping::AggregationGrouping,
             bucket_term::BucketTerm,
             entity_member::EntityMember,
-            group_key::GroupKey,
             grouping_error::GroupingError,
+            grouping_term::GroupingTerm,
+            time_bucket::TimeBucket,
         },
     };
+    use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
 
     fn parse(raw: &str) -> AggregationGrouping {
         raw.parse::<AggregationGrouping>().expect("a well-formed aggrGroupBy value")
@@ -89,9 +91,7 @@ mod tests {
     #[test]
     fn a_bare_member_parses_to_one_member_term() {
         let grouping = parse("datasetId");
-        assert_eq!(grouping.terms().len(), 1);
-        assert_eq!(grouping.terms()[0].key, GroupKey::Member(EntityMember::DatasetId));
-        assert_eq!(grouping.terms()[0].bucket, None);
+        assert_eq!(grouping.terms(), [GroupingTerm::Member(EntityMember::DatasetId)]);
     }
 
     #[test]
@@ -101,36 +101,45 @@ mod tests {
         assert_eq!(attributes, ["zone", "driver"]);
     }
 
+    /// The bucket of `term` over the instants of `timeproperty`.
+    fn bucket(timeproperty: TimeProp, term: BucketTerm) -> GroupingTerm {
+        GroupingTerm::Bucket(TimeBucket { timeproperty, term })
+    }
+
     #[test]
-    fn a_temporal_key_carries_its_bucket() {
-        let grouping = parse("observedAt;month");
-        assert_eq!(grouping.terms()[0].bucket, Some(BucketTerm::Month));
-        assert!(matches!(grouping.terms()[0].key, GroupKey::Path(_)));
+    fn a_bucket_holds_the_instants_of_the_temporal_property_its_key_names() {
+        for (raw, term) in [
+            ("observedAt;month", bucket(TimeProp::Observed, BucketTerm::Month)),
+            ("createdAt;year", bucket(TimeProp::Created, BucketTerm::Year)),
+            ("modifiedAt;hourOfDay", bucket(TimeProp::Modified, BucketTerm::HourOfDay)),
+            ("deletedAt;day", bucket(TimeProp::Deleted, BucketTerm::Day)),
+        ] {
+            assert_eq!(parse(raw).terms(), [term], "{raw}");
+        }
     }
 
     #[test]
     fn a_comma_nests_terms_in_written_order() {
         let grouping = parse("zone,vehicleType");
         assert_eq!(grouping.terms().len(), 2);
-        assert!(matches!(&grouping.terms()[0].key, GroupKey::Path(path) if path.attribute.as_str() == "zone"));
-        assert!(matches!(&grouping.terms()[1].key, GroupKey::Path(path) if path.attribute.as_str() == "vehicleType"));
+        assert!(matches!(&grouping.terms()[0], GroupingTerm::Value(path) if path.attribute.as_str() == "zone"));
+        assert!(matches!(&grouping.terms()[1], GroupingTerm::Value(path) if path.attribute.as_str() == "vehicleType"));
     }
 
     #[test]
     fn a_comma_or_a_semicolon_inside_a_quoted_name_stays_in_the_key() {
         let grouping = parse(r#""urn:x:(a,b)", "urn:x:a;b",observedAt;month"#);
         assert_eq!(grouping.terms().len(), 3);
-        assert!(matches!(&grouping.terms()[0].key, GroupKey::Path(path) if path.attribute.as_str() == "urn:x:(a,b)"));
-        assert!(matches!(&grouping.terms()[1].key, GroupKey::Path(path) if path.attribute.as_str() == "urn:x:a;b"));
-        assert_eq!(grouping.terms()[1].bucket, None);
-        assert_eq!(grouping.terms()[2].bucket, Some(BucketTerm::Month));
+        assert!(matches!(&grouping.terms()[0], GroupingTerm::Value(path) if path.attribute.as_str() == "urn:x:(a,b)"));
+        assert!(matches!(&grouping.terms()[1], GroupingTerm::Value(path) if path.attribute.as_str() == "urn:x:a;b"));
+        assert_eq!(grouping.terms()[2], bucket(TimeProp::Observed, BucketTerm::Month));
     }
 
     #[test]
     fn clause_4_9_value_paths_parse_as_value_keys() {
         for text in ["address[city]", "refDevice.category"] {
             let grouping = parse(text);
-            assert!(matches!(grouping.terms()[0].key, GroupKey::Path(_)), "{text}");
+            assert!(matches!(grouping.terms()[0], GroupingTerm::Value(_)), "{text}");
         }
     }
 
@@ -155,12 +164,6 @@ mod tests {
         assert!(matches!("zone,".parse::<AggregationGrouping>(), Err(GroupingError::EmptyTerm)));
         assert!(matches!(",zone".parse::<AggregationGrouping>(), Err(GroupingError::EmptyTerm)));
         assert!(matches!("zone,,type".parse::<AggregationGrouping>(), Err(GroupingError::EmptyTerm)));
-    }
-
-    #[test]
-    fn a_cyclic_and_a_calendar_bucket_are_distinguished() {
-        assert_eq!(parse("observedAt;hourOfDay").terms()[0].bucket, Some(BucketTerm::HourOfDay));
-        assert_eq!(parse("observedAt;day").terms()[0].bucket, Some(BucketTerm::Day));
     }
 
     /// A key names a target language at the level a `q` may name it at, and a

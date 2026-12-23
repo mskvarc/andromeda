@@ -5,8 +5,8 @@
 //! a fixed-width ISO-8601 duration, so it can express neither calendar-aligned
 //! bucketing ("per calendar month", whose widths differ) nor cyclic bucketing
 //! ("every reading in the 08:00-09:00 hour across all days"). A bucket is only
-//! meaningful on a key whose value is a `DateTime`, `Date` or `Time`; the compile step
-//! rejects it on any other key.
+//! meaningful on a key naming a clause 4.8 Temporal Property; parsing refuses it
+//! on any other key.
 
 use strum::{Display, EnumString};
 

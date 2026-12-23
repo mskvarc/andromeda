@@ -1,18 +1,24 @@
-//! One term of an `aggrGroupBy` value: the key it groups on and an optional time bucket.
+//! One term of an `aggrGroupBy` value: what it groups on.
 
 use crate::{
+    filter::value_path::ValuePath,
+    name_stage::Written,
     query_text::unquoted_delimiter::split_once_unquoted,
-    temporal::grouping::{bucket_term::BucketTerm, group_key::GroupKey, grouping_error::GroupingError},
+    temporal::grouping::{bucket_term::BucketTerm, entity_member::EntityMember, group_key::GroupKey, grouping_error::GroupingError, time_bucket::TimeBucket},
 };
 use std::str::FromStr;
 
-/// One term of an `aggrGroupBy` value: what it keys on, and an optional bucket.
+/// One term of an `aggrGroupBy` value, its attribute names as the client wrote
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GroupingTerm {
-    /// The key this term groups on.
-    pub key: GroupKey,
-    /// The time bucket applied to the key, when the key is a temporal property.
-    pub bucket: Option<BucketTerm>,
+pub enum GroupingTerm {
+    /// A structural entity or instance member.
+    Member(EntityMember),
+    /// The value in effect at each instant of the attribute a clause 4.9
+    /// `ValuePath` names.
+    Value(ValuePath<Written>),
+    /// The bucket the instant on one Temporal Property falls in.
+    Bucket(TimeBucket),
 }
 
 impl FromStr for GroupingTerm {
@@ -33,11 +39,13 @@ impl FromStr for GroupingTerm {
             None => (text, None),
         };
         let key = key_text.parse::<GroupKey>().map_err(GroupingError::Key)?;
-        if let Some(bucket) = bucket
-            && key.temporal_property().is_none()
-        {
-            return Err(GroupingError::BucketOnNonTemporalKey(bucket));
+        match (bucket, key.temporal_property()) {
+            (Some(term), Some(timeproperty)) => Ok(GroupingTerm::Bucket(TimeBucket { timeproperty, term })),
+            (Some(term), None) => Err(GroupingError::BucketOnNonTemporalKey(term)),
+            (None, Some(_) | None) => Ok(match key {
+                GroupKey::Member(member) => GroupingTerm::Member(member),
+                GroupKey::Path(path) => GroupingTerm::Value(path),
+            }),
         }
-        Ok(GroupingTerm { key, bucket })
     }
 }

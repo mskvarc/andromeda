@@ -177,7 +177,13 @@ impl<'r> AnsweredInstance<'r> {
 mod tests {
     use crate::temporal_entry_record::{TemporalEntryRecord, answered_entry::AnsweredReading, tests::observation};
     use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
-    use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, instance_identity::InstanceIdentity, reference::NgsiLdReference};
+    use andromeda_ngsi_ld_lexicon::{
+        aggr_method::AggrMethod,
+        attribute_name::AttributeName,
+        instance_identity::InstanceIdentity,
+        reference::NgsiLdReference,
+        time::date_time::NgsiLdDateTime,
+    };
     use andromeda_ngsi_ld_model::temporal::{
         TemporalHistoryRow,
         TemporalValue,
@@ -281,6 +287,23 @@ mod tests {
         let stored = staged(&typed, &[AggrMethod::Max, AggrMethod::TotalCount]);
         assert_eq!((stored.value_datatype_key, stored.value_type_key), (None, None));
         assert_eq!(stored.value_string.as_deref(), Some("x"));
+    }
+
+    /// A bucket of a Temporal Property holds the instants a source answered, so
+    /// none is dated by the staging.
+    #[test]
+    fn an_instance_is_staged_with_the_instants_its_source_answered() {
+        let instant = |text: &str| text.parse::<NgsiLdDateTime>().expect("a valid instant").get();
+        let (created, modified) = (instant("2019-05-01T00:00:00Z"), instant("2020-06-01T00:00:00Z"));
+        let mut row = text(TextAnnotation::Plain, None);
+        row.created_at = Some(created);
+        row.modified_at = Some(modified);
+        let dated = staged(&row, &[AggrMethod::Max]);
+        assert_eq!((dated.created_at, dated.modified_at), (Some(created), Some(modified)));
+        row.created_at = None;
+        row.modified_at = None;
+        let undated = staged(&row, &[AggrMethod::Max]);
+        assert_eq!((undated.created_at, undated.modified_at), (None, None));
     }
 
     const SPEED: &str = "\"https://example.com/speed\"";

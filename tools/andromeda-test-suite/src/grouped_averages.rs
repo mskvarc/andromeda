@@ -60,11 +60,21 @@ fn averages(answer: &Response<Bytes>) -> Result<BTreeMap<String, Option<f64>>> {
 ///
 /// Returns the error of a request that cannot be written, sent or read.
 pub async fn expect_averages(broker: &BrokerClient, room: &Room, grouping: &str, expected: &[(&str, f64)]) -> Result<()> {
+    expect_averages_asking(broker, room, &averages_by(grouping), expected).await
+}
+
+/// Requires Retrieve and Query of `room` with `parameters`, which ask for the average speed as `groupedValues`, to answer
+/// exactly the groups of `expected`, each as [`expect_averages`] names it beside the average of its first period.
+///
+/// # Errors
+///
+/// Returns the error of a request that cannot be written, sent or read.
+pub async fn expect_averages_asking(broker: &BrokerClient, room: &Room, parameters: &[(&str, &str)], expected: &[(&str, f64)]) -> Result<()> {
     let expected: BTreeMap<String, Option<f64>> = expected.iter().map(|(keys, average)| ((*keys).to_owned(), Some(*average))).collect();
-    for (answer, answered) in room.read(broker, &averages_by(grouping)).await? {
-        expect_that!(answer.status(), eq(StatusCode::OK), "{grouping} at {answered}: {:?}", answer.body());
+    for (answer, answered) in room.read(broker, parameters).await? {
+        expect_that!(answer.status(), eq(StatusCode::OK), "{parameters:?} at {answered}: {:?}", answer.body());
         if answer.status() == StatusCode::OK {
-            expect_that!(averages(&answer)?, eq(&expected), "{grouping} at {answered}");
+            expect_that!(averages(&answer)?, eq(&expected), "{parameters:?} at {answered}");
         }
     }
     Ok(())

@@ -15,7 +15,10 @@
 //! - `id` and `scope` are per-entity constants within one entity's temporal
 //!   representation, so they add no key column and the reader supplies the
 //!   value; they only become interesting under a cross-entity resource.
-//! - A calendar or cyclic bucket keys on the truncated or folded time axis.
+//! - A calendar or cyclic bucket keys on the instant the row carries on the
+//!   Temporal Property the term names, truncated or folded. That property may
+//!   be another than the axis of the query, and a row carrying none is keyed
+//!   `NULL`, the absent key.
 //! - A value-in-effect key correlates the attribute's value at each instant
 //!   through a `JOIN LATERAL` selecting the instance whose axis value is the
 //!   greatest not after the aggregated row's (the "in effect at t" rule). It
@@ -38,9 +41,10 @@ use andromeda_ngsi_ld_query::temporal::grouping::{
     bucket_term::{BucketKind, BucketTerm},
     compiled_grouping::{CompiledGroupKey, CompiledGrouping},
     entity_member::EntityMember,
+    time_bucket::TimeBucket,
 };
 use andromeda_postgresql_query::{
-    history_source::{HistoryBranch, HistoryOf, attribute_rows::attribute_rows},
+    history_source::{HistoryBranch, HistoryOf, attribute_rows::attribute_rows, axis::axis_column},
     q_predicate::{path_target::PathTarget, resolved_filter::ResolvedTerm},
     query_names::QueryNames,
 };
@@ -138,11 +142,11 @@ pub fn apply_grouping(
             }
             CompiledGroupKey::Member(EntityMember::UnitCode) => keys.push(Expr::col((Ah, AttributeHistory::UnitCodeId))),
             CompiledGroupKey::Member(EntityMember::Type) => keys.push(Expr::col((Ah, AttributeHistory::AttributeKind))),
-            CompiledGroupKey::Bucket(bucket) => {
-                let axis_value = Expr::col((Ah, axis));
-                let expr = match bucket.kind() {
-                    BucketKind::Calendar => date_trunc(bucket_field(*bucket), axis_value),
-                    BucketKind::Cyclic => date_part(bucket_field(*bucket), axis_value),
+            CompiledGroupKey::Bucket(TimeBucket { timeproperty, term }) => {
+                let instant = Expr::col((Ah, axis_column(*timeproperty)));
+                let expr = match term.kind() {
+                    BucketKind::Calendar => date_trunc(bucket_field(*term), instant),
+                    BucketKind::Cyclic => date_part(bucket_field(*term), instant),
                 };
                 select.expr_as(expr.clone(), group_key_alias(index));
                 keys.push(expr);

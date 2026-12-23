@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_query::{
     projection::exclusivity::{Presence, ProjectionSelectors, check_projection_exclusivity},
     query_error::QueryError,
     temporal::{
-        grouping::{aggregation_grouping::AggregationGrouping, group_key::GroupKey},
+        grouping::aggregation_grouping::AggregationGrouping,
         ordering::TemporalEntityOrdering,
         window::{TemporalWindow, TimeInterval},
     },
@@ -321,10 +321,8 @@ impl TemporalQueryParameters {
         // is ambiguous, so it must be spelled out rather than guessed. Compared
         // on the compact names both parameters carry at this stage.
         if let Some(attrs) = self.attrs.as_deref() {
-            for term in grouping.terms() {
-                if let GroupKey::Path(path) = &term.key
-                    && attrs.iter().any(|attr| attr.as_str() == path.attribute.as_str())
-                {
+            for path in grouping.value_keys() {
+                if attrs.iter().any(|attr| attr.as_str() == path.attribute.as_str()) {
                     // clone: the error owns the offending name past the borrow of the parsed grouping.
                     return Err(ParameterError::AggrGroupByOnAggregatedAttribute(path.attribute.clone()));
                 }

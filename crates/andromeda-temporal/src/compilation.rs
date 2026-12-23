@@ -28,7 +28,7 @@ use andromeda_ngsi_ld_query::{
         grouping::{
             aggregation_grouping::AggregationGrouping,
             compiled_grouping::{CompiledGroupKey, CompiledGrouping, ValueKey},
-            group_key::GroupKey,
+            grouping_term::GroupingTerm,
         },
         instance_page::InstancePage,
         instance_selection::InstanceSelection,
@@ -257,10 +257,10 @@ async fn compile_grouping(
     let grouping = raw.parse::<AggregationGrouping>().map_err(refused)?;
     let mut keys = Vec::with_capacity(grouping.terms().len());
     for term in grouping.0 {
-        keys.push(match (term.key, term.bucket) {
-            (GroupKey::Member(member), _) => CompiledGroupKey::Member(member),
-            (GroupKey::Path(_), Some(bucket)) => CompiledGroupKey::Bucket(bucket),
-            (GroupKey::Path(written), None) => {
+        keys.push(match term {
+            GroupingTerm::Member(member) => CompiledGroupKey::Member(member),
+            GroupingTerm::Bucket(bucket) => CompiledGroupKey::Bucket(bucket),
+            GroupingTerm::Value(written) => {
                 // clone: expansion rewrites the path it is given, and a refusal names the written one
                 let path = expand_value_path(written.clone(), NestedNames::Terms(json_keys), expander).await?;
                 CompiledGroupKey::Value(Box::new(ValueKey::new(written, &path, matching).map_err(refused)?))
