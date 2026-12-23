@@ -6,11 +6,10 @@
 //! parts are therefore gathered by entity here, and a page of the capture takes
 //! those of its entities.
 //!
-//! Under `lastN` a page takes the instances down to where every holder's part is
-//! read, and the older ones wait for the page that reads the others there. What
-//! waits of one Attribute stream a registration answered lies between that
-//! instant and the end of its own answer, so it is part of one page of the
-//! source.
+//! A page takes the instances as far as every holder's part is read, and the
+//! ones beyond wait for the page that reads the others there. What waits of one
+//! Attribute stream a registration answered lies between that instant and the
+//! end of its own answer, so it is part of one page of the source.
 
 use crate::executor::settled_stretch::SettledStretch;
 use andromeda_federation::outcome::ForwardedTemporalEntities;
@@ -90,7 +89,7 @@ impl SourceParts {
 }
 
 /// `history` as the answer of a source registered in `mode`.
-fn as_answer(mode: ForwardingMode, history: TemporalHistory) -> ForwardedTemporalEntities {
+pub(super) fn as_answer(mode: ForwardingMode, history: TemporalHistory) -> ForwardedTemporalEntities {
     ForwardedTemporalEntities {
         registration_id: None,
         mode,
@@ -128,7 +127,7 @@ mod tests {
             answer(vec![vehicle(2, "Vehicle", &[5], false), vehicle(1, "Vehicle", &[2, 4], false)]),
             answer(vec![vehicle(1, "Vehicle", &[1], false), vehicle(3, "Vehicle", &[], false)]),
         ]);
-        let from = |day: Option<u32>| SettledStretch::new(day.map(at), TimeProp::Observed);
+        let from = |day: Option<u32>| SettledStretch::whole(TimeProp::Observed).no_older_than(day.map(at));
         let one_and_three = [identifier(1), identifier(3)];
 
         assert_eq!(parts.of(&one_and_three).count(), 3);

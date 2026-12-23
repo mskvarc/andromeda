@@ -7,17 +7,20 @@
 //! what they answered is gathered by entity. The local entities are then paged,
 //! each page stored with what the sources answered of its entities, and the
 //! entities the sources alone hold follow. The instances of each page of local
-//! entities are read to the end of the window, page after page (clause
-//! 6.3.10). What the sources cut short is read in further passes over every
-//! source page, each over the window resumed past the previous pass.
+//! entities are read page after page (clause 6.3.10). What the sources cut short
+//! is read in further passes over every source page, each over the window
+//! resumed past the previous pass.
 //!
-//! Under `lastN` those passes run backwards, and an instance one source answers
-//! in a later pass can be among the last n of an Attribute another holder was
-//! read to the end of. Once a source answered an entity, each pass therefore
-//! settles the stretch every holder was read for and no more: the parts held
-//! here are read over that stretch, in every pass, and what a source answered
-//! before it waits for the next one. No pass stores an instance that a later one
-//! would leave out, and what waits is part of one page of each source.
+//! An instance one source answers in a later pass can be among the last n of an
+//! Attribute another holder was read to the end of, and without `lastN` it can
+//! be another version of one another holder has. Each pass therefore settles the
+//! stretch every source was read for and no more: the parts held here are read
+//! as far as that, and on from there in the next pass, and what a source
+//! answered beyond it waits. No pass stores an instance that a later one would
+//! leave out. Under `lastN` the stretches run backwards from the end of the
+//! window, and without it forwards from its start. What waits is part of one
+//! page of each source, whatever the length of the history. The Scopes have no
+//! place in a stretch and are stored last.
 //!
 //! Once a source answered an entity, Query Temporal Evolution of Entities
 //! refuses a merged collection past the entity limit (clause 4.12), counting
@@ -27,7 +30,7 @@
 //! limit; a later pass holding a source entity is held to it with every entity
 //! met before. A capture no source answered an entity for pages its local
 //! entities unbounded, as Query Temporal Evolution of Entities pages them,
-//! unless a source stopped short of its `lastN` and may answer one past the cut.
+//! unless a source stopped short and may answer one past the cut.
 //!
 //! A split query with a values filter, a geoquery or a Scope query is not read
 //! in passes: clause 5.7.4.4 applies those filters to the aggregated entities, so
@@ -48,17 +51,14 @@ use crate::{
     executor::{
         SnapshotExecutor,
         capture_progress::CaptureProgress,
-        captured_pass::{CapturePass, HeldHere},
+        captured_pass::CapturePass,
         execution_failure::ExecutionFailure,
-        merged_last_n::MergedLastN,
         query_capture::{QueryCapture, Staging},
-        settled_stretch::SettledStretch,
         source_instance_walk::SourceInstanceWalk,
         source_shortfall::SourceShortfall,
         split_verdict::{FilterGathering, SplitVerdict},
         status::{answered_detail, failure_detail},
         temporal_local_entities::{LocalAdmission, LocalEntities},
-        temporal_page_capture::ReadingTurn,
         translation::temporal_parameters,
     },
 };
@@ -70,11 +70,14 @@ use andromeda_failure_classification::{
 };
 use andromeda_federation::{expanded_registration_filters::ExpandedRegistrationFilters, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::{query::body::Query, snapshot::ExecutionResultDetails};
 use andromeda_ngsi_ld_query::{
     query_error::QueryError,
-    temporal::{contributed_entities::ContributedEntities, window::TimeInterval},
+    temporal::{
+        contributed_entities::ContributedEntities,
+        window::{TemporalWindow, TimeInterval},
+    },
 };
 use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
 use tracing::warn;
@@ -99,6 +102,18 @@ pub(super) struct TemporalCapture<'q> {
     /// Whether an entity may be spread over several sources, as the query or the
     /// deployment says.
     pub(super) split: SplitEntities,
+}
+
+impl TemporalCapture<'_> {
+    /// The Temporal Property the query's window applies to.
+    pub(super) fn timeproperty(&self) -> TimeProp {
+        self.params.timeproperty_or_default()
+    }
+
+    /// The window of the query on its Temporal Property.
+    pub(super) fn window(&self) -> TemporalWindow {
+        TemporalWindow::builder().interval(self.interval).timeproperty(self.timeproperty()).build()
+    }
 }
 
 impl SnapshotExecutor {
@@ -189,11 +204,14 @@ impl SnapshotExecutor {
         shortfall: &mut SourceShortfall,
         progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        let mut sources = SourceInstanceWalk::new(capture.interval, capture.params.timeproperty_or_default(), capture.params.last_n);
+        let mut sources = SourceInstanceWalk::new(capture.interval, capture.timeproperty(), capture.params.last_n);
         if let Some(failure) = self.capture_first_pass(capture, &mut sources, shortfall, progress).await? {
             return Ok(Some(failure));
         }
         if let Some(failure) = self.capture_resumed_source_passes(capture, sources, shortfall, progress).await? {
+            return Ok(Some(failure));
+        }
+        if let Some(failure) = self.capture_scopes(capture, progress).await? {
             return Ok(Some(failure));
         }
         self.capture_selected_alone(capture, progress).await
@@ -233,15 +251,13 @@ impl SnapshotExecutor {
             Ok(selecting) => selecting,
             Err(failure) => return Ok(Some(failure)),
         };
-        let timeproperty = capture.params.timeproperty_or_default();
         let elsewhere = progress.met_with(&pass);
         // Query Temporal Evolution of Entities holds every entity of a collection
         // a source contributed to to `lastN` once merged, those held here alone
         // among them, and a source that cut its answer short may contribute one
         // past the cut.
         let contributed_to = !elsewhere.is_empty() || pass.is_partial();
-        let merged = capture.params.last_n.filter(|_| contributed_to);
-        let admitted = if !elsewhere.is_empty() || (merged.is_some() && pass.is_partial()) {
+        let admitted = if contributed_to {
             match self.admitted_local_entities(capture, &pass, elsewhere, &ContributedEntities::default()).await? {
                 LocalAdmission::Admitted(identifiers) => Some(identifiers),
                 LocalAdmission::Ended(failure) => return Ok(Some(failure)),
@@ -249,24 +265,20 @@ impl SnapshotExecutor {
         } else {
             None
         };
-        progress.last_n = merged.map(|last_n| MergedLastN::new(last_n, timeproperty));
         pass.settle(sources);
-        progress.parts.gather(pass.into_answers());
-        let cut = merged.and_then(|_| sources.pass_cut());
-        if let (Some(_), Some(admitted)) = (cut, &admitted) {
-            progress.read_on.clone_from(admitted); // clone: the later passes read the same entities on
+        let settled = sources.settled();
+        progress.begin(capture.window(), capture.params.last_n.filter(|_| contributed_to), settled);
+        if !settled.is_whole() {
+            progress.admitted.extend(admitted.iter().flatten().cloned()); // clone: the pages take the identifiers they read
         }
+        progress.gather(pass);
         let request = CapturePass {
             params: capture.params,
             interval: capture.interval,
-            settled: SettledStretch::new(cut, timeproperty),
+            settled,
             verdict: &SplitVerdict::default(),
         };
-        let held_here = HeldHere {
-            entities: LocalEntities::admitted_or_every(admitted, self.capture_page_size),
-            window: capture.interval,
-            turn: ReadingTurn::First,
-        };
+        let held_here = LocalEntities::admitted_or_every(admitted, self.capture_page_size);
         if let Some(failure) = self.capture_held_here(capture, request, held_here, progress).await? {
             return Ok(Some(failure));
         }
@@ -312,12 +324,11 @@ impl SnapshotExecutor {
                 return Ok(Some(failure_detail(classify_result_budget_refusal(&exceeded).into_problem())));
             }
             pass.settle(&mut sources);
-            progress.parts.gather(pass.into_answers());
-            let cut = progress.last_n.as_ref().and_then(|_| sources.pass_cut());
+            progress.gather(pass);
             let request = CapturePass {
                 params,
                 interval,
-                settled: SettledStretch::new(cut, capture.params.timeproperty_or_default()),
+                settled: sources.settled(),
                 verdict: &SplitVerdict::default(),
             };
             if let Some(failure) = self.capture_read_on(capture, request, progress).await? {

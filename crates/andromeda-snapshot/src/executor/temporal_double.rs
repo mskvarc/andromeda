@@ -1,5 +1,6 @@
-//! A temporal service over a store that only judges a split query's filters, for
-//! the tests of what a capture keeps of the histories it was handed.
+//! A temporal service over a store that only judges a split query's filters and
+//! says what a Snapshot's branch holds, for the tests of what a capture keeps of
+//! the histories it was handed.
 //!
 //! Every port the reduction of a page never reaches panics, so a test that
 //! reaches one says so.
@@ -47,7 +48,7 @@ use andromeda_temporal::{
     port::{
         history_reader::{HistoryStream, MergedAggregationOutcome, RecordedAttributeShape, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
         mutation_barrier::TemporalMutationBarrier,
-        mutator::{TemporalDeleteScope, TemporalMutator},
+        mutator::{RecordedInstance, TemporalDeleteScope, TemporalMutator},
         paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
         service_ports::TemporalServicePorts,
@@ -57,20 +58,52 @@ use andromeda_temporal::{
     temporal_write_admission::TemporalWriteAdmission,
 };
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
-/// The parts of a split query's entities a store holds, by the truth of each
-/// filter leaf over them.
-struct JudgedParts(HashMap<Identifier, LeafTruths>);
+/// The instances a Snapshot's branch holds of one entity.
+#[derive(Default)]
+pub(super) struct BranchInstances {
+    /// The `observedAt` of each, by its `instanceId`.
+    pub(super) held: HashMap<InstanceIdentity, Option<DateTime<Utc>>>,
+    /// How many instances the branch was asked for.
+    pub(super) asked: usize,
+}
+
+/// What the store holds.
+struct JudgedParts {
+    /// The parts of a split query's entities, by the truth of each filter leaf
+    /// over them.
+    truths: HashMap<Identifier, LeafTruths>,
+    /// What a Snapshot's branch holds.
+    branch: Arc<Mutex<BranchInstances>>,
+}
 
 /// A service whose store reads `truths` as the leaves of a split query's filters
 /// over what it holds of each entity, and answers nothing else.
 pub(super) fn judging(truths: impl IntoIterator<Item = (Identifier, LeafTruths)>) -> TemporalService {
-    let parts = Arc::new(JudgedParts(truths.into_iter().collect()));
+    serving(JudgedParts {
+        truths: truths.into_iter().collect(),
+        branch: Arc::default(),
+    })
+}
+
+/// A service whose store holds what `branch` says of a Snapshot's branch, and
+/// answers nothing else.
+pub(super) fn holding(branch: Arc<Mutex<BranchInstances>>) -> TemporalService {
+    serving(JudgedParts {
+        truths: HashMap::new(),
+        branch,
+    })
+}
+
+/// A service over `parts`.
+fn serving(parts: JudgedParts) -> TemporalService {
+    let parts = Arc::new(parts);
     let limits = RequestLimitsConfig::default();
     TemporalService::new(
         TemporalServicePorts {
@@ -123,7 +156,7 @@ impl TemporalHistoryReader for JudgedParts {
     ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError> {
         let judged = entity_ids
             .iter()
-            .filter_map(|entity_id| Some((entity_id.clone(), self.0.get(entity_id)?.clone())));
+            .filter_map(|entity_id| Some((entity_id.clone(), self.truths.get(entity_id)?.clone())));
         Ok(judged.collect())
     }
 
@@ -241,7 +274,7 @@ impl EntitySnapshotReader for JudgedParts {
 #[async_trait]
 impl TemporalMutationBarrier for JudgedParts {
     async fn synchronize(&self, _target: &ContextTarget, _entity_id: &Identifier) -> Result<(), TemporalError> {
-        unreached("synchronize")
+        Ok(())
     }
 }
 
@@ -274,14 +307,22 @@ impl TemporalMutator for JudgedParts {
         unreached("delete_attribute")
     }
 
-    async fn instance_exists(
+    async fn recorded_instances(
         &self,
         _target: &ContextTarget,
-        _instance: &InstanceIdentity,
+        instances: &[InstanceIdentity],
         _entity_id: &Identifier,
         _attribute_name: &AttributeName,
-    ) -> Result<bool, TemporalError> {
-        unreached("instance_exists")
+    ) -> Result<Vec<RecordedInstance>, TemporalError> {
+        let mut branch = self.branch.lock().expect("no test panics holding the branch");
+        branch.asked += instances.len();
+        let held = instances.iter().filter_map(|instance| {
+            Some(RecordedInstance {
+                instance: instance.clone(),
+                observed_at: *branch.held.get(instance)?,
+            })
+        });
+        Ok(held.collect())
     }
 
     async fn update_instance(

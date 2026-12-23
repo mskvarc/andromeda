@@ -14,6 +14,8 @@ mod captured_pass;
 /// What a captured state keeps of what it holds.
 mod captured_state;
 mod drain;
+/// Which version of an instance stays where two passes of a capture hold one each and the passes don't follow `observedAt`.
+mod earlier_observations;
 /// Capturing the whole result of one snapshot entity query.
 mod entity_capture;
 mod execution;
@@ -25,6 +27,8 @@ mod forwarded_capture;
 mod gathered_capture;
 /// Reading everything the Context Sources hold of the window of a query whose filters are decided over it.
 mod gathered_history;
+/// The Scope histories of the entities of a capture that stores its window in stretches.
+mod held_scopes;
 /// Histories the capture tests put in the mouth of a source or of this broker.
 #[cfg(test)]
 mod history_fixture;
@@ -39,6 +43,9 @@ mod local_page;
 mod merged_last_n;
 /// What a page of a snapshot temporal capture stores of its entities once every part of them is together.
 mod merged_page;
+/// The queries and the pages the capture tests run through the reduction of a page.
+#[cfg(test)]
+mod page_fixture;
 /// How reading or selecting one page of a snapshot entity capture ended.
 mod page_outcome;
 /// What the Context Sources answered an entity query, until the capture takes it.

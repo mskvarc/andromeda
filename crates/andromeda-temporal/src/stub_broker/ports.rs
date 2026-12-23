@@ -19,7 +19,7 @@ use crate::{
             TemporalHistoryReader,
         },
         mutation_barrier::TemporalMutationBarrier,
-        mutator::{TemporalDeleteScope, TemporalMutator},
+        mutator::{RecordedInstance, TemporalDeleteScope, TemporalMutator},
         paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
     },
@@ -322,14 +322,14 @@ impl TemporalMutator for StubBroker {
         Err(unsupported("delete_attribute"))
     }
 
-    async fn instance_exists(
+    async fn recorded_instances(
         &self,
         _target: &ContextTarget,
-        _instance: &InstanceIdentity,
+        _instances: &[InstanceIdentity],
         _entity_id: &Identifier,
         _attribute_name: &AttributeName,
-    ) -> Result<bool, TemporalError> {
-        Err(unsupported("instance_exists"))
+    ) -> Result<Vec<RecordedInstance>, TemporalError> {
+        Err(unsupported("recorded_instances"))
     }
 
     async fn update_instance(

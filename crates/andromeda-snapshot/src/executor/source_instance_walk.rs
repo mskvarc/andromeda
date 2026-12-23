@@ -34,6 +34,7 @@
 use crate::executor::{
     instance_walk::{WalkRefusal, rest_of_window},
     last_n_tally::LastNTally,
+    settled_stretch::SettledStretch,
 };
 use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
@@ -156,10 +157,10 @@ impl SourceInstanceWalk {
         });
     }
 
-    /// The cut of the current pass reached least far, `None` while every answer
-    /// of it is complete.
-    pub(crate) const fn pass_cut(&self) -> Option<DateTime<Utc>> {
-        self.pass_cut
+    /// What the current pass settles: the window as far as every answer of it
+    /// reaches.
+    pub(super) const fn settled(&self) -> SettledStretch {
+        SettledStretch::read_to(self.direction, self.pass_cut, self.timeproperty)
     }
 
     /// End the current pass: the window the next one reads, or `None` when

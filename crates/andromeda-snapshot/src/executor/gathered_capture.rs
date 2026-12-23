@@ -17,14 +17,12 @@ use crate::{
     executor::{
         SnapshotExecutor,
         capture_progress::CaptureProgress,
-        captured_pass::{CapturePass, HeldHere},
+        captured_pass::CapturePass,
         merged_last_n::MergedLastN,
-        settled_stretch::SettledStretch,
         source_shortfall::SourceShortfall,
         split_verdict::PartsJudgement,
         temporal_capture::TemporalCapture,
         temporal_local_entities::{LocalAdmission, LocalEntities},
-        temporal_page_capture::ReadingTurn,
     },
 };
 use andromeda_ngsi_ld_model::snapshot::ExecutionResultDetails;
@@ -66,25 +64,15 @@ impl SnapshotExecutor {
         } else {
             None
         };
-        let timeproperty = capture.params.timeproperty_or_default();
         progress.last_n = capture
             .params
             .last_n
             .filter(|_| !verdict.contributed().is_empty())
-            .map(|last_n| MergedLastN::new(last_n, timeproperty));
+            .map(|last_n| MergedLastN::new(last_n, capture.timeproperty()));
         histories.keep_selected(&verdict);
         progress.parts.gather(histories.into_answers());
-        let whole = CapturePass {
-            params: capture.params,
-            interval: capture.interval,
-            settled: SettledStretch::new(None, timeproperty),
-            verdict: &verdict,
-        };
-        let held_here = HeldHere {
-            entities: LocalEntities::admitted_or_every(admitted, self.capture_page_size),
-            window: capture.interval,
-            turn: ReadingTurn::First,
-        };
+        let whole = CapturePass::whole(capture, &verdict);
+        let held_here = LocalEntities::admitted_or_every(admitted, self.capture_page_size);
         if let Some(failure) = self.capture_held_here(capture, whole, held_here, progress).await? {
             return Ok(Some(failure));
         }

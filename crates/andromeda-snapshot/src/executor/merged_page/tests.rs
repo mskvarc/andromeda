@@ -1,66 +1,31 @@
 use crate::executor::{
-    captured_pass::CapturePass,
-    history_fixture::{answer, at, identifier, recorded},
+    history_fixture::{answer, identifier, recorded},
     merged_last_n::MergedLastN,
-    merged_page::{OtherPages, PageParts, PageSelection, ReducedPage, reduced_page},
-    settled_stretch::SettledStretch,
+    merged_page::{OtherPages, PageParts},
+    page_fixture::{LEVEL, instance, level, modified, named, property, query, reduced, whole_pass},
     split_verdict::SplitVerdict,
     stored_versions::{LaterVersions, StoredVersions},
-    temporal_capture::TemporalCapture,
     temporal_double::judging,
-    translation::temporal_parameters,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_federation::{expanded_registration_filters::ExpandedRegistrationFilters, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_entity::{
-    document::{
-        instance_document::InstanceDocument,
-        slot::Slot,
-        written_value::{ValueSlot, WrittenValue},
-    },
-    expanded_value::ExpandedValue,
-    literal::LiteralValue,
-};
+use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::{
     split_filter::LeafTruths,
     temporal::{
         contributed_entities::{ContributedEntities, ContributedRendering},
-        window::TimeInterval,
+        emptied_entity::EmptiedEntity,
     },
 };
-use andromeda_ngsi_ld_request::query::temporal::{admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
-use andromeda_temporal::{local_in_effect::LocalInEffect, query_reading::QueryReading, service::TemporalService, split_settlement::AnsweredParts};
+use andromeda_temporal::{local_in_effect::LocalInEffect, query_reading::QueryReading, split_settlement::AnsweredParts};
 use chrono::Datelike;
 use pretty_assertions::assert_eq;
-use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
+use sonic_rs::{JsonValueMutTrait, Value, json};
 use std::collections::HashSet;
 
-const LEVEL: &str = "https://example.com/level";
 const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
 const ZONE: &str = "https://example.com/zone";
-
-/// The members of an instance of the family `family` observed on `day` of
-/// January 2024.
-fn instance(family: &str, day: u32, value: &Value) -> Value {
-    json!({
-        "@type": [format!("https://uri.etsi.org/ngsi-ld/{family}")],
-        "https://uri.etsi.org/ngsi-ld/hasValue": [value],
-        "https://uri.etsi.org/ngsi-ld/observedAt": [{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": format!("2024-01-{day:02}T00:00:00Z")}]
-    })
-}
-
-/// A Property of `value` observed on `day`.
-fn property(value: impl Into<Value>, day: u32) -> Value {
-    instance("Property", day, &json!({"@value": value.into()}))
-}
-
-/// `property`, recorded as the instance `name`.
-fn named(mut property: Value, name: &str) -> Value {
-    property["https://uri.etsi.org/ngsi-ld/instanceId"] = json!([{"@id": format!("urn:ngsi-ld:instance:{name}")}]);
-    property
-}
 
 /// A point `latitude` degrees north on the meridian of 4.5 observed on `day`.
 fn located(latitude: f64, day: u32) -> Value {
@@ -76,70 +41,6 @@ fn days(document: &TemporalDocument, name: &str) -> Vec<u32> {
     let held = document.instances().filter(|(held, _)| held.as_str() == name);
     held.filter_map(|(_, instance)| instance.observed_at()?.as_set().map(|observed| observed.get().day()))
         .collect()
-}
-
-/// The query for the vehicles observed since January 2024 that `members` writes,
-/// with `lastN`.
-fn query(temporal: &TemporalService, members: &Value, last_n: Option<u32>) -> AdmittedTemporalRequest {
-    let mut written = json!({
-        "type": "Query",
-        "entities": [{"type": "https://example.com/Vehicle"}],
-        "temporalQ": {"timerel": "after", "timeAt": "2024-01-01T00:00:00Z"}
-    });
-    for (name, member) in members.as_object().expect("the members of a query") {
-        if name == "timeproperty" {
-            written["temporalQ"][name] = member.clone();
-        } else {
-            written[name] = member.clone();
-        }
-    }
-    if let Some(last_n) = last_n {
-        written["temporalQ"]["lastN"] = json!(last_n);
-    }
-    temporal_parameters(sonic_rs::from_str(&written.to_string()).expect("a query"))
-        .and_then(|params| params.admit(TemporalQueryOperation::Query, temporal.linked_retrieval(), temporal.filter_admission()))
-        .expect("a query validation admits")
-}
-
-/// What the page of a capture of `params` that holds `parts` stores beside what
-/// `others` did, the split filters decided as `verdict` says.
-async fn reduced(
-    temporal: &TemporalService,
-    params: &AdmittedTemporalRequest,
-    verdict: &SplitVerdict,
-    parts: PageParts,
-    others: OtherPages<'_>,
-) -> Vec<TemporalDocument> {
-    let context = ContextSpec::core_only();
-    let every_part = parts.answered.iter().flat_map(|answer| &answer.entities).chain(&parts.held_here);
-    let selected = temporal.selected_by_a_part(every_part, params, &context).await.expect("the names expand");
-    let projection = temporal.request_projection(params, &context).await.expect("the names expand");
-    let interval = TimeInterval::After(at(1));
-    let capture = TemporalCapture {
-        target: &ContextTarget::Live,
-        snapshot_id: &identifier(9),
-        index: 0,
-        params,
-        interval,
-        context: &context,
-        filters: &ExpandedRegistrationFilters::default(),
-        split: SplitEntities::Split,
-    };
-    let pass = CapturePass {
-        params,
-        interval,
-        settled: SettledStretch::new(None, params.timeproperty_or_default()),
-        verdict,
-    };
-    let selection = PageSelection {
-        selected: &selected,
-        projection: &projection,
-    };
-    match reduced_page(temporal, &capture, pass, parts, selection, others).await {
-        Ok(ReducedPage::Stored(documents)) => documents,
-        Ok(ReducedPage::Ended(failure)) => panic!("the query failed: {failure:?}"),
-        Err(error) => panic!("the preparation restarts: {error}"),
-    }
 }
 
 /// What a capture of the split query `members` writes stores of vehicle 1, held
@@ -166,6 +67,7 @@ async fn stored(members: &Value, last_n: Option<u32>, truths: &[bool], (held_her
     let parts = PageParts {
         held_here: vec![TemporalHistory::Instances(recorded(1, held_here))],
         answered: vec![answer(vec![answered])],
+        emptied: EmptiedEntity::LeftOut,
     };
     let mut merged_last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
     let others = OtherPages {
@@ -173,7 +75,7 @@ async fn stored(members: &Value, last_n: Option<u32>, truths: &[bool], (held_her
         versions: &mut StoredVersions::default(),
         later: LaterVersions::OfNone,
     };
-    reduced(&temporal, &params, &verdict, parts, others).await
+    reduced(&temporal, whole_pass(&params, &verdict), parts, others).await
 }
 
 /// The days of the attribute `name` a capture stores of vehicle 1, as
@@ -299,13 +201,14 @@ async fn branch_after(members: &Value, last_n: Option<u32>, pages: Vec<LevelPage
         let parts = PageParts {
             held_here: part(held_here).map(TemporalHistory::Instances).into_iter().collect(),
             answered: answered.into_iter().filter_map(part).map(|levels| answer(vec![levels])).collect(),
+            emptied: EmptiedEntity::LeftOut,
         };
         let others = OtherPages {
             last_n: merged_last_n.as_mut(),
             versions: &mut versions,
             later: if index == last { LaterVersions::OfNone } else { LaterVersions::Of(&vehicle) },
         };
-        for document in reduced(&temporal, &params, &SplitVerdict::default(), parts, others).await {
+        for document in reduced(&temporal, whole_pass(&params, &SplitVerdict::default()), parts, others).await {
             for (_, instance) in document.instances() {
                 branch.retain(|held| held.instance_id().is_none() || held.instance_id() != instance.instance_id());
                 branch.push(instance.clone());
@@ -315,29 +218,6 @@ async fn branch_after(members: &Value, last_n: Option<u32>, pages: Vec<LevelPage
     let mut levels: Vec<(u32, i64)> = branch.iter().map(level).collect();
     levels.sort_unstable();
     levels
-}
-
-/// The day a level was observed on, 0 without one, and its value.
-fn level(instance: &InstanceDocument) -> (u32, i64) {
-    let day = instance.observed_at().and_then(Slot::as_set).map_or(0, |observed| observed.get().day());
-    let ValueSlot::Set(WrittenValue::Value(values)) = instance.value() else {
-        panic!("a level has a value: {instance:?}");
-    };
-    let Some(ExpandedValue::Literal(literal)) = values.first() else {
-        panic!("a level is a number: {instance:?}");
-    };
-    let LiteralValue::Number(number) = literal.value() else {
-        panic!("a level is a number: {instance:?}");
-    };
-    let value = number.to_string().parse().expect("a whole number");
-    (day, value)
-}
-
-/// `property`, modified on `day` of February.
-fn modified(mut property: Value, day: u32) -> Value {
-    property["https://uri.etsi.org/ngsi-ld/modifiedAt"] =
-        json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": format!("2024-02-{day:02}T00:00:00Z")}]);
-    property
 }
 
 /// Clause 4.5.5.3 provides the version observed later. Read backwards, the 2 of
@@ -370,13 +250,14 @@ async fn a_page_left_without_an_instance_of_a_stored_entity_is_not_written() {
     let parts = PageParts {
         held_here: vec![TemporalHistory::Instances(recorded(1, &json!({LEVEL: [named(property(1, 11), "x")]})))],
         answered: Vec::new(),
+        emptied: EmptiedEntity::LeftOut,
     };
     let others = OtherPages {
         last_n: None,
         versions: &mut versions,
         later: LaterVersions::OfNone,
     };
-    assert_eq!(reduced(&temporal, &params, &SplitVerdict::default(), parts, others).await, []);
+    assert_eq!(reduced(&temporal, whole_pass(&params, &SplitVerdict::default()), parts, others).await, []);
 }
 
 /// Without `lastN` the pages run forwards, and the first stores all a source

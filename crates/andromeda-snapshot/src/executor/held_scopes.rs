@@ -1,0 +1,259 @@
+//! The Scope histories of the entities of a capture that stores its window in
+//! stretches (clauses 4.18, 5.7.4.4 and 5.16.1.4).
+//!
+//! A Scope has no position on the time axis: every holder answers all it has of
+//! an entity's with the first page that names the entity. A capture that stored
+//! it with a stretch would store it wrong. An event carries no `instanceId`
+//! (clause 4.5.6), so one another holder answers in a later pass would be stored
+//! beside the same event stored before, and an event another holder's ended
+//! before the window opens could not be taken back. A Scope alone is no data in
+//! the window either, so the part of a source whose first instance lies past the
+//! first pass would lose the one it had set before.
+//!
+//! The Scopes are therefore held apart, by entity and holder, until every source
+//! is read to the end of the window, and merged once. What is held is no more
+//! than each holder answers of an entity on one page.
+
+use crate::executor::source_parts::as_answer;
+use andromeda_federation::outcome::ForwardedTemporalEntities;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::{
+    registration::forwarding_mode::ForwardingMode,
+    temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
+};
+use andromeda_ngsi_ld_query::temporal::{emptied_entity::EmptiedEntity, window::TemporalWindow};
+use indexmap::IndexMap;
+
+/// Whether a source has data of an entity in the window of the query, without
+/// which the entity it answered joins no other part (clause 5.7.4.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceData {
+    /// It answered an instance.
+    Answered,
+    /// It answered the Scope alone so far.
+    None,
+}
+
+/// The Scope history one source answered of one entity.
+#[derive(Debug)]
+struct AnsweredScope {
+    /// The registration it came by.
+    registration: Option<Identifier>,
+    /// The mode of that registration, which says how it joins the others (clause
+    /// 4.3.6.2).
+    mode: ForwardingMode,
+    /// The history, as an evolution of the entity holding nothing else.
+    scope: TemporalDocument,
+    /// Whether the source has data of the entity beside it.
+    data: SourceData,
+}
+
+/// The Scope histories of one entity, by holder.
+#[derive(Debug, Default)]
+struct EntityScopes {
+    /// The one this broker holds, as an evolution holding nothing else.
+    held_here: Option<TemporalDocument>,
+    /// The ones the sources answered.
+    answered: Vec<AnsweredScope>,
+}
+
+/// The Scope histories of a page of entities, as the merge reads them.
+pub(super) struct ScopeParts {
+    /// The ones this broker holds.
+    pub(super) held_here: Vec<TemporalHistory>,
+    /// The ones of the sources whose part of the entity joins.
+    pub(super) answered: Vec<ForwardedTemporalEntities>,
+}
+
+/// The Scope histories held apart from the instances of their entities.
+#[derive(Debug)]
+pub(super) struct HeldScopes {
+    /// The window of the query.
+    window: TemporalWindow,
+    /// The histories, by entity, in the order the entities were met.
+    entities: IndexMap<Identifier, EntityScopes>,
+}
+
+impl HeldScopes {
+    /// None yet, of a query over `window`.
+    pub(super) fn new(window: TemporalWindow) -> HeldScopes {
+        HeldScopes {
+            window,
+            entities: IndexMap::new(),
+        }
+    }
+
+    /// The entities a Scope is held of.
+    pub(super) fn entities(&self) -> impl Iterator<Item = &Identifier> {
+        self.entities.keys()
+    }
+
+    /// Take the Scopes out of `histories`, read here, and leave out an entity
+    /// that holds nothing else.
+    pub(super) fn take_held_here(&mut self, histories: &mut Vec<TemporalHistory>) {
+        for scope in histories.iter_mut().filter_map(scope_of) {
+            if let Some(entity_id) = scope.id().cloned() {
+                self.entities.entry(entity_id).or_default().held_here.get_or_insert(scope);
+            }
+        }
+        histories.retain(|history| history.id().is_some());
+    }
+
+    /// Take the Scopes out of `answers`, one pass of the sources, and leave out
+    /// an entity a source answered nothing else of.
+    pub(super) fn take_answered(&mut self, answers: &mut [ForwardedTemporalEntities]) {
+        for answer in answers {
+            for history in &mut answer.entities {
+                self.take_part(answer.registration_id.as_ref(), answer.mode, history);
+            }
+            answer.entities.retain(|history| history.id().is_some());
+        }
+    }
+
+    /// [`HeldScopes::take_answered`] for `history`, answered through
+    /// `registration` in `mode`.
+    fn take_part(&mut self, registration: Option<&Identifier>, mode: ForwardingMode, history: &mut TemporalHistory) {
+        let scope = scope_of(history);
+        let holds_data = history
+            .instances()
+            .is_some_and(|document| document.instances().any(|(_, instance)| instance.lies_within(self.window)));
+        let data = if holds_data { SourceData::Answered } else { SourceData::None };
+        // clone: the Scopes are held past the pass that names their entity
+        let Some(entity_id) = scope.as_ref().and_then(TemporalDocument::id).or_else(|| history.id()).cloned() else {
+            return;
+        };
+        let answered = self.entities.get_mut(&entity_id).map(|scopes| &mut scopes.answered);
+        let known = answered.and_then(|answered| answered.iter_mut().find(|part| part.registration.as_ref() == registration));
+        match (known, scope) {
+            (Some(known), _) if data == SourceData::Answered => known.data = data,
+            (Some(_), _) | (None, None) => {}
+            (None, Some(scope)) => self.entities.entry(entity_id).or_default().answered.push(AnsweredScope {
+                registration: registration.cloned(), // clone: a later pass finds the source's Scope by its registration
+                mode,
+                scope,
+                data,
+            }),
+        }
+    }
+
+    /// Take the Scopes held of the entities `entity_ids`, those of a source that
+    /// has no data in the window of an entity only where `emptied` answers the
+    /// entity all the same, or an event of the Scope lies in the window.
+    pub(super) fn take(&mut self, entity_ids: &[Identifier], emptied: EmptiedEntity) -> ScopeParts {
+        let mut parts = ScopeParts {
+            held_here: Vec::new(),
+            answered: Vec::new(),
+        };
+        for scopes in entity_ids.iter().filter_map(|entity_id| self.entities.swap_remove(entity_id)) {
+            parts.held_here.extend(scopes.held_here.map(TemporalHistory::Instances));
+            let joining = scopes.answered.into_iter().filter(|part| {
+                part.data == SourceData::Answered
+                    || emptied == EmptiedEntity::Answered
+                    || part.scope.instances().any(|(_, event)| event.lies_within(self.window))
+            });
+            parts
+                .answered
+                .extend(joining.map(|part| as_answer(part.mode, TemporalHistory::Instances(part.scope))));
+        }
+        parts
+    }
+}
+
+/// The Scope history taken out of `history`, as an evolution of the same entity,
+/// `None` where it holds none. One that held nothing else is left without its
+/// identifier.
+fn scope_of(history: &mut TemporalHistory) -> Option<TemporalDocument> {
+    let TemporalHistory::Instances(document) = history else {
+        return None;
+    };
+    let scoped = document.instances().any(|(name, _)| name.is_scope());
+    scoped.then(|| document.split_instances(|name, _| name.is_scope()))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::executor::{
+        held_scopes::HeldScopes,
+        history_fixture::{answer, at, held, identifier, vehicle},
+    };
+    use andromeda_federation::outcome::ForwardedTemporalEntities;
+    use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
+    use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+    use andromeda_ngsi_ld_query::temporal::{
+        emptied_entity::EmptiedEntity,
+        window::{TemporalWindow, TimeInterval},
+    };
+    use pretty_assertions::assert_eq;
+
+    fn scopes() -> HeldScopes {
+        let since = TimeInterval::After(at(3));
+        HeldScopes::new(TemporalWindow::builder().interval(since).timeproperty(TimeProp::Observed).build())
+    }
+
+    /// What the source of registration `number` answers with `entities`.
+    fn source(number: u32, entities: Vec<TemporalDocument>) -> ForwardedTemporalEntities {
+        ForwardedTemporalEntities {
+            registration_id: Some(format!("urn:ngsi-ld:ContextSourceRegistration:{number}").parse().expect("a valid identifier")),
+            ..answer(entities)
+        }
+    }
+
+    /// The entity each of `histories` is of, with how many levels and Scope
+    /// events it holds.
+    fn left(histories: &[TemporalHistory]) -> Vec<(Identifier, usize, usize)> {
+        let documents = histories.iter().filter_map(TemporalHistory::instances);
+        documents
+            .map(|document| {
+                let (days, events) = held(document);
+                (document.id().expect("an identified entity").clone(), days.len(), events)
+            })
+            .collect()
+    }
+
+    /// The Scopes leave their entities, and an entity holding nothing else leaves
+    /// with its own.
+    #[test]
+    fn the_scopes_are_taken_out_of_what_every_holder_has() {
+        let mut scopes = scopes();
+        let mut here = vec![
+            TemporalHistory::Instances(vehicle(1, "Vehicle", &[4], true)),
+            TemporalHistory::Instances(vehicle(2, "Vehicle", &[], true)),
+            TemporalHistory::Instances(vehicle(3, "Vehicle", &[], false)),
+        ];
+        scopes.take_held_here(&mut here);
+        assert_eq!(left(&here), [(identifier(1), 1, 0), (identifier(3), 0, 0)]);
+        let mut answers = [source(1, vec![vehicle(4, "Vehicle", &[5], true), vehicle(5, "Vehicle", &[], true)])];
+        scopes.take_answered(&mut answers);
+        assert_eq!(left(&answers[0].entities), [(identifier(4), 1, 0)]);
+        assert_eq!(
+            scopes.entities().collect::<Vec<_>>(),
+            [&identifier(1), &identifier(2), &identifier(4), &identifier(5)]
+        );
+        let parts = scopes.take(&[identifier(1), identifier(3)], EmptiedEntity::LeftOut);
+        assert_eq!(left(&parts.held_here), [(identifier(1), 0, 1)]);
+        assert_eq!(scopes.entities().count(), 3);
+    }
+
+    /// Clause 5.7.4.4: a source's entity without data in the window is no part of
+    /// the result, unless the query answers one a step left without. The data can
+    /// come in any pass, and of each source.
+    #[test]
+    fn the_scope_of_a_source_joins_once_it_has_data_in_the_window() {
+        for (passes, emptied, joining) in [
+            (vec![vec![(1, vec![])]], EmptiedEntity::LeftOut, 0),
+            (vec![vec![(1, vec![])]], EmptiedEntity::Answered, 1),
+            (vec![vec![(1, vec![2])]], EmptiedEntity::LeftOut, 0),
+            (vec![vec![(1, vec![])], vec![(1, vec![5])]], EmptiedEntity::LeftOut, 1),
+            (vec![vec![(1, vec![])], vec![(2, vec![5])]], EmptiedEntity::LeftOut, 1),
+            (vec![vec![(1, vec![4]), (2, vec![])], vec![(2, vec![5])]], EmptiedEntity::LeftOut, 2),
+        ] {
+            let mut scopes = scopes();
+            for pass in &passes {
+                let answers = pass.iter().map(|(number, days)| source(*number, vec![vehicle(1, "Vehicle", days, true)]));
+                scopes.take_answered(&mut answers.collect::<Vec<_>>());
+            }
+            let parts = scopes.take(&[identifier(1)], emptied);
+            assert_eq!(parts.answered.len(), joining, "{passes:?}, {emptied:?}");
+        }
+    }
+}

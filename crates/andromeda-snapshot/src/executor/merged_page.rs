@@ -28,16 +28,16 @@ use crate::{
         temporal_failure::{TemporalStep, temporal_failure},
     },
 };
-use andromeda_federation::{
-    outcome::ForwardedTemporalEntities,
-    temporal_result::{emptied_at_a_source, merge_temporal_query_results},
-};
+use andromeda_federation::{outcome::ForwardedTemporalEntities, temporal_result::merge_temporal_query_results};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     snapshot::ExecutionResultDetails,
     temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
 };
-use andromeda_ngsi_ld_query::{projection::expanded_projection::ExpandedProjection, temporal::window::TemporalWindow};
+use andromeda_ngsi_ld_query::{
+    projection::expanded_projection::ExpandedProjection,
+    temporal::{emptied_entity::EmptiedEntity, window::TemporalWindow},
+};
 use andromeda_temporal::{dataset_narrowing::narrow_to_datasets, service::TemporalService};
 use std::collections::HashSet;
 use tracing::warn;
@@ -48,6 +48,8 @@ pub(super) struct PageParts {
     pub(super) held_here: Vec<TemporalHistory>,
     /// What the sources answered of them.
     pub(super) answered: Vec<ForwardedTemporalEntities>,
+    /// What an entity stands for that a source answered without data.
+    pub(super) emptied: EmptiedEntity,
 }
 
 /// What of a page's entities the query keeps beside its filters.
@@ -101,7 +103,7 @@ pub(super) async fn reduced_page(
             .interval(pass.interval)
             .timeproperty(pass.params.timeproperty_or_default())
             .build(),
-        emptied_at_a_source(pass.params, capture.split),
+        parts.emptied,
     );
     pass.verdict.narrow(&mut merged);
     if let Err(error) = temporal

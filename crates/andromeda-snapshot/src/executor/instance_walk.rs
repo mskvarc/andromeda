@@ -23,6 +23,12 @@
 //! Every page of an entity carries its Scope history whole, since a Scope has
 //! no position on the requested axis (clause 4.18), so the Scope of an entity
 //! an earlier page captured is left out too.
+//!
+//! A capture whose Context Sources stopped short takes several passes, each
+//! storing the window as far as every source was read. The walk stays where the
+//! pass left it: a page reaching past that instant is asked for again in the
+//! next pass, which keeps the rest of it. What is held here is therefore read
+//! once over all the passes, but for one page in each.
 
 use crate::executor::last_n_tally::LastNTally;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::rendering::instant_text, time_prop::TimeProp};
@@ -46,8 +52,7 @@ pub(crate) struct InstanceWalk {
     /// The instances captured of every stream under the query's `lastN`;
     /// `None` when the query asks for no `lastN`.
     tally: Option<LastNTally>,
-    /// The entities a page of this walk or of an earlier one captured, whose
-    /// Scope history is held.
+    /// The entities a page of this walk captured, whose Scope history is held.
     captured: HashSet<Identifier>,
 }
 
@@ -100,26 +105,13 @@ impl InstanceWalk {
         }
     }
 
-    /// This walk of entities earlier walks captured, `entities`: their Scope
-    /// history is held, and a page that holds nothing else of one is left out.
-    pub(crate) fn holding(mut self, entities: impl IntoIterator<Item = Identifier>) -> InstanceWalk {
-        self.captured.extend(entities);
-        self
-    }
-
     /// The interval the next page of instances is read over.
     pub(crate) const fn interval(&self) -> TimeInterval {
         self.interval
     }
 
-    /// The instant the last partial page was cut at, `None` until one was.
-    pub(crate) const fn edge(&self) -> Option<DateTime<Utc>> {
-        self.edge
-    }
-
-    /// Leave out of `histories` what an earlier page of the walk captured, the
-    /// instances a stream holds past the query's `lastN`, and an entity such a
-    /// page captured that the page holds nothing new of.
+    /// Leave out of `histories` what an earlier page of the walk captured, and
+    /// an entity such a page captured that the page holds nothing new of.
     pub(crate) fn trim(&mut self, histories: &mut Vec<TemporalHistory>) {
         histories.retain_mut(|history| match history {
             TemporalHistory::Instances(document) => self.trim_document(document),
@@ -133,36 +125,61 @@ impl InstanceWalk {
     /// anything of it is still to store.
     fn trim_document(&mut self, document: &mut TemporalDocument) -> bool {
         let held = document.id().is_some_and(|id| self.captured.contains(id));
-        let (timeproperty, direction, edge) = (self.timeproperty, self.direction(), self.edge);
+        let (direction, edge) = (self.direction(), self.edge);
         document.retain_instances(|name, instance| {
             if name.is_scope() {
                 return !held;
             }
-            edge.is_none_or(|edge| instance.instant_on(timeproperty).is_some_and(|instant| !direction.holds(edge, instant)))
+            edge.is_none_or(|edge| instance.instant_on(self.timeproperty).is_some_and(|instant| !direction.holds(edge, instant)))
         });
-        if let Some(tally) = &mut self.tally {
-            tally.keep_lacking(document, timeproperty);
-        }
         !held || document.instance_count() > 0
     }
 
-    /// Take the range a page answered with, reading the rest of the window
-    /// past the instant a partial page was cut at.
+    /// Leave out of `histories`, which are stored, the instances a stream holds
+    /// past the query's `lastN`, and an entity that leaves without any.
+    pub(crate) fn keep_lacking(&mut self, histories: &mut Vec<TemporalHistory>) {
+        let Some(tally) = &mut self.tally else {
+            return;
+        };
+        histories.retain_mut(|history| match history {
+            TemporalHistory::Instances(document) if document.instance_count() > 0 => {
+                tally.keep_lacking(document, self.timeproperty);
+                document.instance_count() > 0
+            }
+            TemporalHistory::Instances(_) | TemporalHistory::Aggregates(_) => true,
+        });
+    }
+
+    /// The instant a page answered with `range` was cut at, `None` for one that
+    /// holds the rest of the window.
     ///
     /// # Errors
     ///
-    /// Returns [`WalkRefusal`] when the rest of a partial page cannot be read.
-    pub(crate) fn advance(&mut self, range: Option<&TemporalRange>) -> Result<WalkProgress, WalkRefusal> {
+    /// Returns [`WalkRefusal::Unpositioned`] when the range names no instant.
+    pub(crate) fn cut_of(&self, range: Option<&TemporalRange>) -> Result<Option<DateTime<Utc>>, WalkRefusal> {
         let Some(range) = range else {
+            return Ok(None);
+        };
+        // Clause 6.3.10: a forward range ends at the most recent instant of its
+        // page and a backward one at the least recent.
+        Ok(Some(match (self.direction(), range.observed.ok_or(WalkRefusal::Unpositioned)?) {
+            (PageDirection::Forward, (_, most)) => most,
+            (PageDirection::Backward { .. }, (least, _)) => least,
+        }))
+    }
+
+    /// Go past the page cut at `cut`, reading the rest of the window from there
+    /// on; one that was not cut held all of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WalkRefusal::Stalled`] when the page was cut no further than
+    /// the one before it.
+    pub(crate) fn advance(&mut self, cut: Option<DateTime<Utc>>) -> Result<WalkProgress, WalkRefusal> {
+        let Some(cut) = cut else {
             return Ok(WalkProgress::Complete);
         };
         let direction = self.direction();
-        // Clause 6.3.10: a forward range ends at the most recent instant of its
-        // page and a backward one at the least recent.
-        let cut = match (direction, range.observed.ok_or(WalkRefusal::Unpositioned)?) {
-            (PageDirection::Forward, (_, most)) => most,
-            (PageDirection::Backward { .. }, (least, _)) => least,
-        };
         if self.edge.is_some_and(|edge| direction.nearer(cut, edge) == cut) {
             return Err(WalkRefusal::Stalled { at: cut });
         }
@@ -264,6 +281,12 @@ mod tests {
         }
     }
 
+    /// Take `walk` past the page answered with `range`.
+    fn go_past(walk: &mut InstanceWalk, range: Option<&TemporalRange>) -> Result<WalkProgress, WalkRefusal> {
+        let cut = walk.cut_of(range)?;
+        walk.advance(cut)
+    }
+
     fn last_n() -> NonZeroU32 {
         NonZeroU32::new(5).expect("a positive lastN")
     }
@@ -309,7 +332,7 @@ mod tests {
             let mut documents = vec![page_of("urn:ngsi-ld:Vehicle:1", &observed)];
             walk.trim(&mut documents);
             stored.extend(documents.iter().map(kept));
-            progress.push(walk.advance(range.as_ref()).expect("a page the walk can resume past"));
+            progress.push(go_past(&mut walk, range.as_ref()).expect("a page the walk can resume past"));
             intervals.push(walk.interval());
         }
         assert_eq!(
@@ -343,8 +366,7 @@ mod tests {
         let mut walk = InstanceWalk::new(TimeInterval::After(at("2024-01-01T00:00:00Z")), TimeProp::Observed, None);
         let mut first = vec![page_of("urn:ngsi-ld:Vehicle:1", &["2024-01-01T00:00:00Z"])];
         walk.trim(&mut first);
-        walk.advance(Some(&forward_cut("2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z")))
-            .expect("a resumable page");
+        go_past(&mut walk, Some(&forward_cut("2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z"))).expect("a resumable page");
         let mut resumed = vec![
             page_of("urn:ngsi-ld:Vehicle:1", &["2024-01-01T00:00:00Z"]),
             page_of("urn:ngsi-ld:Vehicle:2", &["2024-01-02T00:00:00Z"]),
@@ -354,25 +376,23 @@ mod tests {
         assert_eq!(kept(&resumed[0]), (vec![at("2024-01-02T00:00:00Z")], 1));
     }
 
-    /// A walk of entities an earlier one captured holds their Scope history, so
-    /// its first page keeps their other instances alone.
+    /// A page the pass takes a part of is trimmed again when the next pass asks
+    /// for it: the walk hasn't gone past it, so every instance is there, and the
+    /// Scope is held.
     #[test]
-    fn a_walk_of_captured_entities_keeps_no_scope_of_them() {
-        let held = "urn:ngsi-ld:Vehicle:1".parse().expect("an identifier");
-        let mut walk = InstanceWalk::new(TimeInterval::After(at("2024-01-01T00:00:00Z")), TimeProp::Observed, Some(last_n())).holding([held]);
-        let mut page = vec![
-            page_of("urn:ngsi-ld:Vehicle:1", &["2024-01-01T00:00:00Z"]),
-            page_of("urn:ngsi-ld:Vehicle:2", &["2024-01-02T00:00:00Z"]),
-        ];
-        walk.trim(&mut page);
-        assert_eq!(
-            page.iter().map(kept).collect::<Vec<_>>(),
-            [(vec![at("2024-01-01T00:00:00Z")], 0), (vec![at("2024-01-02T00:00:00Z")], 1)]
-        );
-        assert_eq!(walk.edge(), None);
-        walk.advance(Some(&backward_cut("2024-01-01T12:00:00Z", "2024-01-02T00:00:00Z")))
-            .expect("a resumable page");
-        assert_eq!(walk.edge(), Some(at("2024-01-01T12:00:00Z")));
+    fn a_page_asked_for_again_keeps_every_instance_and_no_scope() {
+        let mut walk = InstanceWalk::new(TimeInterval::After(at("2024-01-01T00:00:00Z")), TimeProp::Observed, Some(last_n()));
+        let answered = || vec![page_of("urn:ngsi-ld:Vehicle:1", &["2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z"])];
+        let instants = vec![at("2024-01-01T00:00:00Z"), at("2024-01-02T00:00:00Z")];
+        for scopes in [1, 0] {
+            let mut page = answered();
+            walk.trim(&mut page);
+            assert_eq!(page.iter().map(kept).collect::<Vec<_>>(), [(instants.clone(), scopes)]);
+            assert_eq!(
+                walk.cut_of(Some(&backward_cut("2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z"))),
+                Ok(Some(at("2024-01-01T00:00:00Z")))
+            );
+        }
     }
 
     /// A `between` window keeps its closing instant as it resumes.
@@ -387,8 +407,7 @@ mod tests {
             TimeProp::Observed,
             None,
         );
-        walk.advance(Some(&forward_cut("2024-01-01T00:00:00Z", "2024-01-10T00:00:00Z")))
-            .expect("a resumable page");
+        go_past(&mut walk, Some(&forward_cut("2024-01-01T00:00:00Z", "2024-01-10T00:00:00Z"))).expect("a resumable page");
         assert_eq!(
             walk.interval(),
             TimeInterval::Between {
@@ -403,9 +422,9 @@ mod tests {
     fn a_page_cut_no_later_than_the_previous_one_stalls_the_walk() {
         let mut walk = InstanceWalk::new(TimeInterval::After(at("2024-01-01T00:00:00Z")), TimeProp::Observed, None);
         let cut = forward_cut("2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z");
-        walk.advance(Some(&cut)).expect("a resumable page");
+        go_past(&mut walk, Some(&cut)).expect("a resumable page");
         assert_eq!(
-            walk.advance(Some(&cut)),
+            go_past(&mut walk, Some(&cut)),
             Err(WalkRefusal::Stalled {
                 at: at("2024-01-02T00:00:00Z")
             })
@@ -436,8 +455,9 @@ mod tests {
         for (observed, range) in answers {
             let mut histories = vec![page_of("urn:ngsi-ld:Vehicle:1", &observed)];
             walk.trim(&mut histories);
+            walk.keep_lacking(&mut histories);
             stored.push(histories.iter().map(kept).collect::<Vec<_>>());
-            progress.push(walk.advance(range.as_ref()).expect("a page the walk can resume past"));
+            progress.push(go_past(&mut walk, range.as_ref()).expect("a page the walk can resume past"));
             intervals.push(walk.interval());
         }
         assert_eq!(progress, vec![WalkProgress::Resumed, WalkProgress::Resumed, WalkProgress::Complete]);
@@ -471,10 +491,9 @@ mod tests {
     fn a_backward_page_cut_no_earlier_than_the_previous_one_stalls_the_walk() {
         for later in ["2024-01-05T00:00:00Z", "2024-01-06T00:00:00Z"] {
             let mut walk = InstanceWalk::new(TimeInterval::After(at("2024-01-01T00:00:00Z")), TimeProp::Observed, Some(last_n()));
-            walk.advance(Some(&backward_cut("2024-01-05T00:00:00Z", "2024-01-09T00:00:00Z")))
-                .expect("a resumable page");
+            go_past(&mut walk, Some(&backward_cut("2024-01-05T00:00:00Z", "2024-01-09T00:00:00Z"))).expect("a resumable page");
             assert_eq!(
-                walk.advance(Some(&backward_cut(later, "2024-01-09T00:00:00Z"))),
+                go_past(&mut walk, Some(&backward_cut(later, "2024-01-09T00:00:00Z"))),
                 Err(WalkRefusal::Stalled { at: at(later) })
             );
         }
@@ -486,7 +505,7 @@ mod tests {
     fn a_backward_page_cut_at_the_opening_instant_ends_the_walk() {
         let mut walk = InstanceWalk::new(TimeInterval::After(at("2024-01-01T00:00:00Z")), TimeProp::Observed, Some(last_n()));
         assert_eq!(
-            walk.advance(Some(&backward_cut("2024-01-01T00:00:00Z", "2024-01-09T00:00:00Z"))),
+            go_past(&mut walk, Some(&backward_cut("2024-01-01T00:00:00Z", "2024-01-09T00:00:00Z"))),
             Ok(WalkProgress::Complete)
         );
     }

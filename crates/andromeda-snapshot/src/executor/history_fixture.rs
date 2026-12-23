@@ -52,13 +52,23 @@ pub(super) fn vehicle(number: u32, kind: &str, days: &[u32], scoped: bool) -> Te
     TemporalDocument::new(entity, EntitySystemTimes::default(), IndexMap::new())
 }
 
-/// Vehicle `number` holding what `attributes` writes in the expanded form.
+/// The attribute the Scope events of a written vehicle are read as before they
+/// are its Scope.
+const WRITTEN_SCOPE: &str = "https://example.com/scope";
+
+/// Vehicle `number` holding what `attributes` writes in the expanded form, its
+/// Scope events as instances like every other.
 pub(super) fn recorded(number: u32, attributes: &Value) -> TemporalDocument {
     let mut node = json!({"@id": identifier(number).as_str(), "@type": ["https://example.com/Vehicle"]});
     for (name, instances) in attributes.as_object().expect("the attributes by name") {
+        let name = if name == properties::SCOPE.as_str() { WRITTEN_SCOPE } else { name };
         node[name] = instances.clone();
     }
-    let entity = EntityDocument::from_slice(json!([node]).to_string().as_bytes()).expect("a written document");
+    let mut entity = EntityDocument::from_slice(json!([node]).to_string().as_bytes()).expect("a written document");
+    if let Some(events) = entity.attributes_mut().shift_remove(WRITTEN_SCOPE) {
+        let scope: AttributeName = properties::SCOPE.as_str().parse().expect("a valid attribute name");
+        entity.attributes_mut().insert(scope, events);
+    }
     TemporalDocument::new(entity, EntitySystemTimes::default(), IndexMap::new())
 }
 

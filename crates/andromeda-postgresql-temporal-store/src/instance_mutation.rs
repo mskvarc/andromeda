@@ -4,6 +4,7 @@ use crate::{
     attribute_history_value::AttributeHistoryValue,
     error::TemporalStoreError,
     history_members::{HistoryMembers, mention},
+    history_row_identity::{decode_instance_identity, nullable_instant},
     history_value_columns::HistoryValueColumns,
     instance_statements::{
         InstanceReplacement,
@@ -14,10 +15,11 @@ use crate::{
         grow_stream_shapes_statement,
         instance_horizon_statement,
         release_verbatim_instance_claim_statement,
-        select_instance_statement,
+        select_instances_statements,
         update_instance_statement,
     },
     repo::TemporalRepository,
+    stored_history_error::{HistoryColumn, HistoryTable},
     stream_shape_pruning::{lock_stream_evolutions, prune_stream_shapes},
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -45,9 +47,9 @@ use andromeda_postgresql_stored_values::{
     entity_type_name_key::EntityTypeNameKey,
     stored_unit_code::stored_unit_code,
 };
-use andromeda_temporal::{observed_instance::ObservedInstance, temporal_not_found_reason::TemporalNotFoundReason};
+use andromeda_temporal::{observed_instance::ObservedInstance, port::mutator::RecordedInstance, temporal_not_found_reason::TemporalNotFoundReason};
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, postgres::PgRow};
+use sqlx::PgConnection;
 
 impl TemporalRepository {
     /// Replace one attribute instance with the observation `replacement`
@@ -186,22 +188,33 @@ impl TemporalRepository {
         Ok(())
     }
 
-    /// Fetch a single attribute instance for policy validation.
-    pub(crate) async fn get_instance(
+    /// Those of `instances` the attribute holds, read in one statement for each
+    /// column they are stored in.
+    pub(crate) async fn get_instances(
         &self,
         target: &ContextTarget,
-        instance: &InstanceIdentity,
+        instances: &[InstanceIdentity],
         entity_id: &Identifier,
         attribute_name: &AttributeName,
-    ) -> Result<Option<PgRow>, TemporalStoreError> {
+    ) -> Result<Vec<RecordedInstance>, TemporalStoreError> {
         let Some(attribute) = self.attribute_key(attribute_name).await? else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
-        let statement = &select_instance_statement(instance, target, entity_id, attribute);
-        Ok(read_idle(&self.pool, |mut connection| async move {
-            statement.to_query().fetch_optional(&mut *connection).await
-        })
-        .await?)
+        let mut recorded = Vec::new();
+        for statement in &select_instances_statements(instances, target, entity_id, attribute) {
+            let rows = read_idle(
+                &self.pool,
+                |mut connection| async move { statement.to_query().fetch_all(&mut *connection).await },
+            )
+            .await?;
+            for row in &rows {
+                recorded.push(RecordedInstance {
+                    instance: decode_instance_identity(row, HistoryTable::AttributeHistory)?,
+                    observed_at: nullable_instant(row, HistoryColumn::ObservedAt)?,
+                });
+            }
+        }
+        Ok(recorded)
     }
 }
 

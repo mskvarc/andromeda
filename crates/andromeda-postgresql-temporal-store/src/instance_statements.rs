@@ -1,4 +1,5 @@
-//! The statements addressing one temporal attribute instance.
+//! The statements addressing the instances of one temporal attribute by their
+//! `instanceId`.
 //!
 //! Clause 5.6.15 addresses one instance of one temporal attribute by its
 //! `instanceId`, and that identifier is stored in one of two columns: the bare
@@ -17,6 +18,7 @@
 use crate::{
     history_value_columns::HistoryValueColumns,
     horizon_raise::{horizon_raise_statement, project_horizon},
+    stored_instance_columns::{generated_instance_id, verbatim_instance_id},
     stream_bucket_growth::bucket_growth_statement,
     stream_extent_growth::{extent_covering, extent_misses},
     stream_shape_growth::shape_growth_statement,
@@ -53,6 +55,7 @@ use sea_query::{
     UpdateStatement,
     error::Error as SeaQueryError,
 };
+use uuid::Uuid;
 
 /// The `attribute_history` column the identity is addressed through: the bare
 /// UUID of a broker-minted identifier, or the verbatim text of a client's.
@@ -304,30 +307,37 @@ pub(crate) fn grow_stream_shapes_statement(instance: &InstanceIdentity, target: 
     shape_growth_statement(table_of(target, TemporalAttributeStreams::Table), rows)
 }
 
-/// The single-instance select used for policy validation.
+/// The reads of `instances` among those of one attribute, one for each column
+/// they are stored in.
 ///
 /// A read narrows the compressed batches through the join itself, so it keeps
 /// the stream scope as a subquery bound by the entity id and attribute name.
-pub(crate) fn select_instance_statement(
-    instance: &InstanceIdentity,
+pub(crate) fn select_instances_statements(
+    instances: &[InstanceIdentity],
     target: &ContextTarget,
     entity_id: &Identifier,
     attribute: AttributeNameKey,
-) -> SelectStatement {
-    Query::select()
-        .column((Ah, AttributeHistory::RecordedAt))
-        .column((Ah, AttributeHistory::WriteId))
-        .column((Ah, AttributeHistory::WriteOrdinal))
-        .column((Ah, AttributeHistory::StreamKey))
-        .column((Ah, AttributeHistory::AttributeKind))
-        .column((Ah, AttributeHistory::ValueKind))
-        .column((Ah, AttributeHistory::ObservedAt))
-        .column((Ah, AttributeHistory::DeletedAt))
-        .from(table_of(target, AttributeHistory::Table).alias(Ah))
-        .and_where(Expr::col((Ah, identity_column(instance))).eq(identity_value(instance)))
-        .and_where(Expr::col((Ah, AttributeHistory::StreamKey)).in_subquery(attribute_streams_query(target, entity_id, attribute)))
-        .limit(1)
-        .to_owned()
+) -> Vec<SelectStatement> {
+    let minted: Vec<Uuid> = instances.iter().filter_map(generated_instance_id).collect();
+    let supplied: Vec<String> = instances.iter().filter_map(verbatim_instance_id).map(str::to_owned).collect();
+    let column = |column: AttributeHistory| Expr::col((Ah, column));
+    [
+        (!minted.is_empty()).then(|| is_any_of(column(AttributeHistory::GeneratedInstanceId), minted)),
+        (!supplied.is_empty()).then(|| is_any_of(column(AttributeHistory::VerbatimInstanceId), supplied)),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|named| {
+        Query::select()
+            .column((Ah, AttributeHistory::GeneratedInstanceId))
+            .column((Ah, AttributeHistory::VerbatimInstanceId))
+            .column((Ah, AttributeHistory::ObservedAt))
+            .from(table_of(target, AttributeHistory::Table).alias(Ah))
+            .and_where(named)
+            .and_where(Expr::col((Ah, AttributeHistory::StreamKey)).in_subquery(attribute_streams_query(target, entity_id, attribute)))
+            .to_owned()
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -344,7 +354,7 @@ mod tests {
             grow_stream_shapes_statement,
             instance_horizon_statement,
             release_verbatim_instance_claim_statement,
-            select_instance_statement,
+            select_instances_statements,
             update_instance_statement,
         },
     };
@@ -478,9 +488,6 @@ mod tests {
             let statements = [
                 delete_instance_statement(&instance, &target, &[4]).build(PostgresQueryBuilder).0,
                 update(&instance).0,
-                select_instance_statement(&instance, &target, &entity(), AttributeNameKey::from(7))
-                    .build(PostgresQueryBuilder)
-                    .0,
                 grow_stream_shapes_statement(&instance, &target, &[4]).build(PostgresQueryBuilder).0,
             ];
             for statement in statements {
@@ -525,13 +532,29 @@ mod tests {
         }
     }
 
+    /// The instances of one attribute are read through the partial index of the
+    /// column each is stored in, never through an `OR` of the two.
     #[test]
-    fn the_policy_read_is_confined_to_the_named_entity_and_attribute() {
-        for instance in identities() {
-            let (statement, _) = select_instance_statement(&instance, &ContextTarget::Live, &entity(), AttributeNameKey::from(7)).build(PostgresQueryBuilder);
-            assert!(statement.contains(r#"FROM "temporal_attribute_streams" AS "s""#), "{statement}");
-            assert!(statement.contains(r#""te"."id" = $"#), "{statement}");
-            assert!(statement.contains(r#"attribute_name_key" = $"#), "{statement}");
+    fn the_instances_of_an_attribute_are_read_by_the_column_they_are_stored_in() {
+        let minted = |number: u128| InstanceIdentity::Generated(Uuid::from_u128(number));
+        let supplied = |name: &str| InstanceIdentity::Verbatim(format!("urn:x:instance:{name}").parse().expect("a valid identifier"));
+        let read = |instances: &[InstanceIdentity]| select_instances_statements(instances, &ContextTarget::Live, &entity(), AttributeNameKey::from(7));
+        for (label, instances, statements) in [
+            ("none", vec![], 0),
+            ("one", vec![minted(1)], 1),
+            ("both-columns", vec![minted(1), supplied("a"), minted(2), supplied("b")], 2),
+        ] {
+            let read = read(&instances);
+            assert_eq!(read.len(), statements, "{label}");
+            for (index, statement) in read.into_iter().enumerate() {
+                assert_statement_snapshot!(
+                    format!(
+                        "instance-statements-the-instances-of-an-attribute-are-read-by-the-column-they-are-stored-in-{label}-{}",
+                        index + 1
+                    ),
+                    statement
+                );
+            }
         }
     }
 

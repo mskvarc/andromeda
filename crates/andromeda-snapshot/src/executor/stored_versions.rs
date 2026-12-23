@@ -12,7 +12,10 @@
 //!
 //! What it remembers of an instance is its `instanceId` and the two instants the
 //! clause orders by. An instance without an `instanceId` is no version of
-//! another.
+//! another. What is remembered is bounded: under `lastN` by the instances the
+//! query asks for, and without it by what the sources answered in one pass. The
+//! passes of a query without `lastN` follow the window, whose length bounds
+//! nothing, so no version is remembered from one to the next.
 
 use andromeda_ngsi_ld_entity::{document::instance_document::InstanceDocument, history::instance_recency::InstanceRecency};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
@@ -26,8 +29,8 @@ use std::{
 /// may hold another.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum LaterVersions<'p> {
-    /// Every one: a source stopped short, and the rest of its answer may hold a
-    /// part of an entity it has not answered yet.
+    /// Every one: under `lastN` a source stopped short, and the rest of its answer
+    /// may hold a part of an entity it has not answered yet.
     OfEvery,
     /// Those a source answered, whose parts held here take more pages.
     Of(&'p HashSet<Identifier>),

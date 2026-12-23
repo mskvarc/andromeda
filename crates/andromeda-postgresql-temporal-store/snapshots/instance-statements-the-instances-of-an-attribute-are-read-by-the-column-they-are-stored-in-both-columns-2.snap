@@ -1,0 +1,24 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/instance_statements.rs
+---
+SELECT
+  "ah"."generated_instance_id",
+  "ah"."verbatim_instance_id",
+  "ah"."observed_at"
+FROM
+  "attribute_history" AS "ah"
+WHERE
+  "ah"."verbatim_instance_id" = ANY($1)
+  AND "ah"."stream_key" IN (
+    SELECT
+      "s"."stream_key"
+    FROM
+      "temporal_attribute_streams" AS "s"
+      INNER JOIN "entities" AS "te" ON "te"."entity_key" = "s"."entity_key"
+    WHERE
+      "te"."id" = $2
+      AND "s"."attribute_name_key" = $3
+  )
+1: Array ARRAY ['urn:x:instance:a','urn:x:instance:b']
+2: String 'urn:ngsi-ld:Vehicle:1'
+3: Int 7

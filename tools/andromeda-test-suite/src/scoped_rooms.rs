@@ -10,6 +10,7 @@ use googletest::prelude::*;
 use ngsi_ld::model::{
     Input,
     OneOrMany,
+    Output,
     Scope,
     evolution::{ScopeInstance, TemporalEntity},
 };
@@ -83,6 +84,19 @@ pub async fn hold_scoped(room: &Room, broker: &BrokerClient, events: &[ScopeEven
 #[must_use]
 pub fn scope_pairs(events: &[ScopeEvent]) -> Vec<Vec<String>> {
     events.iter().map(|event| event.pair()).collect()
+}
+
+/// Requires `evolution` to hold the Scope history `events` and no other, each event with its hour.
+///
+/// # Errors
+///
+/// Returns the error of an event that cannot be written.
+pub fn expect_scopes(evolution: &TemporalEntity<Output>, events: &[ScopeEvent]) -> Result<()> {
+    let expected = events.iter().map(|event| event.instance()).collect::<Result<Vec<_>>>()?;
+    let expected: Vec<_> = expected.iter().map(|event| (event.value(), event.observed_at())).collect();
+    let held: Vec<_> = evolution.scope.iter().map(|event| (event.value(), event.observed_at())).collect();
+    expect_that!(held, eq(&expected), "the Scopes of {}", evolution.id);
+    Ok(())
 }
 
 #[cfg(test)]
