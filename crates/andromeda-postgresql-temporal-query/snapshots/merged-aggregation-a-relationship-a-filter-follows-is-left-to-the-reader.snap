@@ -1,0 +1,232 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/merged_aggregation/tests.rs
+---
+UPDATE
+  "pg_temp"."attribute_history"
+SET
+  "write_id" = $1
+WHERE
+  (
+    ("recorded_at", "write_id", "write_ordinal") IN (
+      SELECT
+        "ah"."recorded_at",
+        "ah"."write_id",
+        "ah"."write_ordinal"
+      FROM
+        (
+          SELECT
+            "re"."id" AS "entity_id",
+            "rs"."attribute_name_key" AS "attribute_name_key",
+            "rs"."dataset_key" AS "dataset_key",
+            "rh"."recorded_at",
+            "rh"."write_id",
+            "rh"."write_ordinal",
+            "rh"."attribute_kind",
+            "rh"."value_kind",
+            "rh"."observed_at",
+            "rh"."created_at",
+            "rh"."modified_at",
+            "rh"."deleted_at",
+            "rh"."value_date_time",
+            "rh"."expires_at",
+            "rh"."generated_instance_id",
+            "rh"."value_type_key",
+            "rh"."value_datatype_key",
+            "rh"."unit_code_id",
+            "rh"."value_boolean",
+            "rh"."verbatim_instance_id",
+            "rh"."value_number",
+            "rh"."value_string",
+            "rh"."value_language",
+            "rh"."value_geometry",
+            "rh"."value_geometry_valid",
+            "rh"."value_geometry_reach",
+            "rh"."value_geometry_members",
+            "rh"."value_object",
+            "rh"."value_uri",
+            "rh"."object_type_keys",
+            "rh"."sub_attributes"
+          FROM
+            "pg_temp"."attribute_history" AS "rh"
+            JOIN "pg_temp"."temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+            JOIN "pg_temp"."entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+          WHERE
+            "re"."id" = $2
+        ) AS "ah"
+      WHERE
+        "ah"."write_id" <> $3
+        AND (
+          NOT (
+            (
+              "ah"."attribute_name_key" <> $4
+              OR (
+                "ah"."attribute_name_key" = $5
+                AND (
+                  EXISTS (
+                    SELECT
+                      1
+                    FROM
+                      (
+                        SELECT
+                          "re"."id" AS "entity_id",
+                          "rs"."attribute_name_key" AS "attribute_name_key",
+                          "rs"."dataset_key" AS "dataset_key",
+                          "rh"."recorded_at",
+                          "rh"."write_id",
+                          "rh"."write_ordinal",
+                          "rh"."attribute_kind",
+                          "rh"."value_kind",
+                          "rh"."observed_at",
+                          "rh"."created_at",
+                          "rh"."modified_at",
+                          "rh"."deleted_at",
+                          "rh"."value_date_time",
+                          "rh"."expires_at",
+                          "rh"."generated_instance_id",
+                          "rh"."value_type_key",
+                          "rh"."value_datatype_key",
+                          "rh"."unit_code_id",
+                          "rh"."value_boolean",
+                          "rh"."verbatim_instance_id",
+                          "rh"."value_number",
+                          "rh"."value_string",
+                          "rh"."value_language",
+                          "rh"."value_geometry",
+                          "rh"."value_geometry_valid",
+                          "rh"."value_geometry_reach",
+                          "rh"."value_geometry_members",
+                          "rh"."value_object",
+                          "rh"."value_uri",
+                          "rh"."object_type_keys",
+                          "rh"."sub_attributes"
+                        FROM
+                          "pg_temp"."attribute_history" AS "rh"
+                          JOIN "pg_temp"."temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+                          JOIN "pg_temp"."entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+                        WHERE
+                          "re"."id" = $6
+                      ) AS "qh"
+                    WHERE
+                      "qh"."attribute_name_key" = $7
+                      AND "qh"."dataset_key" = "ah"."dataset_key"
+                      AND "qh"."observed_at" = "ah"."observed_at"
+                      AND "qh"."recorded_at" = "ah"."recorded_at"
+                      AND "qh"."write_id" = "ah"."write_id"
+                      AND "qh"."write_ordinal" = "ah"."write_ordinal"
+                      AND (
+                        "qh"."value_number" = $8
+                        OR (
+                          "qh"."attribute_kind" <> (6)
+                          AND (
+                            (
+                              ("qh"."value_object" @> ($9::jsonb))
+                              OR ("qh"."value_object" @> ($10::jsonb))
+                              OR ("qh"."value_object" @> ($11::jsonb))
+                              OR ("qh"."value_object" @> ($12::jsonb))
+                            )
+                            AND EXISTS (
+                              SELECT
+                                1
+                              FROM
+                                jsonb_array_elements(
+                                  (
+                                    CASE
+                                      WHEN (jsonb_typeof("qh"."value_object") = ('array')) THEN "qh"."value_object"
+                                    END
+                                  )
+                                ) AS "dm"
+                                LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (
+                                  CASE
+                                    WHEN ("qh"."attribute_kind" IN (1, 7)) THEN "qh"."value_type_key"
+                                  END
+                                )
+                                JOIN LATERAL (
+                                  SELECT
+                                    (
+                                      CASE
+                                        WHEN (
+                                          NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                                        ) THEN COALESCE(
+                                          (
+                                            CASE
+                                              WHEN (
+                                                ("dm"."value" ->> ('@type')) IN (
+                                                  'https://uri.etsi.org/ngsi-ld/DateTime',
+                                                  'https://uri.etsi.org/ngsi-ld/Date',
+                                                  'https://uri.etsi.org/ngsi-ld/Time',
+                                                  'http://www.w3.org/2001/XMLSchema#string',
+                                                  'http://www.w3.org/2001/XMLSchema#boolean',
+                                                  'http://www.w3.org/2001/XMLSchema#decimal',
+                                                  'http://www.w3.org/2001/XMLSchema#integer',
+                                                  'http://www.w3.org/2001/XMLSchema#double',
+                                                  'http://www.w3.org/2001/XMLSchema#float',
+                                                  'http://www.w3.org/2001/XMLSchema#date',
+                                                  'http://www.w3.org/2001/XMLSchema#time',
+                                                  'http://www.w3.org/2001/XMLSchema#dateTime',
+                                                  'http://www.w3.org/2001/XMLSchema#dateTimeStamp',
+                                                  'http://www.w3.org/2001/XMLSchema#gYear',
+                                                  'http://www.w3.org/2001/XMLSchema#gMonth',
+                                                  'http://www.w3.org/2001/XMLSchema#gDay',
+                                                  'http://www.w3.org/2001/XMLSchema#gYearMonth',
+                                                  'http://www.w3.org/2001/XMLSchema#gMonthDay',
+                                                  'http://www.w3.org/2001/XMLSchema#duration',
+                                                  'http://www.w3.org/2001/XMLSchema#yearMonthDuration',
+                                                  'http://www.w3.org/2001/XMLSchema#dayTimeDuration',
+                                                  'http://www.w3.org/2001/XMLSchema#byte',
+                                                  'http://www.w3.org/2001/XMLSchema#short',
+                                                  'http://www.w3.org/2001/XMLSchema#int',
+                                                  'http://www.w3.org/2001/XMLSchema#long',
+                                                  'http://www.w3.org/2001/XMLSchema#unsignedByte',
+                                                  'http://www.w3.org/2001/XMLSchema#unsignedShort',
+                                                  'http://www.w3.org/2001/XMLSchema#unsignedInt',
+                                                  'http://www.w3.org/2001/XMLSchema#unsignedLong',
+                                                  'http://www.w3.org/2001/XMLSchema#positiveInteger',
+                                                  'http://www.w3.org/2001/XMLSchema#nonNegativeInteger',
+                                                  'http://www.w3.org/2001/XMLSchema#negativeInteger',
+                                                  'http://www.w3.org/2001/XMLSchema#nonPositiveInteger',
+                                                  'http://www.w3.org/2001/XMLSchema#hexBinary',
+                                                  'http://www.w3.org/2001/XMLSchema#base64Binary',
+                                                  'http://www.w3.org/2001/XMLSchema#anyURI',
+                                                  'http://www.w3.org/2001/XMLSchema#language',
+                                                  'http://www.w3.org/2001/XMLSchema#normalizedString',
+                                                  'http://www.w3.org/2001/XMLSchema#token',
+                                                  'http://www.w3.org/2001/XMLSchema#NMTOKEN',
+                                                  'http://www.w3.org/2001/XMLSchema#Name',
+                                                  'http://www.w3.org/2001/XMLSchema#NCName',
+                                                  'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString',
+                                                  'http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON'
+                                                )
+                                              ) THEN "dm"."value" ->> ('@type')
+                                            END
+                                          ),
+                                          "dmt"."name",
+                                          "dm"."value" ->> ('@type')
+                                        )
+                                      END
+                                    ) AS "datatype"
+                                ) AS "dmd" ON TRUE
+                              WHERE
+                                (
+                                  CASE
+                                    WHEN (
+                                      jsonb_typeof(
+                                        COALESCE("dm"."value" -> ('@value'), "dm"."value")
+                                      ) = ('number')
+                                    ) THEN (
+                                      COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND "dmd"."datatype" IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $13))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($14::jsonb)) OR ("qh"."value_object" @> ($15::jsonb))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $16) OR (FALSE)))) IS TRUE)))) IS TRUE
+1: Int 7
+2: String 'urn:ngsi-ld:Vehicle:1'
+3: Int 7
+4: Int 1
+5: Int 1
+6: String 'urn:ngsi-ld:Vehicle:1'
+7: Int 1
+8: BigDecimal 1
+9: String '[1]'
+10: String '[{"@value": 1}]'
+11: String '["1"]'
+12: String '[{"@value": "1"}]'
+13: BigDecimal 1
+14: String '{"@type": "@json", "@value": 1}'
+15: String '{"@type": "@json", "@value": [1]}'
+16: ChronoDateTimeUtc '2030-01-01 12:00:00.000000 +00:00'

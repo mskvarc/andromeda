@@ -42,7 +42,8 @@ use andromeda_retry::retry_delay::RetryDelay;
 use andromeda_temporal::{
     error::TemporalError,
     instance_limits::TemporalInstanceLimits,
-    merged_parts::LocalPart,
+    merged_instances::AnsweredInstances,
+    merged_parts::MergedEntity,
     observed_instance::ObservedInstance,
     outcome::TemporalEntityIdOutcome,
     port::{
@@ -232,11 +233,9 @@ impl TemporalHistoryReader for JudgedParts {
     async fn query_merged_entity_aggregation(
         &self,
         _scope: &TemporalReadScope<'_>,
-        _entity_id: &Identifier,
-        _local: LocalPart,
-        _entity_types: &[EntityTypeName],
+        _entity: MergedEntity<'_>,
         _compiled: &CompiledTemporalQuery,
-        _answered: &[TemporalHistoryRow],
+        _answered: AnsweredInstances,
     ) -> Result<MergedAggregationOutcome, TemporalError> {
         unreached("query_merged_entity_aggregation")
     }
@@ -275,6 +274,40 @@ impl EntitySnapshotReader for JudgedParts {
 impl TemporalMutationBarrier for JudgedParts {
     async fn synchronize(&self, _target: &ContextTarget, _entity_id: &Identifier) -> Result<(), TemporalError> {
         Ok(())
+    }
+}
+
+#[async_trait]
+impl CapturedHistory for JudgedParts {
+    async fn staged_instances(&self, _branch: &SnapshotTarget, entity_id: &Identifier, sought: SoughtInstances) -> Result<Vec<StagedInstance>, TemporalError> {
+        let mut branch = self.branch.lock().expect("no test panics holding the branch");
+        branch.reads += 1;
+        let is_sought = |name: &AttributeName, instance: &InstanceDocument| {
+            let identity = instance.instance_id().cloned().map(InstanceIdentity::from_identifier);
+            identity.is_some_and(|identity| sought.identities.contains(&identity))
+                || InstanceMoment::of(instance)
+                    .dated()
+                    .zip(sought.dated.get(name))
+                    .is_some_and(|(dated, instants)| instants.contains(&dated))
+        };
+        let held = branch.of(entity_id).filter(|(name, instance)| !name.is_scope() && is_sought(name, instance));
+        Ok(held
+            .map(|(name, instance)| StagedInstance {
+                attribute_name: name.clone(),
+                document: instance.clone(),
+            })
+            .collect())
+    }
+
+    async fn staged_scope_events(&self, _branch: &SnapshotTarget, entity_id: &Identifier) -> Result<Vec<InstanceDocument>, TemporalError> {
+        let mut branch = self.branch.lock().expect("no test panics holding the branch");
+        branch.reads += 1;
+        let events = branch.of(entity_id).filter(|(name, _)| name.is_scope());
+        Ok(events.map(|(_, event)| event.clone()).collect())
+    }
+
+    async fn remove_staged_instances(&self, _branch: &SnapshotTarget, _entity_id: &Identifier, _instances: &[InstanceIdentity]) -> Result<(), TemporalError> {
+        unreached("remove_staged_instances")
     }
 }
 

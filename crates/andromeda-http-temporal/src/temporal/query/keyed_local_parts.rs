@@ -30,6 +30,7 @@ use andromeda_ngsi_ld_model::temporal::{temporal_document::MergeMode, temporal_h
 use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
+    instance_narrowing::InstanceNarrowing,
     merged_parts::EntityParts,
     query_reading::QueryReading,
     service::{TemporalRange, TemporalService},
@@ -198,7 +199,16 @@ impl KeyedRendering<'_> {
 
     /// `parts` aggregated under `params`.
     async fn rendered(&self, params: &AdmittedTemporalRequest, parts: Vec<EntityParts>) -> Result<(Vec<TemporalHistory>, Vec<NgsiLdWarning>), ProblemResponse> {
-        render_merged_instances(self.service, self.target, params, self.reading, parts, self.instance).await
+        render_merged_instances(
+            self.service,
+            self.target,
+            params,
+            self.reading,
+            parts,
+            InstanceNarrowing::ByEachHolder,
+            self.instance,
+        )
+        .await
     }
 }
 

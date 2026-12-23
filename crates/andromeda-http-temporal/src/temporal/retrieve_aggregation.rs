@@ -37,6 +37,8 @@ use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, tem
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
+    error::TemporalError,
+    instance_narrowing::InstanceNarrowing,
     merged_parts::{EntityParts, LocalPart},
     query_reading::QueryReading,
     service::{TemporalRange, TemporalService},
@@ -187,8 +189,16 @@ impl RetrievalRound<'_> {
                     (local_part, _) => local_part,
                 };
                 let parts = vec![self.parts(local_part, answered, documents)];
-                let (aggregated, aggregation_warnings) =
-                    render_merged_instances(self.service, self.target, self.params, self.reading(), parts, self.instance).await?;
+                let (aggregated, aggregation_warnings) = render_merged_instances(
+                    self.service,
+                    self.target,
+                    self.params,
+                    self.reading(),
+                    parts,
+                    InstanceNarrowing::ByEachHolder,
+                    self.instance,
+                )
+                .await?;
                 warnings.extend(aggregation_warnings);
                 match aggregated.into_iter().next() {
                     Some(history) => Some(history),

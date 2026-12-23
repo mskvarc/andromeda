@@ -90,6 +90,16 @@ impl TimeInterval {
         }
     }
 
+    /// Every instant before the interval closes, those before it opens too:
+    /// what is set later is in effect at no instant of the interval.
+    #[must_use]
+    pub const fn until_it_closes(&self) -> TimeInterval {
+        match self {
+            TimeInterval::Unbounded | TimeInterval::After(_) => TimeInterval::Unbounded,
+            TimeInterval::Before(to) | TimeInterval::Between { to, .. } => TimeInterval::Before(*to),
+        }
+    }
+
     /// Whether the interval narrows the time axis at all.
     #[must_use]
     pub const fn is_bounded(&self) -> bool {
@@ -332,6 +342,18 @@ mod tests {
             (Some(&reference), None)
         );
         assert_eq!((between.opening(), between.closing()), (Some(&reference), Some(&end)));
+    }
+
+    #[test]
+    fn an_interval_is_open_at_its_start_until_it_closes() {
+        let start = instant("2024-01-01T00:00:00Z");
+        let end = instant("2024-02-01T00:00:00Z");
+        for closing in [TimeInterval::Before(end), TimeInterval::Between { from: start, to: end }] {
+            assert_eq!(closing.until_it_closes(), TimeInterval::Before(end));
+        }
+        for open in [TimeInterval::Unbounded, TimeInterval::After(start)] {
+            assert_eq!(open.until_it_closes(), TimeInterval::Unbounded);
+        }
     }
 
     #[test]

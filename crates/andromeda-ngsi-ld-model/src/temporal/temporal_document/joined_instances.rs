@@ -18,27 +18,35 @@ use chrono::{DateTime, Utc};
 use std::{cmp::Ordering, collections::HashMap};
 
 /// What an answer did to the instances held of an attribute.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Joining {
-    /// It added one, or one of it stands in place of a held one.
-    Changed,
-    /// It left them where they were.
-    Unchanged,
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Joining {
+    /// The positions of the held instances one of the answer stands in place
+    /// of.
+    pub(super) replaced: Vec<usize>,
+    /// How many of its instances were added after the held ones.
+    added: usize,
 }
 
 impl Joining {
-    /// What this and `next` did together.
-    const fn then(self, next: Joining) -> Joining {
-        match (self, next) {
-            (Joining::Unchanged, Joining::Unchanged) => Joining::Unchanged,
-            (Joining::Changed, _) | (_, Joining::Changed) => Joining::Changed,
-        }
+    /// Whether the instances held are others than before the answer.
+    pub(super) const fn is_change(&self) -> bool {
+        self.added > 0 || !self.replaced.is_empty()
     }
+}
+
+/// Which of two records of one instance stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// The held one.
+    Held,
+    /// The one answered, in its place.
+    Answered,
 }
 
 /// Join `received`, what another holder answered of an attribute, with `held`
 /// as `mode` says; `stands` is where an instance stands on the Temporal
-/// Property of the read.
+/// Property of the read. A held instance keeps its position, and so does the
+/// one that stands in its place.
 pub(super) fn join_instances(
     held: &mut Vec<InstanceDocument>,
     received: Vec<InstanceDocument>,
@@ -46,28 +54,38 @@ pub(super) fn join_instances(
     stands: impl Fn(&InstanceDocument) -> Option<DateTime<Utc>>,
 ) -> Joining {
     match mode {
-        MergeMode::Inclusive => HeldInstances::of(held, &received).join(received),
-        MergeMode::Auxiliary => received
-            .into_iter()
-            .map(|instance| supplement(held, instance, &stands))
-            .fold(Joining::Unchanged, Joining::then),
+        MergeMode::Inclusive => join_answered(held, received),
+        MergeMode::Auxiliary => {
+            let before = held.len();
+            for instance in received {
+                supplement(held, instance, &stands);
+            }
+            Joining {
+                replaced: Vec::new(),
+                added: held.len() - before,
+            }
+        }
     }
+}
+
+/// Join `received`, what an inclusive, exclusive or redirecting holder answered
+/// of an attribute, with `held`, as [`join_instances`] does.
+pub(super) fn join_answered(held: &mut Vec<InstanceDocument>, received: Vec<InstanceDocument>) -> Joining {
+    HeldInstances::of(held, &received).join(received)
 }
 
 /// Add `candidate`, an instance an auxiliary holder answered, where no held
 /// instance of its `datasetId` stands at its instant (clause 5.7.3.4).
-fn supplement(held: &mut Vec<InstanceDocument>, candidate: InstanceDocument, stands: impl Fn(&InstanceDocument) -> Option<DateTime<Utc>>) -> Joining {
+fn supplement(held: &mut Vec<InstanceDocument>, candidate: InstanceDocument, stands: impl Fn(&InstanceDocument) -> Option<DateTime<Utc>>) {
     let Some(instant) = stands(&candidate) else {
-        return Joining::Unchanged;
+        return;
     };
     let taken = held
         .iter()
         .any(|instance| instance.dataset_id() == candidate.dataset_id() && stands(instance) == Some(instant));
-    if taken {
-        return Joining::Unchanged;
+    if !taken {
+        held.push(candidate);
     }
-    held.push(candidate);
-    Joining::Changed
 }
 
 /// The instances held of an attribute while one answer joins them, looked up
@@ -81,6 +99,8 @@ struct HeldInstances<'h> {
     /// none of it yet, by their moment. Empty where every instance of both sides
     /// is named.
     unanswered: HashMap<InstanceMoment, Vec<usize>>,
+    /// What the answer did so far.
+    joining: Joining,
 }
 
 impl HeldInstances<'_> {
@@ -97,7 +117,12 @@ impl HeldInstances<'_> {
                 unanswered.entry(InstanceMoment::of(instance)).or_default().push(position);
             }
         }
-        HeldInstances { held, named, unanswered }
+        HeldInstances {
+            held,
+            named,
+            unanswered,
+            joining: Joining::default(),
+        }
     }
 
     /// Join `received`, the ones a held instance names first: what is left of
@@ -106,21 +131,22 @@ impl HeldInstances<'_> {
         let (named, others): (Vec<InstanceDocument>, Vec<InstanceDocument>) = received
             .into_iter()
             .partition(|instance| instance.instance_id().is_some_and(|id| self.named.contains_key(id)));
-        named
-            .into_iter()
-            .chain(others)
-            .map(|instance| self.place(instance))
-            .fold(Joining::Unchanged, Joining::then)
+        for instance in named.into_iter().chain(others) {
+            self.place(instance);
+        }
+        self.joining
     }
 
     /// Place `candidate`: in one with the held instance it is, or beside them.
-    fn place(&mut self, candidate: InstanceDocument) -> Joining {
+    fn place(&mut self, candidate: InstanceDocument) {
         let named = candidate.instance_id().and_then(|id| self.named.get(id)).copied();
         if let Some((position, standing)) = named.and_then(|position| Some((position, self.held.get_mut(position)?))) {
             if let Some(unanswered) = self.unanswered.get_mut(&InstanceMoment::of(standing)) {
                 unanswered.retain(|held| *held != position);
             }
-            return settle_conflict(standing, candidate);
+            let stands = settle_conflict(standing, candidate);
+            self.stood(position, stands);
+            return;
         }
         let restated = self.take_restated(&candidate);
         let position = restated.unwrap_or(self.held.len());
@@ -128,10 +154,20 @@ impl HeldInstances<'_> {
             self.named.insert(id.clone(), position); // clone: the instance joins the held ones the index is of
         }
         if let Some(standing) = restated.and_then(|position| self.held.get_mut(position)) {
-            return settle_restatement(standing, candidate);
+            let stands = settle_restatement(standing, candidate);
+            self.stood(position, stands);
+            return;
         }
         self.held.push(candidate);
-        Joining::Changed
+        self.joining.added += 1;
+    }
+
+    /// Note which record of the instance at `position` `stands`.
+    fn stood(&mut self, position: usize, stands: Standing) {
+        match stands {
+            Standing::Held => {}
+            Standing::Answered => self.joining.replaced.push(position),
+        }
     }
 
     /// The position of the held instance `candidate` restates, which stands for
@@ -150,13 +186,13 @@ impl HeldInstances<'_> {
 /// Two holders answering it with different data are in conflict, and clause
 /// 4.5.5.3 keeps the more current: the held instance stays unless the
 /// candidate's `observedAt`, then its `modifiedAt`, is the more recent.
-fn settle_conflict(standing: &mut InstanceDocument, candidate: InstanceDocument) -> Joining {
+fn settle_conflict(standing: &mut InstanceDocument, candidate: InstanceDocument) -> Standing {
     match InstanceRecency::of_document(standing).order(&InstanceRecency::of_document(&candidate)) {
         Ordering::Less => {
             *standing = candidate;
-            Joining::Changed
+            Standing::Answered
         }
-        Ordering::Equal | Ordering::Greater => Joining::Unchanged,
+        Ordering::Equal | Ordering::Greater => Standing::Held,
     }
 }
 
@@ -166,29 +202,26 @@ fn settle_conflict(standing: &mut InstanceDocument, candidate: InstanceDocument)
 /// later stands (clause 4.5.5.3), and one that carries a time the other lacks
 /// before that one. It goes by the `instanceId` either carries, which a client
 /// modifies or deletes the instance by (clause 4.5.7).
-fn settle_restatement(standing: &mut InstanceDocument, candidate: InstanceDocument) -> Joining {
+fn settle_restatement(standing: &mut InstanceDocument, candidate: InstanceDocument) -> Standing {
     let name = standing.instance_id().or(candidate.instance_id()).cloned(); // clone: the name outlives the instance that gives it
     let recorded = |instance: &InstanceDocument| (instance.modified_at(), instance.created_at());
     let order = InstanceRecency::of_document(standing)
         .order(&InstanceRecency::of_document(&candidate))
         .then_with(|| recorded(standing).cmp(&recorded(&candidate)));
-    let joining = match order {
+    let stands = match order {
         Ordering::Less => {
             *standing = candidate;
-            Joining::Changed
+            Standing::Answered
         }
-        Ordering::Equal | Ordering::Greater => Joining::Unchanged,
+        Ordering::Equal | Ordering::Greater => Standing::Held,
     };
     standing.set_instance_id(name);
-    joining
+    stands
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::temporal::temporal_document::{
-        MergeMode,
-        joined_instances::{Joining, join_instances},
-    };
+    use crate::temporal::temporal_document::{MergeMode, joined_instances::join_instances};
     use andromeda_ngsi_ld_entity::document::{instance_document::InstanceDocument, slot::Slot};
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant, time_prop::TimeProp};
     use pretty_assertions::assert_eq;
@@ -276,7 +309,7 @@ mod tests {
         let mut held = vec![observed(1, None, Some(1)), observed(2, Some("urn:i:2"), Some(1))];
         let repeated = held.clone();
         let stands = |instance: &InstanceDocument| instance.instant_on(TimeProp::Observed);
-        assert_eq!(join_instances(&mut held, repeated.clone(), MergeMode::Inclusive, stands), Joining::Unchanged);
+        assert!(!join_instances(&mut held, repeated.clone(), MergeMode::Inclusive, stands).is_change());
         assert_eq!(held, repeated);
     }
 }

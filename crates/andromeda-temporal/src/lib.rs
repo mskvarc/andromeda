@@ -2,6 +2,7 @@
 
 /// A Temporal Evolution the write admission let through, with its identifier.
 pub mod admitted_evolution;
+/// How the inputs of one aggregation group disagree in meaning.
 pub mod aggregation_conflict;
 /// Eligibility of attributes for aggregation methods (clause 5.7.4.4).
 pub mod aggregation_eligibility;
@@ -12,7 +13,9 @@ mod answered_evolution;
 mod answered_fixture;
 /// The instances a Context Source answered a temporal query with, as history rows.
 mod answered_history;
-/// How the inputs of one aggregation group disagree in meaning.
+/// The Scope events the Context Sources answered of one Entity, placed on an axis.
+pub mod answered_scope;
+/// What the temporal machinery takes from its configuration.
 pub mod configured_policy;
 
 /// Typed, durable consequences for queued temporal append.
@@ -25,8 +28,7 @@ pub mod candidate_listing;
 mod compilation;
 /// The `datasetId`s of a query, applied to the merged Temporal Evolutions.
 pub mod dataset_narrowing;
-/// The ways a temporal policy configuration is refused as it is read.
-/// Whether Core API writes add to the Temporal Evolution of an Entity.
+/// Deleting the history of the Entities a query selects.
 pub mod delete_by_query;
 /// An Entity a concurrent deletion takes the current state of while a Temporal
 /// Evolution write folds against it.
@@ -54,6 +56,8 @@ mod in_effect_scope;
 pub mod instance_limits;
 /// Who names an instance a write adds to a Temporal Evolution.
 pub mod instance_naming;
+/// When the filters of a query leave out instances of an entity held in several parts.
+pub mod instance_narrowing;
 /// Bounded delivery of queued temporal append intents, and the mutation
 /// barrier over them.
 pub mod intent_drain;
@@ -67,6 +71,8 @@ pub mod linked;
 /// The Scope this broker holds in force for each contributed entity when a
 /// split query's window opens.
 pub mod local_in_effect;
+/// Which instances an aggregate is of, where an entity has some here and some at the sources.
+pub mod merged_instances;
 /// The parts an entity held in more than one place is aggregated over.
 pub mod merged_parts;
 /// Reading one written attribute instance as the observation a history row records.

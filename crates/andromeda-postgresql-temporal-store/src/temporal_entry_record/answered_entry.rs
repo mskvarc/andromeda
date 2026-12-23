@@ -15,7 +15,7 @@ use crate::{
     temporal_entry_record::{TemporalEntryRecord, observation_record},
 };
 use andromeda_ngsi_ld_entity::attributes::Attributes;
-use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, entity_type_name::EntityTypeName};
+use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{
     TemporalHistoryRow,
     observation_metadata::{MetadataMembers, ObservationMetadata},
@@ -134,7 +134,12 @@ fn on_the_paths(held: &Attributes, paths: &[&[AttributeName]]) -> Attributes {
     read
 }
 
-impl AnsweredInstance<'_> {
+impl<'r> AnsweredInstance<'r> {
+    /// The stream it is of: its attribute and `datasetId`.
+    pub(crate) const fn grain(&self) -> (&'r AttributeName, Option<&'r Identifier>) {
+        (&self.row.attribute_name, self.row.dataset_id.as_ref())
+    }
+
     /// Add the names the entry the instance is staged as holds as a key to
     /// `mentioned`.
     pub(crate) fn mention(&self, mentioned: &mut MentionedNames) {

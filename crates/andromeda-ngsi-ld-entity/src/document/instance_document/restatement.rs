@@ -31,6 +31,10 @@ pub struct InstanceMoment {
 }
 
 impl InstanceMoment {
+    /// The Temporal Properties that date an instance, the first it carries before
+    /// the others.
+    pub const DATING_ORDER: [TimeProp; 4] = [TimeProp::Observed, TimeProp::Deleted, TimeProp::Modified, TimeProp::Created];
+
     /// The moment of `instance`.
     #[must_use]
     pub fn of(instance: &InstanceDocument) -> InstanceMoment {
@@ -41,6 +45,25 @@ impl InstanceMoment {
             deleted_at,
             recorded: (observed_at.is_none() && deleted_at.is_none()).then_some((instance.created_at, instance.modified_at)),
         }
+    }
+
+    /// The first Temporal Property of [`Self::DATING_ORDER`] the instance
+    /// carries, and its instant there; `None` when nothing dates it.
+    ///
+    /// Two instances of one moment have it in common, so a store finds the ones
+    /// an instance may be by it alone.
+    #[must_use]
+    pub fn dated(&self) -> Option<(TimeProp, DateTime<Utc>)> {
+        let (created_at, modified_at) = self.recorded.unwrap_or_default();
+        Self::DATING_ORDER.into_iter().find_map(|property| {
+            let instant = match property {
+                TimeProp::Observed => self.observed_at,
+                TimeProp::Deleted => self.deleted_at,
+                TimeProp::Modified => modified_at.map(SystemInstant::get),
+                TimeProp::Created => created_at.map(SystemInstant::get),
+            };
+            Some((property, instant?))
+        })
     }
 }
 
@@ -115,7 +138,11 @@ mod tests {
         expanded_value::ExpandedValue,
         literal::{Literal, LiteralValue},
     };
-    use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, time::system_instant::SystemInstant};
+    use andromeda_ngsi_ld_lexicon::{
+        attribute_type::AttributeType,
+        time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
+        time_prop::TimeProp,
+    };
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
 
@@ -216,5 +243,25 @@ mod tests {
         };
         assert!(deleted(1).is_restated_by(&deleted(2)));
         assert_eq!(InstanceMoment::of(&deleted(1)), InstanceMoment::of(&deleted(2)));
+    }
+
+    #[test]
+    fn an_instance_is_found_by_the_first_instant_it_carries() {
+        let instant = |raw: &str| raw.parse::<NgsiLdDateTime>().expect("an instant").get();
+        let undated = |instance| changed(instance, |parts| parts.observed_at = None);
+        let deleted = changed(undated(observed(1)), |parts| {
+            parts.deleted_at = Some("2024-01-02T00:00:00Z".parse().expect("an instant"));
+        });
+        let created = changed(undated(observed(1)), |parts| parts.modified_at = None);
+        let nameless = changed(undated(observed(1)), |parts| (parts.modified_at, parts.created_at) = (None, None));
+        for (instance, dated) in [
+            (observed(1), Some((TimeProp::Observed, instant("2024-01-01T00:00:00Z")))),
+            (deleted, Some((TimeProp::Deleted, instant("2024-01-02T00:00:00Z")))),
+            (undated(observed(1)), Some((TimeProp::Modified, instant("2024-02-01T00:00:00Z")))),
+            (created, Some((TimeProp::Created, instant("2024-02-01T00:00:00Z")))),
+            (nameless, None),
+        ] {
+            assert_eq!(InstanceMoment::of(&instance).dated(), dated, "{instance:?}");
+        }
     }
 }

@@ -10,6 +10,16 @@
 //! Attribute, and every other leaf holds as it held over the entity's
 //! gathered parts when the settlement judged them.
 //!
+//! A Scope query is no such restriction (clause 4.19), but the Scope that met it is
+//! part of the entity: clause 4.18 has one Scope in force when the window opens,
+//! the latest any part holds, whichever parts answered the window.
+//!
+//! A listing holds the merged instances in memory and narrows them there. An
+//! aggregate is of the same instances, most of which a store holds: the store
+//! leaves out its own by the truths [`EntityRestriction::truths`] states, and
+//! the answered ones, with those whose Relationships a filter follows out of the
+//! entity, are kept by [`EntityRestriction::keeps`]. One rule decides for both.
+//!
 //! An entity the narrowing leaves no instance stays, as the store answers one
 //! held here whole: its parts selected it before any instance was left out, and
 //! the last step decides what its representation includes, not whether it is
@@ -19,8 +29,12 @@ use crate::{
     hop_targets::{HopReading, HopTargets},
     reduced_instance::ReducedInstance,
 };
-use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
+use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_model::temporal::{
+    temporal_document::{MergeMode, TemporalDocument},
+    temporal_history::TemporalHistory,
+};
 use andromeda_ngsi_ld_query::{
     split_filter::LeafTruths,
     temporal::{compiled::CompiledTemporalQuery, contributed_entities::ContributedEntities, instance_restriction::InstanceRestriction},
@@ -59,61 +73,133 @@ impl SplitNarrowing {
     /// source contributed to was narrowed by the store and is left as it is, and
     /// so is an aggregated one, which is rendered from its narrowed instances.
     pub fn narrow(&self, entities: &mut [TemporalHistory], contributed: &ContributedEntities) {
-        let restriction = InstanceRestriction::of(&self.compiled.entities);
-        let attributes = restriction.narrowed_attributes();
-        if attributes.is_empty() {
+        self.join_scopes(entities);
+        let rule = self.rule();
+        if rule.attributes.is_empty() {
             return;
         }
-        let narrowing = DocumentNarrowing {
-            restriction,
-            attributes: &attributes,
-            linked: HopTargets::of(&self.hops, self.compiled.window),
-            narrowing: self,
-        };
         for history in entities {
             match history {
                 TemporalHistory::Instances(document) if document.id().is_some_and(|entity_id| contributed.contains(entity_id)) => {
-                    narrowing.narrow(document);
+                    rule.narrow(document);
                 }
                 TemporalHistory::Instances(_) | TemporalHistory::Aggregates(_) => {}
             }
         }
     }
+
+    /// The rule the merged instances of every entity are kept by, set up once
+    /// for all of them.
+    pub(crate) fn rule(&self) -> MergedRestriction<'_> {
+        let restriction = InstanceRestriction::of(&self.compiled.entities);
+        MergedRestriction {
+            attributes: restriction.narrowed_attributes(),
+            restriction,
+            linked: HopTargets::of(&self.hops, self.compiled.window),
+            narrowing: self,
+        }
+    }
+
+    /// Put the Scope in force when the window opened beside the ones each of
+    /// `entities` holds, which it ends where they were set before it.
+    fn join_scopes(&self, entities: &mut [TemporalHistory]) {
+        let window = self.compiled.window;
+        for history in entities {
+            let TemporalHistory::Instances(document) = history else {
+                continue;
+            };
+            if let Some(scope) = document.id().and_then(|entity_id| self.scopes.get(entity_id)) {
+                let scope = scope.clone(); // clone: the narrowing is made of a page at a time
+                document.merge(scope, MergeMode::Inclusive, window.timeproperty);
+                document.retain_valid_scope(window);
+            }
+        }
+    }
 }
 
-/// One narrowing of the contributed documents, set up once for all of them.
-struct DocumentNarrowing<'n> {
-    /// The rule the instances are kept by.
+/// The rule the merged instances of the contributed entities are kept by.
+#[derive(Debug)]
+pub(crate) struct MergedRestriction<'n> {
+    /// The rule an instance is kept by.
     restriction: InstanceRestriction<'n>,
     /// The Attributes the rule narrows.
-    attributes: &'n [&'n AttributeIri],
+    attributes: Vec<&'n AttributeIri>,
     /// The entities the hops reach.
     linked: HopTargets<'n>,
     /// The query and the truths over the gathered parts.
     narrowing: &'n SplitNarrowing,
 }
 
-impl DocumentNarrowing<'_> {
+impl MergedRestriction<'_> {
+    /// The rule for the instances of the entity `entity_id`, of the types
+    /// `types`.
+    pub(crate) fn of_entity<'e>(&'e self, entity_id: Option<&Identifier>, types: &'e [EntityTypeName]) -> EntityRestriction<'e> {
+        EntityRestriction {
+            rule: self,
+            truths: entity_id.and_then(|entity_id| self.narrowing.truths.get(entity_id)).unwrap_or(&NOTHING_HOLDS),
+            types,
+        }
+    }
+
     /// Keep the instances of `document` that meet the restriction.
     fn narrow(&self, document: &mut TemporalDocument) {
-        let filter = self.restriction.filter();
-        let none = LeafTruths::none(filter.leaf_count());
-        let entity = document.id().and_then(|entity_id| self.narrowing.truths.get(entity_id)).unwrap_or(&none);
-        // clone: the types are read while the document's instances are narrowed in place
-        let types: Vec<EntityTypeName> = document.types().to_vec();
-        let window = self.narrowing.compiled.window;
-        document.narrow_instances(|name, instance| {
-            let Some(attribute) = self.attributes.iter().copied().find(|attribute| attribute.as_str() == name.as_str()) else {
-                return true;
-            };
-            let reduced = ReducedInstance {
-                attribute,
-                instance,
-                types: &types,
-                window,
-            };
-            self.restriction.keeps(attribute, entity, &leaf_truths(&filter, &reduced, &self.linked))
-        });
+        // clone: the entity is named while its instances are narrowed in place
+        let (entity_id, types) = (document.id().cloned(), document.types().to_vec());
+        let restriction = self.of_entity(entity_id.as_ref(), &types);
+        document.narrow_instances(|name, instance| restriction.keeps(name, instance));
+    }
+}
+
+/// The truths of the leaves over an entity whose parts hold nothing.
+static NOTHING_HOLDS: LeafTruths = LeafTruths::from_vec(Vec::new());
+
+/// The rule the merged instances of one contributed entity are kept by.
+#[derive(Debug, Clone, Copy)]
+pub struct EntityRestriction<'e> {
+    /// The rule of the query.
+    rule: &'e MergedRestriction<'e>,
+    /// The truth of every leaf over the gathered parts of the entity.
+    truths: &'e LeafTruths,
+    /// The types of the entity, which a hop guard reads.
+    types: &'e [EntityTypeName],
+}
+
+impl<'e> EntityRestriction<'e> {
+    /// Whether `instance`, of the Attribute `name`, meets the restriction.
+    #[must_use]
+    pub fn keeps(&self, name: &AttributeName, instance: &InstanceDocument) -> bool {
+        let MergedRestriction {
+            restriction,
+            attributes,
+            linked,
+            narrowing,
+        } = self.rule;
+        let Some(attribute) = attributes.iter().copied().find(|attribute| attribute.as_str() == name.as_str()) else {
+            return true;
+        };
+        let reduced = ReducedInstance {
+            attribute,
+            instance,
+            types: self.types,
+            window: narrowing.compiled.window,
+        };
+        restriction.keeps(attribute, self.truths, &leaf_truths(&restriction.filter(), &reduced, linked))
+    }
+
+    /// Whether each leaf of the filters holds over the gathered parts of the
+    /// entity, which says of an instance what the leaves that read other
+    /// Attributes than its own do.
+    #[must_use]
+    pub const fn truths(&self) -> &'e LeafTruths {
+        self.truths
+    }
+
+    /// The Relationships a filter follows out of the entity. Which of their
+    /// instances meet it only [`Self::keeps`] tells: what they link to was read
+    /// from every holder.
+    #[must_use]
+    pub fn followed(&self) -> Vec<&'e AttributeIri> {
+        self.rule.restriction.crossed_attributes()
     }
 }
 

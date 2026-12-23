@@ -84,8 +84,8 @@ pub(crate) struct StubBroker {
     merged_shapes: HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
     /// The entities whose instances, merged or not, mix units within a period.
     mixing: HashSet<Identifier>,
-    /// The rows the sources answered with, as each merged aggregation was
-    /// handed them.
+    /// The answered instances each merged aggregation was handed that stand, a
+    /// broker holding none of them itself, as the rows it aggregates.
     merged_answers: Mutex<Vec<TemporalHistoryRow>>,
     /// Each entity a merged aggregation ran for, whether its local part joined,
     /// and the types it was named with, in order.

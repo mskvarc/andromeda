@@ -94,6 +94,24 @@ impl LeafTruths {
     }
 }
 
+/// How a formula joins what it reads its leaves as: `all` what a conjunction
+/// joins, `any` what a disjunction does.
+#[derive(Debug)]
+pub struct Connectives<T> {
+    /// The reading of a conjunction of these.
+    pub all: fn(Vec<T>) -> T,
+    /// The reading of a disjunction of these.
+    pub any: fn(Vec<T>) -> T,
+}
+
+impl Connectives<bool> {
+    /// The connectives over whether each leaf holds.
+    pub const TRUTH: Connectives<bool> = Connectives {
+        all: |held| held.into_iter().all(|holds| holds),
+        any: |held| held.into_iter().any(|holds| holds),
+    };
+}
+
 /// What the entities one hop depth reaches are read for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HopReads<'q> {
@@ -206,8 +224,8 @@ impl<'q> SplitFilter<'q> {
     /// says.
     #[must_use]
     pub fn holds(&self, truths: &LeafTruths) -> bool {
-        let mut cursor = 0;
-        let values = self.values_hold_from(truths, &mut cursor);
+        // The leaves of the scope query come after those of the others.
+        let mut cursor = self.leaves().filter(|leaf| !matches!(leaf, FilterLeaf::ScopeRequirement(_))).count();
         let scope = self.filters.scope.is_none_or(|scope| {
             // Every requirement takes its place in the leaf order whether or
             // not an earlier alternative already held, so the walk folds
@@ -217,22 +235,30 @@ impl<'q> SplitFilter<'q> {
                 all || any
             })
         });
-        values && scope
+        scope && self.values_hold(truths)
     }
 
     /// Whether `q` and the geo-query hold for an entity whose leaves hold as
     /// `truths` says, the scope query left unread.
     #[must_use]
     pub fn values_hold(&self, truths: &LeafTruths) -> bool {
-        self.values_hold_from(truths, &mut 0)
+        self.values_formula(|position, _| truths.get(position), &Connectives::TRUTH)
     }
 
-    /// Whether `q` and the geo-query hold over the leaves from `cursor` on,
-    /// advancing it past both.
-    fn values_hold_from(&self, truths: &LeafTruths, cursor: &mut usize) -> bool {
-        let q = self.filters.q.is_none_or(|q| reading_holds(q.reading(), truths, cursor));
-        let geo = self.filters.geo.is_none_or(|_| next_truth(truths, cursor));
-        q && geo
+    /// `q` and the geo-query as one formula, each leaf read by `leaf`, which is
+    /// given its place in the order [`Self::leaves`] yields them, and what a
+    /// connective of theirs joins by `connectives`. The scope query is left
+    /// unread.
+    pub fn values_formula<T>(&self, mut leaf: impl FnMut(usize, FilterLeaf<'q>) -> T, connectives: &Connectives<T>) -> T {
+        let mut position = 0;
+        let mut next = |read: FilterLeaf<'q>| {
+            let place = position;
+            position += 1;
+            leaf(place, read)
+        };
+        let q = self.filters.q.map(|q| reading_formula(q.reading(), &mut next, connectives));
+        let geo = self.filters.geo.map(|geo| next(FilterLeaf::Geo(geo)));
+        (connectives.all)(q.into_iter().chain(geo).collect())
     }
 
     /// The filters the formula is read from.
@@ -249,28 +275,13 @@ fn next_truth(truths: &LeafTruths, cursor: &mut usize) -> bool {
     held
 }
 
-/// Whether `reading` holds when its Query Terms, from `cursor` on in
-/// pre-order, hold as `truths` says.
-///
-/// Every term advances the cursor whether or not the connective above it is
-/// already decided, so no term is skipped once the outcome is known.
-fn reading_holds(reading: &FilterReading, truths: &LeafTruths, cursor: &mut usize) -> bool {
+/// `reading` as `connectives` join what `next` reads its Query Terms as, in
+/// pre-order. Every term is read, whatever the ones before it gave.
+fn reading_formula<'q, T>(reading: &'q FilterReading, next: &mut impl FnMut(FilterLeaf<'q>) -> T, connectives: &Connectives<T>) -> T {
     match reading {
-        FilterReading::All(children) => {
-            let mut all = true;
-            for child in children {
-                all &= reading_holds(child, truths, cursor);
-            }
-            all
-        }
-        FilterReading::Any(children) => {
-            let mut any = false;
-            for child in children {
-                any |= reading_holds(child, truths, cursor);
-            }
-            any
-        }
-        FilterReading::Term(_) => next_truth(truths, cursor),
+        FilterReading::All(children) => (connectives.all)(children.iter().map(|child| reading_formula(child, next, connectives)).collect()),
+        FilterReading::Any(children) => (connectives.any)(children.iter().map(|child| reading_formula(child, next, connectives)).collect()),
+        FilterReading::Term(term) => next(FilterLeaf::Term(term)),
     }
 }
 

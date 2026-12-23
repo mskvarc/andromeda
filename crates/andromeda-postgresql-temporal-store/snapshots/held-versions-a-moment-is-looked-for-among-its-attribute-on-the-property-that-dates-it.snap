@@ -1,0 +1,91 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/merged_aggregation/held_versions/tests.rs
+---
+SELECT
+  "ah"."recorded_at",
+  "ah"."attribute_kind",
+  "ah"."value_kind",
+  "ah"."observed_at",
+  "ah"."created_at",
+  "ah"."modified_at",
+  "ah"."deleted_at",
+  "ah"."generated_instance_id",
+  "ah"."verbatim_instance_id",
+  "ah"."value_number",
+  "ah"."value_string",
+  "ah"."value_language",
+  "ah"."value_boolean",
+  "ah"."value_geometry_members",
+  "ah"."value_object",
+  "ah"."value_date_time",
+  "ah"."value_uri",
+  "ah"."unit_code_id",
+  "ah"."value_type_key",
+  "ah"."value_datatype_key",
+  "ah"."object_type_keys",
+  "ah"."expires_at",
+  "ah"."sub_attributes",
+  "ah"."write_id",
+  "ah"."write_ordinal",
+  ST_AsEWKB("ah"."value_geometry") AS "value_geometry_ewkb",
+  "an"."name" AS "attribute_name",
+  "ah"."dataset_key",
+  FALSE AS "stream_continues"
+FROM
+  (
+    SELECT
+      "re"."id" AS "entity_id",
+      "rs"."attribute_name_key" AS "attribute_name_key",
+      "rs"."dataset_key" AS "dataset_key",
+      "rh"."recorded_at",
+      "rh"."write_id",
+      "rh"."write_ordinal",
+      "rh"."attribute_kind",
+      "rh"."value_kind",
+      "rh"."observed_at",
+      "rh"."created_at",
+      "rh"."modified_at",
+      "rh"."deleted_at",
+      "rh"."value_date_time",
+      "rh"."expires_at",
+      "rh"."generated_instance_id",
+      "rh"."value_type_key",
+      "rh"."value_datatype_key",
+      "rh"."unit_code_id",
+      "rh"."value_boolean",
+      "rh"."verbatim_instance_id",
+      "rh"."value_number",
+      "rh"."value_string",
+      "rh"."value_language",
+      "rh"."value_geometry",
+      "rh"."value_geometry_valid",
+      "rh"."value_geometry_reach",
+      "rh"."value_geometry_members",
+      "rh"."value_object",
+      "rh"."value_uri",
+      "rh"."object_type_keys",
+      "rh"."sub_attributes"
+    FROM
+      "pg_temp"."attribute_history" AS "rh"
+      JOIN "pg_temp"."temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+      JOIN "pg_temp"."entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+    WHERE
+      "re"."id" = $1
+  ) AS "ah"
+  JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "ah"."attribute_name_key"
+WHERE
+  ("ah"."attribute_name_key", "ah"."observed_at") IN (
+    SELECT
+      UNNEST($2), UNNEST($3))
+  OR (
+    "ah"."observed_at" IS NULL
+    AND "ah"."deleted_at" IS NULL
+    AND ("ah"."attribute_name_key", "ah"."modified_at") IN (
+      SELECT
+        UNNEST($4), UNNEST($5))
+  )
+1: String 'urn:ngsi-ld:Vehicle:1'
+2: Array ARRAY [7]
+3: Array ARRAY ['2030-01-01 08:00:00.000000 +00:00']
+4: Array ARRAY [8]
+5: Array ARRAY ['2030-01-01 09:00:00.000000 +00:00']

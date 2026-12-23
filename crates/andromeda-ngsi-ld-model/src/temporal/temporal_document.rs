@@ -13,11 +13,13 @@ mod joined_instances;
 pub mod last_instances;
 /// The reified Scope among the instances of an evolution.
 pub mod scope_history;
+/// Which held instances the answers of other holders stand in place of.
+pub mod settled_instances;
 
 use crate::{
     entity_system_times::EntitySystemTimes,
     temporal::temporal_document::{
-        joined_instances::{Joining, join_instances},
+        joined_instances::{join_answered, join_instances},
         scope_history::{retain_valid_events, scope_instant},
     },
 };
@@ -32,7 +34,10 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
-use std::{collections::HashMap, mem};
+use std::{
+    collections::{HashMap, HashSet},
+    mem,
+};
 
 /// How the history another holder contributed joins the one already held
 /// (clauses 4.3.6.2 and 5.7.3.4).
@@ -261,6 +266,26 @@ impl TemporalDocument {
         }
     }
 
+    /// Keep one version of every instance, the more current of those that carry
+    /// one `instanceId` (clause 4.5.5.3), where one holder answered several:
+    /// the identifier names one instance (clause 4.5.7), and merging the answer
+    /// with another holder's would settle them. The instances of an attribute
+    /// that lost one are listed oldest first on `timeproperty`.
+    pub fn settle_versions(&mut self, timeproperty: TimeProp) {
+        for member in self.entity.attributes_mut().values_mut() {
+            let AttributeMember::Instances(instances) = member else {
+                continue;
+            };
+            let mut named = HashSet::new();
+            if instances.iter().filter_map(InstanceDocument::instance_id).all(|id| named.insert(id)) {
+                continue;
+            }
+            let answered = mem::take(instances);
+            join_answered(instances, answered);
+            instances.sort_by_key(|instance| instance.instant_on(timeproperty));
+        }
+    }
+
     /// Put `other`'s history of the same entity beside this one, by the
     /// attribute each instance belongs to, as `mode` says; an attribute only
     /// `other` holds joins whole, and the instances of an attribute that
@@ -289,9 +314,8 @@ impl TemporalDocument {
                 Some(AttributeMember::Instances(held)) => {
                     let place = if name.is_scope() { scope_instant } else { InstanceDocument::instant_on };
                     let stands = |instance: &InstanceDocument| place(instance, timeproperty);
-                    match join_instances(held, received, mode, stands) {
-                        Joining::Changed => held.sort_by_key(stands),
-                        Joining::Unchanged => {}
+                    if join_instances(held, received, mode, stands).is_change() {
+                        held.sort_by_key(stands);
                     }
                 }
                 Some(AttributeMember::Remove) | None => {

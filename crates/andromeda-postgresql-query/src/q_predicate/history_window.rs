@@ -106,7 +106,7 @@ impl HistoryWindow {
     /// reads its linked entity through.
     pub(crate) fn over(&self, of: HistoryOf) -> HistoryWindow {
         HistoryWindow {
-            branch: self.branch.clone(), // clone: each window owns the branch its probe reads
+            branch: self.branch.linked().clone(), // clone: each window owns the branch its probe reads
             of,
             timeproperty: self.timeproperty,
             interval: self.interval,
@@ -128,10 +128,10 @@ impl HistoryWindow {
         }
     }
 
-    /// The Temporal Evolutions of the window's branch under `alias`, keyed by
-    /// the Entity's `id`.
+    /// The Temporal Evolutions a hop from the window lands on, under `alias`,
+    /// keyed by the Entity's `id`.
     pub(crate) fn evolutions(&self, alias: impl IntoIden) -> TableRef {
-        entity_rows(&self.branch, alias)
+        entity_rows(self.branch.linked(), alias)
     }
 
     /// Wrap a value condition in the correlated probe over the window's

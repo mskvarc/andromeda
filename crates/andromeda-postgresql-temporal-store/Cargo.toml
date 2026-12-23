@@ -58,6 +58,8 @@ uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
+andromeda-ngsi-ld-query = { workspace = true, features = ["test-support"] }
+andromeda-ngsi-ld-representation.workspace = true
 andromeda-postgresql-pool = { workspace = true, features = ["test-support"] }
 andromeda-postgresql-seaquery = { workspace = true, features = ["test-support"] }
 bigdecimal = "0.4.11"

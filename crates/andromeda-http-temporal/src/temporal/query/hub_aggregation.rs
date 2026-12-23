@@ -49,7 +49,13 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
-use andromeda_temporal::{dataset_narrowing::named_instances, merged_parts::EntityParts, query_reading::QueryReading, service::TemporalService};
+use andromeda_temporal::{
+    dataset_narrowing::named_instances,
+    instance_narrowing::InstanceNarrowing,
+    merged_parts::EntityParts,
+    query_reading::QueryReading,
+    service::TemporalService,
+};
 use axum::http::Uri;
 use std::collections::HashSet;
 
@@ -174,7 +180,8 @@ pub(crate) async fn aggregate_at_hub(
         context: query.context,
         language_targeting: query.language_targeting,
     };
-    let (mut entities, rendering_warnings) = render_merged_instances(service, target, query.params, reading, parts, query.instance).await?;
+    let (mut entities, rendering_warnings) =
+        render_merged_instances(service, target, query.params, reading, parts, InstanceNarrowing::ByEachHolder, query.instance).await?;
     warnings.extend(rendering_warnings);
     local.entities.retain(|entity| entity.id().is_none_or(|id| !merged.contains(id)));
     close_hub_aggregates(query.params, &mut local.entities, &mut entities);
@@ -187,7 +194,8 @@ pub(crate) async fn aggregate_at_hub(
 }
 
 /// Render each entity of `parts`, against `target` under `params`, with the aggregates of the instances the sources
-/// answered for it, together with its local instances when its local part is included.
+/// answered for it, together with its local instances when its local part is included; `narrowing` says whether each
+/// part was narrowed before they are put together.
 ///
 /// # Errors
 ///
@@ -201,10 +209,11 @@ pub(crate) async fn render_merged_instances(
     params: &AdmittedTemporalRequest,
     reading: QueryReading<'_>,
     parts: Vec<EntityParts>,
+    narrowing: InstanceNarrowing<'_>,
     instance: &Uri,
 ) -> Result<(Vec<TemporalHistory>, Vec<NgsiLdWarning>), ProblemResponse> {
     let rendering = service
-        .render_merged_aggregations(target, params, reading, parts)
+        .render_merged_aggregations(target, params, reading, parts, narrowing)
         .await
         .with_instance(instance)?;
     let warnings = rendering

@@ -1,5 +1,6 @@
 use crate::{
     error::TemporalError,
+    instance_narrowing::InstanceNarrowing,
     merged_parts::{EntityParts, LocalPart},
     port::history_reader::{RecordedAttributeShape, RecordedValueKind},
     query_reading::QueryReading,
@@ -140,6 +141,7 @@ async fn aggregation_over_sources_uses_the_merged_instances() {
                 answered: vec![answered(5).await],
                 keys: Vec::new(),
             }],
+            InstanceNarrowing::ByEachHolder,
         )
         .await
         .expect("the merged aggregation renders");
@@ -168,8 +170,8 @@ async fn aggregation_over_sources_uses_the_merged_instances() {
 }
 
 /// Clause 4.5.7: a source may answer an instance without an `instanceId`. One
-/// two answers hold, or one of the documents the groups are keyed by, reaches
-/// the store once, and two readings of one instant both do.
+/// two answers hold is aggregated once and two readings of one instant both are,
+/// and an instance the groups are keyed by is none of them.
 #[tokio::test]
 async fn an_instance_two_answers_hold_is_aggregated_once() {
     let speeds = |values: &'static [i64]| async move {
@@ -194,6 +196,7 @@ async fn an_instance_two_answers_hold_is_aggregated_once() {
                 answered: vec![speeds(&[1, 2]).await, speeds(&[1, 2, 3]).await],
                 keys: vec![speeds(&[3]).await],
             }],
+            InstanceNarrowing::ByEachHolder,
         )
         .await
         .expect("the merged aggregation renders");
@@ -228,6 +231,7 @@ async fn an_excluded_local_part_is_left_to_the_store_and_the_answered_types_name
                 answered: vec![answered(5).await],
                 keys: Vec::new(),
             }],
+            InstanceNarrowing::ByEachHolder,
         )
         .await
         .expect("the merged aggregation renders");
@@ -262,6 +266,7 @@ async fn types_over(local: LocalPart, answered: Vec<TemporalDocument>) -> (Vec<E
                 answered,
                 keys: Vec::new(),
             }],
+            InstanceNarrowing::ByEachHolder,
         )
         .await
         .expect("the merged aggregation renders");
@@ -335,6 +340,7 @@ async fn an_entity_no_part_holds_in_the_window_is_not_rendered() {
                 answered: vec![answered_as("Basin", 7, "2023-01-01T00:00:00Z").await],
                 keys: Vec::new(),
             }],
+            InstanceNarrowing::ByEachHolder,
         )
         .await
         .expect("the merged aggregation renders");
@@ -368,6 +374,7 @@ async fn a_bare_entity_is_rendered_for_the_query_that_may_have_emptied_it() {
                         answered: vec![document(answer).await],
                         keys: Vec::new(),
                     }],
+                    InstanceNarrowing::ByEachHolder,
                 )
                 .await
                 .expect("the merged aggregation renders");
@@ -417,6 +424,7 @@ async fn an_entity_the_projection_leaves_no_attribute_keeps_its_id_and_type() {
                     answered: vec![answered(5).await],
                     keys: Vec::new(),
                 }],
+                InstanceNarrowing::ByEachHolder,
             )
             .await
             .expect("the merged aggregation renders");
@@ -447,6 +455,7 @@ async fn an_entity_whose_merged_instances_mix_units_refuses_the_request() {
                 answered: vec![answered(5).await],
                 keys: Vec::new(),
             }],
+            InstanceNarrowing::ByEachHolder,
         )
         .await
     else {
@@ -492,6 +501,7 @@ async fn rendered_by(broker: StubBroker, params: &AdmittedTemporalRequest) -> Re
                 answered: vec![answered(5).await],
                 keys: Vec::new(),
             }],
+            InstanceNarrowing::ByEachHolder,
         )
         .await
 }

@@ -16,6 +16,7 @@ use googletest::prelude::*;
 use ngsi_ld::{
     http::headers::Accept,
     model::{
+        DatasetId,
         DateTime,
         Input,
         InstanceId,
@@ -36,6 +37,8 @@ struct Temperature {
     observed_at: DateTime,
     /// The `instanceId` it is written with, none for one its broker names.
     instance_id: Option<InstanceId>,
+    /// Its `datasetId`, none for the default instance.
+    dataset: Option<DatasetId>,
 }
 
 /// The temperatures one broker holds of a Room.
@@ -53,6 +56,7 @@ impl HeldTemperatures {
             value,
             observed_at: on_the_day(hour * 3_600)?,
             instance_id: None,
+            dataset: None,
         });
         Ok(self)
     }
@@ -76,8 +80,18 @@ impl HeldTemperatures {
             value,
             observed_at: on_the_day(hour * 3_600)?,
             instance_id: Some(instance_id.clone()),
+            dataset: None,
         });
         Ok(self)
+    }
+
+    /// These, the last of them in the dataset `dataset`.
+    #[must_use]
+    pub fn within(mut self, dataset: &DatasetId) -> HeldTemperatures {
+        if let Some(last) = self.0.last_mut() {
+            last.dataset = Some(dataset.clone());
+        }
+        self
     }
 
     /// These and a temperature of 0 observed at each of `seconds` after 09:00.
@@ -91,6 +105,7 @@ impl HeldTemperatures {
                 value: 0,
                 observed_at: on_the_day(9 * 3_600 + second)?,
                 instance_id: None,
+                dataset: None,
             });
         }
         Ok(self)
@@ -100,7 +115,9 @@ impl HeldTemperatures {
     fn evolution(&self, room: &Room) -> Result<TemporalEntity<Input>> {
         let start = TemporalEntity::builder().id(room.id.clone()).entity_type(room.entity_type.clone());
         let evolution = self.0.iter().fold(start, |builder, temperature| {
-            let property = Property::builder(temperature.value).observed_at(temperature.observed_at);
+            let property = Property::builder(temperature.value)
+                .observed_at(temperature.observed_at)
+                .maybe_dataset_id(temperature.dataset.clone());
             match &temperature.instance_id {
                 Some(instance_id) => builder.identified("temperature", instance_id.clone(), property),
                 None => builder.property("temperature", property),

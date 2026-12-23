@@ -2262,6 +2262,7 @@ dependencies = [
  "andromeda-ngsi-ld-model",
  "andromeda-ngsi-ld-number",
  "andromeda-ngsi-ld-query",
+ "andromeda-ngsi-ld-representation",
  "andromeda-ngsi-ld-vocabulary",
  "andromeda-persistence-failure",
  "andromeda-postgresql-attribute-instance",

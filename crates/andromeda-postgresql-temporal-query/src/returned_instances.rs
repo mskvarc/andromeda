@@ -9,34 +9,57 @@
 //! refuses no aggregation. Stage 1 selects Entities before the reduction, and
 //! reads the represented instances without it.
 
-use crate::{alias::Ah, entity_reads::read_entity_of, history::represented_instances};
+use crate::{
+    alias::Ah,
+    entity_reads::read_entity_of,
+    history::represented_instances,
+    represented_filters::{HISTORY_REFERENCE_READING, met_restrictions},
+};
 use andromeda_ngsi_ld_query::{projection::returned_attributes::ReturnedAttributes, temporal::compiled::CompiledTemporalQuery};
-use andromeda_postgresql_query::{error::RenderError, geo_reference::ReferenceReading, history_source::HistoryBranch, query_names::QueryNames};
+use andromeda_postgresql_query::{
+    error::RenderError,
+    history_source::{HistoryBranch, HistoryOf},
+    query_names::QueryNames,
+};
 use andromeda_postgresql_seaquery::pg_array::{is_any_of, is_none_of};
 use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use iri_rs::IriBuf;
 use sea_query::{Condition, Expr};
 
-/// How a history read reads a geo-query's reference: once per execution,
-/// whatever its planning. The reference test filters the history rows the read
-/// finds by key and is never an index condition, so reading the reference once
-/// costs one `InitPlan` under a custom plan and saves a repair of the reference
-/// per row under a generic one, which lets the plan cache settle on the generic
-/// plan of a geo-query's page as it does for any other page.
-const HISTORY_REFERENCE_READING: ReferenceReading = ReferenceReading::Once;
-
 /// The instances of the Entity a stage 2 statement reads, under [`Ah`], that
 /// the response to `compiled` is made of.
-///
-/// An Attribute the dictionary never keyed has no history, so a `pick` naming
-/// nothing else reads no instance and an `omit` naming it removes none.
 ///
 /// # Errors
 ///
 /// Returns [`RenderError`] as rendering the geo-query does.
 pub(crate) fn returned_instances(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames) -> Result<Condition, RenderError> {
     let represented = represented_instances(branch, &read_entity_of(), compiled, names, HISTORY_REFERENCE_READING)?;
+    Ok(of_returned_attributes(represented, compiled, names))
+}
+
+/// The instances of the Entity `of` names, under [`Ah`], that `q` and the
+/// geo-query keep, read as [`returned_instances`] reads them; `None` when
+/// neither narrows any.
+///
+/// # Errors
+///
+/// Returns [`RenderError`] as rendering the geo-query does.
+pub(crate) fn instances_the_filters_keep(
+    branch: &HistoryBranch,
+    of: &HistoryOf,
+    compiled: &CompiledTemporalQuery,
+    names: &QueryNames,
+) -> Result<Option<Condition>, RenderError> {
+    met_restrictions(branch, of, compiled, names, HISTORY_REFERENCE_READING)
+}
+
+/// The rows `instances` admits under [`Ah`], of the Attributes the response to
+/// `compiled` can hold.
+///
+/// An Attribute the dictionary never keyed has no history, so a `pick` naming
+/// nothing else reads no instance and an `omit` naming it removes none.
+pub(crate) fn of_returned_attributes(instances: Condition, compiled: &CompiledTemporalQuery, names: &QueryNames) -> Condition {
     let attribute = Expr::col((Ah, HistoryGrain::AttributeNameKey));
     let keys = |iris: &[&IriBuf]| {
         names
@@ -47,12 +70,12 @@ pub(crate) fn returned_instances(branch: &HistoryBranch, compiled: &CompiledTemp
     };
     // `attrs` narrows the represented instances themselves, as the concerned
     // Attributes of clause 5.7.4.4 step S1.
-    Ok(match ReturnedAttributes::of(&compiled.projection, &[]) {
-        ReturnedAttributes::Every => represented,
-        ReturnedAttributes::AllBut(iris) if iris.is_empty() => represented,
-        ReturnedAttributes::Named(iris) => represented.add(is_any_of(attribute, keys(&iris))),
-        ReturnedAttributes::AllBut(iris) => represented.add(is_none_of(attribute, keys(&iris))),
-    })
+    match ReturnedAttributes::of(&compiled.projection, &[]) {
+        ReturnedAttributes::Every => instances,
+        ReturnedAttributes::AllBut(iris) if iris.is_empty() => instances,
+        ReturnedAttributes::Named(iris) => instances.add(is_any_of(attribute, keys(&iris))),
+        ReturnedAttributes::AllBut(iris) => instances.add(is_none_of(attribute, keys(&iris))),
+    }
 }
 
 #[cfg(test)]

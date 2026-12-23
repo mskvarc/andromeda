@@ -1,0 +1,64 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/merged_aggregation/held_versions/tests.rs
+---
+SELECT
+  "ah"."recorded_at",
+  "ah"."write_id",
+  "ah"."write_ordinal",
+  "an"."name" AS "attribute_name",
+  "ah"."observed_at",
+  "ah"."modified_at",
+  "ah"."generated_instance_id",
+  "ah"."verbatim_instance_id"
+FROM
+  (
+    SELECT
+      "re"."id" AS "entity_id",
+      "rs"."attribute_name_key" AS "attribute_name_key",
+      "rs"."dataset_key" AS "dataset_key",
+      "rh"."recorded_at",
+      "rh"."write_id",
+      "rh"."write_ordinal",
+      "rh"."attribute_kind",
+      "rh"."value_kind",
+      "rh"."observed_at",
+      "rh"."created_at",
+      "rh"."modified_at",
+      "rh"."deleted_at",
+      "rh"."value_date_time",
+      "rh"."expires_at",
+      "rh"."generated_instance_id",
+      "rh"."value_type_key",
+      "rh"."value_datatype_key",
+      "rh"."unit_code_id",
+      "rh"."value_boolean",
+      "rh"."verbatim_instance_id",
+      "rh"."value_number",
+      "rh"."value_string",
+      "rh"."value_language",
+      "rh"."value_geometry",
+      "rh"."value_geometry_valid",
+      "rh"."value_geometry_reach",
+      "rh"."value_geometry_members",
+      "rh"."value_object",
+      "rh"."value_uri",
+      "rh"."object_type_keys",
+      "rh"."sub_attributes"
+    FROM
+      "pg_temp"."attribute_history" AS "rh"
+      JOIN "pg_temp"."temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+      JOIN "pg_temp"."entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+    WHERE
+      "re"."id" = $1
+  ) AS "ah"
+  JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "ah"."attribute_name_key"
+WHERE
+  "ah"."generated_instance_id" IN (
+    SELECT
+      UNNEST($2))
+  OR "ah"."verbatim_instance_id" IN (
+    SELECT
+      UNNEST($3))
+1: String 'urn:ngsi-ld:Vehicle:1'
+2: Array ARRAY ['00000000-0000-0000-0000-000000000007']
+3: Array ARRAY ['urn:i:x']

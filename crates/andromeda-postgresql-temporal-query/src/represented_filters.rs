@@ -8,26 +8,45 @@
 //! Entity is, which stage 1 decides.
 //!
 //! An Entity a Context Source contributed to a split query is judged over its
-//! gathered parts, which no statement over one part reads, so its rows are
-//! kept here and its instances narrowed in memory once every part is merged.
+//! gathered parts, which no statement over one part reads. Its rows are kept by
+//! [`met_restrictions`], and once every part is merged the leaves are known to
+//! hold over it or not. What is left to test of a row is what the leaves that
+//! read its own Attribute say of it ([`met_beside`]).
 
 use crate::{
     alias::Ah,
     value_filters::{exempting_contributed, windowed_instances},
 };
 use andromeda_ngsi_ld_lexicon::attribute_iri::AttributeIri;
-use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_restriction::InstanceRestriction};
+use andromeda_ngsi_ld_query::{
+    split_filter::{Connectives, FilterLeaf, LeafTruths},
+    temporal::{
+        compiled::CompiledTemporalQuery,
+        instance_restriction::{InstanceRestriction, RestrictedLeaf},
+    },
+};
 use andromeda_postgresql_query::{
     error::RenderError,
     geo_reference::ReferenceReading,
     history_source::{HistoryBranch, HistoryOf},
-    q_predicate::{instance_scan::InstanceScan, projection as q_filter},
+    q_predicate::{history_window::HistoryWindow, instance_scan::InstanceScan, projection as q_filter},
     query_names::QueryNames,
 };
-use andromeda_postgresql_seaquery::pg_array::is_none_of;
+use andromeda_postgresql_seaquery::{
+    literal::{false_literal, true_literal},
+    pg_array::is_none_of,
+};
 use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::{Condition, Expr, ExprTrait};
+
+/// How a history read reads a geo-query's reference: once per execution,
+/// whatever its planning. The reference test filters the history rows the read
+/// finds by key and is never an index condition, so reading the reference once
+/// costs one `InitPlan` under a custom plan and saves a repair of the reference
+/// per row under a generic one, which lets the plan cache settle on the generic
+/// plan of a geo-query's page as it does for any other page.
+pub(crate) const HISTORY_REFERENCE_READING: ReferenceReading = ReferenceReading::Once;
 
 /// The condition a history row read under [`Ah`] of the Evolution `of` names
 /// meets when the query's `q` and geo-query still hold with the row's
@@ -68,6 +87,70 @@ pub(crate) fn met_restrictions(
         met = met.add(holds);
     }
     Ok(Some(exempting_contributed(met, &compiled.contributed, of.entity_id_of_row(Ah))))
+}
+
+/// The condition a history row read under [`Ah`] of the merged Evolution `of`
+/// names meets when the query's `q` and geo-query hold with the row's Attribute
+/// reduced to it and every leaf that reads another holds as `entity` says;
+/// `None` when no Attribute it is asked of has a key.
+///
+/// It is asked of the Attributes no leaf crosses a hop through. The rows of the
+/// others all meet it: what they link to may be held elsewhere, which no
+/// statement here reads.
+///
+/// # Errors
+///
+/// Returns [`RenderError`] as rendering the geo-query does.
+pub(crate) fn met_beside(
+    branch: &HistoryBranch,
+    of: &HistoryOf,
+    compiled: &CompiledTemporalQuery,
+    names: &QueryNames,
+    entity: &LeafTruths,
+) -> Result<Option<Condition>, RenderError> {
+    let restriction = InstanceRestriction::of(&compiled.entities);
+    let crossed = restriction.crossed_attributes();
+    let window = windowed_instances(branch, compiled, of);
+    let attribute = || Expr::col((Ah, HistoryGrain::AttributeNameKey));
+    let judged: Vec<(&AttributeIri, AttributeNameKey)> = restriction
+        .narrowed_attributes()
+        .into_iter()
+        .filter(|narrowed| !crossed.contains(narrowed))
+        .filter_map(|narrowed| Some((narrowed, names.attributes.get_str(narrowed.as_str())?)))
+        .collect();
+    if judged.is_empty() {
+        return Ok(None);
+    }
+    let mut met = Condition::any().add(is_none_of(attribute(), judged.iter().map(|(_, key)| key.get())));
+    for (narrowed, key) in judged {
+        let reduced = window.reduced_to(key, Ah);
+        let holds = restriction.formula(narrowed, entity, |leaf| leaf_of_a_row(leaf, &reduced, names), &CONDITIONS)?;
+        met = met.add(Condition::all().add(attribute().eq(key.get())).add(holds));
+    }
+    Ok(Some(met))
+}
+
+/// The connectives over the conditions leaves render as.
+const CONDITIONS: Connectives<Result<Condition, RenderError>> = Connectives {
+    all: |conditions| joined(conditions, Condition::all()),
+    any: |conditions| joined(conditions, Condition::any()),
+};
+
+/// `conditions` joined by `connective`.
+fn joined(conditions: Vec<Result<Condition, RenderError>>, connective: Condition) -> Result<Condition, RenderError> {
+    conditions.into_iter().try_fold(connective, |joined, condition| Ok(joined.add(condition?)))
+}
+
+/// `leaf` as a condition on the row `reduced` is reduced to.
+fn leaf_of_a_row(leaf: RestrictedLeaf<'_>, reduced: &HistoryWindow, names: &QueryNames) -> Result<Condition, RenderError> {
+    match leaf {
+        RestrictedLeaf::OfTheEntity(true) => Ok(Condition::all().add(true_literal())),
+        RestrictedLeaf::OfTheEntity(false) | RestrictedLeaf::OfTheInstance(_, FilterLeaf::ScopeRequirement(_)) => Ok(Condition::all().add(false_literal())),
+        RestrictedLeaf::OfTheInstance(_, FilterLeaf::Term(term)) => Ok(q_filter::compile_term(term, &InstanceScan::History(reduced), names)),
+        RestrictedLeaf::OfTheInstance(_, FilterLeaf::Geo(geo)) => {
+            reduced.exists_geo(names.attributes.get_str(geo.geoproperty.as_str()), geo, HISTORY_REFERENCE_READING)
+        }
+    }
 }
 
 /// The dictionary keys of the narrowed `attributes`, in their order. A name

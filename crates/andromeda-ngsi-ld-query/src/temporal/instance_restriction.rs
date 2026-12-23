@@ -17,9 +17,20 @@ use crate::{
     entity_selection::EntitySelection,
     filter::{compiled_filter::CompiledFilter, reading::filter_reading::FilterReading},
     geo::compiled_geo_query::CompiledGeoQuery,
-    split_filter::{FilterLeaf, LeafTruths, SplitFilter},
+    split_filter::{Connectives, FilterLeaf, LeafTruths, SplitFilter},
 };
 use andromeda_ngsi_ld_lexicon::attribute_iri::AttributeIri;
+
+/// One leaf of the restriction as an instance of a narrowed Attribute meets it.
+#[derive(Debug, Clone, Copy)]
+pub enum RestrictedLeaf<'q> {
+    /// A leaf that reads the Attribute, to be read over the instance alone, at
+    /// its place in the order [`SplitFilter::leaves`] yields the leaves.
+    OfTheInstance(usize, FilterLeaf<'q>),
+    /// A leaf that reads another Attribute, which holds or not as it does over
+    /// the whole Entity.
+    OfTheEntity(bool),
+}
 
 /// The restriction the `q` filter and the geo-query of a query place on the
 /// instances of a temporal representation.
@@ -68,6 +79,20 @@ impl<'q> InstanceRestriction<'q> {
         attributes
     }
 
+    /// The narrowed Attributes a leaf crosses a hop through, each once: such a
+    /// leaf reads the Entities they link to, which another broker may hold.
+    #[must_use]
+    pub fn crossed_attributes(&self) -> Vec<&'q AttributeIri> {
+        let crossed = |attribute: &AttributeIri| {
+            self.filter
+                .leaves()
+                .any(|leaf| matches!(leaf, FilterLeaf::Term(term) if !term.hops().is_empty()) && leaf.entity_attribute() == Some(attribute))
+        };
+        let mut attributes = self.narrowed_attributes();
+        attributes.retain(|attribute| crossed(attribute));
+        attributes
+    }
+
     /// The filters whose leaves the in-memory execution reads truths of, in
     /// the order [`SplitFilter::leaves`] yields them.
     #[must_use]
@@ -81,19 +106,32 @@ impl<'q> InstanceRestriction<'q> {
     /// every other leaf as `entity` says, read over the whole Entity.
     #[must_use]
     pub fn keeps(&self, attribute: &AttributeIri, entity: &LeafTruths, instance: &LeafTruths) -> bool {
-        let reduced = self
-            .filter
-            .leaves()
-            .enumerate()
-            .map(|(index, leaf)| {
-                if leaf.entity_attribute() == Some(attribute) {
-                    instance.get(index)
+        self.formula(
+            attribute,
+            entity,
+            |leaf| match leaf {
+                RestrictedLeaf::OfTheInstance(position, _) => instance.get(position),
+                RestrictedLeaf::OfTheEntity(holds) => holds,
+            },
+            &Connectives::TRUTH,
+        )
+    }
+
+    /// The restriction as a formula an instance of `attribute` meets, of an
+    /// Entity over which the leaves hold as `entity` says: `leaf` reads each
+    /// leaf, and `connectives` join what it reads. A store renders the formula
+    /// over its rows, and [`Self::keeps`] decides it.
+    pub fn formula<T>(&self, attribute: &AttributeIri, entity: &LeafTruths, mut leaf: impl FnMut(RestrictedLeaf<'q>) -> T, connectives: &Connectives<T>) -> T {
+        self.filter.values_formula(
+            |position, read| {
+                leaf(if read.entity_attribute() == Some(attribute) {
+                    RestrictedLeaf::OfTheInstance(position, read)
                 } else {
-                    entity.get(index)
-                }
-            })
-            .collect();
-        self.filter.values_hold(&LeafTruths::from_vec(reduced))
+                    RestrictedLeaf::OfTheEntity(entity.get(position))
+                })
+            },
+            connectives,
+        )
     }
 }
 
@@ -162,6 +200,19 @@ mod tests {
         let restriction = InstanceRestriction::of(&selection);
         let names: Vec<&str> = restriction.narrowed_attributes().into_iter().map(AttributeIri::as_str).collect();
         pretty_assertions::assert_eq!(names, [SPEED, PARKED, LOCATION]);
+    }
+
+    /// An instance of the Relationship a leaf crosses is judged by what it links
+    /// to, by whatever other leaf it is read as well.
+    #[test]
+    fn a_relationship_a_leaf_crosses_is_told_from_the_attributes_read_of_the_entity() {
+        let selection = selection(
+            Some(&format!("\"{SPEED}\">90|\"{PARKED}\"|\"{PARKED}\"{{\"{FUEL}\"}}>0")),
+            Some(within_berlin()),
+            None,
+        );
+        let crossed = InstanceRestriction::of(&selection).crossed_attributes();
+        pretty_assertions::assert_eq!(crossed.into_iter().map(AttributeIri::as_str).collect::<Vec<_>>(), [PARKED]);
     }
 
     /// A Scope query alone narrows nothing.

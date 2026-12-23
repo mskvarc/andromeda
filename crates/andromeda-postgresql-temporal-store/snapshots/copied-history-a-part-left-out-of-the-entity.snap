@@ -1,0 +1,115 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/merged_aggregation/copied_history/tests.rs
+---
+INSERT INTO
+  "pg_temp"."attribute_history" (
+    "recorded_at",
+    "write_id",
+    "stream_key",
+    "write_ordinal",
+    "attribute_kind",
+    "value_kind",
+    "observed_at",
+    "created_at",
+    "modified_at",
+    "deleted_at",
+    "value_date_time",
+    "expires_at",
+    "generated_instance_id",
+    "value_type_key",
+    "value_datatype_key",
+    "unit_code_id",
+    "value_boolean",
+    "verbatim_instance_id",
+    "value_number",
+    "value_string",
+    "value_language",
+    "value_geometry",
+    "value_geometry_valid",
+    "value_geometry_reach",
+    "value_geometry_members",
+    "value_object",
+    "value_uri",
+    "object_type_keys",
+    "sub_attributes"
+  )
+SELECT
+  "ah"."recorded_at",
+  $1,
+  "ts"."stream_key",
+  "ah"."write_ordinal",
+  "ah"."attribute_kind",
+  "ah"."value_kind",
+  "ah"."observed_at",
+  "ah"."created_at",
+  "ah"."modified_at",
+  "ah"."deleted_at",
+  "ah"."value_date_time",
+  "ah"."expires_at",
+  "ah"."generated_instance_id",
+  "ah"."value_type_key",
+  "ah"."value_datatype_key",
+  "ah"."unit_code_id",
+  "ah"."value_boolean",
+  "ah"."verbatim_instance_id",
+  "ah"."value_number",
+  "ah"."value_string",
+  "ah"."value_language",
+  "ah"."value_geometry",
+  "ah"."value_geometry_valid",
+  "ah"."value_geometry_reach",
+  "ah"."value_geometry_members",
+  "ah"."value_object",
+  "ah"."value_uri",
+  "ah"."object_type_keys",
+  "ah"."sub_attributes"
+FROM
+  (
+    SELECT
+      "re"."id" AS "entity_id",
+      "rs"."attribute_name_key" AS "attribute_name_key",
+      "rs"."dataset_key" AS "dataset_key",
+      "rh"."recorded_at",
+      "rh"."write_id",
+      "rh"."write_ordinal",
+      "rh"."attribute_kind",
+      "rh"."value_kind",
+      "rh"."observed_at",
+      "rh"."created_at",
+      "rh"."modified_at",
+      "rh"."deleted_at",
+      "rh"."value_date_time",
+      "rh"."expires_at",
+      "rh"."generated_instance_id",
+      "rh"."value_type_key",
+      "rh"."value_datatype_key",
+      "rh"."unit_code_id",
+      "rh"."value_boolean",
+      "rh"."verbatim_instance_id",
+      "rh"."value_number",
+      "rh"."value_string",
+      "rh"."value_language",
+      "rh"."value_geometry",
+      "rh"."value_geometry_valid",
+      "rh"."value_geometry_reach",
+      "rh"."value_geometry_members",
+      "rh"."value_object",
+      "rh"."value_uri",
+      "rh"."object_type_keys",
+      "rh"."sub_attributes"
+    FROM
+      "snap_7"."attribute_history" AS "rh"
+      JOIN "snap_7"."temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
+      JOIN "snap_7"."entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+    WHERE
+      "re"."id" = $2
+  ) AS "ah"
+  JOIN "pg_temp"."temporal_attribute_streams" AS "ts" ON "ts"."attribute_name_key" = "ah"."attribute_name_key"
+  AND "ts"."dataset_key" = "ah"."dataset_key"
+WHERE
+  "ah"."attribute_name_key" = $3
+  AND "ah"."observed_at" < $4
+1: Uuid '00000000-0000-0000-0000-000000000001'
+2: String 'urn:ngsi-ld:Vehicle:1'
+3: Int 8
+4: ChronoDateTimeUtc '2030-01-01 06:00:00.000000 +00:00'

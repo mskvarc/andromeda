@@ -1,0 +1,20 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/merged_aggregation/held_versions/tests.rs
+---
+UPDATE
+  "pg_temp"."attribute_history"
+SET
+  "write_id" = $1
+WHERE
+  ("recorded_at", "write_id", "write_ordinal") IN (
+    SELECT
+      "named"."recorded_at",
+      "named"."write_id",
+      "named"."write_ordinal"
+    FROM
+      UNNEST($2::timestamptz[], $3::uuid[], $4::integer[]) AS named(recorded_at, write_id, write_ordinal)
+  )
+1: Int 7
+2: Array ARRAY ['2030-01-01 08:00:00.000000 +00:00']
+3: Array ARRAY ['00000000-0000-0000-0000-000000000001']
+4: Array ARRAY [0]

@@ -26,6 +26,7 @@ pub mod history;
 pub mod kept_counts;
 mod language_map_order;
 mod listed_period_page;
+pub mod merged_aggregation;
 pub mod page_edges;
 mod period_edge;
 pub mod projected_members;

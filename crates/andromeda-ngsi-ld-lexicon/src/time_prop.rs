@@ -3,7 +3,7 @@
 use strum::{Display, EnumIter, EnumString, IntoStaticStr, VariantNames};
 
 /// Temporal property to filter on (clause 4.8).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Display, EnumIter, EnumString, IntoStaticStr, VariantNames)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Display, EnumIter, EnumString, IntoStaticStr, VariantNames)]
 #[strum(serialize_all = "camelCase")]
 pub enum TimeProp {
     /// Select by observedAt timestamp (default).

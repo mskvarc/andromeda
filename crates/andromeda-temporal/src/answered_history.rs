@@ -2,8 +2,8 @@
 //! history rows the store aggregates (clauses 4.5.19 and 5.7.4.4).
 //!
 //! An aggregated representation of an entity held in several parts aggregates
-//! the instances of every part, so the instances a source answered with are
-//! staged beside the local ones and aggregated by the same statement. Each
+//! the instances of every part, so the answered instances that stand beside the
+//! local ones are staged with them and aggregated by the same statement. Each
 //! answered instance is read exactly as a written one is: it was expanded on
 //! its own, so the instant it carries on every Temporal Property is the one it
 //! carries, and read by [`ObservedInstance::read`], which decides its family,
@@ -12,38 +12,28 @@
 //! and aggregates nothing.
 
 use crate::{error::TemporalError, observed_instance::ObservedInstance};
-use andromeda_ngsi_ld_entity::document::{EntityDocumentParts, attribute_member::AttributeMember, instance_document::InstanceDocument};
+use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, instance_identity::InstanceIdentity, time::system_instant::SystemInstant};
-use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, evolution_instance::EvolutionInstance, temporal_document::TemporalDocument};
+use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, evolution_instance::EvolutionInstance};
 use chrono::{DateTime, Utc};
 
-/// The history one answered entity holds.
+/// The history the answered instances of one entity record.
 #[derive(Debug, Default)]
 pub(crate) struct AnsweredHistory {
-    /// One row per instance the answer observes.
+    /// One row per instance that observes a value.
     pub(crate) rows: Vec<TemporalHistoryRow>,
     /// Why the first instance left out for being none the model admits is
     /// none; `None` when every instance reads.
     pub(crate) refusal: Option<TemporalError>,
 }
 
-/// Read the temporal entity `answer` as the rows its instances record, each
-/// stamped `recorded_at`.
-///
-/// The Scope history is the entity's own and observes no attribute, so it
-/// records no row.
-pub(crate) fn answered_history(answer: TemporalDocument, recorded_at: DateTime<Utc>) -> AnsweredHistory {
-    let (entity, _times, _emptied) = answer.into_parts();
-    let EntityDocumentParts { attributes, .. } = entity.into_parts();
+/// Read `answered`, the instances of each attribute, as the rows they record,
+/// each stamped `recorded_at`.
+pub(crate) fn history_of(answered: impl IntoIterator<Item = (AttributeName, Vec<InstanceDocument>)>, recorded_at: DateTime<Utc>) -> AnsweredHistory {
     let mut history = AnsweredHistory::default();
-    for (attribute_name, member) in attributes {
-        let AttributeMember::Instances(instances) = member else {
-            continue;
-        };
-        if attribute_name.is_scope() {
-            continue;
-        }
+    for (attribute_name, instances) in answered {
         for instance in instances {
+            // clone: every row names the attribute it is of
             match instance_row(attribute_name.clone(), instance, recorded_at) {
                 Ok(row) => history.rows.extend(row),
                 Err(error) => history.refusal = history.refusal.or(Some(error)),
@@ -85,9 +75,18 @@ fn instance_row(attribute_name: AttributeName, document: InstanceDocument, recor
 
 #[cfg(test)]
 mod tests {
-    use crate::{answered_fixture::answered, answered_history::answered_history};
+    use crate::{
+        answered_fixture::answered,
+        answered_history::{AnsweredHistory, history_of},
+    };
     use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, time::date_time::NgsiLdDateTime};
-    use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
+    use andromeda_ngsi_ld_model::temporal::{
+        StreamExtent,
+        TemporalHistoryRow,
+        TemporalValue,
+        evolution_instance::EvolutionInstance,
+        temporal_document::TemporalDocument,
+    };
     use andromeda_ngsi_ld_render::temporal::history_row::neutral_row_to_instance;
     use andromeda_ngsi_ld_vocabulary::expanded::properties;
     use chrono::{DateTime, Utc};
@@ -97,8 +96,14 @@ mod tests {
         raw.parse::<NgsiLdDateTime>().expect("a valid instant").get()
     }
 
+    /// The history every instance of `document` records.
+    fn recorded(document: &TemporalDocument) -> AnsweredHistory {
+        let instances = document.instances().map(|(name, instance)| (name.clone(), vec![instance.clone()]));
+        history_of(instances, at("2030-01-01T00:00:00Z"))
+    }
+
     async fn rows_of(answer: &Value) -> Vec<TemporalHistoryRow> {
-        let history = answered_history(answered(answer).await, at("2030-01-01T00:00:00Z"));
+        let history = recorded(&answered(answer).await);
         assert!(history.refusal.is_none(), "{:?}", history.refusal);
         history.rows
     }
@@ -136,19 +141,6 @@ mod tests {
         pretty_assertions::assert_eq!(rows_of(&answer).await.len(), 1);
     }
 
-    /// The Scope history dates the entity, not an attribute, so it records no
-    /// row.
-    #[tokio::test]
-    async fn the_scope_history_records_no_row() {
-        let answer = json!({
-            "id": "urn:ngsi-ld:Vehicle:1",
-            "type": "Vehicle",
-            "scope": [{"type": "Property", "value": "/Madrid", "observedAt": "2020-08-01T10:00:00Z"}],
-            "speed": [{"type": "Property", "value": 10, "observedAt": "2020-08-01T10:00:00Z"}]
-        });
-        pretty_assertions::assert_eq!(rows_of(&answer).await.len(), 1);
-    }
-
     /// Clause 4.6.4 returns "the original content", so an instance this broker
     /// recorded reads back as the one a source answers without an `instanceId`,
     /// whatever its family holds, and the two are listed once.
@@ -173,7 +165,7 @@ mod tests {
             let mut instance = instance;
             instance["observedAt"] = json!("2020-08-01T10:00:00Z");
             let document = answered(&json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": [instance]})).await;
-            let row = answered_history(document.clone(), at("2030-01-01T00:00:00Z")).rows.pop().expect("one row");
+            let row = recorded(&document).rows.pop().expect("one row");
             let recorded = neutral_row_to_instance(row).expect("the row reads back");
             let (_, from_a_source) = document.instances().next().expect("one instance");
             assert!(recorded.instance_id().is_some());

@@ -60,7 +60,10 @@ impl FederationService {
         for ReadTemporalEntity { id, context: written_in, body } in entities {
             let history = match body {
                 TemporalBody::Evolution(entity) => match EntityExpansion::from_context(&self.engine, written_in).temporal(entity).await {
-                    Ok(document) => TemporalHistory::Instances(document),
+                    Ok(mut document) => {
+                        document.settle_versions(timeproperty);
+                        TemporalHistory::Instances(document)
+                    }
                     Err(refusal) => {
                         warn!("Context source {} returned a temporal entity that does not read: {}", source, refusal);
                         dropped.record(id);

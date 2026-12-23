@@ -4,7 +4,8 @@
 use crate::{
     aggregation_conflict::AggregationConflict,
     error::TemporalError,
-    merged_parts::LocalPart,
+    merged_instances::AnsweredInstances,
+    merged_parts::MergedEntity,
     observed_instance::ObservedInstance,
     outcome::TemporalEntityIdOutcome,
     port::{
@@ -208,29 +209,30 @@ impl TemporalHistoryReader for StubBroker {
     async fn query_merged_entity_aggregation(
         &self,
         _scope: &TemporalReadScope<'_>,
-        entity_id: &Identifier,
-        local: LocalPart,
-        entity_types: &[EntityTypeName],
+        entity: MergedEntity<'_>,
         _compiled: &CompiledTemporalQuery,
-        answered: &[TemporalHistoryRow],
+        answered: AnsweredInstances,
     ) -> Result<MergedAggregationOutcome, TemporalError> {
-        if self.mixing.contains(entity_id) {
+        if self.mixing.contains(entity.entity_id) {
             return Ok(MergedAggregationOutcome {
                 periods: Err(mixed_units()),
                 shapes: self.merged_shapes.clone(),
+                refusal: None,
             });
         }
+        let merged = answered.settle(Vec::new(), entity.restriction, DateTime::UNIX_EPOCH);
         self.merged_entities
             .lock()
             .expect("the recording lock is never poisoned")
-            .push((entity_id.clone(), local, entity_types.to_vec()));
+            .push((entity.entity_id.clone(), entity.local, entity.entity_types.to_vec()));
         self.merged_answers
             .lock()
             .expect("the recording lock is never poisoned")
-            .extend_from_slice(answered);
+            .extend(merged.aggregated);
         Ok(MergedAggregationOutcome {
             periods: Ok(self.aggregated.clone()),
             shapes: self.merged_shapes.clone(),
+            refusal: merged.refusal,
         })
     }
 

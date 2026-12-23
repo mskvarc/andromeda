@@ -92,6 +92,8 @@ pub struct HistoryBranch {
     schema: Option<DynIden>,
     /// Whether the queued entries are read beside the recorded rows.
     pending: PendingEntries,
+    /// The branch Linked Entities are read from; `None` for this one.
+    linked: Option<Box<HistoryBranch>>,
 }
 
 impl HistoryBranch {
@@ -101,6 +103,7 @@ impl HistoryBranch {
         HistoryBranch {
             schema: None,
             pending: PendingEntries::Unioned,
+            linked: None,
         }
     }
 
@@ -111,6 +114,7 @@ impl HistoryBranch {
         HistoryBranch {
             schema: None,
             pending: PendingEntries::Absent,
+            linked: None,
         }
     }
 
@@ -122,6 +126,7 @@ impl HistoryBranch {
         HistoryBranch {
             schema: Some(schema),
             pending: PendingEntries::Unioned,
+            linked: None,
         }
     }
 
@@ -132,7 +137,23 @@ impl HistoryBranch {
         HistoryBranch {
             schema: Some(schema),
             pending: PendingEntries::Absent,
+            linked: None,
         }
+    }
+
+    /// This branch, its Linked Entities read from `linked`: for copies that hold
+    /// the Entity a statement reads and none of those its Relationships name.
+    #[must_use]
+    pub fn linking_to(self, linked: HistoryBranch) -> HistoryBranch {
+        HistoryBranch {
+            linked: Some(Box::new(linked)),
+            ..self
+        }
+    }
+
+    /// The branch a Relationship of this one is followed into.
+    pub(crate) fn linked(&self) -> &HistoryBranch {
+        self.linked.as_deref().unwrap_or(self)
     }
 
     /// The schema the branch's relations are named in, `None` for unqualified

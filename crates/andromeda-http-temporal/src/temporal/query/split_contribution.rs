@@ -49,6 +49,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
+    instance_narrowing::InstanceNarrowing,
     local_in_effect::LocalInEffect,
     merged_parts::EntityParts,
     query_reading::QueryReading,
@@ -171,6 +172,9 @@ async fn render_contributions(
     if parts.is_empty() {
         return Ok(None);
     }
+    let narrowing = settlement
+        .and_then(|settlement| settlement.narrowing.as_ref())
+        .map_or(InstanceNarrowing::ByEachHolder, InstanceNarrowing::AfterTheMerge);
     let emptied = emptied_at_a_source(request.params, merge.filtering);
     for answer in instance_documents(&history.sources).filter(|answer| answer.instance_count() > 0 || emptied == EmptiedEntity::Answered) {
         let Some(entity_id) = answer.id() else {
@@ -181,7 +185,7 @@ async fn render_contributions(
             part.answered.push(answer.clone());
         }
     }
-    render_merged_instances(service, request.target, request.params, request.reading(), parts, instance)
+    render_merged_instances(service, request.target, request.params, request.reading(), parts, narrowing, instance)
         .await
         .map(Some)
 }

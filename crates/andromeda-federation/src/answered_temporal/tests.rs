@@ -14,6 +14,7 @@ use andromeda_ngsi_ld_model::{
     registration::ContextSourceRegistration,
     temporal::{temporal_body::EvolutionShape, temporal_history::TemporalHistory},
 };
+use chrono::Timelike;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 use std::sync::Arc;
@@ -147,6 +148,37 @@ async fn what_a_resumed_page_repeats_without_an_instance_id_counts_once() {
         panic!("a history of instances");
     };
     assert_eq!(document.instance_count(), 4 + 2);
+}
+
+/// Clause 4.5.7: an `instanceId` names one instance, so of two versions one
+/// source answers under it the later observed is the instance (clause
+/// 4.5.5.3), and two alike without one are two.
+#[tokio::test]
+async fn two_versions_of_one_instance_in_an_answer_are_the_later_one() {
+    let speed = |value: u32, hour: u32, id: Option<&str>| {
+        let mut instance = json!({"type": "Property", "value": value, "observedAt": format!("2020-01-01T{hour:02}:00:00Z")});
+        if let Some(id) = id {
+            instance["instanceId"] = json!(id);
+        }
+        instance
+    };
+    let speeds = [
+        speed(1, 20, Some("urn:i:1")),
+        speed(2, 8, Some("urn:i:1")),
+        speed(3, 9, None),
+        speed(3, 9, None),
+    ];
+    let body = json!([{"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": speeds}]).to_string();
+    let answer = answered(&body, ContextSpec::core_only(), &ContextSpec::core_only()).await;
+    let TemporalHistory::Instances(document) = &answer.entities[0] else {
+        panic!("a history of instances");
+    };
+    let hours: Vec<u32> = document
+        .instances()
+        .filter_map(|(_, instance)| instance.instant_on(TimeProp::Observed))
+        .map(|instant| instant.hour())
+        .collect();
+    assert_eq!(hours, [9, 9, 20]);
 }
 
 /// An aggregate names no IRI, so it is respelled: each name is expanded under

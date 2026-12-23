@@ -2,7 +2,8 @@
 
 use crate::{
     error::TemporalError,
-    merged_parts::LocalPart,
+    merged_instances::AnsweredInstances,
+    merged_parts::MergedEntity,
     outcome::TemporalEntityIdOutcome,
     port::{
         history_reader::{
@@ -188,11 +189,9 @@ impl TemporalHistoryReader for ShapedReader {
     async fn query_merged_entity_aggregation(
         &self,
         _scope: &TemporalReadScope<'_>,
-        _entity_id: &Identifier,
-        _local: LocalPart,
-        _entity_types: &[EntityTypeName],
+        _entity: MergedEntity<'_>,
         _compiled: &CompiledTemporalQuery,
-        _answered: &[TemporalHistoryRow],
+        _answered: AnsweredInstances,
     ) -> Result<MergedAggregationOutcome, TemporalError> {
         panic!("no Entity is merged")
     }

@@ -70,22 +70,37 @@ pub fn build_temporal_history_query(
     // among the same represented instances, so none can reach a row the others
     // cannot.
     let condition = returned_instances(branch, compiled, names)?;
-    let mut select = match compiled.representation.format {
+    Ok(match compiled.representation.format {
         // The grouped extension format runs the same aggregation pipeline; the
         // builder adds the group-key columns when `representation.grouping` is set.
-        TemporalFormat::AggregatedValues | TemporalFormat::GroupedValues => {
-            let mut select = each_entity(entity_ids, EntityRows, |of| build_aggregation_query(branch, of, compiled, &condition, names));
-            in_listing_order(&mut select, EntityRows);
-            select
-        }
+        TemporalFormat::AggregatedValues | TemporalFormat::GroupedValues => aggregated_history(branch, entity_ids, compiled, &condition, names),
         TemporalFormat::Normalized | TemporalFormat::TemporalValues => {
             let mut select = each_entity(entity_ids, EntityRows, |of| build_history_query(branch, of, compiled, condition, bound));
             in_rendering_order(&mut select, EntityRows, axis_column(compiled.window.timeproperty));
-            select
+            every_entity_row(select)
         }
-    };
+    })
+}
+
+/// The aggregates `compiled` asks for of the instances `condition` admits of
+/// each of `entity_ids`, every row beside the identifier of its Entity.
+pub(crate) fn aggregated_history(
+    branch: &HistoryBranch,
+    entity_ids: &[Identifier],
+    compiled: &CompiledTemporalQuery,
+    condition: &Condition,
+    names: &QueryNames,
+) -> UnnestAliased<SelectStatement> {
+    let mut select = each_entity(entity_ids, EntityRows, |of| build_aggregation_query(branch, of, compiled, condition, names));
+    in_listing_order(&mut select, EntityRows);
+    every_entity_row(select)
+}
+
+/// `select`, projecting every column read of each Entity, its Entities in the
+/// order of the page.
+fn every_entity_row(mut select: SelectStatement) -> UnnestAliased<SelectStatement> {
     select.expr(Expr::col((EntityRows, Asterisk)));
-    Ok(in_page_order(select))
+    in_page_order(select)
 }
 
 /// The Attribute instances the temporal representation of an entity carries,
@@ -118,33 +133,41 @@ pub(crate) fn represented_instances(
     names: &QueryNames,
     reading: ReferenceReading,
 ) -> Result<Condition, RenderError> {
-    let timeproperty = compiled.window.timeproperty;
-    let mut condition = Condition::all()
-        .add(axis_present(Ah, timeproperty))
-        .add(axis_window(Ah, timeproperty, &compiled.window.interval));
-
-    // The `attrs` selection narrows by the dictionary keys its names resolved
-    // to, on the source's own grain column.
-    if !compiled.instances.attr_filter.is_empty() {
-        let keys = names.attributes.keys_of(compiled.instances.attr_filter.iter().map(IriBuf::as_str));
-        condition = condition.add(is_any_of(
-            Expr::col((Ah, HistoryGrain::AttributeNameKey)),
-            keys.into_iter().map(AttributeNameKey::get),
-        ));
-    }
-
-    // Clause 5.7.4.4 step S8 (5.7.3.4 for a retrieval): the `datasetId`
-    // parameter keeps only the instances of the datasets it names. It filters
-    // the instances an Entity is represented with, never which Entities are.
-    condition = condition.add(dataset_condition(
-        &Expr::col((Ah, HistoryGrain::DatasetKey)),
-        &DatasetFilter::from_selectors(&compiled.instances.dataset_id_filter),
-    ));
-
     // The last step of clause 5.7.4.4 keeps the instances that meet "the
     // temporal, query and geoquery restrictions"; a Scope query selects
     // Entities only (clauses 4.19 and 5.7.4.4 step S4), so it narrows nothing.
-    Ok(condition.add_option(met_restrictions(branch, of, compiled, names, reading)?))
+    Ok(concerned_instances(compiled, names).add_option(met_restrictions(branch, of, compiled, names, reading)?))
+}
+
+/// The rows under [`Ah`] placed in the window, of the Attributes and the
+/// datasets `compiled` names, before `q` and the geo-query narrow them.
+pub(crate) fn concerned_instances(compiled: &CompiledTemporalQuery, names: &QueryNames) -> Condition {
+    // Clause 5.7.4.4 step S8 (5.7.3.4 for a retrieval): the `datasetId`
+    // parameter keeps only the instances of the datasets it names. It filters
+    // the instances an Entity is represented with, never which Entities are.
+    instances_of_every_dataset(compiled, names).add(dataset_condition(
+        &Expr::col((Ah, HistoryGrain::DatasetKey)),
+        &DatasetFilter::from_selectors(&compiled.instances.dataset_id_filter),
+    ))
+}
+
+/// The rows under [`Ah`] placed in the window, of the Attributes `compiled`
+/// names.
+pub(crate) fn instances_of_every_dataset(compiled: &CompiledTemporalQuery, names: &QueryNames) -> Condition {
+    let timeproperty = compiled.window.timeproperty;
+    let condition = Condition::all()
+        .add(axis_present(Ah, timeproperty))
+        .add(axis_window(Ah, timeproperty, &compiled.window.interval));
+    // The `attrs` selection narrows by the dictionary keys its names resolved
+    // to, on the source's own grain column.
+    if compiled.instances.attr_filter.is_empty() {
+        return condition;
+    }
+    let keys = names.attributes.keys_of(compiled.instances.attr_filter.iter().map(IriBuf::as_str));
+    condition.add(is_any_of(
+        Expr::col((Ah, HistoryGrain::AttributeNameKey)),
+        keys.into_iter().map(AttributeNameKey::get),
+    ))
 }
 
 /// The attribute rows `of` reads beside the name of their attribute, shared by
@@ -213,14 +236,16 @@ pub(crate) fn project_base_columns(select: &mut SelectStatement) {
 /// stream of a page with a direction kept as `bound` says.
 fn build_history_query(branch: &HistoryBranch, of: &HistoryOf, compiled: &CompiledTemporalQuery, condition: Condition, bound: StreamBound) -> SelectStatement {
     match StreamPaging::of(compiled.instances.page) {
-        StreamPaging::Whole => whole_history(branch, of, condition),
+        StreamPaging::Whole => history_rows(branch, of, condition),
         StreamPaging::LastN(n) => last_n_history(branch, of, compiled, &condition, n),
         StreamPaging::Walked(walk, size) => walked_history(branch, of, compiled, &condition, (walk, size), bound),
     }
 }
 
-/// Every instance in the window.
-fn whole_history(branch: &HistoryBranch, of: &HistoryOf, condition: Condition) -> SelectStatement {
+/// The history rows of the Evolution `of` names that `condition` admits under
+/// [`Ah`], with every column an instance is read back from.
+#[must_use]
+pub fn history_rows(branch: &HistoryBranch, of: &HistoryOf, condition: Condition) -> SelectStatement {
     let mut select = Query::select();
     project_base_columns(&mut select);
     project_whole_streams(&mut select);

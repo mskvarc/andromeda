@@ -3,7 +3,8 @@
 use crate::{
     append_intent::TemporalObservationIdentity,
     error::TemporalError,
-    merged_parts::LocalPart,
+    merged_instances::AnsweredInstances,
+    merged_parts::MergedEntity,
     outcome::TemporalEntityIdOutcome,
     port::{
         paged_history::OpenedPagedHistory,
@@ -71,6 +72,9 @@ pub struct MergedAggregationOutcome {
     /// counts, as every combination admits counting, or where the period is
     /// refused.
     pub shapes: HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
+    /// Why the first answered instance left out for being none the model
+    /// admits is none; `None` when every one was read.
+    pub refusal: Option<TemporalError>,
 }
 
 /// One stored observation and the idempotent append identity that produced it.
@@ -299,28 +303,32 @@ pub trait TemporalHistoryReader: Send + Sync {
         compiled: &CompiledTemporalQuery,
     ) -> Result<HashMap<Identifier, Result<TemporalAggregationOutcome, TemporalError>>, TemporalError>;
 
-    /// Read the aggregation buckets of one entity over its instances held in
+    /// Read the aggregation buckets of `entity` over its instances held in
     /// this view together with `answered`, the instances Context Sources
     /// answered for the rest of it.
     ///
     /// Clause 5.7.4.4 renders an entity held in several parts with the
     /// "aggregated values of Attribute instances" of the aggregated entity,
     /// which is one aggregation over the union of the parts, never a union of
-    /// per-part aggregates. An instance a local one already carries the
-    /// `instanceId` of is the same instance and counts once (clause 4.5.7);
-    /// `answered` holds one several sources answered once already.
-    /// `local` says whether the instances held in this view are a part of the
-    /// merged entity at all; when they are not, or when this view holds none of
-    /// the entity, `entity_types` names it.
+    /// per-part aggregates. The union has the instances a listing of the whole
+    /// window merges, and a `lastN` counts among those: the reader finds among
+    /// its own the ones an answered one may be ([`AnsweredInstances::sought`]),
+    /// each in the role `compiled` gives it, and reads what
+    /// [`AnsweredInstances::settle`] leaves of the two.
+    /// Its own that stand are left out where they do not meet the restriction
+    /// `entity` states, by the truths it holds or, of a Relationship a filter
+    /// follows, one by one.
+    /// Where the Scope in force keys the groups, it is the Scope of every part:
+    /// the events held here together with those `answered` states
+    /// ([`AnsweredInstances::scope_on`]).
+    /// The groups are named as [`Self::query_entities_aggregation`] names them.
     #[must_use = "temporal aggregation reads must be awaited"]
     async fn query_merged_entity_aggregation(
         &self,
         scope: &TemporalReadScope<'_>,
-        entity_id: &Identifier,
-        local: LocalPart,
-        entity_types: &[EntityTypeName],
+        entity: MergedEntity<'_>,
         compiled: &CompiledTemporalQuery,
-        answered: &[TemporalHistoryRow],
+        answered: AnsweredInstances,
     ) -> Result<MergedAggregationOutcome, TemporalError>;
 
     /// The family-and-value-shape combinations each named attribute has ever

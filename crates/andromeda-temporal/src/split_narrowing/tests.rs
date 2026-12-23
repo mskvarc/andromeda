@@ -1,8 +1,9 @@
 use crate::{
     answered_fixture::answered,
     local_in_effect::LocalInEffect,
+    merged_instances::AnsweredInstances,
     query_reading::QueryReading,
-    split_settlement::AnsweredParts,
+    split_settlement::{AnsweredParts, SplitSettlement},
     stub_broker::{StubBroker, admitted, live_target, service, uri},
 };
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -10,7 +11,11 @@ use andromeda_ngsi_ld_lexicon::{time::date_time::NgsiLdDateTime, time_prop::Time
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
-    temporal::contributed_entities::{ContributedEntities, ContributedRendering},
+    projection::returned_attributes::ReturnedAttributes,
+    temporal::{
+        contributed_entities::{ContributedEntities, ContributedRendering},
+        window::{TemporalWindow, TimeInterval},
+    },
 };
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use chrono::{DateTime, Utc};
@@ -61,33 +66,38 @@ fn located(longitude: f64, latitude: f64, minute: u32) -> Value {
     })
 }
 
-/// What the split query `params` answers of `part`, held by one source and
-/// no part of it here, the settlement judging the entity over its parts and
-/// the narrowing keeping the instances of the kept entity that meet the
-/// restrictions.
-async fn narrowed(params: TemporalQueryParameters, part: TemporalDocument) -> Vec<TemporalHistory> {
+/// The settlement of the split query `params` over `part`, held by one source and
+/// no part of it here, which selects the entity.
+async fn settled(params: TemporalQueryParameters, part: &TemporalDocument) -> SplitSettlement {
     let parts = AnsweredParts {
-        in_window: vec![&part],
+        in_window: vec![part],
         in_effect: Vec::new(),
     };
-    let settlement = service(StubBroker::new([]))
-        .settle_split_filters(
-            &live_target(),
-            &admitted(params),
-            QueryReading {
-                context: &ContextSpec::none(),
-                language_targeting: LanguageTargeting::Specification,
-            },
-            &parts,
-            &LocalInEffect::default(),
-        )
+    let asked = format!("{:?}", params.q);
+    let reading = QueryReading {
+        context: &ContextSpec::none(),
+        language_targeting: LanguageTargeting::Specification,
+    };
+    let (service, target, params, local) = (service(StubBroker::new([])), live_target(), admitted(params), LocalInEffect::default());
+    let settlement = Box::pin(service.settle_split_filters(&target, &params, reading, &parts, &local))
         .await
         .expect("the settlement runs");
-    let contributed = ContributedEntities::new([uri(VEHICLE)], ContributedRendering::WholeWindow);
-    assert!(settlement.keeps(&contributed, &uri(VEHICLE)), "the filters select the entity");
-    let mut entities = vec![TemporalHistory::Instances(part.clone())];
+    assert!(settlement.keeps(&contributed(), &uri(VEHICLE)), "the filters select the entity: {asked}");
+    settlement
+}
+
+/// Vehicle 1, contributed by a source.
+fn contributed() -> ContributedEntities {
+    ContributedEntities::new([uri(VEHICLE)], ContributedRendering::WholeWindow)
+}
+
+/// What the split query `params` answers of `part`, the narrowing keeping the
+/// instances of the kept entity that meet the restrictions.
+async fn narrowed(params: TemporalQueryParameters, part: TemporalDocument) -> Vec<TemporalHistory> {
+    let settlement = settled(params, &part).await;
+    let mut entities = vec![TemporalHistory::Instances(part)];
     if let Some(narrowing) = &settlement.narrowing {
-        narrowing.narrow(&mut entities, &contributed);
+        narrowing.narrow(&mut entities, &contributed());
     }
     entities
 }
@@ -164,4 +174,88 @@ async fn a_geo_query_keeps_the_instances_of_its_geo_property_that_meet_it() {
     let part = vehicle(json!({"location": [located(4.5, 52.5045, 1), located(4.5, 60.6, 2)]})).await;
     let entities = narrowed(query("georel=near%3BmaxDistance%3D%3D2000&geometry=Point&coordinates=%5B4.5%2C52.5%5D"), part).await;
     pretty_assertions::assert_eq!(kept(&entities, LOCATION), vec![at("2020-08-01T12:01:00Z")]);
+}
+
+/// The split query over [`WINDOW`] with `q`.
+fn filtered(q: &str) -> TemporalQueryParameters {
+    query(&serde_urlencoded::to_string([("q", q)]).expect("a query string"))
+}
+
+/// An aggregate and a listing are of the same instances, whatever a filter reads
+/// of them: a value, a member beside it, a language, a sub-attribute, another
+/// Attribute. The ones left out of the aggregate still key its groups.
+#[tokio::test]
+async fn an_aggregate_is_of_the_answered_instances_a_listing_keeps() {
+    let part = vehicle(json!({
+        "speed": [
+            {"type": "Property", "value": 120, "observedAt": "2020-08-01T12:01:00Z", "unitCode": "KMH", "gender": {"type": "Property", "value": "a"}},
+            {"type": "Property", "value": 80, "observedAt": "2020-08-01T12:02:00Z", "gender": {"type": "Property", "value": "b"}},
+            {"type": "Property", "value": 100, "observedAt": "2020-08-01T12:03:00Z", "datasetId": "urn:ngsi-ld:Dataset:a", "expiresAt": "2099-01-01T00:00:00Z"},
+            {"type": "Property", "value": {"settings": 7}, "observedAt": "2020-08-01T12:04:00Z"}
+        ],
+        "fuelLevel": [observed(40, 1), observed(30, 2)],
+        "says": [
+            {"type": "LanguageProperty", "languageMap": {"en": "hi", "nl": "hoi"}, "observedAt": "2020-08-01T12:01:00Z"},
+            {"type": "LanguageProperty", "languageMap": {"en": "bye"}, "observedAt": "2020-08-01T12:02:00Z"}
+        ],
+        "location": [located(4.5, 52.5045, 1), located(4.5, 60.6, 2)]
+    }))
+    .await;
+    let (speed, fuel, says) = (format!("\"{SPEED}\""), format!("\"{FUEL_LEVEL}\""), "\"https://example.com/says\"");
+    let member = |name: &str| format!("{speed}.\"https://uri.etsi.org/ngsi-ld/{name}\"");
+    let gender = format!("{speed}.\"https://example.com/gender\"");
+    let near = "georel=near%3BmaxDistance%3D%3D2000&geometry=Point&coordinates=%5B4.5%2C52.5%5D";
+    let mut queries: Vec<TemporalQueryParameters> = [
+        format!("{speed}>90"),
+        format!("{speed}[\"https://example.com/settings\"]==7"),
+        gender.clone(),
+        format!("{gender}==\"b\""),
+        format!("{}==\"KMH\"", member("unitCode")),
+        member("expiresAt"),
+        format!("{says}[en]==\"hi\""),
+        format!("{says}[*]==\"hoi\""),
+        format!("{speed}>900|{fuel}<35"),
+        format!("({speed}>110;{fuel}<35)|({gender}==\"b\";{fuel}>35)"),
+        format!("({speed}>110|{fuel}>90);({gender}|{says}[en]==\"bye\")"),
+        format!("{speed}<90;{speed}>110"),
+        format!("{fuel}<35;{says}[en]==\"bye\";{speed}"),
+    ]
+    .iter()
+    .map(|q| filtered(q))
+    .collect();
+    queries.push(query(near));
+    let window = TemporalWindow::builder()
+        .timeproperty(TimeProp::Observed)
+        .interval(TimeInterval::Between {
+            from: at("2020-08-01T12:00:00Z"),
+            to: at("2020-08-01T13:00:00Z"),
+        })
+        .build();
+    for params in queries {
+        // clone: the settlement reads the parameters the failure names
+        let settlement = settled(params.clone(), &part).await;
+        let narrowing = settlement.narrowing.as_ref().expect("a filter");
+        let mut listing = vec![TemporalHistory::Instances(part.clone())];
+        narrowing.narrow(&mut listing, &contributed());
+        let mut listed: Vec<(String, Option<DateTime<Utc>>)> = listing
+            .iter()
+            .filter_map(TemporalHistory::instances)
+            .flat_map(TemporalDocument::instances)
+            .map(|(name, instance)| (name.to_string(), instance.instant_on(TimeProp::Observed)))
+            .collect();
+        listed.sort_unstable();
+        let rule = narrowing.rule();
+        let entity = rule.of_entity(part.id(), part.types());
+        let merged = AnsweredInstances::within(vec![part.clone()], Vec::new(), window, &ReturnedAttributes::Every).settle(
+            Vec::new(),
+            Some(entity),
+            DateTime::UNIX_EPOCH,
+        );
+        let mut aggregated: Vec<(String, Option<DateTime<Utc>>)> =
+            merged.aggregated.iter().map(|row| (row.attribute_name.to_string(), row.observed_at)).collect();
+        aggregated.sort_unstable();
+        pretty_assertions::assert_eq!(aggregated, listed, "{:?}", params.q);
+        pretty_assertions::assert_eq!(aggregated.len() + merged.keys.len(), part.instance_count());
+        assert!(!merged.keys.is_empty(), "{:?} leaves an instance out", params.q);
+    }
 }

@@ -18,6 +18,7 @@
 //!   `pick` keeps.
 
 use crate::projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm};
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use iri_rs::IriBuf;
 
 /// The Attributes a response to a request can hold.
@@ -59,6 +60,17 @@ impl<'q> ReturnedAttributes<'q> {
         ReturnedAttributes::Every
     }
 
+    /// Whether the Attribute `name` is among them.
+    #[must_use]
+    pub fn hold(&self, name: &AttributeName) -> bool {
+        let named = |iris: &[&IriBuf]| iris.iter().any(|iri| iri.as_str() == name.as_str());
+        match self {
+            ReturnedAttributes::Every => true,
+            ReturnedAttributes::Named(iris) => named(iris),
+            ReturnedAttributes::AllBut(iris) => !named(iris),
+        }
+    }
+
     /// The names a read narrowed to these Attributes compares: those kept, or
     /// those taken away; none when every Attribute is returned.
     #[must_use]
@@ -77,6 +89,7 @@ mod tests {
         expanded_projection_term::ExpandedProjectionTerm,
         returned_attributes::ReturnedAttributes,
     };
+    use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
 
@@ -101,6 +114,20 @@ mod tests {
     #[test]
     fn a_request_naming_no_list_returns_every_attribute() {
         assert_eq!(ReturnedAttributes::of(&ExpandedProjection::default(), &[]), ReturnedAttributes::Every);
+    }
+
+    #[test]
+    fn a_name_is_held_as_the_list_keeps_it() {
+        let a = iri("a");
+        let name = |term: &str| iri(term).as_str().parse::<AttributeName>().expect("an Attribute");
+        for (returned, held) in [
+            (ReturnedAttributes::Every, (true, true)),
+            (ReturnedAttributes::Named(vec![&a]), (true, false)),
+            (ReturnedAttributes::AllBut(vec![&a]), (false, true)),
+            (ReturnedAttributes::Named(Vec::new()), (false, false)),
+        ] {
+            assert_eq!((returned.hold(&name("a")), returned.hold(&name("b"))), held, "{returned:?}");
+        }
     }
 
     #[test]

@@ -145,6 +145,7 @@ pub mod linked_entity;
 pub mod linked_holders;
 pub mod linked_temporal_fixtures;
 pub mod linked_temporal_hop;
+pub mod listed_and_counted;
 pub mod load_outcome;
 pub mod load_run;
 pub mod maintenance_seed;
