@@ -46,17 +46,26 @@ fn instant(hour: u32) -> String {
     format!("2026-11-06T{hour:02}:00:00Z")
 }
 
+/// The evolution of `room` with the Scope history `events` and `readings`.
+///
+/// # Errors
+///
+/// Returns the error of the build when a member is not valid.
+pub fn evolution_in_scopes(room: &Room, events: &[ScopeEvent], readings: &[Reading]) -> Result<TemporalEntity<Input>> {
+    let mut evolution = room.evolution(readings)?;
+    evolution.scope = events.iter().map(|event| event.instance()).collect::<Result<_>>()?;
+    Ok(evolution)
+}
+
 /// The evolution of `room` with the Scope history `events` and a temperature at each hour of `hours`, whose value is the
 /// hour.
 ///
 /// # Errors
 ///
-/// Returns the error of the build when a member is not valid.
+/// As for [`evolution_in_scopes`].
 pub fn scoped_evolution(room: &Room, events: &[ScopeEvent], hours: &[u32]) -> Result<TemporalEntity<Input>> {
     let readings: Vec<Reading> = hours.iter().map(|hour| Reading::new("temperature", i64::from(*hour), *hour)).collect();
-    let mut evolution = room.evolution(&readings)?;
-    evolution.scope = events.iter().map(|event| event.instance()).collect::<Result<_>>()?;
-    Ok(evolution)
+    evolution_in_scopes(room, events, &readings)
 }
 
 /// Creates `room` at `broker` with what [`scoped_evolution`] gives it.

@@ -7,6 +7,8 @@
 //! whoever held it, and compacted once, under the client's context, when the
 //! answer is written.
 
+/// The instances another holder answered, joining the ones held.
+mod joined_instances;
 /// Which instances `lastN` keeps, of an evolution held whole or read page after page.
 pub mod last_instances;
 /// The reified Scope among the instances of an evolution.
@@ -14,12 +16,12 @@ pub mod scope_history;
 
 use crate::{
     entity_system_times::EntitySystemTimes,
-    temporal::temporal_document::scope_history::{retain_valid_events, scope_instant},
+    temporal::temporal_document::{
+        joined_instances::{Joining, join_instances},
+        scope_history::{retain_valid_events, scope_instant},
+    },
 };
-use andromeda_ngsi_ld_entity::{
-    document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember, instance_document::InstanceDocument},
-    history::instance_recency::InstanceRecency,
-};
+use andromeda_ngsi_ld_entity::document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember, instance_document::InstanceDocument};
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::AttributeType,
@@ -30,15 +32,16 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
-use std::{cmp::Ordering, collections::HashMap, mem};
+use std::{collections::HashMap, mem};
 
 /// How the history another holder contributed joins the one already held
 /// (clauses 4.3.6.2 and 5.7.3.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeMode {
     /// An inclusive, exclusive or redirecting holder: every instance it holds
-    /// joins, one carrying an `instanceId` already held counting once, as the
-    /// more current of the two (clause 4.5.5.3).
+    /// joins, one held already counting once, as the more current of the two
+    /// (clause 4.5.5.3). Two are one by their `instanceId`, or, where either
+    /// carries none, by what they hold and the instant they stand at.
     Inclusive,
     /// An auxiliary holder: clause 5.7.3.4 adds its data "only when the
     /// Attribute instance, whose value of the timeproperty [...] is not
@@ -284,16 +287,11 @@ impl TemporalDocument {
             self.emptied.shift_remove(&name);
             match self.entity.attributes_mut().get_mut(&name) {
                 Some(AttributeMember::Instances(held)) => {
-                    let mut changed = false;
-                    for instance in received {
-                        match place(held, instance, mode, timeproperty) {
-                            Placement::Joined | Placement::Replaced => changed = true,
-                            Placement::Left => {}
-                        }
-                    }
-                    if changed {
-                        let place = if name.is_scope() { scope_instant } else { InstanceDocument::instant_on };
-                        held.sort_by_key(|instance| place(instance, timeproperty));
+                    let place = if name.is_scope() { scope_instant } else { InstanceDocument::instant_on };
+                    let stands = |instance: &InstanceDocument| place(instance, timeproperty);
+                    match join_instances(held, received, mode, stands) {
+                        Joining::Changed => held.sort_by_key(stands),
+                        Joining::Unchanged => {}
                     }
                 }
                 Some(AttributeMember::Remove) | None => {
@@ -315,57 +313,6 @@ impl TemporalDocument {
             if let (true, Some(family)) = (instances.is_empty(), family) {
                 self.emptied.entry(name.clone()).or_insert(family); // clone: the record outlives this borrow of the document's attributes, so it owns the key
             }
-        }
-    }
-}
-
-/// What placing one instance another holder contributed did to the instances
-/// held for its attribute.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Placement {
-    /// It was added beside them.
-    Joined,
-    /// It stands in place of the held instance carrying its `instanceId`.
-    Replaced,
-    /// It was left out.
-    Left,
-}
-
-/// Place `candidate` among the `held` instances of its attribute under `mode`.
-///
-/// Two holders answering one `instanceId` with different data are in
-/// conflict, and clause 4.5.5.3 keeps the more current: the held instance
-/// stays unless the candidate's `observedAt`, then its `modifiedAt`, is the
-/// more recent.
-fn place(held: &mut Vec<InstanceDocument>, candidate: InstanceDocument, mode: MergeMode, timeproperty: TimeProp) -> Placement {
-    match (mode, candidate.instance_id()) {
-        (MergeMode::Inclusive, Some(id)) => match held.iter_mut().find(|instance| instance.instance_id() == Some(id)) {
-            None => {
-                held.push(candidate);
-                Placement::Joined
-            }
-            Some(standing) if InstanceRecency::of_document(standing).order(&InstanceRecency::of_document(&candidate)) == Ordering::Less => {
-                *standing = candidate;
-                Placement::Replaced
-            }
-            Some(_) => Placement::Left,
-        },
-        (MergeMode::Inclusive, None) => {
-            held.push(candidate);
-            Placement::Joined
-        }
-        (MergeMode::Auxiliary, _) => {
-            let Some(instant) = candidate.instant_on(timeproperty) else {
-                return Placement::Left;
-            };
-            let taken = held
-                .iter()
-                .any(|instance| instance.dataset_id() == candidate.dataset_id() && instance.instant_on(timeproperty) == Some(instant));
-            if taken {
-                return Placement::Left;
-            }
-            held.push(candidate);
-            Placement::Joined
         }
     }
 }

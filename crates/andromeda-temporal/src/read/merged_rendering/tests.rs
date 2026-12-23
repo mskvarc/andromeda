@@ -167,6 +167,44 @@ async fn aggregation_over_sources_uses_the_merged_instances() {
     assert!(rendering.warnings.is_empty(), "{:?}", rendering.warnings);
 }
 
+/// Clause 4.5.7: a source may answer an instance without an `instanceId`. One
+/// two answers hold, or one of the documents the groups are keyed by, reaches
+/// the store once, and two readings of one instant both do.
+#[tokio::test]
+async fn an_instance_two_answers_hold_is_aggregated_once() {
+    let speeds = |values: &'static [i64]| async move {
+        let instances: Vec<Value> = values
+            .iter()
+            .map(|value| json!({"type": "Property", "value": value, "observedAt": "2024-01-01T00:30:00Z"}))
+            .collect();
+        document(json!({"id": "urn:ngsi-ld:T:A", "type": "Thing", "speed": instances})).await
+    };
+    let broker = Arc::new(StubBroker::new([(uri("urn:ngsi-ld:T:A"), Vec::new())]).aggregating(vec![aggregate_of_the_merged_instances(3)]));
+    service_over(Arc::clone(&broker), None)
+        .render_merged_aggregations(
+            &live_target(),
+            &aggregated_query(),
+            QueryReading {
+                context: &context(),
+                language_targeting: LanguageTargeting::Specification,
+            },
+            vec![EntityParts {
+                entity_id: uri("urn:ngsi-ld:T:A"),
+                local: LocalPart::Included,
+                answered: vec![speeds(&[1, 2]).await, speeds(&[1, 2, 3]).await],
+                keys: vec![speeds(&[3]).await],
+            }],
+        )
+        .await
+        .expect("the merged aggregation renders");
+    let handed: Vec<TemporalValue> = broker.merged_answers().into_iter().map(|row| row.value).collect();
+    let expected = [1, 2, 3].map(|value| TemporalValue::Number {
+        number: JsonNumber::from(value),
+        datatype: None,
+    });
+    assert_eq!(handed, expected);
+}
+
 /// Clause 5.7.4.4: without split entities a local part that failed the filters
 /// is no part of the entity merged into S4, so the store is told to leave this
 /// broker's instances out and the entity is named by the types its answered
@@ -304,31 +342,37 @@ async fn an_entity_no_part_holds_in_the_window_is_not_rendered() {
 }
 
 /// The filters and step S8 of clause 5.7.4.4 leave out instances of an entity
-/// and never the entity: a source that applied them answers it bare.
+/// and never the entity: a source that applied them answers it bare, or with the
+/// Scope it was in before the window.
 #[tokio::test]
 async fn a_bare_entity_is_rendered_for_the_query_that_may_have_emptied_it() {
     for (query, rendered) in [("", 0), ("scopeQ=/Madrid", 0), ("datasetId=@none", 1), ("q=speed%3E2%3Bspeed%3C2", 1)] {
         let window = "timerel=after&timeAt=2024-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=avg";
-        let params = serde_urlencoded::from_str(&format!("{window}&{query}")).expect("a valid temporal query");
-        let bare = document(json!({"id": "urn:ngsi-ld:T:A", "type": "Basin"})).await;
-        let rendering = service_over(Arc::new(StubBroker::new([])), None)
-            .render_merged_aggregations(
-                &live_target(),
-                &admitted(params),
-                QueryReading {
-                    context: &context(),
-                    language_targeting: LanguageTargeting::Specification,
-                },
-                vec![EntityParts {
-                    entity_id: uri("urn:ngsi-ld:T:A"),
-                    local: LocalPart::Excluded,
-                    answered: vec![bare],
-                    keys: Vec::new(),
-                }],
-            )
-            .await
-            .expect("the merged aggregation renders");
-        assert_eq!(rendering.entities.len(), rendered, "{query}: {rendering:?}");
+        let before = json!([{"type": "Property", "value": "/a", "observedAt": "2023-12-01T00:00:00Z"}]);
+        for answer in [
+            json!({"id": "urn:ngsi-ld:T:A", "type": "Basin"}),
+            json!({"id": "urn:ngsi-ld:T:A", "type": "Basin", "scope": before}),
+        ] {
+            let params = serde_urlencoded::from_str(&format!("{window}&{query}")).expect("a valid temporal query");
+            let rendering = service_over(Arc::new(StubBroker::new([])), None)
+                .render_merged_aggregations(
+                    &live_target(),
+                    &admitted(params),
+                    QueryReading {
+                        context: &context(),
+                        language_targeting: LanguageTargeting::Specification,
+                    },
+                    vec![EntityParts {
+                        entity_id: uri("urn:ngsi-ld:T:A"),
+                        local: LocalPart::Excluded,
+                        answered: vec![document(answer).await],
+                        keys: Vec::new(),
+                    }],
+                )
+                .await
+                .expect("the merged aggregation renders");
+            assert_eq!(rendering.entities.len(), rendered, "{query}: {rendering:?}");
+        }
     }
 }
 

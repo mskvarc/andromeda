@@ -2,10 +2,11 @@
 //!
 //! Every holder's history is the entity's history in the expanded form, so
 //! two holders' parts of one entity are put together as the model puts
-//! histories together: instances are united, one carrying an `instanceId`
-//! already held counting once, and an auxiliary holder fills only the instants
-//! no other holder has (clauses 4.3.6.2 and 5.7.3.4), which makes an entity
-//! only auxiliary holders answered for theirs whole. Clauses 5.7.3.4 and
+//! histories together: instances are united, one that several answers hold
+//! counting once, and an auxiliary holder fills only the instants no other
+//! holder has (clauses 4.3.6.2 and 5.7.3.4), which makes an entity only
+//! auxiliary holders answered for theirs whole. Two registrations may lead to
+//! one holder, which then answers each of them. Clauses 5.7.3.4 and
 //! 5.7.4.4 merge a source's data into the set the temporal query has already
 //! narrowed, so what a source answers outside the request's window is left
 //! out as it joins, as the local read leaves out its own: an instance with no

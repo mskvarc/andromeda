@@ -12,7 +12,7 @@
 
 use crate::{
     aggregation_eligibility::ensure_aggregation_eligible,
-    answered_history::answered_history,
+    answered_history::{AnsweredHistory, answered_history},
     error::TemporalError,
     group_naming::with_named_terms,
     grouping_depth::grouping_depth,
@@ -28,7 +28,11 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, entity_compactor::EntityCompactor};
 use andromeda_ngsi_ld_entity::entity_types::distinct_types;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{aggregation_row::TemporalAggregationRow, temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::temporal::{
+    aggregation_row::TemporalAggregationRow,
+    temporal_document::{MergeMode, TemporalDocument},
+    temporal_history::TemporalHistory,
+};
 use andromeda_ngsi_ld_query::{
     projection::attrs_selection::AttrsAdmission,
     temporal::{compiled::CompiledTemporalQuery, emptied_entity::EmptiedEntity, source_answers::SourceAnswers, window::TemporalWindow},
@@ -43,8 +47,8 @@ use chrono::Utc;
 pub struct MergedRendering {
     /// One aggregated representation per entity the query selects.
     pub entities: Vec<TemporalHistory>,
-    /// One warning per answered part, or entity, that could not be read or
-    /// rendered (clause 6.3.17).
+    /// One warning per entity that could not be rendered, or not of every
+    /// instance answered of it (clause 6.3.17).
     pub warnings: Vec<TemporalQueryWarning>,
 }
 
@@ -61,6 +65,10 @@ impl TemporalService {
     /// An answer without an instance is of an entity its source selected and `q`,
     /// the geo-query or the `datasetId`s left none there, so it joins the others
     /// and gives the entity its types.
+    ///
+    /// An instance several sources answered is aggregated once, whether or not it
+    /// carries an `instanceId`. The store leaves out one that carries the
+    /// `instanceId` of a local instance.
     ///
     /// The key instances of a part take no part in the entity but for the group
     /// its aggregated instances fall in: they give it no type and hold nothing
@@ -84,7 +92,8 @@ impl TemporalService {
     /// different parts refuse the request as instances of one part do. A value
     /// that names no group, or the group of another, refuses it too. An
     /// attribute no part holds refuses nothing. Any other failure of one
-    /// entity or one part is a warning.
+    /// entity is a warning, and so are the instances the model does not admit,
+    /// which are left out of it.
     pub async fn render_merged_aggregations(
         &self,
         target: &ContextTarget,
@@ -118,34 +127,17 @@ impl TemporalService {
             keys,
         } in parts
         {
-            let mut rows = Vec::new();
+            let joined = JoinedAnswers::of(answered, keys, compiled.window, emptied_parts);
             let mut named: Vec<EntityTypeName> = local_types.remove(&entity_id).unwrap_or_default();
-            let mut held_elsewhere = false;
-            for answer in answered {
-                let joins = holds_data_in(&answer, compiled.window) || (answer.instance_count() == 0 && emptied_parts == EmptiedEntity::Answered);
-                held_elsewhere |= joins;
-                match answered_history(answer, recorded_at) {
-                    Ok(history) => {
-                        rows.extend(history.rows);
-                        if joins {
-                            named.extend(history.entity_types);
-                        }
-                    }
-                    Err(error) => rendering.warnings.push(unreadable(&entity_id, error)),
-                }
-            }
+            named.extend(joined.types);
             let entity_types = distinct_types(named);
             // An entity `q`, the geo-query, `datasetId` or the projection left no
             // instance to aggregate still answers when the window selects history
             // of it. One selected here that no part names a type of was deleted
             // since.
-            let held = (local == LocalPart::Included && !entity_types.is_empty()) || held_elsewhere;
-            for answer in keys {
-                match answered_history(answer, recorded_at) {
-                    Ok(history) => rows.extend(history.rows),
-                    Err(error) => rendering.warnings.push(unreadable(&entity_id, error)),
-                }
-            }
+            let held = (local == LocalPart::Included && !entity_types.is_empty()) || joined.in_the_entity;
+            let AnsweredHistory { rows, refusal } = answered_history(joined.document, recorded_at);
+            rendering.warnings.extend(refusal.map(|error| unreadable(&entity_id, error)));
             let aggregated = match self
                 .reader
                 .query_merged_entity_aggregation(&scope, &entity_id, local, &entity_types, &compiled, &rows)
@@ -220,6 +212,40 @@ async fn write_entities(
         }
     }
     Ok(())
+}
+
+/// What the sources answered of one entity, an instance several of them hold
+/// once.
+struct JoinedAnswers {
+    /// The instances of every part, and the ones the aggregates are keyed by.
+    document: TemporalDocument,
+    /// The types the parts in the entity name.
+    types: Vec<EntityTypeName>,
+    /// Whether any part is in the entity.
+    in_the_entity: bool,
+}
+
+impl JoinedAnswers {
+    /// The parts `answered` and the key instances `keys`, put together for a
+    /// read of `window`; `emptied` says whether a part without an instance is in
+    /// the entity.
+    fn of(answered: Vec<TemporalDocument>, keys: Vec<TemporalDocument>, window: TemporalWindow, emptied: EmptiedEntity) -> JoinedAnswers {
+        let mut joined = JoinedAnswers {
+            document: TemporalDocument::default(),
+            types: Vec::new(),
+            in_the_entity: false,
+        };
+        for answer in &answered {
+            if holds_data_in(answer, window) || (!answer.holds_data() && emptied == EmptiedEntity::Answered) {
+                joined.in_the_entity = true;
+                joined.types.extend(answer.types().iter().cloned()); // clone: the part moves into the document of them all
+            }
+        }
+        for answer in answered.into_iter().chain(keys) {
+            joined.document.merge(answer, MergeMode::Inclusive, window.timeproperty);
+        }
+        joined
+    }
 }
 
 /// Whether the part `answer` is in the entity a read of `window` merges:

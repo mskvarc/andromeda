@@ -123,6 +123,32 @@ async fn the_pages_of_one_entity_are_put_together() {
     assert_eq!(speed_instances(&answer.entities[0]), 2);
 }
 
+/// Every page of a history carries its Scopes, and a resumed one the instances
+/// at the instant it opens at (clause 6.3.10). A source that names neither by an
+/// `instanceId` answers them again all the same, and two readings of one instant
+/// stay two.
+#[tokio::test]
+async fn what_a_resumed_page_repeats_without_an_instance_id_counts_once() {
+    let page = |instances: &[(u32, u32)]| {
+        let speed: Vec<Value> = instances
+            .iter()
+            .map(|(value, day)| json!({"type": "Property", "value": value, "observedAt": format!("2020-01-{day:02}T00:00:00Z")}))
+            .collect();
+        let scope = json!([
+            {"type": "Property", "value": "/a", "observedAt": "2020-01-01T00:00:00Z"},
+            {"type": "Property", "value": "/b", "observedAt": "2020-01-03T00:00:00Z"}
+        ]);
+        json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "scope": scope, "speed": speed})
+    };
+    let body = json!([page(&[(1, 1), (2, 2), (2, 2)]), page(&[(2, 2), (2, 2), (3, 3)])]).to_string();
+    let answer = answered(&body, ContextSpec::core_only(), &ContextSpec::core_only()).await;
+    assert_eq!(speed_instances(&answer.entities[0]), 4);
+    let TemporalHistory::Instances(document) = &answer.entities[0] else {
+        panic!("a history of instances");
+    };
+    assert_eq!(document.instance_count(), 4 + 2);
+}
+
 /// An aggregate names no IRI, so it is respelled: each name is expanded under
 /// the context the source spelled it in and compacted under the client's.
 #[tokio::test]

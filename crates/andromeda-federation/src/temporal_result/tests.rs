@@ -568,3 +568,51 @@ async fn a_source_entity_with_a_scope_in_force_and_nothing_in_the_window_does_no
     let retrieved = merge_temporal_retrieve_results(None, answers().await, after_the_fifth);
     assert!(retrieved.is_none(), "{retrieved:?}");
 }
+
+/// `instance` as a broker answers it under `sysAttrs`, stamped at `hour` of
+/// January 20.
+fn stamped(mut instance: Value, hour: u32) -> Value {
+    for time in ["createdAt", "modifiedAt"] {
+        instance[time] = json!(format!("2024-01-20T{hour:02}:00:00Z"));
+    }
+    instance
+}
+
+/// Clause 4.5.7 lets a holder answer an instance without an `instanceId`, and a
+/// Scope has none (clause 4.5.6). One that several answers hold is one instance,
+/// whether two registrations lead to its holder or two holders recorded it, and
+/// whichever answered first. The Scope in force when the window opens is no
+/// exception.
+#[tokio::test]
+async fn an_instance_several_answers_hold_is_listed_once() {
+    let zone = |hour: u32, scope: Vec<Value>, speed: Vec<Value>| async move {
+        let [scope, speed] = [scope, speed].map(|instances| instances.into_iter().map(|instance| stamped(instance, hour)).collect::<Vec<_>>());
+        history(json!({"id": "urn:a", "type": "T", "scope": scope, "speed": speed})).await
+    };
+    let here = zone(1, vec![scoped("/a", 1), scoped("/b", 6)], vec![observed(1, 6, Some("urn:i1"))]).await;
+    let there = zone(
+        2,
+        vec![scoped("/a", 1), scoped("/c", 8)],
+        vec![observed(1, 6, None), observed(2, 7, None), observed(3, 7, None)],
+    )
+    .await;
+    let window = observed_within(TimeInterval::After(january(5)));
+    for order in [[&here, &there, &there], [&there, &here, &there], [&there, &there, &here]] {
+        for held_here in [0, 1] {
+            let (local, sources) = order.split_at(held_here);
+            let local = || local.first().map(|held| TemporalHistory::clone(held));
+            let answers = || {
+                sources
+                    .iter()
+                    .map(|answer| forwarded(ForwardingMode::Inclusive, vec![TemporalHistory::clone(answer)]))
+                    .collect::<Vec<_>>()
+            };
+            let queried = merge_temporal_query_results(local().into_iter().collect(), answers(), window, EmptiedEntity::LeftOut);
+            let retrieved = merge_temporal_retrieve_results(local(), answers(), window).expect("an entity");
+            for merged in [&queried[0], &retrieved] {
+                assert_eq!(scope_days(merged), [1, 6, 8]);
+                assert_eq!(speed_instants(merged), [january(6), january(7), january(7)]);
+            }
+        }
+    }
+}

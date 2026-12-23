@@ -307,7 +307,8 @@ pub trait TemporalHistoryReader: Send + Sync {
     /// "aggregated values of Attribute instances" of the aggregated entity,
     /// which is one aggregation over the union of the parts, never a union of
     /// per-part aggregates. An instance a local one already carries the
-    /// `instanceId` of is the same instance and counts once (clause 4.5.7).
+    /// `instanceId` of is the same instance and counts once (clause 4.5.7);
+    /// `answered` holds one several sources answered once already.
     /// `local` says whether the instances held in this view are a part of the
     /// merged entity at all; when they are not, or when this view holds none of
     /// the entity, `entity_types` names it.

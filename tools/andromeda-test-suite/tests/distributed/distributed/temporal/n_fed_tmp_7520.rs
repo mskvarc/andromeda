@@ -6,16 +6,18 @@ use andromeda_test_suite::{
     broker_role::BrokerRole,
     cleanup::Cleanup,
     namespace::Namespace,
+    outcome::Upserted,
     peer_role::PeerRole,
     raw_temporal,
     room_readings::{Reading, Room, WINDOW},
+    scoped_rooms::{ScopeEvent::Set, evolution_in_scopes},
     shared_averages::rooms_at,
 };
 use googletest::prelude::*;
 use http::StatusCode;
 use std::slice;
 
-/// Pins: over Room 1, whose temperatures 10 and 50 and humidity broker B holds, Room 2, whose same temperatures broker A
+/// Pins: over Room 1, whose Scope, temperatures 10 and 50 and humidity broker B holds, Room 2, whose same temperatures broker A
 /// and humidity broker B hold, and Room 3, whose temperatures 25 and 50 broker B holds, Query Temporal Evolution under
 /// `splitEntities` with attrs=temperature and q=temperature>20;temperature<30 answers and counts the three Rooms, Rooms 1
 /// and 2 with their `id` and `type` alone and Room 3 with the 25, as `temporalValues`, under lastN=1 and as
@@ -35,7 +37,8 @@ async fn n_fed_tmp_7520_an_entity_left_no_listed_instance_by_the_filter_is_answe
     let outside = [Reading::new("temperature", 10, 8), Reading::new("temperature", 50, 9)];
     let humidity = Reading::new("humidity", 40, 8);
     let rooms = [Room::of(&namespace, 1)?, Room::of(&namespace, 2)?, Room::of(&namespace, 3)?];
-    rooms[0].hold(&broker_b, &[outside.as_slice(), slice::from_ref(&humidity)].concat()).await?;
+    let scoped = evolution_in_scopes(&rooms[0], &[Set("/a", 6)], &[outside.as_slice(), slice::from_ref(&humidity)].concat())?;
+    broker_b.temporal().create_or_update(&scoped).send().await?.created()?;
     rooms[1].hold(&broker, &outside).await?;
     rooms[1].hold(&broker_b, &[humidity]).await?;
     rooms[2]

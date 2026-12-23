@@ -305,7 +305,7 @@ fn staged_key(position: usize) -> i64 {
     STAGED_KEY_CEILING.saturating_sub(i64::try_from(position).unwrap_or(i64::MAX))
 }
 
-/// The answered rows, an instance answered by several sources once.
+/// The answered rows, each `instanceId` once: one answer may list it twice.
 fn distinct_instances(answered: &[TemporalHistoryRow]) -> Vec<&TemporalHistoryRow> {
     let mut seen = HashSet::new();
     answered

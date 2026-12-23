@@ -238,6 +238,15 @@ mod tests {
         assert_eq!(document.entity().attributes().keys().map(AttributeName::as_str).collect::<Vec<_>>(), [SPEED]);
     }
 
+    /// Clause 5.7.3.4: an auxiliary holder's removal is added where no Scope event
+    /// of another holder stands at its `deletedAt`.
+    #[test]
+    fn an_auxiliary_removal_joins_where_no_scope_event_stands() {
+        let mut document = zone(&[], vec![observed(1), observed(5)]);
+        document.merge(zone(&[], vec![removed(3), removed(5)]), MergeMode::Auxiliary, TimeProp::Observed);
+        assert_eq!(held(&document), (vec![], vec![1, 3, 5]));
+    }
+
     /// Clause 4.5.7: a removed Scope has the instant of its `deletedAt`.
     #[test]
     fn a_merge_lists_a_removed_scope_where_it_was_removed() {

@@ -78,10 +78,9 @@ pub(super) async fn set_selecting_instances_apart(
 /// entities by them.
 ///
 /// An entity its registration also answered the query with is only selected by
-/// them: that answer already holds the instances of the named datasets, and one
-/// without an `instanceId`, which clause 5.2.5 leaves optional, could not be
-/// told from its copy. An entity its registration left out of that answer holds
-/// none of them, and joins it. So does an instance past the `stop` of the page:
+/// them, since that answer already holds the instances of the named datasets. An
+/// entity its registration left out of that answer holds none of them, and joins
+/// it. So does an instance past the `stop` of the page:
 /// no part of the page is its copy, and it has the page name the attribute whose
 /// values the next one holds.
 fn select_by(history: &mut ForwardedHistory, answers: Vec<ForwardedTemporalEntities>, stop: Option<PageStop>) {
@@ -153,8 +152,8 @@ mod tests {
         entities.into_iter().filter_map(TemporalHistory::id).map(ToString::to_string).collect()
     }
 
-    /// An instance without an `instanceId` can't be told from its copy, so one
-    /// its registration answered already joins no answer a second time.
+    /// The answer of its registration holds the instances of the named datasets,
+    /// so an entity in it is only selected, and one left out of it joins.
     #[tokio::test]
     async fn an_instance_only_selects_the_entity_its_registration_answered() {
         let mut history = ForwardedHistory {

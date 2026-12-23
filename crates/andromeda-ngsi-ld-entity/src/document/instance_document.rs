@@ -5,6 +5,9 @@
 //! Null, and may carry the Temporal Evolution members `instanceId` and
 //! `deletedAt` (clauses 4.5.7, 5.6.11, 5.6.12).
 
+/// Whether two holders answered one instance of a Temporal Evolution.
+pub mod restatement;
+
 use crate::{
     document::{
         attribute_member::AttributeMember,
