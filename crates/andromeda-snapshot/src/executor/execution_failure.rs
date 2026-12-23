@@ -80,9 +80,11 @@ pub(super) enum ExecutionFailure<'error> {
         /// How many captured entities were not stored.
         count: usize,
     },
-    /// The temporal query asked for the aggregated representation, which
-    /// records no instance to capture.
-    #[error("a Snapshot cannot capture an aggregated temporal representation")]
+    /// The temporal query asked for aggregates, which are no instances local
+    /// operations could be executed on (clause 5.16.1.4).
+    #[error(
+        "a Snapshot holds no aggregates: it stores the instances a temporal query retrieves, and one with aggrMethods or aggrPeriodDuration retrieves none"
+    )]
     AggregatedRepresentation,
     /// The rest of a partial answer of the broker's own history cannot be read.
     #[error(transparent)]

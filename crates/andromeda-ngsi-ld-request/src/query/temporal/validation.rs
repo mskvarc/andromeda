@@ -234,6 +234,14 @@ impl TemporalQueryParameters {
         Ok(AdmittedTemporalRequest::admitted(self, filter))
     }
 
+    /// Whether the request holds a parameter of an aggregation: the `aggrMethods`
+    /// and `aggrPeriodDuration` of clause 4.5.19, or the `aggrGroupBy` of the
+    /// grouping extension.
+    #[must_use]
+    pub const fn holds_an_aggregation(&self) -> bool {
+        self.aggr_methods.is_some() || self.aggr_period_duration.is_some() || self.aggr_group_by.is_some()
+    }
+
     /// Whether `aggregatedValues` is named by the supported `format` or by the
     /// supported `options`, whichever of them wins the representation.
     ///

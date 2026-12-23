@@ -167,6 +167,11 @@ impl SnapshotExecutor {
             Ok(params) => params,
             Err(error) => return Ok(failure_detail(classify_parameter_error(&error).into_problem())),
         };
+        // The body of a query has no `format` that asks for aggregates, so its
+        // validation would refuse the parameters for the lack of one.
+        if params.holds_an_aggregation() {
+            return Ok(failure_detail(ExecutionFailure::AggregatedRepresentation.problem()));
+        }
         let interval = match TimeInterval::from_parts(params.timerel, params.time_at, params.end_time_at) {
             Ok(interval) => interval,
             Err(error) => return Ok(failure_detail(classify_query_error(&QueryError::from(error)).into_problem())),

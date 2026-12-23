@@ -160,6 +160,23 @@ mod tests {
         pretty_assertions::assert_eq!(params.last_n.map(NonZeroU32::get), Some(10));
     }
 
+    /// Table 5.2.23-1 has `aggrParams` for the aggregation, and Table 5.2.21-1 the
+    /// same parameters in the `temporalQ`.
+    #[test]
+    fn a_body_holds_an_aggregation_in_either_place() {
+        for (in_temporal_q, beside_it, expected) in [
+            ("", "", false),
+            (r#","lastN":5"#, "", false),
+            ("", r#","aggrParams":{"aggrMethods":"max"}"#, true),
+            (r#","aggrMethods":"max""#, "", true),
+            (r#","aggrPeriodDuration":"PT1H""#, "", true),
+        ] {
+            let body = format!(r#"{{"type":"Query","temporalQ":{{"timerel":"after","timeAt":"2024-01-01T00:00:00Z"{in_temporal_q}}}{beside_it}}}"#);
+            let params = TemporalQueryParameters::try_from(canonical(&body)).expect("applicable temporal query");
+            pretty_assertions::assert_eq!(params.holds_an_aggregation(), expected, "{body}");
+        }
+    }
+
     /// Clause 5.7.4.3: the context source filter is an input of the temporal
     /// query, and the canonical body carries it under the same `csf` member
     /// the entity query reads.
