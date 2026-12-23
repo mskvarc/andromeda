@@ -11,6 +11,11 @@
 //! a filter leaves no instance is captured without one, as the query answers it.
 //! `lastN` is last: it counts the instances every other step left.
 //!
+//! The history of this broker can hold two instances under one `instanceId`, and a
+//! read of it answers both. The identifier names one (clause 4.5.2.2), so the part
+//! held here comes to the merge with the more current of them, as the part of every
+//! source does.
+//!
 //! The parts of an entity can take several pages, and several queries can retrieve
 //! it. An instance the branch holds is stored again only in a more current version
 //! (clause 4.5.5.3), and counts once towards `lastN`, where the pages of the query
@@ -95,18 +100,22 @@ pub(super) async fn reduced_page(
     temporal: &TemporalService,
     capture: &TemporalCapture<'_>,
     pass: CapturePass<'_>,
-    parts: PageParts,
+    mut parts: PageParts,
     selection: PageSelection<'_>,
     mut others: OtherPages<'_>,
 ) -> Result<ReducedPage, SnapshotError> {
+    let timeproperty = pass.params.timeproperty_or_default();
+    for history in &mut parts.held_here {
+        match history {
+            TemporalHistory::Instances(document) => document.settle_versions(timeproperty),
+            TemporalHistory::Aggregates(_) => {}
+        }
+    }
     let mut merged = merge_temporal_query_results(
         parts.held_here,
         parts.answered,
         SourceNarrowing {
-            window: TemporalWindow::builder()
-                .interval(pass.interval)
-                .timeproperty(pass.params.timeproperty_or_default())
-                .build(),
+            window: TemporalWindow::builder().interval(pass.interval).timeproperty(timeproperty).build(),
             // A capture gathers instances alone.
             duration: None,
             emptied: parts.emptied,

@@ -3,9 +3,8 @@
 //!
 //! One holder answers an instance once, so what it answered on one page is none of
 //! what it answered on another, however alike the two are. Only the parts of two
-//! holders can restate each other. This broker has one version of each instance. A
-//! source may gather its answer from others and give two versions of one on two
-//! pages, as a broker does that federates.
+//! holders can restate each other. Two versions of an instance that carry one
+//! `instanceId` are told by it, whoever answers them.
 
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use std::collections::HashMap;
@@ -42,11 +41,6 @@ impl EntityHolders {
         }
     }
 
-    /// Whether a source has a part of the entity `entity_id`.
-    pub(super) fn is_at_a_source(&self, entity_id: &Identifier) -> bool {
-        self.0.get(entity_id).is_some_and(|holders| *holders != Holders::One(Holder::Here))
-    }
-
     /// Whether the entity `entity_id` is held in parts.
     pub(super) fn is_in_parts(&self, entity_id: &Identifier) -> bool {
         self.0.get(entity_id) == Some(&Holders::Several)
@@ -64,22 +58,18 @@ mod tests {
     #[test]
     fn an_entity_is_in_parts_once_two_holders_have_one() {
         let source = |number| Holder::Source(Some(identifier(number)));
-        for (met, at_a_source, in_parts) in [
-            (vec![], false, false),
-            (vec![Holder::Here, Holder::Here], false, false),
-            (vec![source(1), source(1)], true, false),
-            (vec![source(1), source(2), source(1)], true, true),
-            (vec![Holder::Here, source(1)], true, true),
+        for (met, in_parts) in [
+            (vec![], false),
+            (vec![Holder::Here, Holder::Here], false),
+            (vec![source(1), source(1)], false),
+            (vec![source(1), source(2), source(1)], true),
+            (vec![Holder::Here, source(1)], true),
         ] {
             let mut holders = EntityHolders::default();
             for holder in &met {
                 holders.note(&identifier(7), holder);
             }
-            assert_eq!(
-                (holders.is_at_a_source(&identifier(7)), holders.is_in_parts(&identifier(7))),
-                (at_a_source, in_parts),
-                "{met:?}"
-            );
+            assert_eq!(holders.is_in_parts(&identifier(7)), in_parts, "{met:?}");
         }
     }
 }

@@ -9,10 +9,11 @@
 //! the merge, and nothing of the history is held in memory for it.
 //!
 //! The branch is asked for no more than can be there. An entity it holds nothing of
-//! has nothing to settle, and one no source answered a part of has one version of
-//! each instance. The pages of a query without `lastN` over `observedAt` store the
-//! versions of an instance in the order clause 4.5.5.3 puts them in, and a write
-//! into the branch replaces the instance its `instanceId` names. Over `observedAt`
+//! has nothing to settle. The pages of a query without `lastN` over `observedAt`
+//! store the versions of an instance in the order clause 4.5.5.3 puts them in, and
+//! a write into the branch replaces the instance its `instanceId` names. Every other
+//! query can bring the older of two versions on the later page, one holder's
+//! included. Over `observedAt`
 //! and `deletedAt` whatever restates an instance stands at its instant, on its
 //! page. Over the two others it can stand on another page, once the entity is held
 //! in parts: two alike of one holder are two. An entity another query of the
@@ -187,7 +188,7 @@ impl StoredBefore<'_> {
         };
         let (by_moment, scope) = if self.histories.stored.contains(entity_id) {
             (restated, SoughtScope::Events)
-        } else if self.captured.contains(entity_id) && self.holders.is_at_a_source(entity_id) {
+        } else if self.captured.contains(entity_id) {
             let by_moment = match self.unsettled_on? {
                 TimeProp::Created | TimeProp::Modified if self.holders.is_in_parts(entity_id) => restated,
                 TimeProp::Observed | TimeProp::Deleted | TimeProp::Created | TimeProp::Modified => SoughtByMoment::None,

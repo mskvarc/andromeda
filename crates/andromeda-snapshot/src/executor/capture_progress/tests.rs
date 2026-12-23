@@ -727,6 +727,41 @@ async fn a_scope_event_two_holders_recorded_is_stored_once() {
     }
 }
 
+/// Clause 4.5.2.2: an `instanceId` names one instance, so of two this broker holds
+/// under one the more current is stored (clause 4.5.5.3), whether they stand on one
+/// page or on two, whichever way the pages run and whatever they follow.
+#[tokio::test]
+async fn of_two_instances_held_here_under_one_id_the_more_current_is_stored() {
+    let recorded = |level: Value, day: u32| modified(created(level, day), day);
+    let filling = || (4..=9).map(|day| recorded(property(5, day), day));
+    let older = |day: u32| recorded(named(property(1, 3), "x"), day);
+    let current = |day: u32| recorded(named(property(2, 12), "x"), day);
+    for timeproperty in ["observedAt", "createdAt", "modifiedAt"] {
+        let members = json!({"timeproperty": timeproperty});
+        for (recorded_first, twice) in [("older", [older(3), current(12)]), ("current", [current(3), older(12)])] {
+            let here = Holder::of(filling().chain(twice).collect());
+            for last_n in [None, Some(30)] {
+                let asked = Asked {
+                    since: 1,
+                    members: &members,
+                    last_n,
+                };
+                for (label, here, times) in [
+                    ("one page", here.clone(), 1),
+                    ("one page, two queries", here.clone(), 2),
+                    ("several pages", here.clone().paging(3), 1),
+                    ("several pages, two queries", here.clone().paging(3), 2),
+                ] {
+                    let captured = captured_by(&vec![asked; times], &here, &[]).await;
+                    let label = format!("{label}, {timeproperty}, the {recorded_first} recorded first, lastN {last_n:?}");
+                    assert_eq!(captured.shared(), [(12, 2)], "{label}");
+                    assert_eq!(captured.levels.len(), 7, "{label}");
+                }
+            }
+        }
+    }
+}
+
 /// Clause 4.18: the Scope in force when the window opens is of the entity, though
 /// a source answers it with a page holding no instance of the entity. The latest
 /// set by then is in force, whichever holder set it, and one of a source without
