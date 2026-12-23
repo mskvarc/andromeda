@@ -151,10 +151,12 @@ impl<'p> HistoryProjection<'p> {
     /// Whether the projection leaves `history` an Entity member to write.
     ///
     /// `history` holds the Attributes the projection keeps and no other, so
-    /// one still held is a member.
+    /// one still held is a member, one without an instance on the page included.
     pub(crate) fn leaves_members(&self, history: &TemporalHistory) -> bool {
         let holds_members = match history {
-            TemporalHistory::Instances(document) => !document.entity().attributes().is_empty() || !document.system_times().is_empty(),
+            TemporalHistory::Instances(document) => {
+                !document.entity().attributes().is_empty() || !document.emptied().is_empty() || !document.system_times().is_empty()
+            }
             TemporalHistory::Aggregates(entity) => !entity.is_empty(),
         };
         self.list.keeps_keyword(Keyword::Id) || self.list.keeps_keyword(Keyword::Type) || holds_members

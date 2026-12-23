@@ -197,25 +197,30 @@ fn temporal_values_of_each_family_use_its_plural_member() {
 }
 
 /// Clause 4.5.9 with clause 6.3.10: an attribute whose instances all lie past
-/// the page's cut is still represented, by its family's member holding no pair.
+/// the page's cut is still represented, by its family's member holding no pair,
+/// and by the empty array of its datasets where the family isn't known.
 #[test]
 fn an_emptied_attribute_writes_an_empty_sequence() {
-    let TemporalBody::Evolution(mut entity) = evolution(json!({"fuel": [{"type": "Property", "value": 1, "observedAt": "2025-01-01T00:00:00Z"}]})) else {
+    let members = json!({"fuel": [{"type": "Property", "value": 1, "observedAt": "2025-01-01T00:00:00Z"}], "charge": []});
+    let TemporalBody::Evolution(mut entity) = evolution(members) else {
         panic!("an evolution is built");
     };
     entity.attrs.insert(
         AttributeName::from_str("speed").expect("a name"),
-        TemporalAttribute::emptied(AttributeType::Property),
+        TemporalAttribute::emptied(Some(AttributeType::Property)),
     );
     entity.attrs.insert(
         AttributeName::from_str("isParked").expect("a name"),
-        TemporalAttribute::emptied(AttributeType::Relationship),
+        TemporalAttribute::emptied(Some(AttributeType::Relationship)),
     );
     let body = TemporalBody::Evolution(entity);
     let result = written(&body, VALUES, None, None);
     assert_eq!(result["speed"], json!({"type": "Property", "values": []}));
     assert_eq!(result["isParked"], json!({"type": "Relationship", "objects": []}));
-    assert_eq!(written(&body, NORMALIZED, None, None)["speed"], json!([]));
+    assert_eq!(result["charge"], json!([]));
+    let normalized = written(&body, NORMALIZED, None, None);
+    assert_eq!(normalized["speed"], json!([]));
+    assert_eq!(normalized["charge"], json!([]));
 }
 
 /// Clause 4.5.9: a deletion has no instant on an observation axis, so its
@@ -288,7 +293,7 @@ fn an_emptied_language_property_is_a_property_under_lang() {
     };
     entity.attrs.insert(
         AttributeName::from_str("label").expect("a name"),
-        TemporalAttribute::emptied(AttributeType::LanguageProperty),
+        TemporalAttribute::emptied(Some(AttributeType::LanguageProperty)),
     );
     let body = TemporalBody::Evolution(entity);
     let filter = LanguageFilter::parse("nl").expect("a language filter");

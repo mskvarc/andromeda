@@ -62,18 +62,19 @@ pub struct TemporalDocument {
     entity: EntityDocument,
     /// The entity's own clause 4.8 system times.
     system_times: EntitySystemTimes,
-    /// The family of every attribute left without an instance, keyed by its
-    /// expanded name: an empty sequence no longer says whether it held
-    /// Properties or Relationships, which clause 4.5.9 still needs to name the
-    /// attribute's `type` and plural member.
-    emptied: IndexMap<AttributeName, AttributeType>,
+    /// The family of every attribute without an instance on the page, keyed by
+    /// its expanded name: an empty sequence does not say whether it holds
+    /// Properties or Relationships, which clause 4.5.9 needs to name the
+    /// attribute's `type` and plural member. `None` where the holder that named
+    /// the attribute said neither.
+    emptied: IndexMap<AttributeName, Option<AttributeType>>,
 }
 
 impl TemporalDocument {
     /// The evolution `entity` holds, with the system times and emptied
     /// attributes it carries beside it.
     #[must_use]
-    pub const fn new(entity: EntityDocument, system_times: EntitySystemTimes, emptied: IndexMap<AttributeName, AttributeType>) -> TemporalDocument {
+    pub const fn new(entity: EntityDocument, system_times: EntitySystemTimes, emptied: IndexMap<AttributeName, Option<AttributeType>>) -> TemporalDocument {
         TemporalDocument { entity, system_times, emptied }
     }
 
@@ -101,15 +102,26 @@ impl TemporalDocument {
         self.system_times
     }
 
-    /// The family of every attribute left without an instance.
+    /// The family of every attribute without an instance on the page, `None`
+    /// where it is not known.
     #[must_use]
-    pub const fn emptied(&self) -> &IndexMap<AttributeName, AttributeType> {
+    pub const fn emptied(&self) -> &IndexMap<AttributeName, Option<AttributeType>> {
         &self.emptied
+    }
+
+    /// Leave out the attributes without an instance: the evolution is the whole
+    /// of what its holder has in the interval, so there is nothing of them.
+    pub fn forget_emptied(&mut self) {
+        self.emptied.clear();
+        self.entity.attributes_mut().retain(|_, member| match member {
+            AttributeMember::Instances(instances) => !instances.is_empty(),
+            AttributeMember::Remove => true,
+        });
     }
 
     /// Give the document up as its three parts.
     #[must_use]
-    pub fn into_parts(self) -> (EntityDocument, EntitySystemTimes, IndexMap<AttributeName, AttributeType>) {
+    pub fn into_parts(self) -> (EntityDocument, EntitySystemTimes, IndexMap<AttributeName, Option<AttributeType>>) {
         (self.entity, self.system_times, self.emptied)
     }
 
@@ -299,8 +311,9 @@ impl TemporalDocument {
         let (entity, system_times, emptied) = other.into_parts();
         self.system_times = self.system_times.or(system_times);
         for (name, family) in emptied {
-            if !self.entity.attributes().contains_key(&name) {
-                self.emptied.entry(name).or_insert(family);
+            if self.entity.attributes().get(&name).is_none_or(|member| member.instances().is_empty()) {
+                let known = self.emptied.entry(name).or_default();
+                *known = known.or(family);
             }
         }
         let EntityDocumentParts { types, attributes, .. } = entity.into_parts();
@@ -309,6 +322,9 @@ impl TemporalDocument {
             let AttributeMember::Instances(received) = member else {
                 continue;
             };
+            if received.is_empty() {
+                continue;
+            }
             self.emptied.shift_remove(&name);
             match self.entity.attributes_mut().get_mut(&name) {
                 Some(AttributeMember::Instances(held)) => {
@@ -335,7 +351,7 @@ impl TemporalDocument {
             let family = instances.iter().find_map(InstanceDocument::family);
             reshape(name, instances);
             if let (true, Some(family)) = (instances.is_empty(), family) {
-                self.emptied.entry(name.clone()).or_insert(family); // clone: the record outlives this borrow of the document's attributes, so it owns the key
+                self.emptied.insert(name.clone(), Some(family)); // clone: the record outlives this borrow of the document's attributes, so it owns the key
             }
         }
     }

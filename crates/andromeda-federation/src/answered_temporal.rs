@@ -99,10 +99,15 @@ impl FederationService {
             }
         }
         warnings.extend(registration_id.as_ref().and_then(|registration| dropped.warning(registration)));
+        let mut entities: Vec<TemporalHistory> = gathered.into_values().collect();
+        if partial_pages.is_empty() {
+            // An attribute without an instance continues past the cut of a page, and this answer has none.
+            entities.iter_mut().for_each(TemporalHistory::forget_emptied);
+        }
         ForwardedTemporalEntities {
             registration_id,
             mode,
-            entities: gathered.into_values().collect(),
+            entities,
             warnings,
             linked_map,
             partial_pages,

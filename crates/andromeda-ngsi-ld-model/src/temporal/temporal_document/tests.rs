@@ -257,7 +257,7 @@ fn trimming_keeps_an_emptied_attribute_with_its_family() {
     let mut local = document(vec![instance("2020-01-03T00:00:00Z", None)]);
     local.retain_instants(TimeProp::Observed, |instant| instant <= at("2020-01-02T00:00:00Z"));
     pretty_assertions::assert_eq!(local.instance_count(), 0);
-    pretty_assertions::assert_eq!(local.emptied().get(&speed()), Some(&AttributeType::Property));
+    pretty_assertions::assert_eq!(local.emptied().get(&speed()), Some(&Some(AttributeType::Property)));
     pretty_assertions::assert_eq!(local.instant_span(TimeProp::Observed), None);
 }
 
@@ -277,11 +277,36 @@ fn instances_are_kept_by_the_attribute_they_belong_to_and_an_emptied_attribute_k
     let mut held = document(vec![instance("2024-01-01T00:00:00Z", None), instance("2024-01-02T00:00:00Z", None)]);
     held.retain_instances(|name, _| name != &speed());
     pretty_assertions::assert_eq!(held.instance_count(), 0);
-    pretty_assertions::assert_eq!(held.emptied().get(&speed()), Some(&AttributeType::Property));
+    pretty_assertions::assert_eq!(held.emptied().get(&speed()), Some(&Some(AttributeType::Property)));
     let mut held = document(vec![instance("2024-01-01T00:00:00Z", None), instance("2024-01-02T00:00:00Z", None)]);
     held.retain_instances(|name, kept| name == &speed() && kept.instant_on(TimeProp::Observed) > Some(at("2024-01-01T00:00:00Z")));
     pretty_assertions::assert_eq!(held.instance_count(), 1);
     assert!(held.emptied().is_empty());
+}
+
+/// An attribute one holder names without an instance (clause 6.3.10) has the
+/// instances another holds of it, and the family another recorded.
+#[test]
+fn an_attribute_named_without_an_instance_joins_what_another_holder_knows_of_it() {
+    let named = |family| {
+        let entity = document(Vec::new()).into_parts().0;
+        TemporalDocument::new(entity, EntitySystemTimes::default(), IndexMap::from([(speed(), family)]))
+    };
+    let known = Some(AttributeType::Property);
+    for (held, received) in [(named(None), named(known)), (named(known), named(None))] {
+        let mut merged = held;
+        merged.merge(received, MergeMode::Inclusive, TimeProp::Observed);
+        pretty_assertions::assert_eq!(merged.emptied().get(&speed()), Some(&known));
+    }
+    let observing = || document(vec![instance("2024-01-01T00:00:00Z", None)]);
+    for (held, received) in [(named(None), observing()), (observing(), named(None))] {
+        let mut merged = held;
+        merged.merge(received, MergeMode::Inclusive, TimeProp::Observed);
+        pretty_assertions::assert_eq!((merged.instance_count(), merged.emptied().len()), (1, 0));
+    }
+    let mut whole = named(None);
+    whole.forget_emptied();
+    assert!(whole.emptied().is_empty());
 }
 
 /// The instances taken out and those left are of the one entity, and every

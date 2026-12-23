@@ -1,7 +1,8 @@
 use crate::{
     outcome::ForwardedTemporalEntities,
+    partial_page::PartialPage,
     split_entities::SplitEntities,
-    temporal_result::{emptied_at_a_source, listed_without_data, merge_temporal_query_results, merge_temporal_retrieve_results},
+    temporal_result::{emptied_at_a_source, listed_by_an_answer, listed_without_data, merge_temporal_query_results, merge_temporal_retrieve_results},
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
@@ -427,6 +428,34 @@ async fn a_bare_entity_is_listed_by_the_source_that_applied_the_list() {
         let answered = speeding().await;
         let found: Vec<&str> = listed_without_data(&answered, &params, split).map(Identifier::as_str).collect();
         assert_eq!(found, expected, "{raw} under {split:?}");
+    }
+}
+
+/// Clause 6.3.10 limits the time range of a partial answer and not the entities
+/// it is of, so a source told the list names in one an entity whose listed
+/// instances lie past the stop. A source of a split query is not told the list,
+/// and what it names bare may hold other attributes alone.
+#[tokio::test]
+async fn a_bare_entity_of_a_partial_answer_is_listed_by_the_source_told_the_list() {
+    let answered = || async {
+        vec![
+            history(json!({"id": "urn:bare", "type": "T"})).await,
+            history(json!({"id": "urn:held", "type": "T", "speed": [observed(1, 10, None)]})).await,
+        ]
+    };
+    let params: TemporalQueryParameters = serde_urlencoded::from_str("attrs=speed").expect("a valid temporal query");
+    let whole = forwarded(ForwardingMode::Inclusive, answered().await);
+    let partial = ForwardedTemporalEntities {
+        partial_pages: vec![PartialPage::Unranged],
+        ..forwarded(ForwardingMode::Inclusive, answered().await)
+    };
+    for (answer, split, expected) in [
+        (&whole, SplitEntities::Complete, Vec::new()),
+        (&partial, SplitEntities::Complete, vec!["urn:bare"]),
+        (&partial, SplitEntities::Split, Vec::new()),
+    ] {
+        let found: Vec<&str> = listed_by_an_answer(answer, &params, split).map(Identifier::as_str).collect();
+        assert_eq!(found, expected, "{split:?}");
     }
 }
 

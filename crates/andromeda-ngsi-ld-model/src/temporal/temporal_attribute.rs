@@ -23,34 +23,38 @@ use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 /// The family is the one of the first instance; it is kept apart so an
 /// attribute a clause 6.3.10 page cut left without any instance can still name
 /// its `type` and its plural member in the simplified representation (clause
-/// 4.5.9).
+/// 4.5.9). An empty array names neither, so the family of an attribute another
+/// holder answered with one is not known.
 #[derive(Clone, Debug)]
 pub struct TemporalAttribute {
-    /// The family the attribute's instances belong to.
-    family: AttributeType,
+    /// The family the attribute's instances belong to; `None` where the
+    /// attribute was read without one.
+    family: Option<AttributeType>,
     /// The instances; none only for an attribute the page cut emptied.
     instances: Vec<Attribute>,
 }
 
 impl TemporalAttribute {
     /// An attribute whose instances were all left beyond a page cut, of the
-    /// family they recorded.
+    /// family they recorded, when it is known.
     #[must_use]
-    pub const fn emptied(family: AttributeType) -> TemporalAttribute {
+    pub const fn emptied(family: Option<AttributeType>) -> TemporalAttribute {
         TemporalAttribute { family, instances: Vec::new() }
     }
 
-    /// The attribute holding `instances`, of the family of the first one;
-    /// `None` when there is none.
+    /// The attribute holding `instances`, of the family of the first one.
     #[must_use]
-    pub fn observed(instances: Vec<Attribute>) -> Option<TemporalAttribute> {
-        let family = instances.first()?.attribute_type();
-        Some(TemporalAttribute { family, instances })
+    pub fn observed(instances: Vec<Attribute>) -> TemporalAttribute {
+        TemporalAttribute {
+            family: instances.first().map(Attribute::attribute_type),
+            instances,
+        }
     }
 
-    /// The family the attribute's instances belong to.
+    /// The family the attribute's instances belong to; `None` where the
+    /// attribute was read without one.
     #[must_use]
-    pub const fn family(&self) -> AttributeType {
+    pub const fn family(&self) -> Option<AttributeType> {
         self.family
     }
 
@@ -80,21 +84,21 @@ impl TemporalAttribute {
     /// The attribute a compact node written under `name` is: one instance
     /// object, or an array of them, each object in the clause 4.5.9
     /// simplified representation unfolded into the instances its pairs stand
-    /// for. An empty array holds no instance and names no family, so it is no
-    /// attribute (`None`): a peer's page cut leaves nothing to merge or to
-    /// write.
+    /// for. An empty array names the attribute and neither an instance nor a
+    /// family: a peer writes one whose instances all lie past the cut of its
+    /// page (clause 6.3.10).
     ///
     /// # Errors
     ///
     /// Returns the refusal of the first element that is neither an instance of
     /// any family nor a simplified attribute object, located at the element.
-    pub fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<Option<TemporalAttribute>, NodeReadError> {
+    pub fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<TemporalAttribute, NodeReadError> {
         Ok(TemporalAttribute::observed(instances_of(name, node)?.0))
     }
 
     /// The reified Scope history (clause 4.5.6) a compact object holds as its
-    /// `scope` member, `None` when it holds none. It is the one member read:
-    /// the object need name neither an `id` nor a `type`.
+    /// `scope` member, `None` when it holds no event of one. It is the one
+    /// member read: the object need name neither an `id` nor a `type`.
     ///
     /// # Errors
     ///
@@ -105,9 +109,21 @@ impl TemporalAttribute {
             return Err(NodeRefusal::NotAnObject.into());
         };
         match members.get(compact_properties::SCOPE) {
-            Some(history) => TemporalAttribute::from_node(compact_properties::SCOPE, history).map_err(|error| error.within_member(compact_properties::SCOPE)),
+            Some(history) => TemporalAttribute::scope_history_from(history).map_err(|error| error.within_member(compact_properties::SCOPE)),
             None => Ok(None),
         }
+    }
+
+    /// The Scope history the `scope` member `node` is; `None` when it lists no
+    /// event. A page carries the Scope history whole (clause 4.18), so an empty
+    /// one stands for no Scope past a cut.
+    ///
+    /// # Errors
+    ///
+    /// As [`TemporalAttribute::from_node`].
+    pub(crate) fn scope_history_from<'n, N: CompactNode<'n>>(node: N) -> Result<Option<TemporalAttribute>, NodeReadError> {
+        let history = TemporalAttribute::from_node(compact_properties::SCOPE, node)?;
+        Ok((!history.instances.is_empty()).then_some(history))
     }
 }
 
@@ -202,9 +218,7 @@ mod tests {
     #[test]
     fn the_value_of_an_attribute_keeps_its_value_object() {
         let raw = RawJson::validated(json!([{"type": "Property", "value": {"@value": "/Madrid"}}]).to_string()).expect("raw JSON");
-        let attribute = TemporalAttribute::from_node("speed", raw.piece())
-            .expect("the attribute reads")
-            .expect("it holds an instance");
+        let attribute = TemporalAttribute::from_node("speed", raw.piece()).expect("the attribute reads");
         let [Attribute::Property(property)] = attribute.instances() else {
             panic!("one Property: {attribute:?}");
         };

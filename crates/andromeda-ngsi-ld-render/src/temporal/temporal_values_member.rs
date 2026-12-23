@@ -67,7 +67,9 @@ impl<'a> ValuesMember<'a> {
     /// first of each appears. An attribute with no instance is one default
     /// dataset with none, so it is still written, with an empty member of its
     /// family, as clause 4.5.9 has it ("as many array elements as Property
-    /// instances ... being represented").
+    /// instances ... being represented"). One whose family isn't known has no
+    /// `type` to label an object with, so it is written as the empty array of
+    /// them.
     fn objects(&self) -> Vec<FamilyObject<'a>> {
         let mut gathered: IndexMap<(Option<&'a Identifier>, AttributeType), Vec<AnsweredInstance<'a>>> = IndexMap::new();
         for instance in self.attribute.instances() {
@@ -75,11 +77,12 @@ impl<'a> ValuesMember<'a> {
             gathered.entry((instance.dataset_id(), answered.family(self.walk))).or_default().push(answered);
         }
         if gathered.is_empty() {
-            return vec![FamilyObject {
+            let emptied = self.attribute.family().map(|family| FamilyObject {
                 dataset_id: None,
-                family: self.walk.emptied_family(self.attribute.family()),
+                family: self.walk.emptied_family(family),
                 instances: Vec::new(),
-            }];
+            });
+            return emptied.into_iter().collect();
         }
         gathered
             .into_iter()

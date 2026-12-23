@@ -216,6 +216,6 @@ mod tests {
         let mut unobserved = vehicle([(SPEED, vec![instance(None, None)])]);
         unobserved.keep_last(TimeProp::Observed, last(3));
         assert_eq!(unobserved.instance_count(), 0);
-        assert_eq!(unobserved.emptied().get(&name(SPEED)), Some(&AttributeType::Property));
+        assert_eq!(unobserved.emptied().get(&name(SPEED)), Some(&Some(AttributeType::Property)));
     }
 }

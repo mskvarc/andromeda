@@ -91,6 +91,16 @@ impl TemporalHistory {
         }
     }
 
+    /// Leave out the attributes without an instance, the history being the whole
+    /// of what its holder has in the interval. An aggregate without a value is of
+    /// instances all the same, and stays.
+    pub fn forget_emptied(&mut self) {
+        match self {
+            TemporalHistory::Instances(document) => document.forget_emptied(),
+            TemporalHistory::Aggregates(_) => {}
+        }
+    }
+
     /// Keep, for every attribute, the `last_n` instances with the most recent
     /// instant on `timeproperty`. An aggregate has no instance to keep.
     pub fn keep_last(&mut self, timeproperty: TimeProp, last_n: NonZeroU32) {

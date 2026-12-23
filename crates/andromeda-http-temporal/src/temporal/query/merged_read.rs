@@ -38,7 +38,7 @@ use crate::temporal::{
         unread_entities,
     },
 };
-use andromeda_federation::{split_entities::SplitEntities, temporal_result::listed_without_data};
+use andromeda_federation::{split_entities::SplitEntities, temporal_result::listed_by_an_answer};
 use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
@@ -208,7 +208,8 @@ async fn reduced_merge(
 
 /// The entities the request's `attrs` selects whatever the merge leaves of
 /// them: the ones the store selected, the ones a part of which names a listed
-/// attribute, and the ones a source told the list answers without an instance.
+/// attribute, and the ones a source told the list answers without an instance,
+/// having left theirs out or stopped short of them.
 ///
 /// # Errors
 ///
@@ -226,8 +227,10 @@ async fn selected_entities(
         .await
         .with_instance(instance)?;
     // clone: the identifiers outlive the merge, which takes the answers and the entities held here
+    let answers = forwarded.into_iter().flat_map(|history| &history.sources);
     selected.extend(
-        listed_without_data(answered_parts(forwarded), merge.params, merge.filtering)
+        answers
+            .flat_map(|answer| listed_by_an_answer(answer, merge.params, merge.filtering))
             .chain(merge.held_here)
             .cloned(),
     );

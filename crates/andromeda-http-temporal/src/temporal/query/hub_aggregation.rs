@@ -33,7 +33,6 @@ use crate::temporal::{
         merged_history::MergedTemporalHistory,
         split_contribution::ContributionShape,
         unaggregated_parts::unaggregated_entities,
-        undecided_parts::is_partial,
         whole_range_join::close_hub_aggregates,
     },
 };
@@ -260,7 +259,7 @@ fn parts_past_the_cut(
 fn entities_cut_short(sources: &[ForwardedTemporalEntities]) -> HashSet<&Identifier> {
     sources
         .iter()
-        .filter(|source| is_partial(source))
+        .filter(|source| source.stops_short())
         .flat_map(|source| source.entities.iter().filter_map(TemporalHistory::id))
         .collect()
 }

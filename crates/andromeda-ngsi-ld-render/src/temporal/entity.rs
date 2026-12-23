@@ -146,7 +146,7 @@ impl TemporalEntityRenderer<'_> {
         let emptied = attrs
             .iter()
             .filter(|(_, (_, instances))| instances.is_empty())
-            .map(|(attr_name, (family, _))| (attr_name.clone(), *family))
+            .map(|(attr_name, (family, _))| (attr_name.clone(), Some(*family)))
             .collect();
 
         let attributes = attrs
@@ -427,7 +427,7 @@ mod tests {
                 .iter()
                 .map(|(name, family)| (name.clone(), *family))
                 .collect::<Vec<_>>(),
-            vec![(attr_name("beta"), AttributeType::Relationship)]
+            vec![(attr_name("beta"), Some(AttributeType::Relationship))]
         );
     }
 
@@ -455,7 +455,7 @@ mod tests {
                 .iter()
                 .map(|(name, family)| (name.clone(), *family))
                 .collect::<Vec<_>>(),
-            vec![(attr_name("fuel"), AttributeType::Property)],
+            vec![(attr_name("fuel"), Some(AttributeType::Property))],
             "the emptied attribute keeps its family for clause 4.5.9"
         );
     }

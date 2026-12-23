@@ -32,7 +32,7 @@ use crate::temporal::{
         in_effect_gathering::GatheringRequest,
         page_stop::PageStop,
         split_contribution::ContributionShape,
-        undecided_parts::{is_partial, undecided_entities},
+        undecided_parts::undecided_entities,
     },
 };
 use andromeda_federation::{
@@ -110,7 +110,7 @@ fn unsettled_registrations(history: &ForwardedHistory) -> Vec<Identifier> {
         let mut held = source.entities.iter().filter_map(TemporalHistory::id);
         held.any(|entity_id| history.undecided.contains(entity_id))
     };
-    let cut_short = history.sources.iter().filter(|source| is_partial(source) && undecided(source));
+    let cut_short = history.sources.iter().filter(|source| source.stops_short() && undecided(source));
     // clone: the list outlives the answers the latest instances join
     history
         .refusing
@@ -175,7 +175,7 @@ fn join_latest(history: &mut ForwardedHistory, latest: ForwardedHistory, params:
         .filter(|entity| entity.id().is_some_and(|entity_id| undecided.contains(entity_id)))
         .cloned()
         .collect();
-    let whole = !latest.iter().any(is_partial);
+    let whole = !latest.iter().any(ForwardedTemporalEntities::stops_short);
     let recovered: Vec<Identifier> = history.refusing.extract_if(.., |registration| !still_refusing.contains(registration)).collect();
     history
         .sources

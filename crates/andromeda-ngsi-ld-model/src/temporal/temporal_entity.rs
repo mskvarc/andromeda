@@ -57,7 +57,7 @@ pub struct TemporalEntity {
 impl TemporalEntity {
     /// The Temporal Evolution a compact node is.
     ///
-    /// An Attribute whose array holds no instance is no Attribute here (see
+    /// An Attribute whose array holds no instance is held without one (see
     /// [`TemporalAttribute::from_node`]).
     ///
     /// # Errors
@@ -86,7 +86,7 @@ impl TemporalEntity {
                 keyword::CONTEXT | compact_properties::EXPIRES_AT => {}
                 keyword::ID_ALIAS => id = Some(required(member, RefusedMember::Id).map_err(at)?),
                 keyword::TYPE_ALIAS => type_ = Some(required(member, RefusedMember::Type).map_err(at)?),
-                compact_properties::SCOPE => scope = TemporalAttribute::from_node(compact_properties::SCOPE, member).map_err(at)?,
+                compact_properties::SCOPE => scope = TemporalAttribute::scope_history_from(member).map_err(at)?,
                 compact_properties::CREATED_AT => system_times.created_at = optional_instant_member(Some(member), RefusedMember::CreatedAt).map_err(at)?,
                 compact_properties::MODIFIED_AT => system_times.modified_at = optional_instant_member(Some(member), RefusedMember::ModifiedAt).map_err(at)?,
                 compact_properties::DELETED_AT => system_times.deleted_at = optional_instant_member(Some(member), RefusedMember::DeletedAt).map_err(at)?,
@@ -95,10 +95,9 @@ impl TemporalEntity {
                     if member_name_reading(attribute, NameStanding::DocumentTop, member.key_terms()).is_dropped() {
                         continue;
                     }
-                    if let Some(read) = TemporalAttribute::from_node(attribute, member).map_err(at)? {
-                        attrs.shift_remove(&attribute_name);
-                        attrs.insert(attribute_name, read);
-                    }
+                    let read = TemporalAttribute::from_node(attribute, member).map_err(at)?;
+                    attrs.shift_remove(&attribute_name);
+                    attrs.insert(attribute_name, read);
                 }
             }
         }
@@ -152,11 +151,12 @@ impl TemporalEntity {
         Ok((entity, system_times))
     }
 
-    /// Whether the evolution holds no attribute, the Scope history and a member
-    /// written under a redefined core term counted among them.
+    /// Whether the evolution holds no instance of an attribute, the Scope
+    /// history and a member written under a redefined core term counted among
+    /// the attributes.
     #[must_use]
-    pub fn holds_no_attribute(&self) -> bool {
-        self.attribute_members().next().is_none() && self.redefined.is_empty()
+    pub fn holds_no_instance(&self) -> bool {
+        self.attribute_members().all(|(_, attribute)| attribute.instances().is_empty()) && self.redefined.is_empty()
     }
 
     /// The entity's attributes in order, the Scope history first when it has

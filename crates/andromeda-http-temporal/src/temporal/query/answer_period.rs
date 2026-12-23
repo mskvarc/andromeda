@@ -21,10 +21,10 @@ use crate::temporal::{
         forwarding::ForwardedHistory,
         hub_aggregation::overlapping_entities,
         in_effect_probes::InEffectRequest,
-        undecided_parts::is_partial,
         whole_range_join::{aggregates, aggregates_mut},
     },
 };
+use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{period_bounds::PeriodBounds, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
@@ -42,7 +42,7 @@ pub(super) fn ends_of_sources(params: &TemporalQueryParameters, history: &Forwar
         TimeInterval::After(_) => true,
         TimeInterval::Unbounded | TimeInterval::Before(_) | TimeInterval::Between { .. } => false,
     };
-    let whole = !history.sources.iter().chain(&latest.sources).any(is_partial);
+    let whole = !history.sources.iter().chain(&latest.sources).any(ForwardedTemporalEntities::stops_short);
     (ends_open && whole && params.aggr_period_duration.is_none()).then(|| LatestInstants::of(latest.sources.iter().flat_map(|source| &source.entities), params))
 }
 

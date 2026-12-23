@@ -23,7 +23,10 @@
 //! without any instance does join where the source applied a step of the query
 //! that leaves out instances of the entities it selected: the entity is in the
 //! result set, and what it held in the interval is no part of its
-//! representation.
+//! representation. So does one a source names in an answer that stops short of
+//! the window: clause 6.3.10 limits the time range of such an answer and not
+//! the entities it is of, so what this one holds in the interval lies past the
+//! stop, on the pages that reach it.
 
 use crate::{outcome::ForwardedTemporalEntities, split_entities::SplitEntities};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -66,6 +69,13 @@ pub fn emptied_at_a_source(params: &TemporalQueryParameters, split: SplitEntitie
     }
 }
 
+/// What an entity stands for that `answer` names and gives no data of, its
+/// source having been asked a query under which `emptied` is what one of a whole
+/// answer stands for.
+const fn emptied_in(answer: &ForwardedTemporalEntities, emptied: EmptiedEntity) -> EmptiedEntity {
+    if answer.stops_short() { EmptiedEntity::Answered } else { emptied }
+}
+
 /// The entities of `answered`, what the sources asked for `params` under
 /// `split` answered, that hold no data and the `attrs` list selects all the
 /// same: a source told the list applied it before it left out their instances.
@@ -79,6 +89,27 @@ pub fn listed_without_data<'h>(
         SplitEntities::Split => EmptiedEntity::LeftOut,
         SplitEntities::Complete => emptied_at_a_source(params, split),
     };
+    without_data(answered, emptied)
+}
+
+/// The entities of `answer` that hold no data and the `attrs` list selects all
+/// the same, as [`listed_without_data`] says it of a whole answer: a source told
+/// the list that stops short names only entities it selects.
+pub fn listed_by_an_answer<'h>(
+    answer: &'h ForwardedTemporalEntities,
+    params: &TemporalQueryParameters,
+    split: SplitEntities,
+) -> impl Iterator<Item = &'h Identifier> {
+    let emptied = match split {
+        SplitEntities::Split => EmptiedEntity::LeftOut,
+        SplitEntities::Complete => emptied_in(answer, emptied_at_a_source(params, split)),
+    };
+    without_data(&answer.entities, emptied)
+}
+
+/// The entities of `answered` that hold no data, where `emptied` has them in the
+/// answer.
+fn without_data<'h>(answered: impl IntoIterator<Item = &'h TemporalHistory>, emptied: EmptiedEntity) -> impl Iterator<Item = &'h Identifier> {
     answered
         .into_iter()
         .filter(move |entity| emptied == EmptiedEntity::Answered && !entity.holds_data())
@@ -109,7 +140,7 @@ fn join(held: &mut TemporalHistory, part: TemporalHistory, mode: MergeMode, wind
 /// Merge local and forwarded temporal query entities by entity identifier,
 /// each source's part narrowed to `window`, the instances of each ordered by
 /// its time property. An entity a source gave no data of joins as `emptied`
-/// says.
+/// says, and from an answer that stops short in any case.
 #[must_use]
 pub fn merge_temporal_query_results(
     local_entities: Vec<TemporalHistory>,
@@ -132,6 +163,7 @@ pub fn merge_temporal_query_results(
 
     for forwarded in remote_results {
         let mode = merge_mode(forwarded.mode);
+        let emptied = emptied_in(&forwarded, emptied);
         for mut remote_entity in forwarded.entities {
             if !in_window(&mut remote_entity, window, emptied) {
                 continue;
@@ -152,7 +184,8 @@ pub fn merge_temporal_query_results(
 }
 
 /// Merge remote temporal entity results for a single entity retrieval, each
-/// source's part narrowed to `window`.
+/// source's part narrowed to `window`. A part without data joins from an answer
+/// that stops short alone.
 ///
 /// Returns the merged temporal entity or None if no entity found from any source.
 #[must_use]
@@ -166,8 +199,9 @@ pub fn merge_temporal_retrieve_results(
 
     for forwarded in remote_results {
         let mode = merge_mode(forwarded.mode);
+        let emptied = emptied_in(&forwarded, EmptiedEntity::LeftOut);
         for mut remote_entity in forwarded.entities {
-            if !in_window(&mut remote_entity, window, EmptiedEntity::LeftOut) {
+            if !in_window(&mut remote_entity, window, emptied) {
                 continue;
             }
             match &mut result {

@@ -26,6 +26,9 @@ pub mod cooldown;
 mod cooldown_forwarding_tests;
 /// The broker's own cooldown after a failed forwarded request (Table 5.2.34-1, clause 6.3.17).
 pub mod cooldown_policy;
+/// What a source names in an answer that stops short of the window.
+#[cfg(test)]
+mod cut_answer_forwarding_tests;
 /// Who keeps the instances of the datasets a temporal query names.
 pub mod dataset_keeping;
 /// Context-source discovery request execution.

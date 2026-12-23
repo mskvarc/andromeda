@@ -218,7 +218,11 @@ impl<'a> EntityCompactor<'a> {
             if name.as_str() == compact_properties::SCOPE {
                 entity.scope.get_or_insert_with(|| TemporalAttribute::emptied(*family));
             } else {
-                entity.attrs.entry(name).or_insert_with(|| TemporalAttribute::emptied(*family));
+                // The empty array the name was compacted beside names no family.
+                let attribute = entity.attrs.entry(name).or_insert_with(|| TemporalAttribute::emptied(*family));
+                if attribute.instances().is_empty() {
+                    *attribute = TemporalAttribute::emptied(*family);
+                }
             }
         }
         Ok(entity)

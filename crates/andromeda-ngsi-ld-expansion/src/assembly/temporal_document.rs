@@ -5,10 +5,17 @@
 //! attribute holds the sequence of instances it took over time, the Scope is
 //! one of those attributes, a Property whose value is the Scope paths in force
 //! from the instant it names (clause 4.18) and not the entity's own `scope`
-//! member, and the entity's system times are the peer's, carried apart.
+//! member, and the entity's system times are the peer's, carried apart. An
+//! attribute the peer names with an empty array holds no instance on the page
+//! (clause 6.3.10), and nothing says of which family it is.
 
 use crate::{assembly::attribute_member, expanded_tree::ExpandedNode};
-use andromeda_ngsi_ld_entity::{document::EntityDocument, member_role::MemberRole, proof::attribute_proof::names_a_seal, refusal::EntityRefusal};
+use andromeda_ngsi_ld_entity::{
+    document::{EntityDocument, attribute_member::AttributeMember},
+    member_role::MemberRole,
+    proof::attribute_proof::names_a_seal,
+    refusal::EntityRefusal,
+};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, temporal::temporal_document::TemporalDocument};
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
@@ -35,6 +42,7 @@ pub(crate) fn temporal_document(node: Option<ExpandedNode>, system_times: Entity
         .map(|type_name| type_name.parse::<EntityTypeName>().map_err(|source| EntityRefusal::EntityType { source }))
         .collect::<Result<Vec<_>, _>>()?;
     let mut attributes = IndexMap::with_capacity(node.members.len());
+    let mut emptied = IndexMap::new();
     for (name, items) in node.members {
         if is_entity_member(name.as_str()) {
             continue;
@@ -46,13 +54,19 @@ pub(crate) fn temporal_document(node: Option<ExpandedNode>, system_times: Entity
         if names_a_seal(&name) {
             return Err(EntityRefusal::ProofOnEntity);
         }
-        let member = attribute_member(&name, items)?;
-        attributes.insert(name, member);
+        match attribute_member(&name, items)? {
+            AttributeMember::Instances(instances) if instances.is_empty() => {
+                emptied.insert(name, None);
+            }
+            member @ (AttributeMember::Instances(_) | AttributeMember::Remove) => {
+                attributes.insert(name, member);
+            }
+        }
     }
     Ok(TemporalDocument::new(
         EntityDocument::new(id, types, None, None, attributes),
         system_times,
-        IndexMap::new(),
+        emptied,
     ))
 }
 

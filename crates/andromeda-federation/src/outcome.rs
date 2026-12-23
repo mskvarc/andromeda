@@ -235,6 +235,13 @@ impl ForwardedTemporalEntities {
             linked_map: self.linked_map.clone(),
         })
     }
+
+    /// Whether the source answered part of the window alone (clause 6.3.10).
+    #[must_use]
+    pub const fn stops_short(&self) -> bool {
+        !self.partial_pages.is_empty()
+    }
+
     /// The instant a page of the answer was cut at that is reached least far
     /// in `direction` (clause 6.3.10), on whose held side every instance of
     /// what the answer renders is held; `None` when no page named a range it

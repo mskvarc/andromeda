@@ -458,6 +458,6 @@ async fn an_attribute_the_cut_empties_renders_as_the_page_read_whole_renders_it(
         document(second_streamed)
             .emptied()
             .get(&"https://example.com/isParkedIn".parse::<AttributeName>().expect("a valid attribute name")),
-        Some(&AttributeType::Relationship)
+        Some(&Some(AttributeType::Relationship))
     );
 }

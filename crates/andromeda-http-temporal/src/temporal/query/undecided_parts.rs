@@ -4,8 +4,8 @@
 //! A split query is forwarded without its `attrs` list, so the list selects the
 //! entities here, by the attributes their parts hold. A source that answers
 //! part of the window with a 206 may hold an attribute past its cut and not say
-//! so: clause 6.3.10 gives a partial answer no place for an attribute without
-//! an instance. An entity no part of which names a listed attribute in such an
+//! so: clause 6.3.10 asks no partial answer to name an attribute it gives no
+//! instance of. An entity no part of which names a listed attribute in such an
 //! answer is therefore not judged by it, and neither is one of a source that
 //! keeps the datasets the query names and says nothing of the others. The
 //! sources that stopped short are asked for the latest instance of each listed
@@ -45,7 +45,7 @@ pub(super) async fn undecided_entities(
 ) -> Result<HashSet<Identifier>, ProblemResponse> {
     let query = request.query;
     let listed = query.params.attrs.as_deref().is_some_and(|names| !names.is_empty());
-    let leaves_out = |source: &ForwardedTemporalEntities| keeping == DatasetKeeping::SourcesBesideSelection || is_partial(source);
+    let leaves_out = |source: &ForwardedTemporalEntities| keeping == DatasetKeeping::SourcesBesideSelection || source.stops_short();
     match split {
         SplitEntities::Split if listed && history.sources.iter().any(leaves_out) => {}
         SplitEntities::Split | SplitEntities::Complete => return Ok(HashSet::new()),
@@ -74,7 +74,7 @@ pub(super) fn entities_without_an_aggregate_before_the_cut(history: &ForwardedHi
         .sources
         .iter()
         .filter(|source| {
-            is_partial(source)
+            source.stops_short()
                 && source
                     .registration_id
                     .as_ref()
@@ -85,11 +85,6 @@ pub(super) fn entities_without_an_aggregate_before_the_cut(history: &ForwardedHi
             TemporalHistory::Aggregates(aggregates) if aggregates.is_empty() => Some(&aggregates.id),
             TemporalHistory::Aggregates(_) | TemporalHistory::Instances(_) => None,
         })
-}
-
-/// Whether `source` stopped short of the end of the window.
-pub(super) const fn is_partial(source: &ForwardedTemporalEntities) -> bool {
-    !source.partial_pages.is_empty()
 }
 
 /// Put beside the answers of `history` the latest instance of each attribute
@@ -141,7 +136,7 @@ fn cut_short(answers: &[ForwardedTemporalEntities], failing: &[Identifier]) -> V
     // clone: the sources are asked again while what they answered is joined
     answers
         .iter()
-        .filter(|source| is_partial(source))
+        .filter(|source| source.stops_short())
         .filter_map(|source| source.registration_id.clone())
         .filter(|registration| !failing.contains(registration))
         .collect()

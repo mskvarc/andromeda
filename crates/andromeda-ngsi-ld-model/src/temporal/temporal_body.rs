@@ -49,7 +49,7 @@ impl TemporalBody {
     ///
     /// The instances are tried first. An aggregated attribute holds no value
     /// member, which an instance requires, so a node with an attribute that one
-    /// reads as is never the other. A node without an attribute is both, and is
+    /// reads as is never the other. A node without an instance is both, and is
     /// the one asked for: among aggregates, an entity none of whose attributes
     /// has one. The system times beside its `id` and `type` go, which the
     /// aggregated representation has no place for (clause 4.5.19).
@@ -60,7 +60,7 @@ impl TemporalBody {
     /// aggregate either.
     pub fn from_node<'n, N: CompactNode<'n>>(node: N, asked: EvolutionShape) -> Result<TemporalBody, NodeReadError> {
         match TemporalEntity::from_node(node) {
-            Ok(entity) if asked == EvolutionShape::Aggregates && entity.holds_no_attribute() => {
+            Ok(entity) if asked == EvolutionShape::Aggregates && entity.holds_no_instance() => {
                 Ok(TemporalBody::Aggregated(AggregatedTemporalEntity::without_attributes(entity.id, entity.type_)))
             }
             Ok(entity) => Ok(TemporalBody::Evolution(entity)),

@@ -3,8 +3,13 @@ use crate::{
     history_projection::HistoryProjection,
     stub_broker::{StubBroker, service},
 };
-use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_ngsi_ld_entity::document::EntityDocument;
+use andromeda_ngsi_ld_model::{
+    entity_system_times::EntitySystemTimes,
+    temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
+};
 use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm};
+use indexmap::IndexMap;
 use iri_rs::IriBuf;
 use pretty_assertions::assert_eq;
 
@@ -104,6 +109,23 @@ async fn an_evolution_left_no_member_is_left_out() {
         reduced(speed_alone(), &pick(vec![ExpandedProjectionTerm::Type, attribute(BRAND)])).await,
         [Vec::<String>::new()]
     );
+}
+
+/// Clause 6.3.10: an attribute whose instances all lie past the cut of a source's
+/// page is a member of the evolution all the same.
+#[tokio::test]
+async fn an_attribute_past_the_cut_keeps_its_evolution() {
+    let past_the_cut = || {
+        let emptied = IndexMap::from([(SPEED.parse().expect("a valid attribute name"), None)]);
+        TemporalHistory::Instances(TemporalDocument::new(EntityDocument::default(), EntitySystemTimes::default(), emptied))
+    };
+    for (picked, evolutions) in [(SPEED, 1), (BRAND, 0)] {
+        assert_eq!(
+            reduced(vec![past_the_cut()], &pick(vec![attribute(picked)])).await.len(),
+            evolutions,
+            "{picked}"
+        );
+    }
 }
 
 /// Clause 4.5.19.0 gives an aggregated representation no Scope, so keeping

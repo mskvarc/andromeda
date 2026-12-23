@@ -31,7 +31,7 @@ fn a_single_instance_attribute_is_held_as_a_list() {
     ))
     .expect("an entity");
     let speed = &entity.attrs["speed"];
-    pretty_assertions::assert_eq!(speed.family(), AttributeType::Property);
+    pretty_assertions::assert_eq!(speed.family(), Some(AttributeType::Property));
     pretty_assertions::assert_eq!(speed.instances().len(), 1);
 }
 
@@ -66,7 +66,7 @@ fn a_deleted_instance_carries_its_deletion_instant() {
         ("tags", AttributeType::ListProperty),
     ] {
         let attribute = &entity.attrs[name];
-        pretty_assertions::assert_eq!(attribute.family(), family, "{name}");
+        pretty_assertions::assert_eq!(attribute.family(), Some(family), "{name}");
         assert!(attribute.instances()[0].common().deleted_at.is_some(), "{name}");
     }
 }
@@ -101,11 +101,16 @@ fn several_instances_share_a_dataset() {
     );
 }
 
-/// An empty array holds no instance and names no family: no attribute.
+/// Clause 6.3.10 limits the time range of a partial answer, so an attribute all
+/// of whose instances lie past it is named with none, and with no family. A
+/// Scope history is whole on every page (clause 4.18), so an empty one is none.
 #[test]
-fn an_attribute_without_an_instance_is_no_attribute() {
-    let entity = read(&vehicle(&json!({"speed": []}))).expect("an entity");
-    assert!(entity.attrs.is_empty());
+fn an_attribute_without_an_instance_is_held_without_a_family() {
+    let entity = read(&vehicle(&json!({"speed": [], "scope": []}))).expect("an entity");
+    let speed = &entity.attrs["speed"];
+    pretty_assertions::assert_eq!((speed.family(), speed.instances().len()), (None, 0));
+    assert!(entity.scope.is_none());
+    assert!(entity.holds_no_instance());
 }
 
 /// The entity's own system times and context are not attributes.
