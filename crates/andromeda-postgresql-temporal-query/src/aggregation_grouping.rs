@@ -8,12 +8,13 @@
 //!
 //! - `datasetId` is already a key column (clause 4.5.5), so it splits nothing
 //!   new and the reader reads the value from the row it already decodes.
-//! - `unitCode` and the attribute family (`type`) become key columns, which is
-//!   what turns clause 4.5.2's mixed-unit refusal into one group per unit; the
-//!   [`crate::aggregation_group`] guard is told the facet is promoted so it no
-//!   longer treats the (now-uniform) span as a contradiction.
-//! - `id` is the same for every row of an entity's representation, so it adds no
-//!   key column and the reader supplies the value.
+//! - `unitCode` becomes a key column, which is what turns clause 4.5.2's
+//!   mixed-unit refusal into one group per unit; the
+//!   [`crate::aggregation_group`] guard is told the facet is promoted so it
+//!   treats the uniform span as no contradiction.
+//! - `id` and `type` are the same for every row of an entity's representation, so
+//!   they add no key column. The reader supplies the identifier, and the service
+//!   that knows the types of every part names the type.
 //! - `scope` keys on the Scope in force at the row's instant
 //!   ([`crate::scope_in_force`]), in the two columns of a value-in-effect key.
 //! - A calendar or cyclic bucket keys on the instant the row carries on the
@@ -70,8 +71,7 @@ pub fn promoted_facets(grouping: &CompiledGrouping) -> PromotedGroupFacets {
     for key in grouping.keys() {
         match key {
             CompiledGroupKey::Member(EntityMember::UnitCode) => promoted.units = true,
-            CompiledGroupKey::Member(EntityMember::Type) => promoted.families = true,
-            CompiledGroupKey::Member(EntityMember::DatasetId | EntityMember::Id | EntityMember::Scope)
+            CompiledGroupKey::Member(EntityMember::DatasetId | EntityMember::Id | EntityMember::Type | EntityMember::Scope)
             | CompiledGroupKey::Bucket(_)
             | CompiledGroupKey::Value(_) => {}
         }
@@ -130,7 +130,7 @@ const fn bucket_field(bucket: BucketTerm) -> &'static str {
 ///
 /// The caller groups and orders by the keys between the fixed key and the
 /// period, so a group's periods stay contiguous. A term that adds no key
-/// column (`datasetId`, `id`) returns none.
+/// column (`datasetId`, `id`, `type`) returns none.
 ///
 /// A grouping by the Scope reads the CTE [`crate::scope_in_force`] names, which
 /// the statement around the aggregation states.
@@ -145,16 +145,16 @@ pub fn apply_grouping(
     let mut keys = Vec::with_capacity(grouping.keys().len());
     for (index, key) in grouping.keys().iter().enumerate() {
         match key {
-            CompiledGroupKey::Member(EntityMember::DatasetId | EntityMember::Id) => {
-                // datasetId already keys the group, and id is one for the
-                // entity. Neither adds a key column; the reader supplies the value.
+            CompiledGroupKey::Member(EntityMember::DatasetId | EntityMember::Id | EntityMember::Type) => {
+                // datasetId already keys the group, and an entity has one id and
+                // one type. None adds a key column; the value is supplied to the
+                // rows read back.
             }
             CompiledGroupKey::Member(EntityMember::Scope) => {
                 let key = join_scope_in_force(select, value_key_alias(index), axis);
                 keys.extend(project_key_in_effect(select, index, key));
             }
             CompiledGroupKey::Member(EntityMember::UnitCode) => keys.push(Expr::col((Ah, AttributeHistory::UnitCodeId))),
-            CompiledGroupKey::Member(EntityMember::Type) => keys.push(Expr::col((Ah, AttributeHistory::AttributeKind))),
             CompiledGroupKey::Bucket(TimeBucket { timeproperty, term }) => {
                 let instant = Expr::col((Ah, axis_column(*timeproperty)));
                 let expr = match term.kind() {

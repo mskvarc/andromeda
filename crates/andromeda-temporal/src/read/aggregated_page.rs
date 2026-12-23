@@ -13,6 +13,7 @@
 //! budget.
 
 use crate::{
+    entity_type_key::name_entity_type,
     error::TemporalError,
     group_naming::GroupNaming,
     grouping_depth::grouping_depth,
@@ -264,7 +265,8 @@ pub(crate) struct AggregationRendering<'r> {
 ///
 /// Returns [`TemporalError::TooManyResults`] when a grouped aggregation
 /// produced more distinct groups than the broker's bound: one per row,
-/// mirroring the delete-by-query bound.
+/// mirroring the delete-by-query bound. Returns the refusal of
+/// [`name_entity_type`] for one grouped by the type of an entity of several.
 pub(crate) fn render_aggregation_page(
     page: EntityAggregationPage,
     entity_types: &[EntityTypeName],
@@ -279,7 +281,9 @@ pub(crate) fn render_aggregation_page(
     }
     let presence = page.presence();
     let time_range = period_time_range(&page.rows);
-    let EntityAggregationPage { entity_id, rows, .. } = page;
+    let EntityAggregationPage { entity_id, mut rows, .. } = page;
+    name_entity_type(&mut rows, entity_types, rendering.names)?;
+    let rows = rows;
     let aggregates = aggregated_entity(
         entity_id,
         entity_types,

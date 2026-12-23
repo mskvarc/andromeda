@@ -834,6 +834,15 @@ mod tests {
         assert_statement_snapshot!("aggregation-a-value-key-joins-the-value-in-effect-through-a-lateral", statement);
     }
 
+    /// An Entity has one `type` as it has one `id`, whatever the families of its
+    /// attributes, so neither splits a period.
+    #[test]
+    fn the_type_of_the_entity_adds_no_key_column() {
+        let by = |member: &str| statement_of(&grouped(vec![AggrMethod::Avg], Some("PT1H"), member));
+        assert_eq!(by("type"), by("id"));
+        assert_ne!(by("type"), by("unitCode"));
+    }
+
     /// The Scope history of the Entity is read once, whatever its streams and
     /// periods, beside the origin its periods are laid from.
     #[test]

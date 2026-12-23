@@ -25,7 +25,7 @@ mod page_reads;
 mod recording_reader;
 /// The history a read reads again to tell an Entity a step reduced from one the window never selected.
 mod reduced_reads;
-/// What an Entity whose instances mix units within a period makes of a query and of a retrieval.
+/// What an Entity whose instances mix units within a period makes of a query and of a retrieval, and the type both group one by.
 mod refused_aggregates;
 
 fn minute(offset: i64) -> DateTime<Utc> {

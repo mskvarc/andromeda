@@ -26,7 +26,8 @@ pub enum EntityMember {
     /// The entity identifier (clause 4.5.1). Degenerate within one entity's
     /// temporal representation, but legal.
     Id,
-    /// The entity types (clause 4.5.1). Groups the attribute family.
+    /// The Entity Type (clause 4.5.1), one for every instance of an entity. An
+    /// entity of several types (clause 4.16) has no one name to group by.
     Type,
     /// The Scope in force at the instant of the aggregated instance: clause 4.18
     /// has one valid "from the time it has been set until the time it has been

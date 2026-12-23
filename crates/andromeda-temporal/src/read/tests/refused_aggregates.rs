@@ -1,5 +1,5 @@
 //! What an Entity whose instances mix units within a period makes of the
-//! aggregated reads that meet it.
+//! aggregated reads that meet it, and the type an Entity is grouped by in them.
 
 use crate::{
     aggregation_conflict::AggregationConflict,
@@ -20,7 +20,8 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_model::temporal::{
     StreamExtent,
-    aggregation_row::{AggregationAverage, TemporalAggregationRow},
+    aggregated_entity::AggregatedValues,
+    aggregation_row::{AggregationAverage, GroupKeyValue, TemporalAggregationRow},
     period_bounds::PeriodBounds,
     temporal_history::TemporalHistory,
 };
@@ -171,4 +172,51 @@ async fn a_query_whose_caller_merges_nothing_is_refused_beside_a_source_too() {
         panic!("the query is refused");
     };
     assert!(names_the_mixed_units(&refused), "{refused:?}");
+}
+
+/// The average grouped by the type of its entity, held here alone, is under the
+/// type the store holds of it, in a query and in a retrieval.
+#[tokio::test]
+async fn an_entity_held_here_is_grouped_by_the_type_it_is_held_under() {
+    let by_type = || {
+        service(
+            StubBroker::new([(silo(1), Vec::new())])
+                .aggregating(vec![TemporalAggregationRow {
+                    group_keys: vec![GroupKeyValue::EntityType],
+                    ..average()
+                }])
+                .listing([silo(1)]),
+        )
+    };
+    let mut params = TemporalQueryParameters::clone(&averages());
+    params.format = Some(WrittenValue::Supported(TemporalFormat::GroupedValues));
+    params.aggr_group_by = Some("type".to_owned());
+    let params = admitted(params);
+    let context = ContextSpec::core_only();
+    let queried = by_type()
+        .query(
+            &live_target(),
+            &params,
+            &PageWindow::offset(20, 0),
+            CountPolicy::Omit,
+            reading(&context),
+            ContributedEntities::default(),
+        )
+        .await
+        .expect("the query is answered");
+    let retrieved = by_type()
+        .get(&live_target(), &silo(1), &params, &context, SourceAnswers::Absent)
+        .await
+        .expect("the retrieval is answered");
+    for history in queried.entities.iter().chain([&retrieved.history]) {
+        let TemporalHistory::Aggregates(entity) = history else {
+            panic!("an aggregate: {history:?}");
+        };
+        let AggregatedValues::Grouped(groups) = &entity.attrs["https://example.com/temperature"][0].aggregates[0].values else {
+            panic!("the grouped format nests its groups: {entity:?}");
+        };
+        let keys: Vec<&str> = groups.keys().map(GroupKeyValue::as_map_key).collect();
+        pretty_assertions::assert_eq!(keys, vec!["https://example.com/Thing"]);
+    }
+    pretty_assertions::assert_eq!(queried.entities.len(), 1);
 }

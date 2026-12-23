@@ -1,9 +1,9 @@
 //! Decoding one grouped aggregation row's group-key values (the `aggrGroupBy` extension).
 //!
-//! Each grouping term contributes one [`GroupKeyValue`], in order. Most keys derive from data the row already carries, so only the bucket keys and those of a value or a Scope in effect read a projected `group_key_N` column. A key in effect is the text its group is answered under, so the texts `@none` and `urn:ngsi-ld:null` are the absent key and the NGSI-LD Null whatever put them there. The term of a `VocabProperty` is the exception: it is read as its IRI, which the request context names.
+//! Each grouping term contributes one [`GroupKeyValue`], in order. Most keys derive from data the row already carries, so only the bucket keys and those of a value or a Scope in effect read a projected `group_key_N` column. A key in effect is the text its group is answered under, so the texts `@none` and `urn:ngsi-ld:null` are the absent key and the NGSI-LD Null whatever put them there. The term of a `VocabProperty` is the exception: it is read as its IRI, which the request context names. The type of the entity is no fact of a row and is left to the service, which knows the types of every part.
 
 use crate::{aggregation_row_decode::projected_column, error::TemporalStoreError, stored_aggregation_error::StoredAggregationError};
-use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, identifier::Identifier, time::rendering::instant_text};
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::rendering::instant_text};
 use andromeda_ngsi_ld_model::temporal::aggregation_row::GroupKeyValue;
 use andromeda_ngsi_ld_query::temporal::grouping::{
     bucket_term::BucketKind,
@@ -34,7 +34,6 @@ pub(crate) fn decode_group_keys(
     grouping: &CompiledGrouping,
     entity_id: &Identifier,
     dataset_id: Option<&Identifier>,
-    attribute_type: AttributeType,
     units: ObservedUnits,
 ) -> Result<Vec<GroupKeyValue>, TemporalStoreError> {
     let mut keys = Vec::with_capacity(grouping.keys().len());
@@ -42,7 +41,7 @@ pub(crate) fn decode_group_keys(
         let value = match key {
             CompiledGroupKey::Member(EntityMember::DatasetId) => optional_value(dataset_id.map(ToString::to_string)),
             CompiledGroupKey::Member(EntityMember::Id) => GroupKeyValue::Value(entity_id.to_string()),
-            CompiledGroupKey::Member(EntityMember::Type) => GroupKeyValue::Value(attribute_type.to_string()),
+            CompiledGroupKey::Member(EntityMember::Type) => GroupKeyValue::EntityType,
             CompiledGroupKey::Member(EntityMember::UnitCode) => unit_group_value(units)?,
             CompiledGroupKey::Member(EntityMember::Scope) => key_in_effect(row, index, || GroupKey::Member(EntityMember::Scope))?,
             // A row carrying no instant on the Temporal Property the bucket names

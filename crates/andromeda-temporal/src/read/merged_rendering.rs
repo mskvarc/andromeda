@@ -12,6 +12,7 @@
 
 use crate::{
     aggregation_eligibility::ensure_aggregation_eligible,
+    entity_type_key::name_entity_type,
     error::TemporalError,
     group_naming::GroupNaming,
     grouping_depth::grouping_depth,
@@ -88,7 +89,8 @@ impl TemporalService {
     /// of them holds a requested attribute in a shape a method is not defined
     /// for: clause 5.7.4.4 judges the aggregated entity, so instances of
     /// different parts refuse the request as instances of one part do. A value
-    /// that names no group refuses it too. An attribute no part holds refuses
+    /// that names no group refuses it too, and so does the type of an entity of
+    /// several where it keys the groups. An attribute no part holds refuses
     /// nothing. Any other failure of one entity is a warning, and so are the
     /// instances the model does not admit, which are left out of it.
     pub async fn render_merged_aggregations(
@@ -150,7 +152,9 @@ impl TemporalService {
                     rendering.warnings.extend(refusal.map(|error| unreadable(&entity_id, error)));
                     let methods = &compiled.representation.aggr_methods;
                     ensure_aggregation_eligible(&requested, methods, &shapes, &shapes, SourceAnswers::Held)?;
-                    periods
+                    let mut periods = periods?;
+                    name_entity_type(&mut periods, &entity_types, context_names)?;
+                    Ok(periods)
                 }) {
                 Ok(aggregated) => aggregated,
                 Err(error) if error.refuses_the_read() => return Err(error),

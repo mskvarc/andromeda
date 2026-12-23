@@ -63,8 +63,7 @@ pub(crate) fn decode_aggregation_rows(
     for (pg_row, span) in pg_rows.iter().zip(spans) {
         let mut row = decode_aggregation_row(pg_row, span).map_err(TemporalError::from)?;
         if let Some(grouping) = &compiled.representation.grouping {
-            row.group_keys =
-                decode_group_keys(pg_row, grouping, entity_id, row.dataset_id.as_ref(), row.attribute_type, span.units).map_err(TemporalError::from)?;
+            row.group_keys = decode_group_keys(pg_row, grouping, entity_id, row.dataset_id.as_ref(), span.units).map_err(TemporalError::from)?;
         }
         periods.push(row);
     }

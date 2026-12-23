@@ -54,9 +54,10 @@ pub enum AggregationAverage {
 /// A grouped aggregation nests its triples under one map key per grouping term.
 /// The shapes are the map keys of the grouping extension: `@none` for a row whose
 /// key was absent, `urn:ngsi-ld:null` for an explicit NGSI-LD Null value key,
-/// the term of a `VocabProperty` value, which the request context names, and the
-/// rendered value otherwise. The value is carried as text because it is
-/// a JSON object key, which is unstructured by construction.
+/// the term of a `VocabProperty` value and the type of the entity, which the
+/// request context names, and the rendered value otherwise. The value is carried
+/// as text because it is a JSON object key, which is unstructured by
+/// construction.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GroupKeyValue {
     /// The key was absent for this row.
@@ -66,6 +67,9 @@ pub enum GroupKeyValue {
     /// The key was a vocabulary term, by its expanded name, until the request
     /// context names it.
     Term(NgsiLdReference),
+    /// The key is the type of the entity, until the types every part of it names
+    /// are known and named as the entity's own `type` is.
+    EntityType,
     /// The rendered group value used as the nesting map key.
     Value(String),
 }
@@ -78,6 +82,7 @@ impl GroupKeyValue {
             GroupKeyValue::Absent => keyword::NONE,
             GroupKeyValue::Null => NULL_URI.as_str(),
             GroupKeyValue::Term(term) => term.as_str(),
+            GroupKeyValue::EntityType => "type",
             GroupKeyValue::Value(value) => value,
         }
     }

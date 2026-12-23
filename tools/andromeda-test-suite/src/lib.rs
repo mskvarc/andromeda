@@ -287,6 +287,7 @@ pub mod tls_hosted_context;
 pub mod type_information;
 pub mod type_matcher;
 pub mod typed_fragment;
+pub mod typed_groups;
 pub mod unchecked_call;
 pub mod unchecked_document;
 pub mod unchecked_outcome;

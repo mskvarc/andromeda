@@ -148,16 +148,14 @@ pub enum MixedAggregationGroup {
 ///
 /// A facet used as a grouping key splits the groups rather than contradicting
 /// them: `aggrGroupBy=unitCode` makes a mixed-unit request that would otherwise
-/// be refused succeed as one group per unit, and grouping by the attribute family
-/// (`type`) does the same for a family that changed within a period. A promoted
-/// facet is therefore skipped by [`ensure_uniform_aggregation_groups`], because
-/// the SQL `GROUP BY` has already made it uniform within each group.
+/// be refused succeed as one group per unit. A promoted facet is therefore
+/// skipped by [`ensure_uniform_aggregation_groups`], because the SQL `GROUP BY`
+/// has already made it uniform within each group. No key tells the attribute
+/// families apart: `type` is the type of the entity.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PromotedGroupFacets {
     /// Whether `unitCode` is a grouping key.
     pub units: bool,
-    /// Whether the attribute family (`type`) is a grouping key.
-    pub families: bool,
 }
 
 /// Refuse an aggregated result set whose value-sensitive aggregates span inputs that disagree.
@@ -209,7 +207,7 @@ where
                 }
             }
         }
-        if !promoted.families && group.families.uniform().is_none() {
+        if group.families.uniform().is_none() {
             return Err(MixedAggregationGroup::ConflictingFamilies {
                 attribute_name: attribute_name(),
                 first: group.families.lowest,
@@ -243,6 +241,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName};
     use andromeda_postgresql_stored_values::{attribute_kind::AttributeKind, recorded_shape::RecordedShape};
     use cefact_units::UnitCode;
+    use std::slice;
 
     const WEIGHT: &str = "https://uri.etsi.org/ngsi-ld/default-context/weight";
 
@@ -454,24 +453,28 @@ mod tests {
                 second: UnitCode::Mtr,
             },
         )];
-        let promoted = PromotedGroupFacets { units: true, families: false };
+        let promoted = PromotedGroupFacets { units: true };
         pretty_assertions::assert_eq!(ensure_uniform_aggregation_groups(&groups, &[AggrMethod::Avg], promoted), Ok(()));
         // Without the promotion the same span is still refused.
         assert!(ensure_uniform_aggregation_groups(&groups, &[AggrMethod::Avg], PromotedGroupFacets::default()).is_err());
     }
 
-    /// Promoting the attribute family (`type`) likewise accepts a span that
-    /// changed family, while the unit and shape checks stay in force.
+    /// One unit a group is not one family: the family and shape checks stay in
+    /// force whatever is promoted.
     #[test]
-    fn promoting_the_family_to_a_key_accepts_a_formerly_conflicting_family_span() {
+    fn a_span_of_two_families_is_refused_under_every_grouping() {
         let mut group = uniform_group(WEIGHT, ObservedUnits::Uniform(None));
         group.families = CodeSpan {
             lowest: AttributeKind::Property,
             highest: AttributeKind::Relationship,
         };
-        let promoted = PromotedGroupFacets { units: false, families: true };
-        pretty_assertions::assert_eq!(ensure_uniform_aggregation_groups(&[group.clone()], &[AggrMethod::Min], promoted), Ok(()));
-        assert!(ensure_uniform_aggregation_groups(&[group], &[AggrMethod::Min], PromotedGroupFacets::default()).is_err());
+        for promoted in [PromotedGroupFacets { units: true }, PromotedGroupFacets::default()] {
+            let refused = ensure_uniform_aggregation_groups(slice::from_ref(&group), &[AggrMethod::Min], promoted);
+            assert!(
+                matches!(refused, Err(MixedAggregationGroup::ConflictingFamilies { .. })),
+                "{promoted:?}: {refused:?}"
+            );
+        }
     }
 
     #[test]

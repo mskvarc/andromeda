@@ -6,6 +6,7 @@ use crate::{
     query_reading::QueryReading,
     read::merged_rendering::MergedRendering,
     stub_broker::{StubBroker, admitted, live_target, service_over, uri},
+    temporal_validation_reason::TemporalValidationReason,
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
@@ -24,7 +25,7 @@ use andromeda_ngsi_ld_model::{
         StreamExtent,
         TemporalValue,
         aggregated_entity::{AggregateValue, AggregatedValues},
-        aggregation_row::{AggregationAverage, TemporalAggregationRow},
+        aggregation_row::{AggregationAverage, GroupKeyValue, TemporalAggregationRow},
         period_bounds::PeriodBounds,
         temporal_body::{EvolutionShape, TemporalBody},
         temporal_document::TemporalDocument,
@@ -296,6 +297,56 @@ async fn the_types_of_two_parts_are_named_once_each() {
     assert_eq!(
         rendered,
         EntityTypeValue::Multiple(vec!["Thing".parse().expect("a type name"), "Basin".parse().expect("a type name")])
+    );
+}
+
+/// The groups the average speed of an entity merged from `answered` falls in by
+/// its type, the store leaving the type to this service.
+async fn groups_by_type(answered: Vec<TemporalDocument>) -> Result<Vec<String>, TemporalError> {
+    let row = TemporalAggregationRow {
+        group_keys: vec![GroupKeyValue::EntityType],
+        ..aggregate_of_the_merged_instances(5)
+    };
+    let mut params = TemporalQueryParameters::clone(&aggregated_query());
+    params.format = Some(WrittenValue::Supported(TemporalFormat::GroupedValues));
+    params.aggr_group_by = Some("type".to_owned());
+    let rendering = service_over(Arc::new(StubBroker::new([]).aggregating(vec![row])), None)
+        .render_merged_aggregations(
+            &live_target(),
+            &admitted(params),
+            QueryReading {
+                context: &context(),
+                language_targeting: LanguageTargeting::Specification,
+            },
+            vec![EntityParts {
+                entity_id: uri("urn:ngsi-ld:T:A"),
+                local: LocalPart::Excluded,
+                answered,
+                keys: Vec::new(),
+            }],
+            InstanceNarrowing::ByEachHolder,
+        )
+        .await?;
+    let [TemporalHistory::Aggregates(entity)] = rendering.entities.as_slice() else {
+        panic!("one aggregated entity: {rendering:?}");
+    };
+    let AggregatedValues::Grouped(groups) = &entity.attrs["speed"][0].aggregates[0].values else {
+        panic!("the grouped format nests its groups: {entity:?}");
+    };
+    Ok(groups.keys().map(|key| key.as_map_key().to_owned()).collect())
+}
+
+/// The group is the `type` the merged entity is written with, so parts of one
+/// type are one group, and parts of two leave it no name (clause 4.16).
+#[tokio::test]
+async fn a_merged_entity_is_grouped_by_the_type_every_part_gives() {
+    let alike = groups_by_type(vec![answered(5).await, answered(7).await]).await.expect("one type");
+    assert_eq!(alike, vec!["Thing".to_owned()]);
+    let basin = answered_as("Basin", 7, "2024-01-01T00:40:00Z").await;
+    let refused = groups_by_type(vec![answered(5).await, basin]).await.expect_err("two types");
+    assert!(
+        matches!(&refused, TemporalError::Validation(TemporalValidationReason::StructuredGroupKey { key }) if key.to_string() == "type"),
+        "{refused:?}"
     );
 }
 
