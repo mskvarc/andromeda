@@ -36,6 +36,8 @@ mod pair_node;
 pub mod period_bounds;
 /// Why a simplified temporal attribute is refused.
 pub mod plural_member_refusal;
+/// The periods of a query, told among those an aggregate names.
+mod queried_periods;
 /// Unfolding the simplified temporal representation while a body is read.
 mod simplified_unfold;
 #[cfg(test)]

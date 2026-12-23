@@ -17,7 +17,10 @@
 //! short of every Attribute the query asks for is aggregated over the latest
 //! instance that showed each, which lies past the page: the response names the
 //! Attribute as the store names one of an entity held here, and the next page
-//! holds its values. One the list selects by an instance of a dataset the query
+//! holds its values. The second round asks for the entities of the page the client
+//! asked for alone, so what it gathers grows with that page and not with the
+//! entities a source holds. Where a projection may leave an entity out once it is
+//! aggregated, it asks for all of them, up to the instances one request gathers. One the list selects by an instance of a dataset the query
 //! does not name has nothing to aggregate.
 
 use crate::temporal::{
@@ -112,7 +115,9 @@ impl HubAggregates {
 
 /// Aggregate here the entities the gathering of `shape` selects (every entity
 /// a source answered, or only those held in more than one part), taking them
-/// out of `local`.
+/// out of `local`. Of the entities asked for again only those `page` names are,
+/// where the page is known; the others stand for themselves in the merge the page
+/// is cut from.
 ///
 /// Nothing is aggregated here when the shape renders as answered or over the
 /// split filters, or when no source answered. A local part `local` refuses is
@@ -129,7 +134,7 @@ pub(crate) async fn aggregate_at_hub(
     service: &TemporalService,
     sources: TemporalForwarding<'_>,
     request: GatheringRequest<'_>,
-    shape: ContributionShape,
+    (shape, page): (ContributionShape, Option<&HashSet<Identifier>>),
     local: &mut LocalParts,
     forwarded: Option<&ForwardedHistory>,
     keys: &mut GatheredKeys,
@@ -140,13 +145,18 @@ pub(crate) async fn aggregate_at_hub(
     };
     // clone: the set outlives the refused parts it is read from
     let held: HashSet<Identifier> = local.held().cloned().collect();
+    let off_the_page = |entity_id: &Identifier| page.is_some_and(|page| !page.contains(entity_id));
     let (mut parts, mut warnings) = match gathering {
         AggregationGathering::EveryInstance => (
             // clone: the sources' answers stay with the history their warnings and contributions are read from
             parts_by_entity(instance_documents(&history.sources).cloned()),
             Vec::new(),
         ),
-        AggregationGathering::OverlapsAgain => regather(sources, &history.failing, request, entities_asked_again(&held, history, request.query.params)).await?,
+        AggregationGathering::OverlapsAgain => {
+            let mut asked = entities_asked_again(&held, history, request.query.params);
+            local.leave_refused_to_their_page(asked.extract_if(.., |entity_id| off_the_page(entity_id)));
+            regather(sources, &history.failing, request, asked).await?
+        }
     };
     // clone: the set outlives the parts, which the ones past the cut join
     let mut merged: HashSet<Identifier> = parts.iter().map(|(entity_id, _)| entity_id.clone()).collect();
@@ -159,7 +169,10 @@ pub(crate) async fn aggregate_at_hub(
     // clone: the set outlives the answers it is read from
     let unaggregated: HashSet<Identifier> = match gathering {
         AggregationGathering::EveryInstance => HashSet::new(),
-        AggregationGathering::OverlapsAgain => unaggregated_entities(&history.sources).cloned().collect(),
+        AggregationGathering::OverlapsAgain => unaggregated_entities(&history.sources)
+            .filter(|entity_id| !off_the_page(entity_id))
+            .cloned()
+            .collect(),
     };
     local
         .settle_refused(|entity_id| merged.contains(entity_id))

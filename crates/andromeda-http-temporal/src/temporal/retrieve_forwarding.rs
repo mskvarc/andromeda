@@ -22,6 +22,7 @@ use crate::{
         complete_history::HistoryCompleteness,
         local_map_entities::LocalHistoryEntities,
         retrieve_aggregation::{RetrievalAggregation, RetrievalRound},
+        retrieved_rest::stopping_short,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -228,13 +229,13 @@ pub(crate) async fn distributed_retrieval(
     let failing = &sources.failing;
     let mut parts = Box::pin(round.anchored(aggregation, local, forwarded.results, &sources)).await?;
     let local_projection = parts.local.projection.take();
-    let past = PastThePage {
-        stopping: stopping_short(&parts.answered),
-        held_here: parts.local.owed.take(),
-    };
-    let mut assembled = Box::pin(round.put_together(aggregation, parts, window, failing)).await?;
-    warnings.append(&mut assembled.warnings);
-    contributions.append(&mut assembled.contributions);
+    // Clause 6.3.10: a source that cut its history short bounds the merged
+    // page as the local cut does, so the response's range is the merge's.
+    let mut completeness = HistoryCompleteness::of(params, parts.local.range, &parts.answered).map_err(|error| temporal_problem(&error, instance))?;
+    let stopping = stopping_short(&parts.answered);
+    let assembled = Box::pin(round.put_together(aggregation, parts, window, &failing)).await?;
+    warnings.extend(assembled.warnings);
+    contributions.extend(assembled.contributions);
 
     // The local read compiled the request's projection already; a history only
     // a source holds still answers under it.
@@ -255,7 +256,15 @@ pub(crate) async fn distributed_retrieval(
             if let (true, Some(last_n)) = (had_remote_history, params.last_n) {
                 history.keep_last(window.timeproperty, last_n);
             }
-            Ok(Box::pin(round.answered_page(history, assembled, past, &projection, failing)).await?)
+            let mut page = [history];
+            warnings.extend(completeness.trim(&mut page, window.timeproperty));
+            let rest = round.count_in_the_rest(&mut completeness, &stopping, &projection, &page);
+            warnings.extend(Box::pin(rest).await?);
+            let closing = round.close_to_one_period(&assembled.computed_there, window.interval, &failing, &mut page);
+            warnings.extend(Box::pin(closing).await?);
+            let range = completeness.range(&page, window.timeproperty);
+            let [history] = page;
+            Ok((history, range))
         }
         Err(reason) => Err(reason),
     };

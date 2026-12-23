@@ -1,9 +1,11 @@
 //! The parts this broker holds of the entities of an aggregated query (clause
 //! 5.7.4.4).
 
+use crate::temporal::query::page_entities::stand_in;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_temporal::{error::TemporalError, refused_part::RefusedPart, service::TemporalRange};
+use std::collections::HashSet;
 
 /// What the local read of a query answered.
 pub(crate) struct LocalParts {
@@ -46,6 +48,15 @@ impl LocalParts {
             .filter_map(TemporalHistory::id)
             .chain(self.refused.iter().map(|part| &part.entity_id))
             .chain(&self.rendered_merged)
+    }
+
+    /// Take out the refused parts of `entities`, which are on another page of the
+    /// response and judged there. A bare entity stands for each in the merge that
+    /// page is cut from.
+    pub(crate) fn leave_refused_to_their_page(&mut self, entities: impl IntoIterator<Item = Identifier>) {
+        let entities: HashSet<Identifier> = entities.into_iter().collect();
+        let refused = self.refused.extract_if(.., |part| entities.contains(&part.entity_id));
+        self.entities.extend(refused.map(|part| stand_in(part.entity_id)));
     }
 
     /// Take the refused parts out, once `merged` says which entities are
@@ -108,6 +119,15 @@ mod tests {
     #[test]
     fn every_part_the_local_read_selected_is_held() {
         pretty_assertions::assert_eq!(local().held().collect::<Vec<_>>(), vec![&vehicle(1), &vehicle(2), &vehicle(3)]);
+    }
+
+    /// A part of another page is judged there and keeps its place in the merge.
+    #[test]
+    fn a_refused_part_of_another_page_refuses_nothing_on_this_one() {
+        let mut local = local();
+        local.leave_refused_to_their_page([vehicle(1), vehicle(2)]);
+        assert!(local.settle_refused(|_| false).is_ok());
+        pretty_assertions::assert_eq!(local.held().collect::<Vec<_>>(), vec![&vehicle(1), &vehicle(2), &vehicle(3)]);
     }
 
     /// Clause 5.7.4.4 judges the merged entity, so a refused part stands for

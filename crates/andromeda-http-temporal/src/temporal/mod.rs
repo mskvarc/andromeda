@@ -81,6 +81,8 @@ pub(crate) mod delete_attribute;
 pub(crate) mod delete_attribute_instance;
 /// Temporal history delete-by-query handling (the delete-by-query extension).
 pub(crate) mod delete_by_query;
+/// Where a merged history stops being complete.
+mod history_bound;
 /// The methods a source is asked for beside the client's, to judge its aggregates by.
 mod judging_methods;
 /// Where the entities a temporal `EntityMap` attributes to this broker come from.
@@ -101,6 +103,8 @@ mod retrieved_anchor;
 mod retrieved_keys;
 /// Closing the aggregates of a distributed retrieval to one period.
 mod retrieved_period;
+/// What a retrieval under `lastN` leaves to its next page.
+mod retrieved_rest;
 /// The Scope histories the context sources answered a request for them with.
 mod scope_histories;
 /// Refusing an aggregate over an Attribute that was recorded nowhere.

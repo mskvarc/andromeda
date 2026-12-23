@@ -27,6 +27,7 @@ use crate::{
         aggregated_entity::row_triples::nested,
         aggregation_row::{GroupKeyValue, TemporalAggregationRow},
         period_bounds::PeriodBounds,
+        queried_periods::QueriedPeriods,
         temporal_document::MergeMode,
     },
 };
@@ -141,6 +142,12 @@ impl AggregatedAttribute {
         for aggregate in &mut self.aggregates {
             aggregate.values.retain(admits);
         }
+    }
+
+    /// Whether an aggregate is of one of the periods `queried`; one that names no
+    /// period is.
+    fn holds_data_of(&self, queried: &QueriedPeriods) -> bool {
+        self.periods.is_empty() || self.periods.iter().any(|period| queried.hold(period))
     }
 
     /// Report `period` as the bounds of every period aggregated.
@@ -274,30 +281,39 @@ impl AggregatedTemporalEntity {
         }
     }
 
-    /// Keep only the periods of a query over `interval` (clause 4.11): those
-    /// lying wholly in it, and with a `duration` those that hold an instant of it
-    /// and lie on the grid the entity's first period opens, whichever that is. One
-    /// between two of its boundaries overlaps both, and the instances they share
-    /// would count twice.
+    /// The periods a query over `interval` cuts by `duration` has among the ones
+    /// this entity names.
+    fn queried_periods(&self, interval: TimeInterval, duration: Option<AggregationPeriod>) -> QueriedPeriods {
+        QueriedPeriods {
+            interval,
+            grid: duration.zip(self.period_span().map(|span| span.start)),
+        }
+    }
+
+    /// Keep only the periods of a query over `interval` cut by `duration`.
     /// An attribute instance whose every period lies outside it is removed, and
     /// an attribute left without an instance with it, as an aggregation of the
     /// window answers no period for either. An instance that names no period
     /// stays: its holder was asked for the window and holds history in it no
     /// method obtains a value for.
     pub fn retain_periods_within(&mut self, interval: TimeInterval, duration: Option<AggregationPeriod>) {
-        let grid = duration.zip(self.period_span());
-        let of_the_query = |period: &PeriodBounds| {
-            interval.holds_period(period.start, period.end)
-                || grid.is_some_and(|(duration, span)| duration.reaches_into(interval, period.start, period.end) && !duration.misses(span.start, period.start))
-        };
+        let queried = self.queried_periods(interval, duration);
         self.attrs.retain(|_, instances| {
             instances.retain_mut(|instance| {
-                let named_periods = !instance.periods.is_empty();
-                instance.retain_periods(&of_the_query);
-                !(named_periods && instance.periods.is_empty())
+                let holds_data = instance.holds_data_of(&queried);
+                instance.retain_periods(&|period| queried.hold(period));
+                holds_data
             });
             !instances.is_empty()
         });
+    }
+
+    /// Whether [`AggregatedTemporalEntity::retain_periods_within`] leaves the entity
+    /// an aggregate.
+    #[must_use]
+    pub fn holds_data_within(&self, interval: TimeInterval, duration: Option<AggregationPeriod>) -> bool {
+        let queried = self.queried_periods(interval, duration);
+        self.attrs.values().flatten().any(|instance| instance.holds_data_of(&queried))
     }
 
     /// Put `other`'s aggregates of the same entity beside this one, as `mode`

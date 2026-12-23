@@ -78,6 +78,8 @@ mod merged_page;
 mod merged_read;
 /// The clause 6.3.10 element page the response points around.
 pub(crate) mod page;
+/// Which entities the page of an aggregated query holds, before the ones this broker aggregates are aggregated.
+mod page_entities;
 /// Where the page several answers make together ends.
 mod page_stop;
 /// The query-string binding, and the request both bindings hand the operation.

@@ -371,6 +371,18 @@ fn the_fewest_stream_instances_counts_every_dataset_stream_apart() {
     pretty_assertions::assert_eq!(TemporalDocument::default().fewest_stream_instances(TimeProp::Observed, |_| true), None);
 }
 
+/// A page names an attribute whose instances all lie past its cut without one,
+/// and gives nothing of it (clause 6.3.10).
+#[test]
+fn an_attribute_without_an_instance_on_the_page_is_a_stream_of_none() {
+    let mut document = document(vec![instance("2020-01-01T01:00:00Z", None), instance("2020-01-01T02:00:00Z", None)]);
+    pretty_assertions::assert_eq!(document.fewest_stream_instances(TimeProp::Observed, |_| true), Some(2));
+    let emptied = IndexMap::from([("https://example.com/fuelLevel".parse().expect("a valid attribute name"), None)]);
+    let (entity, system_times, _) = document.into_parts();
+    document = TemporalDocument::new(entity, system_times, emptied);
+    pretty_assertions::assert_eq!(document.fewest_stream_instances(TimeProp::Observed, |_| true), Some(0));
+}
+
 /// Two of the three instances of the one stream lie at or before the bound.
 #[test]
 fn the_fewest_stream_instances_is_the_admitted_count_of_the_sparsest_stream() {

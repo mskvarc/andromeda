@@ -32,11 +32,14 @@
 //! merged. It serves the history up to the stop all the same, so it ends there,
 //! just short of an exclusive one, and the client reads on from it.
 
-use crate::temporal::TemporalQueryParameters;
+use crate::temporal::{
+    TemporalQueryParameters,
+    history_bound::{HistoryBound, Stop, StopSide},
+};
 use andromeda_federation::{incomplete_answer::history_cut_short, outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_http_headers::{ngsild_content_range::NgsiLdContentRange, ngsild_warning::NgsiLdWarning};
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
-use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
+use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::{
     continuation::{PageEdge, TemporalContinuation},
     contributed_entities::ContributedEntities,
@@ -45,7 +48,8 @@ use andromeda_ngsi_ld_query::temporal::{
 };
 use andromeda_ngsi_ld_render::temporal::page_cut::PageCut;
 use andromeda_temporal::{error::TemporalError, service::TemporalRange};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
+use std::collections::HashSet;
 
 /// How complete the history a federated temporal read answers with is.
 #[derive(Debug)]
@@ -57,51 +61,6 @@ pub(crate) enum HistoryCompleteness {
     Complete,
     /// Context sources contributed, and at least one contributor stopped short.
     UpTo(HistoryBound),
-}
-
-/// Whether the instances at a stop's instant are on the complete side of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StopSide {
-    /// Every instance at the instant was served.
-    Inclusive,
-    /// Some instance at the instant may not have been served.
-    Exclusive,
-}
-
-/// Where one contributor stopped short, in the direction the response is
-/// paged in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stop {
-    /// The instant the contributor stopped at.
-    at: DateTime<Utc>,
-    /// Whether the instances at that instant were all served.
-    side: StopSide,
-}
-
-impl Stop {
-    /// The last instant, in `direction`, a page complete up to this stop
-    /// serves: instants are of microsecond precision (clause 4.6.3).
-    fn last_served(self, direction: PageDirection) -> DateTime<Utc> {
-        match (self.side, direction) {
-            (StopSide::Inclusive, _) => self.at,
-            (StopSide::Exclusive, PageDirection::Forward) => self.at - TimeDelta::microseconds(1),
-            (StopSide::Exclusive, PageDirection::Backward { .. }) => self.at + TimeDelta::microseconds(1),
-        }
-    }
-
-    /// The tighter of two stops: forwards the earlier, backwards the later,
-    /// and of two at one instant the exclusive one, which admits less.
-    fn tighter(self, other: Stop, direction: PageDirection) -> Stop {
-        let other_first = match direction {
-            PageDirection::Forward => other.at < self.at,
-            PageDirection::Backward { .. } => other.at > self.at,
-        };
-        if other_first || (other.at == self.at && other.side == StopSide::Exclusive) {
-            other
-        } else {
-            self
-        }
-    }
 }
 
 /// What the merged histories are made of, which decides what a page of them
@@ -132,25 +91,6 @@ impl MergedForm {
             MergedForm::Periods => PageEdge::PeriodBoundary { boundary: instant },
         }
     }
-}
-
-/// The instant the merged history is complete up to, in the direction the
-/// response is paged in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HistoryBound {
-    /// The interval the request asked for, which fixes the range-start and
-    /// the window the continuation reads.
-    interval: TimeInterval,
-    /// The direction the rest of the history is paged in.
-    direction: PageDirection,
-    /// The tightest stop of every contributor.
-    stop: Stop,
-    /// The registrations of the sources whose exclusive stop is the bound,
-    /// which are reported when the stop has to be taken inclusively.
-    cut_short: Vec<Identifier>,
-    /// The fewest instances the bound admits of any attribute stream of the
-    /// merged history, counted by [`HistoryCompleteness::trim`].
-    fewest_served: Option<u64>,
 }
 
 impl HistoryCompleteness {
@@ -302,6 +242,41 @@ impl HistoryCompleteness {
         warnings
     }
 
+    /// The part of the window a `page` read backwards leaves to the next one, and
+    /// `None` where it leaves none, is read forwards, or gives each attribute it
+    /// names nothing already.
+    pub(crate) fn rest_of_last_n(&self, page: &[TemporalHistory], timeproperty: TimeProp) -> Option<TimeInterval> {
+        match self {
+            HistoryCompleteness::UpTo(bound) if bound.fewest_served != Some(0) => match bound.direction {
+                PageDirection::Forward => None,
+                PageDirection::Backward { .. } => bound.interval.preceding(bound.served_span(page, timeproperty).0),
+            },
+            HistoryCompleteness::Local(_) | HistoryCompleteness::Complete | HistoryCompleteness::UpTo(_) => None,
+        }
+    }
+
+    /// Count in the attributes `past` that hold an instance in the rest of the
+    /// window, `None` where that isn't known. One the `page` doesn't name received
+    /// nothing, and a page that names none has all there is when nothing is past it.
+    ///
+    /// Clause 6.3.10 has a page say how far into the history it reaches, and
+    /// nothing of an attribute it gives no instance of.
+    pub(crate) fn count_in(&mut self, past: Option<&HashSet<AttributeName>>, page: &[TemporalHistory]) {
+        let HistoryCompleteness::UpTo(bound) = self else {
+            return;
+        };
+        let named: HashSet<&AttributeName> = page
+            .iter()
+            .filter_map(TemporalHistory::instances)
+            .flat_map(TemporalDocument::named_attributes)
+            .collect();
+        match past {
+            Some(past) if past.is_empty() && named.is_empty() => *self = HistoryCompleteness::Complete,
+            Some(past) if past.iter().all(|name| named.contains(name)) => {}
+            Some(_) | None => bound.fewest_served = Some(0),
+        }
+    }
+
     /// The range the response reports for the `page` it answers with, and
     /// the request that continues it, or `None` when it answers with the
     /// whole history.
@@ -311,10 +286,7 @@ impl HistoryCompleteness {
             HistoryCompleteness::Complete => None,
             HistoryCompleteness::UpTo(bound) => {
                 let form = MergedForm::of(page);
-                let (least, most) = instant_span(page, timeproperty).unwrap_or_else(|| {
-                    let served = bound.stop.last_served(bound.direction);
-                    (served, served)
-                });
+                let (least, most) = bound.served_span(page, timeproperty);
                 let edge = match bound.direction {
                     PageDirection::Forward => most,
                     PageDirection::Backward { .. } => least,
@@ -358,39 +330,6 @@ fn bounded_at(interval: TimeInterval, stop: Option<(PageDirection, Stop)>) -> Hi
             fewest_served: None,
         })
     })
-}
-
-/// The least and most recent instants any instance of any of `histories`
-/// carries on `timeproperty`.
-fn instant_span(histories: &[TemporalHistory], timeproperty: TimeProp) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
-    histories
-        .iter()
-        .filter_map(|history| history.instant_span(timeproperty))
-        .fold(None, |span, (least, most)| {
-            Some(span.map_or((least, most), |(held_least, held_most): (DateTime<Utc>, DateTime<Utc>)| {
-                (held_least.min(least), held_most.max(most))
-            }))
-        })
-}
-
-impl HistoryBound {
-    /// Whether an instance at `instant` lies on the complete side of the bound.
-    fn admits(&self, instant: DateTime<Utc>) -> bool {
-        match (self.direction, self.stop.side) {
-            (PageDirection::Forward, StopSide::Inclusive) => instant <= self.stop.at,
-            (PageDirection::Forward, StopSide::Exclusive) => instant < self.stop.at,
-            (PageDirection::Backward { .. }, StopSide::Inclusive) => instant >= self.stop.at,
-            (PageDirection::Backward { .. }, StopSide::Exclusive) => instant > self.stop.at,
-        }
-    }
-
-    /// Whether the bound admits any instance of `entities`.
-    fn admits_any(&self, entities: &[TemporalHistory], timeproperty: TimeProp) -> bool {
-        instant_span(entities, timeproperty).is_some_and(|(least, most)| match self.direction {
-            PageDirection::Forward => self.admits(least),
-            PageDirection::Backward { .. } => self.admits(most),
-        })
-    }
 }
 
 #[cfg(test)]

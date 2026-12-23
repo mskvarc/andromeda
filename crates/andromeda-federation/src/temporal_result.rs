@@ -157,12 +157,31 @@ impl SourceNarrowing {
 /// without a temporal query it always does, under one while it holds data in
 /// the window, or came without any and `emptied` answers it. The Scope in force
 /// when the window opens was set before it, and is no data in it.
-fn in_window(entity: &mut TemporalHistory, SourceNarrowing { window, duration, emptied }: SourceNarrowing) -> bool {
+fn in_window(entity: &mut TemporalHistory, narrowing: SourceNarrowing) -> bool {
+    let joins = joins(entity, narrowing);
+    entity.retain_window(narrowing.window, narrowing.duration);
+    joins
+}
+
+/// The entities of `answer` whose part joins as `narrowing` says.
+pub fn joining_entities(answer: &ForwardedTemporalEntities, narrowing: SourceNarrowing) -> impl Iterator<Item = &Identifier> {
+    let narrowing = SourceNarrowing {
+        emptied: emptied_in(answer, narrowing.emptied),
+        ..narrowing
+    };
+    answer
+        .entities
+        .iter()
+        .filter(move |entity| joins(entity, narrowing))
+        .filter_map(TemporalHistory::id)
+}
+
+/// Whether a source's `entity` joins as `narrowing` says.
+fn joins(entity: &TemporalHistory, SourceNarrowing { window, duration, emptied }: SourceNarrowing) -> bool {
     let kept_without_data = emptied == EmptiedEntity::Answered && !entity.holds_data();
-    entity.retain_window(window, duration);
     let holds_data = match entity {
         TemporalHistory::Instances(document) => document.instances().any(|(_, instance)| instance.lies_within(window)),
-        TemporalHistory::Aggregates(aggregates) => aggregates.holds_instances(),
+        TemporalHistory::Aggregates(aggregates) => aggregates.holds_data_within(window.interval, duration),
     };
     !window.interval.is_bounded() || holds_data || kept_without_data
 }

@@ -109,6 +109,14 @@ impl TemporalDocument {
         &self.emptied
     }
 
+    /// Every Property and Relationship the document names, one without an instance
+    /// on the page included.
+    pub fn named_attributes(&self) -> impl Iterator<Item = &AttributeName> {
+        self.axis_members()
+            .map(|(name, _)| name)
+            .chain(self.emptied.keys().filter(|name| !name.is_scope()))
+    }
+
     /// Leave out the attributes without an instance: the evolution is the whole
     /// of what its holder has in the interval, so there is nothing of them.
     pub fn forget_emptied(&mut self) {
@@ -157,8 +165,9 @@ impl TemporalDocument {
     ///
     /// A stream is any attribute and `datasetId` an instance positioned on
     /// `timeproperty` carries, so one `admit` refuses every instance of
-    /// counts 0. The Scope history is no stream: it holds spans rather than
-    /// instants (clause 4.18).
+    /// counts 0, and so does an attribute without an instance on the page. The
+    /// Scope history is no stream: it holds spans rather than instants (clause
+    /// 4.18).
     #[must_use]
     pub fn fewest_stream_instances(&self, timeproperty: TimeProp, admit: impl Fn(DateTime<Utc>) -> bool) -> Option<usize> {
         let mut streams: HashMap<(&AttributeName, Option<&Identifier>), usize> = HashMap::new();
@@ -171,7 +180,8 @@ impl TemporalDocument {
                 *admitted += 1;
             }
         }
-        streams.into_values().min()
+        let without_an_instance = self.emptied.keys().any(|name| !name.is_scope());
+        streams.into_values().chain(without_an_instance.then_some(0)).min()
     }
 
     /// Keep only the instances whose instant on `timeproperty` `keep` admits;

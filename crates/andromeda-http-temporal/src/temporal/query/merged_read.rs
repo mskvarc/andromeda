@@ -32,18 +32,20 @@ use crate::temporal::{
         merged_history::MergedTemporalHistory,
         merged_page::{CutPage, MergedPageCut, cut_merged_page},
         page::LocalRead,
+        page_entities::{PageSelection, stand_in_for_missing},
         source_periods::SourcePeriods,
         split_contribution::{ContributionMerge, ContributionShape, merge_with_contributions},
         undecided_parts::join_listed_past_the_cut,
         unread_entities,
     },
 };
-use andromeda_federation::{split_entities::SplitEntities, temporal_result::listed_by_an_answer};
+use andromeda_federation::{aggregation_gathering::AggregationGathering, split_entities::SplitEntities, temporal_result::listed_by_an_answer};
 use andromeda_http_response::unreadable_entity_warning::with_unreadable_entity_warnings;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
+    page_window::PageWindow,
     projection::expanded_projection::ExpandedProjection,
     temporal::{contributed_entities::ContributedEntities, instance_page::InstancePage},
 };
@@ -112,8 +114,8 @@ impl MergedRead<'_> {
             contributed: self.contributed,
             held_here: &held_here,
         };
-        let local = (local_parts, &local_result.projection);
-        let (mut merged, source_periods) = Box::pin(reduced_merge(self.service, self.sources, self.gathering, merge, local, answers)).await?;
+        let local = (local_parts, &local_result.projection, self.local.merged);
+        let (mut merged, source_periods, missing) = Box::pin(reduced_merge(self.service, self.sources, self.gathering, merge, local, answers)).await?;
         let completeness = bound_merged_history(&mut merged, completeness, self.contributed, local_result.page, params).with_instance(instance)?;
         let CutPage {
             mut entities,
@@ -131,6 +133,7 @@ impl MergedRead<'_> {
             params,
             unread,
         );
+        entities.retain(|entity| entity.id().is_none_or(|entity_id| !missing.contains(entity_id)));
         let window = params.window().map_err(TemporalError::from).with_instance(instance)?;
         let asking = Box::pin(source_periods.close(self.service, self.sources, self.gathering, window.interval, &mut entities)).await?;
         merged.warnings.extend(asking);
@@ -158,7 +161,8 @@ impl MergedRead<'_> {
 /// the Scope in force when it opens, every part of an entity merged as `merge`
 /// says, the filters decided over them, and what they kept selected by the
 /// request's `attrs`, narrowed to its `datasetId`s and reduced to `projection`,
-/// beside the aggregates the sources computed.
+/// beside the aggregates the sources computed and the entities of the page that
+/// have nothing to answer, a stand-in for each of which is merged.
 ///
 /// # Errors
 ///
@@ -170,9 +174,9 @@ async fn reduced_merge(
     sources: TemporalForwarding<'_>,
     gathering: GatheringRequest<'_>,
     merge: ContributionMerge<'_>,
-    (mut local, projection): (LocalParts, &ExpandedProjection),
+    (mut local, projection, window): (LocalParts, &ExpandedProjection, Option<&PageWindow>),
     (mut forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
-) -> Result<(MergedTemporalHistory, SourcePeriods), ProblemResponse> {
+) -> Result<(MergedTemporalHistory, SourcePeriods, HashSet<Identifier>), ProblemResponse> {
     let instance = gathering.query.instance;
     if let Some(history) = &mut forwarded {
         join_listed_past_the_cut(service, sources, gathering, merge.shape, merge.held_here, history).await?;
@@ -186,7 +190,33 @@ async fn reduced_merge(
     } else {
         Vec::new()
     };
-    let hub_aggregates = aggregate_at_hub(service, sources, gathering, merge.shape, &mut local, forwarded.as_ref(), &mut keys).await?;
+    // The page is known this early where nothing but the aggregation is left to do.
+    let page = match (&forwarded, merge.shape) {
+        (Some(history), ContributionShape::HubAggregated(AggregationGathering::OverlapsAgain)) => PageSelection {
+            window,
+            params: merge.params,
+            filtering: merge.filtering,
+            projection,
+            selected: &selected,
+        }
+        .entities(&local, history, instance)?,
+        (
+            Some(_) | None,
+            ContributionShape::HubAggregated(AggregationGathering::EveryInstance | AggregationGathering::OverlapsAgain)
+            | ContributionShape::GatheredWhole(_)
+            | ContributionShape::AsAnswered,
+        ) => None,
+    };
+    let hub_aggregates = aggregate_at_hub(
+        service,
+        sources,
+        gathering,
+        (merge.shape, page.as_ref()),
+        &mut local,
+        forwarded.as_ref(),
+        &mut keys,
+    )
+    .await?;
     let source_periods = forwarded.as_mut().map_or_default(|history| {
         SourcePeriods::of(merge.params, history, |entity_id| {
             hub_aggregates.holds(entity_id) || merge.held_here.contains(entity_id)
@@ -206,7 +236,8 @@ async fn reduced_merge(
         .project_histories(&mut merged.entities, projection, merge.context)
         .await
         .with_instance(instance)?;
-    Ok((merged, source_periods))
+    let missing = page.map_or_default(|page| stand_in_for_missing(&page, &mut merged.entities));
+    Ok((merged, source_periods, missing))
 }
 
 /// The entities the request's `attrs` selects whatever the merge leaves of

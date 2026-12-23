@@ -1,5 +1,8 @@
 use crate::{
-    temporal::complete_history::{HistoryBound, HistoryCompleteness, Stop, StopSide},
+    temporal::{
+        complete_history::HistoryCompleteness,
+        history_bound::{HistoryBound, Stop, StopSide},
+    },
     test_history::held_history,
 };
 use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
@@ -34,7 +37,7 @@ use andromeda_temporal::service::TemporalRange;
 use chrono::{DateTime, Duration, Utc};
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
-use std::{num::NonZeroU32, slice};
+use std::{collections::HashSet, num::NonZeroU32, slice};
 
 fn at(raw: &str) -> DateTime<Utc> {
     raw.parse::<NgsiLdDateTime>().expect("a valid instant").get()
@@ -580,4 +583,44 @@ async fn a_merge_gathering_nothing_whole_keeps_its_completeness() {
         window_after_2020(),
     );
     assert!(matches!(completeness, HistoryCompleteness::Local(Some(_))));
+}
+
+/// A source that stops short under `lastN` need not name an attribute whose
+/// instances all lie past its page. The next page asks for as many instances as
+/// the sparsest attribute is owed, all of one the page gives nothing of, and there
+/// is no next page when nothing asked for is left.
+#[tokio::test]
+async fn a_page_under_last_n_owes_every_instance_of_an_attribute_it_does_not_name() {
+    let last_n = NonZeroU32::new(50);
+    let stop = [source(&[range("2020-01-01T02:00:00Z", "2020-01-01T01:00:00Z")]).await];
+    let (speed, fuel): (AttributeName, AttributeName) = (
+        "https://example.com/speed".parse().expect("a valid name"),
+        "https://example.com/fuel".parse().expect("a valid name"),
+    );
+    let instants = ["2020-01-01T01:05:00Z", "2020-01-01T01:15:00Z"];
+    for (page, past, owed) in [
+        (merged(&instants).await, Some(vec![&speed]), Some(48)),
+        (merged(&instants).await, Some(Vec::new()), Some(48)),
+        (merged(&instants).await, Some(vec![&speed, &fuel]), Some(50)),
+        (merged(&instants).await, None, Some(50)),
+        (
+            vec![held_history(json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"})).await],
+            Some(vec![&fuel]),
+            Some(50),
+        ),
+        (
+            vec![held_history(json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"})).await],
+            Some(Vec::new()),
+            None,
+        ),
+    ] {
+        let mut completeness = HistoryCompleteness::of(&params(last_n), None, &stop).expect("a readable window");
+        let mut page = page;
+        completeness.trim(&mut page, TimeProp::Observed);
+        assert!(completeness.rest_of_last_n(&page, TimeProp::Observed).is_some());
+        let past: Option<HashSet<AttributeName>> = past.map(|names| names.into_iter().cloned().collect());
+        completeness.count_in(past.as_ref(), &page);
+        let next = completeness.range(&page, TimeProp::Observed).and_then(|range| range.next);
+        assert_eq!(next.and_then(|next| next.last_n).map(NonZeroU32::get), owed, "{past:?}");
+    }
 }
