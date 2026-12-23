@@ -27,7 +27,7 @@ use andromeda_ngsi_ld_lexicon::{
     time::{date_time::NgsiLdDateTime, rendering::instant_text},
     time_rel::TimeRel,
 };
-use andromeda_ngsi_ld_model::{received::ContextualEntity, registration::ContextSourceRegistration};
+use andromeda_ngsi_ld_model::{received::ContextualEntity, registration::ContextSourceRegistration, temporal::temporal_body::EvolutionShape};
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
@@ -78,7 +78,7 @@ impl FederationService {
         let walked = self
             .walk_source::<ReceivedTemporalAnswer<ContextualEntity>>(registration, first, conditions, budget.entities)
             .await?;
-        let mut answer = self.read_source_answer(walked).await;
+        let mut answer = self.read_source_answer(walked, EvolutionShape::Instances).await;
         let Some(gathered) = answer.entry.as_mut() else {
             return Ok(answer);
         };
@@ -108,7 +108,7 @@ impl FederationService {
             let Some(page) = page.entry else {
                 break;
             };
-            let page = self.read_temporal_answer(page).await;
+            let page = self.read_temporal_answer(page, EvolutionShape::Instances).await;
             // The pages of one entity are put together once they are read into
             // the model, each instance once; what is charged is what the page
             // carried, the instances at the instant two pages meet included.

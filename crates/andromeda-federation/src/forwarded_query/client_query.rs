@@ -9,6 +9,7 @@
 
 use crate::split_entities::SplitEntities;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
+use andromeda_ngsi_ld_model::temporal::temporal_body::EvolutionShape;
 use andromeda_ngsi_ld_query::{
     dataset_selector::DatasetSelector,
     entity_constraint::EntityConstraint,
@@ -108,6 +109,17 @@ impl ClientQuery<'_> {
         match self {
             ClientQuery::TemporalQuery(params) | ClientQuery::TemporalRetrieve { params, .. } => params.timeproperty_or_default(),
             ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } => TimeProp::Observed,
+        }
+    }
+
+    /// The shape the client's temporal operation answers a Temporal Evolution
+    /// in (clause 6.3.12); the operations that are not temporal answer none,
+    /// which reads as the default.
+    #[must_use]
+    pub fn evolution_shape(&self) -> EvolutionShape {
+        match self {
+            ClientQuery::TemporalQuery(params) | ClientQuery::TemporalRetrieve { params, .. } => EvolutionShape::of(params.selected_format()),
+            ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } => EvolutionShape::Instances,
         }
     }
 

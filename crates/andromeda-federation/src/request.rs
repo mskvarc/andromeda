@@ -13,7 +13,7 @@ use andromeda_entity_map::reuse::EntityMapUse;
 use andromeda_http_headers::via::Via;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::entity_map::EntityMap;
+use andromeda_ngsi_ld_model::{entity_map::EntityMap, temporal::temporal_body::EvolutionShape};
 use andromeda_ngsi_ld_query::{
     dataset_selector::DatasetSelector,
     filter::reading::filter_reading::FilterReading,
@@ -86,6 +86,17 @@ pub(crate) enum TemporalAnswer {
     /// The normalized instances of the window, each carrying the instant it is
     /// positioned on, whatever the client asked for.
     Instances,
+}
+
+impl TemporalAnswer {
+    /// The shape a source asked for this under `client`'s query answers a
+    /// Temporal Evolution in.
+    pub(crate) fn shape(self, client: ClientQuery<'_>) -> EvolutionShape {
+        match self {
+            TemporalAnswer::AsRequested => client.evolution_shape(),
+            TemporalAnswer::Instances => EvolutionShape::Instances,
+        }
+    }
 }
 
 impl SourcePaging<'_> {

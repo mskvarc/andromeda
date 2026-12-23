@@ -6,7 +6,10 @@ use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngin
 use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
 use andromeda_ngsi_ld_model::{
     received::{ReceivedElement, ReceivedEntities},
-    temporal::{temporal_body::TemporalBody, temporal_document::TemporalDocument},
+    temporal::{
+        temporal_body::{EvolutionShape, TemporalBody},
+        temporal_document::TemporalDocument,
+    },
 };
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use sonic_rs::{Value, json};
@@ -39,7 +42,10 @@ pub(crate) async fn answered(answer: &Value) -> TemporalDocument {
     let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
         panic!("the answer is a temporal entity");
     };
-    let TemporalBody::Evolution(entity) = contextual.temporal(ContextReading::keyword_spellings()).expect("the answer reads") else {
+    let TemporalBody::Evolution(entity) = contextual
+        .temporal(ContextReading::keyword_spellings(), EvolutionShape::Instances)
+        .expect("the answer reads")
+    else {
         panic!("the answer is a Temporal Evolution");
     };
     expansion.temporal(entity).await.expect("the answer expands")

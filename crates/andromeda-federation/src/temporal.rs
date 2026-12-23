@@ -177,12 +177,13 @@ impl FederationService {
             entity_map,
             acted_on: refused.acted_on(),
         };
+        let asked = paging.temporal_answer().shape(client);
         let answers = match paging {
             SourcePaging::Walk(budget) => {
                 let walked = self
                     .fan_out_walk::<ReceivedTemporalAnswer<ContextualEntity>>(targets, conditions, budget)
                     .await?;
-                self.read_temporal_answers(walked).await
+                self.read_temporal_answers(walked, asked).await
             }
             SourcePaging::WalkHistory(budget) => self.fan_out_history_walk(targets, conditions, budget).await?,
             SourcePaging::Page { budget, .. } => {
@@ -196,7 +197,7 @@ impl FederationService {
                         conditions,
                     )
                     .await;
-                self.read_temporal_answers(charged_pages(received, budget)?).await
+                self.read_temporal_answers(charged_pages(received, budget)?, asked).await
             }
         };
         Ok(self
@@ -233,7 +234,8 @@ impl FederationService {
                 retrieve_conditions(request, refused),
             )
             .await;
-        let answers = self.read_temporal_answers(received).await;
+        let asked = TemporalAnswer::AsRequested.shape(request.client_query);
+        let answers = self.read_temporal_answers(received, asked).await;
         Ok(self
             .answered_temporal(read_outcome(answers, matched), request.context, request.client_query.timeproperty())
             .await)

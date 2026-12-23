@@ -12,6 +12,7 @@
 //! An aggregate is of the instances of one dataset, so an aggregate a source
 //! answered of another is left out whole.
 
+use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_ngsi_ld_render::temporal::entity::is_scope_attribute;
@@ -42,17 +43,23 @@ pub fn narrow_to_datasets(histories: &mut [TemporalHistory], params: &TemporalQu
 /// document as it is, one without an instance included.
 #[must_use]
 pub fn holds_a_selected_dataset(document: &TemporalDocument, datasets: &DatasetFilter) -> bool {
-    *datasets == DatasetFilter::Unfiltered
-        || document
-            .instances()
-            .any(|(name, instance)| !is_scope_attribute(name) && datasets.selects(instance.dataset_id()))
+    *datasets == DatasetFilter::Unfiltered || named_instances(document, datasets).next().is_some()
+}
+
+/// The instances of an Attribute `document` holds in `datasets`, or in any when
+/// they name none.
+pub fn named_instances<'h>(document: &'h TemporalDocument, datasets: &'h DatasetFilter) -> impl Iterator<Item = &'h InstanceDocument> {
+    document
+        .instances()
+        .filter(|(name, instance)| !is_scope_attribute(name) && datasets.selects(instance.dataset_id()))
+        .map(|(_, instance)| instance)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
         answered_fixture::answered,
-        dataset_narrowing::{holds_a_selected_dataset, narrow_to_datasets},
+        dataset_narrowing::{holds_a_selected_dataset, named_instances, narrow_to_datasets},
         gathered_fixture::{BRAND, SCOPE, SPEED, held_names},
     };
     use andromeda_json_literal::raw_json::RawJson;
@@ -102,6 +109,23 @@ mod tests {
             assert_eq!(held_names(&histories), [attributes], "{named}");
             assert_eq!(histories[0].instance_count(), instances, "{named}");
         }
+    }
+
+    /// Without a named dataset an entity stays with or without an instance. The
+    /// Scope is no Attribute, so its history is none of its instances.
+    #[tokio::test]
+    async fn a_scope_alone_is_no_instance_of_any_dataset() {
+        let scoped = answered(&json!({
+            "id": "urn:ngsi-ld:Vehicle:1",
+            "type": "Vehicle",
+            "scope": [{"type": "Property", "value": "/Madrid", "observedAt": AT}],
+        }))
+        .await;
+        assert!(holds_a_selected_dataset(&scoped, &DatasetFilter::Unfiltered));
+        assert_eq!(named_instances(&scoped, &DatasetFilter::Unfiltered).count(), 0);
+        let held = vehicle().await;
+        let named = held.instances().map(|document| named_instances(document, &DatasetFilter::Unfiltered).count());
+        assert_eq!(named, Some(3));
     }
 
     /// An aggregate is of one dataset, so it stays or goes whole, and the entity

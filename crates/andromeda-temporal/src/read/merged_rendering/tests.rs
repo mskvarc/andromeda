@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_model::{
         aggregated_entity::{AggregateValue, AggregatedValues},
         aggregation_row::{AggregationAverage, TemporalAggregationRow},
         period_bounds::PeriodBounds,
-        temporal_body::TemporalBody,
+        temporal_body::{EvolutionShape, TemporalBody},
         temporal_document::TemporalDocument,
         temporal_history::TemporalHistory,
     },
@@ -72,7 +72,10 @@ async fn document(answer: Value) -> TemporalDocument {
     let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
         panic!("the answer is a temporal entity");
     };
-    let TemporalBody::Evolution(entity) = contextual.temporal(ContextReading::keyword_spellings()).expect("the answer reads") else {
+    let TemporalBody::Evolution(entity) = contextual
+        .temporal(ContextReading::keyword_spellings(), EvolutionShape::Instances)
+        .expect("the answer reads")
+    else {
         panic!("the answer is a Temporal Evolution");
     };
     let expansion = EntityExpansion::prepare(&engine, &context()).await.expect("the context resolves");

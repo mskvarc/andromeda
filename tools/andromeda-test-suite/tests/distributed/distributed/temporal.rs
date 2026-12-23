@@ -115,6 +115,8 @@ mod n_fed_tmp_7524;
 mod n_fed_tmp_7525;
 mod n_fed_tmp_7526;
 mod n_fed_tmp_7527;
+mod n_fed_tmp_7528;
+mod n_fed_tmp_7533;
 mod n_fed_tmp_8000;
 mod n_fed_tmp_8001;
 mod n_fed_tmp_9397;

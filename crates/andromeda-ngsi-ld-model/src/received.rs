@@ -20,7 +20,7 @@
 use crate::{
     entity::Entity,
     node_refusal::{NodeReadError, RefusedNode},
-    temporal::temporal_body::TemporalBody,
+    temporal::temporal_body::{EvolutionShape, TemporalBody},
 };
 use andromeda_json_literal::{
     JsonLiteral,
@@ -123,15 +123,16 @@ impl ContextualEntity {
     }
 
     /// The Temporal Evolution, the instances of its attributes or the
-    /// aggregates over them, read as `reading` reads a node written under its
-    /// context, its `@context` member not among its members.
+    /// aggregates over them, answered to a request for `asked` and read as
+    /// `reading` reads a node written under its context, its `@context` member
+    /// not among its members.
     ///
     /// # Errors
     ///
     /// Returns the [`ElementRefusal`] of an evolution the model cannot hold,
     /// naming the element and the `id` it names, located in the evolution.
-    pub fn temporal(&self, reading: ContextReading<'_>) -> Result<TemporalBody, Box<ElementRefusal>> {
-        TemporalBody::from_node(reading.read(self.written.piece())).map_err(|error| self.refusal(error))
+    pub fn temporal(&self, reading: ContextReading<'_>, asked: EvolutionShape) -> Result<TemporalBody, Box<ElementRefusal>> {
+        TemporalBody::from_node(reading.read(self.written.piece()), asked).map_err(|error| self.refusal(error))
     }
 
     /// The refusal of the element as what `error` says it could not be read as.
@@ -293,7 +294,7 @@ pub(crate) fn named_id(element: JsonPiece<'_>) -> Option<Identifier> {
 mod tests {
     use crate::{
         received::{ContextualEntity, ElementRefusalReason, ReceivedDocumentError, ReceivedElement, ReceivedEntities},
-        temporal::temporal_body::TemporalBody,
+        temporal::temporal_body::{EvolutionShape, TemporalBody},
     };
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
@@ -441,7 +442,9 @@ mod tests {
     /// The evolution of `text`, read under the keyword spellings, or the text
     /// of its refusal.
     fn evolution(text: &str) -> Result<TemporalBody, String> {
-        held(text).temporal(ContextReading::keyword_spellings()).map_err(|refusal| refusal.to_string())
+        held(text)
+            .temporal(ContextReading::keyword_spellings(), EvolutionShape::Instances)
+            .map_err(|refusal| refusal.to_string())
     }
 
     /// How many instances `body` holds.
@@ -492,6 +495,39 @@ mod tests {
         assert!(matches!(body, TemporalBody::Aggregated(_)), "{body:?}");
     }
 
+    /// Step S8 of clause 5.7.4.4 leaves an entity in the result without an
+    /// Attribute, which no member of it tells from an evolution without an
+    /// instance. An array without an instance is no Attribute.
+    #[test]
+    fn an_answer_without_an_attribute_is_read_as_the_shape_asked_for() {
+        for text in [
+            r#"{"id":"urn:a","type":["T","U"]}"#,
+            r#"{"id":"urn:a","type":["T","U"],"createdAt":"2026-01-01T00:00:00Z","modifiedAt":"2026-01-01T00:00:00Z"}"#,
+            r#"{"id":"urn:a","type":["T","U"],"w":[]}"#,
+        ] {
+            let asking = |asked| held(text).temporal(ContextReading::keyword_spellings(), asked).expect("the answer reads");
+            pretty_assertions::assert_eq!(instances(&asking(EvolutionShape::Instances)), 0, "{text}");
+            let TemporalBody::Aggregated(entity) = asking(EvolutionShape::Aggregates) else {
+                panic!("aggregates were asked for: {text}");
+            };
+            assert!(entity.is_empty(), "{text}");
+            pretty_assertions::assert_eq!((entity.id.as_str(), entity.type_.into_names().len()), ("urn:a", 2), "{text}");
+        }
+    }
+
+    /// A source may answer the instances of what it does not aggregate. The
+    /// Scope history is one of them.
+    #[test]
+    fn an_answer_holding_instances_is_read_as_instances_whatever_was_asked_for() {
+        let scoped = r#"{"id":"urn:a","type":"T","scope":[{"type":"Property","value":"/Madrid","observedAt":"2026-01-01T00:00:00Z"}]}"#;
+        for text in [EVOLUTION, scoped] {
+            for asked in [EvolutionShape::Instances, EvolutionShape::Aggregates] {
+                let body = held(text).temporal(ContextReading::keyword_spellings(), asked).expect("the answer reads");
+                pretty_assertions::assert_eq!(instances(&body), 1, "{asked:?}");
+            }
+        }
+    }
+
     /// Clauses 4.4 and 5.5.4: an instance whose `type` is spelled by an alias
     /// of `@type` the source context defines reads as the Property it is.
     #[test]
@@ -500,10 +536,12 @@ mod tests {
         let containers = ContainerTerms::none();
         let contextual =
             held(r#"{"id":"urn:ngsi-ld:Vehicle:1","kind":"Vehicle","speed":[{"kind":"Property","value":20,"observedAt":"2026-01-01T00:00:00Z"}]}"#);
-        let body = contextual.temporal(ContextReading::new(&aliases, &containers)).expect("the evolution reads");
+        let body = contextual
+            .temporal(ContextReading::new(&aliases, &containers), EvolutionShape::Instances)
+            .expect("the evolution reads");
         pretty_assertions::assert_eq!(instances(&body), 1);
         assert!(
-            contextual.temporal(ContextReading::keyword_spellings()).is_err(),
+            contextual.temporal(ContextReading::keyword_spellings(), EvolutionShape::Instances).is_err(),
             "kind is no type without the source context"
         );
     }
@@ -517,7 +555,9 @@ mod tests {
         let contextual = held(
             r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","speed":{"kind":"Property","vals":[[20,"2026-01-01T00:00:00Z"],[21,"2026-01-01T01:00:00Z"]]}}"#,
         );
-        let body = contextual.temporal(ContextReading::new(&aliases, &containers)).expect("the evolution reads");
+        let body = contextual
+            .temporal(ContextReading::new(&aliases, &containers), EvolutionShape::Instances)
+            .expect("the evolution reads");
         pretty_assertions::assert_eq!(instances(&body), 2);
     }
 
@@ -530,7 +570,9 @@ mod tests {
         containers.contain("kind", TermContainer::Set);
         let contextual =
             held(r#"{"id":"urn:ngsi-ld:Vehicle:1","kind":["Vehicle"],"speed":[{"kind":["Property"],"value":20,"observedAt":"2026-01-01T00:00:00Z"}]}"#);
-        let body = contextual.temporal(ContextReading::new(&aliases, &containers)).expect("the evolution reads");
+        let body = contextual
+            .temporal(ContextReading::new(&aliases, &containers), EvolutionShape::Instances)
+            .expect("the evolution reads");
         pretty_assertions::assert_eq!(instances(&body), 1);
     }
 

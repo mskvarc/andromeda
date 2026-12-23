@@ -10,7 +10,10 @@ use crate::{
 use andromeda_jsonld::{context_spec::ContextSpec, engine::expansion_context::ExpansionContext};
 use andromeda_ngsi_ld_expansion::error::ExpansionError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::{received::ContextualEntity, temporal::temporal_body::TemporalBody};
+use andromeda_ngsi_ld_model::{
+    received::ContextualEntity,
+    temporal::temporal_body::{EvolutionShape, TemporalBody},
+};
 use std::sync::Arc;
 use tracing::warn;
 
@@ -28,23 +31,25 @@ pub(crate) struct ReadTemporalEntity {
 
 impl FederationService {
     /// Read every evolution of each answer under the context it was written
-    /// in.
+    /// in, as an answer to a request for `asked`.
     pub(crate) async fn read_temporal_answers(
         &self,
         answers: Vec<SourceAnswer<ReceivedTemporalAnswer<ContextualEntity>>>,
+        asked: EvolutionShape,
     ) -> Vec<SourceAnswer<ReceivedTemporalAnswer<ReadTemporalEntity>>> {
         let mut read = Vec::with_capacity(answers.len());
         for answer in answers {
-            read.push(self.read_source_answer(answer).await);
+            read.push(self.read_source_answer(answer, asked).await);
         }
         read
     }
 
     /// Read every evolution of one source's answer under the context it was
-    /// written in.
+    /// written in, as an answer to a request for `asked`.
     pub(crate) async fn read_source_answer(
         &self,
         answer: SourceAnswer<ReceivedTemporalAnswer<ContextualEntity>>,
+        asked: EvolutionShape,
     ) -> SourceAnswer<ReceivedTemporalAnswer<ReadTemporalEntity>> {
         let SourceAnswer {
             registration,
@@ -53,7 +58,7 @@ impl FederationService {
             entry,
         } = answer;
         let entry = match entry {
-            Some(received) => Some(self.read_temporal_answer(received).await),
+            Some(received) => Some(self.read_temporal_answer(received, asked).await),
             None => None,
         };
         SourceAnswer {
@@ -64,9 +69,14 @@ impl FederationService {
         }
     }
 
-    /// Read every evolution of `answer`, each one that does not read left out
-    /// and counted among the answer's dropped entities.
-    pub(crate) async fn read_temporal_answer(&self, answer: ReceivedTemporalAnswer<ContextualEntity>) -> ReceivedTemporalAnswer<ReadTemporalEntity> {
+    /// Read every evolution of `answer`, given to a request for `asked`, each
+    /// one that does not read left out and counted among the answer's dropped
+    /// entities.
+    pub(crate) async fn read_temporal_answer(
+        &self,
+        answer: ReceivedTemporalAnswer<ContextualEntity>,
+        asked: EvolutionShape,
+    ) -> ReceivedTemporalAnswer<ReadTemporalEntity> {
         let ReceivedTemporalAnswer {
             registration_id,
             mode,
@@ -101,7 +111,7 @@ impl FederationService {
         };
         let mut read = Vec::with_capacity(entities.len());
         for mut contextual in entities {
-            match self.read_evolution(&mut contextual, spelled_in.as_ref()).await {
+            match self.read_evolution(&mut contextual, spelled_in.as_ref(), asked).await {
                 Ok(Some(entity)) => read.push(entity),
                 Ok(None) => {}
                 Err(reading) => {
@@ -130,6 +140,7 @@ impl FederationService {
         &self,
         contextual: &mut ContextualEntity,
         spelled_in: Option<&Arc<ExpansionContext>>,
+        asked: EvolutionShape,
     ) -> Result<Option<ReadTemporalEntity>, TemporalEntityReading> {
         let context = match contextual.context.take() {
             Some(own) => self
@@ -142,7 +153,7 @@ impl FederationService {
                 None => return Ok(None),
             },
         };
-        let body = contextual.temporal(context.reading()).map_err(TemporalEntityReading::Undecodable)?;
+        let body = contextual.temporal(context.reading(), asked).map_err(TemporalEntityReading::Undecodable)?;
         Ok(Some(ReadTemporalEntity {
             id: contextual.id.take(),
             context,

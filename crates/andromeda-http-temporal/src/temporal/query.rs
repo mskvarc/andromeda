@@ -77,6 +77,8 @@ mod merged_page;
 mod merged_read;
 /// The clause 6.3.10 element page the response points around.
 pub(crate) mod page;
+/// Where the page several answers make together ends.
+mod page_stop;
 /// The query-string binding, and the request both bindings hand the operation.
 pub(crate) mod request;
 /// The `EntityMap` the query runs under.

@@ -14,8 +14,8 @@
 //! asked in a second round. The second round also asks for the entities a
 //! source holds and did not aggregate, and for those whose aggregates say too
 //! little of a requested Attribute to judge it. An entity whose aggregates stop
-//! short of an Attribute the query lists is aggregated over the latest instance
-//! that showed the Attribute, which lies past the page: the response names the
+//! short of every Attribute the query asks for is aggregated over the latest
+//! instance that showed each, which lies past the page: the response names the
 //! Attribute as the store names one of an entity held here, and the next page
 //! holds its values. One the list selects by an instance of a dataset the query
 //! does not name has nothing to aggregate.
@@ -49,7 +49,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
-use andromeda_temporal::{dataset_narrowing::holds_a_selected_dataset, merged_parts::EntityParts, query_reading::QueryReading, service::TemporalService};
+use andromeda_temporal::{dataset_narrowing::named_instances, merged_parts::EntityParts, query_reading::QueryReading, service::TemporalService};
 use axum::http::Uri;
 use std::collections::HashSet;
 
@@ -71,7 +71,8 @@ pub(crate) struct HubAggregates {
 impl HubAggregates {
     /// Put the entities aggregated here in place of what the merge made of
     /// them. The instances that only told of an unaggregated entity are no
-    /// aggregate, so one that could not be aggregated here either leaves.
+    /// aggregate, so one that could not be aggregated here either leaves,
+    /// unless a source gave an aggregate of it.
     pub(crate) fn replace_in(self, merged: &mut MergedTemporalHistory) {
         let HubAggregates {
             ids,
@@ -81,8 +82,11 @@ impl HubAggregates {
         } = self;
         merged.entities.retain(|entity| {
             entity.id().is_none_or(|id| {
-                let stands_for_history = matches!(entity, TemporalHistory::Instances(_)) && unaggregated.contains(id);
-                !ids.contains(id) && !stands_for_history
+                let aggregated = match entity {
+                    TemporalHistory::Instances(_) => false,
+                    TemporalHistory::Aggregates(aggregates) => !aggregates.is_empty(),
+                };
+                !ids.contains(id) && (aggregated || !unaggregated.contains(id))
             })
         });
         // The default order of clause 4.23, which no other is asked for in a
@@ -222,10 +226,10 @@ fn with_local_parts(read: &HashSet<Identifier>, parts: Vec<(Identifier, Vec<Temp
         .collect()
 }
 
-/// The latest instances of each entity of `history` that holds a listed
-/// attribute, of a dataset `params` names, past the cut of its aggregates, but
-/// of those `merged` says are aggregated over more, or selected by what is held
-/// here. An entity whose source did not stop short has none.
+/// The latest instances of each entity of `history` that holds an attribute
+/// the query asks for, of a dataset `params` names, past the cut of its
+/// aggregates alone, but of those `merged` says are aggregated over more, or
+/// selected by what is held here. An entity whose source did not stop short has none.
 fn parts_past_the_cut(
     history: &ForwardedHistory,
     params: &TemporalQueryParameters,
@@ -248,13 +252,13 @@ fn entities_cut_short(sources: &[ForwardedTemporalEntities]) -> HashSet<&Identif
 }
 
 /// The documents of `latest` that hold an instance of a dataset `params` names,
-/// or every one when it names none.
+/// or of any when it names none.
 fn of_named_datasets<'h>(latest: &'h [TemporalHistory], params: &TemporalQueryParameters) -> impl Iterator<Item = &'h TemporalDocument> {
     let datasets = DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default());
     latest
         .iter()
         .filter_map(TemporalHistory::instances)
-        .filter(move |document| holds_a_selected_dataset(document, &datasets))
+        .filter(move |document| named_instances(document, &datasets).next().is_some())
 }
 
 /// The entities whose instances the sources are asked for in a second round:

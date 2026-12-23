@@ -115,10 +115,16 @@ fn aggregated_vehicle(number: u32) -> TemporalHistory {
     }))
 }
 
-/// A source's aggregates are the entity's while no other part exists; an
-/// entity its source did not aggregate is asked for its instances like one
-/// several parts hold, one whose requested Attribute its aggregates leave
-/// unjudged too, and named once when it is several of them.
+/// The vehicle `number` as a source answers it among its aggregates when it has
+/// none of it.
+fn vehicle_without_an_aggregate(number: u32) -> TemporalHistory {
+    held_aggregates(&json!({"id": format!("urn:ngsi-ld:Vehicle:{number}"), "type": "Vehicle"}))
+}
+
+/// A source's aggregates are the entity's while no other part exists, none at
+/// all included; an entity its source did not aggregate is asked for its
+/// instances like one several parts hold, one whose requested Attribute its
+/// aggregates leave unjudged too, and named once when it is several of them.
 #[tokio::test]
 async fn an_entity_its_source_did_not_aggregate_or_judge_is_asked_again_beside_the_overlapping_ones() {
     let local = HashSet::from([id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:3")]);
@@ -128,6 +134,7 @@ async fn an_entity_its_source_did_not_aggregate_or_judge_is_asked_again_beside_t
         vehicle(3, &[1]).await,
         vehicle(4, &[1]).await,
         aggregated_vehicle(5),
+        vehicle_without_an_aggregate(6),
     ])];
     let answered = ForwardedHistory {
         sources,
@@ -190,22 +197,62 @@ async fn an_instance_of_a_named_dataset_alone_is_aggregated_past_a_cut_or_asked_
     }
 }
 
-/// The instances that told of an unaggregated entity are no aggregate: the
-/// entity leaves when its history could not be gathered, unless aggregates of
-/// another part stand for it.
+/// An entity whose aggregates all lie past the cut of its source is aggregated
+/// over its latest instances, and is not asked for its history. One that holds
+/// no instance there has nothing to aggregate.
+#[tokio::test]
+async fn an_entity_without_an_aggregate_is_aggregated_over_what_it_holds_past_the_cut() {
+    let short = ForwardedTemporalEntities {
+        partial_pages: vec![PartialPage::Unranged],
+        ..answered(vec![aggregated_vehicle(1), vehicle_without_an_aggregate(2), vehicle_without_an_aggregate(3)])
+    };
+    let history = ForwardedHistory {
+        sources: vec![short],
+        budget: ResultBudget::new(ResultLimits {
+            distinct_entities: NonZeroU32::MIN,
+            source_rows: NonZeroU32::MIN,
+        }),
+        refusing: Vec::new(),
+        failing: Vec::new(),
+        unjudged: Vec::new(),
+        undecided: HashSet::new(),
+        past_the_cut: vec![vehicle(2, &[1]).await, vehicle(3, &[]).await],
+    };
+    let params = TemporalQueryParameters::default();
+    let parts = parts_past_the_cut(&history, &params, |_| false);
+    pretty_assertions::assert_eq!(
+        parts.into_iter().map(|(entity_id, _)| entity_id).collect::<Vec<_>>(),
+        vec![id("urn:ngsi-ld:Vehicle:2")]
+    );
+    pretty_assertions::assert_eq!(entities_asked_again(&HashSet::new(), &history, &params), Vec::<Identifier>::new());
+}
+
+/// The instances that told of an unaggregated entity are no aggregate, and
+/// neither is another part without any: the entity leaves when its history
+/// could not be gathered, unless aggregates of another part stand for it. One
+/// no part of which was left unaggregated stays without an aggregate.
 #[tokio::test]
 async fn an_unaggregated_entity_that_could_not_be_aggregated_here_leaves_the_merge() {
     let mut merged = MergedTemporalHistory {
-        entities: vec![vehicle(1, &[1]).await, aggregated_vehicle(2), aggregated_vehicle(3)],
+        entities: vec![
+            vehicle(1, &[1]).await,
+            aggregated_vehicle(2),
+            aggregated_vehicle(3),
+            vehicle_without_an_aggregate(4),
+            vehicle_without_an_aggregate(5),
+        ],
         warnings: Vec::new(),
         contributions: Vec::new(),
     };
     let nothing_aggregated = HubAggregates {
-        unaggregated: [id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:2")].into_iter().collect(),
+        unaggregated: [1, 2, 4].map(|number| id(&format!("urn:ngsi-ld:Vehicle:{number}"))).into_iter().collect(),
         ..HubAggregates::default()
     };
     nothing_aggregated.replace_in(&mut merged);
-    pretty_assertions::assert_eq!(ids_of(&merged.entities), vec!["urn:ngsi-ld:Vehicle:2", "urn:ngsi-ld:Vehicle:3"]);
+    pretty_assertions::assert_eq!(
+        ids_of(&merged.entities),
+        vec!["urn:ngsi-ld:Vehicle:2", "urn:ngsi-ld:Vehicle:3", "urn:ngsi-ld:Vehicle:5"]
+    );
 }
 
 /// Every source's document of an entity joins that entity's part list, in the

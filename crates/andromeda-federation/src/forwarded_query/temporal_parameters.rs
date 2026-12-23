@@ -3,6 +3,7 @@
 
 use crate::{forwarded_parameter::ForwardedParameter, forwarded_query::ForwardedQuery, request::TemporalAnswer};
 use andromeda_ngsi_ld_lexicon::{temporal_format::TemporalFormat, time::rendering::instant_text};
+use andromeda_ngsi_ld_model::temporal::temporal_body::EvolutionShape;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 
 impl ForwardedQuery {
@@ -35,11 +36,10 @@ impl ForwardedQuery {
     /// instances and written once, in the representation the client asked for,
     /// so `temporalValues` pairs are never merged as arrays.
     fn push_requested_representation(&mut self, params: &TemporalQueryParameters) {
-        let format = params.selected_format();
         self.push_optional(ForwardedParameter::LastN, params.last_n.map(|last_n| last_n.to_string()));
-        match format {
+        match EvolutionShape::of(params.selected_format()) {
             // The grouped extension format is never forwarded: grouping is applied by this broker after the merge, so a source is asked for the plain aggregated representation and `aggrGroupBy` stays local.
-            TemporalFormat::AggregatedValues | TemporalFormat::GroupedValues => {
+            EvolutionShape::Aggregates => {
                 self.push(ForwardedParameter::Format, TemporalFormat::AggregatedValues.to_string());
                 self.push_optional(
                     ForwardedParameter::AggrMethods,
@@ -54,14 +54,21 @@ impl ForwardedQuery {
                     params.aggr_period_duration.map(|period| period.as_iso8601()),
                 );
             }
-            TemporalFormat::Normalized | TemporalFormat::TemporalValues => {}
+            EvolutionShape::Instances => {}
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{forwarded_query::ForwardedQuery, request::TemporalAnswer};
+    use crate::{
+        forwarded_query::{
+            ForwardedQuery,
+            client_query::{ClientQuery, TemporalTraversal},
+        },
+        request::TemporalAnswer,
+    };
+    use andromeda_ngsi_ld_model::temporal::temporal_body::EvolutionShape;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 
     fn forwarded(query: &str, answer: TemporalAnswer) -> String {
@@ -86,6 +93,41 @@ mod tests {
             requested.contains("aggrMethods=avg%2Cmax") && requested.contains("format=aggregatedValues"),
             "{requested}"
         );
+    }
+
+    /// What a source is asked for is the shape its answer is read in: the
+    /// request for the instances of an aggregated query, and the one for its
+    /// latest ones, which drops the `format`, are answered with instances.
+    #[test]
+    fn an_answer_is_read_in_the_shape_its_request_asks_for() {
+        let id = "urn:ngsi-ld:Vehicle:1".parse().expect("a valid identifier");
+        for query in [
+            "",
+            "format=temporalValues",
+            "format=aggregatedValues&aggrMethods=avg",
+            "options=aggregatedValues&aggrMethods=avg",
+        ] {
+            let client: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+            for params in [client.clone(), client.latest_in_window()] {
+                for answer in [TemporalAnswer::AsRequested, TemporalAnswer::Instances] {
+                    let mut forwarded = ForwardedQuery::default();
+                    forwarded.push_temporal_parameters(&params, answer);
+                    let asked = if forwarded.to_query_string().contains("format=aggregatedValues") {
+                        EvolutionShape::Aggregates
+                    } else {
+                        EvolutionShape::Instances
+                    };
+                    let retrieval = ClientQuery::TemporalRetrieve {
+                        id: &id,
+                        params: &params,
+                        traversal: TemporalTraversal::WalkedHere,
+                    };
+                    for client in [ClientQuery::TemporalQuery(&params), retrieval] {
+                        pretty_assertions::assert_eq!(answer.shape(client), asked, "{query} {answer:?}");
+                    }
+                }
+            }
+        }
     }
 
     /// A `temporalValues` read is asked of a source as the normalized instances

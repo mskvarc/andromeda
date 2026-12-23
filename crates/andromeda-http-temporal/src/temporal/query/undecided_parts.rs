@@ -66,6 +66,27 @@ pub(super) async fn undecided_entities(
         .collect())
 }
 
+/// The entities of `history` a partial answer names no aggregate of. The
+/// `datasetId`s of the query leave it none, or its aggregates lie past the cut,
+/// where clause 6.3.10 gives the answer no place to say so.
+pub(super) fn entities_without_an_aggregate_before_the_cut(history: &ForwardedHistory) -> impl Iterator<Item = &Identifier> {
+    history
+        .sources
+        .iter()
+        .filter(|source| {
+            is_partial(source)
+                && source
+                    .registration_id
+                    .as_ref()
+                    .is_none_or(|registration| !history.failing.contains(registration))
+        })
+        .flat_map(|source| &source.entities)
+        .filter_map(|entity| match entity {
+            TemporalHistory::Aggregates(aggregates) if aggregates.is_empty() => Some(&aggregates.id),
+            TemporalHistory::Aggregates(_) | TemporalHistory::Instances(_) => None,
+        })
+}
+
 /// Whether `source` stopped short of the end of the window.
 pub(super) const fn is_partial(source: &ForwardedTemporalEntities) -> bool {
     !source.partial_pages.is_empty()

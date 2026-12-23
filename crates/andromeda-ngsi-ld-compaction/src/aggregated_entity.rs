@@ -30,16 +30,22 @@ pub fn aggregated_entity(
     grouping_depth: usize,
     names: &NameCompaction,
 ) -> AggregatedTemporalEntity {
-    let type_ = EntityTypeValue::naming(expanded_types.iter().map(|expanded| {
-        let term = names.compact_type_iri(expanded.as_str());
-        // A term that is no type name leaves the type expanded.
-        EntityTypeName::from_str(&term).unwrap_or_else(|_| expanded.clone())
-    }));
-    AggregatedTemporalEntity::from_rows(id, type_, rows, methods, grouping_depth, |expanded| {
+    AggregatedTemporalEntity::from_rows(id, compacted_types(expanded_types, names), rows, methods, grouping_depth, |expanded| {
         let term = names.compact_attr_iri(expanded.as_str());
         // A term that is no attribute name leaves the attribute expanded.
         AttributeName::from_str(&term).unwrap_or_else(|_| expanded.clone())
     })
+}
+
+/// The entity `expanded_types` as the aggregated representation names them,
+/// compacted by `names`.
+#[must_use]
+pub fn compacted_types(expanded_types: &[EntityTypeName], names: &NameCompaction) -> EntityTypeValue {
+    EntityTypeValue::naming(expanded_types.iter().map(|expanded| {
+        let term = names.compact_type_iri(expanded.as_str());
+        // A term that is no type name leaves the type expanded.
+        EntityTypeName::from_str(&term).unwrap_or_else(|_| expanded.clone())
+    }))
 }
 
 #[cfg(test)]

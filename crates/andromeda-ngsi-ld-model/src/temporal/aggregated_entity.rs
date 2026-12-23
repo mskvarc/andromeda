@@ -212,6 +212,18 @@ impl AggregatedTemporalEntity {
         AggregatedTemporalEntity { id, type_, attrs }
     }
 
+    /// The aggregated entity of an `id` none of whose attributes is aggregated:
+    /// step S8 of clause 5.7.4.4 removes "all Attributes without remaining
+    /// Attribute instances" and leaves the Entity.
+    #[must_use]
+    pub fn without_attributes(id: Identifier, type_: EntityTypeValue) -> AggregatedTemporalEntity {
+        AggregatedTemporalEntity {
+            id,
+            type_,
+            attrs: IndexMap::new(),
+        }
+    }
+
     /// Whether the entity holds no aggregated attribute.
     #[must_use]
     pub fn is_empty(&self) -> bool {

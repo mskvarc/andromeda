@@ -9,7 +9,11 @@ use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
-use andromeda_ngsi_ld_model::{entity_type::EntityTypeValue, registration::ContextSourceRegistration, temporal::temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::{
+    entity_type::EntityTypeValue,
+    registration::ContextSourceRegistration,
+    temporal::{temporal_body::EvolutionShape, temporal_history::TemporalHistory},
+};
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 use std::sync::Arc;
@@ -33,6 +37,11 @@ fn context(terms: &Value) -> ContextSpec {
 /// What one source answering `body` under `naming` contributes to a client
 /// whose context is `client`, read into the model.
 async fn answered(body: &str, naming: ContextSpec, client: &ContextSpec) -> ForwardedTemporalEntities {
+    answered_to(EvolutionShape::Instances, body, naming, client).await
+}
+
+/// What [`answered`] reads, of a source asked for `asked`.
+async fn answered_to(asked: EvolutionShape, body: &str, naming: ContextSpec, client: &ContextSpec) -> ForwardedTemporalEntities {
     let registration = registration();
     let outcome = ForwardGetOutcome::Success(ForwardedResponse {
         body: Arc::from(body.as_bytes()),
@@ -45,7 +54,7 @@ async fn answered(body: &str, naming: ContextSpec, client: &ContextSpec) -> Forw
     let page = crate::FederationService::received_temporal_answer(&registration, outcome);
     let service = offline_service(Vec::new());
     let results = match page.answer {
-        Some(answer) => vec![service.read_temporal_answer(answer).await],
+        Some(answer) => vec![service.read_temporal_answer(answer, asked).await],
         None => Vec::new(),
     };
     let received: ForwardReadOutcome<ReceivedTemporalAnswer<ReadTemporalEntity>> = ForwardReadOutcome {
@@ -128,6 +137,41 @@ async fn an_aggregate_is_respelled_in_the_clients_terms() {
         panic!("a history of aggregates");
     };
     assert_eq!(entity.attrs.keys().map(AttributeName::as_str).collect::<Vec<_>>(), vec!["speed"]);
+}
+
+/// An entity answered without an attribute among aggregates is one none of
+/// whose attributes is aggregated, typed in the client's terms, and one
+/// answered so among instances is a history without one.
+#[tokio::test]
+async fn an_entity_without_an_attribute_is_aggregated_where_aggregates_were_asked_for() {
+    let source = context(&json!({"Auto": "https://x.example/Vehicle"}));
+    let client = context(&json!({"Car": "https://x.example/Vehicle"}));
+    let bare = r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":"Auto"}]"#;
+    let aggregated = answered_to(EvolutionShape::Aggregates, bare, source.clone(), &client).await;
+    let [TemporalHistory::Aggregates(entity)] = aggregated.entities.as_slice() else {
+        panic!("a history of aggregates");
+    };
+    assert!(entity.is_empty());
+    assert_eq!(entity.type_, EntityTypeValue::Single("Car".parse().expect("a type name")));
+    let evolution = answered_to(EvolutionShape::Instances, bare, source, &client).await;
+    assert_eq!(speed_instances(&evolution.entities[0]), 0);
+}
+
+/// One page may hold nothing of an entity another page aggregates, in either
+/// order.
+#[tokio::test]
+async fn the_aggregates_of_one_page_stand_beside_a_page_without_any() {
+    let bare = r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"}"#;
+    let aggregates =
+        r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","speed":{"type":"Property","avg":[[2.5,"2020-01-01T00:00:00Z","2020-01-01T01:00:00Z"]]}}"#;
+    for pages in [[bare, aggregates], [aggregates, bare]] {
+        let body = format!("[{}]", pages.join(","));
+        let answer = answered_to(EvolutionShape::Aggregates, &body, ContextSpec::core_only(), &ContextSpec::core_only()).await;
+        let [TemporalHistory::Aggregates(entity)] = answer.entities.as_slice() else {
+            panic!("a history of aggregates");
+        };
+        assert_eq!(entity.attrs.keys().map(AttributeName::as_str).collect::<Vec<_>>(), vec!["speed"]);
+    }
 }
 
 /// Clause 4.5.1: an aggregate whose source repeats its one type is of an Entity

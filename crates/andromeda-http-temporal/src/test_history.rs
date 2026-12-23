@@ -5,7 +5,10 @@ use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngin
 use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
 use andromeda_ngsi_ld_model::{
     received::{ReceivedElement, ReceivedEntities},
-    temporal::{temporal_body::TemporalBody, temporal_history::TemporalHistory},
+    temporal::{
+        temporal_body::{EvolutionShape, TemporalBody},
+        temporal_history::TemporalHistory,
+    },
 };
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use sonic_rs::Value;
@@ -18,7 +21,10 @@ pub(crate) async fn held_history(document: Value) -> TemporalHistory {
     let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
         panic!("the answer is a temporal entity: {document}");
     };
-    let TemporalBody::Evolution(entity) = contextual.temporal(ContextReading::keyword_spellings()).expect("the answer reads") else {
+    let TemporalBody::Evolution(entity) = contextual
+        .temporal(ContextReading::keyword_spellings(), EvolutionShape::Instances)
+        .expect("the answer reads")
+    else {
         panic!("the answer is a Temporal Evolution");
     };
     let expansion = EntityExpansion::prepare(&engine, &ContextSpec::core_only())
@@ -33,7 +39,10 @@ pub(crate) fn held_aggregates(document: &Value) -> TemporalHistory {
     let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
         panic!("the answer is a temporal entity: {document}");
     };
-    let TemporalBody::Aggregated(entity) = contextual.temporal(ContextReading::keyword_spellings()).expect("the answer reads") else {
+    let TemporalBody::Aggregated(entity) = contextual
+        .temporal(ContextReading::keyword_spellings(), EvolutionShape::Aggregates)
+        .expect("the answer reads")
+    else {
         panic!("the answer is an aggregated representation");
     };
     TemporalHistory::Aggregates(entity)

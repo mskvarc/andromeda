@@ -19,7 +19,7 @@ use crate::temporal::{
         selecting_instances::{join_selecting_instances, set_selecting_instances_apart},
         split_contribution::ContributionShape,
         unaggregated_parts::with_unaggregated_parts,
-        undecided_parts::{settle_past_the_cut, undecided_entities},
+        undecided_parts::{entities_without_an_aggregate_before_the_cut, settle_past_the_cut, undecided_entities},
     },
 };
 use andromeda_federation::{aggregation_gathering::AggregationGathering, dataset_keeping::DatasetKeeping};
@@ -59,7 +59,10 @@ pub(crate) async fn first_answers(
                                 .with_instance(query.instance)?
                         }
                     };
-                    history.undecided = undecided_entities(service, (sources.split, keeping), request, &history).await?;
+                    let mut undecided = undecided_entities(service, (sources.split, keeping), request, &history).await?;
+                    // clone: the set outlives the answers it is read from
+                    undecided.extend(entities_without_an_aggregate_before_the_cut(&history).cloned());
+                    history.undecided = undecided;
                     judging.leave_out_of(&mut history.sources);
                     Some(history)
                 }

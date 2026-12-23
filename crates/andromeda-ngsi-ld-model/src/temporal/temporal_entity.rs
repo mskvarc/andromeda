@@ -152,6 +152,13 @@ impl TemporalEntity {
         Ok((entity, system_times))
     }
 
+    /// Whether the evolution holds no attribute, the Scope history and a member
+    /// written under a redefined core term counted among them.
+    #[must_use]
+    pub fn holds_no_attribute(&self) -> bool {
+        self.attribute_members().next().is_none() && self.redefined.is_empty()
+    }
+
     /// The entity's attributes in order, the Scope history first when it has
     /// one, each with the name it is written under.
     pub fn attribute_members(&self) -> impl Iterator<Item = (&str, &TemporalAttribute)> {

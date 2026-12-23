@@ -11,8 +11,8 @@
 
 use crate::{dataset_narrowing::holds_a_selected_dataset, error::TemporalError, service::TemporalService};
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, entity_compactor::EntityCompactor};
-use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_ngsi_ld_compaction::{aggregated_entity::compacted_types, entity_compactor::EntityCompactor};
+use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use std::mem;
@@ -44,7 +44,7 @@ impl TemporalService {
             };
             if let Some((id, types)) = named {
                 // clone: the identifier stays with the instances taken out too
-                let without_attributes = aggregated_entity(id.clone(), types, &[], &[], 0, compactor.names().await?);
+                let without_attributes = AggregatedTemporalEntity::without_attributes(id.clone(), compacted_types(types, compactor.names().await?));
                 taken.push(mem::replace(history, TemporalHistory::Aggregates(without_attributes)));
             }
         }

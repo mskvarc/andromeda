@@ -165,12 +165,13 @@ pub(crate) struct ForwardedHistory {
     /// to judge it; empty where none was looked for.
     pub(crate) unjudged: Vec<Identifier>,
     /// The entities whose aggregates name none of the Attributes that would
-    /// select them and leave something out, the rest of the window or the other
-    /// datasets, until their latest instances say whether it holds one.
+    /// select them, or none at all, and leave something out, the rest of the
+    /// window or the other datasets, until their latest instances say whether it
+    /// holds one.
     pub(crate) undecided: HashSet<Identifier>,
-    /// The latest instances that select an entity by a listed Attribute its
-    /// answer doesn't show: one past the cut of its aggregates, or one of a
-    /// dataset its source left out.
+    /// The latest instances that select an entity by an Attribute its answer
+    /// doesn't show: one past the cut of its aggregates, or one of a dataset its
+    /// source left out.
     pub(crate) past_the_cut: Vec<TemporalHistory>,
 }
 

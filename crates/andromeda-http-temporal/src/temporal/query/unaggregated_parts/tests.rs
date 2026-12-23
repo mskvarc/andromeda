@@ -1,9 +1,11 @@
 use crate::{
     temporal::{
+        TemporalQueryParameters,
         aggregate_gap::AggregateGap,
         query::{
             forwarding::ForwardedHistory,
-            unaggregated_parts::{asked_for_their_latest, join_latest, unaggregated_entities},
+            unaggregated_parts::{asked_for_their_latest, join_latest, unaggregated_entities, unsettled_registrations},
+            undecided_parts::entities_without_an_aggregate_before_the_cut,
         },
     },
     test_history::{held_aggregates, held_history},
@@ -17,7 +19,7 @@ use andromeda_federation::{
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
-use sonic_rs::json;
+use sonic_rs::{Value, json};
 use std::{collections::HashSet, num::NonZeroU32};
 
 fn id(raw: &str) -> Identifier {
@@ -49,6 +51,12 @@ fn aggregates(number: u32) -> TemporalHistory {
         "type": "Vehicle",
         "speed": {"type": "Property", "avg": [[1, "2024-01-01T00:00:00Z", "2024-01-01T01:00:00Z"]]},
     }))
+}
+
+/// The vehicle `number` as a source answers it among its aggregates when it has
+/// none of it.
+fn without_an_aggregate(number: u32) -> TemporalHistory {
+    held_aggregates(&json!({"id": format!("urn:ngsi-ld:Vehicle:{number}"), "type": "Vehicle"}))
 }
 
 /// What the registration `name` answered.
@@ -105,6 +113,7 @@ async fn an_entity_the_source_left_out_joins_its_answer_and_an_aggregated_one_st
     join_latest(
         &mut history,
         self::history(vec![answered("b", vec![latest(1).await, latest(2).await], Vec::new())], &[]),
+        &TemporalQueryParameters::default(),
     );
     pretty_assertions::assert_eq!(held(&history), vec![(registration("b").to_string(), vehicles(&[1, 2]), 0)]);
     pretty_assertions::assert_eq!(unaggregated_entities(&history.sources).collect::<Vec<_>>(), vec![&id("urn:ngsi-ld:Vehicle:2")]);
@@ -125,7 +134,7 @@ async fn the_latest_instances_of_an_undecided_entity_decide_it_when_they_are_who
             partial_pages,
             ..answered("b", vec![latest(1).await, latest(2).await], Vec::new())
         };
-        join_latest(&mut history, self::history(vec![answer], &[]));
+        join_latest(&mut history, self::history(vec![answer], &[]), &TemporalQueryParameters::default());
         pretty_assertions::assert_eq!(history.undecided, undecided);
         pretty_assertions::assert_eq!(
             history.past_the_cut.iter().filter_map(TemporalHistory::id).collect::<Vec<_>>(),
@@ -156,6 +165,7 @@ async fn an_entity_one_of_several_reads_left_out_is_not_taken_from_the_others() 
             ],
             &[],
         ),
+        &TemporalQueryParameters::default(),
     );
     pretty_assertions::assert_eq!(unaggregated_entities(&complete.sources).count(), 0);
 
@@ -169,6 +179,7 @@ async fn an_entity_one_of_several_reads_left_out_is_not_taken_from_the_others() 
             ],
             &[],
         ),
+        &TemporalQueryParameters::default(),
     );
     let left_out = id("urn:ngsi-ld:Vehicle:2");
     assert!(unaggregated_entities(&lacking.sources).count() > 0);
@@ -198,6 +209,7 @@ async fn a_refusing_source_that_answers_its_latest_instances_loses_its_refusal()
             ],
             &[],
         ),
+        &TemporalQueryParameters::default(),
     );
     pretty_assertions::assert_eq!(
         held(&history),
@@ -215,7 +227,7 @@ async fn a_refusing_source_that_answers_its_latest_instances_loses_its_refusal()
 async fn a_source_that_refuses_its_latest_instances_too_keeps_its_warning() {
     let refusal = || answered("b", Vec::new(), vec![warning("returned HTTP 400")]);
     let mut history = history(vec![refusal()], &["b"]);
-    join_latest(&mut history, self::history(vec![refusal()], &["b"]));
+    join_latest(&mut history, self::history(vec![refusal()], &["b"]), &TemporalQueryParameters::default());
     pretty_assertions::assert_eq!(held(&history), vec![(registration("b").to_string(), Vec::new(), 1)]);
     pretty_assertions::assert_eq!(history.refusing, vec![registration("b")]);
 }
@@ -228,6 +240,7 @@ async fn the_warning_of_a_source_that_fails_to_answer_its_latest_instances_is_ad
     join_latest(
         &mut history,
         self::history(vec![answered("b", Vec::new(), vec![warning("stale"), warning("returned HTTP 503")])], &[]),
+        &TemporalQueryParameters::default(),
     );
     pretty_assertions::assert_eq!(held(&history), vec![(registration("b").to_string(), vehicles(&[1]), 2)]);
 }
@@ -237,7 +250,11 @@ async fn the_warning_of_a_source_that_fails_to_answer_its_latest_instances_is_ad
 #[tokio::test]
 async fn the_entities_of_a_source_that_left_no_entry_join_the_history() {
     let mut history = history(vec![answered("c", vec![aggregates(1)], Vec::new())], &[]);
-    join_latest(&mut history, self::history(vec![answered("b", vec![latest(2).await], Vec::new())], &[]));
+    join_latest(
+        &mut history,
+        self::history(vec![answered("b", vec![latest(2).await], Vec::new())], &[]),
+        &TemporalQueryParameters::default(),
+    );
     pretty_assertions::assert_eq!(
         held(&history),
         vec![
@@ -262,25 +279,112 @@ async fn only_the_sources_that_left_the_gap_are_asked_again() {
         &["refusing"],
     );
     history.failing = vec![registration("failing")];
-    let asked = |gap: AggregateGap, keeping: DatasetKeeping| -> Vec<&str> {
-        asked_for_their_latest(gap, keeping, &history).map_or_default(|reach| {
-            ["answering", "refusing", "failing", "silent"]
-                .into_iter()
-                .filter(|name| reach.admits(&registration(name)))
-                .collect()
-        })
-    };
-    pretty_assertions::assert_eq!(asked(AggregateGap::Closed, DatasetKeeping::Sources), Vec::<&str>::new());
-    pretty_assertions::assert_eq!(asked(AggregateGap::Refusal, DatasetKeeping::Sources), vec!["refusing"]);
+    pretty_assertions::assert_eq!(asked(AggregateGap::Closed, DatasetKeeping::Sources, &history), Vec::<&str>::new());
+    pretty_assertions::assert_eq!(asked(AggregateGap::Refusal, DatasetKeeping::Sources, &history), vec!["refusing"]);
     let every_other = vec!["answering", "refusing", "silent"];
-    pretty_assertions::assert_eq!(asked(AggregateGap::Omission, DatasetKeeping::Sources), every_other);
-    pretty_assertions::assert_eq!(asked(AggregateGap::Omission, DatasetKeeping::SourcesBesideSelection), every_other);
+    pretty_assertions::assert_eq!(asked(AggregateGap::Omission, DatasetKeeping::Sources, &history), every_other);
+    pretty_assertions::assert_eq!(asked(AggregateGap::Omission, DatasetKeeping::SourcesBesideSelection, &history), every_other);
     history.refusing.clear();
-    pretty_assertions::assert_eq!(asked_for_their_latest(AggregateGap::Refusal, DatasetKeeping::Sources, &history), None);
+    pretty_assertions::assert_eq!(asked(AggregateGap::Refusal, DatasetKeeping::Sources, &history), Vec::<&str>::new());
     history.sources.clear();
-    pretty_assertions::assert_eq!(asked_for_their_latest(AggregateGap::Omission, DatasetKeeping::Sources, &history), None);
-    assert!(
-        asked_for_their_latest(AggregateGap::Omission, DatasetKeeping::SourcesBesideSelection, &history)
-            .is_some_and(|reach| reach.admits(&registration("silent")) && !reach.admits(&registration("failing")))
-    );
+    pretty_assertions::assert_eq!(asked(AggregateGap::Omission, DatasetKeeping::Sources, &history), Vec::<&str>::new());
+    pretty_assertions::assert_eq!(asked(AggregateGap::Omission, DatasetKeeping::SourcesBesideSelection, &history), every_other);
+}
+
+/// The registrations of `history` asked for their latest instances.
+fn asked(gap: AggregateGap, keeping: DatasetKeeping, history: &ForwardedHistory) -> Vec<&'static str> {
+    let unsettled = unsettled_registrations(history);
+    asked_for_their_latest(gap, keeping, (history, &unsettled)).map_or_default(|reach| {
+        ["answering", "refusing", "failing", "silent"]
+            .into_iter()
+            .filter(|name| reach.admits(&registration(name)))
+            .collect()
+    })
+}
+
+/// A source told every Attribute judged the entities it gives no aggregate of
+/// too, and is asked nothing more, unless its answer stopped short of them
+/// (clause 6.3.10).
+#[tokio::test]
+async fn a_source_without_an_aggregate_of_an_entity_is_asked_again_only_past_a_cut() {
+    for (partial_pages, expected) in [(Vec::new(), vec![]), (vec![PartialPage::Unranged], vec!["answering"])] {
+        let short = ForwardedTemporalEntities {
+            partial_pages: partial_pages.clone(),
+            ..answered("answering", vec![aggregates(1), without_an_aggregate(2)], Vec::new())
+        };
+        let told = ForwardedTemporalEntities {
+            partial_pages,
+            ..answered("silent", vec![aggregates(3)], Vec::new())
+        };
+        let mut history = history(vec![short, told], &[]);
+        history.undecided = entities_without_an_aggregate_before_the_cut(&history).cloned().collect();
+        pretty_assertions::assert_eq!(asked(AggregateGap::Refusal, DatasetKeeping::Sources, &history), expected);
+    }
+}
+
+/// Whether the latest instance `instances` of the vehicle 1 tells that a source
+/// that gave no aggregate of it had one to give, in the dataset a.
+fn left_unaggregated(sources: Vec<ForwardedTemporalEntities>, instances: Vec<ForwardedTemporalEntities>) -> bool {
+    let params: TemporalQueryParameters = serde_urlencoded::from_str("datasetId=urn:ngsi-ld:Dataset:a").expect("a valid temporal query");
+    let mut history = history(sources, &[]);
+    join_latest(&mut history, self::history(instances, &[]), &params);
+    unaggregated_entities(&history.sources).count() > 0
+}
+
+/// An instance in a dataset the query does not name is none the source left
+/// unaggregated, and neither is a history without one. Each read of a
+/// registration is judged beside the others.
+#[tokio::test]
+async fn an_entity_without_an_aggregate_joins_only_by_an_instance_there_was_to_aggregate() {
+    let vehicle = |speed: Option<Value>| async {
+        let mut vehicle = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"});
+        if let Some(dataset) = speed {
+            vehicle["speed"] = json!([{"type": "Property", "value": 1, "observedAt": "2024-01-01T00:00:00Z", "datasetId": dataset}]);
+        }
+        answered("b", vec![held_history(vehicle).await], Vec::new())
+    };
+    for (dataset, joins) in [
+        (None, false),
+        (Some(json!("urn:ngsi-ld:Dataset:b")), false),
+        (Some(json!("urn:ngsi-ld:Dataset:a")), true),
+    ] {
+        let bare = || answered("b", vec![without_an_aggregate(1)], Vec::new());
+        let alone = left_unaggregated(vec![bare()], vec![vehicle(dataset.clone()).await]);
+        pretty_assertions::assert_eq!(alone, joins, "{dataset:?}");
+        let blocks = vec![answered("b", vec![aggregates(1)], Vec::new()), bare()];
+        let named = vehicle(Some(json!("urn:ngsi-ld:Dataset:a"))).await;
+        let beside = left_unaggregated(blocks, vec![named, vehicle(dataset.clone()).await]);
+        pretty_assertions::assert_eq!(beside, joins, "{dataset:?} beside an aggregate");
+    }
+}
+
+/// An instance past the cut of an answer says why it gives no aggregate of its
+/// entity: the instance stands for it, and its history is not asked for. One the
+/// answer covers is what its source left out, and so may one be where the answer
+/// names no end.
+#[tokio::test]
+async fn an_entity_is_left_unaggregated_by_an_instance_the_cut_answer_covers() {
+    let ends = |end: &str| PartialPage::Ranged(format!("DateTime 2023-01-01T00:00:00Z-{end}/*").parse().expect("a content range"));
+    for (cut, left_out) in [
+        (ends("2023-12-31T00:00:00Z"), vec![]),
+        (ends("2024-01-02T00:00:00Z"), vec![id("urn:ngsi-ld:Vehicle:2")]),
+        (PartialPage::Unranged, vec![id("urn:ngsi-ld:Vehicle:2")]),
+    ] {
+        let short = ForwardedTemporalEntities {
+            partial_pages: vec![cut],
+            ..answered("b", vec![aggregates(1), without_an_aggregate(2), without_an_aggregate(3)], Vec::new())
+        };
+        let mut history = history(vec![short], &[]);
+        history.undecided = entities_without_an_aggregate_before_the_cut(&history).cloned().collect();
+        pretty_assertions::assert_eq!(history.undecided, HashSet::from([id("urn:ngsi-ld:Vehicle:2"), id("urn:ngsi-ld:Vehicle:3")]));
+        let bare = held_history(json!({"id": "urn:ngsi-ld:Vehicle:3", "type": "Vehicle"})).await;
+        join_latest(
+            &mut history,
+            self::history(vec![answered("b", vec![latest(1).await, latest(2).await, bare], Vec::new())], &[]),
+            &TemporalQueryParameters::default(),
+        );
+        pretty_assertions::assert_eq!(unaggregated_entities(&history.sources).cloned().collect::<Vec<_>>(), left_out);
+        pretty_assertions::assert_eq!(history.undecided, HashSet::new());
+        pretty_assertions::assert_eq!(history.past_the_cut.iter().map(TemporalHistory::instance_count).collect::<Vec<_>>(), vec![1, 0]);
+    }
 }

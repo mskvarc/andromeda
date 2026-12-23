@@ -9,7 +9,10 @@ use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdD
 use andromeda_ngsi_ld_model::{
     received::{ReceivedElement, ReceivedEntities},
     registration::forwarding_mode::ForwardingMode,
-    temporal::{temporal_body::TemporalBody, temporal_history::TemporalHistory},
+    temporal::{
+        temporal_body::{EvolutionShape, TemporalBody},
+        temporal_history::TemporalHistory,
+    },
 };
 use andromeda_ngsi_ld_query::temporal::window::{TemporalWindow, TimeInterval};
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
@@ -29,7 +32,10 @@ async fn history(document: Value) -> TemporalHistory {
     let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
         panic!("the answer is a temporal entity: {document}");
     };
-    let TemporalBody::Evolution(entity) = contextual.temporal(ContextReading::keyword_spellings()).expect("the answer reads") else {
+    let TemporalBody::Evolution(entity) = contextual
+        .temporal(ContextReading::keyword_spellings(), EvolutionShape::Instances)
+        .expect("the answer reads")
+    else {
         panic!("the answer is a Temporal Evolution");
     };
     let expansion = EntityExpansion::prepare(&engine, &context).await.expect("the context resolves");
@@ -42,7 +48,10 @@ fn aggregate(document: &Value) -> TemporalHistory {
     let Some(ReceivedElement::Read(contextual)) = elements.pop() else {
         panic!("the answer is a temporal entity: {document}");
     };
-    let TemporalBody::Aggregated(entity) = contextual.temporal(ContextReading::keyword_spellings()).expect("the answer reads") else {
+    let TemporalBody::Aggregated(entity) = contextual
+        .temporal(ContextReading::keyword_spellings(), EvolutionShape::Aggregates)
+        .expect("the answer reads")
+    else {
         panic!("the answer is an aggregate: {document}");
     };
     TemporalHistory::Aggregates(entity)

@@ -13,20 +13,18 @@
 use crate::temporal::{
     ProblemResponse,
     ResultInstanceExt,
-    TemporalQueryParameters,
     query::{
         forwarding::{ForwardedHistory, TemporalForwarding},
         in_effect_gathering::GatheringRequest,
+        page_stop::PageStop,
         split_contribution::ContributionShape,
         undecided_parts::latest_listed,
     },
 };
 use andromeda_federation::{outcome::ForwardedTemporalEntities, source_reach::SourceReach};
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
 use andromeda_temporal::service::TemporalService;
-use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 
 /// Ask for the latest instance of every attribute the `attrs` list of `request`
@@ -50,46 +48,6 @@ pub(super) async fn join_selecting_instances(
     };
     select_by(history, answers, stop);
     Ok(())
-}
-
-/// The end of the page several answers make together, the nearest instant one
-/// of them stopped short at (clause 6.3.10).
-#[derive(Debug, Clone, Copy)]
-struct PageStop {
-    /// The instant.
-    at: DateTime<Utc>,
-    /// The direction the page is read in.
-    direction: PageDirection,
-    /// The Temporal Property the instants are of.
-    timeproperty: TimeProp,
-}
-
-impl PageStop {
-    /// Where the page of `params` ends that `answers` make; `None` where each
-    /// answered the whole window or named no end.
-    fn of(answers: &[ForwardedTemporalEntities], params: &TemporalQueryParameters) -> Option<PageStop> {
-        let direction = params.last_n.map_or(PageDirection::Forward, |requested| PageDirection::Backward { requested });
-        let ends = answers.iter().filter_map(|answer| answer.nearest_range_end(direction));
-        let at = ends.reduce(|left, right| direction.nearer(left, right))?;
-        Some(PageStop {
-            at,
-            direction,
-            timeproperty: params.timeproperty_or_default(),
-        })
-    }
-
-    /// What `latest` holds past the end of the page; `None` when it holds
-    /// nothing there.
-    fn past(self, latest: &TemporalHistory) -> Option<TemporalHistory> {
-        // clone: the instances also select their entity, whatever they lie past
-        let mut document = latest.instances()?.clone();
-        document.narrow_instances(|_, instance| {
-            instance
-                .instant_on(self.timeproperty)
-                .is_some_and(|instant| !self.direction.holds(self.at, instant))
-        });
-        (document.instance_count() > 0).then_some(TemporalHistory::Instances(document))
-    }
 }
 
 /// Take out of the aggregates `history` holds the latest instances of the
@@ -157,18 +115,11 @@ fn select_by(history: &mut ForwardedHistory, answers: Vec<ForwardedTemporalEntit
 #[cfg(test)]
 mod tests {
     use crate::{
-        temporal::{
-            TemporalQueryParameters,
-            query::{
-                forwarding::ForwardedHistory,
-                selecting_instances::{PageStop, select_by},
-            },
-        },
+        temporal::query::{forwarding::ForwardedHistory, selecting_instances::select_by},
         test_history::held_history,
     };
     use andromeda_federation::{
         outcome::ForwardedTemporalEntities,
-        partial_page::PartialPage,
         result_budget::{ResultBudget, ResultLimits},
     };
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
@@ -224,26 +175,5 @@ mod tests {
             ids(history.sources.iter().flat_map(|source| &source.entities)),
             ["urn:ngsi-ld:Vehicle:1", "urn:ngsi-ld:Vehicle:2", "urn:ngsi-ld:Vehicle:2"]
         );
-    }
-
-    /// Clause 6.3.10 leaves an instance past the end of a page to the next one,
-    /// and the page names its attribute. One the page may hold only selects.
-    #[tokio::test]
-    async fn an_instance_past_the_end_of_the_page_joins_the_answer() {
-        for (end, params, joins) in [
-            ("2023-12-31T00:00:00Z", "", true),
-            ("2024-01-01T00:00:00Z", "", false),
-            ("2024-01-02T00:00:00Z", "lastN=2", true),
-            ("2023-12-31T00:00:00Z", "lastN=2", false),
-        ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(params).expect("a valid temporal query");
-            let range = format!("DateTime 2023-01-01T00:00:00Z-{end}/*").parse().expect("a content range");
-            let cut = ForwardedTemporalEntities {
-                partial_pages: vec![PartialPage::Ranged(range), PartialPage::Unranged],
-                ..answer("a", &[1]).await
-            };
-            let stop = PageStop::of(&[cut], &params).expect("an answer cut short");
-            assert_eq!(stop.past(&answer("a", &[1]).await.entities[0]).is_some(), joins, "{end} {params:?}");
-        }
     }
 }

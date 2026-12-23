@@ -1006,6 +1006,51 @@ mod tests {
         pretty_assertions::assert_eq!(gathered(&outcome), numbered(0..5));
     }
 
+    /// An entity answered with its `id` and `type` alone is read as what the
+    /// source was asked for: among its aggregates it is one without any, and
+    /// among the instances that follow them up a history without an instance.
+    #[tokio::test]
+    async fn a_bare_entity_is_read_as_what_its_source_was_asked_for() {
+        let client: TemporalQueryParameters =
+            serde_urlencoded::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=avg")
+                .expect("a valid temporal query");
+        let latest = client.latest_in_window();
+        let entities = ResultBudget::new(limits(100, u32::MAX));
+        let instances = InstanceBudget::new(positive(100));
+        let history = HistoryBudget {
+            entities: &entities,
+            instances: &instances,
+        };
+        for (query, paging, aggregated) in [
+            (&client, SourcePaging::Walk(&entities), true),
+            (&client, SourcePaging::WalkHistory(history), false),
+            (&latest, SourcePaging::Walk(&entities), false),
+        ] {
+            let source = source().await;
+            answer_in_turn(&source, "GET", TEMPORAL_PATH, [page(0, 1, None)]).await;
+            let service = service(registration(&source, &["queryTemporal"]));
+            let context = ContextSpec::none();
+            let request = ForwardTemporalQueryRequest {
+                client_query: query,
+                split: SplitEntities::Complete,
+                context: &context,
+                operation: ForwardingOperation::QueryTemporalEntity,
+                triggering: TriggeringRequest::default(),
+                csf: None,
+                geo: None,
+                mode_filter: CsrModeFilter::All,
+                reach: SourceReach::Every,
+                entity_map: EntityMapInUse::None,
+                paging,
+                refused: RefusedAggregate::Reported,
+            };
+            let outcome = service.forward_temporal_query(&ContextTarget::Live, request).await.expect("the walk completes");
+            pretty_assertions::assert_eq!(temporal_gathered(&outcome), numbered(0..1), "{paging:?}");
+            let read = matches!(outcome.results[0].entities[0], TemporalHistory::Aggregates(_));
+            pretty_assertions::assert_eq!(read, aggregated, "{paging:?}");
+        }
+    }
+
     /// Clause 5.7.4.4: "The result of each remote query is an Entity Array"
     /// merged into the result, so a temporal query follows every `next`
     /// pointer of the source's answer, as an entity query does.
