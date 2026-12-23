@@ -1,0 +1,51 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/merged_aggregation/staged_scope.rs
+---
+INSERT INTO
+  "pg_temp"."scope_history" (
+    "entity_key",
+    "recorded_at",
+    "write_id",
+    "write_ordinal",
+    "value_kind",
+    "observed_at",
+    "created_at",
+    "modified_at",
+    "deleted_at",
+    "scope_path",
+    "verbatim_scope_path"
+  )
+SELECT
+  $1,
+  "sh"."recorded_at",
+  "sh"."write_id",
+  "sh"."write_ordinal",
+  "sh"."value_kind",
+  "sh"."observed_at",
+  "sh"."created_at",
+  "sh"."modified_at",
+  "sh"."deleted_at",
+  "sh"."scope_path",
+  "sh"."verbatim_scope_path"
+FROM
+  (
+    SELECT
+      "re"."id" AS "entity_id",
+      "rsh"."recorded_at",
+      "rsh"."write_id",
+      "rsh"."write_ordinal",
+      "rsh"."value_kind",
+      "rsh"."observed_at",
+      "rsh"."created_at",
+      "rsh"."modified_at",
+      "rsh"."deleted_at",
+      "rsh"."scope_path",
+      "rsh"."verbatim_scope_path"
+    FROM
+      "snap_7"."scope_history" AS "rsh"
+      JOIN "snap_7"."entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
+    WHERE
+      "re"."id" = $2
+  ) AS "sh"
+1: BigInt 9
+2: String 'urn:ngsi-ld:Vehicle:1'

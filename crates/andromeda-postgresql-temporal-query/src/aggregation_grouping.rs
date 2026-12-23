@@ -12,9 +12,10 @@
 //!   what turns clause 4.5.2's mixed-unit refusal into one group per unit; the
 //!   [`crate::aggregation_group`] guard is told the facet is promoted so it no
 //!   longer treats the (now-uniform) span as a contradiction.
-//! - `id` and `scope` are per-entity constants within one entity's temporal
-//!   representation, so they add no key column and the reader supplies the
-//!   value; they only become interesting under a cross-entity resource.
+//! - `id` is the same for every row of an entity's representation, so it adds no
+//!   key column and the reader supplies the value.
+//! - `scope` keys on the Scope in force at the row's instant
+//!   ([`crate::scope_in_force`]), in the two columns of a value-in-effect key.
 //! - A calendar or cyclic bucket keys on the instant the row carries on the
 //!   Temporal Property the term names, truncated or folded. That property may
 //!   be another than the axis of the query, and a row carrying none is keyed
@@ -32,7 +33,14 @@
 //!   it second ([`PathTarget`]): one holding nothing at the path is keyed
 //!   `@none`, whatever an older one holds there.
 
-use crate::{aggregation_group::PromotedGroupFacets, alias::Ah, group_key_form::GroupKeyForm, group_key_term::ValueKeyColumns, group_key_text::or_absent_key};
+use crate::{
+    aggregation_group::PromotedGroupFacets,
+    alias::Ah,
+    group_key_form::GroupKeyForm,
+    group_key_term::ValueKeyColumns,
+    group_key_text::or_absent_key,
+    scope_in_force::join_scope_in_force,
+};
 use andromeda_ngsi_ld_query::temporal::grouping::{
     bucket_term::{BucketKind, BucketTerm},
     compiled_grouping::{CompiledGroupKey, CompiledGrouping},
@@ -94,7 +102,8 @@ fn group_key_form_alias(index: usize) -> Alias {
     Alias::new(group_key_form_column(index))
 }
 
-/// The lateral-join alias a value-in-effect key of term `index` is read under.
+/// The alias the value or the Scope in effect term `index` keys on is joined
+/// under.
 fn value_key_alias(index: usize) -> Alias {
     Alias::new(format!("gk{index}"))
 }
@@ -121,7 +130,10 @@ const fn bucket_field(bucket: BucketTerm) -> &'static str {
 ///
 /// The caller groups and orders by the keys between the fixed key and the
 /// period, so a group's periods stay contiguous. A term that adds no key
-/// column (`datasetId`, `id`, `scope`) returns none.
+/// column (`datasetId`, `id`) returns none.
+///
+/// A grouping by the Scope reads the CTE [`crate::scope_in_force`] names, which
+/// the statement around the aggregation states.
 pub fn apply_grouping(
     select: &mut SelectStatement,
     grouping: &CompiledGrouping,
@@ -133,9 +145,13 @@ pub fn apply_grouping(
     let mut keys = Vec::with_capacity(grouping.keys().len());
     for (index, key) in grouping.keys().iter().enumerate() {
         match key {
-            CompiledGroupKey::Member(EntityMember::DatasetId | EntityMember::Id | EntityMember::Scope) => {
-                // datasetId already keys the group; id and scope are per-entity
-                // constants. None adds a key column; the reader supplies the value.
+            CompiledGroupKey::Member(EntityMember::DatasetId | EntityMember::Id) => {
+                // datasetId already keys the group, and id is one for the
+                // entity. Neither adds a key column; the reader supplies the value.
+            }
+            CompiledGroupKey::Member(EntityMember::Scope) => {
+                let key = join_scope_in_force(select, value_key_alias(index), axis);
+                keys.extend(project_key_in_effect(select, index, key));
             }
             CompiledGroupKey::Member(EntityMember::UnitCode) => keys.push(Expr::col((Ah, AttributeHistory::UnitCodeId))),
             CompiledGroupKey::Member(EntityMember::Type) => keys.push(Expr::col((Ah, AttributeHistory::AttributeKind))),
@@ -154,17 +170,24 @@ pub fn apply_grouping(
                     axis,
                     term_names: grouping.term_names(),
                 };
-                project_value_in_effect(select, index, &in_effect, branch, of);
-                let key = or_absent_key(Expr::col((value_key_alias(index), group_key_alias(index))));
-                select.expr_as(key.clone(), group_key_alias(index));
-                keys.push(key);
-                let form: SimpleExpr = Func::coalesce([Expr::col((value_key_alias(index), group_key_form_alias(index))), GroupKeyForm::Text.literal()]).into();
-                select.expr_as(form.clone(), group_key_form_alias(index));
-                keys.push(form);
+                let key = join_value_in_effect(select, index, &in_effect, branch, of);
+                keys.extend(project_key_in_effect(select, index, key));
             }
         }
     }
     keys
+}
+
+/// Project the text and the form of `key`, which is SQL `NULL` at an instant
+/// nothing is in effect at, as term `index`, and answer the two columns to group
+/// by.
+fn project_key_in_effect(select: &mut SelectStatement, index: usize, key: ValueKeyColumns) -> [SimpleExpr; 2] {
+    let text = or_absent_key(key.text);
+    let form: SimpleExpr = Func::coalesce([key.form, GroupKeyForm::Text.literal()]).into();
+    select
+        .expr_as(text.clone(), group_key_alias(index))
+        .expr_as(form.clone(), group_key_form_alias(index));
+    [text, form]
 }
 
 /// What one value key reads at each aggregated instant.
@@ -178,7 +201,8 @@ struct InEffect<'k> {
     term_names: &'k TermNames,
 }
 
-/// Join the value in effect at each aggregated instant for one value key.
+/// Join the value in effect at each aggregated instant for one value key, and
+/// answer the key it gives the row.
 ///
 /// Reads the history of the aggregated entity, which `of` names: the instance
 /// of the key attribute whose axis value is the greatest one not after the
@@ -186,13 +210,13 @@ struct InEffect<'k> {
 /// tombstone carries no value, so it is excluded.
 /// The key and its form are SQL `NULL` at an instant that finds no instance, and
 /// where the instance holds nothing at the path.
-fn project_value_in_effect(
+fn join_value_in_effect(
     select: &mut SelectStatement,
     index: usize,
     InEffect { path, axis, term_names }: &InEffect<'_>,
     branch: &HistoryBranch,
     of: &HistoryOf,
-) {
+) -> ValueKeyColumns {
     let (path, axis) = (path.as_ref(), *axis);
     let history = value_key_history_alias(index);
     let target = path.and_then(PathTarget::below_the_row);
@@ -217,6 +241,10 @@ fn project_value_in_effect(
     let key = ValueKeyColumns::of(history, term_names);
     lateral.expr_as(key.text, group_key_alias(index)).expr_as(key.form, group_key_form_alias(index));
     select.join_lateral(JoinType::LeftJoin, lateral.take(), value_key_alias(index), SimpleExpr::from(true));
+    ValueKeyColumns {
+        text: Expr::col((value_key_alias(index), group_key_alias(index))),
+        form: Expr::col((value_key_alias(index), group_key_form_alias(index))),
+    }
 }
 
 #[cfg(test)]

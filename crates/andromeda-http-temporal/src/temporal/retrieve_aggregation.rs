@@ -102,7 +102,7 @@ impl RetrievalRound<'_> {
             contributions,
         } = match (&parts, local_part) {
             (RetrievedParts::Merged(_), LocalPart::Excluded | LocalPart::KeysAlone(_)) => RetrievedKeys::default(),
-            (RetrievedParts::Merged(_), LocalPart::Included) | (RetrievedParts::AggregatedHere(_), _) => self.key_instances(failing).await?,
+            (RetrievedParts::Merged(_), LocalPart::Included) | (RetrievedParts::AggregatedHere(_), _) => Box::pin(self.key_instances(failing)).await?,
         };
         warnings.extend(asking);
         let history = match parts {

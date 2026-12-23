@@ -21,8 +21,9 @@ use crate::{
     scope_history_value::ScopeHistoryValue,
     semantic_time_axes::SemanticTimeAxes,
     temporal_entry_record::{
-        entry_fields::{Grain, MemberColumns, attribute_record, record},
+        entry_fields::{Grain, MemberColumns, attribute_record},
         entry_needs::meets,
+        scope_entry::scope_record,
     },
     temporal_store_invariant::TemporalStoreInvariant,
 };
@@ -37,7 +38,6 @@ use andromeda_postgresql_json::raw_json_column::RawJsonColumn;
 use andromeda_postgresql_stored_values::{
     attribute_kind_code::stored_attribute_kind,
     entity_type_name_key::EntityTypeNameKey,
-    stored_scope_path::StoredScopePath,
     temporal_entry_kind::TemporalEntryKind,
     temporal_intent_reach::TemporalIntentReach,
 };
@@ -283,24 +283,15 @@ fn entry_record(entry: &TemporalAppendEntry, recorded_at: DateTime<Utc>, keys: &
                 // recorded as a deletion instant and no path.
                 ScopeObservation::Deleted => ScopeHistoryValue::Tombstone { deleted_at: recorded_at },
             };
-            let mut entry = record(
-                Grain::scope(*kind),
-                HistoryValueColumns::of_scope(&value),
-                MemberColumns::of(HistoryMembers::default())?,
-                // Clause 4.5.6: the temporal Scope carries `observedAt`,
-                // `createdAt` and `modifiedAt`; a Scope appended by this write
-                // is created and last modified at the write.
-                SemanticTimeAxes {
-                    observed_at: *observed_at,
-                    created_at: Some(recorded_at),
-                    modified_at: Some(recorded_at),
-                },
-            );
-            if let Some(stored) = value.path().map(StoredScopePath::from) {
-                entry.verbatim_scope_path = Some(String::from(stored.written));
-                entry.scope_path = Some(stored.label_path);
-            }
-            Ok(entry)
+            // Clause 4.5.6: the temporal Scope carries `observedAt`,
+            // `createdAt` and `modifiedAt`; a Scope appended by this write
+            // is created and last modified at the write.
+            let axes = SemanticTimeAxes {
+                observed_at: *observed_at,
+                created_at: Some(recorded_at),
+                modified_at: Some(recorded_at),
+            };
+            scope_record(*kind, &value, axes)
         }
     }
 }
@@ -354,6 +345,8 @@ pub(crate) mod answered_entry;
 mod entry_fields;
 /// Which application statements an intent's entries reach.
 mod entry_needs;
+/// The entries a Scope event is recorded as.
+pub(crate) mod scope_entry;
 /// The lighter forms of an intent a statement reading less than every field
 /// is sent.
 mod staged_forms;

@@ -225,7 +225,7 @@ pub(crate) async fn distributed_retrieval(
     let (local_entity, range, local_projection) = match local_result {
         Ok(result) => (RetrievedLocalPart::Held(Box::new(result.history)), result.range, Some(result.projection)),
         Err(ref error) if error.is_not_found() => (RetrievedLocalPart::Absent, None, None),
-        Err(error) if (had_remote_history || !params.value_key_attributes().is_empty()) && error.refuses_the_aggregate() => {
+        Err(error) if (had_remote_history || params.groups_by_what_was_in_effect()) && error.refuses_the_aggregate() => {
             (RetrievedLocalPart::Refused(error), None, None)
         }
         Err(error) => return Err(temporal_problem(&error, instance)),

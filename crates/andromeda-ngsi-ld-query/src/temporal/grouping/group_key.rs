@@ -12,11 +12,12 @@ use crate::{
     temporal::grouping::entity_member::EntityMember,
 };
 use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
+use derive_more::Display;
 use std::str::FromStr;
 
 /// The thing one grouping term keys on, its attribute names as the client wrote
-/// them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// them. It reads as the client wrote it.
+#[derive(Debug, Clone, Display, PartialEq, Eq)]
 pub enum GroupKey {
     /// A structural entity or instance member (`id`, `type`, `scope`,
     /// `datasetId`, `unitCode`).

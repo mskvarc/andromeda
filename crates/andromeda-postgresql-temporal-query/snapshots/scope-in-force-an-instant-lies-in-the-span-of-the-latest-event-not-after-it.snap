@@ -1,0 +1,64 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/scope_in_force.rs
+---
+WITH
+"scope_in_force" AS MATERIALIZED (
+  SELECT
+    "placed_event"."set_at",
+    LEAD("placed_event"."set_at") OVER (
+      ORDER BY
+        "placed_event"."set_at" ASC) AS "superseded_at",
+    MIN("placed_event"."spelling") AS "spelling",
+    (
+      CASE
+        WHEN (
+          (COUNT(DISTINCT "placed_event"."scope_path")) > (1)
+        ) THEN 2
+        ELSE 0
+      END
+    ) AS "form"
+  FROM
+    (
+      SELECT
+        "sh"."observed_at" AS "set_at",
+        "sh"."scope_path",
+        MIN("sh"."verbatim_scope_path") OVER (
+          PARTITION BY
+            "sh"."scope_path") AS "spelling"
+      FROM
+        (
+          SELECT
+            "re"."id" AS "entity_id",
+            "rsh"."recorded_at",
+            "rsh"."write_id",
+            "rsh"."write_ordinal",
+            "rsh"."value_kind",
+            "rsh"."observed_at",
+            "rsh"."created_at",
+            "rsh"."modified_at",
+            "rsh"."deleted_at",
+            "rsh"."scope_path",
+            "rsh"."verbatim_scope_path"
+          FROM
+            "scope_history" AS "rsh"
+            JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
+          WHERE
+            "re"."id" = $1
+        ) AS "sh"
+      WHERE
+        "sh"."observed_at" IS NOT NULL
+    ) AS "placed_event"
+  GROUP BY
+    "placed_event"."set_at"
+)
+SELECT
+  "gk0"."spelling",
+  "gk0"."form"
+FROM
+  "rows" AS "ah"
+  LEFT JOIN "scope_in_force" AS "gk0" ON "ah"."observed_at" >= "gk0"."set_at"
+  AND (
+    "gk0"."superseded_at" IS NULL
+    OR "ah"."observed_at" < "gk0"."superseded_at"
+  )
+1: String 'urn:ngsi-ld:Van:1'

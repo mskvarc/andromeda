@@ -1,11 +1,12 @@
-//! The value keys of a grouped aggregate over the parts of an entity (temporal
-//! aggregation grouping extension).
+//! The keys of a grouped aggregate that were in effect in an entity, over the
+//! parts of it (temporal aggregation grouping extension).
 //!
-//! The value in effect at an instant is a fact of the entity, whichever part
-//! holds it, so a part the selection leaves out of the merged entity still
-//! keys the aggregates of the others. Where the response shows the key
-//! attribute too, the instances of such a part would be shown with it, so of
-//! those inside the window it then keys nothing.
+//! The value or the Scope in effect at an instant is a fact of the entity,
+//! whichever part holds it, so a part the selection leaves out of the merged
+//! entity still keys the aggregates of the others. Where the response shows the
+//! key attribute too, the instances of such a part would be shown with it, so of
+//! those inside the window it then keys nothing. No aggregated representation
+//! shows the Scope (clause 4.5.19.0), so its history always keys whole.
 
 use crate::{error::TemporalError, history_projection::HistoryProjection, service::TemporalService};
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -22,29 +23,41 @@ pub enum KeyInstances {
     BeforeTheWindow,
 }
 
-/// The attributes whose value in effect keys the groups of a request's
-/// aggregates.
+/// Whether the Scope in force keys the groups of a request's aggregates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeKey {
+    /// A group is of the instances under one Scope.
+    Keyed,
+    /// The Scope tells no groups apart.
+    Absent,
+}
+
+/// What keys the groups of a request's aggregates by being in effect at an
+/// instant: at least one attribute, or the Scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValueKeys {
-    /// The attributes, as the client wrote them; at least one.
+    /// The attributes whose value does, as the client wrote them.
     pub attributes: Vec<AttributeName>,
+    /// Whether the Scope does.
+    pub scope: ScopeKey,
     /// What an unselected part keys the others by.
     pub of_an_unselected_part: KeyInstances,
 }
 
 impl TemporalService {
-    /// The value keys of the request `params`; `None` when no attribute keys
-    /// its aggregates.
+    /// What was in effect that keys the aggregates of the request `params`;
+    /// `None` when nothing does.
     ///
     /// # Errors
     ///
     /// Returns [`TemporalError::Query`] when a key or a projection term does
     /// not expand through `context`.
     pub async fn value_keys(&self, params: &TemporalQueryParameters, context: &ContextSpec) -> Result<Option<ValueKeys>, TemporalError> {
-        let attributes = params.value_key_attributes();
-        if attributes.is_empty() {
+        if !params.groups_by_what_was_in_effect() {
             return Ok(None);
         }
+        let attributes = params.value_key_attributes();
+        let scope = if params.groups_by_the_scope() { ScopeKey::Keyed } else { ScopeKey::Absent };
         let of_an_unselected_part = if self.shows_any_of(&attributes, params, context).await? {
             KeyInstances::BeforeTheWindow
         } else {
@@ -52,6 +65,7 @@ impl TemporalService {
         };
         Ok(Some(ValueKeys {
             attributes,
+            scope,
             of_an_unselected_part,
         }))
     }
@@ -79,7 +93,7 @@ mod tests {
     use crate::{
         gathered_fixture::context,
         stub_broker::{StubBroker, service},
-        value_keys::KeyInstances,
+        value_keys::{KeyInstances, ScopeKey},
     };
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use pretty_assertions::assert_eq;
@@ -99,6 +113,25 @@ mod tests {
             let params: TemporalQueryParameters = serde_urlencoded::from_str(&format!("format=groupedValues&{query}")).expect("a valid temporal query");
             let keys = service(StubBroker::new([])).value_keys(&params, &context()).await.expect("the names expand");
             assert_eq!(keys.map(|keys| keys.of_an_unselected_part), expected, "{query}");
+        }
+    }
+
+    /// The Scope is a key without an attribute, and beside one.
+    #[tokio::test]
+    async fn the_scope_keys_with_or_without_an_attribute() {
+        for (query, expected) in [
+            ("aggrGroupBy=scope", Some((0, ScopeKey::Keyed, KeyInstances::Every))),
+            ("aggrGroupBy=scope,velocity", Some((1, ScopeKey::Keyed, KeyInstances::BeforeTheWindow))),
+            ("aggrGroupBy=velocity&attrs=brand", Some((1, ScopeKey::Absent, KeyInstances::Every))),
+            ("aggrGroupBy=id", None),
+        ] {
+            let params: TemporalQueryParameters = serde_urlencoded::from_str(&format!("format=groupedValues&{query}")).expect("a valid temporal query");
+            let keys = service(StubBroker::new([])).value_keys(&params, &context()).await.expect("the names expand");
+            assert_eq!(
+                keys.map(|keys| (keys.attributes.len(), keys.scope, keys.of_an_unselected_part)),
+                expected,
+                "{query}"
+            );
         }
     }
 }

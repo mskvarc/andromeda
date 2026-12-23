@@ -218,6 +218,20 @@ impl AnsweredInstances {
         self.aggregated.iter().chain(&self.keys)
     }
 
+    /// Every instance of an Attribute the sources answered. The Scope has no
+    /// `instanceId` (clause 4.5.6) and is none an aggregate reads.
+    fn instances(&self) -> impl Iterator<Item = &InstanceDocument> {
+        self.answers()
+            .flat_map(TemporalDocument::instances)
+            .filter(|(name, _)| name.is_scope())
+            .map(|(_, event)| event)
+    }
+
+    /// Every answer, those that key the groups alone last.
+    fn answers(&self) -> impl Iterator<Item = &TemporalDocument> {
+        self.aggregated.iter().chain(&self.keys)
+    }
+
     /// Every instance of an Attribute the sources answered, beside its name. The
     /// Scope has no `instanceId` (clause 4.5.6) and is none an aggregate reads.
     fn instances(&self) -> impl Iterator<Item = (&AttributeName, &InstanceDocument)> {

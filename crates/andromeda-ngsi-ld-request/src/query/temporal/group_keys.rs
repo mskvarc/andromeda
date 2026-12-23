@@ -1,6 +1,6 @@
-//! The attributes whose value in effect keys the groups of an aggregate
-//! (temporal aggregation grouping extension), and the queries a holder is asked
-//! for their instances with.
+//! The attributes whose value in effect keys the groups of an aggregate, and
+//! the Scope in force where that does (temporal aggregation grouping extension),
+//! and the queries a holder is asked for them with.
 //!
 //! An aggregated instance falls under the value the key attribute held at its
 //! instant: the latest one placed not after it. The instances that decide it
@@ -8,20 +8,34 @@
 //! them with standard parameters alone (clause 5.7.4), so it needs no extension
 //! of its own, and as they are: a value is in effect whatever the filters, the
 //! `datasetId`s and the projection of the query keep of the aggregated ones.
+//!
+//! The Scope is no Attribute. Clause 5.7.4.4 selects an Entity by its Attribute
+//! instances alone and `attrs` names no Scope in a retrieval (Table 6.19.3.1-1),
+//! so a holder gives its Scope with any answer that names no Attribute, and only
+//! for an Entity it holds an Attribute instance of in the interval asked about. The
+//! Scope may change where no instance does, so it is asked for over every instant
+//! before the window ends rather than over the window. `lastN` leaves it whole:
+//! clause 5.7.4.4 counts Attribute instances with it.
 
 use crate::query::temporal::TemporalQueryParameters;
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_query::temporal::grouping::aggregation_grouping::AggregationGrouping;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
+use andromeda_ngsi_ld_query::temporal::{grouping::aggregation_grouping::AggregationGrouping, window::TimeInterval};
+use chrono::{DateTime, Utc};
+use std::num::NonZeroU32;
+
+/// The first instant of the year 1, the earliest a clause 4.6.3 `DateTime`
+/// spells with the four digits every reader takes.
+const EARLIEST: DateTime<Utc> = match DateTime::from_timestamp(-62_135_596_800, 0) {
+    Some(instant) => instant,
+    None => DateTime::<Utc>::UNIX_EPOCH,
+};
 
 impl TemporalQueryParameters {
     /// The attributes `aggrGroupBy` keys by the value in effect of, each once,
     /// as the client wrote them; none for a query of another representation.
     #[must_use]
     pub fn value_key_attributes(&self) -> Vec<AttributeName> {
-        if !self.parse_format().is_ok_and(|format| format.is_grouped()) {
-            return Vec::new();
-        }
-        let Some(Ok(grouping)) = self.aggr_group_by.as_deref().map(str::parse::<AggregationGrouping>) else {
+        let Some(grouping) = self.grouping() else {
             return Vec::new();
         };
         let mut attributes: Vec<AttributeName> = Vec::new();
@@ -31,6 +45,30 @@ impl TemporalQueryParameters {
             }
         }
         attributes
+    }
+
+    /// Whether `aggrGroupBy` keys by the Scope in force.
+    #[must_use]
+    pub fn groups_by_the_scope(&self) -> bool {
+        self.grouping().is_some_and(|grouping| grouping.keys_on_the_scope())
+    }
+
+    /// Whether `aggrGroupBy` keys by what an entity held at an instant, a value
+    /// or its Scope, which another holder than that of the aggregated instances
+    /// may know.
+    #[must_use]
+    pub fn groups_by_what_was_in_effect(&self) -> bool {
+        self.groups_by_the_scope() || !self.value_key_attributes().is_empty()
+    }
+
+    /// The grouping of a query of the grouped representation; `None` for one of
+    /// another and for a grouping that does not parse, which the request is
+    /// refused for.
+    fn grouping(&self) -> Option<AggregationGrouping> {
+        if !self.parse_format().is_ok_and(|format| format.is_grouped()) {
+            return None;
+        }
+        self.aggr_group_by.as_deref()?.parse().ok()
     }
 
     /// The query for every instance of `attributes` in the window of this one,
@@ -56,14 +94,45 @@ impl TemporalQueryParameters {
         Some(self.asking_keys(latest, attributes, entities))
     }
 
+    /// The query for the Scope events placed before the window of this one ends,
+    /// of the `entities` its selection has already matched. The latest instance of
+    /// each Attribute comes with them; `None` on `deletedAt`, where removals alone
+    /// stand and no Scope is in force.
+    #[must_use]
+    pub fn scope_events_before_the_end(&self, entities: Vec<Identifier>) -> Option<TemporalQueryParameters> {
+        let window = self.window().ok()?;
+        let interval = window
+            .interval
+            .closing()
+            .map_or(TimeInterval::After(EARLIEST), |closing| TimeInterval::Before(*closing));
+        match window.timeproperty {
+            TimeProp::Observed | TimeProp::Created | TimeProp::Modified => {}
+            TimeProp::Deleted => return None,
+        }
+        let (timerel, time_at, _) = interval.parts();
+        let whole = TemporalQueryParameters::builder()
+            .timerel(timerel)
+            .time_at(time_at)
+            .timeproperty(self.timeproperty)
+            .last_n(Some(NonZeroU32::MIN))
+            .build();
+        Some(self.of_the_selection(whole, entities))
+    }
+
     /// `asking` for `attributes` of `entities`, under the entity selection and
     /// the context source filter of this query.
     fn asking_keys(&self, mut asking: TemporalQueryParameters, attributes: &[AttributeName], entities: Vec<Identifier>) -> TemporalQueryParameters {
+        asking.attrs = Some(attributes.to_vec());
+        self.of_the_selection(asking, entities)
+    }
+
+    /// `asking` about `entities`, under the entity selection and the context
+    /// source filter of this query.
+    fn of_the_selection(&self, mut asking: TemporalQueryParameters, entities: Vec<Identifier>) -> TemporalQueryParameters {
         asking.entity_type.clone_from(&self.entity_type);
         asking.id_pattern.clone_from(&self.id_pattern);
         asking.entity_selectors.clone_from(&self.entity_selectors);
         asking.csf.clone_from(&self.csf);
-        asking.attrs = Some(attributes.to_vec());
         asking.select_only(entities);
         asking
     }
@@ -125,6 +194,54 @@ mod tests {
         assert_eq!(inside.last_n, None);
         assert_eq!((before.timerel, before.last_n), (Some(TimeRel::Before), Some(NonZeroU32::MIN)));
         assert_eq!(before.time_at.map(instant_text).as_deref(), Some("2026-11-06T08:00:00Z"));
+    }
+
+    /// A Scope may change, and be in force, where its holder has no Attribute
+    /// instance, and the holder selects the Entity by those (clause 5.7.4.4).
+    #[test]
+    fn the_scope_is_asked_for_over_every_instant_before_the_end_and_with_no_attribute() {
+        for (window, relation, instant) in [
+            (WINDOW, TimeRel::Before, "2026-11-06T12:00:00Z"),
+            ("timerel=before&timeAt=2026-11-06T09:00:00Z", TimeRel::Before, "2026-11-06T09:00:00Z"),
+            ("timerel=after&timeAt=2026-11-06T09:00:00Z", TimeRel::After, "0001-01-01T00:00:00Z"),
+        ] {
+            let client = query(&format!(
+                "type=Truck&attrs=speed&q=speed%3E5&scopeQ=/x&csf=region==1&timeproperty=modifiedAt&{window}&format=groupedValues&aggrGroupBy=scope"
+            ));
+            let asked = client.scope_events_before_the_end(vec![truck()]).expect("a Scope may be in force");
+            assert_eq!(
+                (asked.timerel, asked.time_at.map(instant_text).as_deref()),
+                (Some(relation), Some(instant)),
+                "{window}"
+            );
+            assert_eq!((asked.end_time_at, asked.last_n), (None, Some(NonZeroU32::MIN)));
+            assert_eq!((asked.timeproperty, asked.id.as_deref()), (client.timeproperty, Some([truck()].as_slice())));
+            assert_eq!((&asked.entity_type, &asked.csf), (&client.entity_type, &client.csf));
+            assert!(asked.attrs.is_none() && asked.q.is_none() && asked.scope_q.is_none() && asked.format.is_none());
+        }
+    }
+
+    #[test]
+    fn no_scope_is_asked_for_where_removals_alone_stand() {
+        let client = query(&format!("type=Truck&timeproperty=deletedAt&{WINDOW}&format=groupedValues&aggrGroupBy=scope"));
+        assert!(client.scope_events_before_the_end(vec![truck()]).is_none());
+    }
+
+    #[test]
+    fn a_value_and_the_scope_group_by_what_was_in_effect() {
+        for (grouping, scope, in_effect) in [
+            ("format=groupedValues&aggrGroupBy=scope", true, true),
+            ("format=groupedValues&aggrGroupBy=type,zone", false, true),
+            ("format=groupedValues&aggrGroupBy=type,unitCode", false, false),
+            ("format=aggregatedValues&aggrGroupBy=scope", false, false),
+        ] {
+            let client = query(grouping);
+            assert_eq!(
+                (client.groups_by_the_scope(), client.groups_by_what_was_in_effect()),
+                (scope, in_effect),
+                "{grouping}"
+            );
+        }
     }
 
     #[test]

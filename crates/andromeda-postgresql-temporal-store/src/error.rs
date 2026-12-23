@@ -16,7 +16,7 @@ use crate::{
 use andromeda_context_commit::{submission_refusal::SubmissionRefusal, write_id::WriteId, write_ordinal::WriteOrdinalOutOfRange};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTimeError};
 use andromeda_ngsi_ld_number::json_value::json_error_text::JsonErrorText;
-use andromeda_ngsi_ld_query::{filter::value_path::ValuePath, name_stage::Written};
+use andromeda_ngsi_ld_query::temporal::grouping::group_key::GroupKey;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_collation::provisioned_collations::CollationProvisioningError;
 use andromeda_postgresql_encoding::ewkb::EwkbError;
@@ -102,10 +102,10 @@ pub enum TemporalStoreError {
     /// The requested aggregate would have spanned inputs that do not share a meaning.
     #[error("temporal store aggregation: {0}")]
     MixedAggregationGroup(#[from] MixedAggregationGroup),
-    /// The value a path that keys the groups of an aggregate ends on is a
-    /// geometry, an object or several values, which no one text stands for.
+    /// What a key names is a geometry, an object or several values, which no one
+    /// text stands for.
     #[error("temporal store aggregation: a value of {0} keys a group and is no single value")]
-    StructuredGroupKey(Box<ValuePath<Written>>),
+    StructuredGroupKey(Box<GroupKey>),
     /// A concurrent transaction claimed an `instanceId` this one was staking.
     #[error("temporal store instance claim: {0}")]
     InstanceClaimRace(#[from] InstanceClaimRace),
@@ -278,7 +278,7 @@ mod tests {
     use crate::error::TemporalStoreError;
     use andromeda_context_commit::submission_refusal::SubmissionRefusal;
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType};
-    use andromeda_ngsi_ld_query::{filter::value_path::ValuePath, name_stage::Written};
+    use andromeda_ngsi_ld_query::temporal::grouping::group_key::GroupKey;
     use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
     use andromeda_postgresql_name_dictionary::name_lookup::NameLookupError;
     use andromeda_postgresql_pool::fake_database_error::FakeDatabaseError;
@@ -332,7 +332,7 @@ mod tests {
     /// selects, so a value that names none is refused as the request's.
     #[test]
     fn a_value_that_names_no_group_refuses_the_request() {
-        let zone: Box<ValuePath<Written>> = Box::new("zone[area]".parse().expect("a value path"));
+        let zone: Box<GroupKey> = Box::new("zone[area]".parse().expect("a key"));
         let error = TemporalStoreError::StructuredGroupKey(zone.clone());
         pretty_assertions::assert_eq!(error.failure_class(), None);
         let refused = TemporalError::from(error);

@@ -20,7 +20,13 @@ use andromeda_ngsi_ld_compaction::{entity_compactor::EntityCompactor, name_compa
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::{
     projection::expanded_projection::ExpandedProjection,
-    temporal::{compiled::CompiledTemporalQuery, emptied_entity::EmptiedEntity, instance_page::InstancePage, source_answers::SourceAnswers},
+    temporal::{
+        compiled::CompiledTemporalQuery,
+        emptied_entity::EmptiedEntity,
+        grouping::compiled_grouping::CompiledGrouping,
+        instance_page::InstancePage,
+        source_answers::SourceAnswers,
+    },
 };
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
@@ -217,7 +223,8 @@ enum Refusals {
     /// This read: nothing held elsewhere can change them.
     Final,
     /// The caller, once it knows what the Context Sources hold: another part of
-    /// the entity (clause 5.7.4.4), or the values its groups are keyed by.
+    /// the entity (clause 5.7.4.4), or the values and the Scope its groups are
+    /// keyed by.
     LeftToTheMerge,
 }
 
@@ -227,7 +234,7 @@ fn refusals_of(compiled: &CompiledTemporalQuery) -> Refusals {
         .representation
         .grouping
         .as_ref()
-        .is_some_and(|grouping| grouping.value_keys().next().is_some());
+        .is_some_and(CompiledGrouping::keys_on_what_was_in_effect);
     match compiled.contributed.source_answers() {
         SourceAnswers::Absent if !keyed => Refusals::Final,
         SourceAnswers::Absent | SourceAnswers::Held => Refusals::LeftToTheMerge,

@@ -8,9 +8,8 @@
 //! the temporal catalogue, the stream catalogue and the history take the
 //! entity's local rows, the ones an answered instance may be are read back and
 //! settled with the answers by the rule that merges a listing, the rows
-//! displaced leave, the answered instances that stand join, the rows the filters
-//! leave out of the merged entity are set apart, and the aggregation statement
-//! runs against what is left. Where the Scope in force keys the
+//! displaced leave, the answered instances that stand join, and the aggregation
+//! statement runs against what is left. Where the Scope in force keys the
 //! groups, the Scope events held here and the answered ones are staged beside
 //! them. The copies drop when the transaction commits; what lasts is only the
 //! dictionary names the answered attributes, types and datatypes were interned
@@ -23,8 +22,6 @@ mod answered_staging;
 mod copied_history;
 /// The staged local rows an answered instance may be.
 mod held_versions;
-/// Setting apart the staged local rows the filters leave out.
-mod left_out;
 /// Staging the Scope history the groups are keyed by.
 mod staged_scope;
 /// The staging tables, and the entity and streams the history is staged under.
@@ -156,7 +153,8 @@ impl TemporalRepository {
         }
         let writes = StagedWrites::mint();
         self.copy_local_part(&mut tx, snapshot.as_ref(), entity, compiled, &writes).await?;
-        let refusal = self.stage_answered(&mut tx, entity, compiled, answered, &writes).await?;
+        let of_the_scope = self.stage_scope(&mut tx, snapshot.as_ref(), entity, compiled, &answered, &writes).await?;
+        let refusal = self.stage_answered(&mut tx, entity, compiled, answered, &writes).await?.or(of_the_scope);
         // An attribute only a source holds may be interned by this very
         // transaction, where no other connection sees its key yet.
         let names = self.resolve_query_names_on(&mut tx, compiled).await?;

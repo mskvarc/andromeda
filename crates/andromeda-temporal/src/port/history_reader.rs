@@ -319,6 +319,9 @@ pub trait TemporalHistoryReader: Send + Sync {
     /// request merges: the reader finds among its own the ones an answered one
     /// may be ([`AnsweredInstances::sought`]), each in the role `compiled`
     /// gives it, and reads what [`AnsweredInstances::settle`] leaves of the two.
+    /// Where the Scope in force keys the groups, it is the Scope of every part:
+    /// the events held here together with those `answered` states
+    /// ([`AnsweredInstances::scope_on`]).
     /// The groups are named as [`Self::query_entities_aggregation`] names them.
     #[must_use = "temporal aggregation reads must be awaited"]
     async fn query_merged_entity_aggregation(

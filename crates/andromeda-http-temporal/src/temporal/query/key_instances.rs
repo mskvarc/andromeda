@@ -1,5 +1,6 @@
-//! The instances the context sources hold of the attributes a grouped query keys
-//! its aggregates by the value of (temporal aggregation grouping extension).
+//! What the context sources hold that a grouped query keys its aggregates by: the
+//! instances of the attributes it groups by the value of, and the Scope (temporal
+//! aggregation grouping extension).
 //!
 //! A source is told the Attributes the client aggregates, and answers with an
 //! entity only when it holds one of them, so it says nothing of the key
@@ -7,7 +8,8 @@
 //! leaves out the value in effect when the window opens. The sources are asked
 //! for both once the entities are known, with the standard parameters of clause
 //! 5.7.4, so a source needs no extension of its own to key what this broker
-//! aggregates.
+//! aggregates. The Scope is asked for in one request of its own, since it comes
+//! with no answer that names an Attribute.
 
 use crate::temporal::{
     ProblemResponse,
@@ -18,6 +20,7 @@ use crate::temporal::{
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
     },
+    scope_histories::scope_histories,
 };
 use andromeda_entity_map::contribution::SourceContribution;
 use andromeda_federation::{
@@ -33,14 +36,14 @@ use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, tem
 use andromeda_temporal::{
     merged_parts::{EntityParts, LocalPart},
     service::TemporalService,
-    value_keys::{KeyInstances, ValueKeys},
+    value_keys::{KeyInstances, ScopeKey, ValueKeys},
 };
 use std::collections::{HashMap, HashSet};
 
 /// The value keys of a query, and what the sources hold of them.
 #[derive(Default)]
 pub(crate) struct GatheredKeys {
-    /// The keys; `None` when no attribute keys the aggregates.
+    /// The keys; `None` when nothing in effect keys the aggregates.
     pub(crate) keys: Option<ValueKeys>,
     /// The instances the sources answered of them, by the entity they belong
     /// to.
@@ -54,7 +57,7 @@ pub(crate) struct GatheredKeys {
 }
 
 impl GatheredKeys {
-    /// The entities a source holds a key instance of.
+    /// The entities a source holds a key instance or a Scope of.
     pub(crate) fn keyed(&self) -> impl Iterator<Item = &Identifier> {
         self.documents.keys()
     }
@@ -94,7 +97,8 @@ impl GatheredKeys {
 
 /// Ask the sources for the key instances of every entity the query of
 /// `request` may answer: those `held_here` names, and those they answered it
-/// with in `history`. Nothing is asked when no attribute keys its aggregates.
+/// with in `history`. Nothing is asked when nothing in effect keys its
+/// aggregates.
 ///
 /// # Errors
 ///
@@ -107,7 +111,7 @@ pub(crate) async fn gather_key_instances(
     held_here: &HashSet<Identifier>,
     history: Option<&ForwardedHistory>,
 ) -> Result<GatheredKeys, ProblemResponse> {
-    let GatheringRequest { target, query } = request;
+    let query = request.query;
     let Some(keys) = service.value_keys(query.params, query.context).await.with_instance(query.instance)? else {
         return Ok(GatheredKeys::default());
     };
@@ -125,42 +129,48 @@ pub(crate) async fn gather_key_instances(
         return Ok(gathered);
     }
     let named = || entities.iter().cloned().collect();
-    let asked = |reach: HistoryReach| TemporalForwarding {
+    let asking = |reach: HistoryReach, params| ask(sources, &history.failing, reach, request, params);
+    let keeping = DatasetKeeping::of(query.params, sources.split);
+    if !keys.attributes.is_empty() {
+        if asked_apart(sources.split, keeping, query.params) {
+            let inside = query.params.key_instances_in_window(&keys.attributes, named());
+            let answered = asking(HistoryReach::Complete, inside).await?;
+            gathered.gather(of_admitted_parts(answered, &keys, history), &entities);
+        }
+        if let Some(before) = query.params.key_instances_before_window(&keys.attributes, named()) {
+            gathered.gather(asking(HistoryReach::AsAnswered, before).await?, &entities);
+        }
+    }
+    match (keys.scope, query.params.scope_events_before_the_end(named())) {
+        (ScopeKey::Keyed, Some(scope)) => gathered.gather(scope_histories(asking(HistoryReach::AsAnswered, scope).await?), &entities),
+        (ScopeKey::Keyed, None) | (ScopeKey::Absent, _) => {}
+    }
+    Ok(gathered)
+}
+
+/// Ask the sources for `params`, those of `failing` aside, and answer what each
+/// gave of its history as `reach` says.
+///
+/// # Errors
+///
+/// The failures of [`forward_temporal_history`].
+async fn ask(
+    sources: TemporalForwarding<'_>,
+    failing: &[Identifier],
+    reach: HistoryReach,
+    GatheringRequest { target, query }: GatheringRequest<'_>,
+    params: TemporalQueryParameters,
+) -> Result<Vec<ForwardedTemporalEntities>, ProblemResponse> {
+    let asked = TemporalForwarding {
         split: SplitEntities::Complete,
         reach,
         round: ForwardingRound::FollowUp {
-            asked: SourceReach::Excluding(&history.failing),
+            asked: SourceReach::Excluding(failing),
         },
         ..sources
     };
-    let keeping = DatasetKeeping::of(query.params, sources.split);
-    if asked_apart(sources.split, keeping, query.params) {
-        let inside = query.params.key_instances_in_window(&keys.attributes, named());
-        let answered = forward_temporal_history(
-            asked(HistoryReach::Complete),
-            QueryScope::Distributed,
-            target,
-            &inside,
-            query.context,
-            query.instance,
-        )
-        .await?;
-        let answered = answered.map_or_default(|answered| answered.sources);
-        gathered.gather(of_admitted_parts(answered, &keys, history), &entities);
-    }
-    if let Some(before) = query.params.key_instances_before_window(&keys.attributes, named()) {
-        let answered = forward_temporal_history(
-            asked(HistoryReach::AsAnswered),
-            QueryScope::Distributed,
-            target,
-            &before,
-            query.context,
-            query.instance,
-        )
-        .await?;
-        gathered.gather(answered.map_or_default(|answered| answered.sources), &entities);
-    }
-    Ok(gathered)
+    let answered = forward_temporal_history(asked, QueryScope::Distributed, target, &params, query.context, query.instance).await?;
+    Ok(answered.map_or_default(|answered| answered.sources))
 }
 
 /// Whether the key instances of the window are asked for beside the query's own
@@ -225,7 +235,7 @@ mod tests {
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
     use andromeda_temporal::{
         merged_parts::LocalPart,
-        value_keys::{KeyInstances, ValueKeys},
+        value_keys::{KeyInstances, ScopeKey, ValueKeys},
     };
     use sonic_rs::json;
     use std::{collections::HashSet, num::NonZeroU32};
@@ -300,6 +310,7 @@ mod tests {
         for (of_an_unselected_part, kept) in [(KeyInstances::Every, vec![1, 2, 1]), (KeyInstances::BeforeTheWindow, vec![1])] {
             let keys = ValueKeys {
                 attributes: vec!["zone".parse().expect("an attribute name")],
+                scope: ScopeKey::Absent,
                 of_an_unselected_part,
             };
             let admitted = of_admitted_parts(vec![answered("b", &[1, 2]).await, answered("c", &[1]).await], &keys, &history);

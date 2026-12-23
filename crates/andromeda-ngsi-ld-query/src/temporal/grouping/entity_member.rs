@@ -28,7 +28,9 @@ pub enum EntityMember {
     Id,
     /// The entity types (clause 4.5.1). Groups the attribute family.
     Type,
-    /// The entity scopes (clause 4.18).
+    /// The Scope in force at the instant of the aggregated instance: clause 4.18
+    /// has one valid "from the time it has been set until the time it has been
+    /// explicitly removed".
     Scope,
     /// The per-instance dataset identifier (clause 4.5.6).
     DatasetId,

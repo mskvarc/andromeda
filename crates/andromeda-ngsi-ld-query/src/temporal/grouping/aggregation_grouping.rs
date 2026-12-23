@@ -4,7 +4,7 @@ use crate::{
     filter::{language_targeting::LanguageTargeting, value_path::ValuePath},
     name_stage::Written,
     query_text::unquoted_delimiter::split_unquoted,
-    temporal::grouping::{grouping_error::GroupingError, grouping_term::GroupingTerm},
+    temporal::grouping::{entity_member::EntityMember, grouping_error::GroupingError, grouping_term::GroupingTerm},
 };
 use std::str::FromStr;
 
@@ -26,6 +26,12 @@ impl AggregationGrouping {
             GroupingTerm::Value(path) => Some(path),
             GroupingTerm::Member(_) | GroupingTerm::Bucket(_) => None,
         })
+    }
+
+    /// Whether a term keys on the Scope in force.
+    #[must_use]
+    pub fn keys_on_the_scope(&self) -> bool {
+        self.0.contains(&GroupingTerm::Member(EntityMember::Scope))
     }
 
     /// Admit the target languages the paths name under `level`, as the `q` of
@@ -99,6 +105,14 @@ mod tests {
         let grouping = parse("zone,unitCode,observedAt;month,driver");
         let attributes: Vec<&str> = grouping.value_keys().map(|path| path.attribute.as_str()).collect();
         assert_eq!(attributes, ["zone", "driver"]);
+    }
+
+    /// The Scope is a member of the Entity by its bare name alone.
+    #[test]
+    fn only_the_bare_name_of_the_scope_keys_on_the_scope_in_force() {
+        for (raw, keyed) in [("scope", true), ("zone,scope", true), ("zone,type", false), ("scope.zone", false)] {
+            assert_eq!(parse(raw).keys_on_the_scope(), keyed, "{raw}");
+        }
     }
 
     /// The bucket of `term` over the instants of `timeproperty`.

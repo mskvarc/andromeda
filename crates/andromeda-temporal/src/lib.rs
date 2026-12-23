@@ -15,7 +15,7 @@ mod answered_fixture;
 mod answered_history;
 /// The Scope events the Context Sources answered of one Entity, placed on an axis.
 pub mod answered_scope;
-/// What the temporal machinery takes from its configuration.
+/// How the inputs of one aggregation group disagree in meaning.
 pub mod configured_policy;
 
 /// Typed, durable consequences for queued temporal append.

@@ -294,5 +294,22 @@ pub(crate) async fn record_history_in_tx(connection: &mut PgConnection, source: 
     Ok(())
 }
 
+/// Record the Scope events of `source` alone in the relations of `schema`, as
+/// [`record_history_in_tx`] records its attribute history.
+///
+/// # Errors
+///
+/// As [`record_history_in_tx`].
+pub(crate) async fn record_scope_in_tx(connection: &mut PgConnection, source: &IntentSource<'_>, schema: &DynIden) -> Result<(), TemporalStoreError> {
+    let step = Step::of(
+        StepRole::Write,
+        Some(TemporalIntentReach::ScopeEntry),
+        EntryReads::Everything,
+        StepStatement::ScopeHistory,
+    );
+    run(connection, source, Some(schema), &[], step, QueueCheck::Unchecked).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

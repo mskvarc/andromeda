@@ -80,6 +80,20 @@ impl CompiledGrouping {
             CompiledGroupKey::Member(_) | CompiledGroupKey::Bucket(_) => None,
         })
     }
+
+    /// Whether a key is the Scope in force at the aggregated instant.
+    #[must_use]
+    pub fn keys_on_the_scope(&self) -> bool {
+        self.keys.contains(&CompiledGroupKey::Member(EntityMember::Scope))
+    }
+
+    /// Whether a key is what the Entity held at the aggregated instant, a value
+    /// or its Scope: another part of the Entity may hold it, and with it another
+    /// group.
+    #[must_use]
+    pub fn keys_on_what_was_in_effect(&self) -> bool {
+        self.keys_on_the_scope() || self.value_keys().next().is_some()
+    }
 }
 
 impl ValueKey {
@@ -166,5 +180,34 @@ mod tests {
             (grouping.keys().len(), written),
             (4, vec!["address[city]".to_owned(), "address[street]".to_owned()])
         );
+    }
+
+    /// A value and the Scope are what the Entity held at an instant; every other
+    /// key is a fact of the aggregated instance or of the Entity.
+    #[test]
+    fn a_value_and_the_scope_are_what_was_in_effect() {
+        let value = || CompiledGroupKey::Value(Box::new(key("address[city]", CITY).expect("a key")));
+        let member = CompiledGroupKey::Member;
+        for (keys, in_effect, scope) in [
+            (vec![member(EntityMember::Scope)], true, true),
+            (vec![member(EntityMember::Id), value()], true, false),
+            (
+                vec![
+                    member(EntityMember::Id),
+                    member(EntityMember::Type),
+                    member(EntityMember::DatasetId),
+                    member(EntityMember::UnitCode),
+                ],
+                false,
+                false,
+            ),
+        ] {
+            let grouping = CompiledGrouping::new(keys);
+            assert_eq!(
+                (grouping.keys_on_what_was_in_effect(), grouping.keys_on_the_scope()),
+                (in_effect, scope),
+                "{grouping:?}"
+            );
+        }
     }
 }

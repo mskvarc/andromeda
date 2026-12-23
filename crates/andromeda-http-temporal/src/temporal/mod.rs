@@ -99,6 +99,8 @@ mod retrieved_anchor;
 mod retrieved_answers;
 /// The keys a grouped retrieval groups by, and what the context sources hold of them.
 mod retrieved_keys;
+/// The Scope histories the context sources answered a request for them with.
+mod scope_histories;
 /// Temporal update attribute instance handling.
 pub(crate) mod update_attribute_instance;
 

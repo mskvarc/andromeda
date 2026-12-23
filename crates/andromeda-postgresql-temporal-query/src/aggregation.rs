@@ -30,6 +30,7 @@ use crate::{
     listed_period_page::{each_listed_period, placed_among_listed_periods},
     period_edge::StreamEdge,
     recorded_shape::recorded_shape,
+    scope_in_force::scope_in_force,
     stream_page::{StreamContinues, project_whole_streams},
     stream_parts::{St, entity_streams},
 };
@@ -364,8 +365,11 @@ pub fn build_aggregation_query(
         Page,
         SimpleExpr::from(true),
     );
-    if let Some(origin) = origin {
-        select.with_cte(WithClause::new().cte(origin).to_owned());
+    let keyed_by_scope = compiled.representation.grouping.as_ref().filter(|grouping| grouping.keys_on_the_scope());
+    let scope = keyed_by_scope.map(|_| scope_in_force(branch, of, compiled.window));
+    let read_once = origin.into_iter().chain(scope);
+    if let Some(with) = read_once.fold(None, |with: Option<WithClause>, read| Some(with.unwrap_or_default().cte(read).to_owned())) {
+        select.with_cte(with);
     }
     select.take()
 }
@@ -828,6 +832,16 @@ mod tests {
     fn a_value_key_joins_the_value_in_effect_through_a_lateral() {
         let statement = statement_of(&grouped(vec![AggrMethod::Avg], None, "category"));
         assert_statement_snapshot!("aggregation-a-value-key-joins-the-value-in-effect-through-a-lateral", statement);
+    }
+
+    /// The Scope history of the Entity is read once, whatever its streams and
+    /// periods, beside the origin its periods are laid from.
+    #[test]
+    fn a_scope_key_joins_the_scope_in_force_read_once_for_the_entity() {
+        let whole_range = statement_of(&grouped(vec![AggrMethod::Avg], None, "scope"));
+        assert_statement_snapshot!("aggregation-a-scope-key-joins-the-scope-in-force-read-once-for-the-entity-1", whole_range);
+        let periodic = statement_of(&grouped(vec![AggrMethod::Avg], Some("PT1H"), "category,scope"));
+        assert_statement_snapshot!("aggregation-a-scope-key-joins-the-scope-in-force-read-once-for-the-entity-2", periodic);
     }
 
     /// Grouping combines with `aggrPeriodDuration`: the period column stays, and

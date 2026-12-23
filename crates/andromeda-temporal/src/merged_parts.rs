@@ -15,7 +15,7 @@ use std::collections::HashSet;
 pub enum LocalPart {
     /// The local instances of the entity are aggregated with the answered ones.
     Included,
-    /// The local selection did not keep the entity, so its local instances are not aggregated; those of the attributes its aggregates are grouped by the value of still key the answered ones.
+    /// The local selection did not keep the entity, so its local instances are not aggregated; those of the attributes its aggregates are grouped by the value of still key the answered ones, and so does its Scope history where they are grouped by it.
     KeysAlone(KeyInstances),
     /// The local instances are left out: the local selection did not keep the entity, so only the answered parts make it.
     Excluded,
@@ -54,6 +54,6 @@ pub struct EntityParts {
     pub local: LocalPart,
     /// The documents the sources answered for it, in the order they came; one without an instance is of an entity its source selected and left none.
     pub answered: Vec<TemporalDocument>,
-    /// The documents the sources answered of the attributes its aggregates are grouped by the value of; none without such a key.
+    /// The documents the sources answered of the attributes its aggregates are grouped by the value of, and of its Scope where they are grouped by that; none without such a key.
     pub keys: Vec<TemporalDocument>,
 }
