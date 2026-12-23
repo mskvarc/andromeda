@@ -20,7 +20,6 @@ use andromeda_ngsi_ld_lexicon::{
     time::system_instant::SystemInstant,
 };
 use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, evolution_instance::EvolutionInstance, temporal_document::TemporalDocument};
-use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use chrono::{DateTime, Utc};
 
 /// The history one answered entity holds, and the types it names.
@@ -50,7 +49,7 @@ pub(crate) fn answered_history(answer: TemporalDocument, recorded_at: DateTime<U
         let AttributeMember::Instances(instances) = member else {
             continue;
         };
-        if attribute_name.as_str() == expanded_properties::SCOPE.as_str() {
+        if attribute_name.is_scope() {
             continue;
         }
         for instance in instances {

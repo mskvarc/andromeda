@@ -39,7 +39,6 @@ use andromeda_ngsi_ld_query::{
     split_filter::LeafTruths,
     temporal::contributed_entities::ContributedEntities,
 };
-use andromeda_ngsi_ld_render::temporal::entity::is_scope_attribute;
 use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
 use andromeda_retry::retry_delay::RetryDelay;
 use async_trait::async_trait;
@@ -228,7 +227,7 @@ impl StubBroker {
     pub(crate) fn in_effect_of(&self, entity_ids: &[Identifier]) -> HashMap<Identifier, Vec<TemporalHistoryRow>> {
         let mut held = StubBroker::of_entities(&self.in_effect, entity_ids);
         for rows in held.values_mut() {
-            rows.retain(|row| is_scope_attribute(&row.attribute_name));
+            rows.retain(|row| row.attribute_name.is_scope());
         }
         held.retain(|_, rows| !rows.is_empty());
         held

@@ -12,7 +12,6 @@ use crate::{
 use andromeda_context_commit::{history_record::mutation_history, registration_fence::RegistrationFence};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
-use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use std::sync::Arc;
 
 impl EntityService {
@@ -57,7 +56,7 @@ impl EntityService {
                 name: attr_name.clone(), // clone: the error owns the name it refuses
             }));
         }
-        if admitted.expanded_name().as_str() == expanded_properties::SCOPE.as_str() {
+        if admitted.expanded_name().is_scope() {
             return Err(EntityError::Validation(EntityValidationReason::ScopeNotReplaceable));
         }
         let (attribute, replacement) = admitted.into_parts();

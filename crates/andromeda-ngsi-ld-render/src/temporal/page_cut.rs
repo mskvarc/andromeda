@@ -17,7 +17,7 @@
 //! or from the edge of every stream ([`StreamEdgeRecord`]), read before any
 //! value. Both settle the same cut, refusal and range for the same history.
 
-use crate::temporal::{entity::is_scope_attribute, history_row::TimeRange};
+use crate::temporal::history_row::TimeRange;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, stream_edge::StreamEdgeRecord, temporal_document::TemporalDocument};
 use andromeda_ngsi_ld_query::temporal::{
@@ -66,7 +66,7 @@ impl PageCut {
     #[must_use]
     pub fn of_page(rows: &[TemporalHistoryRow], timeproperty: TimeProp, direction: PageDirection) -> Option<PageCut> {
         let mut streams: HashMap<StreamKey<'_>, StreamPage> = HashMap::new();
-        for row in rows.iter().filter(|row| !is_scope_attribute(&row.attribute_name)) {
+        for row in rows.iter().filter(|row| !row.attribute_name.is_scope()) {
             let stream = streams.entry((&row.attribute_name, row.dataset_id.as_ref())).or_default();
             if row.stream_extent == StreamExtent::Cut {
                 stream.extent = StreamExtent::Cut;
@@ -154,7 +154,7 @@ impl PageCut {
     pub fn of_whole_streams(document: &TemporalDocument, timeproperty: TimeProp, page: InstancePage, interval: TimeInterval) -> Option<PageCut> {
         let counting = PageCounting::new(page.directed()?, interval);
         let mut streams: HashMap<StreamKey<'_>, Vec<DateTime<Utc>>> = HashMap::new();
-        for (name, instance) in document.instances().filter(|(name, _)| !is_scope_attribute(name)) {
+        for (name, instance) in document.axis_instances() {
             if let Some(instant) = instance.instant_on(timeproperty) {
                 streams.entry((name, instance.dataset_id())).or_default().push(instant);
             }
@@ -178,7 +178,7 @@ impl PageCut {
     /// the requested axis has no position relative to the cut and is left out.
     #[must_use]
     pub fn keeps(&self, row: &TemporalHistoryRow, timeproperty: TimeProp) -> bool {
-        if is_scope_attribute(&row.attribute_name) {
+        if row.attribute_name.is_scope() {
             return true;
         }
         row.time_axis(timeproperty).is_some_and(|instant| self.direction.holds(self.boundary, instant))
@@ -196,7 +196,7 @@ impl PageCut {
         let mut streams: HashMap<StreamKey<'_>, usize> = HashMap::new();
         for row in rows
             .iter()
-            .filter(|row| !is_scope_attribute(&row.attribute_name) && row.time_axis(timeproperty).is_some())
+            .filter(|row| !row.attribute_name.is_scope() && row.time_axis(timeproperty).is_some())
         {
             let kept = streams.entry((&row.attribute_name, row.dataset_id.as_ref())).or_default();
             if self.keeps(row, timeproperty) {
@@ -299,7 +299,7 @@ impl StreamPage {
 #[must_use]
 pub fn largest_simultaneous_group<'a>(rows: impl IntoIterator<Item = &'a TemporalHistoryRow>, timeproperty: TimeProp) -> usize {
     let mut groups: HashMap<(StreamKey<'a>, DateTime<Utc>), usize> = HashMap::new();
-    for row in rows.into_iter().filter(|row| !is_scope_attribute(&row.attribute_name)) {
+    for row in rows.into_iter().filter(|row| !row.attribute_name.is_scope()) {
         if let Some(instant) = row.time_axis(timeproperty) {
             *groups.entry(((&row.attribute_name, row.dataset_id.as_ref()), instant)).or_default() += 1;
         }

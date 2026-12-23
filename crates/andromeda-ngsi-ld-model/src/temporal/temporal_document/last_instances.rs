@@ -3,11 +3,11 @@
 //!
 //! The evolution merged of several holders is cut here, whether it is held whole
 //! or read page after page from its most recent instance on, so both keep the
-//! same instances.
+//! same instances. `lastN` counts no Scope event, so the Scope history
+//! stays whole.
 
 use crate::temporal::temporal_document::TemporalDocument;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
-use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use std::{cmp::Reverse, num::NonZeroU32};
 
 /// How many instances of each attribute the pages of one evolution kept so far,
@@ -24,10 +24,10 @@ impl KeptInstances {
         self.counts.iter().find(|(kept, _)| kept == name).map_or(0, |(_, count)| *count)
     }
 
-    /// Count every instance `page` holds, its Scope history aside.
+    /// Count every instance `page` holds that `lastN` counts.
     fn count(&mut self, page: &TemporalDocument) {
-        for (name, member) in page.entity().attributes().iter().filter(|(name, _)| !is_scope(name)) {
-            let instances = member.instances().len();
+        for (name, instances) in page.axis_members() {
+            let instances = instances.len();
             match self.counts.iter_mut().find(|(kept, _)| kept == name) {
                 Some((_, count)) => *count = count.saturating_add(instances),
                 None if instances > 0 => self.counts.push((name.clone(), instances)), // clone: the count outlives the page
@@ -46,32 +46,26 @@ impl TemporalDocument {
     /// the last n timestamps [...] of the temporal property", and it has none.
     pub fn keep_last(&mut self, timeproperty: TimeProp, last_n: NonZeroU32) {
         let keep = instance_count(last_n);
-        self.keep_most_recent(timeproperty, |_| Some(keep));
+        self.keep_most_recent(timeproperty, |_| keep);
     }
 
     /// Keep of this page, which holds every instance of its stretch of the time
     /// axis, what [`TemporalDocument::keep_last`] keeps there of the evolution
     /// whose more recent pages kept `kept`, and count it in.
-    ///
-    /// The Scope history is kept whole and counts nothing: a Scope is valid over
-    /// a span rather than at an instant (clause 4.18).
     pub fn keep_last_after(&mut self, kept: &mut KeptInstances, timeproperty: TimeProp, last_n: NonZeroU32) {
         let keep = instance_count(last_n);
-        self.keep_most_recent(timeproperty, |name| (!is_scope(name)).then(|| keep.saturating_sub(kept.of(name))));
+        self.keep_most_recent(timeproperty, |name| keep.saturating_sub(kept.of(name)));
         kept.count(self);
     }
 
-    /// Keep, of every attribute `room` gives a number for, that many of its most
-    /// recent instances on `timeproperty`, in ascending order of it, and every
-    /// instance of any other attribute.
-    fn keep_most_recent(&mut self, timeproperty: TimeProp, room: impl Fn(&AttributeName) -> Option<usize>) {
-        self.reshape_instances(|name, instances| {
-            let Some(room) = room(name) else {
-                return;
-            };
+    /// Keep, of every attribute the time axis places, as many of its most recent
+    /// instances on `timeproperty` as `room` gives for it, in ascending order of
+    /// it.
+    fn keep_most_recent(&mut self, timeproperty: TimeProp, room: impl Fn(&AttributeName) -> usize) {
+        self.reshape_axis_instances(|name, instances| {
             instances.retain(|instance| instance.instant_on(timeproperty).is_some());
             instances.sort_by_key(|instance| Reverse(instance.instant_on(timeproperty)));
-            instances.truncate(room);
+            instances.truncate(room(name));
             instances.sort_by_key(|instance| instance.instant_on(timeproperty));
         });
     }
@@ -80,13 +74,9 @@ impl TemporalDocument {
     /// instances), only the most recent instances on `timeproperty` that
     /// `room` admits for the stream, in ascending order of it. An instance
     /// with no instant there is left out, as [`TemporalDocument::keep_last`]
-    /// leaves it out. Scope history is valid over a span rather than at an
-    /// instant (clause 4.18), so it is kept whole.
+    /// leaves it out.
     pub fn keep_latest(&mut self, timeproperty: TimeProp, room: impl Fn(&AttributeName, Option<&Identifier>) -> usize) {
-        self.reshape_instances(|name, instances| {
-            if is_scope(name) {
-                return;
-            }
+        self.reshape_axis_instances(|name, instances| {
             instances.retain(|instance| instance.instant_on(timeproperty).is_some());
             instances.sort_by_key(|instance| Reverse(instance.instant_on(timeproperty)));
             let kept: Vec<bool> = {
@@ -115,11 +105,6 @@ impl TemporalDocument {
             instances.sort_by_key(|instance| instance.instant_on(timeproperty));
         });
     }
-}
-
-/// Whether `name` is the reified Scope (clause 4.18).
-fn is_scope(name: &AttributeName) -> bool {
-    name.as_str() == expanded_properties::SCOPE.as_str()
 }
 
 /// `last_n` as a number of instances held in memory.

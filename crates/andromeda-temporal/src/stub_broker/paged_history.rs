@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_model::temporal::{
     stream_edge::{StreamEdge, StreamEdgeRecord},
 };
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_page::DirectedPage};
-use andromeda_ngsi_ld_render::temporal::{entity::is_scope_attribute, page_cut::PageCounting};
+use andromeda_ngsi_ld_render::temporal::page_cut::PageCounting;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -99,7 +99,7 @@ impl StubBroker {
 /// appear.
 fn streams_of(rows: &[TemporalHistoryRow]) -> IndexMap<StreamKey, Vec<&TemporalHistoryRow>> {
     let mut streams: IndexMap<StreamKey, Vec<&TemporalHistoryRow>> = IndexMap::new();
-    for row in rows.iter().filter(|row| !is_scope_attribute(&row.attribute_name)) {
+    for row in rows.iter().filter(|row| !row.attribute_name.is_scope()) {
         streams.entry((row.attribute_name.clone(), row.dataset_id.clone())).or_default().push(row);
     }
     streams
@@ -148,7 +148,7 @@ impl StubPagedRead {
 
     /// Whether a response cut at `cut` keeps `row`.
     fn kept(&self, row: &TemporalHistoryRow, cut: DateTime<Utc>, axis: TimeProp) -> bool {
-        is_scope_attribute(&row.attribute_name) || row.time_axis(axis).is_some_and(|instant| self.counting.direction.holds(cut, instant))
+        row.attribute_name.is_scope() || row.time_axis(axis).is_some_and(|instant| self.counting.direction.holds(cut, instant))
     }
 }
 

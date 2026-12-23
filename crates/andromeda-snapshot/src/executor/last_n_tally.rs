@@ -10,7 +10,6 @@
 //! stream is an attribute and the `datasetId` of its instances, as the broker
 //! counts `lastN` itself.
 
-use crate::executor::instance_walk::is_scope;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
 use std::{collections::HashMap, num::NonZeroU32};
@@ -74,7 +73,7 @@ fn held_of(streams: &Streams, name: &AttributeName, dataset: Option<&Identifier>
 
 /// Add to `streams` every instance `document` holds, its Scope history aside.
 fn count_into(streams: &mut Streams, document: &TemporalDocument) {
-    for (name, instance) in document.instances().filter(|(name, _)| !is_scope(name)) {
+    for (name, instance) in document.axis_instances() {
         let dataset = instance.dataset_id();
         match streams
             .iter_mut()

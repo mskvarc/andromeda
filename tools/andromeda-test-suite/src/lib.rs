@@ -235,6 +235,7 @@ pub mod room_building;
 pub mod room_readings;
 pub mod row_hold;
 pub mod scope_deletion;
+pub mod scoped_rooms;
 pub mod seeded_draw;
 pub mod segment_identifier;
 pub mod served_context;

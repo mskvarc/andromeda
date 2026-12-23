@@ -40,7 +40,7 @@ pub(crate) fn temporal_document(node: Option<ExpandedNode>, system_times: Entity
             continue;
         }
         let name = name.as_str().parse::<AttributeName>().map_err(EntityRefusal::ExpandedAttributeName)?;
-        if name.as_str() != properties::SCOPE.as_str() && MemberRole::is_reserved(name.as_str()) {
+        if !name.is_scope() && MemberRole::is_reserved(name.as_str()) {
             return Err(EntityRefusal::ReservedAttributeName { attribute: name });
         }
         if names_a_seal(&name) {

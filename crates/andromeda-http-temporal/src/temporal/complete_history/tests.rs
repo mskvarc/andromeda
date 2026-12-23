@@ -34,7 +34,7 @@ use andromeda_temporal::service::TemporalRange;
 use chrono::{DateTime, Duration, Utc};
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, slice};
 
 fn at(raw: &str) -> DateTime<Utc> {
     raw.parse::<NgsiLdDateTime>().expect("a valid instant").get()
@@ -362,6 +362,72 @@ async fn instances_past_the_bound_are_left_out_and_the_range_is_the_page_s() {
     assert_eq!(reported.observed, Some((at("2020-01-01T12:00:00Z"), at("2020-01-01T12:00:00Z"))));
     assert_eq!(reported.interval, after_2020());
     assert_eq!(reported.direction, PageDirection::Forward);
+}
+
+/// [`merged`], the entity also set in a Scope at 00:30 and in another at 01:30,
+/// on either side of every speed the tests observe.
+async fn merged_in_two_scopes(instants: &[&str]) -> Vec<TemporalHistory> {
+    let instances: Vec<Value> = instants.iter().map(|instant| speed(instant)).collect();
+    let scope = |value: &str, observed: &str| json!({"type": "Property", "value": value, "observedAt": observed});
+    vec![
+        held_history(json!({
+            "id": "urn:ngsi-ld:Vehicle:1",
+            "type": "Vehicle",
+            "https://example.com/speed": instances,
+            "scope": [scope("/a", "2020-01-01T00:30:00Z"), scope("/b", "2020-01-01T01:30:00Z")]
+        }))
+        .await,
+    ]
+}
+
+/// Clause 4.18: a Scope holds over a span and has no instant a page could end
+/// at, so the page keeps both Scopes and ends, resumes and warns as it does
+/// without them, forwards and with `lastN`, whether it holds a speed, has to
+/// take the stop inclusively to hold one, or holds none.
+#[tokio::test]
+async fn a_scope_on_either_side_of_the_stop_moves_neither_the_page_nor_its_range() {
+    let forwards = || range("2020-01-01T00:00:00Z", "2020-01-01T01:10:00Z");
+    let backwards = || range("2020-01-01T02:00:00Z", "2020-01-01T01:10:00Z");
+    let speeds = [
+        ["2020-01-01T01:05:00Z", "2020-01-01T01:15:00Z"].as_slice(),
+        &["2020-01-01T01:10:00Z"],
+        &["2020-01-01T01:05:00Z"],
+        &["2020-01-01T01:15:00Z"],
+        &[],
+    ];
+    for (last_n, cut) in [(None, forwards()), (NonZeroU32::new(50), backwards())] {
+        for instants in speeds {
+            let sources = [source(slice::from_ref(&cut)).await];
+            let mut unscoped = HistoryCompleteness::of(&params(last_n), None, &sources).expect("a readable window");
+            let mut scoped = HistoryCompleteness::of(&params(last_n), None, &sources).expect("a readable window");
+            let mut without = merged(instants).await;
+            let mut with = merged_in_two_scopes(instants).await;
+            let warned = unscoped.trim(&mut without, TimeProp::Observed);
+            assert_eq!(scoped.trim(&mut with, TimeProp::Observed), warned, "{instants:?} under {last_n:?}");
+            assert_eq!(with[0].instance_count(), without[0].instance_count() + 2, "{instants:?} under {last_n:?}");
+            let expected = unscoped.range(&without, TimeProp::Observed).expect("a partial response");
+            let reported = scoped.range(&with, TimeProp::Observed).expect("a partial response");
+            assert_eq!(
+                (reported.observed, reported.next),
+                (expected.observed, expected.next),
+                "{instants:?} under {last_n:?}"
+            );
+        }
+    }
+}
+
+/// An entity gathered whole holding nothing but a Scope fills no page, as one
+/// held here does: the answer is complete and reports no range.
+#[tokio::test]
+async fn an_entity_holding_a_scope_alone_is_complete() {
+    let sources = [source(&[]).await];
+    let mut page = merged_in_two_scopes(&[]).await;
+    let completeness = HistoryCompleteness::of(&params(None), None, &sources).expect("a readable window");
+    let mut completeness = completeness.hold_gathered(&page, &gathered_vehicle(), InstancePage::Forward { size: 1 }, window_after_2020());
+    let warnings = completeness.trim(&mut page, TimeProp::Observed);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(page[0].instance_count(), 2);
+    assert!(completeness.range(&page, TimeProp::Observed).is_none());
 }
 
 /// One hourly period of an aggregate from `hour` 2020-01-01, counting one

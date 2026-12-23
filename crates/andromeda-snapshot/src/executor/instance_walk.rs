@@ -25,10 +25,9 @@
 //! an earlier page captured is left out too.
 
 use crate::executor::last_n_tally::LastNTally;
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::rendering::instant_text, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::rendering::instant_text, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
-use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use andromeda_temporal::service::TemporalRange;
 use chrono::{DateTime, Utc};
 use std::{collections::HashSet, num::NonZeroU32};
@@ -136,7 +135,7 @@ impl InstanceWalk {
         let held = document.id().is_some_and(|id| self.captured.contains(id));
         let (timeproperty, direction, edge) = (self.timeproperty, self.direction(), self.edge);
         document.retain_instances(|name, instance| {
-            if is_scope(name) {
+            if name.is_scope() {
                 return !held;
             }
             edge.is_none_or(|edge| instance.instant_on(timeproperty).is_some_and(|instant| !direction.holds(edge, instant)))
@@ -195,11 +194,6 @@ pub(crate) fn rest_of_window(direction: PageDirection, interval: TimeInterval, c
         PageDirection::Forward => Some(interval.resumed_at(cut)),
         PageDirection::Backward { .. } => interval.preceding(cut),
     }
-}
-
-/// Whether `name` is the reified Scope (clause 4.18).
-pub(crate) fn is_scope(name: &AttributeName) -> bool {
-    name.as_str() == properties::SCOPE.as_str()
 }
 
 #[cfg(test)]

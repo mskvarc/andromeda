@@ -11,6 +11,9 @@
 //! out as it joins, as the local read leaves out its own: an instance with no
 //! instant on the requested Temporal Property (clause 4.5.7), one outside the
 //! interval (clause 4.11), and of an aggregate a period not lying wholly in it.
+//! A Scope is valid until the entity's next Scope event, whichever holder has
+//! it (clause 4.18), so the one in force when the interval opens stays, and it
+//! is the latest any part holds.
 //! An attribute left with nothing is removed, and under a temporal query a
 //! source's entity left with no data at all joins nothing: "if the time
 //! series, for all the concerned Attributes of an Entity, does not include
@@ -83,11 +86,23 @@ pub fn listed_without_data<'h>(
 
 /// Narrow a source's `entity` to `window`, and say whether it still joins:
 /// without a temporal query it always does, under one while it holds data in
-/// the window, or came without any and `emptied` answers it.
+/// the window, or came without any and `emptied` answers it. The Scope in force
+/// when the window opens was set before it, and is no data in it.
 fn in_window(entity: &mut TemporalHistory, window: TemporalWindow, emptied: EmptiedEntity) -> bool {
     let kept_without_data = emptied == EmptiedEntity::Answered && !entity.holds_data();
     entity.retain_window(window);
-    !window.interval.is_bounded() || entity.holds_data() || kept_without_data
+    let holds_data = match entity {
+        TemporalHistory::Instances(document) => document.instances().any(|(_, instance)| instance.lies_within(window)),
+        TemporalHistory::Aggregates(aggregates) => aggregates.holds_instances(),
+    };
+    !window.interval.is_bounded() || holds_data || kept_without_data
+}
+
+/// Put `part`, another holder's part of the entity `held` is of, beside it as
+/// `mode` says, both narrowed to `window`.
+fn join(held: &mut TemporalHistory, part: TemporalHistory, mode: MergeMode, window: TemporalWindow) {
+    held.merge(part, mode, window.timeproperty);
+    held.retain_valid_scope(window);
 }
 
 /// Merge local and forwarded temporal query entities by entity identifier,
@@ -124,7 +139,7 @@ pub fn merge_temporal_query_results(
                 continue;
             };
             match entity_map.get_mut(&remote_id) {
-                Some(local_entity) => local_entity.merge(remote_entity, mode, window.timeproperty),
+                Some(local_entity) => join(local_entity, remote_entity, mode, window),
                 None => {
                     entity_map.insert(remote_id, remote_entity);
                 }
@@ -155,7 +170,7 @@ pub fn merge_temporal_retrieve_results(
                 continue;
             }
             match &mut result {
-                Some(existing) => existing.merge(remote_entity, mode, window.timeproperty),
+                Some(existing) => join(existing, remote_entity, mode, window),
                 None => result = Some(remote_entity),
             }
         }

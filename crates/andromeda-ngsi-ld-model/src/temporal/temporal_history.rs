@@ -58,8 +58,9 @@ impl TemporalHistory {
     }
 
     /// Keep only what lies in `window`: the instances carrying an instant on
-    /// its time property inside its interval (clauses 4.5.7 and 4.11), or of
-    /// an aggregate the periods lying wholly inside it; an attribute left with
+    /// its time property inside its interval (clauses 4.5.7 and 4.11), the
+    /// Scope events valid at some instant of it (clause 4.18), or of an
+    /// aggregate the periods lying wholly inside it; an attribute left with
     /// nothing is removed.
     pub fn retain_window(&mut self, window: TemporalWindow) {
         match self {
@@ -68,13 +69,24 @@ impl TemporalHistory {
         }
     }
 
+    /// Keep of the Scope history the events valid at some instant of `window`,
+    /// the one in force when it opens being the latest set by then (clause
+    /// 4.18). An aggregate names no Scope (clause 4.5.19.0).
+    pub fn retain_valid_scope(&mut self, window: TemporalWindow) {
+        match self {
+            TemporalHistory::Instances(document) => document.retain_valid_scope(window),
+            TemporalHistory::Aggregates(_) => {}
+        }
+    }
+
     /// Whether any attribute holds an instance, or of an aggregate one that was
     /// aggregated, whatever its methods obtained: whether the time series
-    /// include data at all (clauses 5.7.3.4 and 5.7.4.4).
+    /// include data at all (clauses 5.7.3.4 and 5.7.4.4). The Scope is no
+    /// attribute (clause 4.5.6), so its history is none.
     #[must_use]
     pub fn holds_data(&self) -> bool {
         match self {
-            TemporalHistory::Instances(document) => document.instance_count() > 0,
+            TemporalHistory::Instances(document) => document.holds_data(),
             TemporalHistory::Aggregates(entity) => entity.holds_instances(),
         }
     }

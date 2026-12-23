@@ -32,7 +32,7 @@
 //! it to the end, and the walk refuses it on whichever page or pass it comes.
 
 use crate::executor::{
-    instance_walk::{WalkRefusal, is_scope, rest_of_window},
+    instance_walk::{WalkRefusal, rest_of_window},
     last_n_tally::LastNTally,
 };
 use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
@@ -259,7 +259,7 @@ fn record_reach(attributes: &mut Vec<(AttributeName, Reach)>, document: &Tempora
         if member.instances().is_empty() {
             continue;
         }
-        let reach = if is_scope(name) { Reach::Whole } else { reach };
+        let reach = if name.is_scope() { Reach::Whole } else { reach };
         match attributes.iter_mut().find(|(held, _)| held == name) {
             Some((_, held)) => *held = held.further(reach, direction),
             // clone: the walk remembers the attribute past the answer it came in

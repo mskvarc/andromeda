@@ -17,14 +17,8 @@
 use crate::reified_scope::reified_paths;
 use andromeda_ngsi_ld_entity::document::{attribute_member::AttributeMember, instance_document::InstanceDocument};
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
-use andromeda_ngsi_ld_lexicon::{
-    attribute_iri::AttributeIri,
-    entity_type_name::EntityTypeName,
-    scope::path::ScopePath,
-    time::date_time::NgsiLdDateTime,
-    time_prop::TimeProp,
-};
-use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
+use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, scope::path::ScopePath};
+use andromeda_ngsi_ld_model::temporal::temporal_document::{TemporalDocument, scope_history::scope_instant};
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_ngsi_ld_query_evaluation::queried_entity::{attribute_reading::QueriedEntity, located_entity::LocatedEntity, scoped_entity::ScopedEntity};
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
@@ -85,7 +79,7 @@ impl<'a> InEffectScope<'a> {
                 .into_iter()
                 .flat_map(AttributeMember::instances);
             for instance in instances {
-                let Some(placed) = placement(instance, window.timeproperty).filter(|placed| *placed < start) else {
+                let Some(placed) = scope_instant(instance, window.timeproperty).filter(|placed| *placed < start) else {
                     continue;
                 };
                 match &mut scope {
@@ -103,12 +97,6 @@ impl<'a> InEffectScope<'a> {
                 .unwrap_or_default(),
         })
     }
-}
-
-/// Where `instance` is placed on `timeproperty`: at its instant there, or, for
-/// a removal carrying none, at the instant it was deleted (clause 4.5.7).
-fn placement(instance: &InstanceDocument, timeproperty: TimeProp) -> Option<DateTime<Utc>> {
-    instance.instant_on(timeproperty).or_else(|| instance.deleted_at().map(NgsiLdDateTime::get))
 }
 
 impl<'a> QueriedEntity<'a> for &'a InEffectScope<'a> {

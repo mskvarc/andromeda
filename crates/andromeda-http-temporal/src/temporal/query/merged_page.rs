@@ -193,6 +193,51 @@ mod tests {
         }
     }
 
+    /// Clause 4.18: a Scope holds over a span and `lastN` counts instants, so
+    /// each entity keeps one speed and every Scope it was in, one no other
+    /// holder has a part of included.
+    #[tokio::test]
+    async fn last_n_after_merge_keeps_the_scope_whole() {
+        let params = TemporalQueryParameters {
+            last_n: Some(NonZeroU32::MIN),
+            ..TemporalQueryParameters::default()
+        };
+        let scoped = |id: &'static str| async move {
+            held_history(json!({
+                "id": id,
+                "type": "Vehicle",
+                "https://example.com/speed": [
+                    {"type": "Property", "value": 1, "observedAt": "2024-01-02T00:00:00Z"},
+                    {"type": "Property", "value": 2, "observedAt": "2024-01-03T00:00:00Z"}
+                ],
+                "scope": [
+                    {"type": "Property", "value": "/a", "observedAt": "2024-01-01T00:00:00Z"},
+                    {"type": "Property", "value": "/b", "observedAt": "2024-01-04T00:00:00Z"}
+                ]
+            }))
+            .await
+        };
+        let window = PageWindow::unbounded();
+        let cut = MergedPageCut {
+            window: Some(&window),
+            count: CountPolicy::Omit,
+            local_total: None,
+            local_reach: PageReach::Exhausted,
+        };
+        let merged = vec![scoped("urn:ngsi-ld:Vehicle:1").await, scoped("urn:ngsi-ld:Vehicle:2").await];
+        let CutPage { entities: page, .. } = cut_merged_page(merged, cut, &params, Vec::new());
+        for entity in &page {
+            let TemporalHistory::Instances(document) = entity else {
+                panic!("a history of instances");
+            };
+            let held: Vec<_> = document
+                .instances()
+                .filter_map(|(_, instance)| instance.instant_on(TimeProp::Observed).map(instant_text))
+                .collect();
+            assert_eq!(held, ["2024-01-01T00:00:00Z", "2024-01-04T00:00:00Z", "2024-01-03T00:00:00Z"]);
+        }
+    }
+
     /// Clause 5.5.9.1: a backward page over the merged collection that holds
     /// its first entities has no previous elements, however full it is.
     #[tokio::test]

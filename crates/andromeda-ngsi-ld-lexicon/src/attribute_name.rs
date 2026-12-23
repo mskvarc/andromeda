@@ -5,6 +5,7 @@ use crate::{
     parsed_text::ParsedText,
     reference::{NgsiLdReference, NgsiLdReferenceError, validate_ngsi_ld_name},
 };
+use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use compact_str::CompactString;
 use derive_more::{AsRef, Deref, Display, Into};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,16 @@ validated_ngsi_name! {
     derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, AsRef, Display, Deref, Into),
     as_ref(str),
     borrow_str
+}
+
+impl AttributeName {
+    /// Whether this is the expanded name of the Scope, under which a Temporal
+    /// Evolution keys its reified Scope history (clause 4.18). The compact
+    /// `scope` is another name.
+    #[must_use]
+    pub fn is_scope(&self) -> bool {
+        self.as_str() == properties::SCOPE.as_str()
+    }
 }
 
 // Hand-written: no derive converts between two newtypes. Total, because an
@@ -67,6 +78,17 @@ mod tests {
             "M\u{fc}nchen",
         ] {
             pretty_assertions::assert_eq!(row.parse::<AttributeName>().map(|name| name.as_str().to_owned()), Ok(row.to_owned()), "{row:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_expanded_name_of_the_scope_is_the_scope() {
+        for (row, scope) in [
+            ("https://uri.etsi.org/ngsi-ld/scope", true),
+            ("https://uri.etsi.org/ngsi-ld/default-context/scope", false),
+            ("scope", false),
+        ] {
+            pretty_assertions::assert_eq!(row.parse::<AttributeName>().map(|name| name.is_scope()), Ok(scope), "{row:?}");
         }
     }
 

@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_query::temporal::{
 };
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 
@@ -370,11 +370,12 @@ async fn a_source_entity_or_attribute_with_nothing_in_the_window_does_not_join()
 /// The last step of clause 5.7.4.4 and step S8 leave out instances and never
 /// the entity, so one a source that applied them answers bare is in the result
 /// set, and one holding data outside the window alone still is not. A source of
-/// a split query is told no filter, nor the `datasetId`s beside one.
+/// a split query is told no filter, nor the `datasetId`s beside one. A Scope is no
+/// data (clause 4.5.6), so one beside the `id` and `type` changes nothing.
 #[tokio::test]
 async fn a_bare_entity_joins_the_query_its_source_may_have_emptied_it_under() {
     let after_the_fifth = observed_within(TimeInterval::After(january(5)));
-    let bare = || vec!["urn:bare"];
+    let bare = || vec!["urn:bare", "urn:scoped"];
     for (raw, split, joining) in [
         ("type=T", SplitEntities::Complete, Vec::new()),
         ("type=T&scopeQ=/Madrid", SplitEntities::Complete, Vec::new()),
@@ -388,6 +389,7 @@ async fn a_bare_entity_joins_the_query_its_source_may_have_emptied_it_under() {
         let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
         let answered = vec![
             history(json!({"id": "urn:bare", "type": "T"})).await,
+            history(json!({"id": "urn:scoped", "type": "T", "scope": [scoped("/a", 1)]})).await,
             history(json!({"id": "urn:before", "type": "T", "speed": [observed(1, 1, None)]})).await,
         ];
         let merged = merge_temporal_query_results(
@@ -408,11 +410,12 @@ async fn a_bare_entity_is_listed_by_the_source_that_applied_the_list() {
     let speeding = || async {
         [
             history(json!({"id": "urn:bare", "type": "T"})).await,
+            history(json!({"id": "urn:scoped", "type": "T", "scope": [scoped("/a", 10)]})).await,
             history(json!({"id": "urn:held", "type": "T", "speed": [observed(1, 10, None)]})).await,
             aggregate(&json!({"id": "urn:unaggregated", "type": "T"})),
         ]
     };
-    let listed = || vec!["urn:bare", "urn:unaggregated"];
+    let listed = || vec!["urn:bare", "urn:scoped", "urn:unaggregated"];
     for (raw, split, expected) in [
         ("attrs=speed", SplitEntities::Complete, Vec::new()),
         ("attrs=speed&q=speed%3E2;speed%3C2", SplitEntities::Complete, listed()),
@@ -496,4 +499,72 @@ async fn a_joining_source_gives_the_entity_its_types() {
         let retrieved = merge_temporal_retrieve_results(Some(local().await), answers().await, observed_within(interval)).expect("the held entity");
         assert_eq!(types(&retrieved), expected, "{interval:?}");
     }
+}
+
+/// The day of January each Scope event of `history` was set or removed on, in
+/// the order the merge lists them.
+fn scope_days(history: &TemporalHistory) -> Vec<u32> {
+    let TemporalHistory::Instances(document) = history else {
+        panic!("a history of instances");
+    };
+    document
+        .instances()
+        .filter(|(name, _)| name.as_str() == SCOPE)
+        .filter_map(|(_, instance)| instance.instant_on(TimeProp::Observed).or_else(|| instance.instant_on(TimeProp::Deleted)))
+        .map(|instant| instant.day())
+        .collect()
+}
+
+const SCOPE: &str = "https://uri.etsi.org/ngsi-ld/scope";
+
+fn scoped(scope: &str, day: u32) -> Value {
+    json!({"type": "Property", "value": scope, "observedAt": format!("2024-01-{day:02}T00:00:00Z")})
+}
+
+/// A removed Scope, which carries no `observedAt` (clause 4.5.7).
+fn unscoped(day: u32) -> Value {
+    json!({"type": "Property", "value": "urn:ngsi-ld:null", "deletedAt": format!("2024-01-{day:02}T00:00:00Z")})
+}
+
+/// Clause 4.18: a Scope is valid from the time it was set until the next Scope
+/// event, whoever recorded either. The one in force when the window opens is
+/// the latest of every holder, answered with the time it was set (annex C,
+/// clause C.5.16).
+#[tokio::test]
+async fn the_scope_in_force_when_the_window_opens_is_the_latest_any_holder_set() {
+    let local = |scope: Vec<Value>| async move { history(json!({"id": "urn:a", "type": "T", "speed": [observed(10, 10, None)], "scope": scope})).await };
+    let remote = |scope: Vec<Value>| async move { history(json!({"id": "urn:a", "type": "T", "speed": [observed(20, 9, None)], "scope": scope})).await };
+    let cases = [
+        (vec![scoped("/b", 2)], vec![scoped("/a", 1), scoped("/c", 3), scoped("/d", 8)], vec![3, 8]),
+        (vec![scoped("/b", 4)], vec![scoped("/c", 3), scoped("/d", 8)], vec![4, 8]),
+        (vec![scoped("/b", 2)], vec![unscoped(4), scoped("/d", 8)], vec![4, 8]),
+        (vec![scoped("/b", 2), scoped("/d", 8)], vec![scoped("/c", 5), unscoped(7)], vec![5, 7, 8]),
+        (vec![scoped("/b", 2)], vec![scoped("/e", 13)], vec![2]),
+    ];
+    let window = observed_within(TimeInterval::Between {
+        from: january(5),
+        to: january(12),
+    });
+    for (held, answered, expected) in cases {
+        let answers = || async { vec![forwarded(ForwardingMode::Inclusive, vec![remote(answered.clone()).await])] };
+        let queried = merge_temporal_query_results(vec![local(held.clone()).await], answers().await, window, EmptiedEntity::LeftOut);
+        assert_eq!(scope_days(&queried[0]), expected, "{held:?} beside {answered:?}");
+        let retrieved = merge_temporal_retrieve_results(Some(local(held.clone()).await), answers().await, window).expect("an entity");
+        assert_eq!(scope_days(&retrieved), expected, "{held:?} beside {answered:?}");
+    }
+}
+
+/// Clauses 5.7.3.4 and 5.7.4.4 select an entity by the data its Attributes hold
+/// in the interval, which a Scope set before it is none of.
+#[tokio::test]
+async fn a_source_entity_with_a_scope_in_force_and_nothing_in_the_window_does_not_join() {
+    let after_the_fifth = observed_within(TimeInterval::After(january(5)));
+    let answers = || async {
+        let entity = history(json!({"id": "urn:a", "type": "T", "speed": [observed(1, 1, None)], "scope": [scoped("/a", 1)]})).await;
+        vec![forwarded(ForwardingMode::Inclusive, vec![entity])]
+    };
+    let queried = merge_temporal_query_results(Vec::new(), answers().await, after_the_fifth, EmptiedEntity::LeftOut);
+    assert!(queried.is_empty(), "{queried:?}");
+    let retrieved = merge_temporal_retrieve_results(None, answers().await, after_the_fifth);
+    assert!(retrieved.is_none(), "{retrieved:?}");
 }

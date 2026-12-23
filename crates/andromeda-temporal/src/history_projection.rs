@@ -23,7 +23,6 @@ use andromeda_ngsi_ld_query::{
     projection::{attribute_iri_index::AttributeIriIndex, expanded_projection::ExpandedProjection},
     temporal::window::TemporalWindow,
 };
-use andromeda_ngsi_ld_render::temporal::entity::is_scope_attribute;
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use iri_rs::IriBuf;
 
@@ -100,7 +99,7 @@ impl<'p> HistoryProjection<'p> {
             TemporalHistory::Instances(document) => {
                 let expanded = AttributeIriIndex::default();
                 document.retain_attributes(|name| {
-                    if is_scope_attribute(name) {
+                    if name.is_scope() {
                         self.scope == ScopeStanding::Kept
                     } else {
                         self.list.returns_attribute(name.as_str(), &expanded)
@@ -143,7 +142,7 @@ impl<'p> HistoryProjection<'p> {
                 let held = document.entity().attributes().iter().map(|(name, member)| (name, member.instances()));
                 let past_the_cut = document.emptied().keys().map(|name| (name, [].as_slice()));
                 held.chain(past_the_cut)
-                    .any(|(name, instances)| !is_scope_attribute(name) && self.list.returns_attribute(name.as_str(), &expanded) && counts(instances))
+                    .any(|(name, instances)| !name.is_scope() && self.list.returns_attribute(name.as_str(), &expanded) && counts(instances))
             }
             TemporalHistory::Aggregates(entity) => entity.attrs.keys().any(|name| self.list.returns_attribute(name.as_str(), index)),
         }

@@ -12,7 +12,6 @@ use andromeda_ngsi_ld_model::{
     temporal::{TemporalHistoryRow, temporal_document::TemporalDocument},
 };
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
-use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 
@@ -128,7 +127,7 @@ impl TemporalEntityRenderer<'_> {
             // it answers. Letting that instant into the range would report a
             // window the request never asked for.
             if kept
-                && !is_scope_attribute(&row.attribute_name)
+                && !row.attribute_name.is_scope()
                 && let Some(instant) = row.time_axis(timeproperty)
             {
                 min_time = Some(min_time.map_or(instant, |seen: DateTime<Utc>| seen.min(instant)));
@@ -177,7 +176,7 @@ fn place_unread(attrs: &mut TemporalAttrMap, unread: Vec<(AttributeName, Attribu
         }
         let place = attrs
             .keys()
-            .position(|held| !is_scope_attribute(held) && held.as_str() > name.as_str())
+            .position(|held| !held.is_scope() && held.as_str() > name.as_str())
             .unwrap_or(attrs.len());
         attrs.shift_insert(place, name, (family, Vec::new()));
     }
@@ -191,15 +190,9 @@ fn place_unread(attrs: &mut TemporalAttrMap, unread: Vec<(AttributeName, Attribu
 /// `observedAt` stays: `scopeQ` and the temporal windows read it. Any other
 /// row, a deleted attribute instance included, renders what it declared.
 fn leave_deleted_scope_unobserved(row: &mut TemporalHistoryRow) {
-    if is_scope_attribute(&row.attribute_name) && row.value.deleted_at().is_some() {
+    if row.attribute_name.is_scope() && row.value.deleted_at().is_some() {
         row.observed_at = None;
     }
-}
-
-/// Whether `attr_name` is the clause 4.21 `scope` keyword's attribute row.
-#[must_use]
-pub fn is_scope_attribute(attr_name: &AttributeName) -> bool {
-    attr_name.as_str() == expanded_properties::SCOPE.as_str()
 }
 
 #[cfg(test)]

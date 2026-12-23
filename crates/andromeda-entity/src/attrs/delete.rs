@@ -127,7 +127,7 @@ fn attribute_name_of(iri: &str) -> Result<AttributeName, EntityError> {
 /// storage, not an Attribute, so its removal records no history at all.
 fn deletion_history(previous: &EntityState, attribute: &AttributeName, tombstone_targets: &[Option<Identifier>]) -> Vec<HistoryRecord> {
     let name = attribute.as_str();
-    if name == expanded_properties::SCOPE.as_str() {
+    if attribute.is_scope() {
         return vec![HistoryRecord::ScopeRemoval];
     }
     if name == expanded_properties::EXPIRES_AT.as_str() {
@@ -153,7 +153,7 @@ fn deletion_history(previous: &EntityState, attribute: &AttributeName, tombstone
 /// `datasetId` is selected, which neither of them carries.
 fn delete_member(state: &mut EntityState, attribute: &AttributeName, selection: DatasetSelection<'_>) -> Result<(), MutationError> {
     let name = attribute.as_str();
-    let held = if name == expanded_properties::SCOPE.as_str() {
+    let held = if attribute.is_scope() {
         state.scope().is_some()
     } else if name == expanded_properties::EXPIRES_AT.as_str() {
         state.expires_at().is_some()
@@ -168,7 +168,7 @@ fn delete_member(state: &mut EntityState, attribute: &AttributeName, selection: 
     match selection {
         DatasetSelection::Single(dataset_id) => Err(MutationError::missing_instance(attribute, Some(dataset_id))),
         DatasetSelection::All | DatasetSelection::Default => {
-            if name == expanded_properties::SCOPE.as_str() {
+            if attribute.is_scope() {
                 state.set_scope(None);
             } else {
                 state.set_expires_at(None);

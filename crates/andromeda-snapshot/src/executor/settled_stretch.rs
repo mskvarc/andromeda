@@ -7,7 +7,6 @@
 //! 5.7.4.4), so a page stores nothing older than the least recent instant every
 //! part was read down to.
 
-use crate::executor::instance_walk::is_scope;
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
@@ -52,7 +51,7 @@ impl SettledStretch {
     /// position on the axis (clause 4.18), nor has an instance without an
     /// instant there, so neither waits for one.
     fn holds(self, name: &AttributeName, instance: &InstanceDocument) -> bool {
-        is_scope(name)
+        name.is_scope()
             || self
                 .since
                 .is_none_or(|since| instance.instant_on(self.timeproperty).is_none_or(|instant| instant >= since))
@@ -77,7 +76,7 @@ impl SettledStretch {
         histories.retain_mut(|history| match history {
             TemporalHistory::Instances(document) if document.instance_count() > 0 => {
                 document
-                    .retain_instances(|name, instance| is_scope(name) || instance.instant_on(self.timeproperty).is_some_and(|instant| stretch.holds(instant)));
+                    .retain_instances(|name, instance| name.is_scope() || instance.instant_on(self.timeproperty).is_some_and(|instant| stretch.holds(instant)));
                 document.instance_count() > 0
             }
             TemporalHistory::Instances(_) | TemporalHistory::Aggregates(_) => true,

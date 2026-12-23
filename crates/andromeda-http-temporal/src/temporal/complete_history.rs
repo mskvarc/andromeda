@@ -23,6 +23,10 @@
 //! held at that instant beyond its page is not reached. An aggregated period
 //! is whole, so every stop of an aggregated merge is inclusive.
 //!
+//! A Scope is valid over a span rather than at an instant (clause 4.18), so
+//! every page carries the Scope history of its entities whole, and no Scope
+//! event is one the page or its range could end at.
+//!
 //! A page may hold nothing before the stop: the methods obtained no value, or
 //! the source answered only attributes the query leaves out once the parts are
 //! merged. It serves the history up to the stop all the same, so it ends there,

@@ -68,6 +68,13 @@ pub fn temporal_entity(entity: &TemporalEntity<Input>) -> ResponseTemplate {
     json(StatusCode::OK, entity.render(Lossless::Normalized).to_string())
 }
 
+/// 206 Partial Content holding `entity` as [`temporal_entity`] does, from a source that stopped short of the window where
+/// `range`, its `Content-Range` (clause 6.3.10), ends.
+#[must_use]
+pub fn partial_temporal_entity(entity: &TemporalEntity<Input>, range: HeaderValue) -> ResponseTemplate {
+    json(StatusCode::PARTIAL_CONTENT, entity.render(Lossless::Normalized).to_string()).insert_header(CONTENT_RANGE, range)
+}
+
 /// 200 OK holding the temporal evolution `entity` in normalized temporal representation with the members only a
 /// broker writes (`instanceId`, `createdAt`, `modifiedAt`), as a broker serving as a source answers Retrieve Temporal
 /// Evolution of an Entity under `sysAttrs`.

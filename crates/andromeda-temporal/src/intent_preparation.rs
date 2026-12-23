@@ -21,7 +21,6 @@ use andromeda_ngsi_ld_entity::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier, instance_identity::InstanceIdentity};
 use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
-use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use chrono::{DateTime, Utc};
 use std::{borrow::Cow, collections::HashSet};
 
@@ -146,7 +145,7 @@ fn append_member_entries<'d>(
     recorded_at: DateTime<Utc>,
     entries: &mut Vec<TemporalAppendEntry>,
 ) -> Result<(), TemporalError> {
-    if attribute_name.as_str() == expanded_properties::SCOPE.as_str() {
+    if attribute_name.is_scope() {
         for instance in instances {
             append_reified_scope(&instance, recorded_at, entries)?;
         }

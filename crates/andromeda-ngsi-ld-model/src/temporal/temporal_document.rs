@@ -9,8 +9,13 @@
 
 /// Which instances `lastN` keeps, of an evolution held whole or read page after page.
 pub mod last_instances;
+/// The reified Scope among the instances of an evolution.
+pub mod scope_history;
 
-use crate::entity_system_times::EntitySystemTimes;
+use crate::{
+    entity_system_times::EntitySystemTimes,
+    temporal::temporal_document::scope_history::{retain_valid_events, scope_instant},
+};
 use andromeda_ngsi_ld_entity::{
     document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember, instance_document::InstanceDocument},
     history::instance_recency::InstanceRecency,
@@ -23,7 +28,6 @@ use andromeda_ngsi_ld_lexicon::{
     time_prop::TimeProp,
 };
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
-use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use std::{cmp::Ordering, collections::HashMap, mem};
@@ -116,10 +120,11 @@ impl TemporalDocument {
     }
 
     /// The least and most recent instants any instance carries on
-    /// `timeproperty`, or `None` when none carries one.
+    /// `timeproperty`, or `None` when none carries one. A Scope event marks no
+    /// such instant (clause 4.18).
     #[must_use]
     pub fn instant_span(&self, timeproperty: TimeProp) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
-        self.instances()
+        self.axis_instances()
             .filter_map(|(_, instance)| instance.instant_on(timeproperty))
             .fold(None, |span, instant| {
                 Some(span.map_or((instant, instant), |(least, most)| (least.min(instant), most.max(instant))))
@@ -132,12 +137,12 @@ impl TemporalDocument {
     ///
     /// A stream is any attribute and `datasetId` an instance positioned on
     /// `timeproperty` carries, so one `admit` refuses every instance of
-    /// counts 0. Scope history is valid over a span rather than at an instant
-    /// (clause 4.18) and takes no part.
+    /// counts 0. The Scope history is no stream: it holds spans rather than
+    /// instants (clause 4.18).
     #[must_use]
     pub fn fewest_stream_instances(&self, timeproperty: TimeProp, admit: impl Fn(DateTime<Utc>) -> bool) -> Option<usize> {
         let mut streams: HashMap<(&AttributeName, Option<&Identifier>), usize> = HashMap::new();
-        for (name, instance) in self.instances().filter(|(name, _)| name.as_str() != expanded_properties::SCOPE.as_str()) {
+        for (name, instance) in self.axis_instances() {
             let Some(instant) = instance.instant_on(timeproperty) else {
                 continue;
             };
@@ -151,10 +156,11 @@ impl TemporalDocument {
 
     /// Keep only the instances whose instant on `timeproperty` `keep` admits;
     /// an instance with no instant there is kept, since nothing places it
-    /// outside. An attribute left without an instance stays, with the family
-    /// its instances recorded.
+    /// outside, and so is the whole Scope history, whose events hold beyond
+    /// their instants (clause 4.18). An attribute left without an instance stays,
+    /// with the family its instances recorded.
     pub fn retain_instants(&mut self, timeproperty: TimeProp, keep: impl Fn(DateTime<Utc>) -> bool) {
-        self.reshape_instances(|_, instances| instances.retain(|instance| instance.instant_on(timeproperty).is_none_or(&keep)));
+        self.reshape_axis_instances(|_, instances| instances.retain(|instance| instance.instant_on(timeproperty).is_none_or(&keep)));
     }
 
     /// Keep only the instances `keep` admits, given the attribute each belongs
@@ -199,11 +205,17 @@ impl TemporalDocument {
     /// An attribute left without an instance is removed rather than kept
     /// empty: clauses 5.7.3.4 and 5.7.4.4 represent "only the Attribute
     /// instances [...] which meet the temporal [...] restrictions", and a
-    /// read of the window holds nothing of that attribute.
+    /// read of the window holds nothing of that attribute. Of the Scope history
+    /// the events valid at some instant of the window stay, the one in force
+    /// when it opens included (clause 4.18).
     pub fn retain_within(&mut self, window: TemporalWindow) {
-        self.entity.attributes_mut().retain(|_, member| match member {
+        self.entity.attributes_mut().retain(|name, member| match member {
             AttributeMember::Instances(instances) => {
-                instances.retain(|instance| instance.lies_within(window));
+                if name.is_scope() {
+                    retain_valid_events(instances, window);
+                } else {
+                    instances.retain(|instance| instance.lies_within(window));
+                }
                 !instances.is_empty()
             }
             AttributeMember::Remove => false,
@@ -280,7 +292,8 @@ impl TemporalDocument {
                         }
                     }
                     if changed {
-                        held.sort_by_key(|instance| instance.instant_on(timeproperty));
+                        let place = if name.is_scope() { scope_instant } else { InstanceDocument::instant_on };
+                        held.sort_by_key(|instance| place(instance, timeproperty));
                     }
                 }
                 Some(AttributeMember::Remove) | None => {

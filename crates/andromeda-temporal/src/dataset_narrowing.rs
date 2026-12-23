@@ -16,7 +16,6 @@ use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
-use andromeda_ngsi_ld_render::temporal::entity::is_scope_attribute;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 
 /// Keep, of every one of `histories`, the instances of the datasets `params`
@@ -32,7 +31,7 @@ pub fn narrow_to_datasets(histories: &mut [TemporalHistory], params: &TemporalQu
     for history in histories {
         match history {
             TemporalHistory::Instances(document) => {
-                document.narrow_instances(|name, instance| is_scope_attribute(name) || filter.selects(instance.dataset_id()));
+                document.narrow_instances(|name, instance| name.is_scope() || filter.selects(instance.dataset_id()));
             }
             TemporalHistory::Aggregates(entity) => entity.retain_datasets(|dataset_id| filter.selects(dataset_id)),
         }
@@ -52,7 +51,7 @@ pub fn holds_a_selected_dataset(document: &TemporalDocument, datasets: &DatasetF
 pub fn named_instances<'h>(document: &'h TemporalDocument, datasets: &'h DatasetFilter) -> impl Iterator<Item = (&'h AttributeName, &'h InstanceDocument)> {
     document
         .instances()
-        .filter(|(name, instance)| !is_scope_attribute(name) && datasets.selects(instance.dataset_id()))
+        .filter(|(name, instance)| !name.is_scope() && datasets.selects(instance.dataset_id()))
 }
 
 #[cfg(test)]
