@@ -108,7 +108,11 @@ impl TemporalService {
         let mut compiled = self.compile_temporal_query(params, reading, AttrsAdmission::ReifiedScopeAdmitted).await?;
         compiled.instances.page = compiled.instances.page.unpaged();
         let compiled = compiled;
-        let emptied = EmptiedEntity::of(&compiled);
+        let emptied = if compiled.removes_entities_without_data() {
+            EmptiedEntity::of(&compiled)
+        } else {
+            EmptiedEntity::Answered
+        };
         let emptied_parts = params.emptied_entity();
         let requested = requested_attributes(&compiled)?;
         let returned = ReturnedAttributes::of(&compiled.projection, &compiled.instances.attr_filter);

@@ -27,6 +27,8 @@ mod recording_reader;
 mod reduced_reads;
 /// What an Entity whose instances mix units within a period makes of a query and of a retrieval, and the type both group one by.
 mod refused_aggregates;
+/// Whether a Scope is data of the window a retrieval names.
+mod scope_in_force;
 
 fn minute(offset: i64) -> DateTime<Utc> {
     "2020-01-01T01:00:00Z".parse::<NgsiLdDateTime>().expect("a valid instant").get() + Duration::minutes(offset)

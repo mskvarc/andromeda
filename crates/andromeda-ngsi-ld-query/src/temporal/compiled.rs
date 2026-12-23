@@ -60,6 +60,15 @@ pub struct CompiledTemporalQuery {
 }
 
 impl CompiledTemporalQuery {
+    /// Whether an entity is left out for the data it doesn't hold: clause 5.7.3.4
+    /// removes one whose time series "for all the concerned Attributes" does not
+    /// include data in the temporal query interval. A read that names neither an
+    /// interval nor an Attribute removes none.
+    #[must_use]
+    pub const fn removes_entities_without_data(&self) -> bool {
+        self.window.interval.is_bounded() || !self.instances.attr_filter.is_empty()
+    }
+
     /// Whether the evolutions this query answers with are written with the
     /// `createdAt` and `modifiedAt` of their instances.
     #[must_use]

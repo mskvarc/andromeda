@@ -27,7 +27,7 @@ use crate::{
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, temporal_history::TemporalHistory};
-use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
+use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, window::TemporalWindow};
 use andromeda_ngsi_ld_render::temporal::{
     entity::TemporalEntityRenderer,
     history_row::TimeRange,
@@ -95,10 +95,18 @@ pub(crate) struct EntityHistoryPage {
 }
 
 impl EntityHistoryPage {
-    /// Whether the window selected any history for the entity at all: an
+    /// Whether `window` selected any history for the entity at all: an
     /// attribute left unread beyond the cut holds instances in the window.
-    pub(crate) const fn presence(&self) -> HistoryPresence {
-        presence_of(self.rows.is_empty() && self.unread.is_empty())
+    ///
+    /// The page holds the Scope in force when the window opens too (clause 4.18).
+    /// It was set before, so it is no data "corresponding to the temporal query
+    /// interval" (clause 5.7.3.4).
+    pub(crate) fn presence(&self, window: TemporalWindow) -> HistoryPresence {
+        let set_before = |row: &TemporalHistoryRow| {
+            let within = row.time_axis(window.timeproperty).is_some_and(|instant| window.interval.holds(instant));
+            row.attribute_name.is_scope() && window.interval.is_bounded() && !within
+        };
+        presence_of(self.unread.is_empty() && self.rows.iter().all(set_before))
     }
 
     /// The same page beside `unread`, what the read of the first instances of
@@ -305,7 +313,7 @@ pub(crate) fn render_history_page(
     compiled: &CompiledTemporalQuery,
     cut: Option<ResponseCut>,
 ) -> Result<RenderedTemporalEntity, TemporalError> {
-    let presence = page.presence();
+    let presence = page.presence(compiled.window);
     let EntityHistoryPage { entity_id, rows, unread } = page;
     let built = TemporalEntityRenderer::new(&entity_id, entity_types, rows, compiled, cut.map(|settled| settled.cut))
         .with_unread(unread)

@@ -637,3 +637,42 @@ async fn an_eligible_attribute_and_one_no_part_holds_refuse_nothing() {
         assert_eq!(rendering.entities.len(), 1, "{params:?}");
     }
 }
+
+/// Clause 5.7.3.4 leaves out an entity without data in the interval of the
+/// temporal query, or of the Attributes specified. A retrieval with neither answers
+/// what a holder has of the entity, though that be nothing to aggregate.
+#[tokio::test]
+async fn an_entity_without_an_attribute_is_rendered_where_nothing_restricts_the_retrieval() {
+    let scoped = || {
+        document(json!({
+            "id": "urn:ngsi-ld:T:A",
+            "type": "Thing",
+            "scope": [{"type": "Property", "value": "/a", "observedAt": "2024-01-01T00:30:00Z"}]
+        }))
+    };
+    let mut unrestricted = TemporalQueryParameters::clone(&aggregated_query());
+    (unrestricted.timerel, unrestricted.time_at) = (None, None);
+    let mut listing = unrestricted.clone();
+    listing.attrs = Some(vec!["speed".parse().expect("a valid name")]);
+    for (params, rendered) in [(admitted(unrestricted), 1), (admitted(listing), 0), (aggregated_query(), 0)] {
+        let rendering = service_over(Arc::new(StubBroker::new([])), None)
+            .render_merged_aggregations(
+                &live_target(),
+                &params,
+                QueryReading {
+                    context: &context(),
+                    language_targeting: LanguageTargeting::Specification,
+                },
+                vec![EntityParts {
+                    entity_id: uri("urn:ngsi-ld:T:A"),
+                    local: LocalPart::Excluded,
+                    answered: vec![scoped().await],
+                    keys: Vec::new(),
+                }],
+                InstanceNarrowing::ByEachHolder,
+            )
+            .await
+            .expect("the merged aggregation renders");
+        assert_eq!(rendering.entities.len(), rendered, "{params:?}");
+    }
+}

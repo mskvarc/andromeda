@@ -96,8 +96,8 @@ impl TemporalService {
             // 5.7.3.5), which is ResourceNotFound whether or not `attrs` was
             // given. With neither a window nor `attrs` nothing is removed, so an
             // entity whose evolution holds no attribute still answers itself.
-            let restricted = compiled.window.interval.is_bounded() || !compiled.instances.attr_filter.is_empty();
-            if restricted && self.window_presence(&scope, entity_id, &compiled, rendered.presence).await? == HistoryPresence::Absent {
+            let removes = compiled.removes_entities_without_data();
+            if removes && self.window_presence(&scope, entity_id, &compiled, rendered.presence).await? == HistoryPresence::Absent {
                 return Err(TemporalError::NotFound(TemporalNotFoundReason::NoInstanceSelected {
                     entity: entity_id.clone(),
                 }));
@@ -159,7 +159,7 @@ impl TemporalService {
         window_only.projection = ExpandedProjection::default();
         window_only.representation.format = TemporalFormat::Normalized;
         let window_only = window_only;
-        Ok(self.read_history_page(scope, entity_id, &window_only).await?.presence())
+        Ok(self.read_history_page(scope, entity_id, &window_only).await?.presence(window_only.window))
     }
 
     /// Execute stage 1 entity ID resolution over the page `window` selects,
