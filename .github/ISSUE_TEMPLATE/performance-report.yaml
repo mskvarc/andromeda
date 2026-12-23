@@ -1,6 +1,6 @@
 name: Performance report
 description: Correct, but too slow or too large.
-labels: [performance]
+type: Performance
 body:
   - type: markdown
     attributes:

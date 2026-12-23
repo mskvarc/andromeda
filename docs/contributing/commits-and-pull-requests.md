@@ -44,7 +44,7 @@ The template starts with one `Closes #N` or `Refs #N` line per issue, so a pull 
 - **Cause** says why, citing the ETSI GS CIM 009 v1.9.1 clause when the specification decides the behaviour. Delete it when the issue already explains this.
 - **Verification** lists what CI doesn't show, such as checks run outside CI, benchmark results, failures that also happen on `main` and anything that wasn't run. Delete it when CI covers the change.
 
-Pull requests carry no labels, since their commit types already say what they are.
+Pull requests carry no labels, since their commit types already say what they are. The exception is Dependabot's pull requests, which carry `dependencies`.
 
 ## Review
 

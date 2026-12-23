@@ -1,6 +1,6 @@
 name: Research question
 description: "Something to find out: a measurement to take, a cause to attribute, an option to investigate."
-labels: [research]
+type: Research
 body:
   - type: markdown
     attributes:

@@ -1,6 +1,6 @@
 name: Feature request
 description: A capability the broker lacks, from the specification or as an extension.
-labels: [feature]
+type: Feature
 body:
   - type: markdown
     attributes:

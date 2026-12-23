@@ -1,6 +1,6 @@
 name: Bug report
 description: Broken on its own terms, with no spec clause at stake.
-labels: [bug]
+type: Bug
 body:
   - type: markdown
     attributes:

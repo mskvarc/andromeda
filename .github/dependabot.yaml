@@ -22,7 +22,7 @@ updates:
     schedule:
       interval: weekly
       day: monday
-    labels: [build]
+    labels: [dependencies]
     commit-message:
       prefix: build
       include: scope
@@ -36,7 +36,7 @@ updates:
     directory: /
     patterns: ["*"]
     multi-ecosystem-group: rust-toolchain
-    labels: [build]
+    labels: [dependencies]
 
   - package-ecosystem: docker
     directories:
@@ -44,14 +44,14 @@ updates:
       - /tools/andromeda-test-suite/stacks/runner
     patterns: ["*"]
     multi-ecosystem-group: rust-toolchain
-    labels: [build]
+    labels: [dependencies]
 
   - package-ecosystem: docker
     directories:
       - /docker/images/postgresql
     schedule:
       interval: monthly
-    labels: [build]
+    labels: [dependencies]
     commit-message:
       prefix: build
       include: scope
@@ -73,7 +73,7 @@ updates:
       - /tools/andromeda-test-suite/stacks/upgrade
     schedule:
       interval: monthly
-    labels: [build]
+    labels: [dependencies]
     commit-message:
       prefix: build
       include: scope
@@ -89,7 +89,7 @@ updates:
       - /.github/actions/*
     schedule:
       interval: monthly
-    labels: [build]
+    labels: [dependencies]
     commit-message:
       prefix: ci
       include: scope

@@ -1,6 +1,6 @@
 name: Refactor proposal
 description: The structure of the code changes and its behaviour does not.
-labels: [refactor]
+type: Refactor
 body:
   - type: markdown
     attributes:

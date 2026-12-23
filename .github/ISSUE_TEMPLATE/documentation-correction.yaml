@@ -1,6 +1,6 @@
 name: Documentation correction
 description: User or operator documentation is wrong or missing.
-labels: [docs]
+type: Docs
 body:
   - type: markdown
     attributes:

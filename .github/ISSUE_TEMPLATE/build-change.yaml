@@ -1,6 +1,6 @@
 name: Build change
 description: Images, Compose files, CI, release gates, or developer tooling.
-labels: [build]
+type: Build
 body:
   - type: markdown
     attributes:

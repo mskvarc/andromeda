@@ -1,6 +1,6 @@
 name: Decision request
 description: A question about what the broker should do, which needs a ruling.
-labels: [decision]
+type: Decision
 body:
   - type: markdown
     attributes:

@@ -1,6 +1,6 @@
 name: Test suite gap
 description: A gap or defect in the test suite, its stacks or its fixtures.
-labels: [testing]
+type: Testing
 body:
   - type: markdown
     attributes:

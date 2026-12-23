@@ -1,6 +1,6 @@
 name: Conformance report
 description: Behaviour contradicts ETSI GS CIM 009 v1.9.1.
-labels: [conformance]
+type: Conformance
 body:
   - type: markdown
     attributes:
