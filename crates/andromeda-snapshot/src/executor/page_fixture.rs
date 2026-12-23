@@ -10,7 +10,7 @@ use crate::executor::{
     temporal_capture::TemporalCapture,
     translation::temporal_parameters,
 };
-use andromeda_context_space::context_target::ContextTarget;
+use andromeda_context_space::{snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
 use andromeda_federation::{expanded_registration_filters::ExpandedRegistrationFilters, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::{
@@ -31,6 +31,12 @@ use sonic_rs::{JsonContainerTrait, Value, json};
 
 /// The attribute the levels are of.
 pub(super) const LEVEL: &str = "https://example.com/level";
+
+/// The branch a Snapshot is captured into.
+pub(super) fn staging_branch() -> SnapshotTarget {
+    let key = SnapshotKey::try_from(1).expect("a positive key");
+    SnapshotTarget::staging(key, "urn:ngsi-ld:Snapshot:1".parse().expect("a valid identifier"))
+}
 
 /// The members of an instance of the family `family` observed on `day` of
 /// January 2024.
@@ -94,7 +100,7 @@ pub(super) async fn reduced(temporal: &TemporalService, pass: CapturePass<'_>, p
     let selected = temporal.selected_by_a_part(every_part, pass.params, &context).await.expect("the names expand");
     let projection = temporal.request_projection(pass.params, &context).await.expect("the names expand");
     let capture = TemporalCapture {
-        target: &ContextTarget::Live,
+        branch: &staging_branch(),
         snapshot_id: &identifier(9),
         index: 0,
         params: pass.params,

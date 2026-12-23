@@ -4,9 +4,10 @@
 //!
 //! Every source's answer was read into the model under the context it was
 //! written in, so a captured local state a source also answered for merges
-//! with what the source answered on the model (clause 4.5.5). The merged
-//! entity, like a source entity no local page held, is a write the branch
-//! records anew; a local state no source answered for never takes this path.
+//! with what the source answered on the model (clause 4.5.5), its times
+//! included, as Query Entities merges them. The merged entity, like a source
+//! entity no local page held, is dated at the capture where its holders left a
+//! time out; a local state no source answered for has every one.
 
 use crate::executor::captured_page::CandidateEntity;
 use andromeda_entity::query::EntityQueryService;
@@ -14,7 +15,6 @@ use andromeda_federation::outcome::ForwardedEntities;
 use andromeda_ngsi_ld_entity::{admission::attribute_nesting_admission::admit_document_nesting, document::EntityDocument, entity_state::EntityState};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
-use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
 use andromeda_ngsi_ld_representation::attribute_nesting::{AttributeNestingExceeded, AttributeNestingLimit};
 use chrono::{DateTime, Utc};
 use std::collections::HashSet;
@@ -36,39 +36,31 @@ impl ForwardedCapture {
     /// The entities of one local page: each state a source answered for,
     /// merged with the source entities `claimed` for it, and every other
     /// state as stored.
-    pub(crate) fn local_candidates(local: Vec<EntityState>, claimed: Vec<ForwardedEntities>) -> Vec<CandidateEntity> {
+    pub(crate) fn local_candidates(local: Vec<ReceivedState>, claimed: Vec<ForwardedEntities>) -> Vec<CandidateEntity> {
         if claimed.is_empty() {
             return local.into_iter().map(CandidateEntity::stored).collect();
         }
-        let (answered, unanswered): (Vec<EntityState>, Vec<EntityState>) = {
+        let (answered, unanswered): (Vec<ReceivedState>, Vec<ReceivedState>) = {
             let answered_ids: HashSet<&Identifier> = claimed
                 .iter()
                 .flat_map(|answer| answer.entities.iter().map(|received| received.state.id()))
                 .collect();
-            local.into_iter().partition(|state| answered_ids.contains(state.id()))
+            local.into_iter().partition(|held| answered_ids.contains(held.state.id()))
         };
-        let versions = answered
+        EntityQueryService::merge_with_forwarded(answered, claimed)
             .into_iter()
-            .map(|state| ReceivedState {
-                state,
-                system_times: EntitySystemTimes::default(),
-                linked: Vec::new(),
-            })
-            .collect();
-        EntityQueryService::merge_with_forwarded(versions, claimed)
-            .into_iter()
-            .map(|merged| CandidateEntity::received(merged.state))
+            .map(CandidateEntity::received)
             .chain(unanswered.into_iter().map(CandidateEntity::stored))
             .collect()
     }
 
-    /// `state`, which a source contributed to, as the write the branch records
-    /// at `captured_at`.
+    /// `state`, which a source contributed to, as the branch records it at
+    /// `captured_at`.
     ///
-    /// Every instance, at every depth, takes `captured_at` as its clause 4.8
-    /// `createdAt` and `modifiedAt` in place of whatever times it was read with
-    /// or without: a source answers without them unless asked for
-    /// `sysAttrs`, and the branch stores no instance that lacks them.
+    /// Every instance, at every depth, keeps the clause 4.8 `createdAt` and
+    /// `modifiedAt` it was answered with. A source leaves out what it doesn't
+    /// know, and the branch stores no instance that lacks them, so
+    /// `captured_at` stands for one that is missing.
     ///
     /// # Errors
     ///
@@ -76,7 +68,7 @@ impl ForwardedCapture {
     /// deeper than the branch could read back once it holds it.
     pub(crate) fn written(&self, mut state: EntityState, captured_at: DateTime<Utc>) -> Result<EntityState, AttributeNestingExceeded> {
         admit_document_nesting(self.attribute_nesting, &EntityDocument::from(&state))?;
-        state.stamp_attribute_instants(None, SystemInstant::new(captured_at));
+        state.complete_attribute_instants(SystemInstant::new(captured_at));
         Ok(state)
     }
 }
@@ -151,7 +143,7 @@ mod tests {
     #[test]
     fn a_local_state_merges_the_attributes_its_source_answered() {
         let candidates = ForwardedCapture::local_candidates(
-            vec![state("urn:ngsi-ld:Vehicle:1", SPEED, &json!(10))],
+            vec![version(state("urn:ngsi-ld:Vehicle:1", SPEED, &json!(10)))],
             claimed(state("urn:ngsi-ld:Vehicle:1", BRAND, &json!(4))),
         );
         pretty_assertions::assert_eq!(candidates.len(), 1);
@@ -166,8 +158,8 @@ mod tests {
     fn a_local_state_no_source_answered_for_stays_stored() {
         let candidates = ForwardedCapture::local_candidates(
             vec![
-                state("urn:ngsi-ld:Vehicle:1", SPEED, &json!(10)),
-                state("urn:ngsi-ld:Vehicle:3", SPEED, &json!(30)),
+                version(state("urn:ngsi-ld:Vehicle:1", SPEED, &json!(10))),
+                version(state("urn:ngsi-ld:Vehicle:3", SPEED, &json!(30))),
             ],
             claimed(state("urn:ngsi-ld:Vehicle:1", BRAND, &json!(4))),
         );
@@ -181,7 +173,7 @@ mod tests {
     /// A page no source answered for is every state as stored.
     #[test]
     fn a_page_no_source_answered_for_is_stored_whole() {
-        let candidates = ForwardedCapture::local_candidates(vec![state("urn:ngsi-ld:Vehicle:1", SPEED, &json!(10))], Vec::new());
+        let candidates = ForwardedCapture::local_candidates(vec![version(state("urn:ngsi-ld:Vehicle:1", SPEED, &json!(10)))], Vec::new());
         pretty_assertions::assert_eq!(candidates.len(), 1);
         pretty_assertions::assert_eq!(candidates[0].origin, StateOrigin::Stored);
     }
@@ -210,11 +202,11 @@ mod tests {
             .collect()
     }
 
-    /// A source answers without system times unless asked for `sysAttrs`;
-    /// the branch stores none without them, so its entity, sub-attributes
-    /// included, is written at the capture instant.
+    /// A source leaves out the times it doesn't know (clause 4.8). The branch
+    /// stores no instance without them, so the capture instant stands for them, in
+    /// the sub-attributes too.
     #[test]
-    fn a_source_entity_answered_without_system_times_is_written_at_the_capture_instant() {
+    fn a_source_entity_answered_without_system_times_is_dated_at_the_capture_instant() {
         let stored = json!([{
             "@id": "urn:ngsi-ld:Vehicle:1",
             "@type": ["https://uri.etsi.org/ngsi-ld/default-context/Vehicle"],
@@ -232,19 +224,31 @@ mod tests {
         pretty_assertions::assert_eq!(stamps(&written, SPEED), vec![(at, at), (at, at)]);
     }
 
-    /// A local state merged with a source's answer is a write the branch
-    /// records anew: the times it was stored with give way to the capture
-    /// instant, like those of the attribute the source added.
+    /// Clause 4.8: capturing an instance neither enters nor modifies it, so the
+    /// times each holder answered stay, those of the entity itself too, and the
+    /// capture instant stands for the ones a source left out.
     #[test]
-    fn a_merged_local_state_takes_the_capture_instant_in_place_of_its_stored_times() {
-        let mut local = state("urn:ngsi-ld:Vehicle:1", SPEED, &json!(10));
-        local.stamp_attribute_instants(None, "2020-01-01T00:00:00Z".parse().expect("RFC 3339"));
-        let mut candidates = ForwardedCapture::local_candidates(vec![local], claimed(state("urn:ngsi-ld:Vehicle:1", BRAND, &json!(4))));
+    fn a_merged_entity_keeps_the_times_its_holders_answered() {
+        let instant = |raw: &str| raw.parse::<SystemInstant>().expect("RFC 3339");
+        let mut local = version(state("urn:ngsi-ld:Vehicle:1", SPEED, &json!(10)));
+        local.state.stamp_attribute_instants(None, instant("2020-01-01T00:00:00Z"));
+        local.system_times.created_at = Some(instant("2019-01-01T00:00:00Z").get());
+        let mut answered = state("urn:ngsi-ld:Vehicle:1", BRAND, &json!(4));
+        answered.stamp_attribute_instants(None, instant("2021-01-01T00:00:00Z"));
+        let undated = state("urn:ngsi-ld:Vehicle:1", READING, &json!(7));
+        let sources = [answered, undated].into_iter().flat_map(claimed).collect();
+
+        let merged = ForwardedCapture::local_candidates(vec![local], sources).pop().expect("the merged entity");
+
+        pretty_assertions::assert_eq!(merged.system_times.created_at, Some(instant("2019-01-01T00:00:00Z").get()));
         let captured_at = Utc::now();
-        let merged = candidates.pop().expect("the merged entity");
         let written = ForwardedCapture::new(limit()).written(merged.state, captured_at).expect("captures");
-        let at = Some(SystemInstant::new(captured_at));
-        pretty_assertions::assert_eq!(stamps(&written, SPEED), vec![(at, at)]);
-        pretty_assertions::assert_eq!(stamps(&written, BRAND), vec![(at, at)]);
+        for (attribute, at) in [
+            (SPEED, instant("2020-01-01T00:00:00Z")),
+            (BRAND, instant("2021-01-01T00:00:00Z")),
+            (READING, SystemInstant::new(captured_at)),
+        ] {
+            pretty_assertions::assert_eq!(stamps(&written, attribute), vec![(Some(at), Some(at))], "{attribute}");
+        }
     }
 }

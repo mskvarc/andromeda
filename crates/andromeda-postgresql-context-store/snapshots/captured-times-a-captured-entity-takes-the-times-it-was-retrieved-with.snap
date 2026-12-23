@@ -1,0 +1,15 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/write/captured_times.rs
+---
+UPDATE
+  "snap_5_stg"."entities"
+SET
+  "created_at" = COALESCE("t"."created_at", "entities"."created_at"),
+  "modified_at" = COALESCE("t"."modified_at", "entities"."modified_at")
+FROM
+  UNNEST($1::text[], $2::timestamptz[], $3::timestamptz[]) AS t(id, created_at, modified_at)
+WHERE
+  "entities"."id" = "t"."id"
+1: Array ARRAY ['urn:ngsi-ld:Vehicle:1','urn:ngsi-ld:Vehicle:2']
+2: Array ARRAY ['2026-01-01 00:00:00.000000 +00:00',NULL]
+3: Array ARRAY ['2026-02-01 00:00:00.000000 +00:00','2026-02-01 00:00:00.000000 +00:00']

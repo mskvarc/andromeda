@@ -18,6 +18,8 @@ mod drain;
 mod earlier_observations;
 /// Capturing the whole result of one snapshot entity query.
 mod entity_capture;
+/// Asking the Context Sources a snapshot entity query reaches.
+mod entity_source_walk;
 mod execution;
 /// Why a Snapshot query or its preparation is recorded as failed.
 mod execution_failure;
@@ -99,7 +101,6 @@ use crate::{
     store::{SnapshotPreparationJob, preparation_jobs::PreparationJobs, snapshot_lifetime::SnapshotLifetime},
 };
 use andromeda_context_commit::{committer::ContextCommitter, lease_holder::LeaseHolder};
-use andromeda_context_space::context_target::ContextTarget;
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -162,16 +163,15 @@ impl SnapshotExecutor {
     /// complete.
     pub async fn execute(&self, snapshot: &Snapshot, query_context: &JsonLiteral, claimed_by: LeaseHolder) -> Result<(), SnapshotError> {
         info!(snapshot_id = %snapshot.id, "Starting snapshot query execution");
-        let target = self
+        let branch = self
             .jobs
             .staging_target(&snapshot.id)
             .await?
-            .map(ContextTarget::Snapshot)
             .ok_or_else(|| SnapshotInvariant::NoStagingTarget {
                 snapshot: snapshot.id.clone(), // clone: the error owns the Snapshot it names.
             })?;
         let context = persisted_query_context(query_context);
-        let aggregate = self.capture_queries(snapshot, &target, &context, claimed_by).await?;
+        let aggregate = self.capture_queries(snapshot, &branch, &context, claimed_by).await?;
 
         let final_status = aggregate.final_status();
         debug!(snapshot_id = %snapshot.id, status = %final_status, "Snapshot query execution completed");

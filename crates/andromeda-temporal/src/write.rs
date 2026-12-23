@@ -10,7 +10,7 @@ use crate::{
     written_evolution::WrittenEvolution,
 };
 use andromeda_context_commit::registration_fence::RegistrationFence;
-use andromeda_context_space::context_target::ContextTarget;
+use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, prefixed_names::path_attribute};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
@@ -44,9 +44,13 @@ impl TemporalService {
         result
     }
 
-    /// Record the Temporal Evolution `history`, already read into the model,
-    /// as a client's write of it would: created, or appended to the evolution
+    /// Record in `branch`, the one of a Snapshot, the Temporal Evolution
+    /// `history` its capture retrieved: created, or appended to the evolution
     /// that exists. The broker records it itself, choosing no registration.
+    ///
+    /// The Entity and its instances keep the `createdAt`, `modifiedAt` and
+    /// `deletedAt` they were answered with (clauses 4.8 and 5.16.1.4), which no
+    /// write a client asks for can state.
     ///
     /// # Errors
     ///
@@ -57,12 +61,15 @@ impl TemporalService {
     /// [`TemporalError::PayloadBudget`] when it exceeds the budget an entity is
     /// admitted under; and the failures of
     /// [`TemporalService::create_or_update`].
-    pub async fn record_history(&self, target: &ContextTarget, history: TemporalDocument) -> Result<CreateOrUpdateResult, TemporalError> {
+    pub async fn record_captured_history(&self, branch: &SnapshotTarget, history: TemporalDocument) -> Result<CreateOrUpdateResult, TemporalError> {
         let timer = temporal::start(TemporalOperation::CreateOrUpdate);
-        let admitted =
-            WrittenEvolution::of_history(history).and_then(|evolution| AdmittedEvolution::admitted(evolution, self.write_admission.payload_budget()));
+        let admitted = WrittenEvolution::captured(history).and_then(|evolution| AdmittedEvolution::admitted(evolution, self.write_admission.payload_budget()));
         let result = match admitted {
-            Ok(admitted) => self.record_evolution(target, admitted, RegistrationFence::Unfenced).await,
+            // clone: a write is addressed to any branch by the same target
+            Ok(admitted) => {
+                self.record_evolution(&ContextTarget::Snapshot(branch.clone()), admitted, RegistrationFence::Unfenced)
+                    .await
+            }
             Err(error) => Err(error),
         };
         timer.finish_result(&result);

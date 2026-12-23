@@ -6,6 +6,7 @@
 
 use crate::{
     batch_side_effect_job::BatchSideEffectJob,
+    entity_dating::EntityDating,
     entity_mutation::EntityMutation,
     history_record::HistoryRecord,
     precondition::Precondition,
@@ -34,6 +35,9 @@ pub struct AtomicWrite {
     /// Assumption the mutation makes about current entity state.
     #[builder(default = Precondition::None)]
     pub precondition: Precondition,
+    /// Who dates the current state the mutation leaves.
+    #[builder(default = EntityDating::Commit)]
+    pub dating: EntityDating,
 }
 
 impl AtomicWrite {
@@ -72,7 +76,7 @@ impl AtomicWrite {
                 .iter()
                 .find_map(|consequence| match consequence {
                     HistoryRecord::Observations(observed) => Some(observed.types().as_slice().to_vec()),
-                    HistoryRecord::EvolutionInstances(written) => Some(written.types().to_vec()),
+                    HistoryRecord::EvolutionInstances(written) | HistoryRecord::CapturedInstances(written) => Some(written.types().to_vec()),
                     HistoryRecord::Tombstone(_) | HistoryRecord::ScopeRemoval => None,
                 })
                 .unwrap_or_default(),

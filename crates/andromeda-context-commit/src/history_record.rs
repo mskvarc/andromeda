@@ -34,6 +34,15 @@ pub enum HistoryRecord {
     /// [`EntityMutation`](crate::entity_mutation::EntityMutation) rather than
     /// through its history.
     EvolutionInstances(Arc<EntityDocument>),
+    /// Attribute instances a Snapshot captured of the Temporal Evolution of an
+    /// Entity (clause 5.16.1.4), recorded with the `createdAt`, `modifiedAt` and
+    /// `deletedAt` they were answered with, and dated at the capture where they
+    /// were answered without.
+    ///
+    /// Every other record is dated by the commit alone: clause 4.8 makes these
+    /// times the broker's, and nothing a client writes states them. A capture is
+    /// no write of what it retrieves.
+    CapturedInstances(Arc<EntityDocument>),
     /// End of one attribute instance that left current entity state.
     Tombstone(RemovedAttributeInstance),
     /// End of the Entity's Scope, which left current entity state.
@@ -215,7 +224,7 @@ mod tests {
             .filter_map(|record| match record {
                 HistoryRecord::Observations(observed) => observed.scope().map(|scope| ("change", paths(scope))),
                 HistoryRecord::ScopeRemoval => Some(("removal", Vec::new())),
-                HistoryRecord::EvolutionInstances(_) | HistoryRecord::Tombstone(_) => None,
+                HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) | HistoryRecord::Tombstone(_) => None,
             })
             .collect()
     }
@@ -330,7 +339,9 @@ mod tests {
             .into_iter()
             .map(|entry| match entry {
                 HistoryRecord::Tombstone(removed) => (removed.key.attr.as_str().to_owned(), removed.key.dataset_id.map(|id| id.as_str().to_owned())),
-                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::ScopeRemoval => (String::new(), None),
+                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) | HistoryRecord::ScopeRemoval => {
+                    (String::new(), None)
+                }
             })
             .collect::<Vec<_>>();
 
@@ -365,7 +376,7 @@ mod tests {
             .map(|entry| match entry {
                 HistoryRecord::Tombstone(removed) => Ended::Instance(removed),
                 HistoryRecord::ScopeRemoval => Ended::Scope,
-                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) => {
+                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) => {
                     panic!("a deletion records no observation: {entry:?}")
                 }
             })

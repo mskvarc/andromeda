@@ -42,6 +42,33 @@ impl EntityState {
     pub fn stamp_attribute_instants(&mut self, previous: Option<&EntityState>, now: SystemInstant) {
         stamp_attributes(self.attributes_mut(), previous.map(EntityState::attributes), now);
     }
+
+    /// Give every attribute instance, at every depth, that carries no
+    /// `createdAt` or no `modifiedAt` the instant `at` for it, and leave the ones
+    /// they carry.
+    ///
+    /// Only a state that was answered rather than written takes its times so: a
+    /// Snapshot stores what its queries retrieved (clause 5.16.1.4), and
+    /// retrieving an instance neither enters nor modifies it (clause 4.8). A
+    /// holder leaves out a time it doesn't know.
+    pub fn complete_attribute_instants(&mut self, at: SystemInstant) {
+        complete_attributes(self.attributes_mut(), at);
+    }
+}
+
+/// [`EntityState::complete_attribute_instants`] for `attributes`, copying only
+/// those that lack a time.
+fn complete_attributes(attributes: &mut Attributes, at: SystemInstant) {
+    for (_, instances) in attributes.iter_shared_mut() {
+        if fully_stamped(instances) {
+            continue;
+        }
+        for (_, instance) in Arc::make_mut(instances).iter_mut() {
+            instance.set_created_at(instance.created_at().or(Some(at)));
+            instance.set_modified_at(instance.modified_at().or(Some(at)));
+            complete_attributes(instance.sub_attributes_mut(), at);
+        }
+    }
 }
 
 /// Stamp every instance of `attributes`, the attributes `previous` held before
@@ -161,6 +188,34 @@ mod tests {
             instance.created_at().map(|stamp| stamp.to_string()),
             instance.modified_at().map(|stamp| stamp.to_string()),
         )
+    }
+
+    /// Clause 4.8: an instance a query retrieved keeps the times it came with, and
+    /// the instant given stands for one it came without, at every depth.
+    #[test]
+    fn an_answered_instance_takes_the_instant_only_for_a_time_it_lacks() {
+        let retrieved = at("2026-01-01T00:00:00Z");
+        let mut modified_alone = property(number(1));
+        modified_alone.set_modified_at(Some(at("2021-01-01T00:00:00Z")));
+        let accuracy = stamped(2, "2020-01-01T00:00:00Z", "2020-02-01T00:00:00Z");
+        let speed = holding(modified_alone, ACCURACY, holding(accuracy, METHOD, property(number(3))));
+        let mut answered = entity(vec![(SPEED, instances(vec![(None, speed)]))]);
+
+        answered.complete_attribute_instants(retrieved);
+
+        let stamps = [&[][..], &[ACCURACY], &[ACCURACY, METHOD]].map(|path| nested_stamps_of(&answered, path));
+        let text = |created_at: &str, modified_at: &str| (Some(created_at.to_owned()), Some(modified_at.to_owned()));
+        pretty_assertions::assert_eq!(
+            stamps,
+            [
+                text("2026-01-01T00:00:00Z", "2021-01-01T00:00:00Z"),
+                text("2020-01-01T00:00:00Z", "2020-02-01T00:00:00Z"),
+                text("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+            ]
+        );
+        let shared = Arc::clone(answered.attributes().get_shared(SPEED).expect("speed"));
+        answered.complete_attribute_instants(at("2027-01-01T00:00:00Z"));
+        assert!(Arc::ptr_eq(&shared, answered.attributes().get_shared(SPEED).expect("speed")));
     }
 
     /// `instance` stamped with the given times.

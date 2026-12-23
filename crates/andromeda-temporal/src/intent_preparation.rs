@@ -2,6 +2,7 @@
 
 use crate::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
+    entry_times::EntryTimes,
     error::TemporalError,
     instance_naming::InstanceNaming,
     observed_instance::{ObservedInstance, declared_observed_at},
@@ -18,12 +19,24 @@ use andromeda_context_commit::{
 };
 use andromeda_ngsi_ld_entity::{
     document::{EntityDocument, attribute_member::AttributeMember, instance_document::InstanceDocument, slot::Slot},
+    history::current_state_fold::EvolutionOrigin,
     refusal::EntityRefusal,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier, instance_identity::InstanceIdentity};
 use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
 use chrono::{DateTime, Utc};
 use std::{borrow::Cow, collections::HashSet};
+
+/// How the document of one record is entered.
+#[derive(Clone, Copy)]
+struct DocumentEntry {
+    /// The instant the write was accepted at.
+    recorded_at: DateTime<Utc>,
+    /// Whose clause 4.8 times its instances take.
+    origin: EvolutionOrigin,
+    /// The kind of a non-reified `scope` it states.
+    stated: ScopeEntryKind,
+}
 
 /// Prepare one typed intent from the history consequences of an atomic write.
 ///
@@ -55,17 +68,30 @@ pub(crate) fn prepare(
                 // read as the written document whose instances they take over,
                 // the one form every observation is read in. A Core write's
                 // observation carries a Scope only when the write changed it.
-                append_document_entries(
-                    Cow::Owned(EntityDocument::from(state.as_ref())),
+                let entered = DocumentEntry {
                     recorded_at,
-                    ScopeEntryKind::Event,
-                    &mut entries,
-                )?;
+                    origin: EvolutionOrigin::Written,
+                    stated: ScopeEntryKind::Event,
+                };
+                append_document_entries(Cow::Owned(EntityDocument::from(state.as_ref())), entered, &mut entries)?;
             }
             // The write keeps its shared document, so the entries copy out of
             // it only the instances they record.
             HistoryRecord::EvolutionInstances(document) => {
-                append_document_entries(Cow::Borrowed(document.as_ref()), recorded_at, ScopeEntryKind::Assertion, &mut entries)?;
+                let entered = DocumentEntry {
+                    recorded_at,
+                    origin: EvolutionOrigin::Written,
+                    stated: ScopeEntryKind::Assertion,
+                };
+                append_document_entries(Cow::Borrowed(document.as_ref()), entered, &mut entries)?;
+            }
+            HistoryRecord::CapturedInstances(document) => {
+                let entered = DocumentEntry {
+                    recorded_at,
+                    origin: EvolutionOrigin::Captured,
+                    stated: ScopeEntryKind::Assertion,
+                };
+                append_document_entries(Cow::Borrowed(document.as_ref()), entered, &mut entries)?;
             }
             HistoryRecord::Tombstone(removed) => entries.push(TemporalAppendEntry::Tombstone {
                 attribute_name: removed.key.attr.clone(),
@@ -79,7 +105,12 @@ pub(crate) fn prepare(
             // dated at the write, which is also what clause 4.5.6 asks of a
             // Scope changed through the Core API, "the observedAt sub-Property
             // should be set as a copy of the modifiedAt sub-Property".
-            HistoryRecord::ScopeRemoval => entries.push(scope_entry(ScopeObservation::Deleted, ScopeEntryKind::Event, recorded_at)),
+            HistoryRecord::ScopeRemoval => entries.push(scope_entry(
+                ScopeObservation::Deleted,
+                ScopeEntryKind::Event,
+                recorded_at,
+                EntryTimes::at(recorded_at),
+            )),
         }
     }
     refuse_repeated_instance_ids(&entries)?;
@@ -92,8 +123,8 @@ pub(crate) fn prepare(
     }))
 }
 
-/// Append the attribute and scope entries of one observed document, its
-/// non-reified `scope` being of `stated` kind.
+/// Append the attribute and scope entries of one observed document, entered as
+/// `entered` says.
 ///
 /// The non-reified `scope` carries no instant of its own and is dated at the
 /// write. Its NGSI-LD Null removes the Scope (clause 4.18), which is an event
@@ -103,20 +134,17 @@ pub(crate) fn prepare(
 /// A document the entries own gives its instances up to them; out of a shared
 /// one, each attribute instance is copied as it is read, and a reified scope
 /// instance is read where it lies.
-fn append_document_entries(
-    document: Cow<'_, EntityDocument>,
-    recorded_at: DateTime<Utc>,
-    stated: ScopeEntryKind,
-    entries: &mut Vec<TemporalAppendEntry>,
-) -> Result<(), TemporalError> {
+fn append_document_entries(document: Cow<'_, EntityDocument>, entered: DocumentEntry, entries: &mut Vec<TemporalAppendEntry>) -> Result<(), TemporalError> {
+    let DocumentEntry { recorded_at, stated, .. } = entered;
+    let times = EntryTimes::at(recorded_at);
     match document.scope() {
         Some(Slot::Set(scopes)) => entries.extend(
             scopes
                 .as_slice()
                 .iter()
-                .map(|path| scope_entry(ScopeObservation::Path(path.clone()), stated, recorded_at)),
+                .map(|path| scope_entry(ScopeObservation::Path(path.clone()), stated, recorded_at, times)),
         ),
-        Some(Slot::Remove) => entries.push(scope_entry(ScopeObservation::Deleted, ScopeEntryKind::Event, recorded_at)),
+        Some(Slot::Remove) => entries.push(scope_entry(ScopeObservation::Deleted, ScopeEntryKind::Event, recorded_at, times)),
         None => {}
     }
     match document {
@@ -125,12 +153,12 @@ fn append_document_entries(
                 let AttributeMember::Instances(instances) = member else {
                     continue;
                 };
-                append_member_entries(&attribute_name, instances.into_iter().map(Cow::Owned), recorded_at, entries)?;
+                append_member_entries(&attribute_name, instances.into_iter().map(Cow::Owned), entered, entries)?;
             }
         }
         Cow::Borrowed(document) => {
             for (attribute_name, member) in document.attributes() {
-                append_member_entries(attribute_name, member.instances().iter().map(Cow::Borrowed), recorded_at, entries)?;
+                append_member_entries(attribute_name, member.instances().iter().map(Cow::Borrowed), entered, entries)?;
             }
         }
     }
@@ -143,27 +171,32 @@ fn append_document_entries(
 fn append_member_entries<'d>(
     attribute_name: &AttributeName,
     instances: impl Iterator<Item = Cow<'d, InstanceDocument>>,
-    recorded_at: DateTime<Utc>,
+    entered: DocumentEntry,
     entries: &mut Vec<TemporalAppendEntry>,
 ) -> Result<(), TemporalError> {
     if attribute_name.is_scope() {
         for instance in instances {
-            append_reified_scope(&instance, recorded_at, entries)?;
+            append_reified_scope(&instance, entered, entries)?;
         }
         return Ok(());
     }
+    let DocumentEntry { recorded_at, origin, .. } = entered;
     for instance in instances {
+        let times = EntryTimes::of(&instance, origin, recorded_at);
+        let ended = EntryTimes::of_deletion(&instance, origin, recorded_at);
         match WrittenInstance::read(instance.into_owned())? {
-            Some(WrittenInstance::Observation(observed)) => entries.push(observation_entry(attribute_name, observed, recorded_at)),
-            Some(WrittenInstance::Deletion(deleted)) => entries.push(deletion_entry(attribute_name, deleted, recorded_at)),
+            Some(WrittenInstance::Observation(observed)) => entries.push(observation_entry(attribute_name, observed, recorded_at, times)),
+            Some(WrittenInstance::Deletion(deleted)) => entries.push(deletion_entry(attribute_name, deleted, recorded_at, ended)),
             None => {}
         }
     }
     Ok(())
 }
 
-/// The entry one observed attribute instance records.
-fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance, recorded_at: DateTime<Utc>) -> TemporalAppendEntry {
+/// The entry one observed attribute instance records with `times`: a newly
+/// appended instance is created and last modified at the instant the write was
+/// accepted, and a captured one when its holder says.
+fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance, recorded_at: DateTime<Utc>, times: EntryTimes) -> TemporalAppendEntry {
     let ObservedInstance {
         attribute_type,
         dataset_id,
@@ -184,11 +217,8 @@ fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance,
             // substituting the write clock would invent one.
             observed_at,
             recorded_at,
-            // Clause 4.8 has the broker assign `createdAt` and `modifiedAt`
-            // itself, and a newly appended instance is created and last
-            // modified at the instant the write was accepted.
-            created_at: Some(recorded_at),
-            modified_at: Some(recorded_at),
+            created_at: times.created_at,
+            modified_at: times.modified_at,
             instance,
             metadata,
             stream_extent: StreamExtent::Whole,
@@ -206,8 +236,9 @@ fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance,
 /// accepted, and the `observedAt` the client declared places it on that axis.
 /// Like the end of an instance a Core write deleted, it carries no `createdAt`
 /// or `modifiedAt` and no metadata: clauses 4.5.7 and 4.5.8 render it as the
-/// Null member of its family beside `deletedAt`.
-fn deletion_entry(attribute_name: &AttributeName, deleted: DeletedInstance, recorded_at: DateTime<Utc>) -> TemporalAppendEntry {
+/// Null member of its family beside `deletedAt`. A captured deletion has the
+/// `times` it was answered with.
+fn deletion_entry(attribute_name: &AttributeName, deleted: DeletedInstance, recorded_at: DateTime<Utc>, times: EntryTimes) -> TemporalAppendEntry {
     let DeletedInstance {
         attribute_type,
         dataset_id,
@@ -220,11 +251,11 @@ fn deletion_entry(attribute_name: &AttributeName, deleted: DeletedInstance, reco
             attribute_name: attribute_name.clone(),
             attribute_type,
             dataset_id,
-            value: TemporalValue::Tombstone { deleted_at: recorded_at },
+            value: TemporalValue::Tombstone { deleted_at: times.deleted_at },
             observed_at,
             recorded_at,
-            created_at: None,
-            modified_at: None,
+            created_at: times.created_at,
+            modified_at: times.modified_at,
             instance,
             metadata: None,
             stream_extent: StreamExtent::Whole,
@@ -278,12 +309,13 @@ fn refuse_repeated_instance_ids(entries: &[TemporalAppendEntry]) -> Result<(), T
     }
 }
 
-/// One scope entry.
-const fn scope_entry(observation: ScopeObservation, kind: ScopeEntryKind, observed_at: DateTime<Utc>) -> TemporalAppendEntry {
+/// One scope entry, observed at `observed_at` and recorded with `times`.
+const fn scope_entry(observation: ScopeObservation, kind: ScopeEntryKind, observed_at: DateTime<Utc>, times: EntryTimes) -> TemporalAppendEntry {
     TemporalAppendEntry::Scope {
         observation,
         kind,
         observed_at: Some(observed_at),
+        times,
     }
 }
 
@@ -291,16 +323,25 @@ const fn scope_entry(observation: ScopeObservation, kind: ScopeEntryKind, observ
 ///
 /// Clause 4.5.6 represents the Scope of a Temporal Evolution as "a temporal
 /// representation of a Property", whose `value` holds the paths and whose
-/// `observedAt` dates them; one the client did not date is dated at the write.
+/// `observedAt` dates them; one the client did not date is dated at the write. A
+/// removal a holder answers without one took effect when the Scope was deleted
+/// (clause 4.18).
 /// An instance carrying a member beyond the four Temporal Properties clause
 /// 4.5.6 gives a reified Scope is refused, as it is on the client's write.
-fn append_reified_scope(instance: &InstanceDocument, recorded_at: DateTime<Utc>, entries: &mut Vec<TemporalAppendEntry>) -> Result<(), TemporalError> {
-    let observed_at = declared_observed_at(instance.observed_at()).unwrap_or(recorded_at);
+fn append_reified_scope(instance: &InstanceDocument, entered: DocumentEntry, entries: &mut Vec<TemporalAppendEntry>) -> Result<(), TemporalError> {
+    let DocumentEntry { recorded_at, origin, .. } = entered;
+    let times = EntryTimes::of(instance, origin, recorded_at);
     let observations = scope_observations(instance).map_err(|refusal| TemporalError::from(EntityRefusal::Scope(refusal)))?;
+    let took_effect = if observations.contains(&ScopeObservation::Deleted) {
+        times.deleted_at
+    } else {
+        recorded_at
+    };
+    let observed_at = declared_observed_at(instance.observed_at()).unwrap_or(took_effect);
     entries.extend(
         observations
             .into_iter()
-            .map(|observation| scope_entry(observation, ScopeEntryKind::Event, observed_at)),
+            .map(|observation| scope_entry(observation, ScopeEntryKind::Event, observed_at, times)),
     );
     Ok(())
 }

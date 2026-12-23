@@ -11,6 +11,7 @@ use crate::{
     error::{Recurrence, SnapshotError, entity_recurrence},
     executor::{
         SnapshotExecutor,
+        captured_page::CapturedEntity,
         execution_failure::ExecutionFailure,
         status::{failure_detail, success_detail},
     },
@@ -18,6 +19,7 @@ use crate::{
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     attempt_instant::AttemptInstant,
+    entity_dating::EntityDating,
     entity_mutation::EntityMutation,
     entity_record::EntityRecord,
     error::CommitError,
@@ -26,35 +28,36 @@ use andromeda_context_commit::{
     write_outcome::WriteOutcome,
     write_retry::WRITE_ATTEMPTS,
 };
-use andromeda_context_space::context_target::ContextTarget;
+use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
 use andromeda_entity::error::EntityError;
 use andromeda_failure_classification::entity_failure::classify_entity_error;
-use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::snapshot::ExecutionResultDetails;
 use std::sync::Arc;
 use tracing::error;
 
 impl SnapshotExecutor {
-    /// Write captured states into the Snapshot's branch as they are, each
-    /// through the canonical codec (clause 5.16.1.4).
+    /// Write captured entities into the Snapshot's `branch` as they are, each
+    /// state through the canonical codec and with its own times (clauses 4.8 and
+    /// 5.16.1.4).
     ///
     /// A captured entity whose Temporal Evolution the branch already holds at
     /// a later instant than the write's is stored again after that instant
     /// (clause 4.8), so the capture never silently lacks it.
     pub(super) async fn persist_current_results(
         &self,
-        target: &ContextTarget,
+        branch: &SnapshotTarget,
         snapshot_id: &Identifier,
         index: usize,
-        states: Vec<EntityState>,
+        entities: Vec<CapturedEntity>,
     ) -> Result<ExecutionResultDetails, SnapshotError> {
-        if states.is_empty() {
+        if entities.is_empty() {
             return Ok(success_detail(0));
         }
-        let captured = states.len();
-        let states: Vec<Arc<EntityState>> = states.into_iter().map(Arc::new).collect();
-        let mut pending: Vec<&Arc<EntityState>> = states.iter().collect();
+        let captured = entities.len();
+        // clone: a write is addressed to any branch by the same target
+        let target = ContextTarget::Snapshot(branch.clone());
+        let mut pending: Vec<&CapturedEntity> = entities.iter().collect();
         let mut instant = AttemptInstant::default();
         for _ in 0..WRITE_ATTEMPTS {
             let writes = match capture_writes(&pending) {
@@ -64,7 +67,7 @@ impl SnapshotExecutor {
                     return Ok(failure_detail(ExecutionFailure::ReadResults { cause: &error }.problem()));
                 }
             };
-            let outcomes = match self.writes.commit(target, instant.next(), writes, RegistrationFence::Unfenced).await {
+            let outcomes = match self.writes.commit(&target, instant.next(), writes, RegistrationFence::Unfenced).await {
                 Ok(outcomes) => outcomes,
                 Err(error) => {
                     error!(snapshot_id = %snapshot_id, query_index = index, error = %error, "Failed to materialize current Snapshot results");
@@ -90,35 +93,36 @@ impl SnapshotExecutor {
     }
 }
 
-/// The branch writes inserting each of `states` as it was captured.
-fn capture_writes(states: &[&Arc<EntityState>]) -> Result<Vec<AtomicWrite>, CommitError> {
-    states
+/// The branch writes inserting each of `entities` as it was captured.
+fn capture_writes(entities: &[&CapturedEntity]) -> Result<Vec<AtomicWrite>, CommitError> {
+    entities
         .iter()
-        .map(|state| {
+        .map(|CapturedEntity { state, system_times }| {
             let entity_id = Arc::new(state.id().clone()); // clone: the write owns its entity identity beside the state it records
             Ok(AtomicWrite::builder()
                 .entity_id(entity_id)
                 .entity(EntityMutation::Insert(EntityRecord::from_state(Arc::clone(state))?))
+                .dating(EntityDating::Captured(*system_times))
                 .build())
         })
         .collect()
 }
 
-/// The captured states whose write the branch refused as predated, each
+/// The captured entities whose write the branch refused as predated, each
 /// latest instant recorded in `instant`, or the first refusal of a captured
 /// entity's content.
-fn predated_captures<'state>(
-    pending: Vec<&'state Arc<EntityState>>,
+fn predated_captures<'c>(
+    pending: Vec<&'c CapturedEntity>,
     outcomes: Vec<WriteOutcome>,
     instant: &mut AttemptInstant,
-) -> Result<Vec<&'state Arc<EntityState>>, SubmissionRefusal> {
+) -> Result<Vec<&'c CapturedEntity>, SubmissionRefusal> {
     let mut predated = Vec::new();
-    for (state, outcome) in pending.into_iter().zip(outcomes) {
+    for (entity, outcome) in pending.into_iter().zip(outcomes) {
         match outcome {
             WriteOutcome::Refused(refusal) => return Err(refusal),
             WriteOutcome::Predated(latest) => {
                 instant.refused(latest);
-                predated.push(state);
+                predated.push(entity);
             }
             WriteOutcome::Created(_)
             | WriteOutcome::Updated(_)

@@ -244,3 +244,27 @@ fn a_time_the_branch_gave_is_none_of_the_instance() {
         );
     }
 }
+
+/// A holder answers the removal of a Scope without an `observedAt` where that is
+/// its `deletedAt` (clauses 4.5.6 and 4.18), and the branch gives it that instant.
+#[test]
+fn a_scope_removal_is_read_as_its_holder_answered_it() {
+    let removal = |observed: u32| TemporalHistoryRow {
+        attribute_name: scope(),
+        attribute_type: AttributeType::Property,
+        dataset_id: None,
+        value: TemporalValue::Tombstone { deleted_at: day(4) },
+        observed_at: Some(day(observed)),
+        recorded_at: day(9),
+        created_at: None,
+        modified_at: None,
+        instance: EvolutionInstance::Scope,
+        metadata: None,
+        stream_extent: StreamExtent::Whole,
+    };
+    for (observed, answered) in [(4, None), (3, Some(day(3)))] {
+        let event = staged_event(removal(observed)).expect("a readable row");
+        assert_eq!(event.instant_on(TimeProp::Observed), answered, "observed on day {observed}");
+        assert_eq!(event.instant_on(TimeProp::Deleted), Some(day(4)));
+    }
+}

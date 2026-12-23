@@ -29,6 +29,8 @@ pub mod context_change_event;
 pub mod deleted_entity;
 /// Whether a write changes what discovery counts of an entity.
 pub mod discovery_change;
+/// Who gives an Entity the clause 4.8 times its current state holds.
+pub mod entity_dating;
 /// Entity-row mutations and their semantic payload.
 pub mod entity_mutation;
 /// The current-state row an atomic write stores for one entity.

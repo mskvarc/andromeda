@@ -21,6 +21,8 @@ pub enum ObservedStatement {
     EntityDelete,
     /// Withdrawing the Temporal Evolution an entity creation established.
     EntityEvolutionWithdrawal,
+    /// Giving captured entities the times a Snapshot retrieved them with.
+    EntityCapturedTimes,
     /// Locking the identity rows a commit or a history application writes, in
     /// identifier order, before any of its writes run.
     EntityRowLock,
@@ -191,6 +193,7 @@ mod tests {
                 "entity-update",
                 "entity-delete",
                 "entity-evolution-withdrawal",
+                "entity-captured-times",
                 "entity-row-lock",
                 "notification-delivery-claim",
                 "notification-delivery-acknowledge",

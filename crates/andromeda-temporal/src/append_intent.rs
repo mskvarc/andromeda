@@ -1,6 +1,7 @@
 //! Typed durable temporal append intents.
 
 use crate::{
+    entry_times::EntryTimes,
     error::TemporalError,
     instance_naming::InstanceNaming,
     intent_preparation::prepare,
@@ -68,8 +69,8 @@ pub struct TemporalObservationIdentity {
 
 /// One typed entry in an ordered temporal append intent.
 ///
-/// No entry carries an instant of its own: every consequence of one accepted
-/// write shares the write's ingestion instant, which the intent holds once.
+/// No entry carries an ingestion instant of its own: every consequence of one
+/// accepted write shares the write's, which the intent holds once.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TemporalAppendEntry {
     /// One instance the write adds to the evolution: an attribute
@@ -107,6 +108,8 @@ pub enum TemporalAppendEntry {
         /// When the scope was observed (clause 4.5.6: the reified temporal
         /// scope carries `observedAt`); absent when the client declared none.
         observed_at: Option<DateTime<Utc>>,
+        /// The clause 4.8 times it is recorded with.
+        times: EntryTimes,
     },
 }
 
@@ -191,7 +194,9 @@ impl TemporalAppendIntent {
         !history.is_empty()
             && history.iter().all(|record| match record {
                 HistoryRecord::Tombstone(_) => false,
-                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::ScopeRemoval => true,
+                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) | HistoryRecord::ScopeRemoval => {
+                    true
+                }
             })
     }
 
@@ -246,6 +251,7 @@ impl TemporalAppendIntent {
 mod tests {
     use crate::{
         append_intent::{TemporalAppendEntry, TemporalAppendIntent, TemporalObservationIdentity},
+        entry_times::EntryTimes,
         instance_naming::InstanceNaming,
         scope_entry_kind::ScopeEntryKind,
         scope_observation::ScopeObservation,
@@ -441,6 +447,7 @@ mod tests {
                 observation: ScopeObservation::Path("/Madrid".parse::<ScopePath>().expect("a valid scope path")),
                 kind: ScopeEntryKind::Event,
                 observed_at: Some(recorded_at),
+                times: EntryTimes::at(recorded_at),
             }],
         };
         pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Observation);

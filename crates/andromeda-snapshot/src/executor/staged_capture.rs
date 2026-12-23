@@ -16,7 +16,7 @@ use crate::{
     snapshot_invariant::SnapshotInvariant,
 };
 use andromeda_context_commit::lease_holder::LeaseHolder;
-use andromeda_context_space::context_target::ContextTarget;
+use andromeda_context_space::snapshot_target::SnapshotTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_model::snapshot::{ExecutionResultDetails, Snapshot};
 use std::collections::HashSet;
@@ -63,7 +63,7 @@ enum CaptureRound {
 }
 
 impl SnapshotExecutor {
-    /// Capture every query of `snapshot` into its staging branch `target`, and
+    /// Capture every query of `snapshot` into its staging branch `branch`, and
     /// the execution result of each once the branch holds only what the
     /// queries that did not fail captured.
     ///
@@ -76,13 +76,13 @@ impl SnapshotExecutor {
     pub(super) async fn capture_queries(
         &self,
         snapshot: &Snapshot,
-        target: &ContextTarget,
+        branch: &SnapshotTarget,
         context: &ContextSpec,
         claimed_by: LeaseHolder,
     ) -> Result<ExecutionAggregate, SnapshotError> {
         let mut held = HeldFailures::default();
         loop {
-            match self.capture_round(snapshot, target, context, &held).await? {
+            match self.capture_round(snapshot, branch, context, &held).await? {
                 CaptureRound::Complete(aggregate) => return Ok(aggregate),
                 CaptureRound::Spoiled(position, failure) => {
                     warn!(snapshot_id = %snapshot.id, query = ?position, "Snapshot query failed after staging part of its result; capturing every query again without it");
@@ -104,7 +104,7 @@ impl SnapshotExecutor {
     async fn capture_round(
         &self,
         snapshot: &Snapshot,
-        target: &ContextTarget,
+        branch: &SnapshotTarget,
         context: &ContextSpec,
         held: &HeldFailures,
     ) -> Result<CaptureRound, SnapshotError> {
@@ -116,7 +116,7 @@ impl SnapshotExecutor {
                 Some(failure) => failure,
                 // clone: every round translates the stored query again.
                 None => match self
-                    .run_entity_query(target, &snapshot.id, query.clone(), index, context, &mut materialized_entities)
+                    .run_entity_query(branch, &snapshot.id, query.clone(), index, context, &mut materialized_entities)
                     .await?
                 {
                     QueryCapture::Settled(detail) => detail,
@@ -130,7 +130,7 @@ impl SnapshotExecutor {
             let detail = match held.failure_of(position) {
                 Some(failure) => failure,
                 // clone: every round translates the stored query again.
-                None => match self.run_temporal_query(target, &snapshot.id, query.clone(), index, context).await? {
+                None => match self.run_temporal_query(branch, &snapshot.id, query.clone(), index, context).await? {
                     QueryCapture::Settled(detail) => detail,
                     QueryCapture::FailedAfterStaging(failure) => return Ok(CaptureRound::Spoiled(position, failure)),
                 },

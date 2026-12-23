@@ -12,8 +12,8 @@
 //! holder it came from. A `q` term reads every instance of an attribute,
 //! whatever its `datasetId`, and an instance's `createdAt` and `modifiedAt`
 //! (clause 4.9), so an entity is narrowed to the instances the query selects,
-//! and one a source contributed to is stamped as a write of the capture
-//! instant, only once the query has selected it.
+//! and one a source contributed to is given the capture instant for the times
+//! its holders left out, only once the query has selected it.
 
 use crate::{
     error::SnapshotError,
@@ -30,11 +30,14 @@ use crate::{
 use andromeda_entity::query::answer_list::AnswerList;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
+use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
+use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingExceeded;
 use andromeda_ngsi_ld_request::deferred_split_filters::DeferredSplitFilters;
 use chrono::{DateTime, Utc};
 use derive_more::{AsMut, AsRef};
+use std::sync::Arc;
 
 /// Where the state of a page's entity comes from, which decides how the
 /// branch records it.
@@ -43,8 +46,8 @@ pub(crate) enum StateOrigin {
     /// The local store alone holds it: the branch records the state as
     /// stored.
     Stored,
-    /// A Context Source contributed to it: the branch records it as written
-    /// at the capture instant.
+    /// A Context Source contributed to it: the branch records it with the times
+    /// its holders answered, and the capture instant for one they left out.
     Received,
 }
 
@@ -55,23 +58,47 @@ pub(crate) struct CandidateEntity {
     #[as_mut]
     #[as_ref]
     pub(crate) state: EntityState,
+    /// The entity's own clause 4.8 times, as its holders answered them.
+    pub(crate) system_times: EntitySystemTimes,
     /// Where the state comes from.
     pub(crate) origin: StateOrigin,
 }
 
+/// One entity as the branch holds it.
+#[derive(Debug)]
+pub(crate) struct CapturedEntity {
+    /// Its state.
+    pub(crate) state: Arc<EntityState>,
+    /// Its own clause 4.8 times, the instant of the capture for one its holders
+    /// left out.
+    pub(crate) system_times: EntitySystemTimes,
+}
+
 impl CandidateEntity {
     /// A local state no Context Source contributed to.
-    pub(crate) const fn stored(state: EntityState) -> CandidateEntity {
+    pub(crate) fn stored(held: ReceivedState) -> CandidateEntity {
+        let ReceivedState {
+            state,
+            system_times,
+            linked: _,
+        } = held;
         CandidateEntity {
             state,
+            system_times,
             origin: StateOrigin::Stored,
         }
     }
 
     /// An entity a Context Source contributed to, merged across every holder.
-    pub(crate) const fn received(state: EntityState) -> CandidateEntity {
+    pub(crate) fn received(merged: ReceivedState) -> CandidateEntity {
+        let ReceivedState {
+            state,
+            system_times,
+            linked: _,
+        } = merged;
         CandidateEntity {
             state,
+            system_times,
             origin: StateOrigin::Received,
         }
     }
@@ -108,7 +135,7 @@ impl SnapshotExecutor {
         selection: &CaptureSelection<'_>,
         capture: &ForwardedCapture,
         captured_at: DateTime<Utc>,
-    ) -> Result<PageOutcome, SnapshotError> {
+    ) -> Result<PageOutcome<CapturedEntity>, SnapshotError> {
         remove_expired(&mut candidates, captured_at);
         let selected = match &selection.deferred {
             Some(deferred) => {
@@ -131,7 +158,7 @@ impl SnapshotExecutor {
             None => selection.list.answered(candidates, captured_at),
         };
         Ok(match branch_states(selected, selection.dataset_ids, capture, captured_at) {
-            Ok(states) => PageOutcome::States(states),
+            Ok(entities) => PageOutcome::Entities(entities),
             Err(error) => PageOutcome::Ended(failure_detail(ExecutionFailure::UncapturableSourceEntity { cause: &error }.problem())),
         })
     }
@@ -145,9 +172,9 @@ fn remove_expired(candidates: &mut [CandidateEntity], captured_at: DateTime<Utc>
     }
 }
 
-/// The states the branch holds for the `selected` candidates: each narrowed
-/// to the instances `dataset_ids` selects, and one a source contributed to
-/// written at `captured_at`.
+/// What the branch holds of the `selected` candidates: each narrowed to the
+/// instances `dataset_ids` selects, and one a source contributed to dated
+/// `captured_at` where its holders left a time out.
 ///
 /// # Errors
 ///
@@ -158,16 +185,20 @@ fn branch_states(
     dataset_ids: Option<&[DatasetSelector]>,
     capture: &ForwardedCapture,
     captured_at: DateTime<Utc>,
-) -> Result<Vec<EntityState>, AttributeNestingExceeded> {
+) -> Result<Vec<CapturedEntity>, AttributeNestingExceeded> {
     selected
         .into_iter()
         .map(|candidate| {
             let mut state = candidate.state;
             narrow_captured(&mut state, dataset_ids);
-            match candidate.origin {
-                StateOrigin::Stored => Ok(state),
-                StateOrigin::Received => capture.written(state, captured_at),
-            }
+            let state = match candidate.origin {
+                StateOrigin::Stored => state,
+                StateOrigin::Received => capture.written(state, captured_at)?,
+            };
+            Ok(CapturedEntity {
+                state: Arc::new(state),
+                system_times: candidate.system_times,
+            })
         })
         .collect()
 }
@@ -180,6 +211,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::time::{date_time::NgsiLdDateTime, system_instant::SystemInstant};
+    use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
     use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
     use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingLimit;
     use chrono::{DateTime, Utc};
@@ -212,6 +244,7 @@ mod tests {
         }]);
         CandidateEntity {
             state: EntityState::from_slice(node.to_string().as_bytes()).expect("a stored state"),
+            system_times: EntitySystemTimes::default(),
             origin,
         }
     }
@@ -264,14 +297,14 @@ mod tests {
         stored.state.stamp_attribute_instants(None, stored_at);
         let selection = selection();
         let states = branch_states(vec![stored], Some(&selection), &capture(), Utc::now()).expect("captures");
-        pretty_assertions::assert_eq!(stamps(&states[0], SPEED), vec![(Some(stored_at), Some(stored_at))]);
-        assert!(!states[0].attributes().contains(BRAND), "brand held only an unselected instance");
+        pretty_assertions::assert_eq!(stamps(&states[0].state, SPEED), vec![(Some(stored_at), Some(stored_at))]);
+        assert!(!states[0].state.attributes().contains(BRAND), "brand held only an unselected instance");
     }
 
     /// An entity a source contributed to is narrowed to the selected datasets
-    /// and written at the capture instant.
+    /// and dated at the capture instant where it came without times.
     #[test]
-    fn a_received_candidate_is_narrowed_and_written_at_the_capture_instant() {
+    fn a_received_candidate_is_narrowed_and_dated_where_it_came_without_times() {
         let received = candidate(
             &[property(1, Some("urn:ds:a"), None), property(2, Some("urn:ds:b"), None)],
             &[property(3, Some("urn:ds:b"), None)],
@@ -281,7 +314,7 @@ mod tests {
         let captured_at = Utc::now();
         let states = branch_states(vec![received], Some(&selection), &capture(), captured_at).expect("captures");
         let at = Some(SystemInstant::new(captured_at));
-        pretty_assertions::assert_eq!(stamps(&states[0], SPEED), vec![(at, at)]);
-        assert!(!states[0].attributes().contains(BRAND), "brand held only an unselected instance");
+        pretty_assertions::assert_eq!(stamps(&states[0].state, SPEED), vec![(at, at)]);
+        assert!(!states[0].state.attributes().contains(BRAND), "brand held only an unselected instance");
     }
 }

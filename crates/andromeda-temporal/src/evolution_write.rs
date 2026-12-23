@@ -36,7 +36,7 @@ use andromeda_entity::{
     notification_plan::{WrittenEntity, created_sys_attrs, creation, modification, modified_sys_attrs},
     stored_census::admit_stored_entity,
 };
-use andromeda_ngsi_ld_entity::history::current_state_fold::fold_into_current_state;
+use andromeda_ngsi_ld_entity::history::current_state_fold::{EvolutionOrigin, fold_into_current_state};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use derive_more::{From, IsVariant};
@@ -164,8 +164,11 @@ fn evolution_write(
     limit: JsonValueLimit,
 ) -> Result<EvolutionWrite, TemporalError> {
     let previous = current.map(|snapshot| &snapshot.state);
-    let fold = fold_into_current_state(previous.map(|state| &**state), evolution.document(), now.get())?;
-    let builder = AtomicWrite::builder().entity_id(Arc::new(entity_id.clone())).history(evolution.history());
+    let fold = fold_into_current_state(previous.map(|state| &**state), evolution.document(), evolution.origin(), now.get())?;
+    let builder = AtomicWrite::builder()
+        .entity_id(Arc::new(entity_id.clone()))
+        .history(evolution.history())
+        .dating(evolution.entity_dating(current.map(|snapshot| &snapshot.sys_attrs)));
     match (current, fold) {
         (Some(snapshot), None) => Ok(EvolutionWrite {
             write: builder
@@ -175,9 +178,15 @@ fn evolution_write(
             events: Vec::new(),
         }),
         (current, Some(mut state)) => {
-            // Clause 4.8: a standing instance takes the write instant as its
-            // modifiedAt and keeps the createdAt it had; a new one takes both.
-            state.settle(previous.map(|state| &**state), now);
+            match evolution.origin() {
+                // Clause 4.8: a standing instance takes the write instant as its
+                // modifiedAt and keeps the createdAt it had; a new one takes both.
+                EvolutionOrigin::Written => state.settle(previous.map(|state| &**state), now),
+                EvolutionOrigin::Captured => {
+                    state.canonicalize_values(previous.map(|state| &**state));
+                    state.complete_attribute_instants(now);
+                }
+            }
             admit_stored_entity(limit, previous.map(|state| &**state), &state)?;
             let state = Arc::new(state);
             let record = match previous {
@@ -227,8 +236,10 @@ mod tests {
         written_evolution::WrittenEvolution,
     };
     use andromeda_context_commit::{
+        entity_dating::EntityDating,
         entity_mutation::EntityMutation,
         entity_version::EntityVersion,
+        history_record::HistoryRecord,
         precondition::Precondition,
         registration_fence::RegistrationFence,
     };
@@ -247,10 +258,16 @@ mod tests {
         reads::attribute_change::AttributeChangeKind,
     };
     use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier, time::system_instant::SystemInstant};
-    use andromeda_ngsi_ld_model::{entity_change::EntityLifecycle, notification::SysAttrsSnapshot};
+    use andromeda_ngsi_ld_model::{
+        entity_change::EntityLifecycle,
+        entity_system_times::EntitySystemTimes,
+        notification::SysAttrsSnapshot,
+        temporal::temporal_document::TemporalDocument,
+    };
     use andromeda_ngsi_ld_number::{JsonNumber, json_value::value_census::JsonValueLimit};
     use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
     use chrono::{TimeZone, Utc};
+    use indexmap::IndexMap;
     use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
     use std::{num::NonZeroUsize, sync::Arc};
 
@@ -394,6 +411,43 @@ mod tests {
             .and_then(|attribute| attribute.default_instance())
             .expect("a speed instance");
         pretty_assertions::assert_eq!(instance.modified_at(), Some(now));
+    }
+
+    /// Clauses 4.8 and 5.16.1.4: a capture neither enters nor modifies what it
+    /// stores. A new Entity has the times it was retrieved with, one the branch
+    /// holds keeps its own, and an instance is dated as its holder answered it.
+    #[test]
+    fn a_captured_evolution_moves_no_time() {
+        let instant = |raw: &str| raw.parse::<SystemInstant>().expect("a valid instant");
+        let answered = EntitySystemTimes {
+            created_at: Some(instant("2024-05-01T00:00:00Z").get()),
+            ..EntitySystemTimes::default()
+        };
+        let mut observed = instance(5, "2024-06-01T00:00:00Z");
+        observed["https://uri.etsi.org/ngsi-ld/modifiedAt"] = json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": "2024-06-02T00:00:00Z"}]);
+        let document = EntityDocument::from_slice(&sonic_rs::to_vec(&vehicle(&json!({SPEED: [observed]}))).expect("JSON")).expect("an evolution decodes");
+        let now = instant("2026-10-23T08:00:00Z");
+        let current = standing();
+        let held = EntitySystemTimes {
+            created_at: Some(current.sys_attrs.created_at),
+            modified_at: Some(current.sys_attrs.modified_at),
+            deleted_at: None,
+        };
+        for (current, dating) in [(None, answered), (Some(&current), held)] {
+            let history = TemporalDocument::new(document.clone(), answered, IndexMap::new());
+            let evolution = WrittenEvolution::captured(history).expect("an evolution the model admits");
+            let notifier = ChangeNotifier::new(None, SubscriptionMatching::Absent);
+            let write = evolution_write(&notifier, &ContextTarget::Live, &entity_id(), &evolution, current, now, limit(usize::MAX))
+                .expect("the evolution folds")
+                .write;
+            pretty_assertions::assert_eq!(write.dating, EntityDating::Captured(dating));
+            assert!(matches!(write.history[..], [HistoryRecord::CapturedInstances(_)]), "{:?}", write.history);
+            let state = &write.entity.record().expect("the fold stores current state").state;
+            let (_, speed) = state.attributes().get(SPEED).and_then(|speed| speed.default_instance()).expect("a speed");
+            pretty_assertions::assert_eq!((speed.created_at(), speed.modified_at()), (Some(now), Some(instant("2024-06-02T00:00:00Z"))));
+        }
+        let written = written(&vehicle(&json!({SPEED: [instance(5, "2024-06-01T00:00:00Z")]})), None);
+        pretty_assertions::assert_eq!(written.write.dating, EntityDating::Commit);
     }
 
     /// An attribute current state did not hold is created beside the standing

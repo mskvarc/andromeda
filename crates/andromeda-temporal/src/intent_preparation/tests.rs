@@ -163,10 +163,87 @@ fn scope_entries(history: &[HistoryRecord]) -> Vec<(ScopeObservation, ScopeEntry
                 observation,
                 kind,
                 observed_at,
+                times: _,
             } => Some((observation, kind, observed_at)),
             TemporalAppendEntry::Observation { .. } | TemporalAppendEntry::Tombstone { .. } => None,
         })
         .collect()
+}
+
+/// The `createdAt`, `modifiedAt` and `deletedAt` each entry of the intent
+/// `history` prepares is recorded with.
+fn recorded_times(history: &[HistoryRecord]) -> Vec<[Option<DateTime<Utc>>; 3]> {
+    prepared(history)
+        .into_iter()
+        .map(|entry| match entry {
+            TemporalAppendEntry::Observation { row, .. } => {
+                let deleted_at = if let TemporalValue::Tombstone { deleted_at } = row.value {
+                    Some(deleted_at)
+                } else {
+                    None
+                };
+                [row.created_at, row.modified_at, deleted_at]
+            }
+            TemporalAppendEntry::Scope { observation, times, .. } => [
+                times.created_at,
+                times.modified_at,
+                (observation == ScopeObservation::Deleted).then_some(times.deleted_at),
+            ],
+            TemporalAppendEntry::Tombstone { .. } => panic!("the history ends no instance"),
+        })
+        .collect()
+}
+
+/// Clause 4.8 has the broker date what a write enters, whatever times the write
+/// states. A Snapshot stores what it retrieved with the times it was answered
+/// with, and the instant of the capture stands for a time its holder left out.
+#[test]
+fn only_a_captured_instance_keeps_the_times_it_states() {
+    let day = |day: u32| Utc.with_ymd_and_hms(2020, 6, day, 0, 0, 0).single().expect("valid instant");
+    let dated = |mut instance: Value, times: &[(&str, u32)]| {
+        for (member, on) in times {
+            instance[&format!("https://uri.etsi.org/ngsi-ld/{member}")] =
+                json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": format!("2020-06-{on:02}T00:00:00Z")}]);
+        }
+        instance
+    };
+    let holding = |value: &str| json!({"@type": [PROPERTY], expanded_properties::VALUE.as_str(): [{"@value": value}]});
+    let speeds = [
+        dated(holding("fast"), &[("createdAt", 1), ("modifiedAt", 2)]),
+        dated(holding("slow"), &[("createdAt", 3)]),
+        dated(holding("urn:ngsi-ld:null"), &[("deletedAt", 4)]),
+    ];
+    let attributes = json!([{"@id": entity_id(), "@type": [VEHICLE], "https://example.com/speed": speeds}]);
+    let attributes = Arc::new(EntityDocument::from_slice(&sonic_rs::to_vec(&attributes).expect("JSON")).expect("a document decodes"));
+    let scope: AttributeName = expanded_properties::SCOPE.as_str().parse().expect("valid attribute name");
+    let set = |instance: &Value| InstanceDocument::from_slice(&scope, &sonic_rs::to_vec(instance).expect("JSON")).expect("a scope decodes");
+    let events = vec![
+        set(&dated(holding("/a"), &[("createdAt", 5), ("modifiedAt", 5)])),
+        set(&dated(holding("urn:ngsi-ld:null"), &[("deletedAt", 6)])),
+    ];
+    let scopes = IndexMap::from([(scope.clone(), AttributeMember::Instances(events))]);
+    let scopes = Arc::new(EntityDocument::new(None, Vec::new(), None, None, scopes));
+    let now = Some(recorded_at());
+
+    let written = [&attributes, &scopes].map(|document| HistoryRecord::EvolutionInstances(Arc::clone(document)));
+    pretty_assertions::assert_eq!(
+        recorded_times(&written),
+        [[now, now, None], [now, now, None], [None, None, now], [now, now, None], [now, now, now]]
+    );
+    let captured = [&attributes, &scopes].map(|document| HistoryRecord::CapturedInstances(Arc::clone(document)));
+    pretty_assertions::assert_eq!(
+        recorded_times(&captured),
+        [
+            [Some(day(1)), Some(day(2)), None],
+            [Some(day(3)), now, None],
+            [None, None, Some(day(4))],
+            [Some(day(5)), Some(day(5)), None],
+            [now, now, Some(day(6))],
+        ]
+    );
+    let observed = |history: &[HistoryRecord]| scope_entries(history).into_iter().map(|(.., observed_at)| observed_at).collect::<Vec<_>>();
+    pretty_assertions::assert_eq!(observed(&written), [now, now]);
+    pretty_assertions::assert_eq!(observed(&captured), [now, Some(day(6))]);
 }
 
 fn path(raw: &str) -> ScopeObservation {

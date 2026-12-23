@@ -34,6 +34,7 @@ use andromeda_postgresql_stored_values::{
 };
 use andromeda_temporal::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
+    entry_times::EntryTimes,
     instance_naming::InstanceNaming,
     scope_entry_kind::ScopeEntryKind,
     scope_observation::ScopeObservation,
@@ -270,6 +271,7 @@ fn a_scope_entry_holds_its_path() {
         observation: ScopeObservation::Path("/Madrid".parse::<ScopePath>().expect("a scope path")),
         kind: ScopeEntryKind::Event,
         observed_at: Some(observed_at()),
+        times: EntryTimes::at(recorded_at()),
     }]));
     assert_eq!(entry.entry_kind, TemporalEntryKind::Scope.code());
     assert_eq!(entry.value_kind, ScopeValueKind::ScopePath.code());
@@ -290,6 +292,7 @@ fn a_scope_assertion_waits_under_its_own_kind() {
         observation: ScopeObservation::Path("/Madrid".parse::<ScopePath>().expect("a scope path")),
         kind: ScopeEntryKind::Assertion,
         observed_at: Some(recorded_at()),
+        times: EntryTimes::at(recorded_at()),
     }]);
     let entry = only_entry(&asserted);
     assert_eq!(entry.entry_kind, TemporalEntryKind::ScopeAssertion.code());
@@ -307,6 +310,7 @@ fn a_scope_deletion_holds_no_path() {
         observation: ScopeObservation::Deleted,
         kind: ScopeEntryKind::Event,
         observed_at: Some(recorded_at()),
+        times: EntryTimes::at(recorded_at()),
     }]));
     assert_eq!(entry.entry_kind, TemporalEntryKind::Scope.code());
     assert_eq!(entry.value_kind, ScopeValueKind::Tombstone.code());

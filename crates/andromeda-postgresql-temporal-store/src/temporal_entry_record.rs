@@ -276,20 +276,20 @@ fn entry_record(entry: &TemporalAppendEntry, recorded_at: DateTime<Utc>, keys: &
             observation,
             kind,
             observed_at,
+            times,
         } => {
             let value = match observation {
                 ScopeObservation::Path(path) => ScopeHistoryValue::Path(path.clone()),
                 // Clause 4.18 reserves `urn:ngsi-ld:null` for a deleted Scope,
                 // recorded as a deletion instant and no path.
-                ScopeObservation::Deleted => ScopeHistoryValue::Tombstone { deleted_at: recorded_at },
+                ScopeObservation::Deleted => ScopeHistoryValue::Tombstone { deleted_at: times.deleted_at },
             };
             // Clause 4.5.6: the temporal Scope carries `observedAt`,
-            // `createdAt` and `modifiedAt`; a Scope appended by this write
-            // is created and last modified at the write.
+            // `createdAt` and `modifiedAt`.
             let axes = SemanticTimeAxes {
                 observed_at: *observed_at,
-                created_at: Some(recorded_at),
-                modified_at: Some(recorded_at),
+                created_at: times.created_at,
+                modified_at: times.modified_at,
             };
             scope_record(*kind, &value, axes)
         }

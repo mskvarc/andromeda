@@ -17,8 +17,10 @@
 //! Query Entities answers it (clause 5.7.2.5).
 //!
 //! A local entity is captured as the stored state the query selected, written
-//! into the Snapshot's branch as stored. Only an entity a source also answered
-//! for, or one only a source holds, is written anew at the capture instant.
+//! into the Snapshot's branch as stored. An entity a source also answered for,
+//! or one only a source holds, is written as the merge left it. Each keeps the
+//! system times it was retrieved with (clause 4.8), and the capture instant
+//! stands for one its holders left out.
 //!
 //! The entity limit the sources were walked under holds for the whole capture
 //! once a source answered an entity: Query Entities then refuses a merged
@@ -40,7 +42,8 @@ use crate::{
     error::SnapshotError,
     executor::{
         SnapshotExecutor,
-        captured_page::{CandidateEntity, CaptureSelection},
+        captured_page::{CandidateEntity, CaptureSelection, CapturedEntity},
+        entity_source_walk::WalkedSources,
         execution::entity_query_failure,
         forwarded_capture::ForwardedCapture,
         page_outcome::PageOutcome,
@@ -51,7 +54,7 @@ use crate::{
         translation::entity_parameters,
     },
 };
-use andromeda_context_space::context_target::ContextTarget;
+use andromeda_context_space::snapshot_target::SnapshotTarget;
 use andromeda_entity::query::{EntityQueryService, answer_list::AnswerList, local_read::LocalRead};
 use andromeda_failure_classification::{
     forwarding_failure::classify_federation_error,
@@ -59,18 +62,8 @@ use andromeda_failure_classification::{
     query_failure::classify_query_error,
     result_limit_failure::{classify_instance_budget_refusal, classify_result_budget_refusal},
 };
-use andromeda_federation::{
-    error::FederationError,
-    expanded_registration_filters::ExpandedRegistrationFilters,
-    forwarded_query::client_query::ClientQuery,
-    instance_budget::InstanceBudgetExceeded,
-    query_forwarding_error::QueryForwardingError,
-    request::{EntityMapInUse, ForwardQueryRequest, QueryDelivery, TriggeringRequest},
-    result_budget::{ResultBudget, ResultBudgetExceeded},
-    split_entities::SplitEntities,
-};
+use andromeda_federation::{result_budget::ResultBudget, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     query::body::Query,
@@ -80,38 +73,23 @@ use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     page_window::{PageStart, PageWindow},
     projection::instance_system_times::InstanceSystemTimes,
-    query_error::QueryError,
 };
-use andromeda_ngsi_ld_request::query::entity::{operation::EntityQueryOperation, parameters::EntityQueryParameters};
+use andromeda_ngsi_ld_request::query::entity::operation::EntityQueryOperation;
 use chrono::Utc;
 use std::collections::HashSet;
 use tracing::warn;
 
-/// What walking every matching Context Source came to.
-enum WalkedSources {
-    /// Every source answered, or failed with a warning of its own.
-    Answered(PendingSources),
-    /// The forwarding could not run at all.
-    Unreachable(FederationError),
-    /// The sources answered with more distinct entities, or more rows, than
-    /// one query gathers.
-    TooManyResults(ResultBudgetExceeded),
-    /// The sources answered with more attribute instances than one query
-    /// gathers.
-    TooManyInstances(InstanceBudgetExceeded),
-}
-
 /// One snapshot entity query, as every page of its capture writes it.
 struct EntityCapture<'q> {
     /// The Snapshot's staging branch.
-    target: &'q ContextTarget,
+    branch: &'q SnapshotTarget,
     /// The Snapshot being prepared.
     snapshot_id: &'q Identifier,
     /// The query's position in `snapshotQueries`.
     index: usize,
     /// What selects and narrows the entities the query captures.
     selection: CaptureSelection<'q>,
-    /// How the entities its Context Sources contributed to are written.
+    /// How the entities its Context Sources contributed to are recorded.
     forwarded: ForwardedCapture,
 }
 
@@ -135,7 +113,7 @@ impl SnapshotExecutor {
     /// met; the query's own failures are recorded in the returned capture.
     pub(super) async fn run_entity_query(
         &self,
-        target: &ContextTarget,
+        branch: &SnapshotTarget,
         snapshot_id: &Identifier,
         query: Query,
         index: usize,
@@ -147,7 +125,7 @@ impl SnapshotExecutor {
             materialized: materialized_entities,
             staging: Staging::Untouched,
         };
-        let detail = self.capture_entity_result(target, snapshot_id, query, index, context, &mut ledger).await?;
+        let detail = self.capture_entity_result(branch, snapshot_id, query, index, context, &mut ledger).await?;
         Ok(QueryCapture::of(detail, ledger.staging))
     }
 
@@ -159,7 +137,7 @@ impl SnapshotExecutor {
     /// As [`SnapshotExecutor::run_entity_query`].
     async fn capture_entity_result(
         &self,
-        target: &ContextTarget,
+        branch: &SnapshotTarget,
         snapshot_id: &Identifier,
         query: Query,
         index: usize,
@@ -218,7 +196,7 @@ impl SnapshotExecutor {
             }
         };
         let capture = EntityCapture {
-            target,
+            branch,
             snapshot_id,
             index,
             selection: CaptureSelection {
@@ -242,21 +220,21 @@ impl SnapshotExecutor {
         let mut local_read = 0_usize;
         loop {
             let states = match self.local_page(local, &window, snapshot_id, index).await? {
-                PageOutcome::States(states) => states,
+                PageOutcome::Entities(states) => states,
                 PageOutcome::Ended(detail) => return Ok(detail),
             };
             let local_page_len = states.len();
             local_read = local_read.saturating_add(local_page_len);
             // clone: the next page starts after the last identifier of this one,
             // while the states themselves move into the capture below.
-            let last_read = states.last().map(|state| state.id().clone());
+            let last_read = states.last().map(|held| held.state.id().clone());
             if matches!(window.start, PageStart::Cursor(None))
                 && local_page_len == 0
                 && let Some(error) = &forwarding_failure
             {
                 return Ok(failure_detail(classify_federation_error(error).into_problem()));
             }
-            let claimed = pending.claim(states.iter().map(EntityState::id));
+            let claimed = pending.claim(states.iter().map(|held| held.state.id()));
             if let Some(budget) = merge_budget
                 && let Err(exceeded) = pending.admit_merged(local_read, budget)
             {
@@ -297,60 +275,13 @@ impl SnapshotExecutor {
             let candidates = remaining
                 .by_ref()
                 .take(self.capture_page_size as usize)
-                .map(|version| CandidateEntity::received(version.state))
+                .map(CandidateEntity::received)
                 .collect();
             if let Some(failure) = self.capture_candidates(capture, candidates, ledger).await? {
                 return Ok(Some(failure));
             }
         }
         Ok(None)
-    }
-
-    /// The query's context source filter and geoquery expanded under `context`,
-    /// which select the registrations the query reaches exactly as Query
-    /// Entities selects them (clauses 4.3.6.1, 4.9 and 5.10.2.4). A query
-    /// limited to the local scope reaches none.
-    async fn entity_registration_filters(&self, params: &EntityQueryParameters, context: &ContextSpec) -> Result<ExpandedRegistrationFilters, QueryError> {
-        if params.is_local() {
-            return Ok(ExpandedRegistrationFilters::default());
-        }
-        let query = &self.sources.entity_query;
-        ExpandedRegistrationFilters::expand(query.engine(), context, params.csf.as_ref(), params.geo.0.as_ref(), query.geo_admission()).await
-    }
-
-    /// Walk every matching Context Source to the end of its answer (clause
-    /// 5.16.1.4), charging what they send to `budget`.
-    async fn walk_sources(
-        &self,
-        params: &EntityQueryParameters,
-        context: &ContextSpec,
-        filters: &ExpandedRegistrationFilters,
-        budget: &ResultBudget,
-    ) -> WalkedSources {
-        let forwarding = &self.sources.forwarding;
-        let request = ForwardQueryRequest {
-            client_query: ClientQuery::EntityQuery(params),
-            // A Snapshot materialises its members through the GET query
-            // binding (clause 5.5.15).
-            delivery: QueryDelivery::Query,
-            split: forwarding.split_entities(params.split_entities),
-            context,
-            triggering: TriggeringRequest::default(),
-            csf: filters.csf(),
-            geo: filters.geo(),
-            entity_map: EntityMapInUse::None,
-            budget,
-        };
-        let forwarded = match forwarding.match_query(&self.sources.live_target, &request).await {
-            Ok(matched) => forwarding.forward_query(&self.sources.live_target, request, matched.into_registrations()).await,
-            Err(error) => Err(error),
-        };
-        match forwarded {
-            Ok(outcome) => WalkedSources::Answered(PendingSources { answers: outcome.results }),
-            Err(QueryForwardingError::TooManyResults(exceeded)) => WalkedSources::TooManyResults(exceeded),
-            Err(QueryForwardingError::TooManyInstances(exceeded)) => WalkedSources::TooManyInstances(exceeded),
-            Err(QueryForwardingError::Federation(error)) => WalkedSources::Unreachable(error),
-        }
     }
 
     /// Capture the `candidates` of one page the query selects, answering the
@@ -366,27 +297,30 @@ impl SnapshotExecutor {
         ledger: &mut CaptureLedger<'_>,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
         match self.captured_page(candidates, &capture.selection, &capture.forwarded, Utc::now()).await? {
-            PageOutcome::States(states) => self.capture_page(capture, states, ledger).await,
+            PageOutcome::Entities(entities) => self.capture_page(capture, entities, ledger).await,
             PageOutcome::Ended(detail) => Ok(Some(detail)),
         }
     }
 
-    /// Persist one page of captured states, skipping those an earlier query of
+    /// Persist one page of captured entities, skipping those an earlier query of
     /// the Snapshot already materialized, and answering the failure recorded
     /// for the query when the page could not be written.
     async fn capture_page(
         &self,
         capture: &EntityCapture<'_>,
-        states: Vec<EntityState>,
+        entities: Vec<CapturedEntity>,
         ledger: &mut CaptureLedger<'_>,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        // clone: the ledger keeps every captured identifier once the states move into the branch write
-        let identifiers = states.iter().map(|state| state.id().clone()).collect::<Vec<_>>();
-        let fresh = states.into_iter().filter(|state| !ledger.materialized.contains(state.id())).collect::<Vec<_>>();
+        // clone: the ledger keeps every captured identifier once the entities move into the branch write
+        let identifiers = entities.iter().map(|entity| entity.state.id().clone()).collect::<Vec<_>>();
+        let fresh = entities
+            .into_iter()
+            .filter(|entity| !ledger.materialized.contains(entity.state.id()))
+            .collect::<Vec<_>>();
         if !fresh.is_empty() {
             ledger.staging = Staging::Written;
         }
-        let detail = self.persist_current_results(capture.target, capture.snapshot_id, capture.index, fresh).await?;
+        let detail = self.persist_current_results(capture.branch, capture.snapshot_id, capture.index, fresh).await?;
         if detail.result_status == ExecutionResultStatus::Failure {
             return Ok(Some(detail));
         }

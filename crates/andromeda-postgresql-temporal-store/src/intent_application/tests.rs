@@ -27,9 +27,11 @@ use andromeda_postgresql_seaquery::{
 use andromeda_postgresql_stored_values::{entity_type_name_key::EntityTypeNameKey, temporal_intent_reach::TemporalIntentReach};
 use andromeda_temporal::{
     append_intent::{TemporalAppendEntry, TemporalAppendIntent},
+    entry_times::EntryTimes,
     scope_entry_kind::ScopeEntryKind,
     scope_observation::ScopeObservation,
 };
+use chrono::DateTime;
 use pretty_assertions::assert_eq;
 use sea_query::{Alias, DynIden, Expr, IntoIden, PostgresQueryBuilder, Query};
 use sqlx::Execute;
@@ -530,6 +532,7 @@ fn a_commit_runs_only_the_statements_its_entries_reach() {
         observation: ScopeObservation::Path("/Madrid".parse::<ScopePath>().expect("a scope path")),
         kind: ScopeEntryKind::Event,
         observed_at: None,
+        times: EntryTimes::at(DateTime::UNIX_EPOCH),
     }]));
     assert_eq!(needs_met(&[claimed, scoped]), [true, false, true, true, true, false]);
 }
@@ -630,6 +633,7 @@ fn only_the_recording_is_sent_the_values_of_the_entries() {
             observation: ScopeObservation::Path("/Madrid".parse::<ScopePath>().expect("a scope path")),
             kind: ScopeEntryKind::Event,
             observed_at: None,
+            times: EntryTimes::at(DateTime::UNIX_EPOCH),
         },
     ]));
     let intents = [claimed];
@@ -1302,6 +1306,7 @@ fn only_an_intent_stating_no_type_holds_an_untyped_attribute_entry() {
         observation: ScopeObservation::Deleted,
         kind: ScopeEntryKind::Event,
         observed_at: None,
+        times: EntryTimes::at(DateTime::UNIX_EPOCH),
     }])]));
     let typed = intent(vec![
         tombstone(),

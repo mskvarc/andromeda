@@ -6,7 +6,7 @@ use crate::executor::{
     history_fixture::{answer, at, identifier, recorded, vehicle},
     instance_walk::InstanceWalk,
     merged_page::{OtherPages, PageParts},
-    page_fixture::{LEVEL, level, modified, named, property, query, reduced, whole_pass},
+    page_fixture::{LEVEL, level, modified, named, property, query, reduced, staging_branch, whole_pass},
     source_instance_walk::SourceInstanceWalk,
     source_pass::SourcePass,
     split_verdict::SplitVerdict,
@@ -15,7 +15,6 @@ use crate::executor::{
     temporal_double::{BranchInstances, holding},
     temporal_page_capture::CapturePage,
 };
-use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_lexicon::{instance_identity::InstanceIdentity, time::rendering::instant_text, time_prop::TimeProp};
@@ -278,7 +277,7 @@ impl Rig<'_> {
             let mut documents = reduced(self.temporal, pass, parts, others).await;
             if let Some(earlier) = &progress.earlier {
                 earlier
-                    .keep_current(self.temporal, &ContextTarget::Live, &mut documents)
+                    .keep_current(self.temporal, &staging_branch(), &mut documents)
                     .await
                     .expect("the branch is read");
                 observed.remember(&documents);

@@ -155,7 +155,7 @@ impl SnapshotExecutor {
                 ReducedPage::Ended(failure) => return Ok(Some(failure)),
             };
             if let Some(earlier) = &progress.earlier {
-                if let Err(error) = earlier.keep_current(&self.sources.temporal, capture.target, &mut documents).await {
+                if let Err(error) = earlier.keep_current(&self.sources.temporal, capture.branch, &mut documents).await {
                     return temporal_failure(error, TemporalStep::Query).map(Some);
                 }
                 observed.remember(&documents);
@@ -291,7 +291,7 @@ impl SnapshotExecutor {
     async fn persist_temporal_results(&self, capture: &TemporalCapture<'_>, documents: Vec<TemporalDocument>) -> Result<ExecutionResultDetails, SnapshotError> {
         let stored = documents.len();
         for document in documents {
-            if let Err(error) = self.sources.temporal.record_history(capture.target, document).await {
+            if let Err(error) = self.sources.temporal.record_captured_history(capture.branch, document).await {
                 error!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Failed to materialize temporal Snapshot results");
                 return temporal_failure(error, TemporalStep::Store);
             }

@@ -62,7 +62,7 @@ use crate::{
         translation::temporal_parameters,
     },
 };
-use andromeda_context_space::context_target::ContextTarget;
+use andromeda_context_space::snapshot_target::SnapshotTarget;
 use andromeda_failure_classification::{
     parameter_failure::classify_parameter_error,
     query_failure::classify_query_error,
@@ -85,7 +85,7 @@ use tracing::warn;
 /// One snapshot temporal query, as every page of its capture reads it.
 pub(super) struct TemporalCapture<'q> {
     /// The Snapshot's staging branch.
-    pub(super) target: &'q ContextTarget,
+    pub(super) branch: &'q SnapshotTarget,
     /// The Snapshot being prepared.
     pub(super) snapshot_id: &'q Identifier,
     /// The query's position in `snapshotTemporalQueries`.
@@ -127,7 +127,7 @@ impl SnapshotExecutor {
     /// recorded in the returned capture.
     pub(super) async fn run_temporal_query(
         &self,
-        target: &ContextTarget,
+        branch: &SnapshotTarget,
         snapshot_id: &Identifier,
         query: Query,
         index: usize,
@@ -135,7 +135,7 @@ impl SnapshotExecutor {
     ) -> Result<QueryCapture, SnapshotError> {
         let mut progress = CaptureProgress::default();
         // Boxed: the round that captures every query would carry it inline.
-        let detail = Box::pin(self.capture_temporal_result(target, snapshot_id, query, index, context, &mut progress)).await?;
+        let detail = Box::pin(self.capture_temporal_result(branch, snapshot_id, query, index, context, &mut progress)).await?;
         // Every captured entity was handed to the staging branch with the page
         // it came in.
         let staging = if progress.captured.is_empty() { Staging::Untouched } else { Staging::Written };
@@ -150,7 +150,7 @@ impl SnapshotExecutor {
     /// As [`SnapshotExecutor::run_temporal_query`].
     async fn capture_temporal_result(
         &self,
-        target: &ContextTarget,
+        branch: &SnapshotTarget,
         snapshot_id: &Identifier,
         query: Query,
         index: usize,
@@ -176,7 +176,7 @@ impl SnapshotExecutor {
         };
         let split = self.sources.forwarding.split_entities(params.split_entities);
         let capture = TemporalCapture {
-            target,
+            branch,
             snapshot_id,
             index,
             params: &params,

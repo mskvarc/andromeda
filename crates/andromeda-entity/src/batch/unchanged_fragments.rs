@@ -151,7 +151,7 @@ fn observed_terms(contended: &ContendedService, id: &Identifier) -> Vec<Vec<Stri
         .iter()
         .filter_map(|record| match record {
             HistoryRecord::Observations(observed) => Some(attribute_terms(observed)),
-            HistoryRecord::EvolutionInstances(_) | HistoryRecord::Tombstone(_) | HistoryRecord::ScopeRemoval => None,
+            HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) | HistoryRecord::Tombstone(_) | HistoryRecord::ScopeRemoval => None,
         })
         .collect()
 }

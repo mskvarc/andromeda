@@ -23,7 +23,13 @@ use crate::{
 };
 use andromeda_context_space::snapshot_target::SnapshotTarget;
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, capture_mark::CaptureMark, identifier::Identifier, instance_identity::InstanceIdentity};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    capture_mark::CaptureMark,
+    identifier::Identifier,
+    instance_identity::InstanceIdentity,
+    time::date_time::NgsiLdDateTime,
+};
 use andromeda_ngsi_ld_model::temporal::{
     TemporalHistoryRow,
     evolution_instance::EvolutionInstance,
@@ -91,11 +97,13 @@ impl StagedInstance {
 /// it recorded.
 pub fn staged_event(row: TemporalHistoryRow) -> Result<InstanceDocument, TemporalError> {
     let recorded_at = row.recorded_at;
-    // The branch dates a Scope event without an `observedAt` itself too.
-    let dated_by_the_branch = row.instance == EvolutionInstance::Scope && row.observed_at == Some(recorded_at);
+    let scope_observed_at = row.observed_at.filter(|_| row.instance == EvolutionInstance::Scope);
     let mut document = whole_document(row)?;
+    // The branch dates a Scope event without an `observedAt` itself too, a removal
+    // at the instant it took effect.
+    let dated_by_the_branch = document.deleted_at().map_or(recorded_at, NgsiLdDateTime::get);
     document.forget_times_at(recorded_at);
-    if dated_by_the_branch {
+    if scope_observed_at == Some(dated_by_the_branch) {
         document.set_observed_at(None);
     }
     Ok(document)

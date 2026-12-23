@@ -36,6 +36,8 @@ pub mod delete_by_query;
 mod deleted_while_folding;
 /// Naming the group an aggregate keys by the type of its entity.
 mod entity_type_key;
+/// The clause 4.8 times one instance is recorded with.
+pub mod entry_times;
 pub mod error;
 mod evolution_write;
 /// What a distributed temporal write hands to registrations and keeps locally.

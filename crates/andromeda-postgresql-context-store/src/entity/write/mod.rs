@@ -31,6 +31,8 @@
 #[cfg(test)]
 use std::collections::BTreeSet;
 
+/// The clause 4.8 times of the entities a Snapshot captured.
+mod captured_times;
 /// The batch delete.
 mod delete;
 /// The candidates the batch delete locks, and what it answers for each.

@@ -14,6 +14,7 @@ use crate::{
 use andromeda_context_commit::{atomic_write::AtomicWrite, commit_invariant::CommitInvariant, error::CommitError, write_outcome::WriteOutcome};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
 use andromeda_postgresql_context_store::{
     current_attribute::row_edit::Ordinals,
     entity::{removed_entity::RemovedEntity, repo::EntityRepository, written_evolution::WrittenEvolution, written_states::WrittenStates},
@@ -31,6 +32,18 @@ pub(super) struct EntityMutations {
     pub(super) established: Vec<WrittenEvolution>,
 }
 
+/// The entities of `written` that landed, as `outcomes` says, with the times a
+/// Snapshot captured them with.
+fn captured_times<'w>(written: impl Iterator<Item = &'w IndexedWrite<'w>>, outcomes: &[Option<WriteOutcome>]) -> Vec<(&'w Identifier, EntitySystemTimes)> {
+    written
+        .filter(|(index, _)| {
+            let outcome = outcomes.get(*index).and_then(Option::as_ref);
+            outcome.is_some_and(|outcome| outcome.changed_at().is_some())
+        })
+        .filter_map(|(_, write)| Some((write.entity_id.as_ref(), write.dating.captured()?)))
+        .collect()
+}
+
 impl PostgresAtomicCommitter {
     /// Apply every current-state mutation and preserve submission-order
     /// outcomes. Every entity inserted or updated is stamped `accepted_at`,
@@ -40,7 +53,8 @@ impl PostgresAtomicCommitter {
     /// write to an Entity holding a later instant lands nothing, and its
     /// outcome carries that instant. The rows the commit writes are locked
     /// first, in identifier order, and a write that changes no current state
-    /// is held to its precondition on its locked row.
+    /// is held to its precondition on its locked row. An entity a Snapshot
+    /// captured is given the times it was retrieved with.
     pub(super) async fn apply_entities(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -70,6 +84,12 @@ impl PostgresAtomicCommitter {
         }
         evolutions.extend(Self::apply_updates(tx, target, &updates, update_binds, accepted_at, &mut outcomes).await?);
         let established = evolutions;
+        if let ContextTarget::Snapshot(branch) = target {
+            let captured = captured_times(inserts.iter().chain(&updates), &outcomes);
+            EntityRepository::date_captured_in_tx(tx, branch, &captured)
+                .await
+                .map_err(|error| context_store(error))?;
+        }
         self.apply_deletes(tx, target, &deletes, accepted_at, &mut outcomes).await?;
         let outcomes = outcomes
             .into_iter()

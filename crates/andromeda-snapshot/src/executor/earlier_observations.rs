@@ -15,7 +15,7 @@
 //! tell apart leave the one later on the queried property, which on `modifiedAt`
 //! is the one the clause provides.
 
-use andromeda_context_space::context_target::ContextTarget;
+use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
 use andromeda_ngsi_ld_entity::{document::instance_document::InstanceDocument, history::instance_recency::InstanceRecency};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, instance_identity::InstanceIdentity};
 use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
@@ -82,9 +82,11 @@ impl EarlierObservations {
     pub(super) async fn keep_current(
         &self,
         temporal: &TemporalService,
-        branch: &ContextTarget,
+        branch: &SnapshotTarget,
         documents: &mut Vec<TemporalDocument>,
     ) -> Result<(), TemporalError> {
+        // clone: a read is addressed to any branch by the same target
+        let branch = &ContextTarget::Snapshot(branch.clone());
         for document in &mut *documents {
             let mut stored: HashMap<AttributeName, HashMap<InstanceIdentity, InstanceRecency>> = HashMap::new();
             for (name, instances) in self.preceded(document) {
@@ -137,10 +139,9 @@ mod tests {
     use crate::executor::{
         earlier_observations::EarlierObservations,
         history_fixture::{at, recorded},
-        page_fixture::{LEVEL, level, named, property},
+        page_fixture::{LEVEL, level, named, property, staging_branch},
         temporal_double::{BranchInstances, holding},
     };
-    use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_lexicon::instance_identity::InstanceIdentity;
     use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
     use pretty_assertions::assert_eq;
@@ -177,7 +178,7 @@ mod tests {
             }
             let mut page = vec![observed(number, name, day)];
             earlier
-                .keep_current(&holding(Arc::clone(&branch)), &ContextTarget::Live, &mut page)
+                .keep_current(&holding(Arc::clone(&branch)), &staging_branch(), &mut page)
                 .await
                 .expect("the branch is read");
             let left: Vec<(u32, i64)> = page.iter().flat_map(TemporalDocument::instances).map(|(_, instance)| level(instance)).collect();

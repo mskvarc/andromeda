@@ -17,11 +17,12 @@ use crate::{
     temporal_validation_reason::TemporalValidationReason,
     unit_code_admission::admit_document_unit_codes,
 };
-use andromeda_context_commit::history_record::HistoryRecord;
+use andromeda_context_commit::{entity_dating::EntityDating, history_record::HistoryRecord};
 use andromeda_entity::{compact_geometry_admission::admit_compact_geometries, document_census::admit_entity_document};
 use andromeda_ngsi_ld_entity::{
     admission::{attribute_nesting_admission::admit_document_nesting, null_sentinel_admission::NullSentinelAdmission},
     document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember},
+    history::current_state_fold::EvolutionOrigin,
     refusal::EntityRefusal,
 };
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, normalization::Normalization};
@@ -30,12 +31,14 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name:
 use andromeda_ngsi_ld_model::{
     attribute::instance::{Attribute, AttributeValue},
     entity::EntityPatch,
+    entity_system_times::EntitySystemTimes,
+    notification::SysAttrsSnapshot,
     temporal::{temporal_document::TemporalDocument, written_temporal_entity::WrittenTemporalEntity},
 };
 use andromeda_ngsi_ld_representation::payload_budget::EntityPayloadBudget;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, expanded::properties as expanded_properties};
 use indexmap::IndexMap;
-use std::sync::Arc;
+use std::{iter, sync::Arc};
 
 /// A written Temporal Evolution, expanded.
 #[derive(Debug)]
@@ -46,13 +49,21 @@ pub(crate) struct WrittenEvolution {
     /// The reified Scope instances the evolution dates, keyed by the scope
     /// IRI; absent when it dates none.
     reified_scope: Option<Arc<EntityDocument>>,
+    /// The Entity's own clause 4.8 times where a Snapshot captured the
+    /// evolution, whose instances then keep theirs too; `None` where a client
+    /// wrote it.
+    captured: Option<EntitySystemTimes>,
 }
 
 impl WrittenEvolution {
     /// The evolution adding the instances of `document`, and dating the reified
     /// Scope instances of `reified_scope`, keyed by the scope IRI.
     pub(crate) const fn new(document: Arc<EntityDocument>, reified_scope: Option<Arc<EntityDocument>>) -> WrittenEvolution {
-        WrittenEvolution { document, reified_scope }
+        WrittenEvolution {
+            document,
+            reified_scope,
+            captured: None,
+        }
     }
 
     /// Expand the Temporal Evolution `written` under `expansion`, once each
@@ -92,10 +103,11 @@ impl WrittenEvolution {
         Ok(WrittenEvolution::new(Arc::new(document), reified_scope.map(Arc::new)))
     }
 
-    /// The evolution recording `history`, a Temporal Evolution already read
-    /// into the model: its Scope history, an attribute of the document under
-    /// the Scope IRI, is the reified Scope the write dates, and the rest is
-    /// the instances it adds.
+    /// The evolution recording `history`, a Temporal Evolution a Snapshot
+    /// captured: its Scope history, an attribute of the document under the Scope
+    /// IRI, is the reified Scope it dates, and the rest is the instances it
+    /// adds. The Entity and its instances keep the clause 4.8 times they were
+    /// answered with.
     ///
     /// # Errors
     ///
@@ -103,8 +115,8 @@ impl WrittenEvolution {
     /// `unitCode` on a family defined without one, writes a geospatial member
     /// as another family than `GeoProperty`, or holds the NGSI-LD Null under a
     /// key of a Property value.
-    pub(crate) fn of_history(history: TemporalDocument) -> Result<WrittenEvolution, TemporalError> {
-        let (entity, _system_times, _emptied) = history.into_parts();
+    pub(crate) fn captured(history: TemporalDocument) -> Result<WrittenEvolution, TemporalError> {
+        let (entity, system_times, _emptied) = history.into_parts();
         let EntityDocumentParts {
             id,
             types,
@@ -120,7 +132,33 @@ impl WrittenEvolution {
         document.admit_geo_members()?;
         document.admit_datatypes()?;
         document.admit_null_placements(NullSentinelAdmission::TemporalEvolution)?;
-        Ok(WrittenEvolution::new(Arc::new(document), reified_scope.map(Arc::new)))
+        Ok(WrittenEvolution {
+            document: Arc::new(document),
+            reified_scope: reified_scope.map(Arc::new),
+            captured: Some(system_times),
+        })
+    }
+
+    /// Whether a client wrote the instances or a Snapshot captured them.
+    pub(crate) const fn origin(&self) -> EvolutionOrigin {
+        match self.captured {
+            Some(_) => EvolutionOrigin::Captured,
+            None => EvolutionOrigin::Written,
+        }
+    }
+
+    /// Who dates the current state of the Entity the evolution is recorded for,
+    /// `held` being the times it holds already. A capture leaves them: it
+    /// retrieves the Entity and modifies nothing.
+    pub(crate) fn entity_dating(&self, held: Option<&SysAttrsSnapshot>) -> EntityDating {
+        let Some(answered) = self.captured else {
+            return EntityDating::Commit;
+        };
+        EntityDating::Captured(held.map_or(answered, |held| EntitySystemTimes {
+            created_at: Some(held.created_at),
+            modified_at: Some(held.modified_at),
+            deleted_at: None,
+        }))
     }
 
     /// The instances the evolution adds.
@@ -137,10 +175,12 @@ impl WrittenEvolution {
     /// The evolution without the attributes named, by expanded name, in
     /// `claimed`; the Scope it dates stays, as no attribute claim names it.
     pub(crate) fn without_attributes(self, claimed: &[AttributeName]) -> WrittenEvolution {
-        let WrittenEvolution { document, reified_scope } = self;
-        let mut document = Arc::unwrap_or_clone(document);
+        let mut document = Arc::unwrap_or_clone(self.document);
         document.attributes_mut().retain(|name, _| !claimed.contains(name));
-        WrittenEvolution::new(Arc::new(document), reified_scope)
+        WrittenEvolution {
+            document: Arc::new(document),
+            ..self
+        }
     }
 
     /// Hold the written evolution to the budget an entity is admitted under
@@ -168,25 +208,32 @@ impl WrittenEvolution {
     /// same Entity in another spelling, or one the admission let through,
     /// never becomes the identifier of an Entity stored under the path.
     pub(crate) fn addressed_to(self, entity_id: &Identifier, recorded_types: Vec<EntityTypeName>) -> WrittenEvolution {
-        let WrittenEvolution { document, reified_scope } = self;
         let EntityDocumentParts {
             id: _,
             types,
             scope,
             expires_at,
             attributes,
-        } = Arc::unwrap_or_clone(document).into_parts();
+        } = Arc::unwrap_or_clone(self.document).into_parts();
         let id = Some(entity_id.clone());
         let types = if types.is_empty() { recorded_types } else { types };
-        WrittenEvolution::new(Arc::new(EntityDocument::new(id, types, scope, expires_at, attributes)), reified_scope)
+        WrittenEvolution {
+            document: Arc::new(EntityDocument::new(id, types, scope, expires_at, attributes)),
+            ..self
+        }
     }
 
     /// The history the write records: every instance the evolution adds, and
     /// the Scope instances it dates.
     pub(crate) fn history(&self) -> Vec<HistoryRecord> {
-        let mut history = vec![HistoryRecord::EvolutionInstances(Arc::clone(&self.document))];
-        history.extend(self.reified_scope.iter().map(|scope| HistoryRecord::EvolutionInstances(Arc::clone(scope))));
-        history
+        let record = match self.origin() {
+            EvolutionOrigin::Written => HistoryRecord::EvolutionInstances,
+            EvolutionOrigin::Captured => HistoryRecord::CapturedInstances,
+        };
+        iter::once(&self.document)
+            .chain(&self.reified_scope)
+            .map(|added| record(Arc::clone(added)))
+            .collect()
     }
 }
 
@@ -425,7 +472,8 @@ mod tests {
         let deleted = json!({"type": "Property", "value": "urn:ngsi-ld:null", "observedAt": "2024-01-02T00:00:00Z", "deletedAt": "2024-01-02T00:00:00Z"});
         let payload = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "config": [observed, deleted]});
         let evolution = expanded(payload).await.expect("a dated deletion is the temporal representation of a deletion");
-        fold_into_current_state(None, evolution.document(), chrono::Utc::now()).expect("the fold takes the deletion beside the observation");
+        fold_into_current_state(None, evolution.document(), evolution.origin(), chrono::Utc::now())
+            .expect("the fold takes the deletion beside the observation");
     }
 
     /// Clause 4.5.6: a reified Scope carrying only the four Temporal
