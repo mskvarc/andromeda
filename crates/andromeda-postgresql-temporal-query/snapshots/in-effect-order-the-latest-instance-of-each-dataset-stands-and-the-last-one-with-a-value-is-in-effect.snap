@@ -1,0 +1,31 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/in_effect_order.rs
+---
+SELECT
+  *
+FROM
+  (
+    SELECT DISTINCT
+      ON ("ahk0"."dataset_key") "ahk0".*
+    FROM
+      "rows" AS "ahk0"
+    ORDER BY
+      "ahk0"."dataset_key" ASC,
+      COALESCE("ahk0"."observed_at", "ahk0"."deleted_at") DESC,
+      "ahk0"."modified_at" DESC NULLS LAST,
+      "ahk0"."value_number" ASC NULLS LAST,
+      "ahk0"."value_string" ASC NULLS LAST,
+      "ahk0"."value_boolean" ASC NULLS LAST,
+      "ahk0"."value_object" ASC NULLS LAST,
+      "ahk0"."value_date_time" ASC NULLS LAST,
+      "ahk0"."value_uri" ASC NULLS LAST,
+      "ahk0"."generated_instance_id" ASC NULLS LAST,
+      "ahk0"."verbatim_instance_id" ASC NULLS LAST
+  ) AS "ahk0"
+WHERE
+  "ahk0"."value_kind" <> (0)
+ORDER BY
+  COALESCE("ahk0"."observed_at", "ahk0"."deleted_at") DESC,
+  "ahk0"."dataset_key" ASC
+LIMIT
+  1

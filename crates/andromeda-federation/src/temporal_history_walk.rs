@@ -10,6 +10,10 @@
 //! again with the window resumed at the instant the answer stopped at, until
 //! no answer is partial. The resumed instant must advance, or a source whose
 //! instances share one instant beyond its page size would be asked forever.
+//!
+//! A Scope history is asked for beside the latest instance of each Attribute, and
+//! an answer that stops short of those has all that was asked for, so none is
+//! resumed. Its events are charged as the instances are.
 
 use crate::{
     FederationService,
@@ -18,7 +22,7 @@ use crate::{
     query_forwarding_error::QueryForwardingError,
     read_fan_out::{ForwardedGetConditions, ForwardedRead, SourceAnswer},
     received_temporal_answer::ReceivedTemporalAnswer,
-    request::HistoryBudget,
+    request::{HistoryBudget, TemporalAnswer},
     result_budget::ResultBudget,
     temporal_answer_reading::ReadTemporalEntity,
 };
@@ -37,8 +41,9 @@ use url::Url;
 const WINDOW_PARAMETERS: [&str; 3] = ["timerel", "timeAt", "endTimeAt"];
 
 impl FederationService {
-    /// Walk every target's answer to its last page and its history to the end
-    /// of the window, all targets concurrently.
+    /// Walk every target's answer to its last page and, where `asked` is for the
+    /// instances of the window, its history to the end of it, all targets
+    /// concurrently.
     ///
     /// # Errors
     ///
@@ -51,9 +56,10 @@ impl FederationService {
         targets: Vec<(ContextSourceRegistration, ForwardedRead)>,
         conditions: ForwardedGetConditions<'_>,
         budget: HistoryBudget<'_>,
+        asked: TemporalAnswer,
     ) -> Result<Vec<SourceAnswer<ReceivedTemporalAnswer<ReadTemporalEntity>>>, QueryForwardingError> {
         fan_out_unordered(targets, self.csr_concurrency.get(), |(registration, first)| async move {
-            self.walk_history(&registration, first, conditions, budget).await
+            self.walk_history(&registration, first, conditions, budget, asked).await
         })
         .collect::<Vec<_>>()
         .await
@@ -61,8 +67,8 @@ impl FederationService {
         .collect()
     }
 
-    /// Walk one target's answer, then resume it past every partial answer
-    /// until the window is exhausted. Each walk is read under the contexts its
+    /// Walk one target's answer, then resume one `asked` for the instances of the
+    /// window past every partial answer until it is exhausted. Each walk is read under the contexts its
     /// evolutions were written in before its instances are counted.
     async fn walk_history(
         &self,
@@ -70,6 +76,7 @@ impl FederationService {
         first: ForwardedRead,
         conditions: ForwardedGetConditions<'_>,
         budget: HistoryBudget<'_>,
+        asked: TemporalAnswer,
     ) -> Result<SourceAnswer<ReceivedTemporalAnswer<ReadTemporalEntity>>, QueryForwardingError> {
         let first_url = match &first {
             ForwardedRead::Get(Ok(url)) => Some(url.clone()), // clone: every resumed request rewrites the first request's window
@@ -83,6 +90,10 @@ impl FederationService {
             return Ok(answer);
         };
         budget.instances.charge(gathered.instance_count())?;
+        match asked {
+            TemporalAnswer::Instances => {}
+            TemporalAnswer::AsRequested | TemporalAnswer::Scope => return Ok(answer),
+        }
         let mut resumed_at: Option<DateTime<Utc>> = None;
         while let Some(stopped_at) = nearest_range_end(&gathered.partial_pages, PageDirection::Forward) {
             let resumed = first_url

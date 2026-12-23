@@ -9,29 +9,28 @@
 
 use crate::merged_aggregation::staging_statements::{LiveSchema, temporary};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
-use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, window::TimeInterval};
-use andromeda_postgresql_query::history_source::{HistoryBranch, HistoryOf, attribute_rows::attribute_rows, axis::axis_window};
+use andromeda_ngsi_ld_query::temporal::{
+    compiled::CompiledTemporalQuery,
+    window::{TemporalWindow, TimeInterval},
+};
+use andromeda_postgresql_query::{
+    history_source::{
+        HistoryBranch,
+        HistoryOf,
+        attribute_rows::attribute_rows,
+        axis::{axis_column, axis_window},
+    },
+    query_names::QueryNames,
+    time_interval_predicate::within_interval,
+};
 use andromeda_postgresql_schema::temporal::{AttributeHistory, TemporalAttributeStreams};
 use andromeda_postgresql_seaquery::pg_array::is_any_of;
 use andromeda_postgresql_stored_form::{history_entry_values::attribute_value_columns, history_grain::HistoryGrain};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use andromeda_postgresql_temporal_query::{alias::Ah, key_history::instances_in_force};
-use andromeda_temporal::{merged_parts::LocalPart, value_keys::KeyInstances};
-use sea_query::{
-    Condition,
-    DynIden,
-    Expr,
-    ExprTrait,
-    Iden,
-    InsertStatement,
-    IntoIden,
-    JoinType,
-    Query,
-    SelectStatement,
-    SimpleExpr,
-    TableRef,
-    UnionType,
-    error::Error as SeaQueryError,
+use andromeda_postgresql_temporal_query::{alias::Ah, in_effect_order::placed_on, merged_aggregation::joining_instances};
+use andromeda_temporal::{
+    merged_parts::{LocalPart, MergedEntity},
+    value_keys::KeyInstances,
 };
 use uuid::Uuid;
 
@@ -51,12 +50,11 @@ pub(crate) struct CopiedHistory {
 }
 
 impl CopiedHistory {
-    /// What the aggregation `compiled` states reads of a part a branch holds that
-    /// is in the merged entity as `local` says: its rows in the window, of which
-    /// `joining` admits those that join the other parts, and of the attributes
-    /// `keys` names, whose value in effect keys the groups, those in effect as it
-    /// opens and the deletions, which may carry no instant on the axis of the
-    /// window. `None` when it reads nothing.
+    /// What the aggregation `compiled` states reads of the part of `entity` a
+    /// branch holds: its rows in the window, and of the attributes `keys`
+    /// names, whose value in effect keys the groups, those before it too and the
+    /// deletions, which may carry no instant on the axis of the window. `None` when
+    /// it reads nothing.
     #[must_use]
     pub(crate) fn of(local: LocalPart, joining: Condition, compiled: &CompiledTemporalQuery, keys: Vec<AttributeNameKey>) -> Option<CopiedHistory> {
         let window = compiled.window;
@@ -70,9 +68,11 @@ impl CopiedHistory {
         match local {
             LocalPart::Excluded => None,
             LocalPart::Included => {
-                let part = CopiedPart {
-                    in_window: axis_window(Ah, window.timeproperty, &window.interval),
-                    joining,
+                let in_window = axis_window(Ah, window.timeproperty, &window.interval);
+                let copied = if keys.is_empty() {
+                    in_window
+                } else {
+                    Condition::any().add(in_window).add(rows_of(keys, window.timeproperty, before_the_end(window)))
                 };
                 Some(CopiedHistory {
                     copied,
@@ -93,14 +93,15 @@ impl CopiedHistory {
     }
 }
 
-/// The rows of `attributes` placed within `interval` on `timeproperty`.
+/// The rows of `attributes` that stand within `interval` on `timeproperty` for the
+/// groups they key.
 fn rows_of(attributes: Vec<AttributeNameKey>, timeproperty: TimeProp, interval: TimeInterval) -> Condition {
     Condition::all()
         .add(is_any_of(
             Expr::col((Ah, HistoryGrain::AttributeNameKey)),
             attributes.into_iter().map(AttributeNameKey::get),
         ))
-        .add(axis_window(Ah, timeproperty, &interval))
+        .add(within_interval(&placed_on(Ah, axis_column(timeproperty)), &interval))
 }
 
 /// Every instant before `window` ends: a value set later is in effect at none

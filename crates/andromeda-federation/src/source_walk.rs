@@ -397,6 +397,7 @@ mod tests {
             QueryDelivery,
             SourcePage,
             SourcePaging,
+            TemporalAnswer,
             TriggeringRequest,
         },
         result_budget::{ResultBudget, ResultBudgetExceeded, ResultLimits},
@@ -1431,11 +1432,30 @@ mod tests {
     /// Forward an aggregated temporal `type=Vehicle` query reading the sources'
     /// history to the end, under an instance budget of `instances`.
     async fn history_walk(service: &FederationService, instances: u32) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
+        budgeted_walk(service, "&format=aggregatedValues&aggrMethods=avg", instances, TemporalAnswer::Instances).await
+    }
+
+    /// Forward a temporal `type=Vehicle` query carrying `parameters`, its sources
+    /// walked for `asked` under an instance budget of `instances`.
+    async fn budgeted_walk(
+        service: &FederationService,
+        parameters: &str,
+        instances: u32,
+        asked: TemporalAnswer,
+    ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
         let query: TemporalQueryParameters =
-            serde_urlencoded::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=avg")
-                .expect("a valid temporal query");
+            serde_urlencoded::from_str(&format!("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z{parameters}")).expect("a valid temporal query");
         let entities = ResultBudget::new(limits(100, u32::MAX));
         let instances = InstanceBudget::new(NonZeroU32::new(instances).expect("a positive budget"));
+        let budget = HistoryBudget {
+            entities: &entities,
+            instances: &instances,
+        };
+        let paging = match asked {
+            TemporalAnswer::AsRequested => SourcePaging::Walk(&entities),
+            TemporalAnswer::Instances => SourcePaging::WalkHistory(budget),
+            TemporalAnswer::Scope => SourcePaging::WalkScope(budget),
+        };
         let context = ContextSpec::none();
         service
             .forward_temporal_query(
@@ -1451,10 +1471,7 @@ mod tests {
                     mode_filter: CsrModeFilter::All,
                     reach: SourceReach::Every,
                     entity_map: EntityMapInUse::None,
-                    paging: SourcePaging::WalkHistory(HistoryBudget {
-                        entities: &entities,
-                        instances: &instances,
-                    }),
+                    paging,
                     refused: RefusedAggregate::Reported,
                 },
             )
@@ -1600,6 +1617,33 @@ mod tests {
             Err(QueryForwardingError::TooManyResults(exceeded)) => panic!("the entities fit their budget: {exceeded}"),
             Err(QueryForwardingError::Federation(error)) => panic!("the walk must be refused for its instances, not fail: {error}"),
             Ok(outcome) => panic!("the walk must be refused, it gathered {:?}", speed_values(&outcome)),
+        }
+    }
+
+    /// No `lastN` bounds the Scope history an answer carries, so its events are
+    /// charged to the instance budget, and an answer that stops short of the one
+    /// instance asked for of each Attribute is not resumed.
+    #[tokio::test]
+    async fn the_events_of_a_scope_history_are_charged_as_instances_are() {
+        let entity = json!([{
+            "id": "urn:ngsi-ld:Vehicle:1",
+            "type": "Vehicle",
+            "scope": [
+                {"type": "Property", "value": "/a", "observedAt": "2020-01-01T00:00:00Z"},
+                {"type": "Property", "value": "/b", "observedAt": "2020-01-02T00:00:00Z"}
+            ],
+            "speed": [{"type": "Property", "value": 1, "observedAt": "2020-01-02T00:00:00Z"}]
+        }]);
+        for (maximum, gathered) in [(3, true), (2, false)] {
+            let source = source().await;
+            let answer = ResponseTemplate::new(StatusCode::PARTIAL_CONTENT)
+                .set_body_raw(sonic_rs::to_vec(&entity).expect("the page serializes"), "application/json")
+                .insert_header("content-range", "DateTime 2020-01-02T00:00:00Z-2020-01-01T00:00:00Z/*");
+            answer_in_turn(&source, "GET", TEMPORAL_PATH, [answer]).await;
+            let service = service(registration(&source, &["queryTemporal"]));
+            let outcome = budgeted_walk(&service, "&lastN=1", maximum, TemporalAnswer::Scope).await;
+            pretty_assertions::assert_eq!(outcome.is_ok(), gathered, "{maximum}");
+            pretty_assertions::assert_eq!(received(&source).await.len(), 1);
         }
     }
 }

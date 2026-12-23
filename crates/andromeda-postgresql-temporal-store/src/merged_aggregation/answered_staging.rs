@@ -40,9 +40,8 @@ type Grain = (AttributeName, Option<Identifier>);
 impl TemporalRepository {
     /// Settle `answered` with the copied local rows, take out the ones another
     /// version stands in place of, and stage the answered instances that stand
-    /// as `writes` says: apart those that do not meet the restriction of `entity`,
-    /// and the deletions of an attribute that keys the groups. Answers why an
-    /// answered instance was left out, when one was.
+    /// as `writes` says, the deletions of an attribute among them where it keys the
+    /// groups. Answers why an answered instance was left out, when one was.
     ///
     /// # Errors
     ///
@@ -67,9 +66,10 @@ impl TemporalRepository {
         let MergedInstances {
             displaced,
             aggregated,
-            keys,
+            mut keys,
+            deletions,
             refusal,
-        } = answered.settle(held, entity.restriction, writes.joining.recorded_at());
+        } = answered.settle(held, writes.joining.recorded_at());
         let keys_groups = |row: &TemporalHistoryRow| value_keys(compiled).any(|key| key.reading.attribute().as_str() == row.attribute_name.as_str());
         keys.extend(deletions.into_iter().filter(keys_groups));
         let keys = keys;

@@ -106,7 +106,7 @@ impl ForwardedQuery {
         };
         let selectors = client.selectors();
         let mut queries: Vec<ForwardedQuery> = Vec::new();
-        for block in &registration.coverage.information {
+        for block in registration.coverage.information.iter().filter(|block| answer.is_offered_by(block, client)) {
             for selector in selectors.iter() {
                 if let Some(query) = forwarding.for_block(selector, block).await?
                     && !queries.contains(&query)
@@ -1044,6 +1044,32 @@ mod tests {
             continuation,
             vec!["timerel=after&timeAt=2020-01-01T00%3A00%3A00Z&options=sysAttrs&join=inline&joinLevel=2&containedBy=urn%3Angsi-ld%3ABuilding%3A1".to_string()]
         );
+    }
+
+    /// Clause 4.3.6.1: a source is asked for the names its registration declares
+    /// alone, and an answer to those holds no Scope. So the Scope is asked of a
+    /// block that declares whole entities, and by a query of one that names it.
+    #[tokio::test]
+    async fn the_scope_is_asked_of_the_blocks_that_offer_it() {
+        let scope = "https://uri.etsi.org/ngsi-ld/scope";
+        let blocks = registration(&json!([
+            {"entities": [{"type": VEHICLE}], "propertyNames": [SPEED]},
+            {"entities": [{"type": VEHICLE, "idPattern": "urn:ngsi-ld:Vehicle:.*"}]},
+            {"entities": [{"type": VEHICLE}], "relationshipNames": [FUEL], "propertyNames": [scope]}
+        ]));
+        let id = uri(VEHICLE_X);
+        let params = temporal_query("type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00Z&lastN=1");
+        let window = "timerel=after&timeAt=2024-01-01T00%3A00%3A00Z&lastN=1&options=sysAttrs";
+        let scope = |client| narrow_answering(client, &blocks, SplitEntities::Complete, TemporalAnswer::Scope);
+        pretty_assertions::assert_eq!(
+            strings(&scope(ClientQuery::TemporalQuery(&params)).await),
+            [
+                format!("type=Vehicle&idPattern=urn%3Angsi-ld%3AVehicle%3A.*&limit=1000&{window}"),
+                format!("type=Vehicle&limit=1000&attrs=scope%2Cfuel&{window}"),
+            ]
+        );
+        let retrieved = strings(&scope(temporal_retrieve(&id, &params, TemporalTraversal::WalkedHere)).await);
+        pretty_assertions::assert_eq!(retrieved, [window]);
     }
 
     /// Table 6.19.3.1-1: the entity is named by the path and one history is no

@@ -66,6 +66,9 @@ pub mod intent_drain;
 mod intent_preparation;
 /// How a rejected temporal append intent is rescheduled and when it is stuck.
 pub mod intent_retry_policy;
+/// Where the instances that key the groups of an aggregate stand, and which of
+/// them say what is in effect in a window.
+pub mod key_placement;
 /// The instant the Attributes of an aggregated entity end at, as the latest instance of each says.
 pub mod latest_instants;
 /// Clause 4.5.23 join over the temporal evolution of Linked Entities.

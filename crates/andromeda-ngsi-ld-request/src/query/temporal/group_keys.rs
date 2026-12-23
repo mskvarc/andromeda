@@ -9,13 +9,22 @@
 //! of its own, and as they are: a value is in effect whatever the filters, the
 //! `datasetId`s and the projection of the query keep of the aggregated ones.
 //!
+//! A deletion ends the value of a key. It has a `deletedAt` and, made through the
+//! Core API, no `observedAt`, `createdAt` or `modifiedAt` (clause 4.5.7), so no
+//! other request brings it: it is asked for on `deletedAt`.
+//!
 //! The Scope is no Attribute. Clause 5.7.4.4 selects an Entity by its Attribute
 //! instances alone and `attrs` names no Scope in a retrieval (Table 6.19.3.1-1),
-//! so a holder gives its Scope with any answer that names no Attribute, and only
-//! for an Entity it holds an Attribute instance of in the interval asked about. The
-//! Scope may change where no instance does, so it is asked for over every instant
-//! before the window ends rather than over the window. `lastN` leaves it whole:
-//! clause 5.7.4.4 counts Attribute instances with it.
+//! so a holder gives its Scope with an answer that names no Attribute, and only
+//! for an Entity it holds an Attribute instance of in the interval asked about.
+//! An instance may carry no `observedAt`, and each has a `createdAt` (clause 4.8),
+//! so the Scope is asked for on that, over every instant: the events come with
+//! their `observedAt`, and are placed on the axis of the query here. `lastN`
+//! leaves the Scope whole, since clause 5.7.4.4 counts Attribute instances with it.
+//!
+//! The events one request wrote share a `createdAt`, and a holder may answer
+//! those at one instant as one event. It is then asked for them on `observedAt`,
+//! which tells them apart ([`ScopeDating`]).
 
 use crate::query::temporal::TemporalQueryParameters;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
@@ -29,6 +38,18 @@ const EARLIEST: DateTime<Utc> = match DateTime::from_timestamp(-62_135_596_800, 
     Some(instant) => instant,
     None => DateTime::<Utc>::UNIX_EPOCH,
 };
+
+/// Every instant, as an interval a query may state: it needs a `timerel`.
+const EVERY_INSTANT: TimeInterval = TimeInterval::After(EARLIEST);
+
+/// The Temporal Property a holder is asked for a Scope history on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeDating {
+    /// `createdAt`, which every instance of the Entity carries.
+    Creation,
+    /// `observedAt`, which tells apart the events of one request.
+    Observation,
+}
 
 impl TemporalQueryParameters {
     /// The attributes `aggrGroupBy` keys by the value in effect of, each once,
@@ -94,29 +115,33 @@ impl TemporalQueryParameters {
         Some(self.asking_keys(latest, attributes, entities))
     }
 
-    /// The query for the Scope events placed before the window of this one ends,
-    /// of the `entities` its selection has already matched. The latest instance of
-    /// each Attribute comes with them; `None` on `deletedAt`, where removals alone
-    /// stand and no Scope is in force.
+    /// The query for the deletions of `attributes` made before the window of this
+    /// one ends, of the `entities` its selection has already matched; `None` on
+    /// `deletedAt`, where no value is in effect.
     #[must_use]
-    pub fn scope_events_before_the_end(&self, entities: Vec<Identifier>) -> Option<TemporalQueryParameters> {
-        let window = self.window().ok()?;
-        let interval = window
-            .interval
-            .closing()
-            .map_or(TimeInterval::After(EARLIEST), |closing| TimeInterval::Before(*closing));
-        match window.timeproperty {
-            TimeProp::Observed | TimeProp::Created | TimeProp::Modified => {}
-            TimeProp::Deleted => return None,
-        }
-        let (timerel, time_at, _) = interval.parts();
-        let whole = TemporalQueryParameters::builder()
-            .timerel(timerel)
-            .time_at(time_at)
-            .timeproperty(self.timeproperty)
-            .last_n(Some(NonZeroU32::MIN))
-            .build();
-        Some(self.of_the_selection(whole, entities))
+    pub fn key_deletions_before_the_end(&self, attributes: &[AttributeName], entities: Vec<Identifier>) -> Option<TemporalQueryParameters> {
+        let window = self.window().ok().filter(|window| sets_a_key(window.timeproperty))?;
+        let closing = window.interval.closing().copied();
+        let deletions = whole_history(closing.map_or(EVERY_INSTANT, TimeInterval::Before), TimeProp::Deleted);
+        Some(self.asking_keys(deletions, attributes, entities))
+    }
+
+    /// The query for the Scope history of the `entities` the selection of this one
+    /// has already matched, asked for on the property `dating` names. The latest
+    /// instance of each Attribute comes with it; `None` on `deletedAt`, where
+    /// removals alone stand and no Scope is in force.
+    #[must_use]
+    pub fn scope_history(&self, dating: ScopeDating, entities: Vec<Identifier>) -> Option<TemporalQueryParameters> {
+        self.window().ok().filter(|window| sets_a_key(window.timeproperty))?;
+        let mut history = whole_history(
+            EVERY_INSTANT,
+            match dating {
+                ScopeDating::Creation => TimeProp::Created,
+                ScopeDating::Observation => TimeProp::Observed,
+            },
+        );
+        history.last_n = Some(NonZeroU32::MIN);
+        Some(self.of_the_selection(history, entities))
     }
 
     /// `asking` for `attributes` of `entities`, under the entity selection and
@@ -138,10 +163,30 @@ impl TemporalQueryParameters {
     }
 }
 
+/// Whether an instance or a Scope event placed on `timeproperty` can set a key: a
+/// deletion alone is placed on `deletedAt`.
+const fn sets_a_key(timeproperty: TimeProp) -> bool {
+    match timeproperty {
+        TimeProp::Observed | TimeProp::Created | TimeProp::Modified => true,
+        TimeProp::Deleted => false,
+    }
+}
+
+/// The query for what stands in `interval` on `timeproperty`.
+fn whole_history(interval: TimeInterval, timeproperty: TimeProp) -> TemporalQueryParameters {
+    let (timerel, time_at, end_time_at) = interval.parts();
+    TemporalQueryParameters::builder()
+        .timerel(timerel)
+        .time_at(time_at)
+        .end_time_at(end_time_at)
+        .timeproperty(Some(timeproperty))
+        .build()
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::query::temporal::TemporalQueryParameters;
-    use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::rendering::instant_text, time_rel::TimeRel};
+    use crate::query::temporal::{TemporalQueryParameters, group_keys::ScopeDating};
+    use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::rendering::instant_text, time_prop::TimeProp, time_rel::TimeRel};
     use pretty_assertions::assert_eq;
     use std::num::NonZeroU32;
 
@@ -196,35 +241,59 @@ mod tests {
         assert_eq!(before.time_at.map(instant_text).as_deref(), Some("2026-11-06T08:00:00Z"));
     }
 
-    /// A Scope may change, and be in force, where its holder has no Attribute
-    /// instance, and the holder selects the Entity by those (clause 5.7.4.4).
+    /// Clause 5.7.4.4 selects an Entity by its Attribute instances, which may carry
+    /// no `observedAt`, so the Scope is asked for on `createdAt` whatever the
+    /// window of the query is and whichever property it reads.
     #[test]
-    fn the_scope_is_asked_for_over_every_instant_before_the_end_and_with_no_attribute() {
+    fn the_scope_is_asked_for_over_every_instant_and_with_no_attribute() {
+        for window in [WINDOW, "timerel=before&timeAt=2026-11-06T09:00:00Z&timeproperty=modifiedAt"] {
+            let client = query(&format!(
+                "type=Truck&attrs=speed&q=speed%3E5&scopeQ=/x&csf=region==1&{window}&format=groupedValues&aggrGroupBy=scope"
+            ));
+            for (dating, timeproperty) in [(ScopeDating::Creation, TimeProp::Created), (ScopeDating::Observation, TimeProp::Observed)] {
+                let asked = client.scope_history(dating, vec![truck()]).expect("a Scope may be in force");
+                assert_eq!(
+                    (asked.timerel, asked.time_at.map(instant_text).as_deref(), asked.end_time_at),
+                    (Some(TimeRel::After), Some("0001-01-01T00:00:00Z"), None),
+                    "{window}"
+                );
+                assert_eq!((asked.timeproperty, asked.last_n), (Some(timeproperty), Some(NonZeroU32::MIN)));
+                assert_eq!(asked.id.as_deref(), Some([truck()].as_slice()));
+                assert_eq!((&asked.entity_type, &asked.csf), (&client.entity_type, &client.csf));
+                assert!(asked.attrs.is_none() && asked.q.is_none() && asked.scope_q.is_none() && asked.format.is_none());
+            }
+        }
+    }
+
+    /// Clause 4.5.7: a deletion carries `deletedAt`, and of those before the window
+    /// ends each may have ended the value in effect.
+    #[test]
+    fn the_deletions_of_a_key_are_asked_for_on_the_property_that_dates_them() {
         for (window, relation, instant) in [
             (WINDOW, TimeRel::Before, "2026-11-06T12:00:00Z"),
             ("timerel=before&timeAt=2026-11-06T09:00:00Z", TimeRel::Before, "2026-11-06T09:00:00Z"),
             ("timerel=after&timeAt=2026-11-06T09:00:00Z", TimeRel::After, "0001-01-01T00:00:00Z"),
         ] {
-            let client = query(&format!(
-                "type=Truck&attrs=speed&q=speed%3E5&scopeQ=/x&csf=region==1&timeproperty=modifiedAt&{window}&format=groupedValues&aggrGroupBy=scope"
-            ));
-            let asked = client.scope_events_before_the_end(vec![truck()]).expect("a Scope may be in force");
+            let client = query(&format!("type=Truck&attrs=speed&q=speed%3E5&{window}&format=groupedValues&aggrGroupBy=zone"));
+            let keys = client.value_key_attributes();
+            let asked = client.key_deletions_before_the_end(&keys, vec![truck()]).expect("a value may be in effect");
             assert_eq!(
                 (asked.timerel, asked.time_at.map(instant_text).as_deref()),
                 (Some(relation), Some(instant)),
                 "{window}"
             );
-            assert_eq!((asked.end_time_at, asked.last_n), (None, Some(NonZeroU32::MIN)));
-            assert_eq!((asked.timeproperty, asked.id.as_deref()), (client.timeproperty, Some([truck()].as_slice())));
-            assert_eq!((&asked.entity_type, &asked.csf), (&client.entity_type, &client.csf));
-            assert!(asked.attrs.is_none() && asked.q.is_none() && asked.scope_q.is_none() && asked.format.is_none());
+            assert_eq!((asked.timeproperty, asked.last_n), (Some(TimeProp::Deleted), None));
+            assert_eq!((asked.attrs.as_deref(), asked.q.is_none()), (Some(keys.as_slice()), true));
         }
     }
 
     #[test]
-    fn no_scope_is_asked_for_where_removals_alone_stand() {
-        let client = query(&format!("type=Truck&timeproperty=deletedAt&{WINDOW}&format=groupedValues&aggrGroupBy=scope"));
-        assert!(client.scope_events_before_the_end(vec![truck()]).is_none());
+    fn nothing_is_asked_for_where_deletions_alone_stand() {
+        let client = query(&format!(
+            "type=Truck&timeproperty=deletedAt&{WINDOW}&format=groupedValues&aggrGroupBy=scope,zone"
+        ));
+        assert!(client.scope_history(ScopeDating::Creation, vec![truck()]).is_none());
+        assert!(client.key_deletions_before_the_end(&client.value_key_attributes(), vec![truck()]).is_none());
     }
 
     #[test]

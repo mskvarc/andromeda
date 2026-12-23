@@ -129,6 +129,7 @@ fn aggregated(local: &TemporalDocument, answers: &[TemporalDocument], window: Te
         displaced,
         aggregated,
         keys,
+        deletions: _,
         refusal,
     } = answered.settle(held, None, at(23));
     assert!(keys.is_empty() && refusal.is_none(), "{keys:?} {refusal:?}");
@@ -282,6 +283,21 @@ async fn an_attribute_left_out_of_the_response_keys_the_groups_alone() {
     let names = |rows: &[TemporalHistoryRow]| rows.iter().map(|row| row.attribute_name.to_string()).collect::<Vec<_>>();
     assert_eq!(names(&merged.aggregated), ["https://example.com/speed"]);
     assert_eq!(names(&merged.keys), ["https://example.com/brand"]);
+}
+
+/// A deletion is of no aggregate and ends the value of a key, so it is handed
+/// over apart whichever way it was answered.
+#[tokio::test]
+async fn a_deletion_is_apart_from_the_instances_of_either_kind() {
+    let aggregated = part(&[deleted(instance(Some("a"), 1, Some(13), 1), 13)], &[]).await;
+    let key = part(&[], &[instance(Some("b"), 2, Some(8), 1), deleted(instance(Some("c"), 3, Some(9), 1), 9)]).await;
+    let answered = AnsweredInstances::within(vec![aggregated], vec![key], day(), &ReturnedAttributes::Every);
+    let merged = answered.settle(Vec::new(), None, at(23));
+    let deleted_at: Vec<_> = merged.deletions.iter().map(|row| row.value.deleted_at()).collect();
+    assert_eq!(
+        (merged.aggregated.len(), merged.keys.len(), deleted_at),
+        (0, 1, vec![Some(at(13)), Some(at(9))])
+    );
 }
 
 /// A store looks for the instance an answer names by its identity, and for one

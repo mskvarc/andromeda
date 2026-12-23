@@ -26,7 +26,13 @@ pub fn or_end_of_time(instant: SimpleExpr) -> SimpleExpr {
 /// that is absent when `instant` is NULL.
 #[must_use]
 pub fn or_start_of_time(instant: SimpleExpr) -> SimpleExpr {
-    Func::coalesce([instant, Expr::cust(START_OF_TIME)]).into()
+    Func::coalesce([instant, start_of_time()]).into()
+}
+
+/// PostgreSQL: `'-infinity'::timestamptz`, the instant before every real one.
+#[must_use]
+pub fn start_of_time() -> SimpleExpr {
+    Expr::cust(START_OF_TIME)
 }
 
 #[cfg(test)]

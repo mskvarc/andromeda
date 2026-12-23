@@ -16,14 +16,16 @@
 //!   they add no key column. The reader supplies the identifier, and the service
 //!   that knows the types of every part names the type.
 //! - `scope` keys on the Scope in force at the row's instant
-//!   ([`crate::scope_in_force`]), in the two columns of a value-in-effect key.
+//!   ([`crate::scope_in_force`]), by the span of the Scope history it lies in
+//!   ([`crate::key_spans`]). It is answered in the two columns of a
+//!   value-in-effect key.
 //! - A calendar or cyclic bucket keys on the instant the row carries on the
 //!   Temporal Property the term names, truncated or folded. That property may
 //!   be another than the axis of the query, and a row carrying none is keyed
 //!   `NULL`, the absent key.
 //! - A value-in-effect key correlates the attribute's value at each instant
-//!   through a `JOIN LATERAL` selecting the instance whose axis value is the
-//!   greatest not after the aggregated row's (the "in effect at t" rule). It
+//!   through a `JOIN LATERAL` selecting the instance in effect there, as
+//!   [`crate::in_effect_order`] says. It
 //!   keys on the text its group is answered under ([`crate::group_key_text`]),
 //!   `@none` where no value is in effect, so the values of one key are
 //!   aggregated together and no key is answered twice. Beside the text it keys
@@ -40,7 +42,9 @@ use crate::{
     group_key_form::GroupKeyForm,
     group_key_term::ValueKeyColumns,
     group_key_text::or_absent_key,
-    scope_in_force::join_scope_in_force,
+    in_effect_order::{in_effect_among, placed_on},
+    key_spans::GroupOfSpan,
+    scope_in_force::scope_spans,
 };
 use andromeda_ngsi_ld_query::temporal::grouping::{
     bucket_term::{BucketKind, BucketTerm},
@@ -59,8 +63,8 @@ use andromeda_postgresql_seaquery::{
     date_field::{date_part, date_trunc},
     literal::false_literal,
 };
-use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, tombstone::carries_a_value};
-use sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement, SimpleExpr};
+use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
+use sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Query, SelectStatement, SimpleExpr};
 
 /// Which facets an `aggrGroupBy` promotes to group keys, for the mixed-group
 /// guard, computed from the grouping alone so the SQL builder and the reader
@@ -102,8 +106,8 @@ fn group_key_form_alias(index: usize) -> Alias {
     Alias::new(group_key_form_column(index))
 }
 
-/// The alias the value or the Scope in effect term `index` keys on is joined
-/// under.
+/// The alias the value in effect or the span of the Scope term `index` keys on is
+/// joined under.
 fn value_key_alias(index: usize) -> Alias {
     Alias::new(format!("gk{index}"))
 }
@@ -151,8 +155,9 @@ pub fn apply_grouping(
                 // rows read back.
             }
             CompiledGroupKey::Member(EntityMember::Scope) => {
-                let key = join_scope_in_force(select, value_key_alias(index), axis);
-                keys.extend(project_key_in_effect(select, index, key));
+                let GroupOfSpan { place, text, form } = scope_spans().join(select, &value_key_alias(index), Expr::col((Ah, axis)));
+                select.expr_as(text, group_key_alias(index)).expr_as(form, group_key_form_alias(index));
+                keys.push(place);
             }
             CompiledGroupKey::Member(EntityMember::UnitCode) => keys.push(Expr::col((Ah, AttributeHistory::UnitCodeId))),
             CompiledGroupKey::Bucket(TimeBucket { timeproperty, term }) => {
@@ -178,9 +183,8 @@ pub fn apply_grouping(
     keys
 }
 
-/// Project the text and the form of `key`, which is SQL `NULL` at an instant
-/// nothing is in effect at, as term `index`, and answer the two columns to group
-/// by.
+/// Project the text and the form of `key`, which is SQL `NULL` at an instant no
+/// value is in effect at, as term `index`, and answer the two columns to group by.
 fn project_key_in_effect(select: &mut SelectStatement, index: usize, key: ValueKeyColumns) -> [SimpleExpr; 2] {
     let text = or_absent_key(key.text);
     let form: SimpleExpr = Func::coalesce([key.form, GroupKeyForm::Text.literal()]).into();
@@ -204,12 +208,10 @@ struct InEffect<'k> {
 /// Join the value in effect at each aggregated instant for one value key, and
 /// answer the key it gives the row.
 ///
-/// Reads the history of the aggregated entity, which `of` names: the instance
-/// of the key attribute whose axis value is the greatest one not after the
-/// aggregated row's axis value (clause 4.8; the "in effect at t" rule). A
-/// tombstone carries no value, so it is excluded.
-/// The key and its form are SQL `NULL` at an instant that finds no instance, and
-/// where the instance holds nothing at the path.
+/// Reads the history of the aggregated entity, which `of` names: the instances of
+/// the key attribute placed not after the aggregated row, of which the one in
+/// effect keys it. The key and its form are SQL `NULL` at an instant no value is in
+/// effect at, and where the instance holds nothing at the path.
 fn join_value_in_effect(
     select: &mut SelectStatement,
     index: usize,
@@ -226,14 +228,12 @@ fn join_value_in_effect(
     let of_attribute = path.map_or_else(false_literal, |path| {
         Expr::col((row.clone(), HistoryGrain::AttributeNameKey)).eq(path.attribute().get())
     });
-    let mut in_effect = Query::select();
-    in_effect
+    let mut earlier = Query::select();
+    earlier
         .from(attribute_rows(branch, of, row.clone()))
         .and_where(of_attribute)
-        .and_where(carries_a_value(row.clone()))
-        .and_where(Expr::col((row.clone(), axis)).lte(Expr::col((Ah, axis))))
-        .order_by((row, axis), Order::Desc)
-        .limit(1);
+        .and_where(placed_on(row.clone(), axis).lte(Expr::col((Ah, axis))));
+    let in_effect = in_effect_among(earlier, &row, axis);
     let mut lateral = match target {
         Some(target) => Query::select().from_subquery(target.read_from(in_effect), history.clone()).to_owned(),
         None => in_effect,

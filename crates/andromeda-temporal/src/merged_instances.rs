@@ -17,7 +17,8 @@
 //! leaves out. They settle
 //! among themselves after the aggregated ones, and one that is another version
 //! of an aggregated instance keys nothing: an instance has one version in an
-//! answer, the one the answer shows.
+//! answer, the one the answer shows. A deletion is no instance an aggregate reads,
+//! wherever it was answered, and ends the value of the key it is of.
 
 /// The instances held here that an answered one may be.
 pub mod held_instance;
@@ -25,6 +26,7 @@ pub mod held_instance;
 use crate::{
     answered_history::{AnsweredHistory, history_of},
     error::TemporalError,
+    key_placement::retain_in_effect,
     merged_instances::held_instance::{HeldInstance, HeldOfAttribute, HeldParts},
     split_narrowing::EntityRestriction,
 };
@@ -38,10 +40,7 @@ use andromeda_ngsi_ld_model::temporal::{
     TemporalHistoryRow,
     temporal_document::{TemporalDocument, settled_instances::SettledInstances},
 };
-use andromeda_ngsi_ld_query::{
-    projection::returned_attributes::ReturnedAttributes,
-    temporal::window::{TemporalWindow, TimeInterval},
-};
+use andromeda_ngsi_ld_query::{projection::returned_attributes::ReturnedAttributes, temporal::window::TemporalWindow};
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
@@ -93,6 +92,9 @@ pub struct MergedInstances {
     pub aggregated: Vec<TemporalHistoryRow>,
     /// The answered instances that key the groups alone.
     pub keys: Vec<TemporalHistoryRow>,
+    /// The answered deletions, which end the value of a key and are none of the
+    /// instances aggregated.
+    pub deletions: Vec<TemporalHistoryRow>,
     /// Why the first answered instance left out for being none the model admits
     /// is none; `None` when every one reads.
     pub refusal: Option<TemporalError>,
@@ -100,10 +102,9 @@ pub struct MergedInstances {
 
 impl AnsweredInstances {
     /// The instances of `aggregated` that lie in `window`, as the merge of a
-    /// listing narrows every part, and those of `keys` placed before it ends:
-    /// one placed later is in effect at none of its instants. Those of an
-    /// Attribute that is not `returned` key the groups alone, whichever part
-    /// they came in.
+    /// listing narrows every part, and those of `keys` in effect at an instant of
+    /// it. Those of an Attribute that is not `returned` key the groups alone,
+    /// whichever part they came in.
     #[must_use]
     pub fn within(
         mut aggregated: Vec<TemporalDocument>,
@@ -119,17 +120,8 @@ impl AnsweredInstances {
             }
         }
         keys.extend(answered_keys);
-        let in_effect = TemporalWindow::builder()
-            .timeproperty(window.timeproperty)
-            .interval(
-                window
-                    .interval
-                    .closing()
-                    .map_or(TimeInterval::Unbounded, |closing| TimeInterval::Before(*closing)),
-            )
-            .build();
         for part in &mut keys {
-            part.retain_within(in_effect);
+            retain_in_effect(part, window);
         }
         AnsweredInstances { aggregated, keys }
     }
@@ -195,12 +187,22 @@ impl AnsweredInstances {
         }
         displaced.append(&mut merged.displaced);
         displaced.extend(settled_keys.displaced);
-        let AnsweredHistory { rows: aggregated, refusal } = history_of(merged.standing, recorded_at);
-        let AnsweredHistory { rows: keys, refusal: of_a_key } = history_of(settled_keys.standing, recorded_at);
+        let AnsweredHistory {
+            rows: aggregated,
+            mut deletions,
+            refusal,
+        } = history_of(merged.standing, recorded_at);
+        let AnsweredHistory {
+            rows: keys,
+            deletions: of_the_keys,
+            refusal: of_a_key,
+        } = history_of(settled_keys.standing, recorded_at);
+        deletions.extend(of_the_keys);
         MergedInstances {
             displaced,
             aggregated,
             keys,
+            deletions,
             refusal: refusal.or(of_a_key),
         }
     }

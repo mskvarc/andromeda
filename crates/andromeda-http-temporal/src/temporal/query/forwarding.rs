@@ -82,6 +82,9 @@ pub(crate) enum HistoryReach {
     /// the client asked for: an aggregate of an entity held in several parts
     /// is one of its merged instances (clause 5.7.4.4).
     Complete,
+    /// The Scope history each source holds of the entities the query names, from
+    /// the sources that offer it.
+    Scope,
 }
 
 /// How a temporal query reaches the context sources that hold the rest of the
@@ -246,9 +249,8 @@ pub(crate) async fn forward_temporal_history(
     // Only a refused aggregate is asked for again; a source refusing its instances fails.
     let refused = match (reach, AggregateGap::of(params, split)) {
         (HistoryReach::AsAnswered, AggregateGap::Refusal | AggregateGap::Omission) => RefusedAggregate::AskedAgain,
-        (HistoryReach::AsAnswered, AggregateGap::Closed) | (HistoryReach::Complete, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => {
-            RefusedAggregate::Reported
-        }
+        (HistoryReach::AsAnswered, AggregateGap::Closed)
+        | (HistoryReach::Complete | HistoryReach::Scope, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => RefusedAggregate::Reported,
     };
     let entity_map = EntityMapInUse::from(map_use);
     let (asked, entity_map) = match round {
@@ -257,12 +259,14 @@ pub(crate) async fn forward_temporal_history(
     };
     let budget = ResultBudget::new(forwarding.result_limits());
     let instances = InstanceBudget::new(forwarding.max_query_instances());
+    let both = HistoryBudget {
+        entities: &budget,
+        instances: &instances,
+    };
     let paging = match reach {
         HistoryReach::AsAnswered => SourcePaging::Walk(&budget),
-        HistoryReach::Complete => SourcePaging::WalkHistory(HistoryBudget {
-            entities: &budget,
-            instances: &instances,
-        }),
+        HistoryReach::Complete => SourcePaging::WalkHistory(both),
+        HistoryReach::Scope => SourcePaging::WalkScope(both),
     };
     let forwarded = forwarding
         .forward_temporal_query(

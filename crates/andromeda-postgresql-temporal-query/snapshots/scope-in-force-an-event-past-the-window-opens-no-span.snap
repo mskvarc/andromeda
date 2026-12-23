@@ -4,62 +4,137 @@ source: crates/andromeda-postgresql-temporal-query/src/scope_in_force.rs
 WITH
 "scope_in_force" AS MATERIALIZED (
   SELECT
-    "placed_event"."set_at",
-    LEAD("placed_event"."set_at") OVER (
+    array_agg("span"."opens_at"
       ORDER BY
-        "placed_event"."set_at" ASC) AS "superseded_at",
-    MIN("placed_event"."spelling") AS "spelling",
-    (
-      CASE
-        WHEN (
-          (COUNT(DISTINCT "placed_event"."scope_path")) > (1)
-        ) THEN 2
-        ELSE 0
-      END
-    ) AS "form"
+        "span"."opens_at") AS "opens_at",
+    array_agg(
+      "span"."key_place"::integer
+      ORDER BY
+        "span"."opens_at"
+    ) AS "key_place",
+    array_agg("span"."key_text"
+      ORDER BY
+        "span"."key_place") AS "key_text",
+    array_agg("span"."key_form"
+      ORDER BY
+        "span"."key_place") AS "key_form"
   FROM
     (
       SELECT
-        "sh"."modified_at" AS "set_at",
-        "sh"."scope_path",
-        MIN("sh"."verbatim_scope_path") OVER (
-          PARTITION BY
-            "sh"."scope_path") AS "spelling"
+        "opens_at",
+        "key_text",
+        "key_form",
+        RANK() OVER (
+          ORDER BY
+            "key_text" ASC, "key_form" ASC) AS "key_place"
       FROM
         (
           SELECT
-            "re"."id" AS "entity_id",
-            "rsh"."recorded_at",
-            "rsh"."write_id",
-            "rsh"."write_ordinal",
-            "rsh"."value_kind",
-            "rsh"."observed_at",
-            "rsh"."created_at",
-            "rsh"."modified_at",
-            "rsh"."deleted_at",
-            "rsh"."scope_path",
-            "rsh"."verbatim_scope_path"
-          FROM
-            "scope_history" AS "rsh"
-            JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
-          WHERE
-            "re"."id" = $1
-        ) AS "sh"
-      WHERE
-        "sh"."modified_at" < $2
-    ) AS "placed_event"
-  GROUP BY
-    "placed_event"."set_at"
+            '-infinity'::timestamptz AS "opens_at",
+            '@none' AS "key_text",
+            0 AS "key_form"
+          UNION ALL
+          (
+            SELECT
+              "change"."opens_at",
+              COALESCE("change"."key_text", '@none'),
+              COALESCE("change"."key_form", 0)
+            FROM
+              (
+                SELECT
+                  "placed_event"."opens_at",
+                  MIN("placed_event"."key_text") AS "key_text",
+                  (
+                    CASE
+                      WHEN (
+                        (COUNT(DISTINCT "placed_event"."scope_path")) > (1)
+                      ) THEN 2
+                      ELSE 0
+                    END
+                  ) AS "key_form"
+                FROM
+                  (
+                    SELECT
+                      COALESCE("sh"."modified_at", "sh"."deleted_at") AS "opens_at",
+                      "sh"."scope_path",
+                      ('/') || substring("sh"."verbatim_scope_path", '^/?(.*)$') AS "key_text",
+                      RANK() OVER (
+                        PARTITION BY
+                          COALESCE("sh"."modified_at", "sh"."deleted_at")
+                        ORDER BY
+                          COALESCE("sh"."observed_at", "sh"."deleted_at") DESC NULLS LAST
+                      ) AS "recency"
+                    FROM
+                      (
+                        SELECT
+                          "re"."id" AS "entity_id",
+                          "rsh"."recorded_at",
+                          "rsh"."write_id",
+                          "rsh"."write_ordinal",
+                          "rsh"."value_kind",
+                          "rsh"."observed_at",
+                          "rsh"."created_at",
+                          "rsh"."modified_at",
+                          "rsh"."deleted_at",
+                          "rsh"."scope_path",
+                          "rsh"."verbatim_scope_path"
+                        FROM
+                          "scope_history" AS "rsh"
+                          JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
+                        WHERE
+                          "re"."id" = $1
+                      ) AS "sh"
+                    WHERE
+                      COALESCE("sh"."modified_at", "sh"."deleted_at") < $2
+                  ) AS "placed_event"
+                WHERE
+                  "placed_event"."recency" = (1)
+                GROUP BY
+                  "placed_event"."opens_at"
+              ) AS "change"
+          )
+        ) AS "change"
+    ) AS "span"
 )
 SELECT
-  "gk0"."spelling",
-  "gk0"."form"
+  (
+    (
+      SELECT
+        "key_text"
+      FROM
+        "scope_in_force"
+    )
+  )["gk0"."key_place"],
+  (
+    (
+      SELECT
+        "key_form"
+      FROM
+        "scope_in_force"
+    )
+  )["gk0"."key_place"]
 FROM
   "rows" AS "ah"
-  LEFT JOIN "scope_in_force" AS "gk0" ON "ah"."modified_at" >= "gk0"."set_at"
-  AND (
-    "gk0"."superseded_at" IS NULL
-    OR "ah"."modified_at" < "gk0"."superseded_at"
-  )
+  JOIN LATERAL (
+    SELECT
+      (
+        (
+          SELECT
+            "key_place"
+          FROM
+            "scope_in_force"
+        )
+      )[
+        width_bucket(
+          "ah"."modified_at",
+          (
+            SELECT
+              "opens_at"
+            FROM
+              "scope_in_force"
+          )
+        )
+      ] AS "key_place"
+  ) AS "gk0" ON TRUE
 1: String 'urn:ngsi-ld:Van:1'
 2: ChronoDateTimeUtc '2026-11-06 12:00:00.000000 +00:00'

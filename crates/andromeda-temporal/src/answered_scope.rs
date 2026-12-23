@@ -5,12 +5,17 @@
 //! part of the Entity states it, so every event of every answer counts: those of
 //! the parts it is aggregated over, and those asked for to key it alone. The
 //! place of an event is the one the merge of the parts gives it, a removal
-//! without an instant on the axis standing at the instant it was deleted.
+//! without an instant on the axis standing at the instant it was deleted. The
+//! instant it was observed at stands beside it, which tells apart the events a
+//! request gave one `createdAt`.
+//!
+//! A holder asked on `createdAt` may answer the events of one request as one, in
+//! the Scopes of all of them or, where one is a removal, as that alone.
 
 use crate::{error::TemporalError, merged_instances::AnsweredInstances, reified_scope::value_observations, scope_observation::ScopeObservation};
 use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
 use andromeda_ngsi_ld_lexicon::{scope::path::ScopePath, time_prop::TimeProp};
-use andromeda_ngsi_ld_model::temporal::temporal_document::scope_history::scope_instant;
+use andromeda_ngsi_ld_model::temporal::temporal_document::{TemporalDocument, scope_history::scope_instant};
 use chrono::{DateTime, Utc};
 
 /// One event of the Scope history of an Entity.
@@ -18,6 +23,9 @@ use chrono::{DateTime, Utc};
 pub struct PlacedScope {
     /// The instant it stands at.
     pub at: DateTime<Utc>,
+    /// The instant it was observed at, that of its deletion for a removal which
+    /// states none; `None` for an event without one.
+    pub observed_at: Option<DateTime<Utc>>,
     /// The Scopes the Entity is in from then on; none where its Scope was
     /// removed.
     pub scopes: Vec<ScopePath>,
@@ -33,6 +41,17 @@ pub struct AnsweredScope {
     pub refusal: Option<TemporalError>,
 }
 
+/// Whether an event of the Scope history `answer` holds may stand for several that
+/// its holder put together for sharing an instant: one in several Scopes, or a
+/// removal.
+#[must_use]
+pub fn may_be_put_together(answer: &TemporalDocument) -> bool {
+    let events = answer.instances().filter(|(name, _)| name.is_scope());
+    events
+        .filter_map(|(_, event)| value_observations(event.value()).ok())
+        .any(|observations| observations.len() > 1 || observations.contains(&ScopeObservation::Deleted))
+}
+
 impl AnsweredInstances {
     /// The Scope events answered of the Entity, placed on `timeproperty`. One
     /// with no place there is in force at no instant of it.
@@ -43,6 +62,7 @@ impl AnsweredInstances {
             match value_observations(event.value()) {
                 Ok(observations) => answered.events.push(PlacedScope {
                     at,
+                    observed_at: scope_instant(event, TimeProp::Observed),
                     scopes: observations
                         .into_iter()
                         .filter_map(|observation| match observation {
@@ -62,7 +82,7 @@ impl AnsweredInstances {
 mod tests {
     use crate::{
         answered_fixture::answered,
-        answered_scope::{AnsweredScope, PlacedScope},
+        answered_scope::{AnsweredScope, PlacedScope, may_be_put_together},
         merged_instances::AnsweredInstances,
     };
     use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
@@ -107,6 +127,7 @@ mod tests {
     fn placed(hour: u32, scopes: &[&str]) -> PlacedScope {
         PlacedScope {
             at: at(hour),
+            observed_at: Some(at(hour)),
             scopes: scopes.iter().map(|scope| scope.parse().expect("a Scope")).collect(),
         }
     }
@@ -146,5 +167,20 @@ mod tests {
         let scope = scope_of(TimeProp::Observed, json!([event(&json!("/a-b"), 8)]), json!([event(&json!("/c"), 6)])).await;
         assert_eq!(scope.events, vec![placed(6, &["/c"])]);
         assert!(scope.refusal.is_some());
+    }
+
+    /// Clause 4.18 merges the values of an Entity at one instant, so an event in
+    /// one Scope is one event, and any other may be several.
+    #[tokio::test]
+    async fn an_event_in_one_scope_stands_for_no_other() {
+        let removal = json!({"type": "Property", "value": "urn:ngsi-ld:null", "deletedAt": spelled(9)});
+        for (events, put_together) in [
+            (json!([event(&json!("/a"), 6), event(&json!("/b"), 8)]), false),
+            (json!([event(&json!("/a"), 6), event(&json!(["/a", "/b"]), 8)]), true),
+            (json!([event(&json!("/a"), 6), removal]), true),
+        ] {
+            let answer = answered(&json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "scope": events})).await;
+            assert_eq!(may_be_put_together(&answer), put_together, "{events}");
+        }
     }
 }

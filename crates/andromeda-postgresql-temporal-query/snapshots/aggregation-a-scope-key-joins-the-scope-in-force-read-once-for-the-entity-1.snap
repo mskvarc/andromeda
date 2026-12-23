@@ -4,287 +4,332 @@ source: crates/andromeda-postgresql-temporal-query/src/aggregation.rs
 WITH
 "scope_in_force" AS MATERIALIZED (
   SELECT
-    "placed_event"."set_at",
-    LEAD("placed_event"."set_at") OVER (
+    array_agg("span"."opens_at"
       ORDER BY
-        "placed_event"."set_at" ASC) AS "superseded_at",
-    MIN("placed_event"."spelling") AS "spelling",
-    (
-      CASE
-        WHEN (
-          (COUNT(DISTINCT "placed_event"."scope_path")) > (1)
-        ) THEN 2
-        ELSE 0
-      END
-    ) AS "form"
+        "span"."opens_at") AS "opens_at",
+    array_agg(
+      "span"."key_place"::integer
+      ORDER BY
+        "span"."opens_at"
+    ) AS "key_place",
+    array_agg("span"."key_text"
+      ORDER BY
+        "span"."key_place") AS "key_text",
+    array_agg("span"."key_form"
+      ORDER BY
+        "span"."key_place") AS "key_form"
   FROM
     (
       SELECT
-        "sh"."observed_at" AS "set_at",
-        "sh"."scope_path",
-        MIN("sh"."verbatim_scope_path") OVER (
-          PARTITION BY
-            "sh"."scope_path") AS "spelling"
+        "opens_at",
+        "key_text",
+        "key_form",
+        RANK() OVER (
+          ORDER BY
+            "key_text" ASC, "key_form" ASC) AS "key_place"
       FROM
         (
           SELECT
-            "re"."id" AS "entity_id",
-            "rsh"."recorded_at",
-            "rsh"."write_id",
-            "rsh"."write_ordinal",
-            "rsh"."value_kind",
-            "rsh"."observed_at",
-            "rsh"."created_at",
-            "rsh"."modified_at",
-            "rsh"."deleted_at",
-            "rsh"."scope_path",
-            "rsh"."verbatim_scope_path"
-          FROM
-            "scope_history" AS "rsh"
-            JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
-          WHERE
-            "re"."id" = $1
+            '-infinity'::timestamptz AS "opens_at",
+            '@none' AS "key_text",
+            0 AS "key_form"
           UNION ALL
           (
             SELECT
-              "pe"."entity_id" AS "entity_id",
-              "pe"."recorded_at" AS "recorded_at",
-              "pe"."write_id" AS "write_id",
-              "pe"."write_ordinal" AS "write_ordinal",
-              "pe"."value_kind" AS "value_kind",
-              "pe"."observed_at" AS "observed_at",
-              "pe"."created_at" AS "created_at",
-              "pe"."modified_at" AS "modified_at",
-              "pe"."deleted_at" AS "deleted_at",
-              "pe"."scope_path"::ltree AS "scope_path",
-              "pe"."verbatim_scope_path" AS "verbatim_scope_path"
+              "change"."opens_at",
+              COALESCE("change"."key_text", '@none'),
+              COALESCE("change"."key_form", 0)
             FROM
-              "temporal_append_entries" AS "pe"
-            WHERE
-              "pe"."entry_kind" IN (3, 4)
-              AND (
-                EXISTS (
-                  SELECT
-                    1
-                  FROM
-                    "entities" AS "pv"
-                  WHERE
-                    "pv"."id" = "pe"."entity_id"
-                    AND "pv"."evolution_created_at" IS NOT NULL
-                )
-                OR EXISTS (
-                  SELECT
-                    1
-                  FROM
-                    "temporal_append_intents" AS "pt"
-                  WHERE
-                    "pt"."entity_id" = "pe"."entity_id"
-                    AND cardinality("pt"."entity_type_name_keys") > 0
-                    AND (
-                      "pe"."entry_kind" <> (2)
-                      OR "pt"."intent_key" <= "pe"."intent_key"
-                    )
-                )
-              )
-              AND (
-                NOT EXISTS (
-                  SELECT
-                    1
-                  FROM
-                    "scope_history" AS "pd"
-                  WHERE
-                    "pd"."recorded_at" = "pe"."recorded_at"
-                    AND "pd"."write_id" = "pe"."write_id"
-                    AND "pd"."write_ordinal" = "pe"."write_ordinal"
-                )
-              )
-              AND (
-                "pe"."entry_kind" <> 4
-                OR (
-                  NOT (
-                    (
+              (
+                SELECT
+                  "placed_event"."opens_at",
+                  MIN("placed_event"."key_text") AS "key_text",
+                  (
+                    CASE
+                      WHEN (
+                        (COUNT(DISTINCT "placed_event"."scope_path")) > (1)
+                      ) THEN 2
+                      ELSE 0
+                    END
+                  ) AS "key_form"
+                FROM
+                  (
+                    SELECT
+                      COALESCE("sh"."observed_at", "sh"."deleted_at") AS "opens_at",
+                      "sh"."scope_path",
+                      ('/') || substring("sh"."verbatim_scope_path", '^/?(.*)$') AS "key_text",
+                      RANK() OVER (
+                        PARTITION BY
+                          COALESCE("sh"."observed_at", "sh"."deleted_at")
+                        ORDER BY
+                          COALESCE("sh"."observed_at", "sh"."deleted_at") DESC NULLS LAST
+                      ) AS "recency"
+                    FROM
                       (
-                        ARRAY (
+                        SELECT
+                          "re"."id" AS "entity_id",
+                          "rsh"."recorded_at",
+                          "rsh"."write_id",
+                          "rsh"."write_ordinal",
+                          "rsh"."value_kind",
+                          "rsh"."observed_at",
+                          "rsh"."created_at",
+                          "rsh"."modified_at",
+                          "rsh"."deleted_at",
+                          "rsh"."scope_path",
+                          "rsh"."verbatim_scope_path"
+                        FROM
+                          "scope_history" AS "rsh"
+                          JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
+                        WHERE
+                          "re"."id" = $1
+                        UNION ALL
+                        (
                           SELECT
-                            "sas"."verbatim_scope_path"
+                            "pe"."entity_id" AS "entity_id",
+                            "pe"."recorded_at" AS "recorded_at",
+                            "pe"."write_id" AS "write_id",
+                            "pe"."write_ordinal" AS "write_ordinal",
+                            "pe"."value_kind" AS "value_kind",
+                            "pe"."observed_at" AS "observed_at",
+                            "pe"."created_at" AS "created_at",
+                            "pe"."modified_at" AS "modified_at",
+                            "pe"."deleted_at" AS "deleted_at",
+                            "pe"."scope_path"::ltree AS "scope_path",
+                            "pe"."verbatim_scope_path" AS "verbatim_scope_path"
                           FROM
-                            (
-                              SELECT
-                                "pj"."recorded_at",
-                                "pj"."observed_at",
-                                "pj"."verbatim_scope_path"
-                              FROM
-                                "scope_history" AS "pj"
-                                JOIN "entities" AS "pjv" ON "pjv"."entity_key" = "pj"."entity_key"
-                              WHERE
-                                "pjv"."id" = "pe"."entity_id"
-                              UNION ALL
-                              (
+                            "temporal_append_entries" AS "pe"
+                          WHERE
+                            "pe"."entry_kind" IN (3, 4)
+                            AND (
+                              EXISTS (
                                 SELECT
-                                  "pq"."recorded_at" AS "recorded_at",
-                                  "pq"."observed_at" AS "observed_at",
-                                  "pq"."verbatim_scope_path" AS "verbatim_scope_path"
+                                  1
                                 FROM
-                                  "temporal_append_entries" AS "pq"
+                                  "entities" AS "pv"
                                 WHERE
-                                  "pq"."entity_id" = "pe"."entity_id"
-                                  AND "pq"."intent_key" < "pe"."intent_key"
-                                  AND "pq"."entry_kind" IN (3, 4)
+                                  "pv"."id" = "pe"."entity_id"
+                                  AND "pv"."evolution_created_at" IS NOT NULL
                               )
-                            ) AS "sas"
-                          WHERE
-                            "sas"."verbatim_scope_path" IS NOT NULL
-                            AND "sas"."recorded_at" = (
-                              SELECT
-                                "sah"."recorded_at"
-                              FROM
-                                (
-                                  SELECT
-                                    "pj"."recorded_at",
-                                    "pj"."observed_at",
-                                    "pj"."verbatim_scope_path"
-                                  FROM
-                                    "scope_history" AS "pj"
-                                    JOIN "entities" AS "pjv" ON "pjv"."entity_key" = "pj"."entity_key"
-                                  WHERE
-                                    "pjv"."id" = "pe"."entity_id"
-                                  UNION ALL
-                                  (
-                                    SELECT
-                                      "pq"."recorded_at" AS "recorded_at",
-                                      "pq"."observed_at" AS "observed_at",
-                                      "pq"."verbatim_scope_path" AS "verbatim_scope_path"
-                                    FROM
-                                      "temporal_append_entries" AS "pq"
-                                    WHERE
-                                      "pq"."entity_id" = "pe"."entity_id"
-                                      AND "pq"."intent_key" < "pe"."intent_key"
-                                      AND "pq"."entry_kind" IN (3, 4)
-                                  )
-                                ) AS "sah"
-                              WHERE
-                                "sah"."recorded_at" <= "pe"."recorded_at"
-                              ORDER BY
-                                "sah"."recorded_at" DESC
-                              LIMIT
-                                1
-                            )
-                          ORDER BY
-                            ("sas"."verbatim_scope_path") COLLATE "C" ASC
-                        )
-                      ) COLLATE "C"
-                    ) = (
-                      (
-                        ARRAY (
-                          SELECT
-                            "pa"."verbatim_scope_path"
-                          FROM
-                            "temporal_append_entries" AS "pa"
-                          WHERE
-                            "pa"."intent_key" = "pe"."intent_key"
-                            AND "pa"."entry_kind" IN (4)
-                          ORDER BY
-                            ("pa"."verbatim_scope_path") COLLATE "C" ASC
-                        )
-                      ) COLLATE "C"
-                    )
-                    AND (
-                      (
-                        ARRAY (
-                          SELECT
-                            "sas"."verbatim_scope_path"
-                          FROM
-                            (
-                              SELECT
-                                "pj"."recorded_at",
-                                "pj"."observed_at",
-                                "pj"."verbatim_scope_path"
-                              FROM
-                                "scope_history" AS "pj"
-                                JOIN "entities" AS "pjv" ON "pjv"."entity_key" = "pj"."entity_key"
-                              WHERE
-                                "pjv"."id" = "pe"."entity_id"
-                              UNION ALL
-                              (
+                              OR EXISTS (
                                 SELECT
-                                  "pq"."recorded_at" AS "recorded_at",
-                                  "pq"."observed_at" AS "observed_at",
-                                  "pq"."verbatim_scope_path" AS "verbatim_scope_path"
+                                  1
                                 FROM
-                                  "temporal_append_entries" AS "pq"
+                                  "temporal_append_intents" AS "pt"
                                 WHERE
-                                  "pq"."entity_id" = "pe"."entity_id"
-                                  AND "pq"."intent_key" < "pe"."intent_key"
-                                  AND "pq"."entry_kind" IN (3, 4)
-                              )
-                            ) AS "sas"
-                          WHERE
-                            "sas"."verbatim_scope_path" IS NOT NULL
-                            AND "sas"."observed_at" = (
-                              SELECT
-                                "sah"."observed_at"
-                              FROM
-                                (
-                                  SELECT
-                                    "pj"."recorded_at",
-                                    "pj"."observed_at",
-                                    "pj"."verbatim_scope_path"
-                                  FROM
-                                    "scope_history" AS "pj"
-                                    JOIN "entities" AS "pjv" ON "pjv"."entity_key" = "pj"."entity_key"
-                                  WHERE
-                                    "pjv"."id" = "pe"."entity_id"
-                                  UNION ALL
-                                  (
-                                    SELECT
-                                      "pq"."recorded_at" AS "recorded_at",
-                                      "pq"."observed_at" AS "observed_at",
-                                      "pq"."verbatim_scope_path" AS "verbatim_scope_path"
-                                    FROM
-                                      "temporal_append_entries" AS "pq"
-                                    WHERE
-                                      "pq"."entity_id" = "pe"."entity_id"
-                                      AND "pq"."intent_key" < "pe"."intent_key"
-                                      AND "pq"."entry_kind" IN (3, 4)
+                                  "pt"."entity_id" = "pe"."entity_id"
+                                  AND cardinality("pt"."entity_type_name_keys") > 0
+                                  AND (
+                                    "pe"."entry_kind" <> (2)
+                                    OR "pt"."intent_key" <= "pe"."intent_key"
                                   )
-                                ) AS "sah"
-                              WHERE
-                                "sah"."observed_at" <= "pe"."recorded_at"
-                              ORDER BY
-                                "sah"."observed_at" DESC
-                              LIMIT
-                                1
+                              )
                             )
-                          ORDER BY
-                            ("sas"."verbatim_scope_path") COLLATE "C" ASC
+                            AND (
+                              NOT EXISTS (
+                                SELECT
+                                  1
+                                FROM
+                                  "scope_history" AS "pd"
+                                WHERE
+                                  "pd"."recorded_at" = "pe"."recorded_at"
+                                  AND "pd"."write_id" = "pe"."write_id"
+                                  AND "pd"."write_ordinal" = "pe"."write_ordinal"
+                              )
+                            )
+                            AND (
+                              "pe"."entry_kind" <> 4
+                              OR (
+                                NOT (
+                                  (
+                                    (
+                                      ARRAY (
+                                        SELECT
+                                          "sas"."verbatim_scope_path"
+                                        FROM
+                                          (
+                                            SELECT
+                                              "pj"."recorded_at",
+                                              "pj"."observed_at",
+                                              "pj"."verbatim_scope_path"
+                                            FROM
+                                              "scope_history" AS "pj"
+                                              JOIN "entities" AS "pjv" ON "pjv"."entity_key" = "pj"."entity_key"
+                                            WHERE
+                                              "pjv"."id" = "pe"."entity_id"
+                                            UNION ALL
+                                            (
+                                              SELECT
+                                                "pq"."recorded_at" AS "recorded_at",
+                                                "pq"."observed_at" AS "observed_at",
+                                                "pq"."verbatim_scope_path" AS "verbatim_scope_path"
+                                              FROM
+                                                "temporal_append_entries" AS "pq"
+                                              WHERE
+                                                "pq"."entity_id" = "pe"."entity_id"
+                                                AND "pq"."intent_key" < "pe"."intent_key"
+                                                AND "pq"."entry_kind" IN (3, 4)
+                                            )
+                                          ) AS "sas"
+                                        WHERE
+                                          "sas"."verbatim_scope_path" IS NOT NULL
+                                          AND "sas"."recorded_at" = (
+                                            SELECT
+                                              "sah"."recorded_at"
+                                            FROM
+                                              (
+                                                SELECT
+                                                  "pj"."recorded_at",
+                                                  "pj"."observed_at",
+                                                  "pj"."verbatim_scope_path"
+                                                FROM
+                                                  "scope_history" AS "pj"
+                                                  JOIN "entities" AS "pjv" ON "pjv"."entity_key" = "pj"."entity_key"
+                                                WHERE
+                                                  "pjv"."id" = "pe"."entity_id"
+                                                UNION ALL
+                                                (
+                                                  SELECT
+                                                    "pq"."recorded_at" AS "recorded_at",
+                                                    "pq"."observed_at" AS "observed_at",
+                                                    "pq"."verbatim_scope_path" AS "verbatim_scope_path"
+                                                  FROM
+                                                    "temporal_append_entries" AS "pq"
+                                                  WHERE
+                                                    "pq"."entity_id" = "pe"."entity_id"
+                                                    AND "pq"."intent_key" < "pe"."intent_key"
+                                                    AND "pq"."entry_kind" IN (3, 4)
+                                                )
+                                              ) AS "sah"
+                                            WHERE
+                                              "sah"."recorded_at" <= "pe"."recorded_at"
+                                            ORDER BY
+                                              "sah"."recorded_at" DESC
+                                            LIMIT
+                                              1
+                                          )
+                                        ORDER BY
+                                          ("sas"."verbatim_scope_path") COLLATE "C" ASC
+                                      )
+                                    ) COLLATE "C"
+                                  ) = (
+                                    (
+                                      ARRAY (
+                                        SELECT
+                                          "pa"."verbatim_scope_path"
+                                        FROM
+                                          "temporal_append_entries" AS "pa"
+                                        WHERE
+                                          "pa"."intent_key" = "pe"."intent_key"
+                                          AND "pa"."entry_kind" IN (4)
+                                        ORDER BY
+                                          ("pa"."verbatim_scope_path") COLLATE "C" ASC
+                                      )
+                                    ) COLLATE "C"
+                                  )
+                                  AND (
+                                    (
+                                      ARRAY (
+                                        SELECT
+                                          "sas"."verbatim_scope_path"
+                                        FROM
+                                          (
+                                            SELECT
+                                              "pj"."recorded_at",
+                                              "pj"."observed_at",
+                                              "pj"."verbatim_scope_path"
+                                            FROM
+                                              "scope_history" AS "pj"
+                                              JOIN "entities" AS "pjv" ON "pjv"."entity_key" = "pj"."entity_key"
+                                            WHERE
+                                              "pjv"."id" = "pe"."entity_id"
+                                            UNION ALL
+                                            (
+                                              SELECT
+                                                "pq"."recorded_at" AS "recorded_at",
+                                                "pq"."observed_at" AS "observed_at",
+                                                "pq"."verbatim_scope_path" AS "verbatim_scope_path"
+                                              FROM
+                                                "temporal_append_entries" AS "pq"
+                                              WHERE
+                                                "pq"."entity_id" = "pe"."entity_id"
+                                                AND "pq"."intent_key" < "pe"."intent_key"
+                                                AND "pq"."entry_kind" IN (3, 4)
+                                            )
+                                          ) AS "sas"
+                                        WHERE
+                                          "sas"."verbatim_scope_path" IS NOT NULL
+                                          AND "sas"."observed_at" = (
+                                            SELECT
+                                              "sah"."observed_at"
+                                            FROM
+                                              (
+                                                SELECT
+                                                  "pj"."recorded_at",
+                                                  "pj"."observed_at",
+                                                  "pj"."verbatim_scope_path"
+                                                FROM
+                                                  "scope_history" AS "pj"
+                                                  JOIN "entities" AS "pjv" ON "pjv"."entity_key" = "pj"."entity_key"
+                                                WHERE
+                                                  "pjv"."id" = "pe"."entity_id"
+                                                UNION ALL
+                                                (
+                                                  SELECT
+                                                    "pq"."recorded_at" AS "recorded_at",
+                                                    "pq"."observed_at" AS "observed_at",
+                                                    "pq"."verbatim_scope_path" AS "verbatim_scope_path"
+                                                  FROM
+                                                    "temporal_append_entries" AS "pq"
+                                                  WHERE
+                                                    "pq"."entity_id" = "pe"."entity_id"
+                                                    AND "pq"."intent_key" < "pe"."intent_key"
+                                                    AND "pq"."entry_kind" IN (3, 4)
+                                                )
+                                              ) AS "sah"
+                                            WHERE
+                                              "sah"."observed_at" <= "pe"."recorded_at"
+                                            ORDER BY
+                                              "sah"."observed_at" DESC
+                                            LIMIT
+                                              1
+                                          )
+                                        ORDER BY
+                                          ("sas"."verbatim_scope_path") COLLATE "C" ASC
+                                      )
+                                    ) COLLATE "C"
+                                  ) = (
+                                    (
+                                      ARRAY (
+                                        SELECT
+                                          "pa"."verbatim_scope_path"
+                                        FROM
+                                          "temporal_append_entries" AS "pa"
+                                        WHERE
+                                          "pa"."intent_key" = "pe"."intent_key"
+                                          AND "pa"."entry_kind" IN (4)
+                                        ORDER BY
+                                          ("pa"."verbatim_scope_path") COLLATE "C" ASC
+                                      )
+                                    ) COLLATE "C"
+                                  )
+                                )
+                              )
+                            )
+                            AND "pe"."entity_id" = $1
                         )
-                      ) COLLATE "C"
-                    ) = (
-                      (
-                        ARRAY (
-                          SELECT
-                            "pa"."verbatim_scope_path"
-                          FROM
-                            "temporal_append_entries" AS "pa"
-                          WHERE
-                            "pa"."intent_key" = "pe"."intent_key"
-                            AND "pa"."entry_kind" IN (4)
-                          ORDER BY
-                            ("pa"."verbatim_scope_path") COLLATE "C" ASC
-                        )
-                      ) COLLATE "C"
-                    )
-                  )
-                )
-              )
-              AND "pe"."entity_id" = $1
+                      ) AS "sh"
+                    WHERE
+                      COALESCE("sh"."observed_at", "sh"."deleted_at") IS NOT NULL
+                  ) AS "placed_event"
+                WHERE
+                  "placed_event"."recency" = (1)
+                GROUP BY
+                  "placed_event"."opens_at"
+              ) AS "change"
           )
-        ) AS "sh"
-      WHERE
-        "sh"."observed_at" IS NOT NULL
-    ) AS "placed_event"
-  GROUP BY
-    "placed_event"."set_at"
+        ) AS "change"
+    ) AS "span"
 )
 SELECT
   "an"."name" AS "attribute_name",
@@ -520,8 +565,22 @@ FROM
       MIN("ah"."unit_code_id") AS "unit_code_id_lowest",
       MAX("ah"."unit_code_id") AS "unit_code_id_highest",
       BOOL_OR("ah"."unit_code_id" IS NULL) AS "any_unitless",
-      COALESCE("gk0"."spelling", '@none') AS "group_key_0",
-      COALESCE("gk0"."form", 0) AS "group_key_form_0",
+      (
+        (
+          SELECT
+            "key_text"
+          FROM
+            "scope_in_force"
+        )
+      )["gk0"."key_place"] AS "group_key_0",
+      (
+        (
+          SELECT
+            "key_form"
+          FROM
+            "scope_in_force"
+        )
+      )["gk0"."key_place"] AS "group_key_form_0",
       COUNT(*) AS "agg_total_count",
       AVG(
         (
@@ -566,5 +625,5 @@ FROM
                           END
                         ),
                         "ah"."value_object"
-                      ) #>> ('{}'))::numeric END)), COALESCE("ah"."value_boolean", (CASE WHEN (jsonb_typeof(COALESCE((CASE WHEN ("ah"."attribute_kind" = (1) AND ("ah"."value_object" ->> ('@type')) = ('@json')) THEN "ah"."value_object" -> ('@value') END), "ah"."value_object")) = ('boolean')) THEN (COALESCE((CASE WHEN ("ah"."attribute_kind" = (1) AND ("ah"."value_object" ->> ('@type')) = ('@json')) THEN "ah"."value_object" -> ('@value') END), "ah"."value_object") #>> ('{}'))::boolean END))::integer::numeric, (CASE WHEN (jsonb_typeof(COALESCE((CASE WHEN ("ah"."attribute_kind" = (1) AND ("ah"."value_object" ->> ('@type')) = ('@json')) THEN "ah"."value_object" -> ('@value') END), "ah"."value_object")) = ('array')) THEN jsonb_array_length(COALESCE((CASE WHEN ("ah"."attribute_kind" = (1) AND ("ah"."value_object" ->> ('@type')) = ('@json')) THEN "ah"."value_object" -> ('@value') END), "ah"."value_object"))::numeric END)) END)) AS "agg_avg", AVG((CASE WHEN ("ah"."value_kind" = (9) AND "ah"."attribute_kind" NOT IN (2, 8, 4, 5)) THEN "ah"."value_string"::time::interval END))::time AS "agg_avg_time", MIN("ah"."observed_at") AS "bucket_start", MAX("ah"."observed_at") AS "bucket_end", ROW_NUMBER() OVER (  ORDER BY COALESCE("gk0"."spelling", '@none') ASC, COALESCE("gk0"."form", 0) ASC ) AS "period_order" FROM (SELECT "part".* FROM (SELECT "ah".* FROM (SELECT "st"."entity_id" AS "entity_id", "st"."attribute_name_key" AS "attribute_name_key", "st"."dataset_key" AS "dataset_key", "rh"."recorded_at", "rh"."write_id", "rh"."write_ordinal", "rh"."attribute_kind" AS "attribute_kind", "rh"."value_kind" AS "value_kind", "rh"."observed_at" AS "observed_at", "rh"."created_at" AS "created_at", "rh"."modified_at" AS "modified_at", "rh"."deleted_at" AS "deleted_at", "rh"."value_date_time" AS "value_date_time", "rh"."expires_at" AS "expires_at", "rh"."generated_instance_id" AS "generated_instance_id", "rh"."value_type_key" AS "value_type_key", "rh"."value_datatype_key" AS "value_datatype_key", "rh"."unit_code_id" AS "unit_code_id", "rh"."value_boolean" AS "value_boolean", "rh"."verbatim_instance_id" AS "verbatim_instance_id", "rh"."value_number" AS "value_number", "rh"."value_string" AS "value_string", "rh"."value_language" AS "value_language", "rh"."value_geometry" AS "value_geometry", "rh"."value_geometry_valid" AS "value_geometry_valid", "rh"."value_geometry_reach" AS "value_geometry_reach", "rh"."value_geometry_members" AS "value_geometry_members", "rh"."value_object" AS "value_object", "rh"."value_uri" AS "value_uri", "rh"."object_type_keys" AS "object_type_keys", "rh"."sub_attributes" AS "sub_attributes" FROM "attribute_history" AS "rh" WHERE "rh"."stream_key" = "st"."stream_key" AND ((NOT EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pn" WHERE "pn"."entity_id" = "st"."entity_id" AND 4 = ANY("pn"."entry_needs"))) OR (NOT EXISTS(SELECT 1 FROM "temporal_append_entries" AS "pr" WHERE "pr"."entity_id" = "st"."entity_id" AND "pr"."attribute_name_key" = "st"."attribute_name_key" AND "pr"."verbatim_instance_id" IS NOT NULL AND "pr"."entry_kind" IN (1, 2) AND COALESCE("pr"."generated_instance_id"::text, "pr"."verbatim_instance_id") = COALESCE("rh"."generated_instance_id"::text, "rh"."verbatim_instance_id"))))) AS "ah" WHERE "ah"."value_kind" <> (0)) AS "part" UNION ALL (SELECT "part".* FROM (SELECT "ah".* FROM (SELECT "pe"."entity_id" AS "entity_id", "pe"."attribute_name_key" AS "attribute_name_key", "pe"."dataset_key" AS "dataset_key", "pe"."recorded_at" AS "recorded_at", "pe"."write_id" AS "write_id", "pe"."write_ordinal" AS "write_ordinal", "pe"."attribute_kind" AS "attribute_kind", "pe"."value_kind" AS "value_kind", "pe"."observed_at" AS "observed_at", "pe"."created_at" AS "created_at", "pe"."modified_at" AS "modified_at", "pe"."deleted_at" AS "deleted_at", "pe"."value_date_time" AS "value_date_time", "pe"."expires_at" AS "expires_at", "pe"."generated_instance_id" AS "generated_instance_id", "pe"."value_type_key" AS "value_type_key", "pe"."value_datatype_key" AS "value_datatype_key", "pe"."unit_code_id" AS "unit_code_id", "pe"."value_boolean" AS "value_boolean", (CASE WHEN ("pe"."generated_instance_id" IS NULL) THEN "pe"."verbatim_instance_id" END) AS "verbatim_instance_id", "pe"."value_number" AS "value_number", "pe"."value_string" AS "value_string", "pe"."value_language" AS "value_language", "pe"."value_geometry" AS "value_geometry", (CASE WHEN (ST_IsValid("pe"."value_geometry")) THEN NULL ELSE ST_MakeValid("pe"."value_geometry") END) AS "value_geometry_valid", "pe"."value_geometry_reach" AS "value_geometry_reach", "pe"."value_geometry_members" AS "value_geometry_members", "pe"."value_object" AS "value_object", "pe"."value_uri" AS "value_uri", "pe"."object_type_keys" AS "object_type_keys", "pe"."sub_attributes" AS "sub_attributes" FROM "temporal_append_entries" AS "pe" WHERE "pe"."entry_kind" IN (1, 2) AND (EXISTS(SELECT 1 FROM "entities" AS "pv" WHERE "pv"."id" = "pe"."entity_id" AND "pv"."evolution_created_at" IS NOT NULL) OR EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pt" WHERE "pt"."entity_id" = "pe"."entity_id" AND cardinality("pt"."entity_type_name_keys") > 0 AND ("pe"."entry_kind" <> (2) OR "pt"."intent_key" <= "pe"."intent_key"))) AND (("pe"."verbatim_instance_id" IS NOT NULL AND (NOT EXISTS(SELECT 1 FROM "temporal_append_entries" AS "pr" WHERE "pr"."entity_id" = "pe"."entity_id" AND "pr"."attribute_name_key" = "pe"."attribute_name_key" AND "pr"."verbatim_instance_id" IS NOT NULL AND "pr"."entry_kind" IN (1, 2) AND "pr"."verbatim_instance_id" = "pe"."verbatim_instance_id" AND "pr"."intent_key" > "pe"."intent_key"))) OR ("pe"."verbatim_instance_id" IS NULL AND (NOT EXISTS(SELECT 1 FROM "attribute_history" AS "pd" WHERE "pd"."recorded_at" = "pe"."recorded_at" AND "pd"."write_id" = "pe"."write_id" AND "pd"."write_ordinal" = "pe"."write_ordinal")))) AND "pe"."entity_id" = "st"."entity_id" AND "pe"."attribute_name_key" = "st"."attribute_name_key" AND "pe"."dataset_key" = "st"."dataset_key") AS "ah" WHERE "ah"."value_kind" <> (0)) AS "part")) AS "ah" LEFT JOIN "scope_in_force" AS "gk0" ON "ah"."observed_at" >= "gk0"."set_at" AND ("gk0"."superseded_at" IS NULL OR "ah"."observed_at" < "gk0"."superseded_at") GROUP BY COALESCE("gk0"."spelling", '@none'), COALESCE("gk0"."form", 0)) AS "page" ON TRUE
+                      ) #>> ('{}'))::numeric END)), COALESCE("ah"."value_boolean", (CASE WHEN (jsonb_typeof(COALESCE((CASE WHEN ("ah"."attribute_kind" = (1) AND ("ah"."value_object" ->> ('@type')) = ('@json')) THEN "ah"."value_object" -> ('@value') END), "ah"."value_object")) = ('boolean')) THEN (COALESCE((CASE WHEN ("ah"."attribute_kind" = (1) AND ("ah"."value_object" ->> ('@type')) = ('@json')) THEN "ah"."value_object" -> ('@value') END), "ah"."value_object") #>> ('{}'))::boolean END))::integer::numeric, (CASE WHEN (jsonb_typeof(COALESCE((CASE WHEN ("ah"."attribute_kind" = (1) AND ("ah"."value_object" ->> ('@type')) = ('@json')) THEN "ah"."value_object" -> ('@value') END), "ah"."value_object")) = ('array')) THEN jsonb_array_length(COALESCE((CASE WHEN ("ah"."attribute_kind" = (1) AND ("ah"."value_object" ->> ('@type')) = ('@json')) THEN "ah"."value_object" -> ('@value') END), "ah"."value_object"))::numeric END)) END)) AS "agg_avg", AVG((CASE WHEN ("ah"."value_kind" = (9) AND "ah"."attribute_kind" NOT IN (2, 8, 4, 5)) THEN "ah"."value_string"::time::interval END))::time AS "agg_avg_time", MIN("ah"."observed_at") AS "bucket_start", MAX("ah"."observed_at") AS "bucket_end", ROW_NUMBER() OVER (  ORDER BY "gk0"."key_place" ASC ) AS "period_order" FROM (SELECT "part".* FROM (SELECT "ah".* FROM (SELECT "st"."entity_id" AS "entity_id", "st"."attribute_name_key" AS "attribute_name_key", "st"."dataset_key" AS "dataset_key", "rh"."recorded_at", "rh"."write_id", "rh"."write_ordinal", "rh"."attribute_kind" AS "attribute_kind", "rh"."value_kind" AS "value_kind", "rh"."observed_at" AS "observed_at", "rh"."created_at" AS "created_at", "rh"."modified_at" AS "modified_at", "rh"."deleted_at" AS "deleted_at", "rh"."value_date_time" AS "value_date_time", "rh"."expires_at" AS "expires_at", "rh"."generated_instance_id" AS "generated_instance_id", "rh"."value_type_key" AS "value_type_key", "rh"."value_datatype_key" AS "value_datatype_key", "rh"."unit_code_id" AS "unit_code_id", "rh"."value_boolean" AS "value_boolean", "rh"."verbatim_instance_id" AS "verbatim_instance_id", "rh"."value_number" AS "value_number", "rh"."value_string" AS "value_string", "rh"."value_language" AS "value_language", "rh"."value_geometry" AS "value_geometry", "rh"."value_geometry_valid" AS "value_geometry_valid", "rh"."value_geometry_reach" AS "value_geometry_reach", "rh"."value_geometry_members" AS "value_geometry_members", "rh"."value_object" AS "value_object", "rh"."value_uri" AS "value_uri", "rh"."object_type_keys" AS "object_type_keys", "rh"."sub_attributes" AS "sub_attributes" FROM "attribute_history" AS "rh" WHERE "rh"."stream_key" = "st"."stream_key" AND ((NOT EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pn" WHERE 4 = ANY("pn"."entry_needs") AND "pn"."entity_id" = "st"."entity_id")) OR (NOT EXISTS(SELECT 1 FROM "temporal_append_entries" AS "pr" WHERE "pr"."entity_id" = "st"."entity_id" AND "pr"."attribute_name_key" = "st"."attribute_name_key" AND "pr"."verbatim_instance_id" IS NOT NULL AND "pr"."entry_kind" IN (1, 2) AND COALESCE("pr"."generated_instance_id"::text, "pr"."verbatim_instance_id") = COALESCE("rh"."generated_instance_id"::text, "rh"."verbatim_instance_id"))))) AS "ah" WHERE "ah"."value_kind" <> (0)) AS "part" UNION ALL (SELECT "part".* FROM (SELECT "ah".* FROM (SELECT "pe"."entity_id" AS "entity_id", "pe"."attribute_name_key" AS "attribute_name_key", "pe"."dataset_key" AS "dataset_key", "pe"."recorded_at" AS "recorded_at", "pe"."write_id" AS "write_id", "pe"."write_ordinal" AS "write_ordinal", "pe"."attribute_kind" AS "attribute_kind", "pe"."value_kind" AS "value_kind", "pe"."observed_at" AS "observed_at", "pe"."created_at" AS "created_at", "pe"."modified_at" AS "modified_at", "pe"."deleted_at" AS "deleted_at", "pe"."value_date_time" AS "value_date_time", "pe"."expires_at" AS "expires_at", "pe"."generated_instance_id" AS "generated_instance_id", "pe"."value_type_key" AS "value_type_key", "pe"."value_datatype_key" AS "value_datatype_key", "pe"."unit_code_id" AS "unit_code_id", "pe"."value_boolean" AS "value_boolean", (CASE WHEN ("pe"."generated_instance_id" IS NULL) THEN "pe"."verbatim_instance_id" END) AS "verbatim_instance_id", "pe"."value_number" AS "value_number", "pe"."value_string" AS "value_string", "pe"."value_language" AS "value_language", "pe"."value_geometry" AS "value_geometry", (CASE WHEN (ST_IsValid("pe"."value_geometry")) THEN NULL ELSE ST_MakeValid("pe"."value_geometry") END) AS "value_geometry_valid", "pe"."value_geometry_reach" AS "value_geometry_reach", "pe"."value_geometry_members" AS "value_geometry_members", "pe"."value_object" AS "value_object", "pe"."value_uri" AS "value_uri", "pe"."object_type_keys" AS "object_type_keys", "pe"."sub_attributes" AS "sub_attributes" FROM "temporal_append_entries" AS "pe" WHERE "pe"."entry_kind" IN (1, 2) AND (EXISTS(SELECT 1 FROM "entities" AS "pv" WHERE "pv"."id" = "pe"."entity_id" AND "pv"."evolution_created_at" IS NOT NULL) OR EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pt" WHERE "pt"."entity_id" = "pe"."entity_id" AND cardinality("pt"."entity_type_name_keys") > 0 AND ("pe"."entry_kind" <> (2) OR "pt"."intent_key" <= "pe"."intent_key"))) AND (("pe"."verbatim_instance_id" IS NOT NULL AND (NOT EXISTS(SELECT 1 FROM "temporal_append_entries" AS "pr" WHERE "pr"."entity_id" = "pe"."entity_id" AND "pr"."attribute_name_key" = "pe"."attribute_name_key" AND "pr"."verbatim_instance_id" IS NOT NULL AND "pr"."entry_kind" IN (1, 2) AND "pr"."verbatim_instance_id" = "pe"."verbatim_instance_id" AND "pr"."intent_key" > "pe"."intent_key"))) OR ("pe"."verbatim_instance_id" IS NULL AND ((NOT EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pn" WHERE 4 = ANY("pn"."entry_needs") AND "pn"."entity_id" = "st"."entity_id")) OR (NOT EXISTS(SELECT 1 FROM "temporal_append_entries" AS "pr" WHERE "pr"."entity_id" = "st"."entity_id" AND "pr"."attribute_name_key" = "pe"."attribute_name_key" AND "pr"."verbatim_instance_id" IS NOT NULL AND "pr"."entry_kind" IN (1, 2) AND COALESCE("pr"."generated_instance_id"::text, "pr"."verbatim_instance_id") = COALESCE("pe"."generated_instance_id"::text, "pe"."verbatim_instance_id")))) AND (NOT EXISTS(SELECT 1 FROM "attribute_history" AS "pd" WHERE "pd"."recorded_at" = "pe"."recorded_at" AND "pd"."write_id" = "pe"."write_id" AND "pd"."write_ordinal" = "pe"."write_ordinal")))) AND "pe"."entity_id" = "st"."entity_id" AND "pe"."attribute_name_key" = "st"."attribute_name_key" AND "pe"."dataset_key" = "st"."dataset_key") AS "ah" WHERE "ah"."value_kind" <> (0)) AS "part")) AS "ah" JOIN LATERAL (SELECT ( (SELECT "key_place" FROM "scope_in_force") )[ width_bucket("ah"."observed_at", (SELECT "opens_at" FROM "scope_in_force")) ] AS "key_place") AS "gk0" ON TRUE GROUP BY "gk0"."key_place") AS "page" ON TRUE
 1: String 'urn:ngsi-ld:Vehicle:1'

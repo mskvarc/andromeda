@@ -13,7 +13,9 @@ impl ForwardedQuery {
     ///
     /// A source asked for [`TemporalAnswer::Instances`] is sent the window
     /// alone: no `format`, no aggregation and no `lastN`, so it answers with
-    /// every normalized instance of the window.
+    /// every normalized instance of the window. One asked for
+    /// [`TemporalAnswer::Scope`] is sent the `lastN` that bounds the instances
+    /// beside it.
     pub(super) fn push_temporal_parameters(&mut self, params: &TemporalQueryParameters, answer: TemporalAnswer) {
         self.push_optional(ForwardedParameter::Timerel, params.timerel.map(|timerel| timerel.to_string()));
         self.push_optional(ForwardedParameter::TimeAt, params.time_at.map(instant_text));
@@ -21,6 +23,7 @@ impl ForwardedQuery {
         self.push_optional(ForwardedParameter::Timeproperty, params.timeproperty.map(|property| property.to_string()));
         match answer {
             TemporalAnswer::AsRequested => self.push_requested_representation(params),
+            TemporalAnswer::Scope => self.push_last_n(params),
             TemporalAnswer::Instances => {}
         }
         self.push_system_attributes();
@@ -36,7 +39,7 @@ impl ForwardedQuery {
     /// instances and written once, in the representation the client asked for,
     /// so `temporalValues` pairs are never merged as arrays.
     fn push_requested_representation(&mut self, params: &TemporalQueryParameters) {
-        self.push_optional(ForwardedParameter::LastN, params.last_n.map(|last_n| last_n.to_string()));
+        self.push_last_n(params);
         match EvolutionShape::of(params.selected_format()) {
             // The grouped extension format is never forwarded: grouping is applied by this broker after the merge, so a source is asked for the plain aggregated representation and `aggrGroupBy` stays local.
             EvolutionShape::Aggregates => {
@@ -56,6 +59,11 @@ impl ForwardedQuery {
             }
             EvolutionShape::Instances => {}
         }
+    }
+
+    /// The most instances the source answers of each stream.
+    fn push_last_n(&mut self, params: &TemporalQueryParameters) {
+        self.push_optional(ForwardedParameter::LastN, params.last_n.map(|last_n| last_n.to_string()));
     }
 }
 
@@ -109,7 +117,7 @@ mod tests {
         ] {
             let client: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
             for params in [client.clone(), client.latest_in_window()] {
-                for answer in [TemporalAnswer::AsRequested, TemporalAnswer::Instances] {
+                for answer in [TemporalAnswer::AsRequested, TemporalAnswer::Instances, TemporalAnswer::Scope] {
                     let mut forwarded = ForwardedQuery::default();
                     forwarded.push_temporal_parameters(&params, answer);
                     let asked = if forwarded.to_query_string().contains("format=aggregatedValues") {
@@ -146,7 +154,7 @@ mod tests {
     /// asks for them, on a system time or not, whether the client did or not.
     #[test]
     fn every_forwarded_temporal_read_asks_for_system_attributes() {
-        for answer in [TemporalAnswer::Instances, TemporalAnswer::AsRequested] {
+        for answer in [TemporalAnswer::Instances, TemporalAnswer::AsRequested, TemporalAnswer::Scope] {
             pretty_assertions::assert_eq!(
                 forwarded("timerel=after&timeAt=2020-01-01T00:00:00Z&timeproperty=modifiedAt", answer),
                 "timerel=after&timeAt=2020-01-01T00%3A00%3A00Z&timeproperty=modifiedAt&options=sysAttrs"

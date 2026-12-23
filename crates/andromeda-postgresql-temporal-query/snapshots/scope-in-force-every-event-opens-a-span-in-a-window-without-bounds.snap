@@ -1,0 +1,139 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/scope_in_force.rs
+---
+WITH
+"scope_in_force" AS MATERIALIZED (
+  SELECT
+    array_agg("span"."opens_at"
+      ORDER BY
+        "span"."opens_at") AS "opens_at",
+    array_agg(
+      "span"."key_place"::integer
+      ORDER BY
+        "span"."opens_at"
+    ) AS "key_place",
+    array_agg("span"."key_text"
+      ORDER BY
+        "span"."key_place") AS "key_text",
+    array_agg("span"."key_form"
+      ORDER BY
+        "span"."key_place") AS "key_form"
+  FROM
+    (
+      SELECT
+        "opens_at",
+        "key_text",
+        "key_form",
+        RANK() OVER (
+          ORDER BY
+            "key_text" ASC, "key_form" ASC) AS "key_place"
+      FROM
+        (
+          SELECT
+            '-infinity'::timestamptz AS "opens_at",
+            '@none' AS "key_text",
+            0 AS "key_form"
+          UNION ALL
+          (
+            SELECT
+              "change"."opens_at",
+              COALESCE("change"."key_text", '@none'),
+              COALESCE("change"."key_form", 0)
+            FROM
+              (
+                SELECT
+                  "placed_event"."opens_at",
+                  MIN("placed_event"."key_text") AS "key_text",
+                  (
+                    CASE
+                      WHEN (
+                        (COUNT(DISTINCT "placed_event"."scope_path")) > (1)
+                      ) THEN 2
+                      ELSE 0
+                    END
+                  ) AS "key_form"
+                FROM
+                  (
+                    SELECT
+                      COALESCE("sh"."observed_at", "sh"."deleted_at") AS "opens_at",
+                      "sh"."scope_path",
+                      ('/') || substring("sh"."verbatim_scope_path", '^/?(.*)$') AS "key_text",
+                      RANK() OVER (
+                        PARTITION BY
+                          COALESCE("sh"."observed_at", "sh"."deleted_at")
+                        ORDER BY
+                          COALESCE("sh"."observed_at", "sh"."deleted_at") DESC NULLS LAST
+                      ) AS "recency"
+                    FROM
+                      (
+                        SELECT
+                          "re"."id" AS "entity_id",
+                          "rsh"."recorded_at",
+                          "rsh"."write_id",
+                          "rsh"."write_ordinal",
+                          "rsh"."value_kind",
+                          "rsh"."observed_at",
+                          "rsh"."created_at",
+                          "rsh"."modified_at",
+                          "rsh"."deleted_at",
+                          "rsh"."scope_path",
+                          "rsh"."verbatim_scope_path"
+                        FROM
+                          "scope_history" AS "rsh"
+                          JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
+                        WHERE
+                          "re"."id" = $1
+                      ) AS "sh"
+                    WHERE
+                      COALESCE("sh"."observed_at", "sh"."deleted_at") IS NOT NULL
+                  ) AS "placed_event"
+                WHERE
+                  "placed_event"."recency" = (1)
+                GROUP BY
+                  "placed_event"."opens_at"
+              ) AS "change"
+          )
+        ) AS "change"
+    ) AS "span"
+)
+SELECT
+  (
+    (
+      SELECT
+        "key_text"
+      FROM
+        "scope_in_force"
+    )
+  )["gk0"."key_place"],
+  (
+    (
+      SELECT
+        "key_form"
+      FROM
+        "scope_in_force"
+    )
+  )["gk0"."key_place"]
+FROM
+  "rows" AS "ah"
+  JOIN LATERAL (
+    SELECT
+      (
+        (
+          SELECT
+            "key_place"
+          FROM
+            "scope_in_force"
+        )
+      )[
+        width_bucket(
+          "ah"."observed_at",
+          (
+            SELECT
+              "opens_at"
+            FROM
+              "scope_in_force"
+          )
+        )
+      ] AS "key_place"
+  ) AS "gk0" ON TRUE
+1: String 'urn:ngsi-ld:Van:1'

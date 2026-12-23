@@ -13,7 +13,7 @@ use andromeda_entity_map::reuse::EntityMapUse;
 use andromeda_http_headers::via::Via;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::{entity_map::EntityMap, temporal::temporal_body::EvolutionShape};
+use andromeda_ngsi_ld_model::{entity_map::EntityMap, registration::info::RegistrationInfo, temporal::temporal_body::EvolutionShape};
 use andromeda_ngsi_ld_query::{
     dataset_selector::DatasetSelector,
     filter::reading::filter_reading::FilterReading,
@@ -65,6 +65,10 @@ pub enum SourcePaging<'a> {
     /// entity, which no source's own aggregate is, so the instances are what
     /// the broker gathers and aggregates itself.
     WalkHistory(HistoryBudget<'a>),
+    /// Every page each source links with `next`, each asked for the Scope history
+    /// of its entities as the query states it, under the request's entity and
+    /// instance budgets (clause 4.12): no `lastN` bounds that history.
+    WalkScope(HistoryBudget<'a>),
 }
 
 /// The budgets a forwarded temporal query reads its sources' history to the
@@ -86,6 +90,10 @@ pub(crate) enum TemporalAnswer {
     /// The normalized instances of the window, each carrying the instant it is
     /// positioned on, whatever the client asked for.
     Instances,
+    /// The Scope history beside the instances the query asks for. Clause 4.3.6.1
+    /// has a source asked for what its registration declares alone, so one that
+    /// declares Attributes offers no Scope.
+    Scope,
 }
 
 impl TemporalAnswer {
@@ -94,7 +102,24 @@ impl TemporalAnswer {
     pub(crate) fn shape(self, client: ClientQuery<'_>) -> EvolutionShape {
         match self {
             TemporalAnswer::AsRequested => client.evolution_shape(),
-            TemporalAnswer::Instances => EvolutionShape::Instances,
+            TemporalAnswer::Instances | TemporalAnswer::Scope => EvolutionShape::Instances,
+        }
+    }
+
+    /// Whether the information `block` offers what `client` is asked for. The
+    /// Attributes it declares are matched to the ones asked for apart. A block that
+    /// names the Scope among them is asked for it by its name, which a query takes
+    /// in `attrs` (Table 6.18.3.2-1) and a retrieval does not (Table 6.19.3.1-1).
+    pub(crate) fn is_offered_by(self, block: &RegistrationInfo, client: ClientQuery<'_>) -> bool {
+        match self {
+            TemporalAnswer::AsRequested | TemporalAnswer::Instances => true,
+            TemporalAnswer::Scope => {
+                let named = match client {
+                    ClientQuery::TemporalQuery(_) => block.attribute_names().any(AttributeName::is_scope),
+                    ClientQuery::TemporalRetrieve { .. } | ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } => false,
+                };
+                named || block.attribute_names().next().is_none()
+            }
         }
     }
 }
@@ -104,7 +129,7 @@ impl SourcePaging<'_> {
     #[must_use]
     pub const fn explicit_page(&self) -> Option<SourcePage> {
         match self {
-            SourcePaging::Walk(_) | SourcePaging::WalkHistory(_) => None,
+            SourcePaging::Walk(_) | SourcePaging::WalkHistory(_) | SourcePaging::WalkScope(_) => None,
             SourcePaging::Page { page, .. } => Some(*page),
         }
     }
@@ -114,6 +139,7 @@ impl SourcePaging<'_> {
         match self {
             SourcePaging::Walk(_) | SourcePaging::Page { .. } => TemporalAnswer::AsRequested,
             SourcePaging::WalkHistory(_) => TemporalAnswer::Instances,
+            SourcePaging::WalkScope(_) => TemporalAnswer::Scope,
         }
     }
 }

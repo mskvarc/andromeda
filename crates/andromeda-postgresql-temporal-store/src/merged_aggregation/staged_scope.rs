@@ -3,7 +3,8 @@
 //!
 //! The Scope is a fact of the Entity whichever part holds it (clause 4.18), so
 //! the events held here join the answered ones even where the merged Entity
-//! leaves the local part out. No event displaces another: those at one instant
+//! leaves the local part out. Only the events in force in the window are staged,
+//! however long the history is. No event displaces another: those at one instant
 //! are merged where the statement reads them, so an event two holders state
 //! counts once.
 
@@ -19,7 +20,7 @@ use crate::{
     temporal_entry_record::{TemporalEntryRecord, TemporalIntentRecord, scope_entry::placed_scope_entries},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, grouping::compiled_grouping::CompiledGrouping};
+use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, grouping::compiled_grouping::CompiledGrouping, window::TemporalWindow};
 use andromeda_postgresql_query::{
     history_source::{HistoryOf, scope_rows::scope_rows},
     scope_validity::ScopeEvent,
@@ -27,6 +28,7 @@ use andromeda_postgresql_query::{
 use andromeda_postgresql_schema::temporal::ScopeHistory;
 use andromeda_postgresql_seaquery::{command::Command, statement::Statement, temporary_table::TemporaryCopy};
 use andromeda_postgresql_stored_form::history_entry_values::scope_value_columns;
+use andromeda_postgresql_temporal_query::scope_in_force::events_in_force;
 use andromeda_temporal::{
     answered_scope::AnsweredScope,
     error::TemporalError,
@@ -65,7 +67,10 @@ impl TemporalRepository {
         match entity.local {
             LocalPart::Excluded => {}
             LocalPart::Included | LocalPart::KeysAlone(_) => {
-                copy_scope(snapshot, entity.entity_id, entity_key)?.to_query().execute(&mut *tx).await?;
+                copy_scope(snapshot, entity.entity_id, entity_key, compiled.window)?
+                    .to_query()
+                    .execute(&mut *tx)
+                    .await?;
             }
         }
         let timeproperty = compiled.window.timeproperty;
@@ -94,22 +99,21 @@ fn scope_table(branch: &DynIden) -> TemporaryCopy {
 }
 
 /// Copy the Scope events the branch `snapshot` names holds of `entity_id`, its
-/// queued ones included, to the staged Entity keyed `entity_key`.
+/// queued ones included, that are in force in `window` to the staged Entity keyed
+/// `entity_key`.
 ///
 /// # Errors
 ///
 /// Returns [`SeaQueryError`] when the statement cannot be assembled.
-fn copy_scope(snapshot: Option<&DynIden>, entity_id: &Identifier, entity_key: i64) -> Result<InsertStatement, SeaQueryError> {
+fn copy_scope(snapshot: Option<&DynIden>, entity_id: &Identifier, entity_key: i64, window: TemporalWindow) -> Result<InsertStatement, SeaQueryError> {
     let columns = || EVENT_COLUMNS.into_iter().chain(scope_value_columns());
+    let (branch, of) = (source_branch(snapshot), HistoryOf::Entity(Expr::val(entity_id.as_str())));
     let mut select = Query::select();
     select
         .expr(Expr::val(entity_key))
         .exprs(columns().map(|column| Expr::col((ScopeEvent, column))))
-        .from(scope_rows(
-            &source_branch(snapshot),
-            &HistoryOf::Entity(Expr::val(entity_id.as_str())),
-            ScopeEvent,
-        ));
+        .from(scope_rows(&branch, &of, ScopeEvent))
+        .cond_where(events_in_force(&branch, &of, window));
     let mut insert = Query::insert();
     insert
         .into_table(temporary(ScopeHistory::Table))
@@ -121,19 +125,27 @@ fn copy_scope(snapshot: Option<&DynIden>, entity_id: &Identifier, entity_key: i6
 #[cfg(test)]
 mod tests {
     use crate::merged_aggregation::staged_scope::copy_scope;
+    use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
+    use andromeda_ngsi_ld_query::temporal::window::{TemporalWindow, TimeInterval};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use sea_query::{Alias, IntoIden};
 
     /// The live branch's queued events are copied beside its recorded ones, from
-    /// the live schema the temporary copies shadow; a Snapshot has no queue.
+    /// the live schema the temporary copies shadow; a Snapshot has no queue. Of
+    /// those before the window the latest alone is copied.
     #[test]
     fn the_scope_events_of_an_entity_are_copied_to_the_staged_one() {
+        let opening = "2026-11-06T08:00:00Z".parse().expect("a valid instant");
+        let window = TemporalWindow::builder()
+            .timeproperty(TimeProp::Observed)
+            .interval(TimeInterval::After(opening))
+            .build();
         let vehicle = "urn:ngsi-ld:Vehicle:1".parse().expect("a valid identifier");
         let snapshot = Alias::new("snap_7").into_iden();
         for (index, branch) in [None, Some(&snapshot)].into_iter().enumerate() {
             assert_statement_snapshot!(
                 format!("staged-scope-the-scope-events-of-an-entity-are-copied-to-the-staged-one-{}", index + 1),
-                copy_scope(branch, &vehicle, 9).expect("the copy builds")
+                copy_scope(branch, &vehicle, 9, window).expect("the copy builds")
             );
         }
     }

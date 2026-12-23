@@ -1,0 +1,94 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/key_spans.rs
+---
+WITH
+"zone_in_effect" AS MATERIALIZED (
+  SELECT
+    array_agg("span"."opens_at"
+      ORDER BY
+        "span"."opens_at") AS "opens_at",
+    array_agg(
+      "span"."key_place"::integer
+      ORDER BY
+        "span"."opens_at"
+    ) AS "key_place",
+    array_agg("span"."key_text"
+      ORDER BY
+        "span"."key_place") AS "key_text",
+    array_agg("span"."key_form"
+      ORDER BY
+        "span"."key_place") AS "key_form"
+  FROM
+    (
+      SELECT
+        "opens_at",
+        "key_text",
+        "key_form",
+        RANK() OVER (
+          ORDER BY
+            "key_text" ASC, "key_form" ASC) AS "key_place"
+      FROM
+        (
+          SELECT
+            '-infinity'::timestamptz AS "opens_at",
+            '@none' AS "key_text",
+            0 AS "key_form"
+          UNION ALL
+          (
+            SELECT
+              "change"."opens_at",
+              COALESCE("change"."key_text", '@none'),
+              COALESCE("change"."key_form", 0)
+            FROM
+              (
+                SELECT
+                  *
+                FROM
+                  "changes"
+              ) AS "change"
+          )
+        ) AS "change"
+    ) AS "span"
+)
+SELECT
+  (
+    (
+      SELECT
+        "key_text"
+      FROM
+        "zone_in_effect"
+    )
+  )["gk0"."key_place"],
+  (
+    (
+      SELECT
+        "key_form"
+      FROM
+        "zone_in_effect"
+    )
+  )["gk0"."key_place"]
+FROM
+  "rows" AS "ah"
+  JOIN LATERAL (
+    SELECT
+      (
+        (
+          SELECT
+            "key_place"
+          FROM
+            "zone_in_effect"
+        )
+      )[
+        width_bucket(
+          "ah"."observed_at",
+          (
+            SELECT
+              "opens_at"
+            FROM
+              "zone_in_effect"
+          )
+        )
+      ] AS "key_place"
+  ) AS "gk0" ON TRUE
+GROUP BY
+  "gk0"."key_place"

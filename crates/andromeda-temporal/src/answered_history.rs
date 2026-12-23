@@ -8,13 +8,21 @@
 //! its own, so the instant it carries on every Temporal Property is the one it
 //! carries, and read by [`ObservedInstance::read`], which decides its family,
 //! dataset, value and metadata as the write path does. An instance whose value
-//! is its family's deletion encoding observes nothing, so it records no row
-//! and aggregates nothing.
+//! is its family's deletion encoding observes nothing and aggregates nothing. It
+//! ends the value of a group key all the same, so its row is kept apart.
 
-use crate::{error::TemporalError, observed_instance::ObservedInstance};
+use crate::{
+    error::TemporalError,
+    observed_instance::ObservedInstance,
+    written_instance::{DeletedInstance, WrittenInstance},
+};
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, instance_identity::InstanceIdentity, time::system_instant::SystemInstant};
-use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, evolution_instance::EvolutionInstance};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    instance_identity::InstanceIdentity,
+    time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
+};
+use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
 use chrono::{DateTime, Utc};
 
 /// The history the answered instances of one entity record.
@@ -22,6 +30,8 @@ use chrono::{DateTime, Utc};
 pub(crate) struct AnsweredHistory {
     /// One row per instance that observes a value.
     pub(crate) rows: Vec<TemporalHistoryRow>,
+    /// One row per deletion.
+    pub(crate) deletions: Vec<TemporalHistoryRow>,
     /// Why the first instance left out for being none the model admits is
     /// none; `None` when every instance reads.
     pub(crate) refusal: Option<TemporalError>,
@@ -35,6 +45,7 @@ pub(crate) fn history_of(answered: impl IntoIterator<Item = (AttributeName, Vec<
         for instance in instances {
             // clone: every row names the attribute it is of
             match instance_row(attribute_name.clone(), instance, recorded_at) {
+                Ok(Some(row)) if row.value.deleted_at().is_some() => history.deletions.push(row),
                 Ok(row) => history.rows.extend(row),
                 Err(error) => history.refusal = history.refusal.or(Some(error)),
             }
@@ -43,11 +54,14 @@ pub(crate) fn history_of(answered: impl IntoIterator<Item = (AttributeName, Vec<
     history
 }
 
-/// The row one answered instance records, or none when it observes nothing.
+/// The row one answered instance records, or none when it states nothing.
+///
+/// A deletion its holder dated by its `observedAt` alone was made by then.
 fn instance_row(attribute_name: AttributeName, document: InstanceDocument, recorded_at: DateTime<Utc>) -> Result<Option<TemporalHistoryRow>, TemporalError> {
     let created_at = document.created_at().map(SystemInstant::get);
     let modified_at = document.modified_at().map(SystemInstant::get);
-    let Some(observed) = ObservedInstance::read(document)? else {
+    let deleted_at = document.deleted_at().map(NgsiLdDateTime::get);
+    let Some(written) = WrittenInstance::read(document)? else {
         return Ok(None);
     };
     let ObservedInstance {
@@ -57,7 +71,24 @@ fn instance_row(attribute_name: AttributeName, document: InstanceDocument, recor
         observed_at,
         instance_id,
         metadata,
-    } = observed;
+    } = match written {
+        WrittenInstance::Observation(observed) => observed,
+        WrittenInstance::Deletion(DeletedInstance {
+            attribute_type,
+            dataset_id,
+            observed_at,
+            instance_id,
+        }) => ObservedInstance {
+            attribute_type,
+            dataset_id,
+            value: TemporalValue::Tombstone {
+                deleted_at: deleted_at.or(observed_at).unwrap_or(recorded_at),
+            },
+            observed_at,
+            instance_id,
+            metadata: None,
+        },
+    };
     Ok(Some(TemporalHistoryRow {
         attribute_name,
         attribute_type,
@@ -127,18 +158,25 @@ mod tests {
     }
 
     /// Clause 4.5.0: an instance holding its family's deletion encoding ends an
-    /// instance rather than observing one, so it aggregates nothing.
+    /// instance rather than observing one, so it stands apart from the observed
+    /// ones, at the instant it was deleted (clause 4.5.7), or observed where its
+    /// holder states that alone.
     #[tokio::test]
-    async fn a_deletion_records_no_row() {
+    async fn a_deletion_is_no_observed_instance() {
         let answer = json!({
             "id": "urn:ngsi-ld:Vehicle:1",
             "type": "Vehicle",
             "speed": [
                 {"type": "Property", "value": 10, "observedAt": "2020-08-01T10:00:00Z"},
-                {"type": "Property", "value": "urn:ngsi-ld:null", "observedAt": "2020-08-01T11:00:00Z"}
+                {"type": "Property", "value": "urn:ngsi-ld:null", "observedAt": "2020-08-01T11:00:00Z"},
+                {"type": "Property", "value": "urn:ngsi-ld:null", "deletedAt": "2020-08-01T12:00:00Z"}
             ]
         });
-        pretty_assertions::assert_eq!(rows_of(&answer).await.len(), 1);
+        let history = recorded(&answered(&answer).await);
+        pretty_assertions::assert_eq!(history.rows.len(), 1);
+        let deletions: Vec<_> = history.deletions.iter().map(|row| (row.observed_at, row.value.deleted_at())).collect();
+        let [observed, deleted] = ["2020-08-01T11:00:00Z", "2020-08-01T12:00:00Z"].map(at);
+        pretty_assertions::assert_eq!(deletions, vec![(Some(observed), Some(observed)), (None, Some(deleted))]);
     }
 
     /// Clause 4.6.4 returns "the original content", so an instance this broker

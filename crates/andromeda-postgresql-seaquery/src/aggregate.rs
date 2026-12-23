@@ -20,16 +20,17 @@ struct StdDev;
 #[iden = "BOOL_OR"]
 struct BoolOr;
 
-/// The `LEAD(value)` window function, the value of the next row of the frame.
-#[derive(Iden, Clone, Copy)]
-#[iden = "LEAD"]
-struct Lead;
-
 /// The `LAG(value)` window function, the value of the previous row of the
 /// frame.
 #[derive(Iden, Clone, Copy)]
 #[iden = "LAG"]
 struct Lag;
+
+/// The `RANK()` window function, the position of the first of a row's peers in
+/// its frame.
+#[derive(Iden, Clone, Copy)]
+#[iden = "RANK"]
+struct Rank;
 
 /// The `ROW_NUMBER()` window function, the position of a row in its frame.
 #[derive(Iden, Clone, Copy)]
@@ -52,20 +53,21 @@ pub fn bool_or(predicate: SimpleExpr) -> SimpleExpr {
     Func::cust(BoolOr).args([predicate]).into()
 }
 
-/// `LEAD(value)` - `value` on the row after this one in its window frame, NULL
-/// on the last row. The `OVER (…)` frame is supplied through
-/// [`sea_query::SelectStatement::expr_window_as`].
-#[must_use]
-pub fn lead(value: SimpleExpr) -> SimpleExpr {
-    Func::cust(Lead).args([value]).into()
-}
-
 /// `LAG(value)` - `value` on the row before this one in its window frame, NULL
 /// on the first row. The `OVER (…)` frame is supplied through
 /// [`sea_query::SelectStatement::expr_window_as`].
 #[must_use]
 pub fn lag(value: SimpleExpr) -> SimpleExpr {
     Func::cust(Lag).args([value]).into()
+}
+
+/// `RANK()` - the position in its window frame, counted from one, of the first
+/// row the frame orders level with this one, which every such row shares. The
+/// `OVER (…)` frame is supplied through
+/// [`sea_query::SelectStatement::expr_window_as`].
+#[must_use]
+pub fn rank() -> SimpleExpr {
+    Func::cust(Rank).into()
 }
 
 /// `ROW_NUMBER()` - the position of the row in its window frame, counted from
@@ -180,12 +182,12 @@ mod tests {
 
     #[test]
     fn the_group_aggregates_render_their_own_function_names() {
-        use crate::aggregate::{bool_or, lag, lead, row_number, stddev};
+        use crate::aggregate::{bool_or, lag, rank, row_number, stddev};
         let render = |expr| Query::select().expr(expr).to_owned().to_string(PostgresQueryBuilder);
         assert!(render(stddev(Expr::col(Alias::new("v")))).contains(r#"STDDEV("v")"#));
         assert!(render(bool_or(Expr::col(Alias::new("u")).is_null())).contains(r#"BOOL_OR("u" IS NULL)"#));
-        assert!(render(lead(Expr::col(Alias::new("s")))).contains(r#"LEAD("s")"#));
         assert!(render(lag(Expr::col(Alias::new("s")))).contains(r#"LAG("s")"#));
+        assert!(render(rank()).contains("RANK()"));
         assert!(render(row_number()).contains("ROW_NUMBER()"));
     }
 }

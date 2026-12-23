@@ -8,7 +8,6 @@ use crate::{
     forwarded_query::client_query::ClientQuery,
     forwarding_context::BodyPresence,
     forwarding_url::{build_temporal_query_url, build_temporal_retrieve_url},
-    instance_budget::InstanceBudget,
     operation::ForwardingOperation,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities, MatchedSources},
     query_forwarding_error::QueryForwardingError,
@@ -17,7 +16,7 @@ use crate::{
     refused_aggregate::RefusedAggregate,
     registration_narrowing::{Narrowing, get_reads},
     registration_selection::{RegistrationSelection, RegistrationServing},
-    request::{ForwardRetrieveRequest, ForwardTemporalQueryRequest, HistoryBudget, SourcePaging, TemporalAnswer},
+    request::{ForwardRetrieveRequest, ForwardTemporalQueryRequest, SourcePaging, TemporalAnswer},
     result_budget::{ResultBudget, ResultBudgetExceeded},
     source_walk::{ReadPage, WalkedAnswer},
     split_entities::SplitEntities,
@@ -185,7 +184,9 @@ impl FederationService {
                     .await?;
                 self.read_temporal_answers(walked, asked).await
             }
-            SourcePaging::WalkHistory(budget) => self.fan_out_history_walk(targets, conditions, budget).await?,
+            SourcePaging::WalkHistory(budget) | SourcePaging::WalkScope(budget) => {
+                self.fan_out_history_walk(targets, conditions, budget, paging.temporal_answer()).await?
+            }
             SourcePaging::Page { budget, .. } => {
                 let received = self
                     .fan_out_read(
@@ -236,50 +237,6 @@ impl FederationService {
             .await;
         let asked = TemporalAnswer::AsRequested.shape(request.client_query);
         let answers = self.read_temporal_answers(received, asked).await;
-        Ok(self
-            .answered_temporal(read_outcome(answers, matched), request.context, request.client_query.timeproperty())
-            .await)
-    }
-
-    /// Forward a temporal entity retrieval to the matching context sources
-    /// (clause 5.7.3.4), each asked for the normalized instances of the window
-    /// whatever representation the client asked for, and read to the end of
-    /// the window past every clause 6.3.10 partial answer under `instances`.
-    ///
-    /// Clause 5.7.3.4 builds the aggregated representation from the instances
-    /// merged into S1, which no source's own aggregate is once another holder
-    /// holds part of the entity, so the instances are what is gathered.
-    ///
-    /// # Errors
-    ///
-    /// The failures of [`FederationService::forward_temporal_retrieve`], each
-    /// as [`QueryForwardingError::Federation`], and
-    /// [`QueryForwardingError::TooManyInstances`] once the sources together
-    /// answer with more instances than `instances` allows (clause 4.12).
-    pub async fn forward_temporal_retrieve_history(
-        &self,
-        target: &ContextTarget,
-        request: ForwardRetrieveRequest<'_>,
-        instances: &InstanceBudget,
-    ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
-        let targets = match self.retrieve_reads(target, request, TemporalAnswer::Instances).await? {
-            RetrieveReads::Settled(outcome) => return Ok(outcome),
-            RetrieveReads::Targets(targets) => targets,
-        };
-        let matched = targets.len();
-        // One entity is retrieved, so the entity budget bounds nothing a source
-        // answering it could exceed; the instances are what is bounded.
-        let entities = ResultBudget::new(self.result_limits);
-        let answers = self
-            .fan_out_history_walk(
-                targets,
-                retrieve_conditions(request, RefusedAggregate::Reported),
-                HistoryBudget {
-                    entities: &entities,
-                    instances,
-                },
-            )
-            .await?;
         Ok(self
             .answered_temporal(read_outcome(answers, matched), request.context, request.client_query.timeproperty())
             .await)
@@ -375,7 +332,7 @@ enum RetrieveReads {
 
 /// The conditions every forwarded copy of a temporal retrieval is sent under.
 /// Clause 6.3.17 allows caching for `/entities` only.
-const fn retrieve_conditions(request: ForwardRetrieveRequest<'_>, refused: RefusedAggregate) -> ForwardedGetConditions<'_> {
+pub(crate) const fn retrieve_conditions(request: ForwardRetrieveRequest<'_>, refused: RefusedAggregate) -> ForwardedGetConditions<'_> {
     ForwardedGetConditions {
         context: request.context,
         triggering: request.triggering,

@@ -5,11 +5,20 @@
 //! A source is told the Attributes the client aggregates, and answers with an
 //! entity only when it holds one of them, so it says nothing of the key
 //! attribute of an entity it holds the key of alone, and the window it is asked
-//! leaves out the value in effect when the window opens. The sources are asked
-//! for both once the entities are known, with the standard parameters of clause
-//! 5.7.4, so a source needs no extension of its own to key what this broker
-//! aggregates. The Scope is asked for in one request of its own, since it comes
-//! with no answer that names an Attribute.
+//! leaves out the value in effect when the window opens and the deletion that ended
+//! one. The sources are asked for all of them once the entities are known, with the
+//! standard parameters of clause 5.7.4, so a source needs no extension of its own
+//! to key what this broker aggregates. The Scope comes with no answer that names an
+//! Attribute, so it is asked for apart ([`crate::temporal::scope_histories`]).
+//!
+//! Every one of these requests names the entities. The filters and the window of the
+//! query do not travel with it, so without the names a source would answer each
+//! entity of the type it holds, whatever the query matched. A value is asked for in
+//! up to three requests and the Scope in one, or two. Each goes to every
+//! information block that offers what is asked for, once for each 8 KB of
+//! identifiers, whose number `federation.query.max_entities` bounds. The instances
+//! of the window, the deletions and the Scope events they bring are charged to
+//! `federation.query.max_instances`.
 
 use crate::temporal::{
     ProblemResponse,
@@ -20,7 +29,7 @@ use crate::temporal::{
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
     },
-    scope_histories::scope_histories,
+    scope_histories::gather_scope_histories,
 };
 use andromeda_entity_map::contribution::SourceContribution;
 use andromeda_federation::{
@@ -34,10 +43,12 @@ use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_temporal::{
+    key_placement::placed_on,
     merged_parts::{EntityParts, LocalPart},
     service::TemporalService,
     value_keys::{KeyInstances, ScopeKey, ValueKeys},
 };
+use futures::FutureExt;
 use std::collections::{HashMap, HashSet};
 
 /// The value keys of a query, and what the sources hold of them.
@@ -135,15 +146,22 @@ pub(crate) async fn gather_key_instances(
         if asked_apart(sources.split, keeping, query.params) {
             let inside = query.params.key_instances_in_window(&keys.attributes, named());
             let answered = asking(HistoryReach::Complete, inside).await?;
-            gathered.gather(of_admitted_parts(answered, &keys, history), &entities);
+            gathered.gather(of_admitted_parts(answered, &keys, history, query.params), &entities);
         }
         if let Some(before) = query.params.key_instances_before_window(&keys.attributes, named()) {
             gathered.gather(asking(HistoryReach::AsAnswered, before).await?, &entities);
         }
+        if let Some(deletions) = query.params.key_deletions_before_the_end(&keys.attributes, named()) {
+            let answered = asking(HistoryReach::Complete, deletions).await?;
+            gathered.gather(of_admitted_parts(answered, &keys, history, query.params), &entities);
+        }
     }
-    match (keys.scope, query.params.scope_events_before_the_end(named())) {
-        (ScopeKey::Keyed, Some(scope)) => gathered.gather(scope_histories(asking(HistoryReach::AsAnswered, scope).await?), &entities),
-        (ScopeKey::Keyed, None) | (ScopeKey::Absent, _) => {}
+    match keys.scope {
+        ScopeKey::Keyed => {
+            let histories = gather_scope_histories(query.params, &entities, |scope| asking(HistoryReach::Scope, scope).boxed()).await?;
+            gathered.gather(histories, &entities);
+        }
+        ScopeKey::Absent => {}
     }
     Ok(gathered)
 }
@@ -185,10 +203,15 @@ fn asked_apart(split: SplitEntities, keeping: DatasetKeeping, params: &TemporalQ
     }
 }
 
-/// `answered`, without the instances of the parts `history` says their source
-/// left out of its answer to the query, where `keys` are shown and those would
-/// be shown with them.
-fn of_admitted_parts(mut answered: Vec<ForwardedTemporalEntities>, keys: &ValueKeys, history: &ForwardedHistory) -> Vec<ForwardedTemporalEntities> {
+/// `answered`, where `keys` are shown without the instances inside the window of
+/// `params` of the parts `history` says their source left out of its answer to the
+/// query: those would be shown with them.
+fn of_admitted_parts(
+    mut answered: Vec<ForwardedTemporalEntities>,
+    keys: &ValueKeys,
+    history: &ForwardedHistory,
+    params: &TemporalQueryParameters,
+) -> Vec<ForwardedTemporalEntities> {
     match keys.of_an_unselected_part {
         KeyInstances::Every => {}
         KeyInstances::BeforeTheWindow => {
@@ -202,11 +225,17 @@ fn of_admitted_parts(mut answered: Vec<ForwardedTemporalEntities>, keys: &ValueK
                         .filter_map(|entity| Some((source.registration_id.as_ref(), entity.id()?)))
                 })
                 .collect();
+            let opening = params.window().ok().and_then(|window| window.in_effect_start());
+            let timeproperty = params.timeproperty_or_default();
             for source in &mut answered {
                 let registration = source.registration_id.as_ref();
-                source
-                    .entities
-                    .retain(|entity| entity.id().is_some_and(|id| admitted.contains(&(registration, id))));
+                source.entities.retain_mut(|entity| match entity {
+                    TemporalHistory::Instances(document) if document.id().is_none_or(|id| !admitted.contains(&(registration, id))) => {
+                        document.narrow_instances(|_, instance| placed_on(instance, timeproperty).zip(opening).is_some_and(|(at, opening)| at < opening));
+                        document.instances().next().is_some()
+                    }
+                    TemporalHistory::Instances(_) | TemporalHistory::Aggregates(_) => true,
+                });
             }
         }
     }
@@ -290,30 +319,24 @@ mod tests {
     }
 
     /// A part its source left out of the answer to the query keys the others
-    /// unless the response would show its instances.
+    /// unless the response would show its instances. Those before the window are
+    /// shown by none.
     #[tokio::test]
     async fn a_part_left_out_of_the_answer_keys_the_others_unless_the_key_is_shown() {
-        let history = ForwardedHistory {
-            sources: vec![answered("b", &[1]).await],
-            budget: ResultBudget::new(ResultLimits {
-                distinct_entities: NonZeroU32::MIN,
-                source_rows: NonZeroU32::MIN,
-            }),
-            refusing: Vec::new(),
-            failing: Vec::new(),
-            declined: None,
-            unjudged: Vec::new(),
-            undecided: HashSet::new(),
-            past_the_cut: Vec::new(),
-            latest_instants: None,
-        };
-        for (of_an_unselected_part, kept) in [(KeyInstances::Every, vec![1, 2, 1]), (KeyInstances::BeforeTheWindow, vec![1])] {
+        let history = ForwardedHistory::answered_by(vec![answered("b", &[1]).await]);
+        for (of_an_unselected_part, opening, kept) in [
+            (KeyInstances::Every, 7, vec![1, 2, 1]),
+            (KeyInstances::BeforeTheWindow, 7, vec![1]),
+            (KeyInstances::BeforeTheWindow, 9, vec![1, 2, 1]),
+        ] {
             let keys = ValueKeys {
                 attributes: vec!["zone".parse().expect("an attribute name")],
                 scope: ScopeKey::Absent,
                 of_an_unselected_part,
             };
-            let admitted = of_admitted_parts(vec![answered("b", &[1, 2]).await, answered("c", &[1]).await], &keys, &history);
+            let params: TemporalQueryParameters =
+                serde_urlencoded::from_str(&format!("timerel=after&timeAt=2026-11-06T{opening:02}:00:00Z")).expect("a valid temporal query");
+            let admitted = of_admitted_parts(vec![answered("b", &[1, 2]).await, answered("c", &[1]).await], &keys, &history, &params);
             let entities: Vec<&Identifier> = admitted.iter().flat_map(|source| &source.entities).filter_map(TemporalHistory::id).collect();
             pretty_assertions::assert_eq!(entities, kept.into_iter().map(truck).collect::<Vec<_>>().iter().collect::<Vec<_>>());
         }

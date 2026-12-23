@@ -3,10 +3,12 @@
 use crate::temporal::{
     ProblemResponse,
     ResultInstanceExt,
+    TemporalQueryParameters,
     collect_temporal_warnings,
     query::forwarding::forwarding_outcome,
-    retrieve_aggregation::{RetrievalRound, instance_documents},
-    scope_histories::scope_histories,
+    retrieve_aggregation::RetrievalRound,
+    retrieved_answers::instance_documents,
+    scope_histories::gather_scope_histories,
 };
 use andromeda_entity_map::contribution::SourceContribution;
 use andromeda_federation::{
@@ -23,6 +25,8 @@ use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
 use andromeda_temporal::value_keys::{ScopeKey, ValueKeys};
+use futures::FutureExt;
+use std::collections::HashSet;
 
 /// The value keys of a retrieval, and what the sources hold of them.
 #[derive(Default)]
@@ -37,8 +41,8 @@ pub(crate) struct RetrievedKeys {
     pub(super) contributions: Vec<SourceContribution>,
 }
 
-impl RetrievalRound<'_> {
-    /// The instances the sources hold of the attributes the aggregates are keyed by the value of, and the Scope history where they are keyed by that, but those of `failing`, which gave no first answer; none without such a key. The sources are asked for them apart: a source that holds the key alone answers a retrieval naming other Attributes 404, and no source answers the value in effect when the window opens.
+impl<'a> RetrievalRound<'a> {
+    /// The instances the sources hold of the attributes the aggregates are keyed by the value of, and the Scope history where they are keyed by that, but those of `failing`, which gave no first answer; none without such a key. The sources are asked for them apart: a source that holds the key alone answers a retrieval naming other Attributes 404, and no source answers the value in effect when the window opens or the deletion that ended one.
     ///
     /// # Errors
     ///
@@ -48,38 +52,28 @@ impl RetrievalRound<'_> {
         let Some(keys) = keys else {
             return Ok(RetrievedKeys::default());
         };
-        let entities = || vec![self.request.entity_id.clone()]; // clone: each query owns the identifier it names
-        // The first answers hold no key instance the query leaves out at its sources.
-        let inside =
-            (self.params.leaves_out_instances() && !keys.attributes.is_empty()).then(|| self.params.key_instances_in_window(&keys.attributes, entities()));
-        let before = (!keys.attributes.is_empty())
-            .then(|| self.params.key_instances_before_window(&keys.attributes, entities()))
-            .flatten();
-        let scope = match keys.scope {
-            ScopeKey::Keyed => self.params.scope_events_before_the_end(entities()),
-            ScopeKey::Absent => None,
-        };
-        let asked = |params| ForwardRetrieveRequest {
-            client_query: ClientQuery::TemporalRetrieve {
-                id: self.request.entity_id,
-                params,
-                traversal: TemporalTraversal::WalkedHere,
-            },
-            reach: SourceReach::Excluding(failing),
-            entity_map: self.request.entity_map.unnamed(),
-            ..self.request
-        };
         let mut answered = Vec::new();
-        if let Some(inside) = &inside {
-            let budget = InstanceBudget::new(self.forwarding.max_query_instances());
-            let forwarded = self.forwarding.forward_temporal_retrieve_history(self.target, asked(inside), &budget).await;
-            answered.extend(forwarding_outcome(forwarded, self.instance)?.results);
+        if !keys.attributes.is_empty() {
+            let entity = || vec![self.request.entity_id.clone()]; // clone: each query owns the identifier it names
+            // The first answers hold no key instance the query leaves out at its sources.
+            if self.params.leaves_out_instances() {
+                let inside = self.params.key_instances_in_window(&keys.attributes, entity());
+                answered.extend(self.whole(&inside, failing).await?);
+            }
+            if let Some(before) = self.params.key_instances_before_window(&keys.attributes, entity()) {
+                answered.extend(self.latest(&before, failing).await?);
+            }
+            if let Some(deletions) = self.params.key_deletions_before_the_end(&keys.attributes, entity()) {
+                answered.extend(self.whole(&deletions, failing).await?);
+            }
         }
-        if let Some(before) = &before {
-            answered.extend(self.latest(asked(before)).await?);
-        }
-        if let Some(scope) = &scope {
-            answered.extend(scope_histories(self.latest(asked(scope)).await?));
+        match keys.scope {
+            ScopeKey::Keyed => {
+                let entity = HashSet::from([self.request.entity_id.clone()]); // clone: the queries own the identifier they name
+                let histories = gather_scope_histories(self.params, &entity, |scope| async move { self.scope(&scope, failing).await }.boxed()).await?;
+                answered.extend(histories);
+            }
+            ScopeKey::Absent => {}
         }
         Ok(RetrievedKeys {
             keys: Some(keys),
@@ -91,16 +85,56 @@ impl RetrievalRound<'_> {
         })
     }
 
-    /// What each source answers `request` with, which asks for one instance of
-    /// each Attribute, so no answer stops short of what is asked.
+    /// The retrieval of the entity under `params`, of every source but those of `failing`.
+    const fn asking<'p>(self, params: &'p TemporalQueryParameters, failing: &'p [Identifier]) -> ForwardRetrieveRequest<'p>
+    where
+        'a: 'p,
+    {
+        ForwardRetrieveRequest {
+            client_query: ClientQuery::TemporalRetrieve {
+                id: self.request.entity_id,
+                params,
+                traversal: TemporalTraversal::WalkedHere,
+            },
+            reach: SourceReach::Excluding(failing),
+            entity_map: self.request.entity_map.unnamed(),
+            ..self.request
+        }
+    }
+
+    /// Every instance the sources hold that `params` asks for.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of more instances than one request gathers, and the classified failure of a forwarding this broker's own store failed.
+    async fn whole(self, params: &TemporalQueryParameters, failing: &[Identifier]) -> Result<Vec<ForwardedTemporalEntities>, ProblemResponse> {
+        let budget = InstanceBudget::new(self.forwarding.max_query_instances());
+        let request = self.asking(params, failing);
+        let forwarded = self.forwarding.forward_temporal_retrieve_history(self.target, request, &budget).await;
+        Ok(forwarding_outcome(forwarded, self.instance)?.results)
+    }
+
+    /// The Scope history the sources that offer it hold, as `params` asks for it.
+    ///
+    /// # Errors
+    ///
+    /// As for [`RetrievalRound::whole`], the events counted as instances.
+    async fn scope(self, params: &TemporalQueryParameters, failing: &[Identifier]) -> Result<Vec<ForwardedTemporalEntities>, ProblemResponse> {
+        let budget = InstanceBudget::new(self.forwarding.max_query_instances());
+        let request = self.asking(params, failing);
+        let forwarded = self.forwarding.forward_temporal_retrieve_scope(self.target, request, &budget).await;
+        Ok(forwarding_outcome(forwarded, self.instance)?.results)
+    }
+
+    /// What each source answers `params` with, which asks for the latest instance of each Attribute alone, so no answer stops short of what is asked.
     ///
     /// # Errors
     ///
     /// The classified failure of a forwarding this broker's own store failed.
-    async fn latest(self, request: ForwardRetrieveRequest<'_>) -> Result<Vec<ForwardedTemporalEntities>, ProblemResponse> {
+    async fn latest(self, params: &TemporalQueryParameters, failing: &[Identifier]) -> Result<Vec<ForwardedTemporalEntities>, ProblemResponse> {
         let forwarded = self
             .forwarding
-            .forward_temporal_retrieve(self.target, request, RefusedAggregate::Reported)
+            .forward_temporal_retrieve(self.target, self.asking(params, failing), RefusedAggregate::Reported)
             .await
             .map_err(QueryForwardingError::Federation);
         Ok(forwarding_outcome(forwarded, self.instance)?.results)
