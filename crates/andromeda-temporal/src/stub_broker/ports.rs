@@ -5,11 +5,12 @@ use crate::{
     aggregation_conflict::AggregationConflict,
     error::TemporalError,
     group_naming::{GroupNaming, NamedGroups},
-    merged_instances::AnsweredInstances,
+    merged_instances::{AnsweredInstances, SoughtInstances},
     merged_parts::MergedEntity,
     observed_instance::ObservedInstance,
     outcome::TemporalEntityIdOutcome,
     port::{
+        captured_history::CapturedHistory,
         history_reader::{
             HistoryStream,
             MergedAggregationOutcome,
@@ -21,10 +22,11 @@ use crate::{
             TemporalHistoryReader,
         },
         mutation_barrier::TemporalMutationBarrier,
-        mutator::{RecordedInstance, TemporalDeleteScope, TemporalMutator},
+        mutator::{TemporalDeleteScope, TemporalMutator},
         paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
     },
+    staged_part::StagedInstance,
     stub_broker::{CurrentState, StubBroker},
     temporal_validation_reason::TemporalValidationReason,
 };
@@ -35,9 +37,9 @@ use andromeda_context_commit::{
     entity_version::EntityVersion,
     registration_fence::RegistrationFence,
 };
-use andromeda_context_space::context_target::ContextTarget;
+use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
 use andromeda_entity::{entity_snapshot::EntitySnapshot, error::EntityError, port::entity_snapshot_reader::EntitySnapshotReader};
-use andromeda_ngsi_ld_entity::{entity_state::EntityState, entity_types::EntityTypes};
+use andromeda_ngsi_ld_entity::{document::instance_document::InstanceDocument, entity_state::EntityState, entity_types::EntityTypes};
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     entity_type_name::EntityTypeName,
@@ -316,6 +318,26 @@ impl TemporalMutationBarrier for StubBroker {
 }
 
 #[async_trait]
+impl CapturedHistory for StubBroker {
+    async fn staged_instances(
+        &self,
+        _branch: &SnapshotTarget,
+        _entity_id: &Identifier,
+        _sought: SoughtInstances,
+    ) -> Result<Vec<StagedInstance>, TemporalError> {
+        Err(unsupported("staged_instances"))
+    }
+
+    async fn staged_scope_events(&self, _branch: &SnapshotTarget, _entity_id: &Identifier) -> Result<Vec<InstanceDocument>, TemporalError> {
+        Err(unsupported("staged_scope_events"))
+    }
+
+    async fn remove_staged_instances(&self, _branch: &SnapshotTarget, _entity_id: &Identifier, _instances: &[InstanceIdentity]) -> Result<(), TemporalError> {
+        Err(unsupported("remove_staged_instances"))
+    }
+}
+
+#[async_trait]
 impl TemporalMutator for StubBroker {
     async fn entity_exists(&self, _target: &ContextTarget, _entity_id: &Identifier) -> Result<bool, TemporalError> {
         Err(unsupported("entity_exists"))
@@ -344,14 +366,14 @@ impl TemporalMutator for StubBroker {
         Err(unsupported("delete_attribute"))
     }
 
-    async fn recorded_instances(
+    async fn instance_exists(
         &self,
         _target: &ContextTarget,
-        _instances: &[InstanceIdentity],
+        _instance: &InstanceIdentity,
         _entity_id: &Identifier,
         _attribute_name: &AttributeName,
-    ) -> Result<Vec<RecordedInstance>, TemporalError> {
-        Err(unsupported("recorded_instances"))
+    ) -> Result<bool, TemporalError> {
+        Err(unsupported("instance_exists"))
     }
 
     async fn update_instance(

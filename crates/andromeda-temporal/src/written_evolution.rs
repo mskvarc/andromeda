@@ -27,7 +27,7 @@ use andromeda_ngsi_ld_entity::{
 };
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, normalization::Normalization};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, capture_mark::CaptureMark, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
     attribute::instance::{Attribute, AttributeValue},
     entity::EntityPatch,
@@ -40,6 +40,15 @@ use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, ex
 use indexmap::IndexMap;
 use std::{iter, sync::Arc};
 
+/// What a Snapshot captured an evolution with, beside its instances.
+#[derive(Clone, Copy, Debug)]
+struct Capture {
+    /// The Entity's own clause 4.8 times.
+    system_times: EntitySystemTimes,
+    /// The mark of the identifiers it gives the instances no holder named.
+    mark: CaptureMark,
+}
+
 /// A written Temporal Evolution, expanded.
 #[derive(Debug)]
 pub(crate) struct WrittenEvolution {
@@ -49,10 +58,9 @@ pub(crate) struct WrittenEvolution {
     /// The reified Scope instances the evolution dates, keyed by the scope
     /// IRI; absent when it dates none.
     reified_scope: Option<Arc<EntityDocument>>,
-    /// The Entity's own clause 4.8 times where a Snapshot captured the
-    /// evolution, whose instances then keep theirs too; `None` where a client
-    /// wrote it.
-    captured: Option<EntitySystemTimes>,
+    /// What a Snapshot captured the evolution with, whose instances then keep
+    /// their clause 4.8 times; `None` where a client wrote it.
+    captured: Option<Capture>,
 }
 
 impl WrittenEvolution {
@@ -107,7 +115,7 @@ impl WrittenEvolution {
     /// captured: its Scope history, an attribute of the document under the Scope
     /// IRI, is the reified Scope it dates, and the rest is the instances it
     /// adds. The Entity and its instances keep the clause 4.8 times they were
-    /// answered with.
+    /// answered with, and an instance without an `instanceId` gets one of `mark`.
     ///
     /// # Errors
     ///
@@ -115,7 +123,7 @@ impl WrittenEvolution {
     /// `unitCode` on a family defined without one, writes a geospatial member
     /// as another family than `GeoProperty`, or holds the NGSI-LD Null under a
     /// key of a Property value.
-    pub(crate) fn captured(history: TemporalDocument) -> Result<WrittenEvolution, TemporalError> {
+    pub(crate) fn captured(history: TemporalDocument, mark: CaptureMark) -> Result<WrittenEvolution, TemporalError> {
         let (entity, system_times, _emptied) = history.into_parts();
         let EntityDocumentParts {
             id,
@@ -135,7 +143,7 @@ impl WrittenEvolution {
         Ok(WrittenEvolution {
             document: Arc::new(document),
             reified_scope: reified_scope.map(Arc::new),
-            captured: Some(system_times),
+            captured: Some(Capture { system_times, mark }),
         })
     }
 
@@ -151,10 +159,10 @@ impl WrittenEvolution {
     /// `held` being the times it holds already. A capture leaves them: it
     /// retrieves the Entity and modifies nothing.
     pub(crate) fn entity_dating(&self, held: Option<&SysAttrsSnapshot>) -> EntityDating {
-        let Some(answered) = self.captured else {
+        let Some(Capture { system_times, .. }) = self.captured else {
             return EntityDating::Commit;
         };
-        EntityDating::Captured(held.map_or(answered, |held| EntitySystemTimes {
+        EntityDating::Captured(held.map_or(system_times, |held| EntitySystemTimes {
             created_at: Some(held.created_at),
             modified_at: Some(held.modified_at),
             deleted_at: None,
@@ -226,14 +234,11 @@ impl WrittenEvolution {
     /// The history the write records: every instance the evolution adds, and
     /// the Scope instances it dates.
     pub(crate) fn history(&self) -> Vec<HistoryRecord> {
-        let record = match self.origin() {
-            EvolutionOrigin::Written => HistoryRecord::EvolutionInstances,
-            EvolutionOrigin::Captured => HistoryRecord::CapturedInstances,
+        let record = |added: &Arc<EntityDocument>| match self.captured {
+            None => HistoryRecord::EvolutionInstances(Arc::clone(added)),
+            Some(Capture { mark, .. }) => HistoryRecord::CapturedInstances(Arc::clone(added), mark),
         };
-        iter::once(&self.document)
-            .chain(&self.reified_scope)
-            .map(|added| record(Arc::clone(added)))
-            .collect()
+        iter::once(&self.document).chain(&self.reified_scope).map(record).collect()
     }
 }
 

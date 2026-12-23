@@ -1,5 +1,7 @@
 //! Storage capabilities consumed by temporal policy.
 
+/// What a Snapshot's branch holds of the evolutions its capture stored.
+pub mod captured_history;
 pub mod history_reader;
 pub mod mutation_barrier;
 pub mod mutator;

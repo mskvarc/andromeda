@@ -13,7 +13,7 @@ use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, prefixed_names::path_attribute};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, capture_mark::CaptureMark, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, written_temporal_entity::WrittenTemporalEntity};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_telemetry::temporal::{self, TemporalOperation};
@@ -50,7 +50,8 @@ impl TemporalService {
     ///
     /// The Entity and its instances keep the `createdAt`, `modifiedAt` and
     /// `deletedAt` they were answered with (clauses 4.8 and 5.16.1.4), which no
-    /// write a client asks for can state.
+    /// write a client asks for can state. An instance answered without an
+    /// `instanceId` is recorded under one of `mark`, the capture's.
     ///
     /// # Errors
     ///
@@ -61,9 +62,15 @@ impl TemporalService {
     /// [`TemporalError::PayloadBudget`] when it exceeds the budget an entity is
     /// admitted under; and the failures of
     /// [`TemporalService::create_or_update`].
-    pub async fn record_captured_history(&self, branch: &SnapshotTarget, history: TemporalDocument) -> Result<CreateOrUpdateResult, TemporalError> {
+    pub async fn record_captured_history(
+        &self,
+        branch: &SnapshotTarget,
+        history: TemporalDocument,
+        mark: CaptureMark,
+    ) -> Result<CreateOrUpdateResult, TemporalError> {
         let timer = temporal::start(TemporalOperation::CreateOrUpdate);
-        let admitted = WrittenEvolution::captured(history).and_then(|evolution| AdmittedEvolution::admitted(evolution, self.write_admission.payload_budget()));
+        let admitted =
+            WrittenEvolution::captured(history, mark).and_then(|evolution| AdmittedEvolution::admitted(evolution, self.write_admission.payload_budget()));
         let result = match admitted {
             // clone: a write is addressed to any branch by the same target
             Ok(admitted) => {

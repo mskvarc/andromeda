@@ -3,6 +3,8 @@
 /// Telling a source that pages on from one that repeats itself.
 mod answered_pages;
 mod attempts;
+/// Settling a page of a temporal capture with what the Snapshot's branch holds of its entities.
+mod branch_histories;
 /// How far the capture of one snapshot temporal query is, across its passes over the sources.
 mod capture_progress;
 /// Where a snapshot capture reads the context it freezes.
@@ -14,10 +16,10 @@ mod captured_pass;
 /// What a captured state keeps of what it holds.
 mod captured_state;
 mod drain;
-/// Which version of an instance stays where two passes of a capture hold one each and the passes don't follow `observedAt`.
-mod earlier_observations;
 /// Capturing the whole result of one snapshot entity query.
 mod entity_capture;
+/// Who has a part of each entity a temporal capture met.
+mod entity_holders;
 /// Asking the Context Sources a snapshot entity query reaches.
 mod entity_source_walk;
 mod execution;
@@ -73,8 +75,6 @@ mod staged_capture;
 mod status;
 /// The entities the pages of a capture stored, with the types they named.
 mod stored_entities;
-/// The versions a capture stored of the instances a later page may hold in another one.
-mod stored_versions;
 /// Capturing the whole answer of one snapshot temporal query.
 mod temporal_capture;
 /// A temporal service over a store that only judges a split query's filters.

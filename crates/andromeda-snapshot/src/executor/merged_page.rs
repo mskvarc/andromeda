@@ -11,21 +11,20 @@
 //! a filter leaves no instance is captured without one, as the query answers it.
 //! `lastN` is last: it counts the instances every other step left.
 //!
-//! The parts of an entity can take several pages, which hold two versions of an
-//! instance apart. One an earlier page stored is the same instance (clause
-//! 4.5.5.3): it is stored again only in a more current version, and counts once
-//! towards `lastN`, where the pages met it first. An entity a page leaves
-//! nothing new of is not written again.
+//! The parts of an entity can take several pages, and several queries can retrieve
+//! it. An instance the branch holds is stored again only in a more current version
+//! (clause 4.5.5.3), and counts once towards `lastN`, where the pages of the query
+//! met it first. An entity a page leaves nothing new of is not written again.
 
 use crate::{
     error::SnapshotError,
     executor::{
+        branch_histories::{SettledDocument, StoredBefore},
         captured_pass::CapturePass,
         execution_failure::ExecutionFailure,
         merged_last_n::MergedLastN,
         status::failure_detail,
         stored_entities::StoredEntities,
-        stored_versions::{LaterVersions, StoredVersions},
         temporal_capture::TemporalCapture,
         temporal_failure::{TemporalStep, temporal_failure},
     },
@@ -66,24 +65,21 @@ pub(super) struct PageSelection<'p> {
     pub(super) projection: &'p ExpandedProjection,
 }
 
-/// What the pages before this one stored of its entities, and what the ones after
-/// it have to know of this one.
+/// What the pages before this one stored of its entities.
 pub(super) struct OtherPages<'p> {
     /// The `lastN` of a query a source contributed to, and how much of it is
     /// used up; `None` for every other query.
     pub(super) last_n: Option<&'p mut MergedLastN>,
     /// The entities stored so far.
     pub(super) entities: &'p mut StoredEntities,
-    /// The versions stored so far.
-    pub(super) versions: &'p mut StoredVersions,
-    /// Which of the versions this page stores are remembered.
-    pub(super) later: LaterVersions<'p>,
+    /// What the branch holds.
+    pub(super) before: StoredBefore<'p>,
 }
 
 /// What came of reducing a page to what it stores.
 pub(super) enum ReducedPage {
     /// The evolutions to store.
-    Stored(Vec<TemporalDocument>),
+    Stored(Vec<SettledDocument>),
     /// The query's failure.
     Ended(ExecutionResultDetails),
 }
@@ -93,15 +89,15 @@ pub(super) enum ReducedPage {
 ///
 /// # Errors
 ///
-/// Returns a transient failure resolving the names of the query met, on which
-/// the preparation restarts.
+/// Returns a transient failure that resolving the names of the query or reading
+/// the branch met, on which the preparation restarts.
 pub(super) async fn reduced_page(
     temporal: &TemporalService,
     capture: &TemporalCapture<'_>,
     pass: CapturePass<'_>,
     parts: PageParts,
     selection: PageSelection<'_>,
-    others: OtherPages<'_>,
+    mut others: OtherPages<'_>,
 ) -> Result<ReducedPage, SnapshotError> {
     let mut merged = merge_temporal_query_results(
         parts.held_here,
@@ -127,18 +123,16 @@ pub(super) async fn reduced_page(
     if let Err(error) = temporal.project_histories(&mut merged, selection.projection, capture.context).await {
         return temporal_failure(error, TemporalStep::Query).map(ReducedPage::Ended);
     }
-    let mut documents = match instance_documents(merged, capture) {
+    let documents = match instance_documents(merged, capture) {
         Ok(documents) => documents,
         Err(failure) => return Ok(ReducedPage::Ended(failure)),
     };
-    let replacing = others.versions.settle(&mut documents);
-    if let Some(last_n) = others.last_n {
-        last_n.cut(&mut documents);
-    }
-    others.entities.keep_adding(&mut documents);
-    documents.extend(replacing);
-    others.versions.remember(&documents, others.later);
-    Ok(ReducedPage::Stored(documents))
+    let mut settled = match others.before.settle(temporal, capture.branch, documents, others.last_n).await {
+        Ok(settled) => settled,
+        Err(error) => return temporal_failure(error, TemporalStep::Query).map(ReducedPage::Ended),
+    };
+    settled.retain(|settled| others.entities.is_added_to_by(&settled.document));
+    Ok(ReducedPage::Stored(settled))
 }
 
 /// The evolutions of `histories`, or the query's failure when one is an

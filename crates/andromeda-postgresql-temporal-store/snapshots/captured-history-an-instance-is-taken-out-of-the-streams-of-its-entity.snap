@@ -1,0 +1,24 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/captured_history.rs
+---
+DELETE FROM
+  "snap_5_stg"."attribute_history"
+WHERE
+  "stream_key" IN (
+    SELECT
+      "s"."stream_key"
+    FROM
+      "snap_5_stg"."temporal_attribute_streams" AS "s"
+    WHERE
+      "s"."entity_key" IN (
+        SELECT
+          "entity_key"
+        FROM
+          "snap_5_stg"."entities"
+        WHERE
+          "id" = $1
+      )
+  )
+  AND "generated_instance_id" = ANY($2)
+1: String 'urn:ngsi-ld:Vehicle:1'
+2: Array ARRAY ['00000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000008']

@@ -10,6 +10,7 @@ use crate::{
     instance_limits::TemporalInstanceLimits,
     merged_parts::LocalPart,
     port::{
+        captured_history::CapturedHistory,
         history_reader::{RecordedAttributeShape, TemporalHistoryReader},
         mutation_barrier::TemporalMutationBarrier,
         mutator::TemporalMutator,
@@ -378,6 +379,7 @@ pub(crate) fn service_over_entities<E: EntitySnapshotReader + ContextCommitter>(
             reader: Arc::clone(&broker) as Arc<dyn TemporalHistoryReader>,
             mutation_barrier: Arc::clone(&broker) as Arc<dyn TemporalMutationBarrier>,
             mutator: Arc::clone(&broker) as Arc<dyn TemporalMutator>,
+            captured_history: Arc::clone(&broker) as Arc<dyn CapturedHistory>,
             writes: entities as Arc<dyn ContextCommitter>,
             retry_delay: broker as Arc<dyn RetryDelay>,
         },
@@ -406,6 +408,7 @@ fn service_over_reader(
             reader,
             mutation_barrier: Arc::clone(&broker) as Arc<dyn TemporalMutationBarrier>,
             mutator: Arc::clone(&broker) as Arc<dyn TemporalMutator>,
+            captured_history: Arc::clone(&broker) as Arc<dyn CapturedHistory>,
             writes: Arc::clone(&broker) as Arc<dyn ContextCommitter>,
             retry_delay: broker as Arc<dyn RetryDelay>,
         },

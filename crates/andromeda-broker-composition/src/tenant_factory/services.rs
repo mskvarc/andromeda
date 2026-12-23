@@ -56,7 +56,7 @@ use andromeda_subscription_forwarding::{mapping::ForwardedSubscriptionRouter, se
 use andromeda_task_runtime::keyed_slots::KeyedSlots;
 use andromeda_temporal::{
     instance_limits::TemporalInstanceLimits,
-    port::{mutator::TemporalMutator, service_ports::TemporalServicePorts},
+    port::{captured_history::CapturedHistory, mutator::TemporalMutator, service_ports::TemporalServicePorts},
     remote_linked::RemoteTemporalLinkedSource,
     service::TemporalService,
     service_limits::TemporalServiceLimits,
@@ -268,6 +268,7 @@ fn compose_temporal_service(
             reader: Arc::clone(&ports.reader),
             mutation_barrier: Arc::clone(&ports.mutation_barrier),
             mutator: Arc::clone(&storage.serving.temporal_repo) as Arc<dyn TemporalMutator>,
+            captured_history: Arc::clone(&storage.serving.temporal_repo) as Arc<dyn CapturedHistory>,
             writes: Arc::clone(writes),
             retry_delay: Arc::new(TokioRetryDelay),
         },

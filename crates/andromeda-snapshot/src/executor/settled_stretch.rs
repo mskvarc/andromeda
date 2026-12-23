@@ -12,9 +12,9 @@
 //! later is stored later, in place of the other.
 //!
 //! A page of the instances held here ends at an instant too, and settles the
-//! stretch up to it. One instance two holders have stands at the same instant of
-//! both, so what a source answered without an `instanceId` meets the page that
-//! holds the same instance here, whichever page that is.
+//! stretch up to it. One observation two holders have stands at the same
+//! `observedAt` of both, so what a source answered without an `instanceId` meets
+//! the page that holds the same instance here, whichever page that is.
 
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
@@ -76,6 +76,11 @@ impl SettledStretch {
             (Some(cut), PageDirection::Backward { .. }) => Extent::DownTo(cut),
         };
         SettledStretch { extent, ..self }
+    }
+
+    /// The Temporal Property the stretch lies on.
+    pub(super) const fn timeproperty(self) -> TimeProp {
+        self.timeproperty
     }
 
     /// Whether the whole window is settled, so that no later pass reads the rest

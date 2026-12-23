@@ -9,7 +9,6 @@
 use crate::{
     error::TemporalError,
     observed_instance::ObservedInstance,
-    port::mutator::RecordedInstance,
     service::TemporalService,
     temporal_not_found_reason::TemporalNotFoundReason,
     temporal_validation_reason::TemporalValidationReason,
@@ -27,29 +26,8 @@ use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, instance_identity::InstanceIdentity};
 use andromeda_ngsi_ld_model::temporal::written_temporal_entity::WrittenTemporalEntity;
 use andromeda_telemetry::temporal::{self, TemporalOperation};
-use std::slice;
 
 impl TemporalService {
-    /// Those of `instances` that `target` holds of the attribute `attribute_name`
-    /// of the entity `entity_id`, in no order.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TemporalError::HistoryUnsettled`] when the mutation barrier's
-    /// bound runs out before the entity's queued history is applied, the failure
-    /// of a queued intent that does not apply, and [`TemporalError::Persistence`]
-    /// when the instances cannot be read.
-    pub async fn recorded_instances(
-        &self,
-        target: &ContextTarget,
-        entity_id: &Identifier,
-        attribute_name: &AttributeName,
-        instances: &[InstanceIdentity],
-    ) -> Result<Vec<RecordedInstance>, TemporalError> {
-        self.mutation_barrier.synchronize(target, entity_id).await?;
-        self.mutator.recorded_instances(target, instances, entity_id, attribute_name).await
-    }
-
     /// Replace an existing attribute instance with the one instance the clause
     /// 5.6.14.3 `EntityTemporal` `fragment` carries.
     ///
@@ -109,8 +87,7 @@ impl TemporalService {
             }));
         }
 
-        let named = slice::from_ref(instance);
-        if self.mutator.recorded_instances(target, named, entity_id, &attr_iri).await?.is_empty() {
+        if !self.mutator.instance_exists(target, instance, entity_id, &attr_iri).await? {
             return Err(TemporalError::NotFound(TemporalNotFoundReason::AttributeInstance {
                 instance: instance.clone(), // clone: the error owns the instance identity it names.
             }));
@@ -191,8 +168,7 @@ impl TemporalService {
             }));
         }
 
-        let named = slice::from_ref(instance);
-        if self.mutator.recorded_instances(target, named, entity_id, &attr_iri).await?.is_empty() {
+        if !self.mutator.instance_exists(target, instance, entity_id, &attr_iri).await? {
             return Err(TemporalError::NotFound(TemporalNotFoundReason::AttributeInstance {
                 instance: instance.clone(), // clone: the error owns the instance identity it names.
             }));

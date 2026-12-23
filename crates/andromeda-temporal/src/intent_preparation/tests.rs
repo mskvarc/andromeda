@@ -27,6 +27,7 @@ use andromeda_ngsi_ld_entity::{
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::AttributeType,
+    capture_mark::CaptureMark,
     identifier::Identifier,
     instance_identity::InstanceIdentity,
     scope::path::ScopePath,
@@ -230,7 +231,7 @@ fn only_a_captured_instance_keeps_the_times_it_states() {
         recorded_times(&written),
         [[now, now, None], [now, now, None], [None, None, now], [now, now, None], [now, now, now]]
     );
-    let captured = [&attributes, &scopes].map(|document| HistoryRecord::CapturedInstances(Arc::clone(document)));
+    let captured = [&attributes, &scopes].map(|document| HistoryRecord::CapturedInstances(Arc::clone(document), CaptureMark::draw()));
     pretty_assertions::assert_eq!(
         recorded_times(&captured),
         [
@@ -541,6 +542,35 @@ fn a_core_write_records_a_minted_instance_id_whatever_the_producer_wrote() {
         rows[0].instance
     );
     pretty_assertions::assert_eq!(namings(&entries)[0].1, InstanceNaming::Minted);
+}
+
+/// An instance a capture retrieved keeps the name its holder gave it, and one
+/// without is recorded under a name the capture knows for its own.
+#[test]
+fn a_capture_marks_the_instance_id_it_gives_an_unnamed_instance() {
+    let speeds = json!([{"@id": entity_id(), "@type": [VEHICLE], "https://example.com/speed": [
+        {"@type": [PROPERTY], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 1}], "https://uri.etsi.org/ngsi-ld/instanceId": [{"@id": "urn:ngsi-ld:instance:1"}]},
+        {"@type": [PROPERTY], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 2}]},
+        {"@type": [PROPERTY], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "urn:ngsi-ld:null"}]}
+    ]}]);
+    let document = Arc::new(EntityDocument::from_slice(&sonic_rs::to_vec(&speeds).expect("JSON")).expect("a document decodes"));
+    let mark = CaptureMark::draw();
+    let entries = prepared(&[HistoryRecord::CapturedInstances(document, mark)]);
+    let marked: Vec<(bool, InstanceNaming)> = namings(&entries)
+        .into_iter()
+        .map(|(instance, naming)| match instance {
+            EvolutionInstance::Attribute(identity) => (mark.is_of(identity), naming),
+            EvolutionInstance::Scope => panic!("a speed is no Scope"),
+        })
+        .collect();
+    pretty_assertions::assert_eq!(
+        marked,
+        [
+            (false, InstanceNaming::Supplied),
+            (true, InstanceNaming::Minted),
+            (true, InstanceNaming::Minted)
+        ]
+    );
 }
 
 /// The entity state a Property holding a `DateTime`-typed `raw` value

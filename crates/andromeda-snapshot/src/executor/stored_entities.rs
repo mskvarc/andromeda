@@ -15,25 +15,22 @@ use std::collections::HashMap;
 pub(super) struct StoredEntities(HashMap<Identifier, Vec<EntityTypeName>>);
 
 impl StoredEntities {
-    /// Leave out of `documents`, the next page, an entity an earlier page stored
-    /// that this one adds neither an instance nor a type to, and remember the
-    /// others.
-    pub(super) fn keep_adding(&mut self, documents: &mut Vec<TemporalDocument>) {
-        documents.retain(|document| {
-            let Some(entity_id) = document.id() else {
-                return true;
-            };
-            let met = self.0.contains_key(entity_id);
-            // clone: the types outlive the page they were named on
-            let types = self.0.entry(entity_id.clone()).or_default();
-            let named = types.len();
-            for name in document.types() {
-                if !types.contains(name) {
-                    types.push(name.clone()); // clone: the types outlive the page they were named on
-                }
+    /// Whether `document`, an entity of the next page, is one no earlier page
+    /// stored, or adds an instance or a type to it, and remember it.
+    pub(super) fn is_added_to_by(&mut self, document: &TemporalDocument) -> bool {
+        let Some(entity_id) = document.id() else {
+            return true;
+        };
+        let met = self.0.contains_key(entity_id);
+        // clone: the types outlive the page they were named on
+        let types = self.0.entry(entity_id.clone()).or_default();
+        let named = types.len();
+        for name in document.types() {
+            if !types.contains(name) {
+                types.push(name.clone()); // clone: the types outlive the page they were named on
             }
-            !met || document.instance_count() > 0 || types.len() > named
-        });
+        }
+        !met || document.instance_count() > 0 || types.len() > named
     }
 
     /// Forget `entity_ids`, once every page of them is stored.
@@ -65,13 +62,10 @@ mod tests {
             (vehicle(1, "Car", &[], false), false),
             (vehicle(2, "Vehicle", &[], false), true),
         ] {
-            let mut documents = vec![page];
-            stored.keep_adding(&mut documents);
-            assert_eq!(!documents.is_empty(), written);
+            assert_eq!(stored.is_added_to_by(&page), written);
         }
         stored.forget(&[identifier(1)]);
-        let mut again = vec![vehicle(1, "Vehicle", &[], false), vehicle(2, "Vehicle", &[], false)];
-        stored.keep_adding(&mut again);
-        assert_eq!(again, [vehicle(1, "Vehicle", &[], false)]);
+        let again = [1, 2].map(|number| stored.is_added_to_by(&vehicle(number, "Vehicle", &[], false)));
+        assert_eq!(again, [true, false]);
     }
 }

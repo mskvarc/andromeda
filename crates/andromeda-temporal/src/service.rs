@@ -2,7 +2,13 @@
 
 use crate::{
     error::TemporalError,
-    port::{history_reader::TemporalHistoryReader, mutation_barrier::TemporalMutationBarrier, mutator::TemporalMutator, service_ports::TemporalServicePorts},
+    port::{
+        captured_history::CapturedHistory,
+        history_reader::TemporalHistoryReader,
+        mutation_barrier::TemporalMutationBarrier,
+        mutator::TemporalMutator,
+        service_ports::TemporalServicePorts,
+    },
     query_warning_reason::TemporalQueryWarningReason,
     refused_part::RefusedPart,
     remote_linked::RemoteTemporalLinkedSource,
@@ -47,6 +53,8 @@ pub struct TemporalService {
     pub(crate) mutation_barrier: Arc<dyn TemporalMutationBarrier>,
     /// Immediate temporal mutation capability selected by composition.
     pub(crate) mutator: Arc<dyn TemporalMutator>,
+    /// What a Snapshot's branch holds while its capture goes on.
+    pub(crate) captured_history: Arc<dyn CapturedHistory>,
     /// Atomic semantic write boundary used by create and append operations.
     pub(crate) writes: Arc<dyn ContextCommitter>,
     /// The current state of the Entity a Temporal Evolution write folds into.
@@ -197,6 +205,7 @@ impl TemporalService {
             reader,
             mutation_barrier,
             mutator,
+            captured_history,
             writes,
             retry_delay,
         } = ports;
@@ -204,6 +213,7 @@ impl TemporalService {
             reader,
             mutation_barrier,
             mutator,
+            captured_history,
             writes,
             entity_snapshots,
             retry_delay,

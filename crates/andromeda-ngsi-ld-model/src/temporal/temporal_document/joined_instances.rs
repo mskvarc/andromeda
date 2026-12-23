@@ -20,6 +20,9 @@ use std::{cmp::Ordering, collections::HashMap};
 /// What an answer did to the instances held of an attribute.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Joining {
+    /// The positions of the held instances the answer has too, whichever record
+    /// of each stands.
+    pub(super) met: Vec<usize>,
     /// The positions of the held instances one of the answer stands in place
     /// of.
     pub(super) replaced: Vec<usize>,
@@ -61,8 +64,8 @@ pub(super) fn join_instances(
                 supplement(held, instance, &stands);
             }
             Joining {
-                replaced: Vec::new(),
                 added: held.len() - before,
+                ..Joining::default()
             }
         }
     }
@@ -162,8 +165,10 @@ impl HeldInstances<'_> {
         self.joining.added += 1;
     }
 
-    /// Note which record of the instance at `position` `stands`.
+    /// Note that the answer has the instance at `position` too, and which record
+    /// of it `stands`.
     fn stood(&mut self, position: usize, stands: Standing) {
+        self.joining.met.push(position);
         match stands {
             Standing::Held => {}
             Standing::Answered => self.joining.replaced.push(position),

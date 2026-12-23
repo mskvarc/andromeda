@@ -12,7 +12,7 @@
 
 use crate::{
     error::SnapshotError,
-    executor::{SnapshotExecutor, attempts::restart_staging, query_capture::QueryCapture, status::ExecutionAggregate},
+    executor::{SnapshotExecutor, attempts::restart_staging, branch_histories::BranchHistories, query_capture::QueryCapture, status::ExecutionAggregate},
     snapshot_invariant::SnapshotInvariant,
 };
 use andromeda_context_commit::lease_holder::LeaseHolder;
@@ -110,6 +110,7 @@ impl SnapshotExecutor {
     ) -> Result<CaptureRound, SnapshotError> {
         let mut aggregate = ExecutionAggregate::default();
         let mut materialized_entities = HashSet::new();
+        let mut histories = BranchHistories::none();
         for (index, query) in snapshot.snapshot_queries.iter().flatten().enumerate() {
             let position = QueryPosition::Entity(index);
             let detail = match held.failure_of(position) {
@@ -130,7 +131,10 @@ impl SnapshotExecutor {
             let detail = match held.failure_of(position) {
                 Some(failure) => failure,
                 // clone: every round translates the stored query again.
-                None => match self.run_temporal_query(branch, &snapshot.id, query.clone(), index, context).await? {
+                None => match self
+                    .run_temporal_query(branch, &snapshot.id, query.clone(), index, context, &mut histories)
+                    .await?
+                {
                     QueryCapture::Settled(detail) => detail,
                     QueryCapture::FailedAfterStaging(failure) => return Ok(CaptureRound::Spoiled(position, failure)),
                 },

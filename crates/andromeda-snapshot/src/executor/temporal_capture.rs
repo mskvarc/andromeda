@@ -50,6 +50,7 @@ use crate::{
     error::SnapshotError,
     executor::{
         SnapshotExecutor,
+        branch_histories::BranchHistories,
         capture_progress::CaptureProgress,
         captured_pass::CapturePass,
         execution_failure::ExecutionFailure,
@@ -80,6 +81,7 @@ use andromeda_ngsi_ld_query::{
     },
 };
 use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
+use std::mem;
 use tracing::warn;
 
 /// One snapshot temporal query, as every page of its capture reads it.
@@ -117,8 +119,9 @@ impl TemporalCapture<'_> {
 }
 
 impl SnapshotExecutor {
-    /// Execute one snapshot temporal query and capture its whole result,
-    /// paging the local history and the forwarded sources side by side.
+    /// Execute one snapshot temporal query and capture its whole result into a
+    /// branch that holds `histories`, paging the local history and the forwarded
+    /// sources side by side.
     ///
     /// # Errors
     ///
@@ -132,13 +135,15 @@ impl SnapshotExecutor {
         query: Query,
         index: usize,
         context: &ContextSpec,
+        histories: &mut BranchHistories,
     ) -> Result<QueryCapture, SnapshotError> {
-        let mut progress = CaptureProgress::default();
+        let mut progress = CaptureProgress::after(mem::replace(histories, BranchHistories::none()));
         // Boxed: the round that captures every query would carry it inline.
         let detail = Box::pin(self.capture_temporal_result(branch, snapshot_id, query, index, context, &mut progress)).await?;
         // Every captured entity was handed to the staging branch with the page
         // it came in.
         let staging = if progress.captured.is_empty() { Staging::Untouched } else { Staging::Written };
+        *histories = progress.into_histories();
         Ok(QueryCapture::of(detail, staging))
     }
 

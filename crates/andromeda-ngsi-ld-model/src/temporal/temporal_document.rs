@@ -298,6 +298,28 @@ impl TemporalDocument {
         }
     }
 
+    /// Put `rest`, what the holder of this evolution answered of the same entity
+    /// past it, after it. None of its instances is one held already, however alike
+    /// two of them are: one holder answers an instance once.
+    pub fn continue_with(&mut self, rest: TemporalDocument) {
+        let (entity, system_times, emptied) = rest.into_parts();
+        self.system_times = self.system_times.or(system_times);
+        self.emptied.extend(emptied);
+        let EntityDocumentParts { types, attributes, .. } = entity.into_parts();
+        self.entity.add_types(types);
+        for (name, member) in attributes {
+            let AttributeMember::Instances(instances) = member else {
+                continue;
+            };
+            match self.entity.attributes_mut().get_mut(&name) {
+                Some(AttributeMember::Instances(held)) => held.extend(instances),
+                Some(AttributeMember::Remove) | None => {
+                    self.entity.attributes_mut().insert(name, AttributeMember::Instances(instances));
+                }
+            }
+        }
+    }
+
     /// Put `other`'s history of the same entity beside this one, by the
     /// attribute each instance belongs to, as `mode` says; an attribute only
     /// `other` holds joins whole, and the instances of an attribute that
@@ -343,7 +365,7 @@ impl TemporalDocument {
 
     /// Reshape the instances of every attribute with `reshape`, given the
     /// attribute's name, recording the family of one that ends up with none.
-    fn reshape_instances(&mut self, mut reshape: impl FnMut(&AttributeName, &mut Vec<InstanceDocument>)) {
+    pub fn reshape_instances(&mut self, mut reshape: impl FnMut(&AttributeName, &mut Vec<InstanceDocument>)) {
         for (name, member) in self.entity.attributes_mut() {
             let AttributeMember::Instances(instances) = member else {
                 continue;

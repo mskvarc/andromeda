@@ -9,7 +9,13 @@ use andromeda_ngsi_ld_entity::{
         removed_instance::{RemovedAttributeInstance, removed_attribute_instances},
     },
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, identifier::Identifier, scope::presence::ScopePresence};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    attribute_type::AttributeType,
+    capture_mark::CaptureMark,
+    identifier::Identifier,
+    scope::presence::ScopePresence,
+};
 use derive_more::IsVariant;
 use std::sync::Arc;
 
@@ -41,8 +47,9 @@ pub enum HistoryRecord {
     ///
     /// Every other record is dated by the commit alone: clause 4.8 makes these
     /// times the broker's, and nothing a client writes states them. A capture is
-    /// no write of what it retrieves.
-    CapturedInstances(Arc<EntityDocument>),
+    /// no write of what it retrieves. An instance answered without an
+    /// `instanceId` is recorded under one the mark of the capture tells.
+    CapturedInstances(Arc<EntityDocument>, CaptureMark),
     /// End of one attribute instance that left current entity state.
     Tombstone(RemovedAttributeInstance),
     /// End of the Entity's Scope, which left current entity state.
@@ -224,7 +231,7 @@ mod tests {
             .filter_map(|record| match record {
                 HistoryRecord::Observations(observed) => observed.scope().map(|scope| ("change", paths(scope))),
                 HistoryRecord::ScopeRemoval => Some(("removal", Vec::new())),
-                HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) | HistoryRecord::Tombstone(_) => None,
+                HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(..) | HistoryRecord::Tombstone(_) => None,
             })
             .collect()
     }
@@ -339,7 +346,7 @@ mod tests {
             .into_iter()
             .map(|entry| match entry {
                 HistoryRecord::Tombstone(removed) => (removed.key.attr.as_str().to_owned(), removed.key.dataset_id.map(|id| id.as_str().to_owned())),
-                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) | HistoryRecord::ScopeRemoval => {
+                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(..) | HistoryRecord::ScopeRemoval => {
                     (String::new(), None)
                 }
             })
@@ -376,7 +383,7 @@ mod tests {
             .map(|entry| match entry {
                 HistoryRecord::Tombstone(removed) => Ended::Instance(removed),
                 HistoryRecord::ScopeRemoval => Ended::Scope,
-                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) => {
+                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(..) => {
                     panic!("a deletion records no observation: {entry:?}")
                 }
             })

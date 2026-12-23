@@ -18,7 +18,7 @@ use crate::{
     history_row_identity::{decode_instance_identity, nullable_instant},
     merged_aggregation::staging_statements::{temporary, temporary_schema},
     repo::TemporalRepository,
-    sought_rows::{SoughtMoments, identity_conditions, moment_conditions, version_rows},
+    sought_rows::{identity_conditions, moment_conditions, version_rows},
     stored_history_error::{HistoryColumn, HistoryTable},
 };
 use andromeda_ngsi_ld_lexicon::{
@@ -29,16 +29,14 @@ use andromeda_ngsi_ld_lexicon::{
     time_prop::TimeProp,
 };
 use andromeda_postgresql_attribute_instance::name_keys::{HeldKeys, KeyNames};
-use andromeda_postgresql_query::history_source::{HistoryBranch, HistoryOf, attribute_rows::attribute_rows, axis::axis_order};
-use andromeda_postgresql_schema::{name_dictionary::AttributeNames, temporal::AttributeHistory};
+use andromeda_postgresql_query::history_source::{HistoryBranch, HistoryOf};
+use andromeda_postgresql_schema::temporal::AttributeHistory;
 use andromeda_postgresql_seaquery::{
     pg_type::PostgresType,
     statement::Statement,
     unnest::{UnnestAliased, UnnestColumn, unnest_call, unnest_of},
 };
-use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
-use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
-use andromeda_postgresql_temporal_query::{alias::Ah, history::history_rows};
+use andromeda_postgresql_temporal_query::history::history_rows;
 use andromeda_temporal::{
     error::TemporalError,
     merged_instances::{
@@ -47,7 +45,7 @@ use andromeda_temporal::{
     },
 };
 use chrono::{DateTime, Utc};
-use sea_query::{Condition, DeleteStatement, Expr, ExprTrait, Iden, Query, SelectStatement, SimpleExpr, UpdateStatement};
+use sea_query::{Condition, DeleteStatement, Expr, ExprTrait, Iden, Query, SelectStatement, SimpleExpr};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -55,7 +53,7 @@ use uuid::Uuid;
 /// The table every row read here comes from.
 const TABLE: HistoryTable = HistoryTable::AttributeHistory;
 
-/// The `UNNEST` source of the rows a statement names, alias `named`.
+/// The `UNNEST` source of the rows taken out, alias `displaced`.
 #[derive(Iden, Clone, Copy)]
 #[iden = "named"]
 struct NamedRows;
@@ -114,42 +112,8 @@ fn is_among(column: SimpleExpr, values: SimpleExpr) -> SimpleExpr {
 /// The staged rows of `entity_id` that hold one of `identities` as their
 /// `instanceId`, with what orders the versions of an instance.
 pub(super) fn versions_held(entity_id: &Identifier, identities: Vec<InstanceIdentity>) -> SelectStatement {
-    let (mut generated, mut verbatim) = (Vec::new(), Vec::new());
-    for identity in identities {
-        match identity {
-            InstanceIdentity::Generated(uuid) => generated.push(uuid),
-            InstanceIdentity::Verbatim(identifier) => verbatim.push(identifier.to_string()),
-        }
-    }
-    let mut named = Condition::any();
-    if !generated.is_empty() {
-        named = named.add(is_among(Expr::col((Ah, AttributeHistory::GeneratedInstanceId)), Expr::val(generated)));
-    }
-    if !verbatim.is_empty() {
-        named = named.add(is_among(Expr::col((Ah, AttributeHistory::VerbatimInstanceId)), Expr::val(verbatim)));
-    }
     let (branch, of) = staged_history(entity_id);
-    Query::select()
-        .columns(StagedRow::COLUMNS.map(|(column, _)| (Ah, column)))
-        .expr_as(Expr::col((An, AttributeNames::Name)), Alias::new("attribute_name"))
-        .columns(
-            [
-                AttributeHistory::ObservedAt,
-                AttributeHistory::ModifiedAt,
-                AttributeHistory::GeneratedInstanceId,
-                AttributeHistory::VerbatimInstanceId,
-            ]
-            .map(|column| (Ah, column)),
-        )
-        .from(attribute_rows(&branch, &of, Ah))
-        .join_as(
-            JoinType::Join,
-            AttributeNames::Table,
-            An,
-            Expr::col((An, AttributeNames::AttributeNameKey)).equals((Ah, HistoryGrain::AttributeNameKey)),
-        )
-        .cond_where(named)
-        .take()
+    version_rows(&branch, &of, any_of(identity_conditions(identities, is_among)))
 }
 
 /// Whether the Attribute of a row and `instant` are one of `moments`.
@@ -162,44 +126,15 @@ fn is_of_a_moment(instant: SimpleExpr, SoughtMoments { attributes, instants }: S
 }
 
 /// The staged rows of `entity_id` an instance dated as one of `dated` may be,
-/// whole, their Attributes read by `keys`; `None` where it can be none.
-pub(super) fn moments_held(
-    entity_id: &Identifier,
-    dated: &HashMap<AttributeName, HashSet<(TimeProp, DateTime<Utc>)>>,
-    keys: &ResolvedNames<AttributeName>,
-) -> Option<SelectStatement> {
+/// whole.
+pub(super) fn moments_held(entity_id: &Identifier, dated: &HashSet<(TimeProp, DateTime<Utc>)>) -> SelectStatement {
     let (branch, of) = staged_history(entity_id);
-    let conditions = moment_conditions(dated, keys, is_of_a_moment);
-    (!conditions.is_empty()).then(|| history_rows(&branch, &of, any_of(conditions)))
+    history_rows(&branch, &of, any_of(moment_conditions(dated, is_among)))
 }
 
 /// Whether one of `conditions` holds.
 fn any_of(conditions: Vec<Condition>) -> Condition {
     conditions.into_iter().fold(Condition::any(), Condition::add)
-}
-
-/// The rows `named` as a set the columns of [`StagedRow::COLUMNS`] are looked up
-/// in, and the array columns it is unnested from.
-fn rows_named(named: &[StagedRow]) -> (SelectStatement, [UnnestColumn; 3]) {
-    let columns = StagedRow::COLUMNS.map(|(column, array_type)| UnnestColumn::new(column, array_type));
-    let [recorded_at, write_id, write_ordinal] = &columns;
-    let rows = Query::select()
-        .columns(StagedRow::COLUMNS.map(|(column, _)| (NamedRows, column)))
-        .from_function(
-            unnest_call([
-                (recorded_at, Expr::val(named.iter().map(|row| row.recorded_at).collect::<Vec<_>>())),
-                (write_id, Expr::val(named.iter().map(|row| row.write_id).collect::<Vec<_>>())),
-                (write_ordinal, Expr::val(named.iter().map(|row| row.write_ordinal).collect::<Vec<_>>())),
-            ]),
-            NamedRows,
-        )
-        .take();
-    (rows, columns)
-}
-
-/// The columns that name a staged row.
-fn row_name() -> SimpleExpr {
-    Expr::tuple(StagedRow::COLUMNS.map(|(column, _)| SimpleExpr::from(Expr::col(column))))
 }
 
 /// Take the staged rows `displaced` out.

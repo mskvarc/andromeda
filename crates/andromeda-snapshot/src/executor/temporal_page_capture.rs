@@ -22,20 +22,18 @@
 //! the instant it stands at, so the parts of one instant are merged on one page
 //! whichever holder has what.
 //!
-//! Two holders can have one instance in two versions, which different pages then
-//! hold. Under `lastN` every version stored is remembered while a page may
-//! follow, no more than `lastN` of each Attribute of an entity. Without it the
-//! versions of the instances the sources answered are remembered for the other
-//! pages of the pass, where the order of the pages doesn't decide. The order of
-//! the stretches decides between two passes.
+//! Two holders can have one instance in two versions, or have recorded it at two
+//! instants, and different pages then hold the two. The later page is settled with
+//! what the Snapshot's branch holds, wherever the order of the pages doesn't
+//! settle it.
 
 use crate::{
     error::SnapshotError,
     executor::{
         SnapshotExecutor,
-        capture_progress::{AnsweredOfPage, CaptureProgress, LocalRest, SettledHere},
+        branch_histories::SettledDocument,
+        capture_progress::{CaptureProgress, LocalRest, SettledHere},
         captured_pass::CapturePass,
-        earlier_observations::EarlierObservations,
         execution_failure::ExecutionFailure,
         instance_walk::InstanceWalk,
         merged_page::{PageParts, PageSelection, ReducedPage, reduced_page},
@@ -44,11 +42,12 @@ use crate::{
         temporal_failure::{TemporalStep, temporal_failure},
     },
 };
+use andromeda_context_space::snapshot_target::SnapshotTarget;
 use andromeda_federation::temporal_result::{emptied_at_a_source, listed_without_data};
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{capture_mark::CaptureMark, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
     snapshot::{ExecutionResultDetails, ExecutionResultStatus},
-    temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
+    temporal::temporal_history::TemporalHistory,
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
@@ -128,8 +127,6 @@ impl SnapshotExecutor {
         };
         // clone: the identifiers outlive the parts, which the pages of the walk take
         selected.extend(listed_without_data(progress.parts.of(&entity_ids), capture.params, capture.split).cloned());
-        let answered = AnsweredOfPage::of(&progress.parts, &entity_ids, pass);
-        let mut observed = EarlierObservations::default();
         let rest = loop {
             let (here, projection) = match self
                 .next_page_here(capture, pass, (&mut narrowed, &contributed), (&entity_ids, held_here.as_mut()), progress)
@@ -149,17 +146,11 @@ impl SnapshotExecutor {
                 selected: &selected,
                 projection: &projection,
             };
-            let others = progress.others(pass, &answered, here.rest);
-            let mut documents = match reduced_page(&self.sources.temporal, capture, pass, parts, selection, others).await? {
+            let others = progress.others(pass);
+            let documents = match reduced_page(&self.sources.temporal, capture, pass, parts, selection, others).await? {
                 ReducedPage::Stored(documents) => documents,
                 ReducedPage::Ended(failure) => return Ok(Some(failure)),
             };
-            if let Some(earlier) = &progress.earlier {
-                if let Err(error) = earlier.keep_current(&self.sources.temporal, capture.branch, &mut documents).await {
-                    return temporal_failure(error, TemporalStep::Query).map(Some);
-                }
-                observed.remember(&documents);
-            }
             if let Some(failure) = self.store_captured(capture, documents, progress).await? {
                 return Ok(Some(failure));
             }
@@ -172,9 +163,6 @@ impl SnapshotExecutor {
             && let Some(failure) = self.capture_scopes(capture, scopes, progress).await?
         {
             return Ok(Some(failure));
-        }
-        if let Some(earlier) = &mut progress.earlier {
-            earlier.extend(observed);
         }
         if rest == LocalRest::LaterPass {
             progress.read_on.push(CapturePage { entity_ids, held_here });
@@ -231,12 +219,12 @@ impl SnapshotExecutor {
     pub(super) async fn store_captured(
         &self,
         capture: &TemporalCapture<'_>,
-        documents: Vec<TemporalDocument>,
+        documents: Vec<SettledDocument>,
         progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
         // clone: the query counts the entities after the page is stored
-        progress.captured.extend(documents.iter().filter_map(TemporalDocument::id).cloned());
-        let detail = self.persist_temporal_results(capture, documents).await?;
+        progress.captured.extend(documents.iter().filter_map(|settled| settled.document.id()).cloned());
+        let detail = self.persist_temporal_results(capture, documents, progress.histories.mark()).await?;
         Ok((detail.result_status == ExecutionResultStatus::Failure).then_some(detail))
     }
 
@@ -288,14 +276,33 @@ impl SnapshotExecutor {
     ///
     /// The evolutions arrive in the expanded form, whatever context the query
     /// was spelled in, so what is stored is what clause 5.16.1.4 says to store.
-    async fn persist_temporal_results(&self, capture: &TemporalCapture<'_>, documents: Vec<TemporalDocument>) -> Result<ExecutionResultDetails, SnapshotError> {
+    /// An instance no holder named is stored under an identifier of `mark`.
+    async fn persist_temporal_results(
+        &self,
+        capture: &TemporalCapture<'_>,
+        documents: Vec<SettledDocument>,
+        mark: CaptureMark,
+    ) -> Result<ExecutionResultDetails, SnapshotError> {
         let stored = documents.len();
-        for document in documents {
-            if let Err(error) = self.sources.temporal.record_captured_history(capture.branch, document).await {
+        for settled in documents {
+            if let Err(error) = self.persist_evolution(capture.branch, settled, mark).await {
                 error!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Failed to materialize temporal Snapshot results");
                 return temporal_failure(error, TemporalStep::Store);
             }
         }
         Ok(success_detail(stored))
+    }
+
+    /// Write one captured evolution into `branch`, once the instances it stores
+    /// under another identifier left it. A Snapshot is read only when its capture
+    /// ended, so no reader meets the branch between the two.
+    async fn persist_evolution(&self, branch: &SnapshotTarget, settled: SettledDocument, mark: CaptureMark) -> Result<(), TemporalError> {
+        let SettledDocument { document, renamed } = settled;
+        let temporal = &self.sources.temporal;
+        if let Some(entity_id) = document.id().filter(|_| !renamed.is_empty()) {
+            temporal.remove_staged_instances(branch, entity_id, &renamed).await?;
+        }
+        temporal.record_captured_history(branch, document, mark).await?;
+        Ok(())
     }
 }

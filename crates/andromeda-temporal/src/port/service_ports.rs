@@ -1,6 +1,11 @@
 //! The caller-owned ports temporal policy is constructed over.
 
-use crate::port::{history_reader::TemporalHistoryReader, mutation_barrier::TemporalMutationBarrier, mutator::TemporalMutator};
+use crate::port::{
+    captured_history::CapturedHistory,
+    history_reader::TemporalHistoryReader,
+    mutation_barrier::TemporalMutationBarrier,
+    mutator::TemporalMutator,
+};
 use andromeda_context_commit::committer::ContextCommitter;
 use andromeda_entity::port::entity_snapshot_reader::EntitySnapshotReader;
 use andromeda_retry::retry_delay::RetryDelay;
@@ -20,6 +25,8 @@ pub struct TemporalServicePorts {
     pub mutation_barrier: Arc<dyn TemporalMutationBarrier>,
     /// Temporal history mutations.
     pub mutator: Arc<dyn TemporalMutator>,
+    /// What a Snapshot's branch holds while its capture goes on.
+    pub captured_history: Arc<dyn CapturedHistory>,
     /// Durable context commits carrying atomic append composition.
     pub writes: Arc<dyn ContextCommitter>,
     /// The wait between two attempts of a write a concurrent writer superseded.

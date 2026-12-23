@@ -18,7 +18,6 @@
 use crate::{
     history_value_columns::HistoryValueColumns,
     horizon_raise::{horizon_raise_statement, project_horizon},
-    stored_instance_columns::{generated_instance_id, verbatim_instance_id},
     stream_bucket_growth::bucket_growth_statement,
     stream_extent_growth::{extent_covering, extent_misses},
     stream_shape_growth::shape_growth_statement,
@@ -55,7 +54,6 @@ use sea_query::{
     UpdateStatement,
     error::Error as SeaQueryError,
 };
-use uuid::Uuid;
 
 /// The `attribute_history` column the identity is addressed through: the bare
 /// UUID of an identifier in the form the broker mints, or the text of any other.
@@ -311,37 +309,23 @@ pub(crate) fn grow_stream_shapes_statement(instance: &InstanceIdentity, target: 
     shape_growth_statement(table_of(target, TemporalAttributeStreams::Table), rows)
 }
 
-/// The reads of `instances` among those of one attribute, one for each column
-/// they are stored in.
+/// The read of whether one attribute holds `instance`, a row where it does.
 ///
 /// A read narrows the compressed batches through the join itself, so it keeps
 /// the stream scope as a subquery bound by the entity id and attribute name.
-pub(crate) fn select_instances_statements(
-    instances: &[InstanceIdentity],
+pub(crate) fn instance_exists_statement(
+    instance: &InstanceIdentity,
     target: &ContextTarget,
     entity_id: &Identifier,
     attribute: AttributeNameKey,
-) -> Vec<SelectStatement> {
-    let minted: Vec<Uuid> = instances.iter().filter_map(generated_instance_id).collect();
-    let supplied: Vec<String> = instances.iter().filter_map(verbatim_instance_id).map(str::to_owned).collect();
-    let column = |column: AttributeHistory| Expr::col((Ah, column));
-    [
-        (!minted.is_empty()).then(|| is_any_of(column(AttributeHistory::GeneratedInstanceId), minted)),
-        (!supplied.is_empty()).then(|| is_any_of(column(AttributeHistory::VerbatimInstanceId), supplied)),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|named| {
-        Query::select()
-            .column((Ah, AttributeHistory::GeneratedInstanceId))
-            .column((Ah, AttributeHistory::VerbatimInstanceId))
-            .column((Ah, AttributeHistory::ObservedAt))
-            .from(table_of(target, AttributeHistory::Table).alias(Ah))
-            .and_where(named)
-            .and_where(Expr::col((Ah, AttributeHistory::StreamKey)).in_subquery(attribute_streams_query(target, entity_id, attribute)))
-            .to_owned()
-    })
-    .collect()
+) -> SelectStatement {
+    Query::select()
+        .expr(int_literal(1))
+        .from(table_of(target, AttributeHistory::Table).alias(Ah))
+        .and_where(Expr::col((Ah, identity_column(instance))).eq(identity_value(instance)))
+        .and_where(Expr::col((Ah, AttributeHistory::StreamKey)).in_subquery(attribute_streams_query(target, entity_id, attribute)))
+        .limit(1)
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -356,9 +340,9 @@ mod tests {
             grow_stream_buckets_statement,
             grow_stream_extent_statement,
             grow_stream_shapes_statement,
+            instance_exists_statement,
             instance_horizon_statement,
             release_instance_claim_statement,
-            select_instances_statements,
             update_instance_statement,
         },
     };
@@ -536,29 +520,20 @@ mod tests {
         }
     }
 
-    /// The instances of one attribute are read through the partial index of the
-    /// column each is stored in, never through an `OR` of the two.
+    /// An instance of one attribute is looked for through the partial index of the
+    /// column it is stored in.
     #[test]
-    fn the_instances_of_an_attribute_are_read_by_the_column_they_are_stored_in() {
-        let minted = |number: u128| InstanceIdentity::Generated(Uuid::from_u128(number));
-        let supplied = |name: &str| InstanceIdentity::Verbatim(format!("urn:x:instance:{name}").parse().expect("a valid identifier"));
-        let read = |instances: &[InstanceIdentity]| select_instances_statements(instances, &ContextTarget::Live, &entity(), AttributeNameKey::from(7));
-        for (label, instances, statements) in [
-            ("none", vec![], 0),
-            ("one", vec![minted(1)], 1),
-            ("both-columns", vec![minted(1), supplied("a"), minted(2), supplied("b")], 2),
-        ] {
-            let read = read(&instances);
-            assert_eq!(read.len(), statements, "{label}");
-            for (index, statement) in read.into_iter().enumerate() {
-                assert_statement_snapshot!(
-                    format!(
-                        "instance-statements-the-instances-of-an-attribute-are-read-by-the-column-they-are-stored-in-{label}-{}",
-                        index + 1
-                    ),
-                    statement
-                );
-            }
+    fn an_instance_of_an_attribute_is_looked_for_in_the_column_it_is_stored_in() {
+        let minted = InstanceIdentity::Generated(Uuid::from_u128(1));
+        let supplied = InstanceIdentity::Verbatim("urn:x:instance:a".parse().expect("a valid identifier"));
+        for (index, instance) in [minted, supplied].iter().enumerate() {
+            assert_statement_snapshot!(
+                format!(
+                    "instance-statements-an-instance-of-an-attribute-is-looked-for-in-the-column-it-is-stored-in-{}",
+                    index + 1
+                ),
+                instance_exists_statement(instance, &ContextTarget::Live, &entity(), AttributeNameKey::from(7))
+            );
         }
     }
 

@@ -126,7 +126,7 @@ impl CapturedHistory for TemporalRepository {
                 .execute_temporal_query(ObservedStatement::TemporalHistory, &statement, StatementPlanning::Cached)
                 .await?;
             for row in &rows {
-                read_whole.insert(decode_instance_identity(row, HistoryTable::AttributeHistory)?);
+                read_whole.insert((decode_attribute_name(row)?, decode_instance_identity(row, HistoryTable::AttributeHistory)?));
             }
             let observations = assembled_history(&rows, self.attribute_names.as_ref(), self.entity_type_names.as_ref()).await?;
             for observation in observations {
@@ -138,12 +138,14 @@ impl CapturedHistory for TemporalRepository {
                 .execute_temporal_query(ObservedStatement::TemporalHistory, &statement, StatementPlanning::Cached)
                 .await?;
             for row in &rows {
-                let identity = decode_instance_identity(row, HistoryTable::AttributeHistory)?;
-                if read_whole.contains(&identity) {
+                // An `instanceId` identifies an instance of its Attribute alone.
+                let named = (decode_attribute_name(row)?, decode_instance_identity(row, HistoryTable::AttributeHistory)?);
+                if read_whole.contains(&named) {
                     continue;
                 }
+                let (attribute_name, identity) = named;
                 staged.push(StagedInstance::version(
-                    decode_attribute_name(row)?,
+                    attribute_name,
                     identity,
                     nullable_instant(row, HistoryColumn::ObservedAt)?,
                     nullable_instant(row, HistoryColumn::ModifiedAt)?,

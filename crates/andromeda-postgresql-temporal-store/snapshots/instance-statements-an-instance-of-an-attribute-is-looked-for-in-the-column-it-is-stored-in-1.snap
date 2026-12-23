@@ -2,13 +2,11 @@
 source: crates/andromeda-postgresql-temporal-store/src/instance_statements.rs
 ---
 SELECT
-  "ah"."generated_instance_id",
-  "ah"."verbatim_instance_id",
-  "ah"."observed_at"
+  1
 FROM
   "attribute_history" AS "ah"
 WHERE
-  "ah"."generated_instance_id" = ANY($1)
+  "ah"."generated_instance_id" = $1
   AND "ah"."stream_key" IN (
     SELECT
       "s"."stream_key"
@@ -19,6 +17,8 @@ WHERE
       "te"."id" = $2
       AND "s"."attribute_name_key" = $3
   )
-1: Array ARRAY ['00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002']
+LIMIT
+  1
+1: Uuid '00000000-0000-0000-0000-000000000001'
 2: String 'urn:ngsi-ld:Vehicle:1'
 3: Int 7

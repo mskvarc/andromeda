@@ -23,7 +23,7 @@ pub(crate) fn recorded_observation(write: &AtomicWrite) -> Option<Value> {
                 .and_then(|text| sonic_rs::from_str::<Value>(&text))
                 .expect("an observation encodes"),
         ),
-        HistoryRecord::EvolutionInstances(observed) | HistoryRecord::CapturedInstances(observed) => Some(
+        HistoryRecord::EvolutionInstances(observed) | HistoryRecord::CapturedInstances(observed, _) => Some(
             sonic_rs::to_string(&observed.as_ref())
                 .and_then(|text| sonic_rs::from_str::<Value>(&text))
                 .expect("an observation encodes"),

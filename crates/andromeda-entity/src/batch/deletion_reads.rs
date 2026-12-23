@@ -63,7 +63,7 @@ fn ended(record: &HistoryRecord) -> Option<&RemovedAttributeInstance> {
     match record {
         HistoryRecord::Tombstone(ended) => Some(ended),
         HistoryRecord::ScopeRemoval => None,
-        HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) => {
+        HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(..) => {
             panic!("a deletion records only ends: {record:?}")
         }
     }

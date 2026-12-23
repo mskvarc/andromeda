@@ -5,7 +5,6 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, instance_identity::InstanceIdentity};
 use andromeda_ngsi_ld_query::temporal::history_delete::TemporalHistoryDeleteScope;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 /// Scope of one temporal attribute deletion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,16 +15,7 @@ pub enum TemporalDeleteScope {
     Single,
 }
 
-/// What temporal policy reads of one recorded attribute instance.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordedInstance {
-    /// Its `instanceId`.
-    pub instance: InstanceIdentity,
-    /// When it was observed, `None` for one that carries no `observedAt`.
-    pub observed_at: Option<DateTime<Utc>>,
-}
-
-/// Immediate mutations and the reads of recorded history temporal policy requires.
+/// Immediate mutations and existence checks required by temporal policy.
 #[async_trait]
 pub trait TemporalMutator: Send + Sync {
     /// Return whether temporal history exists for an entity.
@@ -59,15 +49,15 @@ pub trait TemporalMutator: Send + Sync {
         scope: TemporalDeleteScope,
     ) -> Result<u64, TemporalError>;
 
-    /// Those of `instances` the temporal attribute holds, in no order.
-    #[must_use = "temporal instance reads must be awaited"]
-    async fn recorded_instances(
+    /// Return whether the selected temporal attribute instance exists.
+    #[must_use = "temporal instance existence checks must be awaited"]
+    async fn instance_exists(
         &self,
         target: &ContextTarget,
-        instances: &[InstanceIdentity],
+        instance: &InstanceIdentity,
         entity_id: &Identifier,
         attribute_name: &AttributeName,
-    ) -> Result<Vec<RecordedInstance>, TemporalError>;
+    ) -> Result<bool, TemporalError>;
 
     /// Replace one temporal attribute instance immediately with the
     /// observation `replacement` records (clause 5.6.14).

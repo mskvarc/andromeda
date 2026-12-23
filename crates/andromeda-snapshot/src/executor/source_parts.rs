@@ -9,7 +9,9 @@
 //! A page takes the instances as far as every holder's part is read, and the
 //! ones beyond wait for the page that reads the others there. What waits of one
 //! Attribute stream a registration answered lies between that instant and the
-//! end of its own answer, so it is part of one page of the source.
+//! end of its own answer, so it is part of one page of the source. What the next
+//! pass answers through the registration goes on from there and is one part with
+//! it, since only the parts of two holders restate each other.
 //!
 //! The Scope waits for nothing. Where the pages of an entity each take a part of
 //! its instances, it is taken out of all of them at once.
@@ -32,6 +34,20 @@ struct SourcePart {
     history: TemporalHistory,
 }
 
+impl SourcePart {
+    /// Take in `history`, what the source answered next, unless either is an
+    /// aggregate, which it is returned for.
+    fn continue_with(&mut self, history: TemporalHistory) -> Option<TemporalHistory> {
+        match (&mut self.history, history) {
+            (TemporalHistory::Instances(held), TemporalHistory::Instances(rest)) => {
+                held.continue_with(rest);
+                None
+            }
+            (TemporalHistory::Instances(_) | TemporalHistory::Aggregates(_), history) => Some(history),
+        }
+    }
+}
+
 /// The parts the sources answered, by entity, in the order they arrived.
 #[derive(Default)]
 pub(super) struct SourceParts {
@@ -47,11 +63,17 @@ impl SourceParts {
             for history in answer.entities {
                 // clone: the parts are keyed by the identifier the history names
                 if let Some(entity_id) = history.id().cloned() {
-                    self.waiting.entry(entity_id).or_default().push(SourcePart {
+                    let parts = self.waiting.entry(entity_id).or_default();
+                    let same_source = |part: &&mut SourcePart| answer.registration_id.is_some() && part.registration == answer.registration_id;
+                    let history = match parts.iter_mut().find(same_source) {
+                        Some(waiting) => waiting.continue_with(history),
+                        None => Some(history),
+                    };
+                    parts.extend(history.map(|history| SourcePart {
                         registration: answer.registration_id.clone(), // clone: every part of the answer names it
                         mode: answer.mode,
                         history,
-                    });
+                    }));
                 }
             }
         }
@@ -91,9 +113,9 @@ impl SourceParts {
     }
 
     /// Take what the parts of the entities `entity_ids` hold in `stretch`, each
-    /// as an answer the merge reads. A part with nothing there waits whole, and
-    /// one answered without any instance is taken at once, since it has none to
-    /// wait for.
+    /// as an answer the merge reads, one version of every instance in it. A part
+    /// with nothing there waits whole, and one answered without any instance is
+    /// taken at once, since it has none to wait for.
     pub(super) fn take(&mut self, entity_ids: &[Identifier], stretch: SettledStretch) -> Vec<ForwardedTemporalEntities> {
         let mut taken = Vec::new();
         for entity_id in entity_ids {
@@ -101,7 +123,10 @@ impl SourceParts {
                 continue;
             };
             parts.retain_mut(|part| {
-                if let Some(history) = stretch.take_from(&mut part.history) {
+                if let Some(mut history) = stretch.take_from(&mut part.history) {
+                    if let TemporalHistory::Instances(document) = &mut history {
+                        document.settle_versions(stretch.timeproperty());
+                    }
                     taken.push(as_answer(part.mode, history));
                 }
                 part.history.instance_count() > 0
@@ -135,7 +160,7 @@ mod tests {
     };
     use andromeda_federation::outcome::ForwardedTemporalEntities;
     use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
-    use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+    use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
     use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
     use pretty_assertions::assert_eq;
     use std::num::NonZeroU32;
@@ -146,6 +171,30 @@ mod tests {
         parts.map(|document| held(document).0).collect()
     }
 
+    /// What a second source answers with `entities`.
+    fn of_another_source(entities: Vec<TemporalDocument>) -> ForwardedTemporalEntities {
+        ForwardedTemporalEntities {
+            registration_id: Some("urn:ngsi-ld:ContextSourceRegistration:2".parse().expect("a valid identifier")),
+            ..answer(entities)
+        }
+    }
+
+    /// What a source answers in the next pass goes on from what waits of it, so
+    /// two alike are two, and those of another source are the same two.
+    #[test]
+    fn the_answers_of_one_source_are_one_part() {
+        let whole = SettledStretch::whole(TimeProp::Observed);
+        for (second, together) in [
+            (answer as fn(Vec<TemporalDocument>) -> _, vec![vec![2, 2]]),
+            (of_another_source, vec![vec![2], vec![2]]),
+        ] {
+            let mut parts = SourceParts::default();
+            parts.gather([answer(vec![vehicle(1, "Vehicle", &[2], false)])]);
+            parts.gather([second(vec![vehicle(1, "Vehicle", &[2], false)])]);
+            assert_eq!(days(&parts.take(&[identifier(1)], whole)), together);
+        }
+    }
+
     /// Two sources answer parts of vehicle 1 on different pages: a page of it
     /// takes both, and an older instance waits for the page that settles it.
     #[test]
@@ -153,7 +202,7 @@ mod tests {
         let mut parts = SourceParts::default();
         parts.gather([
             answer(vec![vehicle(2, "Vehicle", &[5], false), vehicle(1, "Vehicle", &[2, 4], false)]),
-            answer(vec![vehicle(1, "Vehicle", &[1], false), vehicle(3, "Vehicle", &[], false)]),
+            of_another_source(vec![vehicle(1, "Vehicle", &[1], false), vehicle(3, "Vehicle", &[], false)]),
         ]);
         let backward = PageDirection::Backward { requested: NonZeroU32::MIN };
         let from = |day: Option<u32>| SettledStretch::read_to(backward, day.map(at), TimeProp::Observed);

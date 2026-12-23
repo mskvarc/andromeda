@@ -76,7 +76,7 @@ impl AtomicWrite {
                 .iter()
                 .find_map(|consequence| match consequence {
                     HistoryRecord::Observations(observed) => Some(observed.types().as_slice().to_vec()),
-                    HistoryRecord::EvolutionInstances(written) | HistoryRecord::CapturedInstances(written) => Some(written.types().to_vec()),
+                    HistoryRecord::EvolutionInstances(written) | HistoryRecord::CapturedInstances(written, _) => Some(written.types().to_vec()),
                     HistoryRecord::Tombstone(_) | HistoryRecord::ScopeRemoval => None,
                 })
                 .unwrap_or_default(),

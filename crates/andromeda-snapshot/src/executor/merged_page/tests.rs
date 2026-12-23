@@ -1,16 +1,17 @@
 use crate::executor::{
+    branch_histories::BranchHistories,
+    capture_progress::CaptureProgress,
     history_fixture::{answer, identifier, recorded},
     merged_last_n::MergedLastN,
-    merged_page::{OtherPages, PageParts},
+    merged_page::PageParts,
     page_fixture::{LEVEL, instance, level, modified, named, property, query, reduced, whole_pass},
+    source_pass::SourcePass,
     split_verdict::SplitVerdict,
-    stored_entities::StoredEntities,
-    stored_versions::{LaterVersions, StoredVersions},
-    temporal_double::judging,
+    temporal_double::{BranchInstances, holding, judging},
 };
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::{
     split_filter::LeafTruths,
@@ -23,7 +24,7 @@ use andromeda_temporal::{local_in_effect::LocalInEffect, query_reading::QueryRea
 use chrono::Datelike;
 use pretty_assertions::assert_eq;
 use sonic_rs::{JsonValueMutTrait, Value, json};
-use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 const LOCATION: &str = "https://uri.etsi.org/ngsi-ld/location";
 const ZONE: &str = "https://example.com/zone";
@@ -70,14 +71,11 @@ async fn stored(members: &Value, last_n: Option<u32>, truths: &[bool], (held_her
         answered: vec![answer(vec![answered])],
         emptied: EmptiedEntity::LeftOut,
     };
-    let mut merged_last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
-    let others = OtherPages {
-        last_n: merged_last_n.as_mut(),
-        entities: &mut StoredEntities::default(),
-        versions: &mut StoredVersions::default(),
-        later: LaterVersions::Nothing,
-    };
-    reduced(&temporal, whole_pass(&params, &verdict), parts, others).await
+    let mut progress = CaptureProgress::after(BranchHistories::none());
+    progress.last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
+    let pass = whole_pass(&params, &verdict);
+    let settled = reduced(&temporal, pass, parts, progress.others(pass)).await;
+    settled.into_iter().map(|settled| settled.document).collect()
 }
 
 /// The days of the attribute `name` a capture stores of vehicle 1, as
@@ -191,39 +189,29 @@ type LevelPage = (Vec<Value>, Vec<Vec<Value>>);
 /// stored `pages`. A write into the branch replaces the instance its
 /// `instanceId` names.
 async fn branch_after(members: &Value, last_n: Option<u32>, pages: Vec<LevelPage>) -> Vec<(u32, i64)> {
-    let temporal = judging([]);
+    let branch = Arc::new(Mutex::new(BranchInstances::default()));
+    let temporal = holding(Arc::clone(&branch));
     let params = query(&temporal, members, last_n);
-    let mut merged_last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
-    let mut entities = StoredEntities::default();
-    let mut versions = StoredVersions::default();
-    let mut branch: Vec<InstanceDocument> = Vec::new();
-    let vehicle = HashSet::from([identifier(1)]);
-    let last = pages.len() - 1;
-    for (index, (held_here, answered)) in pages.into_iter().enumerate() {
+    let mut progress = CaptureProgress::after(BranchHistories::none());
+    progress.last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
+    let verdict = SplitVerdict::default();
+    let pass = whole_pass(&params, &verdict);
+    for (held_here, answered) in pages {
         let part = |levels: Vec<Value>| (!levels.is_empty()).then(|| recorded(1, &json!({LEVEL: levels})));
+        let answered: Vec<ForwardedTemporalEntities> = answered.into_iter().filter_map(part).map(|levels| answer(vec![levels])).collect();
+        progress.gather(SourcePass::answering(answered, 10));
         let parts = PageParts {
             held_here: part(held_here).map(TemporalHistory::Instances).into_iter().collect(),
-            answered: answered.into_iter().filter_map(part).map(|levels| answer(vec![levels])).collect(),
+            answered: progress.parts.take(&[identifier(1)], pass.settled),
             emptied: EmptiedEntity::LeftOut,
         };
-        let others = OtherPages {
-            last_n: merged_last_n.as_mut(),
-            entities: &mut entities,
-            versions: &mut versions,
-            later: if index == last {
-                LaterVersions::Nothing
-            } else {
-                LaterVersions::Entities(&vehicle)
-            },
-        };
-        for document in reduced(&temporal, whole_pass(&params, &SplitVerdict::default()), parts, others).await {
-            for (_, instance) in document.instances() {
-                branch.retain(|held| held.instance_id().is_none() || held.instance_id() != instance.instance_id());
-                branch.push(instance.clone());
-            }
+        for settled in reduced(&temporal, pass, parts, progress.others(pass)).await {
+            progress.captured.extend(settled.document.id().cloned());
+            branch.lock().expect("an unpoisoned lock").store(&settled, progress.histories.mark());
         }
     }
-    let mut levels: Vec<(u32, i64)> = branch.iter().map(level).collect();
+    let branch = branch.lock().expect("an unpoisoned lock");
+    let mut levels: Vec<(u32, i64)> = branch.of(&identifier(1)).map(|(_, instance)| level(instance)).collect();
     levels.sort_unstable();
     levels
 }
@@ -251,39 +239,29 @@ async fn a_later_page_neither_replaces_a_more_current_version_nor_counts_the_ins
 /// A page that brings nothing but an older version stores nothing.
 #[tokio::test]
 async fn a_page_left_without_an_instance_of_a_stored_entity_is_not_written() {
-    let temporal = judging([]);
-    let params = query(&temporal, &json!({}), None);
-    let mut versions = StoredVersions::default();
-    let mut entities = StoredEntities::default();
-    let mut stored = vec![recorded(1, &json!({LEVEL: [named(property(2, 20), "x")]}))];
-    versions.remember(&stored, LaterVersions::Everything);
-    entities.keep_adding(&mut stored);
-    let parts = PageParts {
-        held_here: vec![TemporalHistory::Instances(recorded(1, &json!({LEVEL: [named(property(1, 11), "x")]})))],
-        answered: Vec::new(),
-        emptied: EmptiedEntity::LeftOut,
-    };
-    let others = OtherPages {
-        last_n: None,
-        entities: &mut entities,
-        versions: &mut versions,
-        later: LaterVersions::Nothing,
-    };
-    assert_eq!(reduced(&temporal, whole_pass(&params, &SplitVerdict::default()), parts, others).await, []);
-}
-
-/// Without `lastN` the pages run forwards, and the first stores all a source
-/// answered. A version held here on a later page takes the place of an older one
-/// alone.
-#[tokio::test]
-async fn a_later_page_held_here_replaces_an_older_version_alone() {
-    for (answered_on, kept) in [(20, [(1, 5), (20, 2)]), (8, [(1, 5), (11, 1)])] {
-        let pages = vec![
-            (vec![property(5, 1)], vec![vec![named(property(2, answered_on), "x")]]),
-            (vec![named(property(1, 11), "x")], vec![]),
-        ];
-        assert_eq!(branch_after(&json!({}), None, pages).await, kept, "answered on day {answered_on}");
+    let branch = Arc::new(Mutex::new(BranchInstances::default()));
+    let temporal = holding(Arc::clone(&branch));
+    let params = query(&temporal, &json!({"timeproperty": "modifiedAt"}), None);
+    let verdict = SplitVerdict::default();
+    let pass = whole_pass(&params, &verdict);
+    let mut progress = CaptureProgress::after(BranchHistories::none());
+    let mut stored = Vec::new();
+    for (value, day) in [(2, 20), (1, 11)] {
+        let level = recorded(1, &json!({LEVEL: [named(modified(property(value, day), day), "x")]}));
+        progress.gather(SourcePass::answering(vec![answer(vec![level])], 10));
+        let parts = PageParts {
+            held_here: Vec::new(),
+            answered: progress.parts.take(&[identifier(1)], pass.settled),
+            emptied: EmptiedEntity::LeftOut,
+        };
+        let settled = reduced(&temporal, pass, parts, progress.others(pass)).await;
+        for settled in &settled {
+            progress.captured.extend(settled.document.id().cloned());
+            branch.lock().expect("an unpoisoned lock").store(settled, progress.histories.mark());
+        }
+        stored.push(settled.len());
     }
+    assert_eq!(stored, [1, 0]);
 }
 
 /// Where `observedAt` doesn't decide, the version modified later is the current

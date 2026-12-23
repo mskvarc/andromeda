@@ -22,6 +22,8 @@ pub mod attribute_history_value;
 pub mod attribute_stream_deletion;
 /// Running one storage-policy write without stalling the tenant behind it.
 pub(crate) mod bounded_lock_wait;
+/// Reading back what a Snapshot's branch holds while its capture goes on.
+mod captured_history;
 /// Registering the columns chunk skipping keeps a per-chunk range of.
 pub(crate) mod chunk_skipping_enablement;
 /// Whether the attached `TimescaleDB` edition provides the hypercore columnstore.
@@ -103,6 +105,8 @@ pub(crate) mod scope_history_read;
 pub mod scope_history_value;
 /// The NGSI-LD time axes a stored temporal row carries besides its write clock.
 pub mod semantic_time_axes;
+/// Finding the history rows an instance may be another version or a restatement of.
+pub(crate) mod sought_rows;
 /// Reading the leaves of a split temporal query's filters (clause 5.7.4.4).
 pub(crate) mod split_filter_leaf_read;
 /// Letting one transaction of work no request waits for run to its end.

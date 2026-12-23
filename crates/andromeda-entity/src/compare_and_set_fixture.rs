@@ -120,7 +120,7 @@ pub(crate) fn tombstoned_terms(write: &AtomicWrite) -> Vec<String> {
         .iter()
         .filter_map(|record| match record {
             HistoryRecord::Tombstone(ended) => ended.key.attr.as_str().strip_prefix(DEFAULT_VOCABULARY).map(str::to_owned),
-            HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) | HistoryRecord::ScopeRemoval => None,
+            HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(..) | HistoryRecord::ScopeRemoval => None,
         })
         .collect();
     terms.sort_unstable();

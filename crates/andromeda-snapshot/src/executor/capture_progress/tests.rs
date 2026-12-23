@@ -1,23 +1,22 @@
 use crate::executor::{
-    capture_progress::{AnsweredOfPage, CaptureProgress, LocalRest, SettledHere},
+    branch_histories::{BranchHistories, SettledDocument},
+    capture_progress::{CaptureProgress, LocalRest, SettledHere},
     captured_pass::CapturePass,
-    earlier_observations::EarlierObservations,
     held_scopes::{HeldScopes, ScopeParts},
     history_fixture::{answer, at, identifier, recorded, vehicle},
     instance_walk::InstanceWalk,
     merged_page::{OtherPages, PageParts},
-    page_fixture::{LEVEL, level, modified, named, property, query, reduced, staging_branch, whole_pass},
+    page_fixture::{LEVEL, created, level, modified, named, property, query, reduced, whole_pass},
     source_instance_walk::SourceInstanceWalk,
     source_pass::SourcePass,
     split_verdict::SplitVerdict,
     stored_entities::StoredEntities,
-    stored_versions::LaterVersions,
     temporal_double::{BranchInstances, holding},
     temporal_page_capture::CapturePage,
 };
 use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
-use andromeda_ngsi_ld_lexicon::{instance_identity::InstanceIdentity, time::rendering::instant_text, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::{time::rendering::instant_text, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::{
     emptied_entity::EmptiedEntity,
@@ -29,7 +28,7 @@ use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use andromeda_temporal::service::{TemporalRange, TemporalService};
 use chrono::{DateTime, Datelike, Utc};
 use pretty_assertions::assert_eq;
-use sonic_rs::{Value, json};
+use sonic_rs::{JsonValueMutTrait, Value, json};
 use std::{
     iter,
     mem,
@@ -44,7 +43,7 @@ fn answered(numbers: &[u32]) -> ForwardedTemporalEntities {
 /// A capture that stored vehicle 1, holds an answer of vehicle 2 and of 3
 /// asked for beside the query, and was admitted with vehicle 4.
 fn progress() -> CaptureProgress {
-    let mut progress = CaptureProgress::default();
+    let mut progress = CaptureProgress::after(BranchHistories::none());
     progress.captured.insert(identifier(1));
     progress.parts.gather([answered(&[2])]);
     progress.selecting.gather([answered(&[3])]);
@@ -177,13 +176,13 @@ impl Holder {
     }
 }
 
-/// What a capture stored in the Snapshot's branch of vehicle 1, and what it
-/// took.
+/// What the queries of a Snapshot stored in its branch of vehicle 1, and what
+/// that took.
 #[derive(Debug, Default)]
 struct Captured {
-    /// The levels, a write replacing the one its `instanceId` names.
+    /// The levels.
     levels: Vec<InstanceDocument>,
-    /// The days of the Scope events, which no write replaces.
+    /// The days of the Scope events.
     scopes: Vec<u32>,
     /// The passes over the sources.
     passes: usize,
@@ -191,6 +190,8 @@ struct Captured {
     local_reads: usize,
     /// The most instances the sources answered that waited for a later pass.
     most_waiting: usize,
+    /// How often the branch was read.
+    branch_reads: usize,
 }
 
 impl Captured {
@@ -200,6 +201,22 @@ impl Captured {
         levels.sort_unstable();
         levels
     }
+
+    /// Those of [`Captured::levels`] whose value is not the 5 of [`others`].
+    fn shared(&self) -> Vec<(u32, i64)> {
+        self.levels().into_iter().filter(|(_, value)| *value != 5).collect()
+    }
+}
+
+/// A query a Snapshot captures.
+#[derive(Clone, Copy)]
+struct Asked<'q> {
+    /// The day its window opens on.
+    since: u32,
+    /// The members it writes.
+    members: &'q Value,
+    /// Its `lastN`.
+    last_n: Option<u32>,
 }
 
 /// A capture of vehicle 1 by the reduction, the walks and the progress a capture
@@ -209,43 +226,29 @@ struct Rig<'r> {
     params: &'r AdmittedTemporalRequest,
     /// The window it is captured over.
     window: TimeInterval,
-    /// The service that says what the branch holds.
+    /// The service that reads the branch.
     temporal: &'r TemporalService,
-    /// What the branch holds, as the service says it.
+    /// The branch.
     branch: &'r Mutex<BranchInstances>,
     /// What this broker holds.
     here: &'r Holder,
-    /// What is stored.
-    captured: Captured,
+    /// What the capture took so far.
+    captured: &'r mut Captured,
 }
 
 impl Rig<'_> {
     /// Store `documents`, as a write into the branch does.
-    fn store(&mut self, documents: &[TemporalDocument], progress: &mut CaptureProgress) {
+    fn store(&mut self, documents: &[SettledDocument], progress: &mut CaptureProgress) {
         let mut branch = self.branch.lock().expect("no test panics holding the branch");
-        for document in documents {
-            progress.captured.extend(document.id().cloned());
-            for (name, instance) in document.instances() {
-                if name.is_scope() {
-                    let set = instance.instant_on(TimeProp::Observed).expect("a Scope event is observed");
-                    self.captured.scopes.push(set.day());
-                    continue;
-                }
-                if let Some(instance_id) = instance.instance_id() {
-                    self.captured.levels.retain(|held| held.instance_id() != Some(instance_id));
-                    let observed_at = instance.instant_on(TimeProp::Observed);
-                    branch.held.insert(InstanceIdentity::from_identifier(instance_id.clone()), observed_at);
-                }
-                self.captured.levels.push(instance.clone());
-            }
+        for settled in documents {
+            progress.captured.extend(settled.document.id().cloned());
+            branch.store(settled, progress.histories.mark());
         }
     }
 
     /// Store `page` of `pass`, page after page of what this broker holds.
     async fn capture_page(&mut self, pass: CapturePass<'_>, page: CapturePage, progress: &mut CaptureProgress) {
         let CapturePage { entity_ids, mut held_here } = page;
-        let answered = AnsweredOfPage::of(&progress.parts, &entity_ids, pass);
-        let mut observed = EarlierObservations::default();
         let rest = loop {
             let here = match &mut held_here {
                 Some(walk) => {
@@ -273,15 +276,7 @@ impl Rig<'_> {
                 answered: progress.parts.take(&entity_ids, here.settled),
                 emptied: EmptiedEntity::LeftOut,
             };
-            let others = progress.others(pass, &answered, here.rest);
-            let mut documents = reduced(self.temporal, pass, parts, others).await;
-            if let Some(earlier) = &progress.earlier {
-                earlier
-                    .keep_current(self.temporal, &staging_branch(), &mut documents)
-                    .await
-                    .expect("the branch is read");
-                observed.remember(&documents);
-            }
+            let documents = reduced(self.temporal, pass, parts, progress.others(pass)).await;
             self.store(&documents, progress);
             if here.rest != LocalRest::NextPage {
                 break here.rest;
@@ -290,9 +285,6 @@ impl Rig<'_> {
         progress.forget_pages(pass, &entity_ids);
         if let Some(scopes) = progress.scopes.take_of_page() {
             self.capture_scopes(scopes, progress).await;
-        }
-        if let Some(earlier) = &mut progress.earlier {
-            earlier.extend(observed);
         }
         if rest == LocalRest::LaterPass {
             progress.read_on.push(CapturePage { entity_ids, held_here });
@@ -307,16 +299,15 @@ impl Rig<'_> {
             answered,
             emptied: EmptiedEntity::Answered,
         };
-        let others = OtherPages {
-            last_n: None,
-            entities: &mut StoredEntities::default(),
-            versions: &mut progress.versions,
-            later: LaterVersions::Nothing,
-        };
         let verdict = SplitVerdict::default();
         let pass = CapturePass {
             interval: self.window,
             ..whole_pass(self.params, &verdict)
+        };
+        let others = OtherPages {
+            last_n: None,
+            entities: &mut StoredEntities::default(),
+            ..progress.others(pass)
         };
         let documents = reduced(self.temporal, pass, parts, others).await;
         self.store(&documents, progress);
@@ -329,71 +320,93 @@ fn direction_of(params: &AdmittedTemporalRequest) -> PageDirection {
 }
 
 /// What a capture of the query `members` writes, held to `last_n`, stores of
-/// vehicle 1, which this broker holds as `here` and the sources as `sources`,
-/// beside how many instances it asked the branch for.
-async fn captured(members: &Value, last_n: Option<u32>, here: &Holder, sources: &[Holder]) -> (Captured, usize) {
-    captured_since(1, members, last_n, here, sources).await
+/// vehicle 1, which this broker holds as `here` and the sources as `sources`.
+async fn captured(members: &Value, last_n: Option<u32>, here: &Holder, sources: &[Holder]) -> Captured {
+    captured_by(&[Asked { since: 1, members, last_n }], here, sources).await
 }
 
-/// [`captured`] over the window that opens on `day`.
-async fn captured_since(day: u32, members: &Value, last_n: Option<u32>, here: &Holder, sources: &[Holder]) -> (Captured, usize) {
+/// What a capture of the queries `asked` stores of vehicle 1, one after the
+/// other, as [`captured`] runs one.
+async fn captured_by(asked: &[Asked<'_>], here: &Holder, sources: &[Holder]) -> Captured {
     let branch = Arc::new(Mutex::new(BranchInstances::default()));
     let temporal = holding(Arc::clone(&branch));
-    let params = query(&temporal, members, last_n);
-    let timeproperty = params.timeproperty_or_default();
-    let over = |interval| TemporalWindow::builder().interval(interval).timeproperty(timeproperty).build();
-    let window = TimeInterval::After(at(day));
-    let mut rig = Rig {
-        params: &params,
-        window,
-        temporal: &temporal,
-        branch: &branch,
-        here,
-        captured: Captured::default(),
-    };
-    let mut progress = CaptureProgress::default();
-    let mut walk = SourceInstanceWalk::new(window, timeproperty, params.last_n);
-    let verdict = SplitVerdict::default();
-    let mut next = Some(window);
-    while let Some(interval) = next {
-        let answers = sources.iter().enumerate();
-        let answers = answers.map(|(number, source)| source.answer_over(number, over(interval), direction_of(&params)));
-        let mut pass = SourcePass::answering(answers.collect(), 10);
-        pass.settle(&mut walk);
-        let settled = walk.settled();
-        if rig.captured.passes == 0 {
-            progress.begin(over(window), params.last_n, settled);
-            progress.read_on.push(CapturePage {
-                entity_ids: vec![identifier(1)],
-                held_here: Some(InstanceWalk::new(window, timeproperty, params.last_n)),
-            });
-        }
-        rig.captured.passes += 1;
-        progress.gather(pass);
-        let pass = CapturePass {
+    let mut captured = Captured::default();
+    let mut histories = BranchHistories::none();
+    for asked in asked {
+        let params = query(&temporal, asked.members, asked.last_n);
+        let rig = Rig {
             params: &params,
-            interval,
-            settled,
-            verdict: &verdict,
+            window: TimeInterval::After(at(asked.since)),
+            temporal: &temporal,
+            branch: &branch,
+            here,
+            captured: &mut captured,
         };
-        for page in mem::take(&mut progress.read_on) {
-            rig.capture_page(pass, page, &mut progress).await;
+        histories = rig.capture(sources, histories).await;
+    }
+    let branch = branch.lock().expect("no test panics holding the branch");
+    captured.branch_reads = branch.reads;
+    for (name, instance) in branch.of(&identifier(1)) {
+        if name.is_scope() {
+            let set = instance.instant_on(TimeProp::Observed).expect("a Scope event is observed");
+            captured.scopes.push(set.day());
+        } else {
+            captured.levels.push(instance.clone());
         }
-        let elsewhere = CapturePage {
-            entity_ids: vec![identifier(1)],
-            held_here: None,
-        };
-        rig.capture_page(pass, elsewhere, &mut progress).await;
-        let waiting = progress.parts.of(&[identifier(1)]).map(TemporalHistory::instance_count).sum();
-        rig.captured.most_waiting = rig.captured.most_waiting.max(waiting);
-        next = walk.next_pass().expect("a pass to read on from");
     }
-    if let Some(scopes) = progress.scopes.take_of_capture() {
-        rig.capture_scopes(scopes, &mut progress).await;
+    captured
+}
+
+impl Rig<'_> {
+    /// Capture the query, which `sources` answer too, into a branch that holds
+    /// `histories`.
+    async fn capture(mut self, sources: &[Holder], histories: BranchHistories) -> BranchHistories {
+        let params = self.params;
+        let window = self.window;
+        let timeproperty = params.timeproperty_or_default();
+        let over = |interval| TemporalWindow::builder().interval(interval).timeproperty(timeproperty).build();
+        let mut progress = CaptureProgress::after(histories);
+        let mut walk = SourceInstanceWalk::new(window, timeproperty, params.last_n);
+        let verdict = SplitVerdict::default();
+        let mut next = Some(window);
+        while let Some(interval) = next {
+            let answers = sources.iter().enumerate();
+            let answers = answers.map(|(number, source)| source.answer_over(number, over(interval), direction_of(params)));
+            let mut pass = SourcePass::answering(answers.collect(), 10);
+            pass.settle(&mut walk);
+            let settled = walk.settled();
+            if interval == window {
+                progress.begin(over(window), params.last_n, settled);
+                progress.read_on.push(CapturePage {
+                    entity_ids: vec![identifier(1)],
+                    held_here: Some(InstanceWalk::new(window, timeproperty, params.last_n)),
+                });
+            }
+            self.captured.passes += 1;
+            progress.gather(pass);
+            let pass = CapturePass {
+                params,
+                interval,
+                settled,
+                verdict: &verdict,
+            };
+            for page in mem::take(&mut progress.read_on) {
+                self.capture_page(pass, page, &mut progress).await;
+            }
+            let elsewhere = CapturePage {
+                entity_ids: vec![identifier(1)],
+                held_here: None,
+            };
+            self.capture_page(pass, elsewhere, &mut progress).await;
+            let waiting = progress.parts.of(&[identifier(1)]).map(TemporalHistory::instance_count).sum();
+            self.captured.most_waiting = self.captured.most_waiting.max(waiting);
+            next = walk.next_pass().expect("a pass to read on from");
+        }
+        if let Some(scopes) = progress.scopes.take_of_capture() {
+            self.capture_scopes(scopes, &mut progress).await;
+        }
+        progress.into_histories()
     }
-    let captured = rig.captured;
-    let asked = branch.lock().expect("no test panics holding the branch").asked;
-    (captured, asked)
 }
 
 /// A level of 5 on each of `days`.
@@ -428,12 +441,15 @@ async fn the_version_observed_later_is_stored_whichever_pass_answers_it() {
             ("one of two in several", nothing(), vec![paging(oldest()), Holder::of(latest()).paging(1)]),
         ] {
             for last_n in [None, Some(30)] {
-                let (captured, asked) = captured(&json!({}), last_n, &here, &sources).await;
-                let kept: Vec<(u32, i64)> = captured.levels().into_iter().filter(|(_, value)| *value != 5).collect();
-                assert_eq!(kept, [(later, 2)], "day {later} held by {held_by}, day {older} elsewhere, lastN {last_n:?}");
+                let captured = captured(&json!({}), last_n, &here, &sources).await;
+                assert_eq!(
+                    captured.shared(),
+                    [(later, 2)],
+                    "day {later} held by {held_by}, day {older} elsewhere, lastN {last_n:?}"
+                );
                 assert_eq!(captured.levels.len(), 19, "held by {held_by}, lastN {last_n:?}");
                 assert!(captured.passes > 1);
-                assert_eq!(asked, 0, "the order of the passes tells");
+                assert!(last_n.is_some() || captured.branch_reads == 0, "the order of the passes tells");
             }
         }
     }
@@ -446,7 +462,7 @@ async fn an_instance_two_holders_state_without_an_instance_id_is_stored_once() {
     let here = Holder::of(others([3, 11, 20]));
     let source = Holder::of(others(2..=20)).paging(4);
     for last_n in [None, Some(30)] {
-        let (captured, _) = captured(&json!({}), last_n, &here, slice::from_ref(&source)).await;
+        let captured = captured(&json!({}), last_n, &here, slice::from_ref(&source)).await;
         let days: Vec<u32> = captured.levels().into_iter().map(|(day, _)| day).collect();
         assert_eq!(days, (2..=20).collect::<Vec<u32>>(), "lastN {last_n:?}");
     }
@@ -467,14 +483,17 @@ async fn an_instance_a_source_answers_without_its_instance_id_is_stored_once() {
                         let there = others(iter::repeat_n(shared_on, alike).chain([1, 12, 20]));
                         let here = Holder::of(recorded_here()).paging(page_here).scoped(&[4]);
                         let source = Holder::of(there).paging(page_there).scoped(&[4]);
-                        let (captured, asked) = captured(&json!({}), last_n, &here, slice::from_ref(&source)).await;
+                        let captured = captured(&json!({}), last_n, &here, slice::from_ref(&source)).await;
                         let label = format!("day {shared_on} {alike} times, {page_here} at once here and {page_there} there, lastN {last_n:?}");
                         let mut days: Vec<u32> = captured.levels().into_iter().map(|(day, _)| day).collect();
-                        let unnamed = captured.levels.iter().filter(|level| level.instance_id().is_none()).count();
+                        let is_recorded_here =
+                            |level: &&InstanceDocument| level.instance_id().is_some_and(|id| id.as_str().starts_with("urn:ngsi-ld:instance:"));
+                        let unnamed = captured.levels.len() - captured.levels.iter().filter(is_recorded_here).count();
                         assert_eq!(unnamed, alike - 1, "{label}");
                         days.dedup();
                         assert_eq!((days.len(), captured.levels.len()), (every_day.len(), every_day.len() + alike - 1), "{label}");
-                        assert_eq!((&captured.scopes[..], asked), (&[4][..], 0), "{label}");
+                        assert_eq!(captured.scopes, [4], "{label}");
+                        assert!(last_n.is_some() || captured.branch_reads == 0, "{label}");
                     }
                 }
             }
@@ -482,46 +501,206 @@ async fn an_instance_a_source_answers_without_its_instance_id_is_stored_once() {
     }
 }
 
-/// Over `modifiedAt` a later pass can hold the version observed earlier, which
-/// doesn't take the place of the other. The branch is asked for an instance
-/// observed before one stored of its attribute, and for no other.
+/// Clause 4.5.5.3 takes the version observed later, or else the one modified
+/// later. Over the other Temporal Properties the pages follow neither, so the
+/// first of them can hold the current one.
 #[tokio::test]
-async fn the_passes_of_a_query_over_modified_at_keep_the_version_observed_later() {
-    let over = json!({"timeproperty": "modifiedAt"});
-    let written = |value: i64, observed: u32, day: u32| modified(property(value, observed), day);
-    let filling = |observed: u32| -> Vec<Value> { (2..=9).map(|day| written(5, observed, day)).collect() };
-    let shared = |value: i64, observed: u32, day: u32| named(written(value, observed, day), "x");
-    for (first, last, others_on, kept, lookups) in [
-        (shared(2, 20, 2), shared(1, 10, 9), 21, (20, 2), 1),
-        (shared(1, 10, 2), shared(2, 20, 9), 21, (20, 2), 1),
-        (shared(1, 10, 2), shared(2, 20, 9), 11, (20, 2), 0),
-        (shared(1, 10, 2), shared(2, 10, 9), 10, (10, 2), 0),
-    ] {
-        for (held_by, here, sources) in [
-            (
-                "this broker first",
-                vec![first.clone()],
-                vec![Holder::of([filling(others_on), vec![last.clone()]].concat()).paging(3)],
-            ),
-            (
-                "a source first",
-                vec![last.clone()],
-                vec![Holder::of([filling(others_on), vec![first.clone()]].concat()).paging(3)],
-            ),
-            (
-                "one of two sources first",
-                vec![],
-                vec![
-                    Holder::of(vec![first.clone()]),
-                    Holder::of([filling(others_on), vec![last.clone()]].concat()).paging(3),
-                ],
-            ),
-        ] {
-            let (captured, asked) = captured(&over, None, &Holder::of(here), &sources).await;
-            let shared: Vec<(u32, i64)> = captured.levels().into_iter().filter(|(_, value)| *value != 5).collect();
-            assert_eq!(shared, [kept], "held by {held_by}, the others observed on day {others_on}");
-            assert_eq!(asked, lookups, "held by {held_by}, the others observed on day {others_on}");
+async fn the_current_version_stays_whichever_property_the_pages_follow() {
+    let written = |value: i64, observed: Option<u32>, created_on: u32, modified_on: u32| {
+        let mut level = created(modified(property(value, observed.unwrap_or(1)), modified_on), created_on);
+        if observed.is_none() {
+            let members = level.as_object_mut().expect("an instance");
+            members.remove(&"https://uri.etsi.org/ngsi-ld/observedAt");
         }
+        level
+    };
+    for over in ["createdAt", "modifiedAt"] {
+        let filling: Vec<Value> = (4..=12).map(|day| written(5, Some(day), day, day)).collect();
+        for (label, observed, modified_on, kept) in [
+            ("observed later", [Some(20), Some(10)], [2, 15], 1),
+            ("observed later, the other", [Some(10), Some(20)], [2, 15], 2),
+            ("modified later", [None, None], [22, 15], 1),
+            ("modified later, the other", [None, None], [3, 15], 2),
+            ("modified later, observed at once", [Some(9), Some(9)], [22, 15], 1),
+        ] {
+            let first = || named(written(1, observed[0], 2, modified_on[0]), "x");
+            let last = || named(written(2, observed[1], 14, modified_on[1]), "x");
+            let paging = |shared: Value| Holder::of([filling.clone(), vec![shared]].concat()).paging(3);
+            for (held_by, here, sources) in [
+                ("this broker and a source", vec![first()], vec![paging(last())]),
+                ("a source and this broker", vec![last()], vec![paging(first())]),
+                ("two sources", vec![], vec![Holder::of(vec![first()]), paging(last())]),
+                ("two sources, the other", vec![], vec![paging(first()), Holder::of(vec![last()])]),
+            ] {
+                for last_n in [None, Some(30)] {
+                    let captured = captured(&json!({"timeproperty": over}), last_n, &Holder::of(here.clone()), &sources).await;
+                    let values: Vec<i64> = captured.shared().into_iter().map(|(_, value)| value).collect();
+                    assert_eq!(values, [kept], "{label}, over {over}, held by {held_by}, lastN {last_n:?}");
+                    assert_eq!(captured.levels.len(), 10, "{label}, over {over}, held by {held_by}, lastN {last_n:?}");
+                    assert!(captured.branch_reads <= captured.passes * 4, "{} reads", captured.branch_reads);
+                }
+            }
+        }
+    }
+}
+
+/// Two holders recorded one observation at different times, so over `createdAt`
+/// it stands on two pages. It is one instance unless each names it (clause 4.5.7),
+/// and counts once towards `lastN`.
+#[tokio::test]
+async fn an_instance_recorded_at_two_times_is_stored_once() {
+    let written = |value: i64, observed: u32, day: u32| created(modified(property(value, observed), day), day);
+    let filling: Vec<Value> = (4..=12).map(|day| written(5, day, day)).collect();
+    for (label, first, last, stored) in [
+        ("neither names it", written(1, 7, 2), written(1, 7, 14), vec![""]),
+        ("the first names it", named(written(1, 7, 2), "a"), written(1, 7, 14), vec!["a"]),
+        ("the last names it", written(1, 7, 2), named(written(1, 7, 14), "b"), vec!["b"]),
+        ("each names it", named(written(1, 7, 2), "a"), named(written(1, 7, 14), "b"), vec!["a", "b"]),
+    ] {
+        // The first is older than every other level, so of the last 6 it is none.
+        for last_n in [None, Some(30), Some(6)] {
+            let sources = [
+                Holder::of([filling.clone(), vec![last.clone()]].concat()).paging(3),
+                Holder::of(vec![first.clone()]),
+            ];
+            let captured = captured(&json!({"timeproperty": "createdAt"}), last_n, &Holder::of(vec![]), &sources).await;
+            let shared = captured.levels.iter().filter(|instance| level(instance).1 == 1);
+            let mut names: Vec<&str> = shared
+                .map(|instance| {
+                    instance
+                        .instance_id()
+                        .and_then(|id| id.as_str().strip_prefix("urn:ngsi-ld:instance:"))
+                        .unwrap_or("")
+                })
+                .collect();
+            names.sort_unstable();
+            let expected = if last_n == Some(6) { &stored[stored.len() - 1..] } else { &stored[..] };
+            assert_eq!(names, expected, "{label}, lastN {last_n:?}");
+            let others = if last_n == Some(6) { 5 } else { 9 };
+            assert_eq!(captured.levels.len(), others + expected.len(), "{label}, lastN {last_n:?}");
+        }
+    }
+}
+
+/// Two alike a holder has are two, though it recorded them at different times and
+/// answers them on two pages.
+#[tokio::test]
+async fn two_alike_of_one_holder_on_two_pages_stay_two() {
+    let written = |day: u32| created(modified(property(5, 7), day), day);
+    let source = Holder::of((2..=10).map(written).collect()).paging(3);
+    for last_n in [None, Some(30)] {
+        let captured = captured(&json!({"timeproperty": "createdAt"}), last_n, &Holder::of(vec![]), slice::from_ref(&source)).await;
+        assert_eq!(captured.levels.len(), 9, "lastN {last_n:?}");
+        assert!(captured.passes > 1);
+        assert_eq!(captured.branch_reads, 0, "nothing names an instance");
+    }
+}
+
+/// Clause 5.16.1.4 stores what the queries retrieved. What two of them retrieve is
+/// one instance, named by its holder or not, two alike of one holder are two, and
+/// a Scope event is one as well.
+#[tokio::test]
+async fn an_instance_two_queries_retrieve_is_stored_once() {
+    let named_here = || (1..=20).map(|day| named(property(5, day), &day.to_string())).collect::<Vec<Value>>();
+    let unnamed_there = others((1..=20).chain([12]));
+    let whole = Asked {
+        since: 1,
+        members: &json!({}),
+        last_n: None,
+    };
+    let rest = Asked { since: 10, ..whole };
+    let last = Asked { last_n: Some(15), ..whole };
+    for (label, here, source, stored) in [
+        ("held here", Holder::of(named_here()).scoped(&[4, 12]), Holder::of(vec![]), 20),
+        ("held by a source", Holder::of(vec![]), Holder::of(unnamed_there.clone()).scoped(&[4, 12]), 21),
+        (
+            "held by both",
+            Holder::of(named_here()).scoped(&[4, 12]),
+            Holder::of(unnamed_there.clone()).scoped(&[4, 12]),
+            21,
+        ),
+    ] {
+        for (page_here, page_there) in [(usize::MAX, usize::MAX), (6, 4)] {
+            for (order, asked) in [
+                ("the rest after", [whole, rest]),
+                ("the rest before", [rest, whole]),
+                ("the last after", [whole, last]),
+                ("the last before", [last, whole]),
+            ] {
+                let captured = captured_by(&asked, &here.clone().paging(page_here), &[source.clone().paging(page_there)]).await;
+                assert_eq!(captured.levels.len(), stored, "{label}, {order}, {page_here} at once here");
+                let mut scopes = captured.scopes;
+                scopes.sort_unstable();
+                assert_eq!(scopes, [4, 12], "{label}, {order}, {page_here} at once here");
+            }
+        }
+    }
+}
+
+/// `lastN` counts what its own query retrieves, whatever another query stored of
+/// it before: the last 5 of the days up to 20 are the same after a query that
+/// stored days 14 to 20.
+#[tokio::test]
+async fn the_last_instances_of_a_query_are_its_own() {
+    let every_day = || Holder::of(others(1..=20)).paging(3);
+    let members = json!({});
+    let asked = |since: u32, last_n: Option<u32>| Asked {
+        since,
+        members: &members,
+        last_n,
+    };
+    for (first, second, days) in [
+        (asked(18, None), asked(1, Some(5)), 16..=20),
+        (asked(12, None), asked(1, Some(5)), 12..=20),
+        (asked(1, Some(5)), asked(18, None), 16..=20),
+        (asked(1, Some(3)), asked(1, Some(5)), 16..=20),
+    ] {
+        for named_there in [false, true] {
+            let source = if named_there {
+                Holder::of((1..=20).map(|day| named(property(5, day), &day.to_string())).collect()).paging(3)
+            } else {
+                every_day()
+            };
+            let captured = captured_by(&[first, second], &Holder::of(vec![]), &[source]).await;
+            let stored: Vec<u32> = captured.levels().into_iter().map(|(day, _)| day).collect();
+            assert_eq!(stored, days.clone().collect::<Vec<u32>>(), "since {} and {}", first.since, second.since);
+        }
+    }
+}
+
+/// Of two versions two queries retrieve the current one stays, whichever query
+/// comes first.
+#[tokio::test]
+async fn the_current_of_two_versions_two_queries_retrieve_stays() {
+    let (older, current) = (named(property(1, 4), "x"), named(property(2, 14), "x"));
+    let whole = json!({});
+    let asked = |since: u32| Asked {
+        since,
+        members: &whole,
+        last_n: None,
+    };
+    // Each query reaches one of the holders, as a query naming its registrations does.
+    for (first, second) in [(&older, &current), (&current, &older)] {
+        let branch = Arc::new(Mutex::new(BranchInstances::default()));
+        let temporal = holding(Arc::clone(&branch));
+        let params = query(&temporal, asked(1).members, None);
+        let mut histories = BranchHistories::none();
+        let mut taken = Captured::default();
+        for holder in [first, second] {
+            let here = Holder::of(vec![holder.clone()]);
+            let rig = Rig {
+                params: &params,
+                window: TimeInterval::After(at(1)),
+                temporal: &temporal,
+                branch: &branch,
+                here: &here,
+                captured: &mut taken,
+            };
+            histories = rig.capture(&[], histories).await;
+        }
+        let branch = branch.lock().expect("no test panics holding the branch");
+        let stored: Vec<(u32, i64)> = branch.of(&identifier(1)).map(|(_, instance)| level(instance)).collect();
+        assert_eq!(stored, [(14, 2)]);
     }
 }
 
@@ -539,7 +718,7 @@ async fn a_scope_event_two_holders_recorded_is_stored_once() {
                     without_levels,
                     ..there.beside_another(5..=14).paging(4)
                 };
-                let (captured, _) = captured(&json!({}), last_n, &here, slice::from_ref(&source)).await;
+                let captured = captured(&json!({}), last_n, &here, slice::from_ref(&source)).await;
                 let label = format!("{without_levels:?}, lastN {last_n:?}, set on day {scoped_on}, levels on {held_here} and {held_there}");
                 assert!(captured.passes > 1, "{label}");
                 assert_eq!(captured.scopes, [scoped_on], "{label}");
@@ -574,7 +753,12 @@ async fn the_scope_in_force_when_the_window_opens_is_stored_with_the_entity() {
             ),
             ("a source without a level", Holder::of(others([10])), there(vec![], &[2]), vec![]),
         ] {
-            let (captured, _) = captured_since(window, &json!({}), last_n, &here, slice::from_ref(&source)).await;
+            let asked = Asked {
+                since: window,
+                members: &json!({}),
+                last_n,
+            };
+            let captured = captured_by(&[asked], &here, slice::from_ref(&source)).await;
             assert_eq!(captured.scopes, kept, "{label}, lastN {last_n:?}");
             assert!(captured.passes > 1);
         }
@@ -587,7 +771,7 @@ async fn the_scope_in_force_when_the_window_opens_is_stored_with_the_entity() {
 #[tokio::test]
 async fn a_capture_in_passes_reads_the_part_held_here_once() {
     let of_every_day = |page: usize| Holder::of((1..=30).map(|day| named(property(5, day), &day.to_string())).collect()).paging(page);
-    let (captured, _) = captured(&json!({}), None, &of_every_day(5), &[of_every_day(2), of_every_day(6)]).await;
+    let captured = captured(&json!({}), None, &of_every_day(5), &[of_every_day(2), of_every_day(6)]).await;
     let days: Vec<u32> = captured.levels().into_iter().map(|(day, _)| day).collect();
     assert_eq!(days, (1..=30).collect::<Vec<u32>>());
     assert_eq!(captured.passes, 15);
@@ -601,9 +785,11 @@ async fn a_capture_in_passes_reads_the_part_held_here_once() {
 async fn a_capture_in_one_pass_reads_each_page_held_here_once() {
     let here = Holder::of(with_shared(others(1..=20), 1, 12)).paging(5).scoped(&[3]);
     let source = Holder::of(with_shared(others([4]), 2, 25)).scoped(&[3, 6]);
-    let (captured, _) = captured(&json!({}), None, &here, slice::from_ref(&source)).await;
-    assert_eq!((captured.passes, captured.local_reads, captured.most_waiting), (1, 4, 0));
+    let captured = captured(&json!({}), None, &here, slice::from_ref(&source)).await;
+    assert_eq!(
+        (captured.passes, captured.local_reads, captured.most_waiting, captured.branch_reads),
+        (1, 4, 0, 0)
+    );
     assert_eq!(captured.scopes, [3, 6]);
-    let shared: Vec<(u32, i64)> = captured.levels().into_iter().filter(|(_, value)| *value != 5).collect();
-    assert_eq!(shared, [(25, 2)]);
+    assert_eq!(captured.shared(), [(25, 2)]);
 }

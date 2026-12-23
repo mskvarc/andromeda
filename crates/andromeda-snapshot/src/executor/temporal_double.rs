@@ -5,6 +5,7 @@
 //! Every port the reduction of a page never reaches panics, so a test that
 //! reaches one says so.
 
+use crate::executor::branch_histories::SettledDocument;
 use andromeda_configuration::schema::{request_limits::RequestLimitsConfig, temporal::query::DEFAULT_MAX_AGGREGATION_INSTANCES};
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
@@ -12,7 +13,7 @@ use andromeda_context_commit::{
     committer::{CommitFuture, ContextCommitter},
     registration_fence::RegistrationFence,
 };
-use andromeda_context_space::context_target::ContextTarget;
+use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
 use andromeda_entity::{
     change_notifier::{ChangeNotifier, SubscriptionMatching},
     configured_policy::{filter_complexity_limits, payload_budget},
@@ -22,8 +23,10 @@ use andromeda_entity::{
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_linked_retrieval::admission::TemporalJoin;
+use andromeda_ngsi_ld_entity::document::instance_document::{InstanceDocument, restatement::InstanceMoment};
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
+    capture_mark::CaptureMark,
     entity_type_name::EntityTypeName,
     identifier::Identifier,
     instance_identity::InstanceIdentity,
@@ -43,37 +46,67 @@ use andromeda_temporal::{
     error::TemporalError,
     group_naming::GroupNaming,
     instance_limits::TemporalInstanceLimits,
-    merged_instances::AnsweredInstances,
+    merged_instances::{AnsweredInstances, SoughtInstances},
     merged_parts::MergedEntity,
     observed_instance::ObservedInstance,
     outcome::TemporalEntityIdOutcome,
     port::{
+        captured_history::CapturedHistory,
         history_reader::{HistoryStream, MergedAggregationOutcome, RecordedAttributeShape, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
         mutation_barrier::TemporalMutationBarrier,
-        mutator::{RecordedInstance, TemporalDeleteScope, TemporalMutator},
+        mutator::{TemporalDeleteScope, TemporalMutator},
         paged_history::OpenedPagedHistory,
         read_scope::{ScopeReach, TemporalReadScope, UnrecordedHistory},
         service_ports::TemporalServicePorts,
     },
     service::TemporalService,
     service_limits::TemporalServiceLimits,
+    staged_part::StagedInstance,
     temporal_write_admission::TemporalWriteAdmission,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use std::{
     collections::{HashMap, HashSet},
+    slice,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-/// The instances a Snapshot's branch holds of one entity.
+/// The instances a Snapshot's branch holds.
 #[derive(Default)]
 pub(super) struct BranchInstances {
-    /// The `observedAt` of each, by its `instanceId`.
-    pub(super) held: HashMap<InstanceIdentity, Option<DateTime<Utc>>>,
-    /// How many instances the branch was asked for.
-    pub(super) asked: usize,
+    /// Those of each entity, the Scope events among them.
+    held: HashMap<Identifier, Vec<(AttributeName, InstanceDocument)>>,
+    /// How often the branch was read.
+    pub(super) reads: usize,
+}
+
+impl BranchInstances {
+    /// Store `settled` as a write into the branch does: it replaces the instance
+    /// an `instanceId` names, and names one without by `mark`.
+    pub(super) fn store(&mut self, settled: &SettledDocument, mark: CaptureMark) {
+        let SettledDocument { document, renamed } = settled;
+        let held = self.held.entry(document.id().expect("an identified entity").clone()).or_default();
+        let is_one_of = |held: &InstanceDocument, identities: &[InstanceIdentity]| {
+            let identity = held.instance_id().cloned().map(InstanceIdentity::from_identifier);
+            identity.is_some_and(|identity| identities.contains(&identity))
+        };
+        held.retain(|(_, instance)| !is_one_of(instance, renamed));
+        for (name, instance) in document.instances() {
+            let mut stored = instance.clone();
+            if !name.is_scope() {
+                let identity = instance.instance_id().cloned().map_or_else(|| mark.mint(), InstanceIdentity::from_identifier);
+                held.retain(|(_, instance)| !is_one_of(instance, slice::from_ref(&identity)));
+                stored.set_instance_id(Some(identity.into_identifier().expect("a valid identifier")));
+            }
+            held.push((name.clone(), stored));
+        }
+    }
+
+    /// The instances held of the entity `entity_id`.
+    pub(super) fn of(&self, entity_id: &Identifier) -> impl Iterator<Item = (&AttributeName, &InstanceDocument)> {
+        self.held.get(entity_id).into_iter().flatten().map(|(name, instance)| (name, instance))
+    }
 }
 
 /// What the store holds.
@@ -113,6 +146,7 @@ fn serving(parts: JudgedParts) -> TemporalService {
             reader: Arc::clone(&parts) as Arc<dyn TemporalHistoryReader>,
             mutation_barrier: Arc::clone(&parts) as Arc<dyn TemporalMutationBarrier>,
             mutator: Arc::clone(&parts) as Arc<dyn TemporalMutator>,
+            captured_history: Arc::clone(&parts) as Arc<dyn CapturedHistory>,
             writes: Arc::clone(&parts) as Arc<dyn ContextCommitter>,
             retry_delay: parts as Arc<dyn RetryDelay>,
         },
@@ -285,15 +319,12 @@ impl CapturedHistory for JudgedParts {
     async fn staged_instances(&self, _branch: &SnapshotTarget, entity_id: &Identifier, sought: SoughtInstances) -> Result<Vec<StagedInstance>, TemporalError> {
         let mut branch = self.branch.lock().expect("no test panics holding the branch");
         branch.reads += 1;
-        let is_sought = |name: &AttributeName, instance: &InstanceDocument| {
+        let is_sought = |instance: &InstanceDocument| {
             let identity = instance.instance_id().cloned().map(InstanceIdentity::from_identifier);
             identity.is_some_and(|identity| sought.identities.contains(&identity))
-                || InstanceMoment::of(instance)
-                    .dated()
-                    .zip(sought.dated.get(name))
-                    .is_some_and(|(dated, instants)| instants.contains(&dated))
+                || InstanceMoment::of(instance).dated().is_some_and(|dated| sought.dated.contains(&dated))
         };
-        let held = branch.of(entity_id).filter(|(name, instance)| !name.is_scope() && is_sought(name, instance));
+        let held = branch.of(entity_id).filter(|(name, instance)| !name.is_scope() && is_sought(instance));
         Ok(held
             .map(|(name, instance)| StagedInstance {
                 attribute_name: name.clone(),
@@ -343,22 +374,14 @@ impl TemporalMutator for JudgedParts {
         unreached("delete_attribute")
     }
 
-    async fn recorded_instances(
+    async fn instance_exists(
         &self,
         _target: &ContextTarget,
-        instances: &[InstanceIdentity],
+        _instance: &InstanceIdentity,
         _entity_id: &Identifier,
         _attribute_name: &AttributeName,
-    ) -> Result<Vec<RecordedInstance>, TemporalError> {
-        let mut branch = self.branch.lock().expect("no test panics holding the branch");
-        branch.asked += instances.len();
-        let held = instances.iter().filter_map(|instance| {
-            Some(RecordedInstance {
-                instance: instance.clone(),
-                observed_at: *branch.held.get(instance)?,
-            })
-        });
-        Ok(held.collect())
+    ) -> Result<bool, TemporalError> {
+        unreached("instance_exists")
     }
 
     async fn update_instance(

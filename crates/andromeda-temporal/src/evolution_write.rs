@@ -257,7 +257,7 @@ mod tests {
         literal::LiteralValue,
         reads::attribute_change::AttributeChangeKind,
     };
-    use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier, time::system_instant::SystemInstant};
+    use andromeda_ngsi_ld_lexicon::{capture_mark::CaptureMark, entity_type_name::EntityTypeName, identifier::Identifier, time::system_instant::SystemInstant};
     use andromeda_ngsi_ld_model::{
         entity_change::EntityLifecycle,
         entity_system_times::EntitySystemTimes,
@@ -435,13 +435,13 @@ mod tests {
         };
         for (current, dating) in [(None, answered), (Some(&current), held)] {
             let history = TemporalDocument::new(document.clone(), answered, IndexMap::new());
-            let evolution = WrittenEvolution::captured(history).expect("an evolution the model admits");
+            let evolution = WrittenEvolution::captured(history, CaptureMark::draw()).expect("an evolution the model admits");
             let notifier = ChangeNotifier::new(None, SubscriptionMatching::Absent);
             let write = evolution_write(&notifier, &ContextTarget::Live, &entity_id(), &evolution, current, now, limit(usize::MAX))
                 .expect("the evolution folds")
                 .write;
             pretty_assertions::assert_eq!(write.dating, EntityDating::Captured(dating));
-            assert!(matches!(write.history[..], [HistoryRecord::CapturedInstances(_)]), "{:?}", write.history);
+            assert!(matches!(write.history[..], [HistoryRecord::CapturedInstances(..)]), "{:?}", write.history);
             let state = &write.entity.record().expect("the fold stores current state").state;
             let (_, speed) = state.attributes().get(SPEED).and_then(|speed| speed.default_instance()).expect("a speed");
             pretty_assertions::assert_eq!((speed.created_at(), speed.modified_at()), (Some(now), Some(instant("2024-06-02T00:00:00Z"))));

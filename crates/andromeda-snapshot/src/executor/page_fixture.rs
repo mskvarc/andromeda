@@ -2,6 +2,7 @@
 //! the reduction of a page they run them through.
 
 use crate::executor::{
+    branch_histories::SettledDocument,
     captured_pass::CapturePass,
     history_fixture::{at, identifier},
     merged_page::{OtherPages, PageParts, PageSelection, ReducedPage, reduced_page},
@@ -22,7 +23,6 @@ use andromeda_ngsi_ld_entity::{
     expanded_value::ExpandedValue,
     literal::LiteralValue,
 };
-use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
 use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
 use andromeda_ngsi_ld_request::query::temporal::{admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
 use andromeda_temporal::service::TemporalService;
@@ -94,7 +94,7 @@ pub(super) fn whole_pass<'p>(params: &'p AdmittedTemporalRequest, verdict: &'p S
 }
 
 /// What the page of `pass` that holds `parts` stores beside what `others` did.
-pub(super) async fn reduced(temporal: &TemporalService, pass: CapturePass<'_>, parts: PageParts, others: OtherPages<'_>) -> Vec<TemporalDocument> {
+pub(super) async fn reduced(temporal: &TemporalService, pass: CapturePass<'_>, parts: PageParts, others: OtherPages<'_>) -> Vec<SettledDocument> {
     let context = ContextSpec::core_only();
     let every_part = parts.answered.iter().flat_map(|answer| &answer.entities).chain(&parts.held_here);
     let selected = temporal.selected_by_a_part(every_part, pass.params, &context).await.expect("the names expand");
@@ -137,8 +137,18 @@ pub(super) fn level(instance: &InstanceDocument) -> (u32, i64) {
 }
 
 /// `property`, modified on `day` of February.
-pub(super) fn modified(mut property: Value, day: u32) -> Value {
-    property["https://uri.etsi.org/ngsi-ld/modifiedAt"] =
-        json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": format!("2024-02-{day:02}T00:00:00Z")}]);
+pub(super) fn modified(property: Value, day: u32) -> Value {
+    recorded_on(property, "modifiedAt", day)
+}
+
+/// `property`, created on `day` of February.
+pub(super) fn created(property: Value, day: u32) -> Value {
+    recorded_on(property, "createdAt", day)
+}
+
+/// `property` with the Temporal Property `member` on `day` of February.
+fn recorded_on(mut property: Value, member: &str, day: u32) -> Value {
+    let instant = json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": format!("2024-02-{day:02}T00:00:00Z")}]);
+    property[format!("https://uri.etsi.org/ngsi-ld/{member}").as_str()] = instant;
     property
 }

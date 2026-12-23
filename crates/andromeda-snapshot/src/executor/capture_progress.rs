@@ -2,8 +2,9 @@
 //! over the Context Sources (clauses 5.7.4.4 and 5.16.1.4).
 
 use crate::executor::{
+    branch_histories::{BranchHistories, StoredBefore},
     captured_pass::CapturePass,
-    earlier_observations::EarlierObservations,
+    entity_holders::{EntityHolders, Holder},
     held_scopes::{HeldScopes, ScopeKeeping},
     instance_walk::{InstanceWalk, WalkProgress, WalkRefusal},
     merged_last_n::MergedLastN,
@@ -12,21 +13,23 @@ use crate::executor::{
     source_parts::SourceParts,
     source_pass::SourcePass,
     stored_entities::StoredEntities,
-    stored_versions::{LaterVersions, StoredVersions},
     temporal_page_capture::CapturePage,
 };
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
-use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_temporal::service::TemporalRange;
 use std::{collections::HashSet, num::NonZeroU32};
 
 /// What a capture stored of its query's result, and what a later page or pass
 /// is still to store.
-#[derive(Default)]
 pub(super) struct CaptureProgress {
+    /// What the queries of the Snapshot stored in its branch.
+    pub(super) histories: BranchHistories,
     /// Every entity a page stored.
     pub(super) captured: HashSet<Identifier>,
+    /// Who has a part of each entity met.
+    holders: EntityHolders,
     /// What the sources answered and no page stored yet.
     pub(super) parts: SourceParts,
     /// The latest listed instances the sources were asked for beside the query,
@@ -39,11 +42,6 @@ pub(super) struct CaptureProgress {
     pub(super) last_n: Option<MergedLastN>,
     /// The entities stored whose pages are not all stored yet.
     pub(super) entities: StoredEntities,
-    /// The versions stored of the instances a later page may hold in another one.
-    pub(super) versions: StoredVersions,
-    /// The latest `observedAt` earlier passes stored, for a query whose passes
-    /// don't follow it; `None` for every other.
-    pub(super) earlier: Option<EarlierObservations>,
     /// The Scopes of the entities met.
     pub(super) scopes: ScopeKeeping,
     /// The local entities the query was admitted with, where a later pass is
@@ -88,35 +86,30 @@ impl SettledHere {
     }
 }
 
-/// What the sources answered of a page's entities, as the pages of the instances
-/// held here of them have to know it.
-pub(super) struct AnsweredOfPage {
-    /// The entities.
-    entities: HashSet<Identifier>,
-    /// The `instanceId`s, where the order of the pages doesn't tell which of two
-    /// versions is the current one.
-    instances: HashSet<Identifier>,
-}
-
-impl AnsweredOfPage {
-    /// What `parts` holds of the entities `entity_ids` in `pass`.
-    pub(super) fn of(parts: &SourceParts, entity_ids: &[Identifier], pass: CapturePass<'_>) -> AnsweredOfPage {
-        let answered = || parts.of(entity_ids);
-        let ordered = pass.params.last_n.is_some() || pass.follows_observations();
-        let documents = answered().filter(|_| !ordered).filter_map(TemporalHistory::instances);
-        AnsweredOfPage {
-            // clone: the identifiers outlive the parts, which the pages take
-            entities: answered().filter_map(TemporalHistory::id).cloned().collect(),
-            instances: documents
-                .flat_map(TemporalDocument::instances)
-                .filter_map(|(_, instance)| instance.instance_id())
-                .cloned()
-                .collect(),
+impl CaptureProgress {
+    /// The start of a query's capture into a branch that holds `histories`.
+    pub(super) fn after(histories: BranchHistories) -> CaptureProgress {
+        CaptureProgress {
+            histories,
+            captured: HashSet::new(),
+            holders: EntityHolders::default(),
+            parts: SourceParts::default(),
+            selecting: SourceParts::default(),
+            last_n: None,
+            entities: StoredEntities::default(),
+            scopes: ScopeKeeping::default(),
+            admitted: Vec::new(),
+            read_on: Vec::new(),
         }
     }
-}
 
-impl CaptureProgress {
+    /// What the branch holds once the query is captured.
+    pub(super) fn into_histories(self) -> BranchHistories {
+        let mut histories = self.histories;
+        histories.store(self.captured);
+        histories
+    }
+
     /// The entities met so far, those `pass` answers among them.
     pub(super) fn met_with<'p>(&'p self, pass: &'p SourcePass) -> HashSet<&'p Identifier> {
         let mut entities = pass.identifiers();
@@ -135,14 +128,18 @@ impl CaptureProgress {
         if last_n.is_some() || !settled.is_whole() {
             self.scopes = ScopeKeeping::ApartForCapture(HeldScopes::new(window));
         }
-        let follows_observations = last_n.is_some() || window.timeproperty == TimeProp::Observed;
-        self.earlier = (!settled.is_whole() && !follows_observations).then(EarlierObservations::default);
     }
 
     /// Gather what the sources answered in `pass`, their Scopes apart where the
     /// capture stores its window in stretches.
     pub(super) fn gather(&mut self, pass: SourcePass) {
         let mut answers = pass.into_answers();
+        for answer in &answers {
+            let source = Holder::Source(answer.registration_id.clone()); // clone: the holders outlive the answer
+            for entity_id in answer.entities.iter().filter_map(TemporalHistory::id) {
+                self.holders.note(entity_id, &source);
+            }
+        }
         if let Some(scopes) = self.scopes.apart() {
             scopes.take_answered(&mut answers);
         }
@@ -169,6 +166,9 @@ impl CaptureProgress {
         range: Option<&TemporalRange>,
     ) -> Result<SettledHere, WalkRefusal> {
         walk.trim(&mut histories);
+        for entity_id in histories.iter().filter_map(TemporalHistory::id) {
+            self.holders.note(entity_id, &Holder::Here);
+        }
         let cut = walk.cut_of(range)?;
         let rest = if pass.settled.is_covered_to(cut) {
             if cut.is_some() || pass.settled.leaves_some_of(&histories) {
@@ -213,21 +213,18 @@ impl CaptureProgress {
         Ok(SettledHere { histories, settled, rest })
     }
 
-    /// What the page of `pass` whose entities the sources answered `answered` of
-    /// has to know of the other pages, `rest` being where the rest of the part
-    /// held here is.
-    pub(super) const fn others<'p>(&'p mut self, pass: CapturePass<'_>, answered: &'p AnsweredOfPage, rest: LocalRest) -> OtherPages<'p> {
-        let later = match (&self.last_n, rest) {
-            (Some(_), _) if !pass.settled.is_whole() => LaterVersions::Everything,
-            (Some(_), LocalRest::NextPage) => LaterVersions::Entities(&answered.entities),
-            (None, LocalRest::NextPage) => LaterVersions::Instances(&answered.instances),
-            (Some(_) | None, LocalRest::LaterPass | LocalRest::Taken) => LaterVersions::Nothing,
-        };
+    /// What the page of `pass` that is stored next has to know of the pages before
+    /// it.
+    pub(super) fn others(&mut self, pass: CapturePass<'_>) -> OtherPages<'_> {
         OtherPages {
             last_n: self.last_n.as_mut(),
             entities: &mut self.entities,
-            versions: &mut self.versions,
-            later,
+            before: StoredBefore {
+                histories: &mut self.histories,
+                captured: &self.captured,
+                holders: &self.holders,
+                unsettled_on: pass.unsettled_on(),
+            },
         }
     }
 
@@ -237,7 +234,6 @@ impl CaptureProgress {
     pub(super) fn forget_pages(&mut self, pass: CapturePass<'_>, entity_ids: &[Identifier]) {
         if self.last_n.is_none() || pass.settled.is_whole() {
             self.entities.forget(entity_ids);
-            self.versions.forget(entity_ids);
         }
     }
 }

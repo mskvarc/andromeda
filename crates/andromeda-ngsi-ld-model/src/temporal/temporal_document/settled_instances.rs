@@ -15,10 +15,14 @@ use std::collections::BTreeSet;
 #[derive(Debug, Default, PartialEq)]
 pub struct SettledInstances {
     /// The positions, among the held instances given, of those an answered one
-    /// stands in place of, in order.
+    /// is too, in order.
+    pub met: Vec<usize>,
+    /// The positions, among the held instances given, of those an answered one
+    /// stands in place of, or gives the `instanceId` they lack, in order.
     pub displaced: Vec<usize>,
-    /// The answered instances that stand: in place of a held one, or beside
-    /// them.
+    /// The instances that stand where the answers changed something: first the
+    /// one in place of each displaced, in their order, then those the answers
+    /// add to the held ones.
     pub answered: Vec<InstanceDocument>,
 }
 
@@ -29,10 +33,18 @@ impl SettledInstances {
     #[must_use]
     pub fn of(mut held: Vec<InstanceDocument>, answers: impl IntoIterator<Item = Vec<InstanceDocument>>) -> SettledInstances {
         let given = held.len();
+        let named_before: Vec<bool> = held.iter().map(|instance| instance.instance_id().is_some()).collect();
+        let mut met = BTreeSet::new();
         let mut displaced = BTreeSet::new();
         for answer in answers {
             let joining = join_answered(&mut held, answer);
+            met.extend(joining.met.into_iter().filter(|position| *position < given));
             displaced.extend(joining.replaced.into_iter().filter(|position| *position < given));
+        }
+        for (position, (named_before, instance)) in named_before.iter().zip(&held).enumerate() {
+            if !named_before && instance.instance_id().is_some() {
+                displaced.insert(position);
+            }
         }
         let answered = held
             .into_iter()
@@ -41,6 +53,7 @@ impl SettledInstances {
             .map(|(_, instance)| instance)
             .collect();
         SettledInstances {
+            met: met.into_iter().collect(),
             displaced: displaced.into_iter().collect(),
             answered,
         }
@@ -78,6 +91,7 @@ mod tests {
         assert_eq!(
             SettledInstances::of(held(), [answer]),
             SettledInstances {
+                met: vec![0, 1],
                 displaced: vec![1],
                 answered: vec![later, observed(Some("urn:i:4"), 4, 1)],
             }
@@ -97,6 +111,7 @@ mod tests {
             assert_eq!(
                 SettledInstances::of(vec![held.clone()], answers.map(|answer| vec![answer.clone()])),
                 SettledInstances {
+                    met: vec![0],
                     displaced: vec![0],
                     answered: vec![latest.clone()],
                 }
@@ -110,8 +125,29 @@ mod tests {
     fn an_unnamed_instance_like_a_held_one_adds_none() {
         let held = || vec![observed(Some("urn:i:1"), 1, 2)];
         let alike = observed(None, 1, 1);
-        assert_eq!(SettledInstances::of(held(), [vec![alike.clone()]]), SettledInstances::default());
+        let once = SettledInstances::of(held(), [vec![alike.clone()]]);
+        assert_eq!((once.met, once.displaced, once.answered), (vec![0], Vec::new(), Vec::new()));
         let twice = SettledInstances::of(held(), [vec![alike.clone(), alike.clone()]]);
-        assert_eq!((twice.displaced, twice.answered), (Vec::new(), vec![alike]));
+        assert_eq!((twice.met, twice.displaced, twice.answered), (vec![0], Vec::new(), vec![alike]));
+    }
+
+    /// The name an answer gives an instance held without one is new to the store
+    /// that holds it, whichever of the two was modified later.
+    #[test]
+    fn a_held_instance_an_answer_names_is_displaced_by_the_named_one() {
+        for (held_on, answered_on, stands_on) in [(1, 2, 2), (2, 1, 2), (1, 1, 1)] {
+            assert_eq!(
+                SettledInstances::of(
+                    vec![observed(None, 1, held_on), observed(None, 2, 1)],
+                    [vec![observed(Some("urn:i:1"), 1, answered_on)]]
+                ),
+                SettledInstances {
+                    met: vec![0],
+                    displaced: vec![0],
+                    answered: vec![observed(Some("urn:i:1"), 1, stands_on)],
+                },
+                "modified on day {held_on} here and {answered_on} there"
+            );
+        }
     }
 }

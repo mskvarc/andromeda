@@ -314,6 +314,15 @@ impl InstanceDocument {
         self.modified_at = None;
     }
 
+    /// Drop each of `createdAt`, `modifiedAt` and `deletedAt` that is `instant`,
+    /// leaving the sub-attributes as they are: a store that dates an instance
+    /// itself where its holder left one of them out gives it back without.
+    pub fn forget_times_at(&mut self, instant: DateTime<Utc>) {
+        self.created_at = self.created_at.filter(|created_at| created_at.get() != instant);
+        self.modified_at = self.modified_at.filter(|modified_at| modified_at.get() != instant);
+        self.deleted_at = self.deleted_at.filter(|deleted_at| deleted_at.get() != instant);
+    }
+
     /// The written sub-attributes, for a mutation.
     pub const fn sub_attributes_mut(&mut self) -> &mut IndexMap<AttributeName, AttributeMember> {
         &mut self.sub_attributes

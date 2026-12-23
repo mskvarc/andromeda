@@ -70,7 +70,7 @@ impl SnapshotExecutor {
             .filter(|_| !verdict.contributed().is_empty())
             .map(|last_n| MergedLastN::new(last_n, capture.timeproperty()));
         histories.keep_selected(&verdict);
-        progress.parts.gather(histories.into_answers());
+        progress.gather(histories);
         let whole = CapturePass::whole(capture, &verdict);
         let held_here = LocalEntities::admitted_or_every(admitted, self.capture_page_size);
         if let Some(failure) = self.capture_held_here(capture, whole, held_here, progress).await? {

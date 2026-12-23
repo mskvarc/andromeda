@@ -49,22 +49,10 @@ impl HeldInstance {
         observed_at: Option<DateTime<Utc>>,
         modified_at: Option<DateTime<Utc>>,
     ) -> Result<HeldInstance, TemporalError> {
-        let unreadable = |error| TemporalError::from(TemporalInvariant::RenderedInstance(error));
-        let instance_id = identity
-            .into_identifier()
-            .map_err(|error| unreadable(HistoryRowRenderError::InstanceId(error)))?;
-        let observed_at = observed_at
-            .map(NgsiLdDateTime::normalise)
-            .transpose()
-            .map_err(|error| unreadable(HistoryRowRenderError::Instant(error)))?;
         Ok(HeldInstance {
             attribute_name,
             role,
-            document: InstanceDocument::builder()
-                .instance_id(Some(instance_id))
-                .observed_at(observed_at.map(Slot::Set))
-                .modified_at(modified_at.map(SystemInstant::new))
-                .build(),
+            document: version_document(identity, observed_at, modified_at)?,
         })
     }
 
@@ -78,11 +66,10 @@ impl HeldInstance {
     pub fn whole(row: TemporalHistoryRow, role: InstanceRole) -> Result<HeldInstance, TemporalError> {
         // clone: the row moves into the instance it renders
         let attribute_name = row.attribute_name.clone();
-        let document = neutral_row_to_instance(row).map_err(|error| TemporalError::from(TemporalInvariant::RenderedInstance(error)))?;
         Ok(HeldInstance {
             attribute_name,
             role,
-            document,
+            document: whole_document(row)?,
         })
     }
 
@@ -125,6 +112,42 @@ pub(crate) fn version_document(
 /// # Errors
 ///
 /// Returns [`TemporalError`] when the stored row does not read as it.
+pub(crate) fn whole_document(row: TemporalHistoryRow) -> Result<InstanceDocument, TemporalError> {
+    neutral_row_to_instance(row).map_err(|error| TemporalError::from(TemporalInvariant::RenderedInstance(error)))
+}
+
+/// The instance `identity` names with the two instants that order its versions
+/// (clause 4.5.5.3), and nothing else of it.
+///
+/// # Errors
+///
+/// Returns [`TemporalError`] when the stored identity or `observed_at` no longer
+/// reads.
+pub(crate) fn version_document(
+    identity: InstanceIdentity,
+    observed_at: Option<DateTime<Utc>>,
+    modified_at: Option<DateTime<Utc>>,
+) -> Result<InstanceDocument, TemporalError> {
+    let unreadable = |error| TemporalError::from(TemporalInvariant::RenderedInstance(error));
+    let instance_id = identity
+        .into_identifier()
+        .map_err(|error| unreadable(HistoryRowRenderError::InstanceId(error)))?;
+    let observed_at = observed_at
+        .map(NgsiLdDateTime::normalise)
+        .transpose()
+        .map_err(|error| unreadable(HistoryRowRenderError::Instant(error)))?;
+    Ok(InstanceDocument::builder()
+        .instance_id(Some(instance_id))
+        .observed_at(observed_at.map(Slot::Set))
+        .modified_at(modified_at.map(SystemInstant::new))
+        .build())
+}
+
+/// The instance `row` recorded.
+///
+/// # Errors
+///
+/// Returns [`TemporalError`] when the stored row no longer reads as it.
 pub(crate) fn whole_document(row: TemporalHistoryRow) -> Result<InstanceDocument, TemporalError> {
     neutral_row_to_instance(row).map_err(|error| TemporalError::from(TemporalInvariant::RenderedInstance(error)))
 }

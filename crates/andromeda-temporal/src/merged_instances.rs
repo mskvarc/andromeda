@@ -318,7 +318,7 @@ fn settled(mut held: HashMap<AttributeName, HeldOfAttribute>, answers: Vec<Tempo
     let mut part = SettledPart::default();
     for (attribute_name, answers) in answered {
         let HeldOfAttribute { positions, documents } = held.remove(&attribute_name).unwrap_or_default();
-        let SettledInstances { displaced, answered } = SettledInstances::of(documents, answers);
+        let SettledInstances { displaced, answered, .. } = SettledInstances::of(documents, answers);
         part.displaced
             .extend(displaced.into_iter().filter_map(|position| positions.get(position).copied()));
         part.standing.insert(attribute_name, answered);

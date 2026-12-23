@@ -22,7 +22,13 @@ use andromeda_ngsi_ld_entity::{
     history::current_state_fold::EvolutionOrigin,
     refusal::EntityRefusal,
 };
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier, instance_identity::InstanceIdentity};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    capture_mark::CaptureMark,
+    entity_type_name::EntityTypeName,
+    identifier::Identifier,
+    instance_identity::InstanceIdentity,
+};
 use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
 use chrono::{DateTime, Utc};
 use std::{borrow::Cow, collections::HashSet};
@@ -36,6 +42,9 @@ struct DocumentEntry {
     origin: EvolutionOrigin,
     /// The kind of a non-reified `scope` it states.
     stated: ScopeEntryKind,
+    /// The mark of the identifiers a capture gives the instances no holder
+    /// named; `None` for a write, whose unnamed instances get an ordinary one.
+    mark: Option<CaptureMark>,
 }
 
 /// Prepare one typed intent from the history consequences of an atomic write.
@@ -72,6 +81,7 @@ pub(crate) fn prepare(
                     recorded_at,
                     origin: EvolutionOrigin::Written,
                     stated: ScopeEntryKind::Event,
+                    mark: None,
                 };
                 append_document_entries(Cow::Owned(EntityDocument::from(state.as_ref())), entered, &mut entries)?;
             }
@@ -82,14 +92,16 @@ pub(crate) fn prepare(
                     recorded_at,
                     origin: EvolutionOrigin::Written,
                     stated: ScopeEntryKind::Assertion,
+                    mark: None,
                 };
                 append_document_entries(Cow::Borrowed(document.as_ref()), entered, &mut entries)?;
             }
-            HistoryRecord::CapturedInstances(document) => {
+            HistoryRecord::CapturedInstances(document, mark) => {
                 let entered = DocumentEntry {
                     recorded_at,
                     origin: EvolutionOrigin::Captured,
                     stated: ScopeEntryKind::Assertion,
+                    mark: Some(*mark),
                 };
                 append_document_entries(Cow::Borrowed(document.as_ref()), entered, &mut entries)?;
             }
@@ -185,8 +197,8 @@ fn append_member_entries<'d>(
         let times = EntryTimes::of(&instance, origin, recorded_at);
         let ended = EntryTimes::of_deletion(&instance, origin, recorded_at);
         match WrittenInstance::read(instance.into_owned())? {
-            Some(WrittenInstance::Observation(observed)) => entries.push(observation_entry(attribute_name, observed, recorded_at, times)),
-            Some(WrittenInstance::Deletion(deleted)) => entries.push(deletion_entry(attribute_name, deleted, recorded_at, ended)),
+            Some(WrittenInstance::Observation(observed)) => entries.push(observation_entry(attribute_name, observed, entered, times)),
+            Some(WrittenInstance::Deletion(deleted)) => entries.push(deletion_entry(attribute_name, deleted, entered, ended)),
             None => {}
         }
     }
@@ -196,7 +208,8 @@ fn append_member_entries<'d>(
 /// The entry one observed attribute instance records with `times`: a newly
 /// appended instance is created and last modified at the instant the write was
 /// accepted, and a captured one when its holder says.
-fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance, recorded_at: DateTime<Utc>, times: EntryTimes) -> TemporalAppendEntry {
+fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance, entered: DocumentEntry, times: EntryTimes) -> TemporalAppendEntry {
+    let DocumentEntry { recorded_at, mark, .. } = entered;
     let ObservedInstance {
         attribute_type,
         dataset_id,
@@ -205,7 +218,7 @@ fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance,
         instance_id,
         metadata,
     } = observed;
-    let (instance, naming) = added_instance(instance_id);
+    let (instance, naming) = added_instance(instance_id, mark);
     TemporalAppendEntry::Observation {
         row: TemporalHistoryRow {
             attribute_name: attribute_name.clone(),
@@ -238,14 +251,15 @@ fn observation_entry(attribute_name: &AttributeName, observed: ObservedInstance,
 /// or `modifiedAt` and no metadata: clauses 4.5.7 and 4.5.8 render it as the
 /// Null member of its family beside `deletedAt`. A captured deletion has the
 /// `times` it was answered with.
-fn deletion_entry(attribute_name: &AttributeName, deleted: DeletedInstance, recorded_at: DateTime<Utc>, times: EntryTimes) -> TemporalAppendEntry {
+fn deletion_entry(attribute_name: &AttributeName, deleted: DeletedInstance, entered: DocumentEntry, times: EntryTimes) -> TemporalAppendEntry {
+    let DocumentEntry { recorded_at, mark, .. } = entered;
     let DeletedInstance {
         attribute_type,
         dataset_id,
         observed_at,
         instance_id,
     } = deleted;
-    let (instance, naming) = added_instance(instance_id);
+    let (instance, naming) = added_instance(instance_id, mark);
     TemporalAppendEntry::Observation {
         row: TemporalHistoryRow {
             attribute_name: attribute_name.clone(),
@@ -265,11 +279,12 @@ fn deletion_entry(attribute_name: &AttributeName, deleted: DeletedInstance, reco
 }
 
 /// The identity an instance the write adds is recorded under, and who gave
-/// it: the `instanceId` the write names, else one minted for the instance.
-fn added_instance(instance_id: Option<Identifier>) -> (EvolutionInstance, InstanceNaming) {
+/// it: the `instanceId` the write names, else one minted for the instance, of
+/// `mark` where a capture adds it.
+fn added_instance(instance_id: Option<Identifier>, mark: Option<CaptureMark>) -> (EvolutionInstance, InstanceNaming) {
     let (identity, naming) = match instance_id {
         Some(identifier) => (InstanceIdentity::from_identifier(identifier), InstanceNaming::Supplied),
-        None => (InstanceIdentity::generate(), InstanceNaming::Minted),
+        None => (mark.map_or_else(InstanceIdentity::generate, CaptureMark::mint), InstanceNaming::Minted),
     };
     (EvolutionInstance::Attribute(identity), naming)
 }

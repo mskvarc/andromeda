@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{projection::expanded_projection_term::ExpandedProjectionTerm, temporal::compiled::CompiledTemporalQuery};
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use andromeda_postgresql_query::{
-    history_source::{HistoryBranch, scope_rows::scope_rows},
+    history_source::{HistoryBranch, HistoryOf, scope_rows::scope_rows},
     scope_validity::{ScopeEvent, listed_in_window, positioned_on_axis, scope_history_axis},
 };
 use andromeda_postgresql_schema::temporal::ScopeHistory;
@@ -97,6 +97,20 @@ pub fn build_scope_history_query(branch: &HistoryBranch, entity_ids: &[Identifie
     in_page_order(select)
 }
 
+/// Every scope event `branch` holds of the Entity `entity_id`, the rows of one
+/// event together, in the order of `observedAt`, which each carries.
+#[must_use]
+pub fn every_scope_event(branch: &HistoryBranch, entity_id: &Identifier) -> SelectStatement {
+    let axis = ScopeHistory::ObservedAt;
+    let mut select = Query::select();
+    project_scope_event(&mut select, axis);
+    order_scope_events(&mut select, axis);
+    select
+        .from(scope_rows(branch, &HistoryOf::Entity(Expr::val(entity_id.as_str())), ScopeEvent))
+        .cond_where(positioned_on_axis(axis))
+        .take()
+}
+
 /// Project every column one scope event row is read back from, the event read
 /// under [`ScopeEvent`] and positioned on `axis`.
 pub(crate) fn project_scope_event(select: &mut SelectStatement, axis: ScopeHistory) {
@@ -135,7 +149,7 @@ pub(crate) fn order_scope_events(select: &mut SelectStatement, axis: ScopeHistor
 
 #[cfg(test)]
 mod tests {
-    use crate::scope_history::{build_scope_history_query, scope_is_selected};
+    use crate::scope_history::{build_scope_history_query, every_scope_event, scope_is_selected};
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::TemporalFormat, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
         entity_selection::EntitySelection,
@@ -189,6 +203,16 @@ mod tests {
     fn the_scope_read_reaches_the_entity_through_the_temporal_catalogue() {
         let statement = statement_of(&minimal_compiled());
         assert_statement_snapshot!("scope-history-the-scope-read-reaches-the-entity-through-the-temporal-catalogue", statement);
+    }
+
+    /// A capture reads back every event a branch holds, whatever window it was
+    /// stored for.
+    #[test]
+    fn every_event_of_an_entity_is_read_in_the_order_of_its_instants() {
+        assert_statement_snapshot!(
+            "scope-history-every-event-of-an-entity-is-read-in-the-order-of-its-instants",
+            every_scope_event(&HistoryBranch::live_recorded(), &vehicle_id())
+        );
     }
 
     /// Clause 4.5.6 gives the reified scope all four Temporal Properties, so

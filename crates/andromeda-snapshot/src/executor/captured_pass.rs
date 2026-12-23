@@ -10,6 +10,7 @@ use crate::{
     error::SnapshotError,
     executor::{
         SnapshotExecutor,
+        branch_histories::SettledDocument,
         capture_progress::CaptureProgress,
         held_scopes::{HeldScopes, ScopeParts},
         instance_walk::InstanceWalk,
@@ -17,7 +18,6 @@ use crate::{
         settled_stretch::SettledStretch,
         split_verdict::SplitVerdict,
         stored_entities::StoredEntities,
-        stored_versions::LaterVersions,
         temporal_capture::TemporalCapture,
         temporal_failure::{TemporalStep, temporal_failure},
         temporal_local_entities::LocalEntities,
@@ -59,11 +59,12 @@ impl<'p> CapturePass<'p> {
         }
     }
 
-    /// Whether the pages are stored in the order of `observedAt`, so that of two
-    /// versions of an instance the later page brings the current one (clause
-    /// 4.5.5.3).
-    pub(super) fn follows_observations(self) -> bool {
-        self.params.last_n.is_none() && self.params.timeproperty_or_default() == TimeProp::Observed
+    /// The Temporal Property the pages follow, `None` where they are stored in the
+    /// order of `observedAt`, so that of two versions of an instance the later page
+    /// brings the current one (clause 4.5.5.3).
+    pub(super) fn unsettled_on(self) -> Option<TimeProp> {
+        let timeproperty = self.params.timeproperty_or_default();
+        (self.params.last_n.is_some() || timeproperty != TimeProp::Observed).then_some(timeproperty)
     }
 }
 
@@ -175,17 +176,19 @@ impl SnapshotExecutor {
                 selected: &selected,
                 projection: &projection,
             };
+            let whole = CapturePass::whole(capture, &verdict);
             let others = OtherPages {
                 last_n: None,
                 entities: &mut StoredEntities::default(),
-                versions: &mut progress.versions,
-                later: LaterVersions::Nothing,
+                ..progress.others(whole)
             };
-            let mut documents = match reduced_page(temporal, capture, CapturePass::whole(capture, &verdict), parts, selection, others).await? {
+            let mut documents = match reduced_page(temporal, capture, whole, parts, selection, others).await? {
                 ReducedPage::Stored(documents) => documents,
                 ReducedPage::Ended(failure) => return Ok(Some(failure)),
             };
-            documents.retain(|document| document.instance_count() > 0 || document.id().is_none_or(|entity_id| !progress.captured.contains(entity_id)));
+            documents.retain(|SettledDocument { document, .. }| {
+                document.instance_count() > 0 || document.id().is_none_or(|entity_id| !progress.captured.contains(entity_id))
+            });
             if let Some(failure) = self.store_captured(capture, documents, progress).await? {
                 return Ok(Some(failure));
             }

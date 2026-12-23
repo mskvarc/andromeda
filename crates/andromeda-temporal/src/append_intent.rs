@@ -194,7 +194,7 @@ impl TemporalAppendIntent {
         !history.is_empty()
             && history.iter().all(|record| match record {
                 HistoryRecord::Tombstone(_) => false,
-                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(_) | HistoryRecord::ScopeRemoval => {
+                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(..) | HistoryRecord::ScopeRemoval => {
                     true
                 }
             })

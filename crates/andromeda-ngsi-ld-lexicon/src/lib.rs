@@ -21,6 +21,7 @@ pub mod attribute_iri;
 pub mod attribute_name;
 pub mod attribute_null_encoding;
 pub mod attribute_type;
+pub mod capture_mark;
 pub mod coerced_term;
 pub mod constant_string;
 pub mod context_source_alias;

@@ -8,7 +8,7 @@ use andromeda_temporal::{
     error::TemporalError,
     observed_instance::ObservedInstance,
     port::{
-        mutator::{RecordedInstance, TemporalDeleteScope, TemporalMutator},
+        mutator::{TemporalDeleteScope, TemporalMutator},
         read_scope::ScopeReach,
     },
 };
@@ -55,14 +55,14 @@ impl TemporalMutator for TemporalRepository {
             .map_err(TemporalError::from)
     }
 
-    async fn recorded_instances(
+    async fn instance_exists(
         &self,
         target: &ContextTarget,
-        instances: &[InstanceIdentity],
+        instance: &InstanceIdentity,
         entity_id: &Identifier,
         attribute_name: &AttributeName,
-    ) -> Result<Vec<RecordedInstance>, TemporalError> {
-        self.get_instances(target, instances, entity_id, attribute_name)
+    ) -> Result<bool, TemporalError> {
+        self.holds_instance(target, instance, entity_id, attribute_name)
             .await
             .map_err(TemporalError::from)
     }

@@ -22,14 +22,8 @@ use crate::{
     temporal_invariant::TemporalInvariant,
 };
 use andromeda_context_space::snapshot_target::SnapshotTarget;
-use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
-use andromeda_ngsi_ld_lexicon::{
-    attribute_name::AttributeName,
-    capture_mark::CaptureMark,
-    identifier::Identifier,
-    instance_identity::InstanceIdentity,
-    time::date_time::NgsiLdDateTime,
-};
+use andromeda_ngsi_ld_entity::document::instance_document::{InstanceDocument, restatement::InstanceMoment};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, capture_mark::CaptureMark, identifier::Identifier, instance_identity::InstanceIdentity};
 use andromeda_ngsi_ld_model::temporal::{
     TemporalHistoryRow,
     evolution_instance::EvolutionInstance,
@@ -59,8 +53,8 @@ impl StagedInstance {
     ///
     /// # Errors
     ///
-    /// Returns [`TemporalError`] when the stored identity or `observed_at` does
-    /// not read.
+    /// Returns [`TemporalError`] when the stored identity or `observed_at` no
+    /// longer reads.
     pub fn version(
         attribute_name: AttributeName,
         identity: InstanceIdentity,
@@ -77,7 +71,7 @@ impl StagedInstance {
     ///
     /// # Errors
     ///
-    /// Returns [`TemporalError`] when the stored row does not read as the
+    /// Returns [`TemporalError`] when the stored row no longer reads as the
     /// instance it recorded.
     pub fn whole(row: TemporalHistoryRow) -> Result<StagedInstance, TemporalError> {
         let attribute_name = row.attribute_name.clone(); // clone: the row moves into the instance it renders
@@ -93,17 +87,15 @@ impl StagedInstance {
 ///
 /// # Errors
 ///
-/// Returns [`TemporalError`] when the stored row does not read as the instance
+/// Returns [`TemporalError`] when the stored row no longer reads as the instance
 /// it recorded.
 pub fn staged_event(row: TemporalHistoryRow) -> Result<InstanceDocument, TemporalError> {
     let recorded_at = row.recorded_at;
-    let scope_observed_at = row.observed_at.filter(|_| row.instance == EvolutionInstance::Scope);
+    // The branch dates a Scope event without an `observedAt` itself too.
+    let dated_by_the_branch = row.instance == EvolutionInstance::Scope && row.observed_at == Some(recorded_at);
     let mut document = whole_document(row)?;
-    // The branch dates a Scope event without an `observedAt` itself too, a removal
-    // at the instant it took effect.
-    let dated_by_the_branch = document.deleted_at().map_or(recorded_at, NgsiLdDateTime::get);
     document.forget_times_at(recorded_at);
-    if scope_observed_at == Some(dated_by_the_branch) {
+    if dated_by_the_branch {
         document.set_observed_at(None);
     }
     Ok(document)
@@ -146,14 +138,12 @@ impl StagedReading {
     /// The instances of `document` to look for.
     fn sought(self, document: &TemporalDocument) -> SoughtInstances {
         let mut sought = SoughtInstances::default();
-        for (attribute_name, instance) in document.axis_instances() {
+        for (_, instance) in document.axis_instances() {
             let by_moment = match (self.by_moment, instance.instance_id()) {
                 (SoughtByMoment::None, _) | (SoughtByMoment::Unnamed, Some(_)) => false,
                 (SoughtByMoment::Unnamed, None) | (SoughtByMoment::Every, _) => true,
             };
-            if by_moment {
-                sought.seek_dated(attribute_name, instance);
-            }
+            sought.dated.extend(InstanceMoment::of(instance).dated().filter(|_| by_moment));
             // clone: the store binds the identifiers it looks for
             sought.identities.extend(instance.instance_id().cloned().map(InstanceIdentity::from_identifier));
         }
