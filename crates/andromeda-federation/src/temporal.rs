@@ -295,7 +295,7 @@ impl FederationService {
     /// Returns [`FederationError::Registration`] when the matching
     /// registrations cannot be read, and [`FederationError::Conflict`] when
     /// the selected registrations are mutually exclusive.
-    async fn retrieve_reads(
+    pub(crate) async fn retrieve_reads(
         &self,
         target: &ContextTarget,
         request: ForwardRetrieveRequest<'_>,
@@ -367,7 +367,7 @@ impl FederationService {
 
 /// What a temporal retrieval's forwarding has to do once its registrations are
 /// matched.
-enum RetrieveReads {
+pub(crate) enum RetrieveReads {
     /// Nothing is contacted: the branch reaches no source, the request already
     /// looped back here, or no registration matched.
     Settled(ForwardReadOutcome<ForwardedTemporalEntities>),

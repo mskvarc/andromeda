@@ -193,8 +193,6 @@ pub mod result_budget;
 mod retrieval_answer;
 /// Which registrations may hold a part of the entity a temporal retrieval names.
 pub mod retrieval_holders;
-/// The history of a retrieved entity, read under a bound on its instances.
-pub mod retrieved_history;
 /// Clause 6.3.17 single-source failure classification.
 pub mod single_source_failure;
 /// The warnings of a source's answer that is not read in full.

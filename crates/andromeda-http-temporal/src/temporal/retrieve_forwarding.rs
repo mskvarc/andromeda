@@ -21,8 +21,7 @@ use crate::{
         collect_temporal_warnings,
         complete_history::HistoryCompleteness,
         local_map_entities::LocalHistoryEntities,
-        retrieve_aggregation::{LocalHistory, RetrievalAggregation, RetrievalRound},
-        retrieve_local_part::RetrievedLocalPart,
+        retrieve_aggregation::{RetrievalAggregation, RetrievalRound},
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -222,29 +221,20 @@ pub(crate) async fn distributed_retrieval(
         (false, true) => SourceAnswers::Absent,
         (false, false) => SourceAnswers::Silent,
     };
-    let local_result = service.get(target, id, params, context, source_answers).await;
-    // Clauses 5.6.12.4 and 5.7.3.4: a local not-found beside a matching
-    // registration is nothing held here, not an error, and an aggregate this
-    // broker's part alone refuses is judged over every part, and grouped by the
-    // keys every part holds.
-    let (local_entity, range, local_projection) = match local_result {
-        Ok(result) => (RetrievedLocalPart::Held(Box::new(result.history)), result.range, Some(result.projection)),
-        Err(ref error) if error.is_not_found() => (RetrievedLocalPart::Absent, None, None),
-        Err(error) if (had_remote_history || params.groups_by_what_was_in_effect()) && error.refuses_the_aggregate() => {
-            (RetrievedLocalPart::Refused(error), None, None)
-        }
-        Err(error) => return Err(temporal_problem(&error, instance)),
-    };
-
-    let local_id = (local_entity.membership() == LocalPart::Included).then(|| id.clone()); // clone: `id` is used again afterwards, so this Option takes its own copy
+    let local = round.local_history(params, source_answers).await?;
+    let local_id = (local.part.membership() == LocalPart::Included).then(|| id.clone()); // clone: `id` is used again afterwards, so this Option takes its own copy
     let window = params.window().map_err(|error| temporal_problem(&TemporalError::from(error), instance))?;
-    // Clause 6.3.10: a source that cut its history short bounds the merged
-    // page as the local cut does, so the response's range is the merge's.
-    let mut completeness = HistoryCompleteness::of(params, range, &forwarded.results).map_err(|error| temporal_problem(&error, instance))?;
-    let local_history = LocalHistory { part: local_entity, range };
-    let assembled = Box::pin(round.put_together(aggregation, local_history, forwarded.results, window, &forwarded.sources.failing)).await?;
-    warnings.extend(assembled.warnings);
-    contributions.extend(assembled.contributions);
+    let sources = forwarded.sources;
+    let failing = &sources.failing;
+    let mut parts = Box::pin(round.anchored(aggregation, local, forwarded.results, &sources)).await?;
+    let local_projection = parts.local.projection.take();
+    let past = PastThePage {
+        stopping: stopping_short(&parts.answered),
+        held_here: parts.local.owed.take(),
+    };
+    let mut assembled = Box::pin(round.put_together(aggregation, parts, window, failing)).await?;
+    warnings.append(&mut assembled.warnings);
+    contributions.append(&mut assembled.contributions);
 
     // The local read compiled the request's projection already; a history only
     // a source holds still answers under it.
@@ -265,13 +255,7 @@ pub(crate) async fn distributed_retrieval(
             if let (true, Some(last_n)) = (had_remote_history, params.last_n) {
                 history.keep_last(window.timeproperty, last_n);
             }
-            let mut page = [history];
-            warnings.extend(completeness.trim(&mut page, window.timeproperty));
-            let closing = round.close_to_one_period(&assembled.computed_there, window.interval, &failing, &mut page);
-            warnings.extend(Box::pin(closing).await?);
-            let range = completeness.range(&page, window.timeproperty);
-            let [history] = page;
-            Ok((history, range))
+            Ok(Box::pin(round.answered_page(history, assembled, past, &projection, failing)).await?)
         }
         Err(reason) => Err(reason),
     };

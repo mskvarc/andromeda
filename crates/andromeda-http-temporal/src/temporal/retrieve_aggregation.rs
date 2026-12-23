@@ -16,7 +16,6 @@ use crate::temporal::{
     },
     retrieve_local_part::{LocalHistory, RetrievedLocalPart},
     retrieved_anchor::{AnchoredParts, laid_from},
-    retrieved_answers::RetrievedParts,
     retrieved_keys::RetrievedKeys,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -42,6 +41,7 @@ use andromeda_temporal::{
     service::{TemporalRange, TemporalService},
 };
 use axum::http::Uri;
+use chrono::DateTime;
 
 /// How a federated temporal retrieval reads its sources and puts their parts together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +153,7 @@ impl RetrievalRound<'_> {
         forwarding_outcome(forwarded, self.instance)
     }
 
-    /// The entity's history put together from `local`, its local part, and `answered`, what the sources answered the first round with, each part narrowed to `window`. The parts are aggregated here once more than one holds the entity and the aggregated representation is asked for, and merged as answered otherwise. A local part no source holds a part beside is aggregated again over the periods of its page once a source holds the keys of its groups.
+    /// The entity's history put together from `parts`, its local part and what the sources answered the first round with, each narrowed to `window`. The parts are aggregated here once more than one holds the entity and the aggregated representation is asked for, and merged as answered otherwise. A local part no source holds a part beside is aggregated again over the periods of its page once a source holds the keys of its groups.
     ///
     /// # Errors
     ///
@@ -161,13 +161,18 @@ impl RetrievalRound<'_> {
     pub(crate) async fn put_together(
         self,
         aggregation: RetrievalAggregation,
-        LocalHistory { part: local, range }: LocalHistory,
-        answered: Vec<ForwardedTemporalEntities>,
+        AnchoredParts {
+            local: LocalHistory { part: local, range, .. },
+            answered,
+            anchor,
+            mut warnings,
+        }: AnchoredParts,
         window: TemporalWindow,
         failing: &[Identifier],
     ) -> Result<AssembledHistory, ProblemResponse> {
         let local_part = local.membership();
-        let (parts, mut warnings) = self.gather_parts(aggregation, local_part, answered).await?;
+        let (parts, gathering_warnings) = self.gather_parts(aggregation, local_part, answered).await?;
+        warnings.extend(gathering_warnings);
         let RetrievedKeys {
             keys,
             documents,
@@ -181,7 +186,9 @@ impl RetrievalRound<'_> {
         let mut computed_there = SourceAggregates::default();
         let history = match parts {
             RetrievedParts::Merged(_) if !documents.is_empty() => {
-                let (regrouped, regrouping_warnings) = self.regroup(local, range, documents).await?;
+                let anchored = anchor.map(|anchor| laid_from(self.params, anchor));
+                let params = anchored.as_ref().unwrap_or(self.params);
+                let (regrouped, regrouping_warnings) = self.regroup(params, local, range, documents).await?;
                 warnings.extend(regrouping_warnings);
                 regrouped
             }
@@ -199,11 +206,17 @@ impl RetrievalRound<'_> {
                     (LocalPart::Excluded, Some(keys)) => LocalPart::KeysAlone(keys.of_an_unselected_part),
                     (local_part, _) => local_part,
                 };
+                // A holder that didn't say where its part starts may have answered an instance before the others'.
+                let answered_from = answered
+                    .iter()
+                    .filter_map(|document| document.instant_span(window.timeproperty))
+                    .map(|(earliest, _)| earliest);
+                let anchored = anchor.map(|anchor| laid_from(self.params, answered_from.fold(anchor, DateTime::min)));
                 let parts = vec![self.parts(local_part, answered, documents)];
                 let (aggregated, aggregation_warnings) = render_merged_instances(
                     self.service,
                     self.target,
-                    self.params,
+                    anchored.as_ref().unwrap_or(self.params),
                     self.reading(),
                     parts,
                     InstanceNarrowing::ByEachHolder,
@@ -226,13 +239,47 @@ impl RetrievalRound<'_> {
         })
     }
 
-    /// The local part of the entity, read on the page of `range`, grouped again by the key instances `keys` as well as by the ones held here.
+    /// The entity of `parts` with the aggregates `params` asks for of the instances of all of them. Where the pages before left its Attributes owed unlike numbers of instances, those owed one number are aggregated apart from the others: an aggregation knows one `lastN`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`render_merged_instances`].
+    async fn aggregated_here(
+        self,
+        params: &AdmittedTemporalRequest,
+        parts: EntityParts,
+    ) -> Result<(Option<TemporalHistory>, Vec<NgsiLdWarning>), ProblemResponse> {
+        let apart = if owes_unlike_numbers(params) {
+            owed_apart(params, &parts)
+        } else {
+            vec![(params.clone(), parts)] // clone: the others are requests of their own
+        };
+        let mut whole: Option<TemporalHistory> = None;
+        let mut warnings = Vec::new();
+        for (params, parts) in apart {
+            let parts = vec![parts];
+            let narrowing = InstanceNarrowing::ByEachHolder;
+            let rendering = render_merged_instances(self.service, self.target, &params, self.reading(), parts, narrowing, self.instance);
+            let (aggregated, aggregation_warnings) = Box::pin(rendering).await?;
+            warnings.extend(aggregation_warnings);
+            for history in aggregated {
+                match &mut whole {
+                    Some(whole) => whole.merge(history, MergeMode::Inclusive, params.timeproperty_or_default()),
+                    None => whole = Some(history),
+                }
+            }
+        }
+        Ok((whole, warnings))
+    }
+
+    /// The local part of the entity, read under `params` on the page of `range`, grouped again by the key instances `keys` as well as by the ones held here.
     ///
     /// # Errors
     ///
     /// The failures of [`KeyedRendering::render`], and the refusal of a part that no key lets aggregate.
     async fn regroup(
         self,
+        params: &AdmittedTemporalRequest,
         local: RetrievedLocalPart,
         range: Option<TemporalRange>,
         keys: Vec<TemporalDocument>,
@@ -240,7 +287,7 @@ impl RetrievalRound<'_> {
         let rendering = KeyedRendering {
             service: self.service,
             target: self.target,
-            params: self.params,
+            params,
             reading: self.reading(),
             range,
             instance: self.instance,
@@ -291,6 +338,28 @@ pub(crate) struct AssembledHistory {
     pub(crate) warnings: Vec<NgsiLdWarning>,
     /// What the sources asked for the keys of its aggregates contributed.
     pub(crate) contributions: Vec<SourceContribution>,
+}
+
+/// What the parts of a retrieved entity are put together as.
+enum RetrievedParts {
+    /// The answers, merged with the local history as they are.
+    Merged(Vec<ForwardedTemporalEntities>),
+    /// The instances every source answered, aggregated here with the local ones.
+    AggregatedHere(Vec<TemporalDocument>),
+}
+
+/// Every document of `entity_id` that `sources` answered with instances, taken from them; an aggregate holds no
+/// instance, and a document of another entity is no part of the one retrieved, so both are left out.
+pub(super) fn instance_documents(sources: Vec<ForwardedTemporalEntities>, entity_id: &Identifier) -> Vec<TemporalDocument> {
+    sources
+        .into_iter()
+        .flat_map(|source| source.entities)
+        .filter_map(|entity| match entity {
+            TemporalHistory::Instances(document) => Some(document),
+            TemporalHistory::Aggregates(_) => None,
+        })
+        .filter(|document| document.id() == Some(entity_id))
+        .collect()
 }
 
 #[cfg(test)]

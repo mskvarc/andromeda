@@ -62,6 +62,15 @@ impl AdmittedTemporalRequest {
         self.params.select_only(entities);
     }
 
+    /// This query counting every instance there is of the entities it selects.
+    #[must_use]
+    pub fn counting_every_instance(&self) -> AdmittedTemporalRequest {
+        AdmittedTemporalRequest {
+            params: self.params.counting_every_instance(),
+            filter: self.filter.clone(), // clone: the client's query is still answered under its filter
+        }
+    }
+
     /// Read the query over `interval` instead of the window it was asked with.
     pub const fn set_interval(&mut self, interval: TimeInterval) {
         self.params.set_interval(interval);

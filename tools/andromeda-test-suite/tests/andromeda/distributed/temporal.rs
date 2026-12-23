@@ -1,5 +1,7 @@
 //! The tests of `distributed/temporal`.
 
+mod a_fed_tmp_7623;
+mod a_fed_tmp_7707;
 mod a_fed_tmp_9001;
 mod a_fed_tmp_9002;
 mod a_fed_tmp_9003;

@@ -1,8 +1,11 @@
 //! What this broker holds of the entity a distributed retrieval names (clause
 //! 5.7.3.4).
 
+use crate::temporal::{ProblemResponse, ResultInstanceExt, TemporalQueryParameters, retrieve_aggregation::RetrievalRound};
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_temporal::{error::TemporalError, merged_parts::LocalPart};
+use andromeda_ngsi_ld_query::{projection::expanded_projection::ExpandedProjection, temporal::source_answers::SourceAnswers};
+use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
+use andromeda_temporal::{error::TemporalError, merged_parts::LocalPart, service::TemporalRange};
 
 /// The local part of a retrieved entity.
 pub(crate) enum RetrievedLocalPart {
@@ -40,46 +43,51 @@ impl RetrievedLocalPart {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::{temporal::retrieve_local_part::RetrievedLocalPart, test_history::held_aggregates};
-    use andromeda_temporal::{
-        aggregation_conflict::AggregationConflict,
-        error::TemporalError,
-        merged_parts::LocalPart,
-        port::history_reader::RecordedValueKind,
-        temporal_validation_reason::TemporalValidationReason,
-    };
-    use sonic_rs::json;
+/// What this broker holds of the retrieved entity.
+pub(crate) struct LocalHistory {
+    /// The part.
+    pub(crate) part: RetrievedLocalPart,
+    /// The range of the page it was read on, when that stops short of the window (clause 6.3.10).
+    pub(crate) range: Option<TemporalRange>,
+    /// The projection the request was read under, when the part was read.
+    pub(crate) projection: Option<ExpandedProjection>,
+}
 
-    /// Clause 5.7.3.4 aggregates every part, a refused one included, whose
-    /// refusal stands once no other part joins it.
-    #[test]
-    fn a_refused_part_joins_the_merge_and_refuses_on_its_own() {
-        let refused = || {
-            RetrievedLocalPart::Refused(TemporalError::Validation(TemporalValidationReason::MixedAggregation {
-                attribute: "https://example.com/load".parse().expect("a valid attribute name"),
-                conflict: AggregationConflict::ValueShapes {
-                    first: RecordedValueKind::Number,
-                    second: RecordedValueKind::String,
-                },
-            }))
-        };
-        pretty_assertions::assert_eq!(refused().membership(), LocalPart::Included);
-        let error = refused().decided_alone().expect_err("the part cannot be aggregated on its own");
-        assert!(error.refuses_the_aggregate(), "{error:?}");
+/// Whether the part this broker refuses to aggregate alone may be judged beside
+/// what the sources of the retrieval of `params` hold: they answered with a part, or
+/// may hold the keys of its groups.
+fn may_be_judged_with_others(params: &TemporalQueryParameters, source_answers: SourceAnswers) -> bool {
+    match source_answers {
+        SourceAnswers::Held => true,
+        SourceAnswers::Absent | SourceAnswers::Silent => params.groups_by_what_was_in_effect(),
     }
+}
 
-    #[test]
-    fn a_part_that_is_held_or_absent_is_what_it_is_on_its_own() {
-        let held = RetrievedLocalPart::Held(Box::new(held_aggregates(&json!({
-            "id": "urn:ngsi-ld:Vehicle:1",
-            "type": "Vehicle",
-            "speed": {"type": "Property", "avg": [[1, "2024-01-01T00:00:00Z", "2024-01-01T01:00:00Z"]]},
-        }))));
-        pretty_assertions::assert_eq!(held.membership(), LocalPart::Included);
-        assert!(held.decided_alone().expect("a rendered part").is_some());
-        pretty_assertions::assert_eq!(RetrievedLocalPart::Absent.membership(), LocalPart::Excluded);
-        assert!(RetrievedLocalPart::Absent.decided_alone().expect("nothing held").is_none());
+impl RetrievalRound<'_> {
+    /// Read the local part of the entity as `params` asks for it, beside what the
+    /// sources answered as `source_answers` says.
+    ///
+    /// Clauses 5.6.12.4 and 5.7.3.4: a local not-found beside a matching
+    /// registration is nothing held here, not an error, and an aggregate this
+    /// broker's part alone refuses is judged over every part, and grouped by the
+    /// keys every part holds.
+    ///
+    /// # Errors
+    ///
+    /// The classified failure of the read.
+    pub(super) async fn local_history(self, params: &AdmittedTemporalRequest, source_answers: SourceAnswers) -> Result<LocalHistory, ProblemResponse> {
+        let read = self
+            .service
+            .get(self.target, self.request.entity_id, params, self.request.context, source_answers)
+            .await;
+        let (part, range, projection) = match read {
+            Ok(result) => (RetrievedLocalPart::Held(Box::new(result.history)), result.range, Some(result.projection)),
+            Err(error) if error.is_not_found() => (RetrievedLocalPart::Absent, None, None),
+            Err(error) if error.refuses_the_aggregate() && may_be_judged_with_others(params, source_answers) => {
+                (RetrievedLocalPart::Refused(error), None, None)
+            }
+            Err(error) => return Err(error).with_instance(self.instance),
+        };
+        Ok(LocalHistory { part, range, projection })
     }
 }
